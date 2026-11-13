@@ -88,6 +88,23 @@ impl RegisterStatus {
         }
         Ok(reply)
     }
+    /// Byte `index` of the external status frame.
+    pub fn status_value(&self, index: u8) -> Result<u8> {
+        self.frame.get(usize::from(index)).copied().ok_or_else(|| {
+            Unsupported("Register/status frame has two bytes".into())
+        })
+    }
+    /// Replace byte `index` of the external status frame: the attached
+    /// part's measured state, supplied by the host like any other wire
+    /// input. Firmware writes still change it only through a declared
+    /// completed-write transition.
+    pub fn status_input(&mut self, index: u8, value: u8) -> Result<()> {
+        let byte = self.frame.get_mut(usize::from(index)).ok_or_else(|| {
+            Unsupported("Register/status frame has two bytes".into())
+        })?;
+        *byte = value;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -186,5 +203,24 @@ mod tests {
                 .is_err()
             );
         }
+    }
+    #[test]
+    fn host_status_input_replaces_one_frame_byte_until_a_declared_transition() {
+        let mut part = endpoint();
+        part.status_input(1, 1).unwrap();
+        assert_eq!(part.status_value(1).unwrap(), 1);
+        assert_eq!(part.frame, [0, 1]);
+        // An undeclared configuration write keeps the external input.
+        assert_eq!(part.complete_write(&[2, 0x4d]).unwrap(), None);
+        assert_eq!(part.frame, [0, 1]);
+        part.status_input(1, 0).unwrap();
+        assert_eq!(part.frame, [0, 0]);
+        assert!(part.status_input(2, 1).is_err());
+        assert!(part.status_value(2).is_err());
+        assert_eq!(part.frame, [0, 0]);
+        // A declared transition is a firmware-programmed reply and replaces it.
+        part.status_input(1, 1).unwrap();
+        assert_eq!(part.complete_write(&[2, 0x40]).unwrap(), Some([0, 0]));
+        assert_eq!(part.frame, [0, 0]);
     }
 }

@@ -238,6 +238,34 @@ fn full_word_configuration_bytes_commit_only_at_stop_and_route_to_the_other_core
     assert!(host.records.iter().any(|r| r.name == "Wire transaction"));
 }
 #[test]
+fn register_status_frame_is_a_host_input_routed_by_target_address() {
+    use fujimod_emulator_devices::capability::SerialStatus;
+    let mut host = Services::default();
+    let (_units, controllers) = controllers(&mut host, 101);
+    let mut bus = I2cController::new(
+        primary_options(),
+        Wiring {
+            controllers,
+            cable: None,
+            bridge: None,
+        },
+    )
+    .unwrap();
+    assert!(Device::serial_status(&bus).is_some());
+    assert_eq!(bus.status_value(68, 1).unwrap(), 1);
+    bus.status_input(68, 1, 0).unwrap();
+    assert_eq!(bus.status_value(68, 1).unwrap(), 0);
+    assert_eq!(
+        bus.save()["engine"]["parts"]["status"][0]["frame"],
+        json!([0, 0])
+    );
+    let before = bus.save();
+    assert!(bus.status_input(69, 1, 1).is_err());
+    assert!(bus.status_input(68, 2, 1).is_err());
+    assert_eq!(bus.save(), before);
+    assert!(host.irqs.is_empty());
+}
+#[test]
 fn latched_binding_survives_masking_but_refuses_a_changed_vector() {
     for changed in [false, true] {
         let mut host = Services::default();
