@@ -287,7 +287,31 @@ pub struct FirmwareColor {
     /// weights (sum 32), when [`Self::with_brightness_gain`] reads a
     /// programmed table.
     brightness: Option<(Vec<u16>, [i32; 3])>,
+    /// The LUT unit's 3D table and its two framing matrices, when
+    /// [`Self::with_lut3d`] reads an enabled unit.
+    lut: Option<Lut3d>,
 }
+
+/// The LUT unit's words, decoded: A (YCbCr to RGB) and B (RGB to YCbCr),
+/// Q10, and the 16 x 16 x 16 nodes of 12-bit (R, G, B), red fastest.
+#[derive(Clone, Debug, PartialEq)]
+struct Lut3d {
+    to_rgb: [[i32; 3]; 3],
+    to_ycbcr: [[i32; 3]; 3],
+    nodes: Vec<[i32; 3]>,
+}
+
+/// The LUT unit's control page: +0x00 bit 0 enables it; the matrices A at
+/// +0x04 and B at +0x1c, one row per 8 bytes (three signed 13-bit halves,
+/// the fourth unused).
+const LUT_ENABLE: u64 = 0x00;
+const LUT_MATRICES: [u64; 2] = [0x04, 0x1c];
+/// Nodes per axis, the level step between nodes (15 * 273 = 4095) and the
+/// table size: 4096 nodes of 8 bytes (12-bit R, G low and high of the first
+/// word, B low of the second).
+pub const LUT_NODES: usize = 16;
+const LUT_STEP: i64 = 273;
+pub const LUT_BYTES: u64 = 8 * 4096;
 
 const TONE_MATRIX: u64 = 0x204;
 const TONE_WIDTHS: u64 = 0x21c;
@@ -318,6 +342,47 @@ const CHROMA_IDENTITY: [[i32; 2]; 2] = [[1024, 0], [0, 1024]];
 
 fn signed13(v: u32) -> i32 {
     ((v << 19) as i32) >> 19
+}
+
+impl Lut3d {
+    /// (Y, Cb, Cr), chroma centred, through A, the table and B.
+    fn apply(&self, v: [i32; 3]) -> [i32; 3] {
+        // Q10 matrix on 8-bit levels, kept on 12 bits (x16).
+        let rgb: [i64; 3] = std::array::from_fn(|c| {
+            let m = self.to_rgb[c];
+            ((i64::from(m[0] * v[0] + m[1] * v[1] + m[2] * v[2]) + 32) >> 6).clamp(0, 4095)
+        });
+        let out = self.lookup(rgb);
+        std::array::from_fn(|row| {
+            let m = self.to_ycbcr[row].map(i64::from);
+            // Q10 on 12-bit levels, back to 8 bits.
+            ((m[0] * out[0] + m[1] * out[1] + m[2] * out[2] + 8192) >> 14) as i32
+        })
+    }
+    /// Trilinear lookup of 12-bit (R, G, B).
+    fn lookup(&self, rgb: [i64; 3]) -> [i64; 3] {
+        let last = LUT_NODES as i64 - 1;
+        let at = rgb.map(|v| {
+            let k = (v / LUT_STEP).min(last - 1);
+            (k as usize, v - k * LUT_STEP)
+        });
+        let mut sum = [0i64; 3];
+        for corner in 0..8 {
+            let mut weight = 1;
+            let mut index = 0;
+            // Blue is the slowest axis, red the fastest.
+            for (axis, &(k, f)) in at.iter().enumerate().rev() {
+                let high = corner >> axis & 1 == 1;
+                weight *= if high { f } else { LUT_STEP - f };
+                index = index * LUT_NODES + k + usize::from(high);
+            }
+            for (s, v) in sum.iter_mut().zip(self.nodes[index]) {
+                *s += weight * i64::from(v);
+            }
+        }
+        let whole = LUT_STEP * LUT_STEP * LUT_STEP;
+        sum.map(|s| (s + whole / 2) / whole)
+    }
 }
 
 /// Points joined linearly over segments `widths` wide, at `x / 16384`
@@ -395,6 +460,7 @@ impl FirmwareColor {
             white_balance: None,
             chroma: None,
             brightness: None,
+            lut: None,
         })
     }
     /// The same law with the white balance of the tone page's channel gains
@@ -504,7 +570,7 @@ impl FirmwareColor {
         });
         let rgb: [i32; 3] =
             std::array::from_fn(|c| i32::from(self.curves[c][toned[c].clamp(0, 16383) as usize]));
-        let [y, mut cb, mut cr]: [i32; 3] = std::array::from_fn(|row| {
+        let [mut y, mut cb, mut cr]: [i32; 3] = std::array::from_fn(|row| {
             let m = self.ycbcr[row];
             (m[0] * rgb[0] + m[1] * rgb[1] + m[2] * rgb[2] + 512) >> 10
         });
@@ -514,11 +580,58 @@ impl FirmwareColor {
                 (k[1][0] * cb + k[1][1] * cr + 512) >> 10,
             );
         }
+        if let Some(lut) = &self.lut {
+            [y, cb, cr] = lut.apply([y, cb, cr]);
+        }
         if let Some(f) = self.luma_gain(y) {
             cb = (cb * f + 128) >> 8;
             cr = (cr * f + 128) >> 8;
         }
         [y, cb + 128, cr + 128]
+    }
+    /// The same law with the 3D lookup table of the LUT unit's words
+    /// (opt-in): after the 2x2 chroma matrix, (Y, Cb, Cr) goes through A to
+    /// 12-bit (R, G, B), through the table, joined trilinearly, and back
+    /// through B, then on to the luma bands. `control` holds the unit's
+    /// control page, `table` its [`LUT_BYTES`] from offset 0.
+    ///
+    /// Read (X-T3 5.11, filler `0x1067ae8`/`0x1067c24`, sent by `0x1067cdc`
+    /// to 0xfff98000 and 0xfff90000): the enable bit, the matrix and node
+    /// formats, the node order (the Sepia table of a recorded shot: node 1
+    /// is the red step, node 256 the blue one, node 0xfff white). A is the
+    /// inverse of B, and B is the shot's YCbCr matrix (both chosen by the
+    /// output type, not the film). The place after the chroma matrix is
+    /// deduced: Sepia programs a zero chroma matrix with its switch on and
+    /// keeps its tint in the table, so the table must come after it.
+    /// Declared: the Q10 scale of A and B (B holds the YCbCr matrix's
+    /// values, read as Q10 there), centred chroma at the input of A, 8-bit
+    /// levels taken to 12 bits and back, the place before the luma bands and
+    /// the rounding. The enable bit clear leaves the stage out.
+    pub fn with_lut3d(mut self, control: &BTreeMap<u64, u32>, table: &BTreeMap<u64, u32>) -> Self {
+        let c = |o: u64| control.get(&o).copied().unwrap_or(0);
+        if c(LUT_ENABLE) & 1 == 0 {
+            self.lut = None;
+            return self;
+        }
+        let [to_rgb, to_ycbcr] = LUT_MATRICES.map(|base| {
+            std::array::from_fn(|row| {
+                let o = base + 8 * row as u64;
+                [signed13(c(o)), signed13(c(o) >> 16), signed13(c(o + 4))]
+            })
+        });
+        let w = |o: u64| table.get(&o).copied().unwrap_or(0);
+        let nodes = (0..LUT_BYTES / 8)
+            .map(|i| {
+                let (a, b) = (w(8 * i), w(8 * i + 4));
+                [a & 0xfff, a >> 16 & 0xfff, b & 0xfff].map(|v| v as i32)
+            })
+            .collect();
+        self.lut = Some(Lut3d {
+            to_rgb,
+            to_ycbcr,
+            nodes,
+        });
+        self
     }
     /// The same law with the luma bands of the YCbCr page's words (opt-in):
     /// centred Cb and Cr are scaled by `f / 256`, `f = gain + slope * Y / 256`
@@ -1186,6 +1299,111 @@ pub(crate) mod tests {
         for x in inputs {
             let p = plain.pixel(x);
             assert_eq!(zero.pixel(x), [p[0], 128, 128]);
+        }
+    }
+
+    /// The LUT unit's control words: enable, A and B one row per 8 bytes.
+    fn lut_control(enable: u32, a: [[i32; 3]; 3], b: [[i32; 3]; 3]) -> BTreeMap<u64, u32> {
+        let half = |v: i32| v as u32 & 0x1fff;
+        let mut words = BTreeMap::from([(0, enable)]);
+        for (base, m) in [(0x04, a), (0x1c, b)] {
+            for (row, r) in m.iter().enumerate() {
+                let o = base + 8 * row as u64;
+                words.insert(o, half(r[0]) | half(r[1]) << 16);
+                words.insert(o + 4, half(r[2]));
+            }
+        }
+        words
+    }
+
+    /// A table whose node `(r, g, b)` holds `f(r, g, b)` as 12-bit levels.
+    fn lut_table(f: impl Fn(i64, i64, i64) -> [i64; 3]) -> BTreeMap<u64, u32> {
+        let mut words = BTreeMap::new();
+        for i in 0..4096u64 {
+            let (r, g, b) = ((i % 16) as i64, (i / 16 % 16) as i64, (i / 256) as i64);
+            let v = f(273 * r, 273 * g, 273 * b).map(|v| v.clamp(0, 4095) as u32);
+            words.insert(8 * i, v[0] | v[1] << 16);
+            words.insert(8 * i + 4, v[2]);
+        }
+        words
+    }
+
+    /// The Q10 inverse of a Q10 matrix.
+    fn inverse(m: [[i32; 3]; 3]) -> [[i32; 3]; 3] {
+        let a = m.map(|r| r.map(|v| f64::from(v) / 1024.0));
+        let det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+            - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+            + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+        std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                let (r, c) = ([(j + 1) % 3, (j + 2) % 3], [(i + 1) % 3, (i + 2) % 3]);
+                let minor = a[r[0]][c[0]] * a[r[1]][c[1]] - a[r[0]][c[1]] * a[r[1]][c[0]];
+                (minor / det * 1024.0).round() as i32
+            })
+        })
+    }
+
+    #[test]
+    fn an_identity_lut3d_between_inverse_matrices_keeps_pixels_and_a_disabled_unit_is_ignored() {
+        let (tone, ycbcr) = firmware_units();
+        let plain = FirmwareColor::from_words(&tone, &ycbcr).unwrap();
+        let b = plain.ycbcr;
+        let a = inverse(b);
+        let identity = lut_table(|r, g, b| [r, g, b]);
+        // Enable bit clear (another bit set): the stage is left out.
+        let off = plain
+            .clone()
+            .with_lut3d(&lut_control(0x100, a, b), &identity);
+        assert_eq!(off, plain);
+        let lut = plain.clone().with_lut3d(&lut_control(1, a, b), &identity);
+        let decoded = lut.lut.as_ref().unwrap();
+        assert_eq!((decoded.to_rgb, decoded.to_ycbcr), (a, b));
+        assert_eq!(decoded.nodes[1], [273, 0, 0]);
+        assert_eq!(decoded.nodes[256], [0, 0, 273]);
+        assert_eq!(decoded.nodes[4095], [4095; 3]);
+        // Through A, the identity grid and B, every level comes back within
+        // the rounding.
+        for x in [
+            [0; 3],
+            [16383; 3],
+            [4096; 3],
+            [8192, 2048, 2048],
+            [2048, 2048, 8192],
+            [500, 900, 300],
+            [16383, 9000, 12000],
+        ] {
+            let (p, q) = (plain.pixel(x), lut.pixel(x));
+            assert!(
+                p.iter().zip(q).all(|(p, q)| (p - q).abs() <= 1),
+                "{x:?}: {p:?} {q:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sepia_lut3d_after_a_zero_chroma_matrix_tints_the_greys() {
+        let (tone, ycbcr) = firmware_units();
+        let mut mono = ycbcr.clone();
+        // A monochrome film: the 2x2 chroma matrix switched on and zero.
+        mono.insert(0x200, 0x3000_1115);
+        let grey = FirmwareColor::from_words(&tone, &mono)
+            .unwrap()
+            .with_chroma_matrix(&mono);
+        let b = grey.ycbcr;
+        let a = inverse(b);
+        // Luminance plus a warm tint, as the firmware's Sepia table holds it.
+        let sepia = lut_table(|r, g, b| {
+            let l = (306 * r + 601 * g + 117 * b) >> 10;
+            [l + 200, l, l - 200]
+        });
+        let toned = grey.clone().with_lut3d(&lut_control(1, a, b), &sepia);
+        for x in [[4096; 3], [8192, 2048, 2048], [500, 900, 300]] {
+            let (p, q) = (grey.pixel(x), toned.pixel(x));
+            // The chroma matrix leaves a neutral grey; the table after it
+            // tints it, red up and blue down.
+            assert_eq!(p[1..], [128, 128]);
+            assert!(q[2] > 128 && q[1] < 128, "{x:?}: {q:?}");
+            assert!((p[0] - q[0]).abs() <= 4, "{x:?}: {p:?} {q:?}");
         }
     }
 

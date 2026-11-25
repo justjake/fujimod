@@ -2,7 +2,7 @@
 //! interrupt 129): the `raw` wiring is admitted on RECC alone and checked,
 //! and so is `firmware_color`, on a RECC with `raw`, and
 //! `firmware_white_balance`, `firmware_luma_bands`,
-//! `firmware_chroma_matrix` and `firmware_brightness_gain`, on a RECC with
+//! `firmware_chroma_matrix`, `firmware_brightness_gain` and `firmware_lut3d`, on a RECC with
 //! `firmware_color`.
 use crate::support;
 use fujimod_emulator_xp4_board::Definition;
@@ -139,4 +139,28 @@ fn the_firmware_brightness_gain_needs_the_firmware_color() {
     .err()
     .unwrap();
     assert!(error.contains("needs the firmware color"), "{error}");
+}
+
+#[test]
+fn the_firmware_lut3d_needs_the_firmware_color_and_owns_the_lut_unit_pages() {
+    let raw = json!({"address": 0x473d_8fd0_u32, "pitch": 0x31e0, "site": [5, 1]});
+    let lut = json!({"raw": raw, "firmware_color": true, "firmware_lut3d": true});
+    session(input("recc", lut.clone())).unwrap();
+    let error = session(input("recc", json!({"raw": raw, "firmware_lut3d": true})))
+        .err()
+        .unwrap();
+    assert!(error.contains("needs the firmware color"), "{error}");
+    // The LUT unit's control page (0xfff98000) and table (0xfff90000) are
+    // RECC's: a register block there overlaps it, and only with the option.
+    for base in [0xfff9_8000_u32, 0xfff9_0000, 0xfff9_7000] {
+        let mut value = input("recc", lut.clone());
+        value["xpp_register_blocks"] =
+            json!([{"base": base, "size": 0x1000, "idle": [], "fixed": [], "commands": []}]);
+        let error = session(value).err().unwrap();
+        assert!(error.contains("overlaps"), "{base:#x}: {error}");
+        let mut value = input("recc", json!({"raw": raw, "firmware_color": true}));
+        value["xpp_register_blocks"] =
+            json!([{"base": base, "size": 0x1000, "idle": [], "fixed": [], "commands": []}]);
+        session(value).unwrap();
+    }
 }
