@@ -429,6 +429,12 @@ pub struct StillEngine {
     /// tone page (opt-in, see `crate::still`). Absent, no brightness gain.
     #[serde(default)]
     pub firmware_brightness_gain: bool,
+    /// RECC with `firmware_color` only: its still bands also pass through the
+    /// 3D lookup table the firmware programs into the LUT unit, whose pages
+    /// RECC then owns (RECC + 0xe000..+0x17000; opt-in, see `crate::still`).
+    /// Absent, no lookup table.
+    #[serde(default)]
+    pub firmware_lut3d: bool,
 }
 
 /// The XP4 still DSP host interface: completion interrupt line and the

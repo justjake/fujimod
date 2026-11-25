@@ -814,6 +814,9 @@ impl Devices {
         if wiring.firmware_brightness_gain {
             model = model.firmware_brightness_gain()?;
         }
+        if wiring.firmware_lut3d {
+            model = model.firmware_lut3d()?;
+        }
         let windows = model.windows();
         for &(lo, hi) in &windows {
             if let Some(&(base, end, owner)) =

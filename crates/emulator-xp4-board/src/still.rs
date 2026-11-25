@@ -177,13 +177,21 @@
 //! (opt-in, on top) then scales them by the tone page's brightness gain
 //! (+0x004, +0x008..+0x054), [`Engine::firmware_chroma_matrix`] (opt-in,
 //! on top) passes the chroma through the 2x2 chroma matrix the YCbCr page
-//! switches on (+0x200 bit 4, +0x238, +0x23c), and
+//! switches on (+0x200 bit 4, +0x238, +0x23c),
+//! [`Engine::firmware_lut3d`] (opt-in, on top) then passes the band through
+//! the LUT unit's 3D table between its two matrices, and
 //! [`Engine::firmware_luma_bands`] (opt-in, on top) scales the chroma by the
 //! YCbCr page's luma bands (+0x258..+0x26c), all read when the pass ends
 //! ([`FirmwareColor::with_white_balance`],
 //! [`FirmwareColor::with_brightness_gain`],
 //! [`FirmwareColor::with_chroma_matrix`],
+//! [`FirmwareColor::with_lut3d`],
 //! [`FirmwareColor::with_luma_bands`]).
+//!
+//! The LUT unit (X-T3 5.11: control page 0xfff98000, table 0xfff90000) is
+//! outside RECC's six pages. With [`Engine::firmware_lut3d`], RECC also owns
+//! its nine pages, RECC + 0xe000..+0x17000, which take any value and read it
+//! back like the parameter pages; without it they are not RECC's.
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_xpp::development::{
     FirmwareColor, YcLayout, develop, develop_firmware, scaled_line, size, step, y0l2_sample,
@@ -195,6 +203,10 @@ use std::collections::BTreeMap;
 
 /// One engine's register page.
 pub const WINDOW: u64 = 0x1000;
+/// The LUT unit's table and control page, as offsets from RECC (X-T3 5.11:
+/// 0xfff90000..0xfff98000 and 0xfff98000 with RECC at 0xfff82000).
+const LUT_TABLE: std::ops::Range<u64> = 0xe000..0x16000;
+const LUT_CONTROL: u64 = 0x16000;
 
 /// Which declared engine a wiring names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -772,6 +784,8 @@ pub struct Engine {
     firmware_chroma_matrix: bool,
     /// ... and with the tone page's brightness gain.
     firmware_brightness_gain: bool,
+    /// ... and with the 3D lookup table of the LUT unit.
+    firmware_lut3d: bool,
     state: State,
 }
 
@@ -793,6 +807,7 @@ impl Engine {
             firmware_luma_bands: false,
             firmware_chroma_matrix: false,
             firmware_brightness_gain: false,
+            firmware_lut3d: false,
             state: State::default(),
         })
     }
@@ -887,6 +902,33 @@ impl Engine {
         }
         self.firmware_brightness_gain = true;
         Ok(self)
+    }
+    /// A firmware-color RECC also passes its still bands through the 3D
+    /// lookup table of the LUT unit (opt-in, see the module notes). RECC
+    /// then also owns the unit's pages: its table at RECC + 0xe000..+0x16000
+    /// (0xfff90000) and its control page at RECC + 0x16000 (0xfff98000).
+    pub fn firmware_lut3d(mut self) -> Result<Self, String> {
+        if !self.firmware_color {
+            return Err(format!(
+                "{} 3D lookup table needs the firmware color",
+                self.contract.name
+            ));
+        }
+        if !self.firmware_lut3d {
+            self.contract
+                .pages
+                .extend(LUT_TABLE.step_by(WINDOW as usize).chain([LUT_CONTROL]));
+        }
+        self.firmware_lut3d = true;
+        Ok(self)
+    }
+    /// The LUT unit's table words, by their offset in the table.
+    fn lut_table_words(&self) -> BTreeMap<u64, u32> {
+        self.state
+            .words
+            .range(LUT_TABLE)
+            .map(|(&o, &v)| (o - LUT_TABLE.start, v))
+            .collect()
     }
     /// The words of the parameter page at `page`, by their offset in it.
     fn page_words(&self, page: u64) -> BTreeMap<u64, u32> {
@@ -1014,6 +1056,10 @@ impl Engine {
                     }
                     if self.firmware_luma_bands {
                         color = color.with_luma_bands(&ycbcr);
+                    }
+                    if self.firmware_lut3d {
+                        color = color
+                            .with_lut3d(&self.page_words(LUT_CONTROL), &self.lut_table_words());
                     }
                     develop_firmware(&bytes, pitch, lines, width, phase, &color)?
                 } else {
@@ -2696,6 +2742,97 @@ mod tests {
         }
         // The option needs the firmware color.
         let error = developing_recc().firmware_chroma_matrix().err();
+        assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
+    }
+
+    /// With the 3D lookup table, RECC owns the LUT unit's pages and a band
+    /// develops with the control and table words they hold when the pass
+    /// ends.
+    #[test]
+    fn a_lut3d_recc_owns_the_lut_pages_and_develops_its_bands_through_the_table() {
+        let raw = raw_samples();
+        let (tone, ycbcr) = color_pages();
+        let half = |v: i32| v as u32 & 0x1fff;
+        // A and B the Q10 identity, one row per 8 bytes.
+        let mut control = vec![(0x00, 1)];
+        for base in [0x04, 0x1c] {
+            for row in 0..3u64 {
+                let r: [i32; 3] = std::array::from_fn(|c| if c as u64 == row { 1024 } else { 0 });
+                control.push((base + 8 * row, half(r[0]) | half(r[1]) << 16));
+                control.push((base + 8 * row + 4, half(r[2])));
+            }
+        }
+        control.retain(|&(_, v)| v != 0);
+        // A warm tint on the identity grid.
+        let table: Vec<(u64, u32)> = (0..4096u64)
+            .flat_map(|i| {
+                let level = |k: u64| (273 * k) as i64;
+                let (r, g, b) = (level(i % 16), level(i / 16 % 16), level(i / 256));
+                let v = [r + 300, g, b - 300].map(|v| v.clamp(0, 4095) as u32);
+                [(8 * i, v[0] | v[1] << 16), (8 * i + 4, v[2])]
+            })
+            .filter(|&(_, v)| v != 0)
+            .collect();
+        let color = FirmwareColor::from_words(
+            &tone.iter().copied().collect(),
+            &ycbcr.iter().copied().collect(),
+        )
+        .unwrap();
+        let plain = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        let tinted = color.with_lut3d(
+            &control.iter().copied().collect(),
+            &table.iter().copied().collect(),
+        );
+        let tinted = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &tinted).unwrap();
+        assert_ne!(tinted, plain);
+        let looking = || firmware_color_recc().firmware_lut3d().unwrap();
+        // The LUT unit's pages are RECC's: the table at +0xe000..+0x16000,
+        // the control page at +0x16000; nothing between them and the YCbCr
+        // page.
+        let windows = looking().windows();
+        assert!(windows.contains(&(RECC + 0xe000, RECC + 0xf000)));
+        assert!(windows.contains(&(RECC + 0x15000, RECC + 0x16000)));
+        assert!(windows.contains(&(RECC + 0x16000, RECC + 0x17000)));
+        assert!(
+            !windows
+                .iter()
+                .any(|&(lo, _)| (RECC + 0x6000..RECC + 0xe000).contains(&lo))
+        );
+        assert!(
+            !firmware_color_recc()
+                .windows()
+                .iter()
+                .any(|&(lo, _)| lo >= RECC + 0x6000)
+        );
+        let mut off = control.clone();
+        off[0] = (0x00, 0x100);
+        // Enabled: the tinted band; the enable bit clear or nothing
+        // programmed: the plain firmware color.
+        for (mut e, written, rows) in [
+            (looking(), (&control[..], &table[..]), &tinted),
+            (looking(), (&off[..], &table[..]), &plain),
+            (looking(), (&[][..], &[][..]), &plain),
+        ] {
+            let mut h = RecordingHost {
+                ram: vec![0; 0x2000],
+                ..Default::default()
+            };
+            h.ram[..16 * 64].copy_from_slice(&raw);
+            program_color_pages(&mut e, &mut h);
+            for (page, words) in [(0x16000, written.0), (0xe000, written.1)] {
+                for &(o, v) in words {
+                    let mut cx = Cx::new(&mut h, 0, 0, 0);
+                    e.write(&mut cx, RECC + page + o, 4, v.into());
+                }
+            }
+            assert_eq!(recc_pass(&mut e, &mut h, &band(0)), None);
+            for (y, row) in rows.iter().enumerate() {
+                let at = 0x1000 + (2 + y) * 48 + 8;
+                assert_eq!(h.ram[at..at + 24], row[..], "band line {y}");
+            }
+        }
+        // The option needs the firmware color.
+        let error = developing_recc().firmware_lut3d().err();
         assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
     }
 
