@@ -811,6 +811,9 @@ impl Devices {
         if wiring.firmware_chroma_matrix {
             model = model.firmware_chroma_matrix()?;
         }
+        if wiring.firmware_brightness_gain {
+            model = model.firmware_brightness_gain()?;
+        }
         let windows = model.windows();
         for &(lo, hi) in &windows {
             if let Some(&(base, end, owner)) =

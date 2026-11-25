@@ -424,6 +424,11 @@ pub struct StillEngine {
     /// chroma matrix.
     #[serde(default)]
     pub firmware_chroma_matrix: bool,
+    /// RECC with `firmware_color` only: its still bands also scale their
+    /// linear levels by the brightness gain the firmware programs into the
+    /// tone page (opt-in, see `crate::still`). Absent, no brightness gain.
+    #[serde(default)]
+    pub firmware_brightness_gain: bool,
 }
 
 /// The XP4 still DSP host interface: completion interrupt line and the
