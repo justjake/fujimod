@@ -201,12 +201,15 @@
 //! 0x422000): which color the firmware programs for the movie is not
 //! modeled. [`Engine::firmware_white_balance`] (opt-in, on top) first scales
 //! each channel by the tone page's channel gains (+0x088, +0x08c) relative
-//! to declared reference gains, [`Engine::firmware_chroma_matrix`] (opt-in,
+//! to declared reference gains, [`Engine::firmware_brightness_gain`]
+//! (opt-in, on top) then scales them by the tone page's brightness gain
+//! (+0x004, +0x008..+0x054), [`Engine::firmware_chroma_matrix`] (opt-in,
 //! on top) passes the chroma through the 2x2 chroma matrix the YCbCr page
 //! switches on (+0x200 bit 4, +0x238, +0x23c), and
 //! [`Engine::firmware_luma_bands`] (opt-in, on top) scales the chroma by the
 //! YCbCr page's luma bands (+0x258..+0x26c), all read when the pass ends
 //! ([`FirmwareColor::with_white_balance`],
+//! [`FirmwareColor::with_brightness_gain`],
 //! [`FirmwareColor::with_chroma_matrix`],
 //! [`FirmwareColor::with_luma_bands`]).
 use fujimod_emulator_devices::{Cx, Device};
@@ -805,6 +808,8 @@ pub struct Engine {
     firmware_luma_bands: bool,
     /// ... and with the YCbCr page's 2x2 chroma matrix.
     firmware_chroma_matrix: bool,
+    /// ... and with the tone page's brightness gain.
+    firmware_brightness_gain: bool,
     state: State,
 }
 
@@ -826,6 +831,7 @@ impl Engine {
             firmware_white_balance: None,
             firmware_luma_bands: false,
             firmware_chroma_matrix: false,
+            firmware_brightness_gain: false,
             state: State::default(),
         })
     }
@@ -920,6 +926,19 @@ impl Engine {
             ));
         }
         self.firmware_chroma_matrix = true;
+        Ok(self)
+    }
+    /// A firmware-color RECC also scales the linear levels of its still bands
+    /// by the brightness gain of its tone page (opt-in, see the module
+    /// notes).
+    pub fn firmware_brightness_gain(mut self) -> Result<Self, String> {
+        if !self.firmware_color {
+            return Err(format!(
+                "{} brightness gain needs the firmware color",
+                self.contract.name
+            ));
+        }
+        self.firmware_brightness_gain = true;
         Ok(self)
     }
     /// The words of the parameter page at `page`, by their offset in it.
@@ -1072,6 +1091,9 @@ impl Engine {
                         color = color
                             .with_white_balance(&tone, reference)
                             .map_err(|e| format!("{name}: {e}"))?;
+                    }
+                    if self.firmware_brightness_gain {
+                        color = color.with_brightness_gain(&tone);
                     }
                     if self.firmware_chroma_matrix {
                         color = color.with_chroma_matrix(&ycbcr);
@@ -2920,6 +2942,64 @@ mod tests {
         }
         // The option needs the firmware color.
         let error = developing_recc().firmware_chroma_matrix().err();
+        assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
+    }
+
+    /// With the brightness gain, a band develops with the brightness words
+    /// its tone page holds when the pass ends.
+    #[test]
+    fn a_brightness_gain_recc_develops_its_bands_with_its_programmed_table() {
+        let raw = raw_samples();
+        let (tone, ycbcr) = color_pages();
+        // The weights 6, 14, 12 and a table that lifts the shadows (0x366
+        // over the first 22 points, then down to 0x200).
+        let mut gains = vec![(0x004, 6 | 14 << 8 | 12 << 16)];
+        let point = |i: u32| match i {
+            0..22 => 0x366,
+            _ => 0x366 - (0x366 - 0x200) * (i - 21) / 18,
+        };
+        gains.extend((0..20).map(|i| {
+            (
+                0x008 + 4 * u64::from(i),
+                point(2 * i) | point(2 * i + 1) << 16,
+            )
+        }));
+        let mut programmed: BTreeMap<u64, u32> = tone.iter().copied().collect();
+        programmed.extend(gains.iter().copied());
+        let color =
+            FirmwareColor::from_words(&programmed, &ycbcr.iter().copied().collect()).unwrap();
+        let plain = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        let color = color.with_brightness_gain(&programmed);
+        let lifted = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        assert_ne!(lifted, plain);
+        let lifting = || firmware_color_recc().firmware_brightness_gain().unwrap();
+        // Table programmed: the lifted band. Table absent, or the option
+        // absent: the plain firmware color.
+        for (mut e, written, rows) in [
+            (lifting(), true, &lifted),
+            (lifting(), false, &plain),
+            (firmware_color_recc(), true, &plain),
+        ] {
+            let mut h = RecordingHost {
+                ram: vec![0; 0x2000],
+                ..Default::default()
+            };
+            h.ram[..16 * 64].copy_from_slice(&raw);
+            program_color_pages(&mut e, &mut h);
+            if written {
+                for &(o, v) in &gains {
+                    let mut cx = Cx::new(&mut h, 0, 0, 0);
+                    e.write(&mut cx, RECC + 0x4000 + o, 4, v.into());
+                }
+            }
+            assert_eq!(recc_pass(&mut e, &mut h, &band(0)), None);
+            for (y, row) in rows.iter().enumerate() {
+                let at = 0x1000 + (2 + y) * 48 + 8;
+                assert_eq!(h.ram[at..at + 24], row[..], "band line {y}");
+            }
+        }
+        // The option needs the firmware color.
+        let error = developing_recc().firmware_brightness_gain().err();
         assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
     }
 
