@@ -517,7 +517,7 @@ impl Session {
             Some(format!(
                 "Store outside allowed ranges at {physical:#x} width {width} value {value:#x} (pc {pc:#x})"
             ))
-        } else if o.stores.len() >= self.options.store_limit {
+        } else if self.options.record_stores && o.stores.len() >= self.options.store_limit {
             Some(format!(
                 "Store log exceeded its {} entry bound at pc {pc:#x}",
                 self.options.store_limit
@@ -538,7 +538,9 @@ impl Session {
                 json!({"kind":"failure","message":format!("Isolated driver store log: {message}")}),
                 false,
             );
-        } else {
+        } else if self.options.record_stores {
+            // An unrecorded run still checks every store against the allowed
+            // ranges, but keeps no records and so has no record bound.
             let mut bytes = [0; 4];
             cpu.read_memory(pc, &mut bytes)?;
             let word = u32::from_le_bytes(bytes);
