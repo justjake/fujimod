@@ -551,7 +551,8 @@
       "manual_page": 7,
       "short_name": "FRONT DIAL",
       "connection_ids": [
-        "xt3-front-dial-count"
+        "xt3-front-dial-count",
+        "xt3-front-dial-press"
       ],
       "assignable": true,
       "pushable": true,
