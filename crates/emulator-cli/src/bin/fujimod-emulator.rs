@@ -38,7 +38,8 @@ JSON (an argument starting with { or [). Relative paths inside resolve from that
 or the current directory for inline or standard-input JSON.\n\n\
 Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction-limit COUNT,\n\
 --status-every N (guest time), --output DIR, --screenshot PNG, --trace FILE [--trace-limit N],\n\
---load-snapshot FILE, --save-snapshot FILE, --save-nor FILE (XP4), --quantum N, --mod MANIFEST...,\n\
+--load-snapshot FILE, --save-snapshot FILE, --save-nor FILE (XP4), --save-card FILE, --quantum N,\n\
+--mod MANIFEST...,\n\
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic, and for XP5\n\
 --manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...], --dump ADDR:LEN[;...],\n\
 --hash ADDR:LEN[;...].\n\
@@ -130,6 +131,7 @@ struct RunFlags {
     load_snapshot: Option<String>,
     save_snapshot: Option<String>,
     save_nor: Option<String>,
+    save_card: Option<String>,
     quantum: Option<usize>,
     mods: Vec<String>,
     patch: Option<String>,
@@ -158,7 +160,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 23] = [
+const VALUED: [&str; 24] = [
     "--camera",
     "--actions",
     "--seconds",
@@ -172,6 +174,7 @@ const VALUED: [&str; 23] = [
     "--load-snapshot",
     "--save-snapshot",
     "--save-nor",
+    "--save-card",
     "--quantum",
     "--mod",
     "--patch",
@@ -309,6 +312,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
     run.load_snapshot = take("--load-snapshot");
     run.save_snapshot = take("--save-snapshot");
     run.save_nor = take("--save-nor");
+    run.save_card = take("--save-card");
     run.patch = take("--patch");
     run.manifest = take("--manifest");
     run.watch_pcs = take("--watch-pcs");
@@ -669,6 +673,7 @@ fn run_exr2(boot_options: Boot) -> Result<Outcome, String> {
             ("dump", run.dump.is_some()),
             ("hash", run.hash.is_some()),
             ("save_nor", run.save_nor.is_some()),
+            ("save_card", run.save_card.is_some()),
         ],
     )?;
     boot_options.actions.refuse("EXR II", false, false)?;
@@ -857,7 +862,13 @@ fn run_exr2(boot_options: Boot) -> Result<Outcome, String> {
 
 fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     let run_options = boot_options.run.clone();
-    boot_options.refuse_run("XP5", &[("save_nor", run_options.save_nor.is_some())])?;
+    boot_options.refuse_run(
+        "XP5",
+        &[
+            ("save_nor", run_options.save_nor.is_some()),
+            ("save_card", run_options.save_card.is_some()),
+        ],
+    )?;
     boot_options.actions.refuse("XP5", true, false)?;
     if boot_options.camera.nand_image.is_some() {
         return Err("camera.nand_image does not apply to XP5 runs".into());
@@ -976,6 +987,7 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
     let load_snapshot = options.path(&run.load_snapshot);
     let save_snapshot = options.path(&run.save_snapshot);
     let save_nor = options.path(&run.save_nor);
+    let save_card = options.path(&run.save_card);
     let mut power_inputs = std::collections::VecDeque::from(if options.actions.power.is_empty() {
         Vec::new()
     } else {
@@ -1123,6 +1135,13 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
     if let Some(path) = save_nor {
         std::fs::write(&path, started.board.nor_medium()?)
             .map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    if let Some(path) = save_card {
+        let written = boot::media::save(&path, &started.board.card_medium()?)?;
+        eprintln!(
+            "FUJIMOD card {}: {written} nonzero sectors saved",
+            path.display()
+        );
     }
     if let Some(path) = screenshot {
         let shown = started.display_frames();
@@ -1388,6 +1407,32 @@ mod tests {
             .is_err()
         );
         assert!(parse_command(args(&["open", "--camera", "a.json", "--output", "out"])).is_err());
+    }
+
+    #[test]
+    fn save_card_takes_one_path_on_boot() {
+        let boot = arguments(
+            parse_command(args(&[
+                "boot",
+                "--camera",
+                "a.json",
+                "--save-card",
+                "card.img",
+            ]))
+            .unwrap(),
+        );
+        assert_eq!(boot.run.save_card.as_deref(), Some("card.img"));
+        assert!(parse_command(args(&["boot", "--camera", "a.json", "--save-card"])).is_err());
+        assert!(
+            parse_command(args(&[
+                "open",
+                "--camera",
+                "a.json",
+                "--save-card",
+                "card.img"
+            ]))
+            .is_err()
+        );
     }
 
     #[test]
