@@ -805,6 +805,18 @@
       ]
     },
     {
+      "id": "xt3-front-dial-press",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 2,
+          "pin": 2,
+          "active_level": false
+        }
+      ]
+    },
+    {
       "id": "xt3-usb",
       "kind": "usb",
       "signals": [
