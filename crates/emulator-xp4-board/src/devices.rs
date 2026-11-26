@@ -799,6 +799,9 @@ impl Devices {
         if let Some(raw) = wiring.raw {
             model = model.developing(raw)?;
         }
+        if let Some(site) = wiring.file_raw_site {
+            model = model.file_raw(site)?;
+        }
         if wiring.firmware_color {
             model = model.firmware_color()?;
         }
