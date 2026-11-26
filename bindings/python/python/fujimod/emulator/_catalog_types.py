@@ -4046,6 +4046,7 @@ class HardwareReset(TypedDict, total=False):
     temperature_input: NotRequired[ResetTemperatureInput | None]
     usb_cable: NotRequired[ResetUsbCable | None]
     usb_phy_input: NotRequired[ResetUsbPhy | None]
+    xp4_storage_dma_linked: NotRequired[ResetXp4StorageDmaLinked | None]
     zone_statistics: NotRequired[ResetZoneStatistics | None]
 
 
@@ -6121,6 +6122,11 @@ class ResetWords(TypedDict, total=False):
     name: Required[str]
     offset: Required[int]
     value: Required[int]
+
+
+class ResetXp4StorageDmaLinked(TypedDict, total=False):
+    basis: Required[str]
+    channels: Required[list[int]]
 
 
 class ResetZoneStatistics(TypedDict, total=False):

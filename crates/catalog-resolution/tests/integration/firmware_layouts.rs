@@ -136,3 +136,12 @@ fn xt3_discovery_inputs_release_the_x_t3_buttons() {
         assert_ne!(level >> pin & 1, 0, "{id} reads pressed at reset");
     }
 }
+
+#[test]
+fn xt3_raw_conversion_declares_storage_channel_one_as_linked() {
+    let linked = resting("xt3")
+        .xp4_storage_dma_linked
+        .expect("declared linked storage DMA channels");
+    assert_eq!(linked.channels, vec![1]);
+    assert!(linked.validate().is_ok());
+}
