@@ -70,6 +70,10 @@ def _snapshot_counters(board: object = _DEFAULT) -> None:
     board = _board() if board is _DEFAULT else board
     if board is None:
         return
+    # CPU exit counters exist only on emulated boards; hardware boards (a USB
+    # memory reader, for one) have no native core to count.
+    if getattr(board, "native", None) is None:
+        return
     try:
         snapshot = cast(_Attached, board).native.exit_counters()
     except RuntimeError:
