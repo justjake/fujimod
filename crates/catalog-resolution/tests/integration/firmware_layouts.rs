@@ -114,6 +114,7 @@ fn xt3_discovery_inputs_release_the_x_t3_buttons() {
         "xt3-rear-dial-press",
         "xt3-fn1-button",
         "xt3-fn2-button",
+        "xt3-front-dial-press",
     ] {
         let connection = body
             .connections
