@@ -543,9 +543,17 @@ pub(crate) fn build(
         return Err("movdc_packed10 needs a declared MOVDC output".to_owned());
     }
     if let Some((base, irq)) = dmp {
+        use fujimod_emulator_ip_dmp::smaph::PixmapReadback;
+
+        // XPP scanout consumes B,G,R,A pixmaps. XP4 uses A,B,G,R words.
+        let readback = if has_xpp_storage || boot_wiring.is_some() {
+            PixmapReadback::RotatesChannels
+        } else {
+            PixmapReadback::PreservesWords
+        };
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .dmp(base, irq)?;
+            .dmp(base, irq, readback)?;
     }
     for (base, pixel_ticks, first, second, layout, video, overlay) in lcdc {
         devices.get_or_insert_with(devices::Devices::empty).lcdc(
