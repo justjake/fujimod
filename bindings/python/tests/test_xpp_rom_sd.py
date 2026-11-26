@@ -68,18 +68,37 @@ def options() -> dict[str, object]:
     )
 
 
+def card_inputs(directory: str) -> list[tuple[str, bytes]]:
+    return [
+        (name, (Path(directory) / name).read_bytes())
+        for name in ("ffsys.bin", "ffboot.bin")
+    ]
+
+
+def boot_board(
+    rom: str, files: list[tuple[str, bytes]], terminal: int, *, strict: bool = False
+) -> native.Board:
+    config = options()
+    if strict:
+        # The shared XPP peripheral window used during ROM startup. The SD
+        # strap comes from the existing fixture, independently of GPIO levels.
+        config.update(
+            discovery=False, cbar=0xFFFF0000, gpio_base=0xFFF0C000, gpio=[0xFFFF] * 16
+        )
+    board = native.Board.from_xp4(json.dumps(config), card_files=files)
+    board.physical_write(0xFFF00000, Path(rom).read_bytes()[:0x8000])
+    board.watch_pcs([0, terminal])
+    return board
+
+
 @pytest.mark.skipif(
     not (ROM and CARD and TERMINAL),
     reason="needs FUJIMOD_XPP_ROM, FUJIMOD_XPP_CARD and FUJIMOD_XPP_TERMINAL",
 )
 def test_rom_loads_card_image_and_reaches_its_terminal_loop() -> None:
     assert ROM and CARD
-    files = [
-        (name, (Path(CARD) / name).read_bytes()) for name in ("ffsys.bin", "ffboot.bin")
-    ]
-    board = native.Board.from_xp4(json.dumps(options()), card_files=files)
-    board.physical_write(0xFFF00000, Path(ROM).read_bytes()[:0x8000])
-    board.watch_pcs([0, TERMINAL])
+    files = card_inputs(CARD)
+    board = boot_board(ROM, files, TERMINAL)
     reached: set[tuple[int, int]] = set()
     while sum(board.instructions) < 10_000_000:
         board.run(100_000, 1000, None, None)
@@ -90,3 +109,38 @@ def test_rom_loads_card_image_and_reaches_its_terminal_loop() -> None:
     assert (0, 0) in reached and (0, TERMINAL) in reached
     ffboot = files[1][1]
     assert bytes(board.physical_read(0, len(ffboot))) == ffboot
+
+
+@pytest.mark.skipif(
+    not (ROM and CARD) or TERMINAL,
+    reason="needs FUJIMOD_XPP_ROM and FUJIMOD_XPP_CARD for a firmware startup image",
+)
+def test_rom_loads_firmware_image_through_the_reset_vector() -> None:
+    assert ROM and CARD
+    files = card_inputs(CARD)
+    ffboot = files[1][1]
+    assert len(ffboot) >= 0x24
+    reset_entry = int.from_bytes(ffboot[0x20:0x24], "little")
+    assert 0 < reset_entry < len(ffboot) and reset_entry % 4 == 0
+    board = boot_board(ROM, files, reset_entry, strict=True)
+    milestones: dict[tuple[int, int], int] = {}
+    while sum(board.instructions) < 30_000_000:
+        board.run(50_000, 1000)
+        assert json.loads(board.failure()) is None
+        milestones = {
+            (entry["core"], entry["pc"]): sum(entry["instructions"])
+            for entry in json.loads(board.pc_entries())
+        }
+        if (0, reset_entry) in milestones:
+            break
+    handoff = milestones[(0, 0)]
+    assert milestones[(0, reset_entry)] == handoff + 1
+
+    # Replay to the reset-vector instruction, before the reset handler can
+    # clear memory or modify any of the bytes we want to check.
+    replay = boot_board(ROM, files, reset_entry, strict=True)
+    replay.run(handoff, 1000)
+    assert json.loads(replay.failure()) is None
+    assert sum(replay.instructions) == handoff
+    assert all(entry["pc"] != reset_entry for entry in json.loads(replay.pc_entries()))
+    assert bytes(replay.physical_read(0, len(ffboot))) == ffboot
