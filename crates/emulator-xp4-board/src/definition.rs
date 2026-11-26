@@ -402,6 +402,11 @@ pub struct StillEngine {
     /// `crate::still`). Absent, a pass writes nothing.
     #[serde(default)]
     pub raw: Option<crate::still::Raw>,
+    /// RECC with `raw` only: the X-Trans site (line, sample) of the first
+    /// sample of a RAW read back from a RAF file, which RAW conversion
+    /// develops (opt-in, see `crate::still`). Absent, such a band refuses.
+    #[serde(default)]
+    pub file_raw_site: Option<(u8, u8)>,
     /// RECC with `raw` only: its still bands develop with the color the
     /// firmware programs into its two color pages (opt-in, see
     /// `crate::still`). Absent, they develop with the declared sRGB law.
