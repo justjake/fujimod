@@ -728,7 +728,11 @@ fn run_exr2(boot_options: Boot) -> Result<Outcome, String> {
             .into_iter()
             .collect(),
         camera,
-        access_point: None,
+        access_point: boot_options
+            .camera
+            .access_point
+            .clone()
+            .map(serde_json::Value::Object),
         capability_reply: None,
         sd_card_transfer_ticks: first.transfer_ticks,
         card_layout: first.layout.clone(),
@@ -1173,6 +1177,11 @@ fn run_window(options: Boot) -> Result<Outcome, String> {
         },
         clock_seconds_2000: options.clock_seconds_2000,
         scene: options.scene.clone(),
+        access_point: options
+            .camera
+            .access_point
+            .clone()
+            .map(serde_json::Value::Object),
     };
     let selection = options.resolved.reference.clone();
     let camera = boot::open_request(options.resolved.clone(), request)?;

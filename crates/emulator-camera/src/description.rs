@@ -106,6 +106,7 @@ pub fn request(camera: &CameraDescription, base: &Path) -> Result<Request, Strin
         settings: camera.settings.clone(),
         clock_seconds_2000: camera.date.as_deref().map(clock_seconds).transpose()?,
         scene: camera.scene.as_deref().map(path),
+        access_point: camera.access_point.clone(),
         kept: Default::default(),
     })
 }
