@@ -4591,6 +4591,7 @@ type PeripheralPart = (
     | PeripheralPartVariant20
     | PeripheralPartVariant21
     | PeripheralPartVariant22
+    | PeripheralPartVariant23
 )
 
 
@@ -4622,6 +4623,10 @@ class PeripheralPartVariant13(TypedDict, total=False):
 
 
 class PeripheralPartVariant14(TypedDict, total=False):
+    kind: Required[Literal["icm42688-configuration-registers"]]
+
+
+class PeripheralPartVariant15(TypedDict, total=False):
     bits: Required[int]
     data_words: NotRequired[int | None]
     kind: Required[Literal["serial-command-registers"]]
@@ -4630,28 +4635,21 @@ class PeripheralPartVariant14(TypedDict, total=False):
     read_flag: NotRequired[int | None]
 
 
-class PeripheralPartVariant15(TypedDict, total=False):
+class PeripheralPartVariant16(TypedDict, total=False):
     kind: Required[Literal["unidentified-serial-device"]]
     miso_high: Required[bool]
 
 
-class PeripheralPartVariant16(TypedDict, total=False):
+class PeripheralPartVariant17(TypedDict, total=False):
     kind: Required[Literal["fuel-gauge"]]
 
 
-class PeripheralPartVariant17(TypedDict, total=False):
+class PeripheralPartVariant18(TypedDict, total=False):
     kind: Required[Literal["tmd2772-proximity"]]
 
 
-class PeripheralPartVariant18(TypedDict, total=False):
-    kind: Required[Literal["retained-registers"]]
-
-
 class PeripheralPartVariant19(TypedDict, total=False):
-    commands: Required[list[StabilizerCommand]]
-    kind: Required[Literal["stabilizer"]]
-    status: Required[int]
-    telemetry: Required[int]
+    kind: Required[Literal["retained-registers"]]
 
 
 class PeripheralPartVariant2(TypedDict, total=False):
@@ -4659,13 +4657,20 @@ class PeripheralPartVariant2(TypedDict, total=False):
 
 
 class PeripheralPartVariant20(TypedDict, total=False):
+    commands: Required[list[StabilizerCommand]]
+    kind: Required[Literal["stabilizer"]]
+    status: Required[int]
+    telemetry: Required[int]
+
+
+class PeripheralPartVariant21(TypedDict, total=False):
     command_prefix: Required[int]
     data_prefix: Required[int]
     kind: Required[Literal["command-data-output"]]
     payload_bytes: Required[int]
 
 
-class PeripheralPartVariant21(TypedDict, total=False):
+class PeripheralPartVariant22(TypedDict, total=False):
     erase_bytes: NotRequired[int | None]
     jedec_id: NotRequired[int | None]
     kind: Required[Literal["serial-nor-flash"]]
@@ -4673,7 +4678,7 @@ class PeripheralPartVariant21(TypedDict, total=False):
     sampling: NotRequired[NorSampling | None]
 
 
-class PeripheralPartVariant22(TypedDict, total=False):
+class PeripheralPartVariant23(TypedDict, total=False):
     jedec_id: NotRequired[int | None]
     kind: Required[Literal["serial-nand-flash"]]
     page_bytes: NotRequired[int | None]

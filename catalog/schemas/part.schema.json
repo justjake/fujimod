@@ -1764,6 +1764,20 @@
         },
         {
           "additionalProperties": false,
+          "description": "ICM-42688 configuration-register protocol.",
+          "properties": {
+            "kind": {
+              "const": "icm42688-configuration-registers",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Serial register file addressed by a command word, of unknown function.",
           "properties": {
             "bits": {
