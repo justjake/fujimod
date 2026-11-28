@@ -33,6 +33,9 @@ pub struct Monitors {
     /// same overlap question every block can compare it against the last
     /// answer instead of walking every slot again.
     reservations: u64,
+    /// Whether any owner holds a reservation, kept with `reservations` so
+    /// every store can ask without walking the slots.
+    live: bool,
     cores: BTreeMap<Owner, Slot>,
 }
 #[derive(Clone)]
@@ -84,12 +87,13 @@ impl Monitors {
     }
     pub fn unregister(&mut self, core: Owner) {
         self.cores.remove(&core);
+        self.bump_reservations();
     }
     pub fn reservation(&self, core: Owner) -> Option<Reservation> {
         self.cores.get(&core).and_then(|slot| slot.reservation)
     }
     pub fn active(&self) -> bool {
-        self.cores.values().any(|slot| slot.reservation.is_some())
+        self.live
     }
     /// Whether an owner other than `core` holds a reservation.
     pub fn active_except(&self, core: Owner) -> bool {
@@ -124,6 +128,7 @@ impl Monitors {
     }
     fn bump_reservations(&mut self) {
         self.reservations = self.reservations.wrapping_add(1);
+        self.live = self.cores.values().any(|slot| slot.reservation.is_some());
     }
     /// Changes whenever any owner's reservation changed.
     pub fn reservations(&self) -> u64 {

@@ -323,28 +323,38 @@ impl CoreShared {
     }
 
     fn observe_memory(&self, access: Access, addr: u32, size: i32, value: i64) {
-        let observers = self
+        type Observer = (unsafe fn(Access, u64, i32, i64, *mut c_void), *mut c_void);
+        // A callback may install or remove hooks, so collect the matching
+        // observers before calling any. Every store takes this path: keep the
+        // usual few on the stack.
+        let mut inline: [Option<Observer>; 4] = [None; 4];
+        let mut more = Vec::new();
+        for (index, observer) in self
             .observers
             .borrow()
             .iter()
-            .filter_map(|&(_, hook)| {
-                if let Hook::Memory {
+            .filter_map(|&(_, hook)| match hook {
+                Hook::Memory {
                     callback,
                     data,
                     range,
                     read,
                     write,
-                } = hook
-                    && ((access == Access::Write && write) || (access == Access::Read && read))
-                    && contains(range, addr.into())
+                } if ((access == Access::Write && write) || (access == Access::Read && read))
+                    && contains(range, addr.into()) =>
                 {
                     Some((callback, data))
-                } else {
-                    None
                 }
+                _ => None,
             })
-            .collect::<Vec<_>>();
-        for (callback, data) in observers {
+            .enumerate()
+        {
+            match inline.get_mut(index) {
+                Some(slot) => *slot = Some(observer),
+                None => more.push(observer),
+            }
+        }
+        for (callback, data) in inline.into_iter().flatten().chain(more) {
             unsafe { callback(access, addr.into(), size, value, data) };
         }
     }
