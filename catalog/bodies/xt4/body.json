@@ -6,23 +6,33 @@
   "dram_bytes": 536870912,
   "hardware": {
     "board": {
-      "dram_basis": "Declared catalog input."
+      "dram_basis": "Declared catalog input.",
+      "block_overrides": [
+        {
+          "block_id": "spi0",
+          "device": {
+            "model": "spi",
+            "parent_clock_ticks": 1,
+            "basis": "X-T4 2.12 configures serial channel n at 0xfff32000 + n * 0x1000 (0x0119f6f4) and reads channel 0 after REC once the GPIO inputs match a running X-T4. Its peer is not identified; the controller shifts the declared idle input line."
+          }
+        }
+      ]
     },
     "reset_inputs": {
       "adc_input": {
         "ambient_celsius": 25,
-        "basis": "Declared catalog input.",
+        "basis": "Channels 0-9 from the X-T4 2.12 loader boot-information block (+0x188..+0x1ac) of a running X-T4, read on 2026-11-26; channels 10-11 declared.",
         "samples": [
-          2048,
-          0,
-          0,
+          2471,
+          3615,
+          3624,
+          3474,
           4095,
-          0,
-          0,
-          0,
-          0,
-          2048,
-          0,
+          927,
+          4095,
+          2144,
+          338,
+          317,
           2048,
           0
         ],
@@ -33,42 +43,42 @@
         ]
       },
       "gpio_input": {
-        "basis": "GPIO port levels the X-T4 2.12 loader sampled at a power-on of a running X-T4 (boot-information words 0x00..0x3c of its kernel copy in RAM), taken with the service-entry keys held. Port 0 bits 0 and 1 (shutter S1/S2, active low as on the X-T3) are declared released. The firmware selects the firmware-update start from these levels (DISP/BACK held at power-on); all-zero levels read every active-low key as held and start it. The service-entry UP key is not located and may still read held.",
+        "basis": "GPIO port levels of a running X-T4 2.12 with no key held, read on the camera on 2026-11-26: every active-low key and the shutter S1/S2 inputs (port 0 bits 0 and 1) read released. Port 10 bit 8 is the card-detect input of SD card slot 2 (scanner input 5, active low; slot 1 is bit 4) and is declared high: the board has one SD card, in slot 1. Read low, the firmware starts slot 2 and waits for an SD card no host answers, so its REC initialization never completes and the REC screen ignores MENU.",
         "levels": [
-          30035,
-          16440,
+          5459,
+          16420,
           8138,
           527,
           384,
           0,
           23,
-          30712,
-          1137,
+          32760,
+          1136,
           248,
-          24064,
+          24320,
           256,
           72,
           1440,
           0,
-          252
+          254
         ]
       },
       "kernel_unit": "kernel",
       "loader_handoff": {
         "address": 68332,
-        "basis": "The X-T4 2.12 loader passes its 0x5d0-byte boot-information block in r1 from 0x10aec; the kernel copies it to 0x82adc. Words 0x00..0x3c are the sixteen GPIO port levels the loader samples at power-on and equal the declared GPIO input. The four flash setup words, ending with the NOR manufacturer byte 0x2c, match that copy in RAM read from a running X-T4 2.12. The cold boot reason and every other word stay synthetic.",
+        "basis": "The X-T4 2.12 loader passes its 0x5d0-byte boot-information block in r1 from 0x10aec; the kernel copies it to 0x82adc. Words 0x00..0x3c are the sixteen GPIO port levels the loader sampled at a power-on of a running X-T4 2.12 (2026-11-26), with port 10 bit 8 high for the empty SD card slot 2 as in the declared GPIO input. The four flash setup words, ending with the NOR manufacturer byte 0x2c, match that copy in RAM read from a running X-T4 2.12. The cold boot reason and every other word stay synthetic.",
         "fill": 0,
         "size": 1488,
         "words": [
           {
             "name": "GPIO port 0 levels at power-on",
             "offset": 0,
-            "value": 30035
+            "value": 5463
           },
           {
             "name": "GPIO port 1 levels at power-on",
             "offset": 4,
-            "value": 16440
+            "value": 16388
           },
           {
             "name": "GPIO port 2 levels at power-on",
@@ -93,12 +103,12 @@
           {
             "name": "GPIO port 7 levels at power-on",
             "offset": 28,
-            "value": 30712
+            "value": 32760
           },
           {
             "name": "GPIO port 8 levels at power-on",
             "offset": 32,
-            "value": 1137
+            "value": 1136
           },
           {
             "name": "GPIO port 9 levels at power-on",
@@ -108,7 +118,7 @@
           {
             "name": "GPIO port 10 levels at power-on",
             "offset": 40,
-            "value": 24064
+            "value": 24320
           },
           {
             "name": "GPIO port 11 levels at power-on",
@@ -124,6 +134,11 @@
             "name": "GPIO port 13 levels at power-on",
             "offset": 52,
             "value": 1440
+          },
+          {
+            "name": "GPIO port 14 levels at power-on",
+            "offset": 56,
+            "value": 8
           },
           {
             "name": "GPIO port 15 levels at power-on",
@@ -205,11 +220,15 @@
         ]
       },
       "spi_inputs": {
+        "0": {
+          "basis": "X-T4 2.12 reads serial channel 0 (0xfff32000) after REC once the GPIO inputs match a running X-T4; the peer is not identified, so its input line idles low like channels 3-5.",
+          "level": "low"
+        },
         "1": {
           "basis": "Declared catalog input.",
           "level": "low",
           "power_checksum_registers": {
-            "basis": "Four-byte checksum frames: X-T4 2.12 clocks each power-controller frame as four bytes, most significant first (0x011d4388): a seven-bit register with a write flag, a data word and a checksum byte that brings the byte sum to 0xff (0x011d52fc builds a read). The loader reads the eight-byte settings profile header from registers 31..34 and stores it at boot-information offset 0x148; the board serves the requested profile header there. Startup writes 0x0100 to register 18 and the settings and power code write registers 2, 31..34 and 39 back, so these are stored words. The stock loader that runs from flash before the kernel writes 0x7f00 to register 17, the value the firmware's power-register cache holds, so register 17 is declared a stored word too. The firmware reads register 0 through XOR 0x3407 (0x0225bdb0, 0x0225ef70); 0x3007 leaves only bit 0x400 active, which startup (0x01291324) needs to continue a boot with reason 4. Registers 2, 3, 4, 5, 14, 17, 29, 30, 39, 47..50, 64, 65, 67, 71, 72, 111..114 and 118..121 are the last values in the firmware's power-register cache, and 37, 38, 69 and 70 the values in its power-register shadow, in RAM of a running X-T4 2.12 read in USB service mode. Registers 35 (low) and 36 (high) are a seconds-since-2000 clock, declared stopped at zero. Physical values at power-on are not measured.",
+            "basis": "Four-byte checksum frames: X-T4 2.12 clocks each power-controller frame as four bytes, most significant first (0x011d4388): a seven-bit register with a write flag, a data word and a checksum byte that brings the byte sum to 0xff (0x011d52fc builds a read). The loader reads the eight-byte settings profile header from registers 31..34 and stores it at boot-information offset 0x148; the board serves the requested profile header there. Startup writes 0x0100 to register 18 and the settings and power code write registers 2, 31..34 and 39 back, so these are stored words. The stock loader that runs from flash before the kernel writes 0x7f00 to register 17, the value the firmware's power-register cache holds, so register 17 is declared a stored word too. The firmware reads register 0 through XOR 0x3407 (0x0225bdb0, 0x0225ef70); 0x3007 leaves only bit 0x400 active, which startup (0x01291324) needs to continue a boot with reason 4. Registers 2, 3, 4, 5, 14, 17, 29, 30, 39, 47..50, 64, 65, 67, 71, 72, 111..114 and 118..121 are the last values in the firmware's power-register cache, and 37, 38, 69 and 70 the values in its power-register shadow, in RAM of a running X-T4 2.12 read in USB service mode. Registers 3 and 48..50 were reread on a running X-T4 2.12 in shooting mode (2026-11-26) and declare those values. Registers 35 (low) and 36 (high) are a seconds-since-2000 clock, declared stopped at zero. Physical values at power-on are not measured.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -230,7 +249,7 @@
               "17": 32512,
               "2": 9761,
               "29": 65535,
-              "3": 641,
+              "3": 684,
               "30": 65535,
               "31": 0,
               "32": 0,
@@ -243,10 +262,10 @@
               "39": 3,
               "4": 0,
               "47": 2200,
-              "48": 484,
-              "49": 25622,
+              "48": 1672,
+              "49": 25676,
               "5": 0,
-              "50": 2970,
+              "50": 65535,
               "64": 0,
               "65": 0,
               "67": 160,
@@ -324,16 +343,16 @@
           "kind": "adc",
           "block_id": "adc",
           "samples": [
-            2048,
-            0,
-            0,
+            2471,
+            3615,
+            3624,
+            3474,
             4095,
-            0,
-            0,
-            0,
-            0,
-            2048,
-            0,
+            927,
+            4095,
+            2144,
+            338,
+            317,
             2048,
             0
           ]
@@ -342,22 +361,22 @@
           "kind": "gpio",
           "block_id": "gpio",
           "levels": [
-            3,
+            5459,
+            16420,
+            8138,
+            527,
+            384,
             0,
+            23,
+            32760,
+            1136,
+            248,
+            24320,
+            256,
+            72,
+            1440,
             0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
+            254
           ],
           "outputs": []
         },
@@ -373,6 +392,11 @@
           "source": "firmware_update",
           "erased_tail": null,
           "seeds": []
+        },
+        {
+          "kind": "serial_line",
+          "block_id": "spi0",
+          "idle_high": false
         },
         {
           "kind": "serial_line",
@@ -546,6 +570,13 @@
           ],
           "operation": "reset",
           "ticks": 8
+        },
+        {
+          "kind": "parent_clock",
+          "block_ids": [
+            "spi0"
+          ],
+          "ticks_per_parent": 1
         },
         {
           "kind": "parent_clock",
