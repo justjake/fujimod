@@ -156,9 +156,10 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
         0 | 1 => {
             let extra_transfer = body & 0x0e00_0090 == 0x0000_0090 && body & 0x60 != 0;
             if extra_transfer && rn != 15 && rd < 14 && (pre || !writeback) {
-                if pre && !writeback && body & 0x0e10_00d0 != 0x0000_00d0 {
-                    // A single transfer with no base update needs
-                    // neither a preflight callback nor a writeback rollback.
+                let single = body & 0x0e10_00d0 != 0x0000_00d0;
+                if single && !writeback && (pre || (unconditional && rn != rd)) {
+                    // For post-indexing, the transfer address is the old base.
+                    // A fault can recover it without a preflight callback.
                     2
                 } else if unconditional {
                     3
@@ -4063,6 +4064,52 @@ mod tests {
             .unwrap();
         let operands = [5678, 17 << 8, 1 << 8, 0];
         assert_eq!(run(true, 48, operands), run(false, 48, operands));
+    }
+
+    #[test]
+    fn native_post_indexed_halfword_matches_single_step_on_completion_and_fault() {
+        let run = |batch, address: u32| {
+            let cpu = Core::new(Model::CortexA7).unwrap();
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            cpu.map_zeroed(0x2000, 4096, 3).unwrap();
+            cpu.write_memory(0x2000, &0x8001u16.to_le_bytes()).unwrap();
+            for (index, word) in [
+                0xe3a0_0005u32, // mov r0, #5
+                0xe0d1_20f2,    // ldrsh r2, [r1], #2
+                0xe280_0007,    // add r0, r0, #7
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                cpu.write_memory(0x1000 + 4 * index as u64, &word.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.write_register(arm::CORE[1], &address.to_le_bytes())
+                .unwrap();
+            cpu.set_cpsr(0xd3).unwrap();
+            cpu.set_loop_window(batch).unwrap();
+            let outcome = cpu
+                .run(Run {
+                    begin: 0x1000,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(3),
+                })
+                .map(|_| ())
+                .map_err(|error| error.kind());
+            let registers =
+                [0, 1, 2, 15].map(|index| unsafe { ffi::dynarmic_get_reg(cpu.inst, index) });
+            (outcome, cpu.instruction_progress(), registers)
+        };
+        let mapped = run(true, 0x2000);
+        assert!(mapped.0.is_ok());
+        assert_eq!(mapped.1, Some(3));
+        assert_eq!(mapped.2, [12, 0x2002, 0xffff_8001, 0x100c]);
+        assert_eq!(mapped, run(false, 0x2000));
+        let unmapped = run(true, 0x4000);
+        assert_eq!(unmapped.0.unwrap_err(), "read-unmapped");
+        assert_eq!(unmapped.1, Some(1));
+        assert_eq!(unmapped, run(false, 0x4000));
     }
 
     #[test]
