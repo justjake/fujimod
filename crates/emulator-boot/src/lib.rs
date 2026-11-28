@@ -2369,7 +2369,7 @@ pub fn lcd_frames(
             .height
             .try_into()
             .map_err(|_| "frame height exceeds u32")?,
-        rgba,
+        rgba: rgba.into(),
     }])
 }
 
