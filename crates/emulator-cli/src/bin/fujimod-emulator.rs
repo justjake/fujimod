@@ -1019,10 +1019,10 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
         .map(|specification| boot::host::parse_stub(specification))
         .collect::<Result<Vec<_>, _>>()?;
     let stubbed = stubs.iter().map(|stub| stub.address).collect::<Vec<_>>();
-    if let Some(path) = load_snapshot {
-        started.load_snapshot(&path)?;
-    }
     let boot::application::Board::Shared(session) = &mut started.board;
+    if let Some(snapshot) = load_snapshot {
+        snapshot.restore(session)?;
+    }
     session.board.set_execution_policy(policy)?;
     session.board.install_discovery_callee_stubs(&stubs)?;
     let trace = trace_output

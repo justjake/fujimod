@@ -172,8 +172,6 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
         .map_err(|error| error.to_string())?;
     if let Some(engine) = request.engine {
         resolved.override_engine(engine)?;
-    } else {
-        fujimod_emulator_boot::prefer_dynarmic(&mut resolved)?;
     }
     if !matches!(resolved.start, RunStart::Loader | RunStart::Rom) {
         return Err("This camera cannot start from the firmware file alone.".into());
@@ -220,8 +218,9 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                 };
                 let mut camera = fujimod_emulator_boot::open_request(resolved, boot_request)
                     .inspect_err(|error| log_session(format!("session: {error}")))?;
-                if let Some(path) = request.load_snapshot {
-                    fujimod_emulator_boot::load_snapshot(&mut camera.session, &path)
+                if let Some(snapshot) = snapshot {
+                    snapshot
+                        .restore(&mut camera.session)
                         .inspect_err(|error| log_session(format!("session: {error}")))?;
                 }
                 log_session("session: camera opened");
