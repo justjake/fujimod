@@ -2154,7 +2154,7 @@ impl Board {
                     .map_err(|_| "exclusive monitors poisoned")?
                     .active();
             let need = StoreHookNeed {
-                concurrent_reservations: concurrent_windows && concurrent_monitor,
+                concurrent_reservations: false && concurrent_windows && concurrent_monitor,
                 watching,
                 reserved,
             };
