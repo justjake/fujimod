@@ -999,6 +999,8 @@ fn only_callbacks_failures_and_host_stops_pause_a_segment() {
         watch_or_observer_stop: false,
         interrupted_by_scheduler: false,
         failed: false,
+        data_fault: false,
+        thumb_settled: false,
         exit: None,
     };
     // A core that used up its turn lets a descheduled peer run its own turn
