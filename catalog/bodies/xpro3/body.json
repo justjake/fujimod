@@ -15,5 +15,12 @@
       "label": "2",
       "basis": "X-Pro3 specifications: two SD card slots (UHS-II)."
     }
-  ]
+  ],
+  "hardware": {
+    "profiles": {
+      "xpro3-discovery": {
+        "dram_basis": "This discovery profile makes no independent DRAM capacity qualification; a run configuration may declare a software address-space bound."
+      }
+    }
+  }
 }
