@@ -2,8 +2,8 @@
 //!
 //! The Board helpers in `translation_tests` call the walker directly; these
 //! cases execute real instructions on a running Unicorn core, so the refusal
-//! is the CPU's own stage-1 abort (surfaced as
-//! `Unhandled CPU exception (UC_ERR_EXCEPTION)`) rather than a walker string.
+//! is the CPU's own stage-1 abort, entered at the guest's EL1 vector with the
+//! architectural ESR_EL1/FAR_EL1/ELR_EL1/SPSR_EL1, rather than a walker string.
 //! Configurations the walker refuses before any fetch has no running-core
 //! analog, so those are proven through `guest_physical`, which exercises the
 //! same walker the Board uses. Every single-page denied case asserts the
@@ -20,15 +20,15 @@
 //! | TCR_EL1 `0x4010` (TG0 64K, T0SZ 16), leaf `0x407` | store | accepted | `a_running_core_stores_through_a_64k_page` |
 //! | TCR_EL1 `0x8020_0020` (TG1 4K, T1SZ 32), VA bit 55 set, TTBR1_EL1 | fetch + store | accepted | `a_running_core_executes_from_a_ttbr1_page` |
 //! | two writable `0x407` leaves | `stp` across page boundary | accepted | `a_cross_page_store_pair_spans_two_writable_pages` |
-//! | leaf `0x487` (AP[2]) on second page | `stp` spans into it | `Unhandled CPU exception (UC_ERR_EXCEPTION)`; first half commits, RO page untouched | `a_cross_page_store_pair_into_a_read_only_page_is_refused` |
-//! | EL0 (pstate 0), leaf `0x40000000000447` (UXN) | fetch | `Unhandled CPU exception (UC_ERR_EXCEPTION)` | `a_fetch_from_a_uxn_page_is_refused_at_el0` |
-//! | EL1, leaf `0x407 \| (1<<53)` (PXN) | fetch | `Unhandled CPU exception (UC_ERR_EXCEPTION)` | `a_fetch_from_a_pxn_page_is_refused_at_el1` |
-//! | SCTLR_EL1 `1 \| (1<<19)` (WXN), writable leaf `0x407` | fetch | `Unhandled CPU exception (UC_ERR_EXCEPTION)` | `a_fetch_from_a_writable_page_is_refused_under_wxn` |
-//! | leaf `0x487` (AP[2]) | store | `Unhandled CPU exception (UC_ERR_EXCEPTION)` | `a_write_to_a_read_only_page_is_refused_without_side_effect` |
-//! | leaf `0x3` (access flag clear) | fetch | `Unhandled CPU exception (UC_ERR_EXCEPTION)` | `a_fetch_with_a_clear_access_flag_is_refused` |
-//! | leaf `0x3` (access flag clear) | store | `Unhandled CPU exception (UC_ERR_EXCEPTION)` | `a_store_to_a_clear_access_flag_page_is_refused` |
-//! | EL1 PAN (pstate `4 \| (1<<22)`), leaf `0x447` (AP[1]) | store | `Unhandled CPU exception (UC_ERR_EXCEPTION)` | `an_el1_write_to_a_user_page_is_refused_under_pan` |
-//! | EL1 PAN (pstate `4 \| (1<<22)`), leaf `0x447` (AP[1]) | load | `Unhandled CPU exception (UC_ERR_EXCEPTION)` | `an_el1_read_of_a_user_page_is_refused_under_pan` |
+//! | leaf `0x487` (AP[2]) on second page | `stp` spans into it | EL1 abort; first half commits, RO page untouched | `a_cross_page_store_pair_into_a_read_only_page_is_refused` |
+//! | EL0 (pstate 0), leaf `0x40000000000447` (UXN) | fetch | EL1 abort | `a_fetch_from_a_uxn_page_is_refused_at_el0` |
+//! | EL1, leaf `0x407 \| (1<<53)` (PXN) | fetch | EL1 abort | `a_fetch_from_a_pxn_page_is_refused_at_el1` |
+//! | SCTLR_EL1 `1 \| (1<<19)` (WXN), writable leaf `0x407` | fetch | EL1 abort | `a_fetch_from_a_writable_page_is_refused_under_wxn` |
+//! | leaf `0x487` (AP[2]) | store | EL1 abort | `a_write_to_a_read_only_page_is_refused_without_side_effect` |
+//! | leaf `0x3` (access flag clear) | fetch | EL1 abort | `a_fetch_with_a_clear_access_flag_is_refused` |
+//! | leaf `0x3` (access flag clear) | store | EL1 abort | `a_store_to_a_clear_access_flag_page_is_refused` |
+//! | EL1 PAN (pstate `4 \| (1<<22)`), leaf `0x447` (AP[1]) | store | EL1 abort | `an_el1_write_to_a_user_page_is_refused_under_pan` |
+//! | EL1 PAN (pstate `4 \| (1<<22)`), leaf `0x447` (AP[1]) | load | EL1 abort | `an_el1_read_of_a_user_page_is_refused_under_pan` |
 //! | TCR_EL1 `0xc020` (TG0 3) | fetch | `reserved AArch64 translation granule` | `the_walker_refuses_a_reserved_granule` |
 //! | TCR_EL1 `0x20 \| (1<<59)` (DS) | fetch | `AArch64 Fetch at 0x10000: unsupported TCR translation extension` | `the_walker_refuses_an_unsupported_tcr_extension` |
 //! | TCR_EL1 `0xa0` (EPD0) | fetch | `AArch64 Fetch at 0x10000: translation table walks disabled` | `the_walker_refuses_translation_walks_disabled` |
@@ -233,21 +233,63 @@ fn run(board: &mut Board, code_va: u64, code_pa: u64, program: &[u32]) -> Result
     board.run_until(program.len() as u64, 1).map(|_| ())
 }
 
-/// The exact running-core refusal for an instruction fetch that never happened.
-fn fetch_failure(code_va: u64) -> String {
-    format!(
-        "CPU0 backend at PC {code_va:#x}, LR 0x0, instruction unavailable, X0 0x0: \
-         Unhandled CPU exception (UC_ERR_EXCEPTION)"
-    )
+/// EL1 vector page every faulting case maps: `b .` at each synchronous
+/// entry. Read-only, so it stays executable under WXN.
+const VECTOR_VA: u64 = 0x3_0000;
+const VECTOR_PA: u64 = 0x9000;
+const VECTOR_LEAF: (u64, u64, u64) = (VECTOR_VA, VECTOR_PA, READ_ONLY);
+
+/// The guest's view of an entered synchronous abort.
+#[derive(Debug, PartialEq, Eq)]
+struct Abort {
+    pc: u64,
+    esr: u64,
+    far: u64,
+    elr: u64,
+    spsr: u64,
 }
 
-/// The exact running-core refusal for a data access that faulted at `pc`.
-fn data_failure(pc: u64, instruction: u32) -> String {
-    format!(
-        "CPU0 backend at PC {pc:#x}, LR 0x0, instruction {instruction:#010x}, X0 0x0: \
-         Unhandled CPU exception (UC_ERR_EXCEPTION)"
-    )
+/// Run `program` until its abort enters the guest vectors installed here.
+fn run_to_abort(board: &mut Board, code_va: u64, code_pa: u64, program: &[u32]) -> Abort {
+    for offset in [0, 0x200, 0x400] {
+        board
+            .write_physical(VECTOR_PA + offset, &0x1400_0000u32.to_le_bytes())
+            .unwrap();
+    }
+    sys(board, "VBAR_EL1", VECTOR_VA);
+    let spsr = board.read_register(0, Register::Pstate).unwrap();
+    run(board, code_va, code_pa, program).unwrap();
+    // The vector's `b .` then spins until the instruction budget ends.
+    board.run_until(program.len() as u64 + 8, 1).unwrap();
+    let read = |name| board.read_register(0, register(name)).unwrap();
+    let abort = Abort {
+        pc: board.read_register(0, Register::Pc).unwrap(),
+        esr: read("ESR_EL1"),
+        far: read("FAR_EL1"),
+        elr: read("ELR_EL1"),
+        spsr: read("SPSR_EL1"),
+    };
+    assert_eq!(abort.spsr, spsr, "SPSR_EL1 holds the interrupted PSTATE");
+    abort
 }
+
+/// ESR_EL1 for an instruction abort: EC 0x20 from EL0, 0x21 from EL1.
+fn instruction_abort(el0: bool, status: u64) -> u64 {
+    (if el0 { 0x20 } else { 0x21 }) << 26 | 1 << 25 | status
+}
+
+/// ESR_EL1 for an EL1 data abort, WnR set for a store.
+fn data_abort(write: bool, status: u64) -> u64 {
+    0x25 << 26 | 1 << 25 | (write as u64) << 6 | status
+}
+
+/// Fault status codes at lookup level 3.
+const PERMISSION_L3: u64 = 0x0f;
+const ACCESS_FLAG_L3: u64 = 0x0b;
+/// The vector of a synchronous abort from EL0 (lower EL, AArch64), and from
+/// EL1 with SP_EL0 (`pstate` 4 here).
+const LOWER_EL_VECTOR: u64 = VECTOR_VA + 0x400;
+const CURRENT_EL_SP0_VECTOR: u64 = VECTOR_VA;
 
 // 4 KiB, 32-bit VA geometry shared by the TTBR0 execution cases.
 fn geo4() -> Geometry {
@@ -271,6 +313,7 @@ fn translated4(data_leaf: u64, el0: bool) -> Board {
         &[
             (CODE_VA, CODE_PA, if el0 { USER_UXN } else { NORMAL }),
             (DATA_VA, DATA_PA, data_leaf),
+            VECTOR_LEAF,
         ],
         el0,
     );
@@ -399,15 +442,21 @@ fn a_cross_page_store_pair_into_a_read_only_page_is_refused() {
             (CODE_VA, CODE_PA, NORMAL),
             (0x2_0000, DATA_PA, NORMAL),
             (0x2_1000, next_pa, READ_ONLY),
+            VECTOR_LEAF,
         ],
         false,
     );
     let program = stp_program(span_va);
-    let failure = run(&mut board, CODE_VA, CODE_PA, &program).unwrap_err();
+    let abort = run_to_abort(&mut board, CODE_VA, CODE_PA, &program);
     assert_eq!(
-        failure,
-        data_failure(CODE_VA + 4 * (program.len() as u64 - 1), 0xa900_0c22),
-        "the pair spans a writable page then a read-only page"
+        abort,
+        Abort {
+            pc: CURRENT_EL_SP0_VECTOR,
+            esr: data_abort(true, PERMISSION_L3),
+            far: 0x2_1000,
+            elr: CODE_VA + 4 * (program.len() as u64 - 1),
+            spsr: abort.spsr,
+        }
     );
     // A page-crossing store is not architecturally atomic: the first half
     // commits before the second page's permission fault.
@@ -419,8 +468,17 @@ fn a_cross_page_store_pair_into_a_read_only_page_is_refused() {
 fn a_fetch_from_a_uxn_page_is_refused_at_el0() {
     let mut board = translated4(NORMAL, true);
     let program = store_program(DATA_VA);
-    let failure = run(&mut board, CODE_VA, CODE_PA, &program).unwrap_err();
-    assert_eq!(failure, fetch_failure(CODE_VA));
+    let abort = run_to_abort(&mut board, CODE_VA, CODE_PA, &program);
+    assert_eq!(
+        abort,
+        Abort {
+            pc: LOWER_EL_VECTOR,
+            esr: instruction_abort(true, PERMISSION_L3),
+            far: CODE_VA,
+            elr: CODE_VA,
+            spsr: abort.spsr,
+        }
+    );
     assert_eq!(
         word(&board, DATA_PA),
         0,
@@ -437,12 +495,25 @@ fn a_fetch_from_a_pxn_page_is_refused_at_el1() {
         "TTBR0_EL1",
         TCR4,
         1,
-        &[(CODE_VA, CODE_PA, PXN), (DATA_VA, DATA_PA, NORMAL)],
+        &[
+            (CODE_VA, CODE_PA, PXN),
+            (DATA_VA, DATA_PA, NORMAL),
+            VECTOR_LEAF,
+        ],
         false,
     );
     let program = store_program(DATA_VA);
-    let failure = run(&mut board, CODE_VA, CODE_PA, &program).unwrap_err();
-    assert_eq!(failure, fetch_failure(CODE_VA));
+    let abort = run_to_abort(&mut board, CODE_VA, CODE_PA, &program);
+    assert_eq!(
+        abort,
+        Abort {
+            pc: CURRENT_EL_SP0_VECTOR,
+            esr: instruction_abort(false, PERMISSION_L3),
+            far: CODE_VA,
+            elr: CODE_VA,
+            spsr: abort.spsr,
+        }
+    );
     assert_eq!(
         word(&board, DATA_PA),
         0,
@@ -459,12 +530,25 @@ fn a_fetch_from_a_writable_page_is_refused_under_wxn() {
         "TTBR0_EL1",
         TCR4,
         1 | (1 << 19),
-        &[(CODE_VA, CODE_PA, NORMAL), (DATA_VA, DATA_PA, NORMAL)],
+        &[
+            (CODE_VA, CODE_PA, NORMAL),
+            (DATA_VA, DATA_PA, NORMAL),
+            VECTOR_LEAF,
+        ],
         false,
     );
     let program = store_program(DATA_VA);
-    let failure = run(&mut board, CODE_VA, CODE_PA, &program).unwrap_err();
-    assert_eq!(failure, fetch_failure(CODE_VA));
+    let abort = run_to_abort(&mut board, CODE_VA, CODE_PA, &program);
+    assert_eq!(
+        abort,
+        Abort {
+            pc: CURRENT_EL_SP0_VECTOR,
+            esr: instruction_abort(false, PERMISSION_L3),
+            far: CODE_VA,
+            elr: CODE_VA,
+            spsr: abort.spsr,
+        }
+    );
     assert_eq!(
         word(&board, DATA_PA),
         0,
@@ -476,8 +560,17 @@ fn a_fetch_from_a_writable_page_is_refused_under_wxn() {
 fn a_write_to_a_read_only_page_is_refused_without_side_effect() {
     let mut board = translated4(READ_ONLY, false);
     let program = store_program(DATA_VA);
-    let failure = run(&mut board, CODE_VA, CODE_PA, &program).unwrap_err();
-    assert_eq!(failure, data_failure(CODE_VA + 12, 0xf900_0022));
+    let abort = run_to_abort(&mut board, CODE_VA, CODE_PA, &program);
+    assert_eq!(
+        abort,
+        Abort {
+            pc: CURRENT_EL_SP0_VECTOR,
+            esr: data_abort(true, PERMISSION_L3),
+            far: DATA_VA,
+            elr: CODE_VA + 12,
+            spsr: abort.spsr,
+        }
+    );
     assert_eq!(
         word(&board, DATA_PA),
         0,
@@ -497,12 +590,22 @@ fn a_fetch_with_a_clear_access_flag_is_refused() {
         &[
             (CODE_VA, CODE_PA, ACCESS_FLAG_CLEAR),
             (DATA_VA, DATA_PA, NORMAL),
+            VECTOR_LEAF,
         ],
         false,
     );
     let program = store_program(DATA_VA);
-    let failure = run(&mut board, CODE_VA, CODE_PA, &program).unwrap_err();
-    assert_eq!(failure, fetch_failure(CODE_VA));
+    let abort = run_to_abort(&mut board, CODE_VA, CODE_PA, &program);
+    assert_eq!(
+        abort,
+        Abort {
+            pc: CURRENT_EL_SP0_VECTOR,
+            esr: instruction_abort(false, ACCESS_FLAG_L3),
+            far: CODE_VA,
+            elr: CODE_VA,
+            spsr: abort.spsr,
+        }
+    );
     assert_eq!(
         word(&board, DATA_PA),
         0,
@@ -522,12 +625,22 @@ fn a_store_to_a_clear_access_flag_page_is_refused() {
         &[
             (CODE_VA, CODE_PA, NORMAL),
             (DATA_VA, DATA_PA, ACCESS_FLAG_CLEAR),
+            VECTOR_LEAF,
         ],
         false,
     );
     let program = store_program(DATA_VA);
-    let failure = run(&mut board, CODE_VA, CODE_PA, &program).unwrap_err();
-    assert_eq!(failure, data_failure(CODE_VA + 12, 0xf900_0022));
+    let abort = run_to_abort(&mut board, CODE_VA, CODE_PA, &program);
+    assert_eq!(
+        abort,
+        Abort {
+            pc: CURRENT_EL_SP0_VECTOR,
+            esr: data_abort(true, ACCESS_FLAG_L3),
+            far: DATA_VA,
+            elr: CODE_VA + 12,
+            spsr: abort.spsr,
+        }
+    );
     assert_eq!(word(&board, DATA_PA), 0);
 }
 
@@ -540,15 +653,28 @@ fn an_el1_write_to_a_user_page_is_refused_under_pan() {
         "TTBR0_EL1",
         TCR4,
         1,
-        &[(CODE_VA, CODE_PA, NORMAL), (DATA_VA, DATA_PA, USER_RW)],
+        &[
+            (CODE_VA, CODE_PA, NORMAL),
+            (DATA_VA, DATA_PA, USER_RW),
+            VECTOR_LEAF,
+        ],
         false,
     );
     board
         .write_register(0, Register::Pstate, 4 | (1 << 22))
         .unwrap();
     let program = store_program(DATA_VA);
-    let failure = run(&mut board, CODE_VA, CODE_PA, &program).unwrap_err();
-    assert_eq!(failure, data_failure(CODE_VA + 12, 0xf900_0022));
+    let abort = run_to_abort(&mut board, CODE_VA, CODE_PA, &program);
+    assert_eq!(
+        abort,
+        Abort {
+            pc: CURRENT_EL_SP0_VECTOR,
+            esr: data_abort(true, PERMISSION_L3),
+            far: DATA_VA,
+            elr: CODE_VA + 12,
+            spsr: abort.spsr,
+        }
+    );
     assert_eq!(word(&board, DATA_PA), 0);
 }
 
@@ -561,17 +687,27 @@ fn an_el1_read_of_a_user_page_is_refused_under_pan() {
         "TTBR0_EL1",
         TCR4,
         1,
-        &[(CODE_VA, CODE_PA, NORMAL), (DATA_VA, DATA_PA, USER_RW)],
+        &[
+            (CODE_VA, CODE_PA, NORMAL),
+            (DATA_VA, DATA_PA, USER_RW),
+            VECTOR_LEAF,
+        ],
         false,
     );
     board
         .write_register(0, Register::Pstate, 4 | (1 << 22))
         .unwrap();
     let program = load_program(DATA_VA);
-    let failure = run(&mut board, CODE_VA, CODE_PA, &program).unwrap_err();
+    let abort = run_to_abort(&mut board, CODE_VA, CODE_PA, &program);
     assert_eq!(
-        failure,
-        data_failure(CODE_VA + 4 * (program.len() as u64 - 1), 0xf940_0022)
+        abort,
+        Abort {
+            pc: CURRENT_EL_SP0_VECTOR,
+            esr: data_abort(false, PERMISSION_L3),
+            far: DATA_VA,
+            elr: CODE_VA + 4 * (program.len() as u64 - 1),
+            spsr: abort.spsr,
+        }
     );
     assert_eq!(board.read_register(0, Register::X(2)).unwrap(), 0);
 }

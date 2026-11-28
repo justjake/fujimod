@@ -212,12 +212,12 @@ impl Core {
             if std::env::var_os("FUJIMOD_A64_ALL_STORES").is_none() {
                 e.cpu.set_page_hooks(true)?;
             }
-            if a32 {
-                e.cpu.install_hook(Hook::Exception {
-                    callback: exception,
-                    data,
-                })?;
-            }
+            // Guest aborts enter the guest's own vectors: ARMv7-A after the
+            // run, AArch64 at EL1 through arm64::enter_abort.
+            e.cpu.install_hook(Hook::Exception {
+                callback: exception,
+                data,
+            })?;
         }
         Ok(Self { execution: e })
     }
@@ -758,7 +758,11 @@ unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
                 arm::Exception::PrefetchAbort | arm::Exception::DataAbort
             )
         {
-            return Err(format!("unmodeled ARMv7-A exception {exception:?}"));
+            return Err(if e.a32 {
+                format!("unmodeled ARMv7-A exception {exception:?}")
+            } else {
+                format!("unmodeled AArch64 exception {exception:?}")
+            });
         }
         e.settle(
             e.tail(
