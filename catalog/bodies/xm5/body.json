@@ -99,6 +99,8 @@
       }
     ],
     "polled_serial_blocks": [
+      "spi2",
+      "spi3",
       "spi4",
       "spi8"
     ],
@@ -120,6 +122,18 @@
         "controller_id": "spi4",
         "connection_id": "serial-command-16-read-burst-spi4-bus",
         "select_connection_id": "serial-command-16-read-burst-spi4-select"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi3",
+        "connection_id": "unidentified-serial-device-spi3-bus",
+        "select_connection_id": "unidentified-serial-device-spi3-select"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi2",
+        "connection_id": "unidentified-serial-device-spi2-bus",
+        "select_connection_id": "unidentified-serial-device-spi2-select"
       }
     ],
     "gpio_feedback": [
@@ -232,6 +246,38 @@
           "active_level": false
         }
       ]
+    },
+    {
+      "id": "unidentified-serial-device-spi3-bus",
+      "kind": "control"
+    },
+    {
+      "id": "unidentified-serial-device-spi3-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 4,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "unidentified-serial-device-spi2-bus",
+      "kind": "control"
+    },
+    {
+      "id": "unidentified-serial-device-spi2-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 6,
+          "active_level": false
+        }
+      ]
     }
   ],
   "parts": [
@@ -241,7 +287,8 @@
     "control-bus-device-68",
     "serial-command-8-mode3",
     "xm5-image-sensor",
-    "serial-command-16-read-burst"
+    "serial-command-16-read-burst",
+    "unidentified-serial-device"
   ],
   "wiring": [
     {
