@@ -137,6 +137,7 @@ impl Board {
                     base: physical,
                     published_reads: Vec::new(),
                     published_hits: std::cell::Cell::new(0),
+                    stores_clear_reservations_only: std::cell::Cell::new(false),
                 })
             });
             let data = (&**binding as *const Binding).cast_mut().cast();
