@@ -234,7 +234,7 @@ impl Profile {
                 (address >= v.address && end <= v.address + v.size as u64)
                     .then(|| v.physical + address - v.address)
             })
-            .ok_or("M-profile exclusive/write is outside checked RAM views".into())
+            .ok_or_else(|| "M-profile exclusive/write is outside checked RAM views".into())
     }
     pub(super) fn clear_exclusive(&self) -> Result<(), String> {
         self.domain
