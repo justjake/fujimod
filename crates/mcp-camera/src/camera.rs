@@ -714,7 +714,7 @@ mod tests {
 
         if dynarmic {
             let mut legacy = x70("stock").camera_request().unwrap();
-            legacy.camera.cpu_backend = Some(fujimod_catalog_configuration::RunCpuBackend::Unicorn);
+            legacy.camera.cpu_backend = Some(fujimod_catalog_resolution::RunCpuBackend::Unicorn);
             let library = Library::from_env().unwrap();
             let saved = open_camera(&library, &StateDir::from_env(), legacy).unwrap();
             let file = directory.join("unicorn.snapshot");

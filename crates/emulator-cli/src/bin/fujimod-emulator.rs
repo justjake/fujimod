@@ -1510,7 +1510,7 @@ mod tests {
             let mut request =
                 emulator::Request::new(body, emulator::FirmwareChoice::parse(Some(version)));
             request.run_to_rec = false;
-            let backend = |request| {
+            let backend = |request: &emulator::Request| {
                 emulator::plan(&library, request)
                     .unwrap()
                     .resolved
