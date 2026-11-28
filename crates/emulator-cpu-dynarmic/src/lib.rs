@@ -448,6 +448,7 @@ struct CoreShared {
     compiled_descriptors: RefCell<HashMap<usize, BTreeSet<u32>>>,
     control_flushes: Cell<u64>,
     mmu_context: Cell<Option<TranslationContext>>,
+    batch_memory_control: Cell<Option<ffi::DynarmicMemoryControl>>,
     contexts: RefCell<Vec<TranslationContext>>,
     fault_hooks: RefCell<Vec<FaultHook>>,
     next_hook_id: Cell<usize>,
@@ -677,6 +678,12 @@ impl CoreShared {
         self.walk_descriptors(address, 1, access, descriptor)
     }
 
+    fn read_memory_control(&self) -> ffi::DynarmicMemoryControl {
+        let mut control = ffi::DynarmicMemoryControl::default();
+        unsafe { ffi::dynarmic_memory_control(self.inst.get(), &mut control) };
+        control
+    }
+
     fn walk_descriptors(
         &self,
         address: u32,
@@ -684,9 +691,12 @@ impl CoreShared {
         access: Access,
         mut descriptor: impl FnMut(*const [u8; 4], u32),
     ) -> Result<Result<u64, u32>, String> {
-        let inst = self.inst.get();
-        let mut control = ffi::DynarmicMemoryControl::default();
-        unsafe { ffi::dynarmic_memory_control(inst, &mut control) };
+        let control = if self.batching.get() {
+            self.batch_memory_control.get()
+        } else {
+            None
+        }
+        .unwrap_or_else(|| self.read_memory_control());
         let ffi::DynarmicMemoryControl {
             sctlr,
             ttbr0,
@@ -786,8 +796,9 @@ impl CoreShared {
         let revision = self.code_visibility.0.revision.get();
         let mut recycle_contexts = false;
         if read_context {
-            let mut control = ffi::DynarmicMemoryControl::default();
-            unsafe { ffi::dynarmic_memory_control(self.inst.get(), &mut control) };
+            let mut control = self.read_memory_control();
+            // A native batch ends before an instruction can change memory permissions.
+            self.batch_memory_control.set(Some(control));
             let vfp_enabled = fpexc != 0 && status::vfp_permitted(control.cpacr, control.cpsr);
             control.cpacr = 0;
             // Key the native translations by the inputs the short-descriptor
@@ -1716,6 +1727,7 @@ impl Core {
             compiled_descriptors: RefCell::new(HashMap::new()),
             control_flushes: Cell::new(0),
             mmu_context: Default::default(),
+            batch_memory_control: Cell::new(None),
             contexts: Default::default(),
             fault_hooks: RefCell::new(Vec::new()),
             next_hook_id: Cell::new(0),
