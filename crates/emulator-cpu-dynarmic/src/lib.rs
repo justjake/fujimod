@@ -3978,7 +3978,10 @@ mod tests {
                 );
             }
         }
-        assert!(cpu.loops.skipped.get() > 0);
+        let skipped = cpu.loops.skipped.get();
+        run(true, 34, 0x4ff8);
+        // This budget ends before the branch following the copy can run.
+        assert!(cpu.loops.skipped.get() > skipped);
     }
 
     #[test]
