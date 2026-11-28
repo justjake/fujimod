@@ -1,6 +1,6 @@
-//! Concurrent CPU windows with owner-only device and memory barriers.
+//! Concurrent CPU windows with owner-serviced callbacks.
 use super::*;
-use fujimod_emulator_cpu::{Clock, ExecutionError, Fault, Model, RunStatus, RunToken};
+use fujimod_emulator_cpu::{Clock, ExecutionError, Fault, Model, RunStatus, RunToken, RunWakeup};
 use std::time::Instant;
 
 #[cfg(test)]
@@ -69,16 +69,14 @@ impl Epoch {
     pub(super) fn room(&self, core: usize) -> u64 {
         self.limit.saturating_sub(self.progress[core])
     }
-    /// Whether the cohort runs another segment. It ends when its first core
-    /// reaches the limit: a peer that executed less does not run on alone,
-    /// because shared memory shows it every store the exhausted cores made
-    /// while those cores cannot answer. A core that leaves a flag rendezvous
-    /// and clears the flags for its next round would then strand a peer that
-    /// set its flag but had not yet read the others, as firmware cross-core
-    /// cache maintenance does. The shortfall is forfeited, as by a slower
-    /// core; the next epoch starts every core together at the frontier.
+    /// End the epoch when the first core reaches the limit. The rest of the
+    /// cohort starts its next turn together so one peer cannot remain parked
+    /// while another is waiting for it in a memory rendezvous.
     pub(super) fn open(&self, cores: &[usize]) -> bool {
         cores.iter().all(|&core| self.room(core) > 0)
+    }
+    pub(super) fn limit(&self) -> u64 {
+        self.limit
     }
     fn clock(&self, core: usize) -> Result<Clock, String> {
         self.clock.after(self.progress[core])
@@ -112,6 +110,49 @@ struct Entry {
     exit: Option<Exit>,
 }
 
+/// The active owner callback can keep peers running until it needs to
+/// publish a cross-core effect or access shared backing memory.
+pub(super) struct CallbackPeers {
+    issuer: (usize, RunToken),
+    running: Vec<(usize, RunToken)>,
+    wakeup: RunWakeup,
+    parked: Cell<bool>,
+}
+
+impl CallbackPeers {
+    pub(super) fn is_parked(&self) -> bool {
+        self.parked.get()
+    }
+
+    pub(super) fn is_running(&self, core: usize) -> bool {
+        !self.parked.get() && self.running.iter().any(|&(peer, _)| peer == core)
+    }
+
+    pub(super) fn park(&self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
+        if self.parked.get() {
+            return Ok(());
+        }
+        for &(core, token) in self.running.iter().chain(std::iter::once(&self.issuer)) {
+            cpus[core].request_pause(token).map_err(|e| e.to_string())?;
+        }
+        loop {
+            let generation = self.wakeup.generation();
+            let mut running = false;
+            for &(core, token) in &self.running {
+                running |= matches!(
+                    cpus[core].poll_run(token).map_err(|e| e.to_string())?,
+                    RunStatus::Running
+                );
+            }
+            if !running {
+                self.parked.set(true);
+                return Ok(());
+            }
+            self.wakeup.wait_for_change(generation);
+        }
+    }
+}
+
 impl State {
     pub(super) fn account_interactive(&mut self, core: usize, delta: u64) -> Result<(), String> {
         let epoch = self
@@ -130,8 +171,7 @@ impl State {
 }
 
 impl Board {
-    /// Every return joins started runs, including failures. A pending callback
-    /// is a parked CPU, not permission to touch devices while a peer executes.
+    /// Every return joins started runs, including failures.
     pub(super) fn interactive_window(
         &mut self,
         cores: &[usize],
@@ -351,6 +391,10 @@ impl Board {
         mprofile: Option<usize>,
     ) -> Result<(), String> {
         let mut entries = Vec::with_capacity(prepared.len());
+        let in_place = prepared.iter().all(|&(core, ..)| {
+            let cpu = &self.cpus[core];
+            cpu.model() == Model::ArmV8A && cpu.features().shared_physical_maps
+        });
         let mut error = None;
         for (core, pc, start_instructions, instruction_limit, boundary, request) in prepared {
             let cpu = &self.cpus[core];
@@ -432,7 +476,27 @@ impl Board {
                     }
                 }
             }
-            if !barrier && (error.is_some() || entries.iter().any(|e| e.done || e.pending)) {
+            let mut callback_barrier = false;
+            if in_place
+                && !barrier
+                && error.is_none()
+                && !entries.iter().any(|entry| entry.done)
+                && let Some(index) = entries.iter().position(|entry| entry.pending)
+            {
+                match self.service_interactive_callback(&mut entries, index, quantum) {
+                    Ok(false) => continue,
+                    Ok(true) => callback_barrier = true,
+                    Err(e) => {
+                        error = Some(e);
+                        callback_barrier = true;
+                    }
+                }
+            }
+            if !barrier
+                && (callback_barrier
+                    || error.is_some()
+                    || entries.iter().any(|e| e.done || e.pending))
+            {
                 barrier = true;
                 // The M-profile owner must finish admitting a shortened
                 // block when its own observer opened the barrier. Its
@@ -536,6 +600,58 @@ impl Board {
             error.get_or_insert(e);
         }
         error.map_or(Ok(()), Err)
+    }
+
+    fn service_interactive_callback(
+        &self,
+        entries: &mut [Entry],
+        index: usize,
+        quantum: usize,
+    ) -> Result<bool, String> {
+        let entry = &entries[index];
+        let core = entry.core;
+        let token = entry.token;
+        let before = {
+            let mut state = self.state.borrow_mut();
+            state.sync(&*self.cpus[core], core)?;
+            state.active_slice = Some(schedule::Slice::new(
+                core,
+                state.instructions[core],
+                quantum,
+                quantum,
+            )?);
+            state.callback_peers = Some(CallbackPeers {
+                issuer: (core, token),
+                running: entries
+                    .iter()
+                    .filter(|peer| !peer.done && !peer.pending)
+                    .map(|peer| (peer.core, peer.token))
+                    .collect(),
+                wakeup: self.run_wakeup.clone(),
+                parked: Cell::new(false),
+            });
+            (
+                state.released.clone(),
+                state.waiting.clone(),
+                state.power_off,
+            )
+        };
+        let result = self.cpus[core].service_pending_callback(token);
+        entries[index].pending = false;
+        let mut state = self.state.borrow_mut();
+        let peers = state.callback_peers.take().unwrap();
+        state.active_slice = None;
+        result.map_err(|e| e.to_string())?;
+        if let Some(error) = state.error.take() {
+            return Err(error);
+        }
+        Ok(peers.parked.get()
+            || state.released != before.0
+            || state.waiting != before.1
+            || state.power_off != before.2
+            || state.decoders.pending()
+            || self.host_pause.get()
+            || state.continuation.borrow().fired)
     }
 
     fn settle_interactive_entry(
