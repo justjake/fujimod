@@ -2229,8 +2229,8 @@ impl Cpu for Core {
                 let pointer = unsafe { ptr.as_ptr().add(offset) };
                 unsafe {
                     std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len());
-                    ffi::dynarmic_invalidate_cache(self.inst, address as u32, bytes.len());
                 }
+                // Guest translations watch the backing, including any aliases.
                 self.shared.code_visibility.note_write(pointer, bytes.len());
                 self.shared.mark_backing_write(pointer, bytes.len());
             }
@@ -3217,6 +3217,10 @@ mod tests {
             .write_memory(0x3040, &0xe280_0002u32.to_le_bytes())
             .unwrap();
         assert_eq!(run(), 60);
+        reader
+            .write_memory(0x1040, &0xe280_0003u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(run(), 120);
     }
 
     #[test]
