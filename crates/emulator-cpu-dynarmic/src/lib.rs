@@ -4160,36 +4160,43 @@ mod tests {
             cpu.write_memory(address + offset, &word.to_le_bytes())
                 .unwrap();
         }
-        cpu.set_cpsr(0xd3).unwrap();
+        let reset = || {
+            cpu.set_cpsr(0xd3).unwrap();
+            unsafe {
+                ffi::dynarmic_set_reg(cpu.inst, 1, 0x3ffc);
+                ffi::dynarmic_set_reg(cpu.inst, 2, 0x55);
+                ffi::dynarmic_set_reg(cpu.inst, 15, address as u32);
+            }
+        };
+        reset();
         let mut executed = 0;
         cpu.shared.batching.set(true);
-        let reason = unsafe {
-            ffi::dynarmic_set_reg(cpu.inst, 1, 0x3ffc);
-            ffi::dynarmic_set_reg(cpu.inst, 2, 0x55);
-            ffi::dynarmic_set_reg(cpu.inst, 15, address as u32);
-            ffi::dynarmic_run(cpu.inst, 1, &mut executed)
-        };
+        let reason = unsafe { ffi::dynarmic_run(cpu.inst, 1, &mut executed) };
         cpu.shared.batching.set(false);
         assert_eq!(reason, ffi::DynarmicExitReason::Timeout);
         assert_eq!(executed, 0); // The add and transfer are in the same block.
 
-        cpu.set_loop_window(true).unwrap();
-        let result = cpu.run(Run {
-            begin: address,
-            until: None,
-            watchdog_us: 0,
-            instructions: Some(3),
+        let fault_state = [true, false].map(|batched| {
+            reset();
+            cpu.set_loop_window(batched).unwrap();
+            let result = cpu.run(Run {
+                begin: address,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(3),
+            });
+            assert!(matches!(
+                result,
+                Err(ExecutionError::Memory {
+                    fault: Fault::ReadUnmapped,
+                    ..
+                })
+            ));
+            assert_eq!(cpu.instruction_progress(), Some(1));
+            [1, 2, 15].map(|register| unsafe { ffi::dynarmic_get_reg(cpu.inst, register) })
         });
-        assert!(matches!(
-            result,
-            Err(ExecutionError::Memory {
-                fault: Fault::ReadUnmapped,
-                ..
-            })
-        ));
-        assert_eq!(cpu.instruction_progress(), Some(1));
-        assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 1) }, 0x3ffe);
-        assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) }, 0x55);
+        assert_eq!(fault_state[0], fault_state[1]);
+        assert_eq!(fault_state[0][1], 0x55);
     }
 
     #[test]
