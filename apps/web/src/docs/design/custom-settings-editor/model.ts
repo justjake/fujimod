@@ -1084,7 +1084,6 @@ export type FocusTarget =
   | { kind: 'rail'; id: RailId }
   | { kind: 'raw'; item: 'strip' | 'reflect' | 'create' | number }
   | { kind: 'recipe'; item: 'name' | 'save' | 'saveas' | 'open' }
-  | { kind: 'film-header' }
   | { kind: 'film-tiles' }
   | { kind: 'film-action'; action: 'update' | 'saveas' | 'reset' }
   | { kind: 'film-tool-header'; tool: FilmTool }
@@ -1149,8 +1148,8 @@ export interface UnifiedState {
   /** Local film simulation edits; compared against the active FilmEntry.film to detect dirty state. */
   film: Film;
 
-  /** Section collapse/expand state. Film simulation starts collapsed in casual view. */
-  collapsed: Record<TopSection, boolean>;
+  /** Which sections are closed. The film simulation and its tools are always open. */
+  collapsed: Record<Exclude<TopSection, 'film'>, boolean>;
 
   /** Film ONLY isolation toggle: renders neutral recipe settings and dims Light/Color/Detail/Effects. */
   filmOnly: boolean;
@@ -1200,7 +1199,6 @@ export function isFilmToolEdited(s: UnifiedState, tool: FilmTool): boolean {
 
 export function isInFilmArea(focus: FocusTarget): boolean {
   switch (focus.kind) {
-    case 'film-header':
     case 'film-tiles':
     case 'film-action':
     case 'film-tool-header':
@@ -1225,7 +1223,6 @@ export function sectionOfFocus(focus: FocusTarget): TopSection {
       return 'raw';
     case 'recipe':
       return 'recipe';
-    case 'film-header':
     case 'film-tiles':
     case 'film-action':
     case 'film-tool-header':
@@ -1286,7 +1283,6 @@ export function createInitialState(over: Partial<UnifiedState> = {}): UnifiedSta
     collapsed: {
       raw: false,
       recipe: false,
-      film: true,
       light: false,
       color: false,
       detail: false,
@@ -1714,28 +1710,25 @@ function linearStops(s: UnifiedState): FocusTarget[] {
     stops.push({ kind: 'recipe', item: 'name' }, { kind: 'recipe', item: 'save' });
   }
   stops.push({ kind: 'film-tiles' });
-  stops.push({ kind: 'film-header' });
-  if (!s.collapsed.film) {
-    if (isFilmDirty(s)) {
-      stops.push({ kind: 'film-action', action: activeFilmEntry(s).isCard ? 'update' : 'saveas' });
-    }
-    stops.push({ kind: 'film-tool-header', tool: 'curve' }, { kind: 'film-curve' });
-    stops.push(
-      { kind: 'film-tool-header', tool: 'chroma' },
-      { kind: 'film-chroma', row: 0 },
-      { kind: 'film-chroma', row: 1 },
-      { kind: 'film-chroma', row: 2 },
-      { kind: 'film-chroma', row: 3 },
-    );
-    stops.push(
-      { kind: 'film-tool-header', tool: 'mix' },
-      { kind: 'film-mix', row: 'chips' },
-      { kind: 'film-mix', row: 0 },
-      { kind: 'film-mix', row: 1 },
-      { kind: 'film-mix', row: 'numbers' },
-    );
-    stops.push({ kind: 'film-tool-header', tool: 'luma' }, { kind: 'film-luma' });
+  if (isFilmDirty(s)) {
+    stops.push({ kind: 'film-action', action: activeFilmEntry(s).isCard ? 'update' : 'saveas' });
   }
+  stops.push({ kind: 'film-tool-header', tool: 'curve' }, { kind: 'film-curve' });
+  stops.push(
+    { kind: 'film-tool-header', tool: 'chroma' },
+    { kind: 'film-chroma', row: 0 },
+    { kind: 'film-chroma', row: 1 },
+    { kind: 'film-chroma', row: 2 },
+    { kind: 'film-chroma', row: 3 },
+  );
+  stops.push(
+    { kind: 'film-tool-header', tool: 'mix' },
+    { kind: 'film-mix', row: 'chips' },
+    { kind: 'film-mix', row: 0 },
+    { kind: 'film-mix', row: 1 },
+    { kind: 'film-mix', row: 'numbers' },
+  );
+  stops.push({ kind: 'film-tool-header', tool: 'luma' }, { kind: 'film-luma' });
   for (const group of SETTING_GROUPS) {
     if (!s.collapsed[group]) {
       for (const setting of RECIPE_SETTINGS) {
@@ -1769,28 +1762,24 @@ export function enterSection(s: UnifiedState, id: RailId): UnifiedState {
   if (id === 'curve')
     return {
       ...s,
-      collapsed: { ...s.collapsed, film: false },
       focus: { kind: 'film-curve' },
       scrollTo: undefined,
     };
   if (id === 'chroma')
     return {
       ...s,
-      collapsed: { ...s.collapsed, film: false },
       focus: { kind: 'film-chroma', row: 0 },
       scrollTo: undefined,
     };
   if (id === 'mix')
     return {
       ...s,
-      collapsed: { ...s.collapsed, film: false },
       focus: { kind: 'film-mix', row: 'chips' },
       scrollTo: undefined,
     };
   if (id === 'luma')
     return {
       ...s,
-      collapsed: { ...s.collapsed, film: false },
       focus: { kind: 'film-luma' },
       scrollTo: undefined,
     };
@@ -2131,17 +2120,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     return s;
   }
 
-  if (f.kind === 'film-header') {
-    if (key === 'ok' || key === 'left' || key === 'right') {
-      return { ...s, collapsed: { ...s.collapsed, film: !s.collapsed.film } };
-    }
-    return s;
-  }
-
   if (f.kind === 'film-tiles') {
-    if (key === 'ok') {
-      return { ...s, collapsed: { ...s.collapsed, film: !s.collapsed.film } };
-    }
     if (key === 'left' || key === 'right' || key === 'dial-' || key === 'dial+') {
       const idx = s.films.findIndex((entry) => entry.id === s.filmId);
       const nextIdx = Math.max(0, Math.min(s.films.length - 1, idx + step));

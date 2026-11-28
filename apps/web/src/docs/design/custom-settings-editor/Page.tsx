@@ -10,7 +10,6 @@ import { UnifiedEditor } from './unified-editor';
 const ALL_OPEN = {
   raw: false,
   recipe: false,
-  film: false,
   light: false,
   color: false,
   detail: false,
@@ -19,15 +18,15 @@ const ALL_OPEN = {
 
 const REVIEW_STATES: { id: string; title: string; state: UnifiedState }[] = [
   {
-    id: 'collapsed',
-    title: 'Collapsed casual view',
+    id: 'opened',
+    title: 'Recipe as opened',
     state: createInitialState({
       focus: { kind: 'film-tiles' },
     }),
   },
   {
-    id: 'film-expanded',
-    title: 'Expanded film simulation well (Tone Curve ALL/R/G/B + LEICA X actions)',
+    id: 'tone-curve',
+    title: 'Tone curve editing (edited LEICA X with its file actions)',
     state: createInitialState({
       filmId: 'leica-x',
       film: createEditedLeicaFilm(),

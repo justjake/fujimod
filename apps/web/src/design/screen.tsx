@@ -226,8 +226,8 @@ export function CameraScreen(props: { style?: JSX.CSSProperties; children: JSX.E
   );
 }
 
-/** Builds its children once they come near the viewport, and keeps them;
- * until then holds a screen's space. */
+/** Builds its children while they are near the viewport and removes them
+ * once they leave it; meanwhile holds a screen's space. */
 function Lazy(props: { children: JSX.Element }) {
   const [shown, setShown] = createSignal(false);
   let box: HTMLDivElement | undefined;
@@ -235,10 +235,8 @@ function Lazy(props: { children: JSX.Element }) {
     if (!box) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setShown(true);
-          observer.disconnect();
-        }
+        const entry = entries.at(-1);
+        if (entry) setShown(entry.isIntersecting);
       },
       { rootMargin: '400px 0px' },
     );

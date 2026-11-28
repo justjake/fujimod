@@ -133,12 +133,6 @@ const ACTION = (focused: boolean, idle = false): JSX.CSSProperties => ({
   color: idle ? 'rgb(255 255 255 / 0.35)' : focused ? '#fff' : DIM,
 });
 
-/** The recessed panel the film tools sit in. */
-const RECESSED: JSX.CSSProperties = {
-  background: 'var(--m-subpanel)',
-  'box-shadow': 'var(--m-subpanel-edge)',
-};
-
 /** The small dot that marks something changed from what was opened. */
 function EditedDot(props: { size?: number }) {
   return (
@@ -456,7 +450,11 @@ function ToolHeading(props: {
           <Show when={source() === undefined}>
             <EditedDot size={7} />
           </Show>
-          {source() === undefined ? 'EDITED' : BASES[source() as number].name}
+          {source() === undefined
+            ? 'EDITED'
+            : source() === props.s.film.base
+              ? ''
+              : BASES[source() as number].name}
           <Chevron dir="down" size={12} color={DIM} />
         </button>
       }
@@ -495,7 +493,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
     },
   );
 
-  const toggleSection = (sec: TopSection) => {
+  const toggleSection = (sec: keyof UnifiedState['collapsed']) => {
     update({
       ...s(),
       collapsed: { ...s().collapsed, [sec]: !s().collapsed[sec] },
@@ -838,9 +836,9 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
             <Disclosure open={!s().collapsed.recipe}>
               <button
                 type="button"
-                class="flex w-full items-center gap-[12px] text-left"
+                class="flex w-full items-center gap-[12px] py-[10px] text-left"
                 style={{
-                  height: `${ROW + 24}px`,
+                  'min-height': `${ROW + 24}px`,
                   'padding-inline': `${MARGIN}px`,
                   ...CELL(isRecipeFocused('name')),
                 }}
@@ -859,7 +857,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   {s().slot}
                 </span>
                 <span class="flex min-w-0 grow flex-col gap-[6px]">
-                  <span class={`truncate text-white ${TITLE}`}>{s().recipeName}</span>
+                  <span class={`line-clamp-2 text-white ${TITLE}`}>{s().recipeName}</span>
                   <span
                     class={`flex items-center gap-[6px] truncate ${CAPTION}`}
                     style={{ color: DIM }}
@@ -921,16 +919,9 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
             </Disclosure>
           </section>
 
-          {/* FILM SIMULATION: the film strip, then its tools in a recessed panel */}
+          {/* FILM SIMULATION: the film strip, then its tools */}
           <section ref={(el) => (sectionRefs.film = el)}>
-            <SectionLabel
-              title="FILM SIMULATION"
-              trailing={
-                <span class={`truncate font-semibold text-white ${CAPTION}`}>
-                  {activeFilm().name}
-                </span>
-              }
-            />
+            <SectionLabel title="FILM SIMULATION" />
             <div
               style={{
                 height: `${ROW + 8}px`,
@@ -977,317 +968,294 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                 onFocus={() => update({ ...s(), focus: { kind: 'film-tiles' } })}
               />
             </div>
-            <SectionHeader
-              title="FILM TOOLS"
-              summary={
-                FILM_TOOLS.filter((tool) => isFilmToolEdited(s(), tool)).length
-                  ? `${FILM_TOOLS.filter((tool) => isFilmToolEdited(s(), tool)).length} EDITED`
-                  : ''
-              }
-              open={!s().collapsed.film}
-              focused={s().focus.kind === 'film-header'}
-              onToggle={() =>
-                update({
-                  ...s(),
-                  focus: { kind: 'film-header' },
-                  collapsed: { ...s().collapsed, film: !s().collapsed.film },
-                })
-              }
-            />
-            <Disclosure open={!s().collapsed.film}>
-              <div style={RECESSED}>
-                {/* The edited film's file actions */}
-                <Show when={dirtyFilm()}>
-                  <div class="flex" style={{ height: `${ROW}px`, 'box-shadow': HAIRLINE }}>
-                    <Show when={activeFilm().isCard}>
-                      <button
-                        type="button"
-                        class={`flex min-w-0 grow basis-0 items-center justify-center px-[6px] font-semibold whitespace-nowrap ${CAPTION}`}
-                        style={ACTION(isFilmActionFocused('update'))}
-                        onClick={() => update(updateCardFilm(s()))}
-                      >
-                        UPDATE
-                      </button>
-                    </Show>
-                    <button
-                      type="button"
-                      class={`flex min-w-0 grow-[1.6] basis-0 items-center justify-center px-[6px] font-semibold whitespace-nowrap ${CAPTION}`}
-                      style={ACTION(isFilmActionFocused('saveas'))}
-                      onClick={() => update(openSaveFilmKeyboard(s()))}
-                    >
-                      SAVE AS NEW
-                    </button>
-                    <button
-                      type="button"
-                      class={`flex min-w-0 grow basis-0 items-center justify-center px-[6px] font-semibold whitespace-nowrap ${CAPTION}`}
-                      style={ACTION(isFilmActionFocused('reset'))}
-                      onClick={() => update(resetFilmEdits(s()))}
-                    >
-                      RESET
-                    </button>
-                  </div>
+            {/* The edited film's file actions */}
+            <Show when={dirtyFilm()}>
+              <div class="flex" style={{ height: `${ROW}px`, 'box-shadow': HAIRLINE }}>
+                <Show when={activeFilm().isCard}>
+                  <button
+                    type="button"
+                    class={`flex min-w-0 grow basis-0 items-center justify-center px-[6px] font-semibold whitespace-nowrap ${CAPTION}`}
+                    style={ACTION(isFilmActionFocused('update'))}
+                    onClick={() => update(updateCardFilm(s()))}
+                  >
+                    UPDATE
+                  </button>
                 </Show>
+                <button
+                  type="button"
+                  class={`flex min-w-0 grow-[1.6] basis-0 items-center justify-center px-[6px] font-semibold whitespace-nowrap ${CAPTION}`}
+                  style={ACTION(isFilmActionFocused('saveas'))}
+                  onClick={() => update(openSaveFilmKeyboard(s()))}
+                >
+                  SAVE AS NEW
+                </button>
+                <button
+                  type="button"
+                  class={`flex min-w-0 grow basis-0 items-center justify-center px-[6px] font-semibold whitespace-nowrap ${CAPTION}`}
+                  style={ACTION(isFilmActionFocused('reset'))}
+                  onClick={() => update(resetFilmEdits(s()))}
+                >
+                  RESET
+                </button>
+              </div>
+            </Show>
 
-                {/* TONE CURVE */}
-                <div ref={(el) => (sectionRefs.curve = el)} class="pb-[8px]">
-                  <ToolHeading
-                    title="TONE CURVE"
-                    tool="curve"
-                    s={s()}
-                    update={update}
-                    focused={isToolHeaderFocused('curve')}
-                  />
-                  <div
-                    class="relative mx-[8px] p-[4px]"
-                    style={{
-                      ...TRACK(isCurveFocused()),
-                      ...(isCurveFocused() ? {} : WELL),
-                      'border-radius': `${RADIUS}px`,
-                    }}
-                    onClick={() => update({ ...s(), focus: { kind: 'film-curve' } })}
-                  >
-                    <div class="flex items-center justify-between px-[4px] py-[2px]">
-                      <button
-                        type="button"
-                        class="flex size-[28px] items-center justify-center"
-                        style={{ background: 'var(--m-chip)', 'border-radius': `${INNER - 2}px` }}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() =>
-                          update({
-                            ...s(),
-                            focus: { kind: 'film-curve' },
-                            inside: true,
-                            fullCurve: true,
-                          })
-                        }
-                      >
-                        <ExpandIcon />
-                      </button>
-                      <CurveChannelTabs
-                        channel={s().curveChannel}
-                        film={s().film}
-                        onSelect={(curveChannel) =>
-                          update({ ...s(), curveChannel, focus: { kind: 'film-curve' } })
-                        }
-                      />
-                    </div>
-                    <CurveGraph
-                      film={s().film}
-                      opened={activeFilm().film}
-                      channel={s().curveChannel}
-                      histogram={histogram()}
-                      width={CONTENT - 24}
-                      height={148}
-                      focus={s().inside && isCurveFocused() ? s().knot : -1}
-                      bend={s().inside && isCurveFocused() && s().bend}
-                      set={(film) => update({ ...s(), film })}
-                      focusKnot={(knot) =>
-                        update({ ...s(), knot, focus: { kind: 'film-curve' }, inside: true })
-                      }
-                      active={s().inside && isCurveFocused()}
-                    />
-                    <div
-                      class={`flex h-[24px] items-center px-[6px] tabular-nums ${CAPTION}`}
-                      style={{ color: '#fff' }}
-                    >
-                      {s().inside && isCurveFocused()
-                        ? knotReadout(s().film, s().curveChannel, s().knot, s().bend)
-                        : ''}
-                    </div>
-                  </div>
-                </div>
-
-                {/* CHROMA */}
-                <div ref={(el) => (sectionRefs.chroma = el)} class="pb-[8px]">
-                  <ToolHeading
-                    title="CHROMA"
-                    tool="chroma"
-                    s={s()}
-                    update={update}
-                    focused={isToolHeaderFocused('chroma')}
-                  />
-                  <ColorWheel film={s().film} set={(film) => update({ ...s(), film })} />
-                  <For each={CHROMA_SCALES}>
-                    {(c, k) => (
-                      <Dial
-                        name={c.name}
-                        value={c.get(s().film)}
-                        min={c.min}
-                        max={c.max}
-                        step={c.step}
-                        width={CONTENT}
-                        focused={isChromaFocused(k() as 0 | 1 | 2)}
-                        changed={c.get(s().film) !== c.get(activeFilm().film)}
-                        track={c.track}
-                        onFocus={() =>
-                          update({
-                            ...s(),
-                            focus: { kind: 'film-chroma', row: k() as 0 | 1 | 2 },
-                            inside: false,
-                          })
-                        }
-                        set={(v) =>
-                          update({
-                            ...s(),
-                            focus: { kind: 'film-chroma', row: k() as 0 | 1 | 2 },
-                            film: c.put(s().film, v),
-                          })
-                        }
-                      />
-                    )}
-                  </For>
-                  <Row
-                    name="NUMBERS"
-                    value="2×2"
-                    more
-                    focused={isChromaFocused(3)}
+            {/* TONE CURVE */}
+            <div ref={(el) => (sectionRefs.curve = el)} class="pb-[8px]">
+              <ToolHeading
+                title="TONE CURVE"
+                tool="curve"
+                s={s()}
+                update={update}
+                focused={isToolHeaderFocused('curve')}
+              />
+              <div
+                class="relative mx-[8px] p-[4px]"
+                style={{
+                  ...TRACK(isCurveFocused()),
+                  ...(isCurveFocused() ? {} : WELL),
+                  'border-radius': `${RADIUS}px`,
+                }}
+                onClick={() => update({ ...s(), focus: { kind: 'film-curve' } })}
+              >
+                <div class="flex items-center justify-between px-[4px] py-[2px]">
+                  <button
+                    type="button"
+                    class="flex size-[28px] items-center justify-center"
+                    style={{ background: 'var(--m-chip)', 'border-radius': `${INNER - 2}px` }}
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={() =>
                       update({
                         ...s(),
-                        focus: { kind: 'film-chroma', row: 3 },
-                        numbers: { tool: 'chroma', cell: 0 },
+                        focus: { kind: 'film-curve' },
+                        inside: true,
+                        fullCurve: true,
                       })
                     }
-                  />
-                </div>
-
-                {/* COLOR MIX */}
-                <div ref={(el) => (sectionRefs.mix = el)} class="pb-[8px]">
-                  <ToolHeading
-                    title="COLOR MIX"
-                    tool="mix"
-                    s={s()}
-                    update={update}
-                    focused={isToolHeaderFocused('mix')}
-                  />
-                  <Scope
+                  >
+                    <ExpandIcon />
+                  </button>
+                  <CurveChannelTabs
+                    channel={s().curveChannel}
                     film={s().film}
-                    crop={s().mode === 'raw' ? s().crop : 0}
-                    chosen={s().primary}
-                    choose={(primary) =>
-                      update({ ...s(), primary, focus: { kind: 'film-mix', row: 0 } })
-                    }
-                    set={(film) => update({ ...s(), film })}
-                  />
-                  <div
-                    class="mx-[8px] my-[4px] flex gap-[4px] p-[4px]"
-                    style={{
-                      ...TRACK(isMixFocused('chips')),
-                      ...(isMixFocused('chips') ? {} : WELL),
-                      'border-radius': `${INNER + 2}px`,
-                    }}
-                    onPointerDown={() =>
-                      update({ ...s(), focus: { kind: 'film-mix', row: 'chips' } })
-                    }
-                  >
-                    <For each={MIX}>
-                      {(mix, p) => (
-                        <button
-                          type="button"
-                          class={`flex h-[36px] flex-1 items-center justify-center gap-[6px] font-medium ${CAPTION}`}
-                          style={{
-                            ...(s().primary === p() ? CHOSEN : { color: DIM }),
-                            'border-radius': `${INNER}px`,
-                          }}
-                          onClick={() =>
-                            update({
-                              ...s(),
-                              primary: p(),
-                              focus: { kind: 'film-mix', row: 'chips' },
-                            })
-                          }
-                        >
-                          <Swatch film={s().film} mix={p()} />
-                          {mix.name}
-                        </button>
-                      )}
-                    </For>
-                  </div>
-                  <For each={[0, 1] as const}>
-                    {(k) => {
-                      const c = () => mixScales(s().primary)[k];
-                      return (
-                        <Dial
-                          name={c().name}
-                          value={c().get(s().film)}
-                          min={c().min}
-                          max={c().max}
-                          step={c().step}
-                          width={CONTENT}
-                          focused={isMixFocused(k)}
-                          changed={c().get(s().film) !== c().get(activeFilm().film)}
-                          track={c().track}
-                          onFocus={() =>
-                            update({ ...s(), focus: { kind: 'film-mix', row: k }, inside: false })
-                          }
-                          set={(v) =>
-                            update({
-                              ...s(),
-                              focus: { kind: 'film-mix', row: k },
-                              film: c().put(s().film, v),
-                            })
-                          }
-                        />
-                      );
-                    }}
-                  </For>
-                  <Row
-                    name="NUMBERS"
-                    value="3×3"
-                    more
-                    focused={isMixFocused('numbers')}
-                    onClick={() =>
-                      update({
-                        ...s(),
-                        focus: { kind: 'film-mix', row: 'numbers' },
-                        numbers: { tool: 'mix', cell: 1 },
-                      })
+                    onSelect={(curveChannel) =>
+                      update({ ...s(), curveChannel, focus: { kind: 'film-curve' } })
                     }
                   />
                 </div>
-
-                {/* LUMA SAT */}
-                <div ref={(el) => (sectionRefs.luma = el)} class="pb-[8px]">
-                  <ToolHeading
-                    title="LUMA SAT"
-                    tool="luma"
-                    s={s()}
-                    update={update}
-                    focused={isToolHeaderFocused('luma')}
-                  />
-                  <div
-                    class="mx-[8px] p-[6px]"
-                    style={{
-                      ...TRACK(isLumaFocused()),
-                      ...(isLumaFocused() ? {} : WELL),
-                      'border-radius': `${RADIUS}px`,
-                    }}
-                    onClick={() => update({ ...s(), focus: { kind: 'film-luma' } })}
-                  >
-                    <ToneGraph
-                      film={s().film}
-                      opened={activeFilm().film}
-                      width={CONTENT - 28}
-                      height={132}
-                      band={s().band}
-                      inside={s().inside && isLumaFocused()}
-                      set={(film) => update({ ...s(), film })}
-                      focusBand={(band) =>
-                        update({ ...s(), band, focus: { kind: 'film-luma' }, inside: true })
-                      }
-                    />
-                    <div
-                      class={`flex h-[24px] items-center px-[4px] tabular-nums ${CAPTION}`}
-                      style={{ color: '#fff' }}
-                    >
-                      {s().inside && isLumaFocused()
-                        ? `${BAND_NAMES[s().band]} · ${signed(s().film.bands[s().band])}%`
-                        : ''}
-                    </div>
-                  </div>
+                <CurveGraph
+                  film={s().film}
+                  opened={activeFilm().film}
+                  channel={s().curveChannel}
+                  histogram={histogram()}
+                  width={CONTENT - 24}
+                  height={148}
+                  focus={s().inside && isCurveFocused() ? s().knot : -1}
+                  bend={s().inside && isCurveFocused() && s().bend}
+                  set={(film) => update({ ...s(), film })}
+                  focusKnot={(knot) =>
+                    update({ ...s(), knot, focus: { kind: 'film-curve' }, inside: true })
+                  }
+                  active={s().inside && isCurveFocused()}
+                />
+                <div
+                  class={`flex h-[24px] items-center px-[6px] tabular-nums ${CAPTION}`}
+                  style={{ color: '#fff' }}
+                >
+                  {s().inside && isCurveFocused()
+                    ? knotReadout(s().film, s().curveChannel, s().knot, s().bend)
+                    : ''}
                 </div>
               </div>
-            </Disclosure>
+            </div>
+
+            {/* CHROMA */}
+            <div ref={(el) => (sectionRefs.chroma = el)} class="pb-[8px]">
+              <ToolHeading
+                title="CHROMA"
+                tool="chroma"
+                s={s()}
+                update={update}
+                focused={isToolHeaderFocused('chroma')}
+              />
+              <ColorWheel film={s().film} set={(film) => update({ ...s(), film })} />
+              <For each={CHROMA_SCALES}>
+                {(c, k) => (
+                  <Dial
+                    name={c.name}
+                    value={c.get(s().film)}
+                    min={c.min}
+                    max={c.max}
+                    step={c.step}
+                    width={CONTENT}
+                    focused={isChromaFocused(k() as 0 | 1 | 2)}
+                    changed={c.get(s().film) !== c.get(activeFilm().film)}
+                    track={c.track}
+                    onFocus={() =>
+                      update({
+                        ...s(),
+                        focus: { kind: 'film-chroma', row: k() as 0 | 1 | 2 },
+                        inside: false,
+                      })
+                    }
+                    set={(v) =>
+                      update({
+                        ...s(),
+                        focus: { kind: 'film-chroma', row: k() as 0 | 1 | 2 },
+                        film: c.put(s().film, v),
+                      })
+                    }
+                  />
+                )}
+              </For>
+              <Row
+                name="NUMBERS"
+                value="2×2"
+                more
+                focused={isChromaFocused(3)}
+                onClick={() =>
+                  update({
+                    ...s(),
+                    focus: { kind: 'film-chroma', row: 3 },
+                    numbers: { tool: 'chroma', cell: 0 },
+                  })
+                }
+              />
+            </div>
+
+            {/* COLOR MIX */}
+            <div ref={(el) => (sectionRefs.mix = el)} class="pb-[8px]">
+              <ToolHeading
+                title="COLOR MIX"
+                tool="mix"
+                s={s()}
+                update={update}
+                focused={isToolHeaderFocused('mix')}
+              />
+              <Scope
+                film={s().film}
+                crop={s().mode === 'raw' ? s().crop : 0}
+                chosen={s().primary}
+                choose={(primary) =>
+                  update({ ...s(), primary, focus: { kind: 'film-mix', row: 0 } })
+                }
+                set={(film) => update({ ...s(), film })}
+              />
+              <div
+                class="mx-[8px] my-[4px] flex gap-[4px] p-[4px]"
+                style={{
+                  ...TRACK(isMixFocused('chips')),
+                  ...(isMixFocused('chips') ? {} : WELL),
+                  'border-radius': `${INNER + 2}px`,
+                }}
+                onPointerDown={() => update({ ...s(), focus: { kind: 'film-mix', row: 'chips' } })}
+              >
+                <For each={MIX}>
+                  {(mix, p) => (
+                    <button
+                      type="button"
+                      class={`flex h-[36px] flex-1 items-center justify-center gap-[6px] font-medium ${CAPTION}`}
+                      style={{
+                        ...(s().primary === p() ? CHOSEN : { color: DIM }),
+                        'border-radius': `${INNER}px`,
+                      }}
+                      onClick={() =>
+                        update({
+                          ...s(),
+                          primary: p(),
+                          focus: { kind: 'film-mix', row: 'chips' },
+                        })
+                      }
+                    >
+                      <Swatch film={s().film} mix={p()} />
+                      {mix.name}
+                    </button>
+                  )}
+                </For>
+              </div>
+              <For each={[0, 1] as const}>
+                {(k) => {
+                  const c = () => mixScales(s().primary)[k];
+                  return (
+                    <Dial
+                      name={c().name}
+                      value={c().get(s().film)}
+                      min={c().min}
+                      max={c().max}
+                      step={c().step}
+                      width={CONTENT}
+                      focused={isMixFocused(k)}
+                      changed={c().get(s().film) !== c().get(activeFilm().film)}
+                      track={c().track}
+                      onFocus={() =>
+                        update({ ...s(), focus: { kind: 'film-mix', row: k }, inside: false })
+                      }
+                      set={(v) =>
+                        update({
+                          ...s(),
+                          focus: { kind: 'film-mix', row: k },
+                          film: c().put(s().film, v),
+                        })
+                      }
+                    />
+                  );
+                }}
+              </For>
+              <Row
+                name="NUMBERS"
+                value="3×3"
+                more
+                focused={isMixFocused('numbers')}
+                onClick={() =>
+                  update({
+                    ...s(),
+                    focus: { kind: 'film-mix', row: 'numbers' },
+                    numbers: { tool: 'mix', cell: 1 },
+                  })
+                }
+              />
+            </div>
+
+            {/* LUMA SAT */}
+            <div ref={(el) => (sectionRefs.luma = el)} class="pb-[8px]">
+              <ToolHeading
+                title="LUMA SAT"
+                tool="luma"
+                s={s()}
+                update={update}
+                focused={isToolHeaderFocused('luma')}
+              />
+              <div
+                class="mx-[8px] p-[6px]"
+                style={{
+                  ...TRACK(isLumaFocused()),
+                  ...(isLumaFocused() ? {} : WELL),
+                  'border-radius': `${RADIUS}px`,
+                }}
+                onClick={() => update({ ...s(), focus: { kind: 'film-luma' } })}
+              >
+                <ToneGraph
+                  film={s().film}
+                  opened={activeFilm().film}
+                  width={CONTENT - 28}
+                  height={132}
+                  band={s().band}
+                  inside={s().inside && isLumaFocused()}
+                  set={(film) => update({ ...s(), film })}
+                  focusBand={(band) =>
+                    update({ ...s(), band, focus: { kind: 'film-luma' }, inside: true })
+                  }
+                />
+                <div
+                  class={`flex h-[24px] items-center px-[4px] tabular-nums ${CAPTION}`}
+                  style={{ color: '#fff' }}
+                >
+                  {s().inside && isLumaFocused()
+                    ? `${BAND_NAMES[s().band]} · ${signed(s().film.bands[s().band])}%`
+                    : ''}
+                </div>
+              </div>
+            </div>
           </section>
 
           {/* LIGHT, COLOR, DETAIL, EFFECTS */}
