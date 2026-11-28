@@ -455,6 +455,7 @@ pub enum MProfileObservation {
     },
 }
 
+#[derive(Clone, Copy)]
 pub enum MProfileAction {
     /// Continue, executing the observed instruction if there is one.
     Execute,
@@ -466,6 +467,13 @@ pub enum MProfileAction {
 
 pub type MProfileObserver<'a> =
     dyn FnMut(MProfileObservation) -> Result<MProfileAction, ExecutionError> + 'a;
+
+/// Owner-side observation of a remotely executing M-profile batch.
+#[derive(Clone, Copy)]
+pub struct MProfileBatchCallback {
+    pub observe: unsafe fn(*mut c_void, MProfileObservation) -> Result<MProfileAction, ExecutionError>,
+    pub data: *mut c_void,
+}
 
 #[derive(Clone, Debug)]
 pub enum ExecutionError {
@@ -1007,6 +1015,17 @@ pub trait Cpu {
         Err(ExecutionError::Backend(
             "backend does not support asynchronous runs".into(),
         ))
+    }
+    /// Start a batch and return its token before serving observations.
+    /// # Safety
+    /// Callback data must remain valid on the owner thread through run
+    /// completion, including cancellation. The worker must never dereference it.
+    unsafe fn start_mprofile_batch(
+        &self,
+        _request: Run,
+        _callback: MProfileBatchCallback,
+    ) -> Result<RunToken, ExecutionError> {
+        Err("backend does not support asynchronous M-profile batches".into())
     }
     /// Observe one asynchronous run without dispatching pending callbacks.
     fn poll_run(&self, _run: RunToken) -> Result<RunStatus, ExecutionError> {
