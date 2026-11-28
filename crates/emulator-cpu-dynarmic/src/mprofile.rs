@@ -236,7 +236,7 @@ impl Core {
         let start = if write { sp.wrapping_sub(len) } else { sp };
         let access = if write { Access::Write } else { Access::Read };
         let room = 4096 - (start & 4095);
-        if len <= room && start.is_multiple_of(4) && (!write || !shared.thumb_observe_stores.get())
+        if len <= room && start.is_multiple_of(4) && (!write || !shared.stores_observed())
         {
             let inline = shared.inline_page(start).addr();
             if inline != 0 && (!write || inline & 1 == 0) {
@@ -412,9 +412,10 @@ impl Core {
                     Hook::Instruction { .. } | Hook::Memory { read: true, .. }
                 )
             });
-        let observe_stores = self.shared.observers.borrow().iter().any(|(_, hook)| {
+        let write_hooks = self.shared.observers.borrow().iter().any(|(_, hook)| {
             matches!(hook, Hook::Memory { write: true, .. })
         });
+        let observe_stores = self.shared.settle_store_observation(write_hooks)?;
         if self.shared.thumb_observe_stores.replace(observe_stores) != observe_stores {
             // Native store entries consult this guard even for pages already
             // cached as writable before the owner installed its observer.

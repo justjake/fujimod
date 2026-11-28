@@ -2158,11 +2158,14 @@ impl Board {
                 watching,
                 reserved,
             };
-            self.bindings[core]
-                .stores_clear_reservations_only
-                .set(need.clears_reservations_only());
-            need.installed()
+            let gated = need.clears_reservations_only();
+            self.bindings[core].stores_clear_reservations_only.set(gated);
+            (need.installed(), gated.then(|| s.exclusive.clone()))
         };
+        let (wanted, gate) = wanted;
+        // A backend that accepts the gate runs stores natively while no
+        // reservation is live; the hook still serves its other stores.
+        self.cpus[core].gate_store_hooks(gate)?;
         match (wanted, installed) {
             (true, None) => {
                 let data = (&*self.bindings[core] as *const Binding).cast_mut().cast();
