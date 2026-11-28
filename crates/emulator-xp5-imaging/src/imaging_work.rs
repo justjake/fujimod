@@ -92,11 +92,15 @@
 //! The model completes a start after `completion_us`, clears +0x40 bit 0, latches the completion
 //! and raises INTID 169 while +0x68 enables it. It writes no pixels: the RAW destination is not
 //! read by anything the emulator models yet.
-use fujimod_emulator_devices::{Cx, Device};
+use fujimod_emulator_devices::{Cx, Device, bus::FastReadWord};
 use fujimod_emulator_imaging::frame::{self, YuvLayout};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 enum Kind {
@@ -135,6 +139,9 @@ pub struct Work {
     retain_words: bool,
     /// MOVDC: the sensor exposure that scales the host scene ([`Work::with_exposure`]).
     exposure: Option<fujimod_emulator_imaging::exposure::ExposureHandle>,
+    /// The reset deadline that the ready word follows, for lock-free reads
+    /// (0: no reset in progress).
+    ready_view: Arc<AtomicU64>,
 }
 impl Work {
     pub fn reset(base: u64) -> Result<Self, String> {
@@ -149,6 +156,7 @@ impl Work {
             source_luma: None,
             retain_words: false,
             exposure: None,
+            ready_view: Arc::default(),
         })
     }
     pub fn movdc(base: u64, period_us: u64, luma: u8) -> Result<Self, String> {
@@ -176,6 +184,7 @@ impl Work {
             source_luma: luma,
             retain_words: false,
             exposure: None,
+            ready_view: Arc::default(),
         })
     }
     /// Let every aligned word of the window that has no modeled meaning read back its last
@@ -194,6 +203,10 @@ impl Work {
     ) -> Self {
         self.exposure = Some(exposure);
         self
+    }
+    fn publish_ready(&self) {
+        self.ready_view
+            .store(self.state.reset_deadline.unwrap_or(0), Ordering::Release);
     }
     fn retained(&self, size: u8, o: u64) -> bool {
         self.retain_words && size == 4 && o & 3 == 0 && o < 0x1000 && !self.known(o)
@@ -649,6 +662,7 @@ impl Device for Work {
                 } else {
                     self.state.reset_deadline = None;
                 }
+                self.publish_ready();
             }
             (_, 4) => {
                 self.state.regs.insert(4, v);
@@ -685,6 +699,7 @@ impl Device for Work {
     fn advance(&mut self, cx: &mut Cx<'_>) {
         if self.state.reset_deadline.is_some_and(|at| at <= cx.now()) {
             self.state.reset_deadline = None;
+            self.publish_ready();
         }
         while let Some(at) = self.state.frame_deadline.filter(|at| *at <= cx.now()) {
             self.state.frame_deadline = None;
@@ -713,6 +728,20 @@ impl Device for Work {
             .chain(self.state.frame_deadline)
             .min()
     }
+    fn fast_reads(&self, window_base: u64, window_size: u64) -> Vec<FastReadWord> {
+        if !(window_base..window_base.saturating_add(window_size)).contains(&self.base) {
+            return Vec::new();
+        }
+        let deadline = self.ready_view.clone();
+        vec![FastReadWord::clocked_u32(
+            self.base - window_base,
+            Arc::new(move |now| match deadline.load(Ordering::Acquire) {
+                0 => Some(1),
+                at if now < at => Some(0),
+                _ => None,
+            }),
+        )]
+    }
     fn poll_stable(&self, address: u64, size: u8) -> bool {
         // The ready word follows the reset deadline, and a retained word its
         // last write: both change only at a write or at a deadline above.
@@ -725,6 +754,7 @@ impl Device for Work {
     fn restore(&mut self, v: &Value) -> Result<(), String> {
         self.state = serde_json::from_value(v["state"].clone())
             .map_err(|e| format!("imaging work checkpoint: {e}"))?;
+        self.publish_ready();
         Ok(())
     }
 }
@@ -1051,6 +1081,36 @@ mod reset_tests {
         assert_eq!(work.read(&mut cx, BASE + 4, 4), 0);
         assert!(cx.refusal().is_none());
         assert!(host.irqs.is_empty());
+    }
+    #[test]
+    fn ready_word_fast_read_matches_the_device_and_declines_at_the_reset_deadline() {
+        use fujimod_emulator_devices::bus::FastReadValue;
+        let mut work = Work::reset(BASE).unwrap();
+        let [word] = <[FastReadWord; 1]>::try_from(work.fast_reads(BASE, 0x1000))
+            .ok()
+            .unwrap();
+        assert_eq!(word.offset, 0);
+        let FastReadValue::ClockedU32(ready) = word.value else {
+            panic!("expected a clocked ready word");
+        };
+        let mut host = RecordingHost::default();
+        assert_eq!(ready(0), Some(1));
+        work.write(&mut Cx::new(&mut host, 0, 0, 0), BASE, 4, 0);
+        assert_eq!(ready(99_999), Some(0));
+        assert_eq!(ready(100_000), None);
+        host.now = 100_000;
+        assert_eq!(work.read(&mut Cx::new(&mut host, 0, 0, 0), BASE, 4), 1);
+        assert_eq!(ready(100_000), Some(1));
+        work.write(&mut Cx::new(&mut host, 0, 0, 0), BASE, 4, 0);
+        let saved = work.save();
+        let mut restored = Work::reset(BASE).unwrap();
+        restored.restore(&saved).unwrap();
+        let FastReadValue::ClockedU32(ready) = restored.fast_reads(BASE, 0x1000)[0].value.clone()
+        else {
+            panic!("expected a clocked ready word");
+        };
+        assert_eq!(ready(199_999), Some(0));
+        assert!(work.fast_reads(BASE + 0x1000, 0x1000).is_empty());
     }
     #[test]
     fn reset_gate_control_word_at_8_is_a_plain_read_modify_write_word() {
