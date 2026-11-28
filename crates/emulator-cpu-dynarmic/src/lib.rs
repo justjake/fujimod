@@ -2093,9 +2093,13 @@ impl Cpu for Core {
             _ => return Err(format!("unsupported register {register:?}")),
         };
         let bytes = val.to_le_bytes();
-        let len = bytes.len().min(out.len());
-        out[..len].copy_from_slice(&bytes[..len]);
-        Ok(len)
+        if let Some(word) = out.first_chunk_mut::<4>() {
+            *word = bytes;
+            Ok(4)
+        } else {
+            out.copy_from_slice(&bytes[..out.len()]);
+            Ok(out.len())
+        }
     }
 
     fn write_register(&self, register: Register, bytes: &[u8]) -> Result<(), String> {
