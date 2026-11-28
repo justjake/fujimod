@@ -625,3 +625,52 @@ fn cohort_ends_when_its_first_core_reaches_the_limit() {
     // A core outside the cohort (waiting or not released) does not end it.
     assert!(epoch.open(&[0, 1]));
 }
+
+#[test]
+fn only_callbacks_failures_and_host_stops_pause_a_segment() {
+    let entry = || super::Entry {
+        core: 0,
+        pc: 0,
+        token: fujimod_emulator_cpu::RunToken::new(fujimod_emulator_cpu::Identity::allocate(), 0),
+        start_instructions: 0,
+        instruction_limit: 0,
+        boundary: fujimod_perf::EngineEndReason::OtherExit,
+        engine_run: fujimod_perf::engine_run(0, true),
+        done: false,
+        pending: false,
+        watch_or_observer_stop: false,
+        interrupted_by_scheduler: false,
+        failed: false,
+        exit: None,
+    };
+    // A core that used up its turn lets a descheduled peer run its own turn
+    // instead of forfeiting it.
+    let finished = super::Entry {
+        done: true,
+        ..entry()
+    };
+    assert!(!entry().stops_peers());
+    assert!(!finished.stops_peers());
+    assert!(
+        super::Entry {
+            pending: true,
+            ..entry()
+        }
+        .stops_peers()
+    );
+    assert!(
+        super::Entry {
+            failed: true,
+            ..entry()
+        }
+        .stops_peers()
+    );
+    assert!(
+        super::Entry {
+            done: true,
+            watch_or_observer_stop: true,
+            ..entry()
+        }
+        .stops_peers()
+    );
+}

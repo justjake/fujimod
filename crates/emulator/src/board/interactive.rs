@@ -110,6 +110,20 @@ struct Entry {
     exit: Option<Exit>,
 }
 
+impl Entry {
+    /// Whether this run's state requires every peer to pause now. A callback
+    /// needs the owner, and a watch or host stop ends the segment. A core that
+    /// only used up its turn does not: pausing its peers then would let a core
+    /// whose host thread is descheduled forfeit every turn, so the others run
+    /// up to a whole epoch ahead of it. Firmware rendezvous assume no core
+    /// gets that far ahead. A core that leaves a flag rendezvous and clears
+    /// the flags for its next round strands a peer that set its flag but has
+    /// not yet read the others (XP5 cross-core cache maintenance).
+    fn stops_peers(&self) -> bool {
+        self.pending || self.failed || (self.done && self.watch_or_observer_stop)
+    }
+}
+
 impl Board {
     /// Every return joins started runs, including failures. A pending callback
     /// is a parked CPU, not permission to touch devices while a peer executes.
@@ -296,7 +310,7 @@ impl Board {
                     }
                 }
             }
-            if !barrier && (error.is_some() || entries.iter().any(|e| e.done || e.pending)) {
+            if !barrier && (error.is_some() || entries.iter().any(Entry::stops_peers)) {
                 barrier = true;
                 for entry in entries.iter_mut().filter(|e| !e.done) {
                     entry.interrupted_by_scheduler = true;
