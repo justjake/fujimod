@@ -129,9 +129,9 @@ impl ResolvedConfiguration {
     /// Apply a CPU backend after catalog overlays have resolved.
     pub fn override_cpu_backend(&mut self, backend: RunCpuBackend) -> Result<(), String> {
         validate_cpu_backend(backend, &self.reference)?;
-        if let Some(preset) = self.configuration.preset.as_mut() {
-            preset.factory_options.cpu_backend = Some(backend);
-        } else if backend != RunCpuBackend::default() {
+        // Preserve the session definition when selecting its existing backend,
+        // including the implicit Unicorn backend of saved sessions.
+        if self.configuration.cpu_backend() != backend {
             self.configuration
                 .preset
                 .get_or_insert_with(Default::default)
