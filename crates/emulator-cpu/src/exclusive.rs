@@ -1,6 +1,5 @@
 //! Logical exclusive monitors: native debug exits clear the host reservation.
 mod checkpoint;
-use std::collections::BTreeMap;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -29,12 +28,52 @@ pub struct Saved {
 #[derive(Clone, Default)]
 pub struct Monitors {
     epoch: u128,
-    cores: BTreeMap<Owner, Slot>,
+    cores: Slots,
 }
 #[derive(Clone)]
 struct Slot {
     granule: u64,
     reservation: Option<Reservation>,
+}
+/// The registered owners' slots in owner order. A board has a handful of
+/// processors, and the scheduler asks whether any reservation is live before
+/// every processor slice, so a scan of one short vector replaces map lookups
+/// and tree iteration.
+#[derive(Clone, Default)]
+struct Slots(Vec<(Owner, Slot)>);
+impl Slots {
+    fn position(&self, owner: &Owner) -> Result<usize, usize> {
+        self.0.binary_search_by(|(other, _)| other.cmp(owner))
+    }
+    fn insert(&mut self, owner: Owner, slot: Slot) {
+        match self.position(&owner) {
+            Ok(at) => self.0[at].1 = slot,
+            Err(at) => self.0.insert(at, (owner, slot)),
+        }
+    }
+    fn remove(&mut self, owner: &Owner) {
+        if let Ok(at) = self.position(owner) {
+            self.0.remove(at);
+        }
+    }
+    fn get(&self, owner: &Owner) -> Option<&Slot> {
+        self.position(owner).ok().map(|at| &self.0[at].1)
+    }
+    fn get_mut(&mut self, owner: &Owner) -> Option<&mut Slot> {
+        self.position(owner).ok().map(|at| &mut self.0[at].1)
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn iter(&self) -> impl Iterator<Item = (&Owner, &Slot)> {
+        self.0.iter().map(|(owner, slot)| (owner, slot))
+    }
+    fn values(&self) -> impl Iterator<Item = &Slot> {
+        self.0.iter().map(|(_, slot)| slot)
+    }
+    fn values_mut(&mut self) -> impl Iterator<Item = &mut Slot> {
+        self.0.iter_mut().map(|(_, slot)| slot)
+    }
 }
 impl Monitors {
     pub fn validate_checkpoint(&self, saved: &Self) -> Result<(), String> {
