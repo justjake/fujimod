@@ -674,3 +674,30 @@ fn only_callbacks_failures_and_host_stops_pause_a_segment() {
         .stops_peers()
     );
 }
+
+#[test]
+fn no_core_runs_more_than_one_quantum_ahead_of_the_slowest() {
+    let clock = fujimod_emulator_cpu::Clock {
+        now: 0,
+        phase: 0,
+        ratio: Ratio::new(1, 1).unwrap(),
+    };
+    let mut epoch = super::Epoch::new(3, clock, 10_000, fujimod_perf::EngineEndReason::OtherExit);
+    let cohort = [0, 1, 2];
+    assert_eq!(epoch.turn(&cohort, 0, 1000), 1000);
+    // Core 1's host thread made no progress while cores 0 and 2 ran.
+    epoch.advance(0, 1000).unwrap();
+    epoch.advance(2, 400).unwrap();
+    assert_eq!(epoch.turn(&cohort, 0, 1000), 0);
+    assert_eq!(epoch.turn(&cohort, 1, 1000), 1000);
+    assert_eq!(epoch.turn(&cohort, 2, 1000), 600);
+    epoch.advance(1, 700).unwrap();
+    // Core 2 is now the slowest.
+    assert_eq!(epoch.turn(&cohort, 0, 1000), 400);
+    assert_eq!(epoch.turn(&cohort, 1, 1000), 700);
+    // A core outside the cohort does not hold the others back, and the epoch
+    // limit still bounds every turn.
+    assert_eq!(epoch.turn(&[0, 2], 0, 1000), 400);
+    epoch.advance(0, 8_900).unwrap();
+    assert_eq!(epoch.turn(&[0], 0, 1000), 100);
+}

@@ -69,6 +69,24 @@ impl Epoch {
     pub(super) fn room(&self, core: usize) -> u64 {
         self.limit.saturating_sub(self.progress[core])
     }
+    /// This segment's turn for `core`: at most `quantum` beyond the cohort's
+    /// slowest core and within the epoch. A core already that far ahead sits
+    /// the segment out. Peers pause whenever one core needs a callback, so a
+    /// core whose host thread is descheduled can make no progress for many
+    /// segments; without this bound its peers would run up to a whole epoch
+    /// ahead of it, and firmware flag rendezvous do not survive that skew.
+    pub(super) fn turn(&self, cohort: &[usize], core: usize, quantum: u64) -> u64 {
+        let slowest = cohort
+            .iter()
+            .map(|&peer| self.progress[peer])
+            .min()
+            .unwrap_or(self.progress[core]);
+        self.room(core).min(
+            slowest
+                .saturating_add(quantum)
+                .saturating_sub(self.progress[core]),
+        )
+    }
     /// Whether the cohort runs another segment. It ends when its first core
     /// reaches the limit: a peer that executed less does not run on alone,
     /// because shared memory shows it every store the exhausted cores made
@@ -193,11 +211,10 @@ impl Board {
                 }
                 for &core in cores {
                     let epoch = state.parallel.as_ref().unwrap();
-                    // A peer must not spend the whole epoch while another is
-                    // parked in a host callback. Bound each segment to one
-                    // processor quantum so every runnable core gets a turn
-                    // before the epoch can end.
-                    let room = epoch.room(core).min(quantum as u64);
+                    let room = epoch.turn(cores, core, quantum as u64);
+                    if room == 0 {
+                        continue;
+                    }
                     let cpu = &self.cpus[core];
                     if cpu.features().guest_clock {
                         cpu.set_guest_clock(epoch.clock(core)?)?;
