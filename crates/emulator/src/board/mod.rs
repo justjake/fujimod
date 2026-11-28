@@ -3913,6 +3913,16 @@ impl Services<'_> {
             *self.error = Some(e);
         }
     }
+
+    fn check_dma_read(&self, address: u64, len: usize) -> Result<(), String> {
+        if self.decoders.pending() {
+            return Err("DMA requires committed memory decoding".into());
+        }
+        if let Some(guard) = self.device_guard.as_ref() {
+            guard.model_read(address, len as u64)?;
+        }
+        Ok(())
+    }
 }
 impl Host for Services<'_> {
     fn compute_workers(&self) -> usize {
@@ -4057,13 +4067,26 @@ impl Host for Services<'_> {
         Ok(())
     }
     fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
-        if self.decoders.pending() {
-            return Err("DMA requires committed memory decoding".into());
-        }
-        if let Some(guard) = self.device_guard.as_ref() {
-            guard.model_read(address, out.len() as u64)?;
-        }
+        self.check_dma_read(address, out.len())?;
         self.memory.read_dma(address, out)
+    }
+    fn ram_bytes_if_changed(
+        &self,
+        address: u64,
+        previous: &[u8],
+    ) -> Result<Option<Vec<u8>>, String> {
+        self.check_dma_read(address, previous.len())?;
+        let equal = if self.execution_policy == ExecutionPolicy::Exact {
+            self.memory.dma_bytes_equal(address, previous)?
+        } else {
+            None
+        };
+        if equal == Some(true) {
+            return Ok(None);
+        }
+        let mut bytes = vec![0; previous.len()];
+        self.memory.read_dma(address, &mut bytes)?;
+        Ok((equal == Some(false) || bytes != previous).then_some(bytes))
     }
     fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
         if self.decoders.pending() {

@@ -325,7 +325,14 @@ impl Output {
     }
     fn scan(&mut self, cx: &mut Cx<'_>, scanout: Scanout) {
         let decoder = fujimod_framebuffer_xpp::Decoder { words: &self.words };
-        let (inputs, source) = match decoder.capture(|address, len| cx.ram_bytes(address, len)) {
+        let previous = self.last.as_ref().map(|frame| &frame.inputs);
+        let (inputs, source) = match decoder.capture(previous, |address, len, previous| {
+            if let Some(previous) = previous {
+                cx.ram_bytes_if_changed(address, previous)
+            } else {
+                cx.ram_bytes(address, len).map(Some)
+            }
+        }) {
             Ok(Some(frame)) => frame,
             Ok(None) => {
                 let _ =
@@ -768,7 +775,16 @@ mod tests {
         assert_eq!(host.frames.len(), 2);
         assert_eq!(host.frames[1], host.frames[0]);
         assert!(Arc::ptr_eq(&host.frames[1].rgba, &host.frames[0].rgba));
+
+        host.ram[0x40..0x44].copy_from_slice(&[0, 0, 255, 255]);
+        host.now = 40;
+        out.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        let frame = host.frames.last().unwrap();
+        assert_eq!((host.frames.len(), frame.sequence), (3, 2));
+        assert_eq!(frame.rgba.as_ref(), &[128, 128, 255, 255, 0, 0, 0, 255]);
+
         out.restore(&saved).unwrap();
+        host.now = 30;
         assert_eq!(out.next_deadline(30), Some(30));
         // A layer origin away from the corner is not modeled.
         write(&mut out, &mut host, LAYER_ORIGIN, 1);

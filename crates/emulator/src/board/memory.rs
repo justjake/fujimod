@@ -590,21 +590,39 @@ impl Memory {
         Ok(())
     }
     pub(super) fn host_bytes_equal(&self, address: u64, expected: &[u8]) -> Result<bool, String> {
+        let equal = self.bytes_equal(address, expected, Access::Host)?;
+        self.observe_transfer("host-read", address, expected.len());
+        Ok(equal)
+    }
+    fn bytes_equal(&self, address: u64, expected: &[u8], access: Access) -> Result<bool, String> {
         let mut offset = 0;
-        let mut equal = true;
-        for chunk in self.chunks(address, expected.len(), Access::Host)? {
+        for chunk in self.chunks(address, expected.len(), access)? {
             let (_, pointer, len) = chunk?;
-            // Physical backing is readable for the lifetime of the validated
-            // chunk and processors are stopped during host display capture.
+            // The caller has exclusive execution. The validated physical
+            // backing stays readable for the duration of the comparison.
             let actual = unsafe { std::slice::from_raw_parts(pointer.as_ptr(), len) };
             if actual != &expected[offset..offset + len] {
-                equal = false;
-                break;
+                return Ok(false);
             }
             offset += len;
         }
-        self.observe_transfer("host-read", address, expected.len());
-        Ok(equal)
+        Ok(true)
+    }
+    /// Compare a DMA input while processors execute serially. Coherent
+    /// backings require the ordinary DMA read to assemble the device view.
+    pub(super) fn dma_bytes_equal(
+        &self,
+        address: u64,
+        expected: &[u8],
+    ) -> Result<Option<bool>, String> {
+        if self.coherence.is_some() {
+            return Ok(None);
+        }
+        let equal = self.bytes_equal(address, expected, Access::Read)?;
+        if equal {
+            self.observe_transfer("model-bus-read", address, expected.len());
+        }
+        Ok(Some(equal))
     }
     /// The physical (address, bytes) pieces of a bus range; an unmapped piece ends the list.
     pub(super) fn physical_spans(&self, address: u64, bytes: usize) -> Vec<(u64, usize)> {
