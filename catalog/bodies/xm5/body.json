@@ -99,6 +99,7 @@
       }
     ],
     "polled_serial_blocks": [
+      "spi4",
       "spi8"
     ],
     "serial_attachments": [
@@ -113,6 +114,12 @@
         "controller_id": "serial",
         "connection_id": "serial-command-8-mode3-serial-bus",
         "select_connection_id": "serial-command-8-mode3-serial-select"
+      },
+      {
+        "part_id": "serial-command-16-read-burst",
+        "controller_id": "spi4",
+        "connection_id": "serial-command-16-read-burst-spi4-bus",
+        "select_connection_id": "serial-command-16-read-burst-spi4-select"
       }
     ],
     "gpio_feedback": [
@@ -209,6 +216,22 @@
           "active_level": false
         }
       ]
+    },
+    {
+      "id": "serial-command-16-read-burst-spi4-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-16-read-burst-spi4-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 7,
+          "active_level": false
+        }
+      ]
     }
   ],
   "parts": [
@@ -217,7 +240,8 @@
     "control-bus-device-66",
     "control-bus-device-68",
     "serial-command-8-mode3",
-    "xm5-image-sensor"
+    "xm5-image-sensor",
+    "serial-command-16-read-burst"
   ],
   "wiring": [
     {
