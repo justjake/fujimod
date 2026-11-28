@@ -1451,6 +1451,7 @@
               "routes": [
                 {
                   "endpoint": {
+                    "kind": "lens-unit",
                     "completion": [
                       {
                         "Core": {
@@ -1466,7 +1467,6 @@
                       }
                     ],
                     "gpio": "serial_gpio",
-                    "kind": "lens-unit",
                     "options": {
                       "motors": [
                         {
@@ -1504,6 +1504,7 @@
                         }
                       ],
                       "protocol": {
+                        "kind": "three_byte",
                         "clock": {
                           "kind": "divided",
                           "period_picoseconds": [
@@ -1520,8 +1521,7 @@
                             208333
                           ],
                           "ticks_per_second": 12000000
-                        },
-                        "kind": "three_byte"
+                        }
                       }
                     },
                     "position": "focus_position",
@@ -2503,19 +2503,19 @@
         "encoder_control_ring": {
           "kind": "encoder",
           "outputs": {
+            "kind": "adc",
             "channels": [
               6,
               7
             ],
-            "kind": "adc",
             "levels": [
               {
-                "high": 750,
-                "low": 250
+                "low": 250,
+                "high": 750
               },
               {
-                "high": 750,
-                "low": 250
+                "low": 250,
+                "high": 750
               }
             ]
           },

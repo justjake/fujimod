@@ -596,7 +596,11 @@ fn python(definitions: &Definitions) -> Result<String, String> {
                     } else {
                         "NotRequired"
                     };
-                    output.push_str(&format!("    {field}: {marker}[{ty}]\n"));
+                    if format!("    {field}: {marker}[{ty}]").len() > 88 {
+                        output.push_str(&format!("    {field}: {marker}[\n        {ty}\n    ]\n"));
+                    } else {
+                        output.push_str(&format!("    {field}: {marker}[{ty}]\n"));
+                    }
                 }
             } else {
                 output.push_str(&format!("{name} = TypedDict(\n    {name:?},\n    {{\n"));

@@ -12,6 +12,67 @@ use serde::{Deserialize, Serialize};
 pub const APPLICATION_STARTUP_SCHEMA_URI: &str =
     "https://fujimod.com/schemas/application-startup.generated.schema.json";
 
+/// A named entry register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum NamedRegister {
+    /// Program counter.
+    Pc,
+    /// Processor state.
+    Pstate,
+}
+
+/// An ARM core register, `{"R": n}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct CoreRegister {
+    /// Register number.
+    #[serde(rename = "R")]
+    pub r: u8,
+}
+
+/// A 32-bit ARM register, `{"Arm32": {"R": n}}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct Arm32Register {
+    /// The core register.
+    #[serde(rename = "Arm32")]
+    pub arm32: CoreRegister,
+}
+
+/// A register a core enters the kernel with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum EntryRegister {
+    /// A named register.
+    Named(NamedRegister),
+    /// A 32-bit ARM core register.
+    Arm32(Arm32Register),
+}
+
 /// The processor whose board the start builds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -133,11 +194,7 @@ pub struct ApplicationStartup {
     /// Cores that enter the kernel.
     pub cores: u64,
     /// Each core's entry registers, as `[register, value]`.
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(target_os = "emscripten")),
-        tsify(type = "[unknown, number][]")
-    )]
-    pub registers: Vec<(serde_json::Value, u64)>,
+    pub registers: Vec<(EntryRegister, u64)>,
     pub images: Vec<PlacedImage>,
     pub loader_handoff: LoaderHandoff,
     /// The NOR contents, for a body whose processor reads them.
@@ -176,7 +233,10 @@ impl ApplicationStartup {
                 .words
                 .iter()
                 .any(|word| word.offset % 4 != 0 || word.offset + 4 > handoff.size)
-            || self.flash.as_ref().is_some_and(|flash| !digest(&flash.sha256))
+            || self
+                .flash
+                .as_ref()
+                .is_some_and(|flash| !digest(&flash.sha256))
         {
             return Err(format!(
                 "firmware {} application startup is invalid",

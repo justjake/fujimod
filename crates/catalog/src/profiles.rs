@@ -1,6 +1,7 @@
 //! Declared body boards, device graphs and SoC register layouts.
 
 use crate::parts::Pin;
+pub use fujimod_catalog_run_inputs::{Contrast, EncoderLevels, EncoderOutputs, FocusImagingOptics};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -376,27 +377,6 @@ pub struct ControllerModels {
     pub window_analysis: Option<WindowAnalysis>,
 }
 
-/// Raw ADC codes for one encoder phase channel.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct EncoderLevels {
-    pub low: u16,
-    pub high: u16,
-}
-
-/// Physical encoder output levels; channel order is high phase bit, low phase bit.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EncoderOutputs {
-    Gpio,
-    Adc {
-        channels: [usize; 2],
-        levels: [EncoderLevels; 2],
-    },
-}
-
 /// Declared encoders options facts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -715,18 +695,6 @@ pub struct FocusAxis {
     pub steps_per_mm: f64,
 }
 
-/// Declared contrast facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareContrast"))]
-pub struct Contrast {
-    /// Declared kind.
-    pub kind: String,
-    /// Declared luma bits.
-    pub luma_bits: u64,
-}
-
 /// Declared face detector facts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -735,20 +703,6 @@ pub struct Contrast {
 pub struct FaceDetector {
     /// Declared mode.
     pub mode: String,
-}
-
-/// Declared focus imaging optics facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareFocusImagingOptics"))]
-pub struct FocusImagingOptics {
-    /// Declared maximum radius.
-    pub maximum_radius: u64,
-    /// Declared pulses per radius.
-    pub pulses_per_radius: u64,
-    /// Declared target position.
-    pub target_position: i64,
 }
 
 /// Declared raster facts.

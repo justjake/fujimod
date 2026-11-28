@@ -1012,7 +1012,9 @@
             "maxItems": 2,
             "minItems": 2,
             "prefixItems": [
-              true,
+              {
+                "$ref": "#/$defs/EntryRegister"
+              },
               {
                 "format": "uint64",
                 "minimum": 0,
@@ -1165,6 +1167,20 @@
           "type": "object"
         }
       ]
+    },
+    "Arm32Register": {
+      "additionalProperties": false,
+      "description": "A 32-bit ARM register, `{\"Arm32\": {\"R\": n}}`.",
+      "properties": {
+        "Arm32": {
+          "$ref": "#/$defs/CoreRegister",
+          "description": "The core register."
+        }
+      },
+      "required": [
+        "Arm32"
+      ],
+      "type": "object"
     },
     "AvcCodecOptions": {
       "additionalProperties": false,
@@ -6557,6 +6573,97 @@
       ],
       "type": "object"
     },
+    "ConstructionClock": {
+      "description": "Closed Clock implementation and its hardware connections.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "fixed hardware.",
+          "properties": {
+            "kind": {
+              "const": "fixed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "encoder_stages hardware.",
+          "properties": {
+            "kind": {
+              "const": "encoder_stages",
+              "type": "string"
+            },
+            "ticks_per_quantum": {
+              "description": "ticks per quantum.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "ticks_per_quantum"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "microstep_stages hardware.",
+          "properties": {
+            "kind": {
+              "const": "microstep_stages",
+              "type": "string"
+            },
+            "ticks_per_quantum": {
+              "description": "ticks per quantum.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "ticks_per_quantum"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ConstructionCommandDataOutputOptions": {
+      "additionalProperties": false,
+      "description": "Command and data output stream options.",
+      "properties": {
+        "command_prefix": {
+          "description": "Command prefix byte.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data_prefix": {
+          "description": "Data prefix byte.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "payload_bytes": {
+          "description": "Payload bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command_prefix",
+        "data_prefix",
+        "payload_bytes"
+      ],
+      "type": "object"
+    },
     "ConstructionCommandRegisters": {
       "additionalProperties": false,
       "description": "One command-register endpoint with its declared prefix and register frames.",
@@ -6665,10 +6772,191 @@
       ],
       "type": "object"
     },
+    "ConstructionCounters": {
+      "additionalProperties": false,
+      "description": "A motor's feedback counter.",
+      "properties": {
+        "channel": {
+          "description": "Counter channel.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "divider": {
+          "description": "Divider.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "divider"
+      ],
+      "type": "object"
+    },
     "ConstructionEmpty": {
       "additionalProperties": false,
       "description": "An explicitly empty device-reference set.",
       "type": "object"
+    },
+    "ConstructionEndpoint": {
+      "description": "The part on a serial route.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A stepping lens unit.",
+          "properties": {
+            "completion": {
+              "description": "Completion interrupts.",
+              "items": {
+                "$ref": "#/$defs/ConstructionIrqs"
+              },
+              "type": "array"
+            },
+            "focus": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionFocus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Focus axis, when the lens drives a physical focus."
+            },
+            "gpio": {
+              "description": "GPIO node.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "lens-unit",
+              "type": "string"
+            },
+            "nd": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionNdFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Built-in ND filter."
+            },
+            "optics": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionOptics"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Aperture optics."
+            },
+            "options": {
+              "$ref": "#/$defs/ConstructionLensunitOptions",
+              "description": "Lens unit options."
+            },
+            "position": {
+              "description": "Focus position wire.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pulses": {
+              "description": "Pulse-output node.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "completion",
+            "gpio",
+            "options",
+            "pulses"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A display panel.",
+          "properties": {
+            "kind": {
+              "const": "panel",
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/ConstructionPanelOptions",
+              "description": "Panel options."
+            }
+          },
+          "required": [
+            "kind",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A register file, with an optional clock.",
+          "properties": {
+            "kind": {
+              "const": "registers",
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/ConstructionRegistersOptions",
+              "description": "Register file options."
+            }
+          },
+          "required": [
+            "kind",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An image stabilizer.",
+          "properties": {
+            "kind": {
+              "const": "stabilizer",
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/ConstructionStabilizerOptions",
+              "description": "Stabilizer options."
+            }
+          },
+          "required": [
+            "kind",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A command and data output stream.",
+          "properties": {
+            "kind": {
+              "const": "command-data-output",
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/$defs/ConstructionCommandDataOutputOptions",
+              "description": "Stream options."
+            }
+          },
+          "required": [
+            "kind",
+            "options"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ConstructionExtraRegisters": {
       "additionalProperties": false,
@@ -6722,6 +7010,53 @@
       ],
       "type": "object"
     },
+    "ConstructionFocus": {
+      "additionalProperties": false,
+      "description": "Declared focus facts.",
+      "properties": {
+        "infinity_position": {
+          "description": "Declared infinity position.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "output": {
+          "description": "Declared output.",
+          "type": "string"
+        },
+        "steps_per_mm": {
+          "description": "Declared steps per mm.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "infinity_position",
+        "output",
+        "steps_per_mm"
+      ],
+      "type": "object"
+    },
+    "ConstructionFrameClock": {
+      "additionalProperties": false,
+      "description": "The sensor's frame clock output.",
+      "properties": {
+        "output": {
+          "description": "Frame period wire.",
+          "type": "string"
+        },
+        "ticks_per_second": {
+          "description": "Ticks per second.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "output",
+        "ticks_per_second"
+      ],
+      "type": "object"
+    },
     "ConstructionHardware": {
       "additionalProperties": false,
       "description": "Declared hardware facts.",
@@ -6749,6 +7084,58 @@
         "parts"
       ],
       "type": "object"
+    },
+    "ConstructionHome": {
+      "additionalProperties": false,
+      "description": "A home sensor.",
+      "properties": {
+        "pin": {
+          "$ref": "#/$defs/ConstructionPin",
+          "description": "Sensor pin."
+        },
+        "side": {
+          "description": "Side of the threshold the sensor reads high.",
+          "type": "string"
+        },
+        "threshold": {
+          "description": "Threshold position.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pin",
+        "side",
+        "threshold"
+      ],
+      "type": "object"
+    },
+    "ConstructionIllumination": {
+      "additionalProperties": false,
+      "description": "Relative illumination across the image.",
+      "properties": {
+        "radial-polynomial": {
+          "$ref": "#/$defs/ConstructionRadialPolynomial",
+          "description": "Radial polynomial falloff."
+        }
+      },
+      "required": [
+        "radial-polynomial"
+      ],
+      "type": "object"
+    },
+    "ConstructionImageSensor": {
+      "anyOf": [
+        {
+          "description": "Its frame wire.",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/ConstructionPhysicalSensor",
+          "description": "The physical sensor."
+        }
+      ],
+      "description": "The sensor on an image input."
     },
     "ConstructionIrqs": {
       "additionalProperties": false,
@@ -6788,6 +7175,130 @@
         "edge",
         "outputs",
         "pin"
+      ],
+      "type": "object"
+    },
+    "ConstructionLensEncoder": {
+      "additionalProperties": false,
+      "description": "A phase encoder on GPIO pins.",
+      "properties": {
+        "pins": {
+          "description": "Encoder pins.",
+          "items": {
+            "$ref": "#/$defs/ConstructionPin"
+          },
+          "type": "array"
+        },
+        "steps_per_phase": {
+          "description": "Motor steps per encoder phase.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pins",
+        "steps_per_phase"
+      ],
+      "type": "object"
+    },
+    "ConstructionLensZoom": {
+      "additionalProperties": false,
+      "description": "A zoom axis.",
+      "properties": {
+        "counter_channel": {
+          "description": "Feedback counter channel.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "edge_scale": {
+          "description": "Counter edges per position.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConstructionHome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Home sensor."
+        },
+        "initial_position": {
+          "description": "Initial position.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "pulse_channel": {
+          "description": "Pulse channel driving it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "travel_limits": {
+          "description": "Travel limits.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "counter_channel",
+        "edge_scale",
+        "initial_position",
+        "pulse_channel",
+        "travel_limits"
+      ],
+      "type": "object"
+    },
+    "ConstructionLensunitOptions": {
+      "additionalProperties": false,
+      "description": "Lens unit options.",
+      "properties": {
+        "encoder": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConstructionLensEncoder"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Phase encoder."
+        },
+        "motors": {
+          "description": "Motors.",
+          "items": {
+            "$ref": "#/$defs/ConstructionMotors"
+          },
+          "type": "array"
+        },
+        "protocol": {
+          "$ref": "#/$defs/ConstructionProtocol",
+          "description": "Serial protocol."
+        },
+        "zoom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConstructionLensZoom"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zoom axis."
+        }
+      },
+      "required": [
+        "motors",
+        "protocol"
       ],
       "type": "object"
     },
@@ -7141,7 +7652,15 @@
               ]
             },
             "radiometric": {
-              "description": "Radiometric capture: the sensor frames, exposure and aperture wires,\ncalibration and lens projection; the plan model checks its fields."
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionRadiometric"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Radiometric capture: the sensor frames, exposure and aperture wires,\ncalibration and lens projection."
             },
             "sensor_clock": {
               "description": "Sensor frame clock the frames follow, when the sensor drives them.",
@@ -7388,9 +7907,25 @@
               "description": "readback irq."
             },
             "sensor": {
-              "description": "The sensor: its frame wire, or its frames, controls and\ncalibration; the plan model checks its fields."
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionImageSensor"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The sensor: its frame wire, or its frames, controls and calibration."
             },
             "shutter_output": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionShutterOutput"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "description": "The shutter output: its wire or its output index."
             },
             "statistics_grid": {
@@ -7601,7 +8136,15 @@
               "type": "string"
             },
             "optics": {
-              "description": "Aperture and ND optics the motor positions; the plan model checks its fields."
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionOptics"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Aperture and ND optics the motor positions."
             },
             "pulses": {
               "description": "Pulse-output node stepping the motor.",
@@ -7941,7 +8484,8 @@
               "type": "string"
             },
             "module": {
-              "description": "The SDIO module: its firmware size and protocol and its own parts.\nThe plan model checks its fields when a board is built."
+              "$ref": "#/$defs/ConstructionModule",
+              "description": "The SDIO module: its firmware size, protocol and replies."
             }
           },
           "required": [
@@ -8128,6 +8672,175 @@
         }
       ]
     },
+    "ConstructionModule": {
+      "additionalProperties": false,
+      "description": "An SDIO module.",
+      "properties": {
+        "firmware_bytes": {
+          "description": "Firmware bytes the module loads.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mt5931": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConstructionMt5931"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "MT5931 replies."
+        },
+        "protocol": {
+          "description": "Protocol.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "firmware_bytes",
+        "protocol"
+      ],
+      "type": "object"
+    },
+    "ConstructionMotors": {
+      "additionalProperties": false,
+      "description": "A lens motor.",
+      "properties": {
+        "counters": {
+          "description": "Feedback counters.",
+          "items": {
+            "$ref": "#/$defs/ConstructionCounters"
+          },
+          "type": "array"
+        },
+        "home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConstructionHome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Home sensor."
+        },
+        "initial_position": {
+          "description": "Initial position.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "settle_ticks": {
+          "description": "Settle ticks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ticks_per_step": {
+          "description": "Ticks per step.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "travel_limits": {
+          "description": "Travel limits.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "counters",
+        "initial_position",
+        "settle_ticks",
+        "ticks_per_step",
+        "travel_limits"
+      ],
+      "type": "object"
+    },
+    "ConstructionMt5931": {
+      "additionalProperties": false,
+      "description": "MT5931 module replies.",
+      "properties": {
+        "capability_reply": {
+          "description": "Capability reply bytes.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "mac_address": {
+          "description": "MAC address bytes.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "capability_reply",
+        "mac_address"
+      ],
+      "type": "object"
+    },
+    "ConstructionNdFilter": {
+      "additionalProperties": false,
+      "description": "Built-in ND filter.",
+      "properties": {
+        "aperture": {
+          "description": "Aperture wire the filter scales.",
+          "type": "string"
+        },
+        "factor": {
+          "description": "Transmission factor while inserted.",
+          "format": "double",
+          "type": "number"
+        },
+        "insert_mask": {
+          "description": "Insert coil mask.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "register": {
+          "description": "Register the filter reports through.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "remove_mask": {
+          "description": "Remove coil mask.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transmission": {
+          "description": "Transmission wire the filter drives.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "aperture",
+        "factor",
+        "insert_mask",
+        "register",
+        "remove_mask",
+        "transmission"
+      ],
+      "type": "object"
+    },
     "ConstructionNodes": {
       "additionalProperties": false,
       "description": "Declared nodes facts.",
@@ -8168,6 +8881,104 @@
         "name",
         "windows",
         "model"
+      ],
+      "type": "object"
+    },
+    "ConstructionOptics": {
+      "additionalProperties": false,
+      "description": "Aperture optics: the output wire and `[position, f-number]` rows.",
+      "properties": {
+        "nd": {
+          "description": "ND filter wire, when the optics carry one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output": {
+          "description": "Aperture wire.",
+          "type": "string"
+        },
+        "positions": {
+          "description": "`[position, f-number]` rows.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "output",
+        "positions"
+      ],
+      "type": "object"
+    },
+    "ConstructionOptionsClock": {
+      "additionalProperties": false,
+      "description": "A register file's clock.",
+      "properties": {
+        "initial_seconds": {
+          "description": "Initial wall-clock seconds since 2000-01-01.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maximum_seconds": {
+          "description": "Maximum seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "registers": {
+          "description": "Clock registers.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "started": {
+          "description": "Whether the clock runs at power-on.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ticks_per_second": {
+          "description": "Ticks per second.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "maximum_seconds",
+        "registers",
+        "started",
+        "ticks_per_second"
+      ],
+      "type": "object"
+    },
+    "ConstructionPanelOptions": {
+      "additionalProperties": false,
+      "description": "Panel options.",
+      "properties": {
+        "used_mask": {
+          "description": "Used bit mask.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "used_mask"
       ],
       "type": "object"
     },
@@ -8421,6 +9232,30 @@
         }
       ]
     },
+    "ConstructionPhysicalSensor": {
+      "additionalProperties": false,
+      "description": "A physical image sensor on the image input.",
+      "properties": {
+        "controls": {
+          "$ref": "#/$defs/ConstructionSensorControls",
+          "description": "Controls."
+        },
+        "frames": {
+          "description": "Sensor frame wire.",
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/$defs/ConstructionSensorGeometry",
+          "description": "Geometry."
+        }
+      },
+      "required": [
+        "controls",
+        "frames",
+        "options"
+      ],
+      "type": "object"
+    },
     "ConstructionPin": {
       "additionalProperties": false,
       "description": "Declared pin facts.",
@@ -8476,12 +9311,308 @@
       ],
       "type": "object"
     },
+    "ConstructionProjection": {
+      "additionalProperties": false,
+      "description": "Lens projection onto the sensor.",
+      "properties": {
+        "focal_length_mm": {
+          "description": "Focal length.",
+          "format": "double",
+          "type": "number"
+        },
+        "focus": {
+          "description": "Focus wire.",
+          "type": "string"
+        },
+        "relative_illumination": {
+          "$ref": "#/$defs/ConstructionIllumination",
+          "description": "Relative illumination."
+        },
+        "sensor_width_mm": {
+          "description": "Sensor width.",
+          "format": "double",
+          "type": "number"
+        },
+        "subject_distance_mm": {
+          "description": "Subject distance.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "focal_length_mm",
+        "focus",
+        "relative_illumination",
+        "sensor_width_mm",
+        "subject_distance_mm"
+      ],
+      "type": "object"
+    },
+    "ConstructionProtocol": {
+      "description": "Closed Protocol implementation and its hardware connections.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "banked hardware.",
+          "properties": {
+            "clock": {
+              "description": "clock.",
+              "items": {
+                "$ref": "#/$defs/ConstructionClock"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "banked",
+              "type": "string"
+            },
+            "positive_direction_high": {
+              "description": "positive direction high.",
+              "type": "boolean"
+            },
+            "stop_response": {
+              "description": "stop response.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "clock",
+            "positive_direction_high",
+            "stop_response"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Mixed-width frames at a fixed period.",
+          "properties": {
+            "kind": {
+              "const": "mixed_width",
+              "type": "string"
+            },
+            "period_ticks": {
+              "description": "Ticks per frame.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "period_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Three-byte frames on a divided clock.",
+          "properties": {
+            "clock": {
+              "$ref": "#/$defs/ConstructionSerialClock",
+              "description": "Serial clock."
+            },
+            "kind": {
+              "const": "three_byte",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "clock"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ConstructionRadialPolynomial": {
+      "additionalProperties": false,
+      "description": "`1 + r2·r² + r4·r⁴` illumination falloff.",
+      "properties": {
+        "r2": {
+          "description": "r² coefficient.",
+          "format": "double",
+          "type": "number"
+        },
+        "r4": {
+          "description": "r⁴ coefficient.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "r2",
+        "r4"
+      ],
+      "type": "object"
+    },
+    "ConstructionRadiometric": {
+      "additionalProperties": false,
+      "description": "Radiometric live frames.",
+      "properties": {
+        "aperture": {
+          "description": "Aperture wire.",
+          "type": "string"
+        },
+        "calibration": {
+          "$ref": "#/$defs/ConstructionSensorCalibration",
+          "description": "Calibration."
+        },
+        "exposure": {
+          "description": "Exposure wire.",
+          "type": "string"
+        },
+        "frames": {
+          "description": "Sensor frame wire.",
+          "type": "string"
+        },
+        "parameters": {
+          "description": "Image parameter bank.",
+          "type": "string"
+        },
+        "projection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConstructionProjection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lens projection."
+        }
+      },
+      "required": [
+        "aperture",
+        "calibration",
+        "exposure",
+        "frames",
+        "parameters"
+      ],
+      "type": "object"
+    },
+    "ConstructionRamBank": {
+      "additionalProperties": false,
+      "description": "The RAM bank a stabilizer write fills.",
+      "properties": {
+        "bank": {
+          "description": "RAM bank.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bank"
+      ],
+      "type": "object"
+    },
+    "ConstructionRamWrite": {
+      "additionalProperties": false,
+      "description": "A write into a stabilizer RAM bank.",
+      "properties": {
+        "ram_write": {
+          "$ref": "#/$defs/ConstructionRamBank",
+          "description": "The bank."
+        }
+      },
+      "required": [
+        "ram_write"
+      ],
+      "type": "object"
+    },
+    "ConstructionRegistersOptions": {
+      "additionalProperties": false,
+      "description": "Register file options.",
+      "properties": {
+        "clock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConstructionOptionsClock"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Clock."
+        },
+        "readable": {
+          "description": "Whether reads return register values.",
+          "type": "boolean"
+        },
+        "registers": {
+          "description": "`[register, value]` rows.",
+          "items": {
+            "items": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "status_registers": {
+          "description": "Status registers.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "readable",
+        "registers",
+        "status_registers"
+      ],
+      "type": "object"
+    },
+    "ConstructionRollingReference": {
+      "additionalProperties": false,
+      "description": "A rolling readout reference.",
+      "properties": {
+        "horizontal": {
+          "description": "Horizontal period.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lines": {
+          "description": "Lines.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "description": "Sensor mode.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vertical": {
+          "description": "Vertical period.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "horizontal",
+        "lines",
+        "mode",
+        "vertical"
+      ],
+      "type": "object"
+    },
     "ConstructionRoutes": {
       "additionalProperties": false,
       "description": "Declared routes facts.",
       "properties": {
         "endpoint": {
-          "description": "The part on the route: its register file, panel, lens unit, stabilizer\nor command stream. The plan model checks its fields when a board is built."
+          "$ref": "#/$defs/ConstructionEndpoint",
+          "description": "The part on the route."
         },
         "gpio": {
           "description": "Declared gpio.",
@@ -8585,6 +9716,205 @@
       ],
       "type": "object"
     },
+    "ConstructionSensorCalibration": {
+      "additionalProperties": false,
+      "description": "Sensor radiometric calibration.",
+      "properties": {
+        "color_sample_weights": {
+          "description": "Color sample weights.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "full_scale": {
+          "description": "Full-scale code.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reference_white": {
+          "description": "Reference white per color.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "saturation_lux_seconds": {
+          "description": "Exposure that saturates the sensor.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "color_sample_weights",
+        "full_scale",
+        "reference_white",
+        "saturation_lux_seconds"
+      ],
+      "type": "object"
+    },
+    "ConstructionSensorControls": {
+      "additionalProperties": false,
+      "description": "Sensor controls: exposure, aperture, frame clock and readout.",
+      "properties": {
+        "aperture": {
+          "description": "Aperture wire.",
+          "type": "string"
+        },
+        "calibration": {
+          "$ref": "#/$defs/ConstructionSensorCalibration",
+          "description": "Calibration."
+        },
+        "exposure": {
+          "description": "Exposure wire.",
+          "type": "string"
+        },
+        "frame_clock": {
+          "$ref": "#/$defs/ConstructionFrameClock",
+          "description": "Frame clock."
+        },
+        "kind": {
+          "description": "Sensor kind.",
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/$defs/ConstructionSensorReadout",
+          "description": "Readout options."
+        },
+        "projection": {
+          "$ref": "#/$defs/ConstructionProjection",
+          "description": "Lens projection."
+        }
+      },
+      "required": [
+        "aperture",
+        "calibration",
+        "exposure",
+        "frame_clock",
+        "kind",
+        "options",
+        "projection"
+      ],
+      "type": "object"
+    },
+    "ConstructionSensorGeometry": {
+      "additionalProperties": false,
+      "description": "Sensor geometry.",
+      "properties": {
+        "black": {
+          "description": "Black level.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cfa": {
+          "description": "Color filter array.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "full_scale": {
+          "description": "Full-scale code.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "description": "Height.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "image_area": {
+          "description": "Image area `[x, y, width, height]`.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "reference_white": {
+          "description": "Reference white per color.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "width": {
+          "description": "Width.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "black",
+        "cfa",
+        "full_scale",
+        "height",
+        "image_area",
+        "reference_white",
+        "width"
+      ],
+      "type": "object"
+    },
+    "ConstructionSensorReadout": {
+      "additionalProperties": false,
+      "description": "Sensor readout options.",
+      "properties": {
+        "mode_change_frames": {
+          "description": "Frames a mode change takes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pixel_clock_hz": {
+          "description": "Pixel clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "preview_field": {
+          "description": "Preview field size.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "rolling_references": {
+          "description": "Rolling readout references.",
+          "items": {
+            "$ref": "#/$defs/ConstructionRollingReference"
+          },
+          "type": "array"
+        },
+        "shutter": {
+          "$ref": "#/$defs/ConstructionShutter",
+          "description": "Mechanical shutter."
+        }
+      },
+      "required": [
+        "mode_change_frames",
+        "pixel_clock_hz",
+        "preview_field",
+        "rolling_references",
+        "shutter"
+      ],
+      "type": "object"
+    },
     "ConstructionSerialAudioSink": {
       "additionalProperties": false,
       "description": "One serial audio transmitter sink's declared connection.",
@@ -8598,6 +9928,78 @@
         "connected"
       ],
       "type": "object"
+    },
+    "ConstructionSerialClock": {
+      "description": "A lens serial clock.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A divided clock: its period at each divider setting.",
+          "properties": {
+            "kind": {
+              "const": "divided",
+              "type": "string"
+            },
+            "period_picoseconds": {
+              "description": "Period at each divider setting.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "ticks_per_second": {
+              "description": "Guest ticks per second.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "period_picoseconds",
+            "ticks_per_second"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ConstructionShutter": {
+      "additionalProperties": false,
+      "description": "The mechanical shutter.",
+      "properties": {
+        "closing_delay_seconds": {
+          "description": "`[f-number, seconds]` closing delays.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "closing_delay_seconds"
+      ],
+      "type": "object"
+    },
+    "ConstructionShutterOutput": {
+      "anyOf": [
+        {
+          "description": "Its wire.",
+          "type": "string"
+        },
+        {
+          "description": "Its output index.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      ],
+      "description": "The shutter output of an image input."
     },
     "ConstructionSoftware": {
       "additionalProperties": false,
@@ -8617,6 +10019,93 @@
       "required": [
         "line",
         "pulse"
+      ],
+      "type": "object"
+    },
+    "ConstructionStabilizerCommand": {
+      "additionalProperties": false,
+      "description": "A stabilizer command.",
+      "properties": {
+        "bits": {
+          "description": "Payload bits.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "code": {
+          "description": "Command code.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/ConstructionStabilizerOperation",
+          "description": "Operation."
+        }
+      },
+      "required": [
+        "bits",
+        "code",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ConstructionStabilizerOperation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConstructionStabilizerOperationName",
+          "description": "A named operation."
+        },
+        {
+          "$ref": "#/$defs/ConstructionRamWrite",
+          "description": "A RAM bank write."
+        }
+      ],
+      "description": "A stabilizer command's operation."
+    },
+    "ConstructionStabilizerOperationName": {
+      "description": "A named stabilizer operation.",
+      "oneOf": [
+        {
+          "const": "write",
+          "description": "A register write.",
+          "type": "string"
+        },
+        {
+          "const": "select",
+          "description": "A select command.",
+          "type": "string"
+        }
+      ]
+    },
+    "ConstructionStabilizerOptions": {
+      "additionalProperties": false,
+      "description": "Stabilizer options.",
+      "properties": {
+        "commands": {
+          "description": "Commands it accepts.",
+          "items": {
+            "$ref": "#/$defs/ConstructionStabilizerCommand"
+          },
+          "type": "array"
+        },
+        "status": {
+          "description": "Status word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "telemetry": {
+          "description": "Telemetry word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "commands",
+        "status",
+        "telemetry"
       ],
       "type": "object"
     },
@@ -9808,6 +11297,23 @@
         "opc1",
         "opc2",
         "set_bits"
+      ],
+      "type": "object"
+    },
+    "CoreRegister": {
+      "additionalProperties": false,
+      "description": "An ARM core register, `{\"R\": n}`.",
+      "properties": {
+        "R": {
+          "description": "Register number.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "R"
       ],
       "type": "object"
     },
@@ -11489,6 +12995,19 @@
           "type": "object"
         }
       ]
+    },
+    "EntryRegister": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NamedRegister",
+          "description": "A named register."
+        },
+        {
+          "$ref": "#/$defs/Arm32Register",
+          "description": "A 32-bit ARM core register."
+        }
+      ],
+      "description": "A register a core enters the kernel with."
     },
     "EventTranslation": {
       "additionalProperties": false,
@@ -19964,6 +21483,21 @@
         "size"
       ],
       "type": "object"
+    },
+    "NamedRegister": {
+      "description": "A named entry register.",
+      "oneOf": [
+        {
+          "const": "Pc",
+          "description": "Program counter.",
+          "type": "string"
+        },
+        {
+          "const": "Pstate",
+          "description": "Processor state.",
+          "type": "string"
+        }
+      ]
     },
     "NamedSetting": {
       "additionalProperties": false,
@@ -29004,6 +30538,14 @@
               "$ref": "#/$defs/NativeStatisticsInputsClock"
             },
             "contrast": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HardwareContrast"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "description": "Contrast arithmetic of a body with contrast autofocus."
             },
             "diagnostic_reads": {
@@ -29141,6 +30683,14 @@
               "type": "string"
             },
             "optics": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HardwareFocusImagingOptics"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "description": "Focus optics the frames' sharpness follows."
             },
             "period_ticks": {
@@ -29878,6 +31428,14 @@
               "type": "string"
             },
             "outputs": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EncoderOutputs"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "description": "ADC channels and their levels, for an encoder read through the ADC."
             },
             "phase_ticks": {

@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod parts;
+pub use parts::*;
+
 /// An explicitly empty device-reference set.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -201,7 +204,6 @@ pub struct CommandRegisters {
     pub read_frames: Vec<(u64, Vec<u64>)>,
 }
 
-
 /// Declared focus facts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -215,15 +217,6 @@ pub struct Focus {
     /// Declared steps per mm.
     pub steps_per_mm: f64,
 }
-
-
-
-
-
-
-
-
-
 
 /// Declared transports facts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -265,13 +258,8 @@ pub struct RoutesOptions {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "ConstructionRoutes"))]
 pub struct Routes {
-    /// The part on the route: its register file, panel, lens unit, stabilizer
-    /// or command stream. The plan model checks its fields when a board is built.
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(target_os = "emscripten")),
-        tsify(type = "unknown")
-    )]
-    pub endpoint: serde_json::Value,
+    /// The part on the route.
+    pub endpoint: Endpoint,
     /// Declared gpio.
     pub gpio: String,
     /// Declared options.
@@ -450,8 +438,35 @@ pub enum Protocol {
         /// stop response.
         stop_response: String,
     },
+    /// Mixed-width frames at a fixed period.
+    #[serde(rename = "mixed_width")]
+    MixedWidth {
+        /// Ticks per frame.
+        period_ticks: u64,
+    },
+    /// Three-byte frames on a divided clock.
+    #[serde(rename = "three_byte")]
+    ThreeByte {
+        /// Serial clock.
+        clock: SerialClock,
+    },
 }
 
+/// A lens serial clock.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ConstructionSerialClock"))]
+pub enum SerialClock {
+    /// A divided clock: its period at each divider setting.
+    #[serde(rename = "divided")]
+    Divided {
+        /// Period at each divider setting.
+        period_picoseconds: Vec<u64>,
+        /// Guest ticks per second.
+        ticks_per_second: u64,
+    },
+}
 
 /// Explicit H.264 compression implementation, selected before construction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -579,13 +594,9 @@ pub enum ConstructionModel {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sensor_clock: Option<String>,
         /// Radiometric capture: the sensor frames, exposure and aperture wires,
-        /// calibration and lens projection; the plan model checks its fields.
+        /// calibration and lens projection.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(
-            all(target_arch = "wasm32", not(target_os = "emscripten")),
-            tsify(type = "unknown")
-        )]
-        radiometric: Option<serde_json::Value>,
+        radiometric: Option<Radiometric>,
         /// Focus position wire.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         position: Option<String>,
@@ -666,21 +677,12 @@ pub enum ConstructionModel {
         raw_irq: Core,
         /// readback irq.
         readback_irq: Core,
-        /// The sensor: its frame wire, or its frames, controls and
-        /// calibration; the plan model checks its fields.
+        /// The sensor: its frame wire, or its frames, controls and calibration.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(
-            all(target_arch = "wasm32", not(target_os = "emscripten")),
-            tsify(type = "unknown")
-        )]
-        sensor: Option<serde_json::Value>,
+        sensor: Option<ImageSensor>,
         /// The shutter output: its wire or its output index.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(
-            all(target_arch = "wasm32", not(target_os = "emscripten")),
-            tsify(type = "unknown")
-        )]
-        shutter_output: Option<serde_json::Value>,
+        shutter_output: Option<ShutterOutput>,
         /// statistics grid.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         statistics_grid: Option<String>,
@@ -751,13 +753,9 @@ pub enum ConstructionModel {
         gpio: String,
         /// Interrupt raised by the bridge clock.
         clock_irq: Irqs,
-        /// Aperture and ND optics the motor positions; the plan model checks its fields.
+        /// Aperture and ND optics the motor positions.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(
-            all(target_arch = "wasm32", not(target_os = "emscripten")),
-            tsify(type = "unknown")
-        )]
-        optics: Option<serde_json::Value>,
+        optics: Option<Optics>,
     },
     /// Image scaler.
     #[serde(rename = "scaler")]
@@ -855,13 +853,8 @@ pub enum ConstructionModel {
     SdioHost {
         /// irq.
         irq: Irqs,
-        /// The SDIO module: its firmware size and protocol and its own parts.
-        /// The plan model checks its fields when a board is built.
-        #[cfg_attr(
-            all(target_arch = "wasm32", not(target_os = "emscripten")),
-            tsify(type = "unknown")
-        )]
-        module: serde_json::Value,
+        /// The SDIO module: its firmware size, protocol and replies.
+        module: Module,
     },
     /// serial-audio hardware.
     #[serde(rename = "serial-audio")]

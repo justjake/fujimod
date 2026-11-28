@@ -1205,6 +1205,7 @@
               "routes": [
                 {
                   "endpoint": {
+                    "kind": "lens-unit",
                     "completion": [
                       {
                         "Core": {
@@ -1220,7 +1221,6 @@
                       }
                     ],
                     "gpio": "serial_gpio",
-                    "kind": "lens-unit",
                     "options": {
                       "encoder": {
                         "pins": [
