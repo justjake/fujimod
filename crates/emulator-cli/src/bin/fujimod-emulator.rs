@@ -839,6 +839,7 @@ fn run_exr2(boot_options: Boot) -> Result<Outcome, String> {
         boot::save_snapshot(&session, &path)?;
     }
     let mut receipt = serde_json::to_value(&report).map_err(|error| error.to_string())?;
+    receipt["cpu_backend"] = serde_json::json!(cpu_backend);
     if let Some(loaded) = loaded_mod {
         receipt["mod"] = loaded.report(&boot::mod_loader::BoardMachine(&session.board));
     }
