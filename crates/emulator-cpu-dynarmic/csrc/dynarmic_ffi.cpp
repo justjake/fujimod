@@ -294,10 +294,10 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     uint32_t kind = word ? callbacks.batch_instruction(*word) : 0;
     if (kind >= 4 && kind <= 6 && (instance->jit->Cpsr() & 31) == 0x10) kind = 0;
     if (kind == 8) kind = instance->vfp_enabled ? 1 : 0;
-    if (kind == 9 || kind == 10) {
+    if (kind == 9 || kind == 10 || kind == 11) {
         // This affects dispatch only. The runtime proof checks the current
         // instruction bytes again before advancing the loop.
-        const uint32_t span = kind == 9 ? 12 : 8;
+        const uint32_t span = kind == 10 ? 8 : 12;
         kind = 1;
         if (pc >= span) {
             const auto first = ReadCheckedCode(pc - span);

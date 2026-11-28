@@ -2,17 +2,19 @@
 //!
 //! A proof is decoded from permission-checked instruction bytes that end in a
 //! short backward branch. General proofs model register, flag and load
-//! effects. Word-fill proofs require a caller-checked writable RAM span.
+//! effects. Bulk memory proofs require caller-checked RAM spans.
 //! The execution owner supplies the inputs (RAM and device-declared stable
 //! reads) and bounds the window at every event or peer boundary. No firmware
 //! addresses, task names or software structures take part.
 use crate::arm;
 
 mod a32;
+mod copy;
 mod fill;
 mod register;
 mod t32;
 
+pub use copy::{DoublewordCopyAdvance, DoublewordCopyLoop};
 pub use fill::{WordFillAdvance, WordFillLoop};
 pub use register::{RegisterLoop, ShiftCountLoop};
 

@@ -115,6 +115,8 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
                 9 // A branch that may close a shift-counting loop.
             } else if loops::is_word_fill_branch(word) {
                 10 // A branch that may close a counted RAM fill.
+            } else if loops::is_doubleword_copy_branch(word) {
+                11 // A branch that may close a counted RAM copy.
             } else if word >> 28 != 10 {
                 1
             } else if body & 0x0180_0000 == 0x0080_0000 {
@@ -3918,6 +3920,63 @@ mod tests {
         };
         for budget in 1..=28 {
             assert_eq!(run(true, budget), run(false, budget), "budget {budget}");
+        }
+        assert!(cpu.loops.skipped.get() > 0);
+    }
+
+    #[test]
+    fn native_doubleword_copy_matches_single_step_across_pages_and_aliases() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 0x6000, 7).unwrap();
+        for (index, word) in [
+            0xe0c0_20d8u32, // ldrd r2, r3, [r0], #8
+            0xe0c1_20f8,    // strd r2, r3, [r1], #8
+            0xe254_4001,    // subs r4, r4, #1
+            0x1aff_fffb,    // bne 0x1000
+            0xeaff_fffe,    // b .
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cpu.write_memory(0x1000 + 4 * index as u64, &word.to_le_bytes())
+                .unwrap();
+        }
+        let before = std::array::from_fn::<_, 96, _>(|i| i as u8);
+        let run = |batch, budget, destination: u32| {
+            cpu.write_memory(destination.into(), &[0x7d; 96]).unwrap();
+            cpu.write_memory(0x2ff0, &before).unwrap();
+            for (reg, value) in [(0, 0x2ff0u32), (1, destination), (2, 0), (3, 0), (4, 9)] {
+                cpu.write_register(arm::CORE[reg], &value.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.set_cpsr(0xd3).unwrap();
+            cpu.set_loop_window(batch).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(budget),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(budget as u64));
+            let mut source = [0; 96];
+            let mut copied = [0; 96];
+            cpu.read_memory(0x2ff0, &mut source).unwrap();
+            cpu.read_memory(destination.into(), &mut copied).unwrap();
+            let regs =
+                [0, 1, 2, 3, 4, 15].map(|reg| unsafe { ffi::dynarmic_get_reg(cpu.inst, reg) });
+            (source, copied, regs, unsafe {
+                ffi::dynarmic_get_cpsr(cpu.inst)
+            })
+        };
+        for destination in [0x4ff8, 0x2ff8] {
+            for budget in 1..=39 {
+                assert_eq!(
+                    run(true, budget, destination),
+                    run(false, budget, destination),
+                    "destination {destination:#x}, budget {budget}"
+                );
+            }
         }
         assert!(cpu.loops.skipped.get() > 0);
     }

@@ -2,7 +2,9 @@
 use super::{Core, NativeAccess, ffi};
 use fujimod_emulator_cpu::{
     Access, Cpu, Hook, arm, armv7a,
-    loop_proof::{self, Isa, Proof, RegisterLoop, ShiftCountLoop, State, WordFillLoop},
+    loop_proof::{
+        self, DoublewordCopyLoop, Isa, Proof, RegisterLoop, ShiftCountLoop, State, WordFillLoop,
+    },
     loops::LoopMode,
 };
 use std::cell::{Cell, RefCell};
@@ -22,9 +24,15 @@ pub(super) fn is_word_fill_branch(word: u32) -> bool {
     word == 0x1aff_fffc // BNE to the head of a three-instruction loop.
 }
 
+pub(super) fn is_doubleword_copy_branch(word: u32) -> bool {
+    word == 0x1aff_fffb // BNE to the head of a four-instruction loop.
+}
+
 pub(super) extern "C" fn is_counted_loop(branch: u32, first: u32, second: u32, third: u32) -> bool {
     if is_word_fill_branch(branch) {
         WordFillLoop::decode([first, second]).is_some()
+    } else if is_doubleword_copy_branch(branch) {
+        DoublewordCopyLoop::decode([first, second, third]).is_some()
     } else {
         is_shift_count_branch(branch) && ShiftCountLoop::decode([first, second, third]).is_some()
     }
@@ -42,6 +50,7 @@ enum Advance {
     Counter(RegisterLoop),
     ShiftCount(ShiftCountLoop),
     WordFill(WordFillLoop),
+    DoublewordCopy(DoublewordCopyLoop),
     General(Proof),
 }
 
@@ -118,6 +127,10 @@ impl Core {
                 let (words, _) = bytes[..size].as_chunks::<4>();
                 let body = std::array::from_fn(|index| u32::from_le_bytes(words[index]));
                 WordFillLoop::decode(body).map(Advance::WordFill)
+            } else if is_doubleword_copy_branch(word) {
+                let (words, _) = bytes[..size].as_chunks::<4>();
+                let body = std::array::from_fn(|index| u32::from_le_bytes(words[index]));
+                DoublewordCopyLoop::decode(body).map(Advance::DoublewordCopy)
             } else if word >> 28 == 10 {
                 RegisterLoop::decode(start, &bytes[..size], |word| {
                     privileged && armv7a::data_cache_set_way(word)
@@ -157,6 +170,15 @@ impl Core {
                     return Ok(false);
                 }
                 let Some(advanced) = self.advance_word_fill(proof, before, remaining) else {
+                    return Ok(false);
+                };
+                advanced
+            }
+            Advance::DoublewordCopy(proof) => {
+                if !native_pages {
+                    return Ok(false);
+                }
+                let Some(advanced) = self.advance_doubleword_copy(proof, before, remaining) else {
                     return Ok(false);
                 };
                 advanced
@@ -203,6 +225,50 @@ impl Core {
         self.loops
             .skipped
             .set(self.loops.skipped.get().saturating_add(skipped));
+    }
+
+    fn advance_doubleword_copy(
+        &self,
+        proof: &DoublewordCopyLoop,
+        before: State,
+        remaining: u64,
+    ) -> Option<(State, u64)> {
+        let (source, destination) = proof.addresses(&before);
+        let width = DoublewordCopyLoop::WIDTH;
+        if (source | destination) as usize & (width - 1) != 0
+            || self.shared.observe_exclusive_stores.get()
+        {
+            return None;
+        }
+        let source_page = self.shared.inline_page(source);
+        let destination_page = self.shared.inline_page(destination);
+        if source_page.is_null() || destination_page.is_null() || destination_page.addr() & 1 != 0 {
+            return None;
+        }
+        let source_offset = source as usize & 4095;
+        let destination_offset = destination as usize & 4095;
+        let room = 4096 - source_offset.max(destination_offset);
+        let source = unsafe {
+            source_page
+                .map_addr(|address| address & !1)
+                .add(source_offset)
+        };
+        let destination = unsafe { destination_page.add(destination_offset) };
+        let advanced = proof.advance(before, remaining, room, |last| {
+            let bytes = last + width;
+            if source.addr() < destination.addr().checked_add(bytes)?
+                && destination.addr() < source.addr().checked_add(bytes)?
+            {
+                return None;
+            }
+            Some(u64::from_le_bytes(unsafe {
+                source.add(last).cast::<[u8; 8]>().read()
+            }))
+        })?;
+        // The approved inline pages cover the complete span. The writable
+        // entry is already dirty and excludes code and page-table watches.
+        unsafe { std::ptr::copy_nonoverlapping(source, destination, advanced.bytes) };
+        Some((advanced.state, advanced.entries))
     }
 
     fn advance_word_fill(
