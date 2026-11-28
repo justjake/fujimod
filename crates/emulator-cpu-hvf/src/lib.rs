@@ -931,13 +931,14 @@ impl Cpu for Core {
     }
 
     fn service_pending_callback(&self, run: RunToken) -> Result<(), ExecutionError> {
-        self.service_pending_callback_with_trap(run, &mut |_| Ok(false))
+        self.service_pending_callback_in_place(run, &mut |_| Ok(false), &mut || Ok(()))
     }
 
-    fn service_pending_callback_with_trap(
+    fn service_pending_callback_in_place(
         &self,
         run: RunToken,
         handle: &mut dyn FnMut(Trap) -> Result<bool, ExecutionError>,
+        before_resume: &mut dyn FnMut() -> Result<(), ExecutionError>,
     ) -> Result<(), ExecutionError> {
         let event = self
             .validate_active_run(run)?
@@ -957,7 +958,8 @@ impl Cpu for Core {
             Event::Mmio(trap, access) => self.mmio_trap(trap, &access, true),
             Event::Done(_) => unreachable!("completion events cannot become callbacks"),
         };
-        match outcome {
+        let barrier = before_resume();
+        match outcome.and_then(|outcome| barrier.map(|()| outcome)) {
             Ok(outcome) => self.resume(outcome),
             Err(error) => {
                 self.validate_active_run(run)?

@@ -1,6 +1,8 @@
 //! Concurrent CPU windows with owner-serviced callbacks.
 use super::*;
-use fujimod_emulator_cpu::{Clock, ExecutionError, Fault, Model, RunStatus, RunToken, RunWakeup};
+use fujimod_emulator_cpu::{
+    Clock, ExecutionError, Fault, Model, RunStatus, RunToken, RunWakeup, arm::SystemRegister,
+};
 use std::time::Instant;
 
 #[cfg(test)]
@@ -128,6 +130,15 @@ impl CallbackPeers {
         !self.parked.get() && self.running.iter().any(|&(peer, _)| peer == core)
     }
 
+    fn has_parked_peer(&self, cpus: &[Rc<dyn Cpu>]) -> Result<bool, ExecutionError> {
+        for &(core, token) in &self.running {
+            if !matches!(cpus[core].poll_run(token)?, RunStatus::Running) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn park(&self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
         if self.parked.get() {
             return Ok(());
@@ -216,6 +227,10 @@ impl Board {
     }
 
     fn interactive_cohort(&mut self, cores: &[usize], quantum: usize) -> Result<(), String> {
+        let in_place = cores.iter().all(|&core| {
+            let cpu = &self.cpus[core];
+            cpu.model() == Model::ArmV8A && cpu.features().shared_physical_maps
+        });
         let mprofile = cores
             .iter()
             .copied()
@@ -253,11 +268,14 @@ impl Board {
                 let mut state = self.state.borrow_mut();
                 for &core in cores {
                     let epoch = state.parallel.as_ref().unwrap();
-                    // A peer must not spend the whole epoch while another is
-                    // parked in a host callback. Bound each segment to one
-                    // processor quantum so every runnable core gets a turn
-                    // before the epoch can end.
-                    let room = epoch.room(core).min(quantum as u64);
+                    let room = epoch.room(core);
+                    // Cohorts that rendezvous on every callback still give
+                    // each runnable peer a bounded turn.
+                    let room = if in_place {
+                        room
+                    } else {
+                        room.min(quantum as u64)
+                    };
                     let cpu = &self.cpus[core];
                     if cpu.features().guest_clock {
                         cpu.set_guest_clock(epoch.clock(core)?)?;
@@ -292,7 +310,7 @@ impl Board {
                     ));
                 }
             }
-            let result = self.interactive_segment(prepared, quantum, mprofile);
+            let result = self.interactive_segment(prepared, quantum, mprofile, in_place);
             if let Some(core) = mprofile {
                 let mut state = self.state.borrow_mut();
                 state.end_code_slice(&*self.cpus[core], core);
@@ -389,12 +407,9 @@ impl Board {
         prepared: Vec<(usize, u64, u64, u64, fujimod_perf::EngineEndReason, Run)>,
         quantum: usize,
         mprofile: Option<usize>,
+        in_place: bool,
     ) -> Result<(), String> {
         let mut entries = Vec::with_capacity(prepared.len());
-        let in_place = prepared.iter().all(|&(core, ..)| {
-            let cpu = &self.cpus[core];
-            cpu.model() == Model::ArmV8A && cpu.features().shared_physical_maps
-        });
         let mut error = None;
         for (core, pc, start_instructions, instruction_limit, boundary, request) in prepared {
             let cpu = &self.cpus[core];
@@ -483,6 +498,7 @@ impl Board {
                 && error.is_none()
                 && !exit_barrier
                 && let Some(index) = entries.iter().position(|entry| entry.pending)
+                && !entries[index + 1..].iter().any(|entry| entry.pending)
             {
                 callback_serviced = true;
                 match self.service_interactive_callback(&mut entries, index, quantum) {
@@ -629,7 +645,7 @@ impl Board {
                 issuer: (core, token),
                 running: entries
                     .iter()
-                    .filter(|peer| !peer.done && !peer.pending)
+                    .filter(|peer| peer.core != core)
                     .map(|peer| (peer.core, peer.token))
                     .collect(),
                 wakeup: self.run_wakeup.clone(),
@@ -642,16 +658,42 @@ impl Board {
             )
         };
         let cpu = &*self.cpus[core];
-        let result = cpu.service_pending_callback_with_trap(token, &mut |trap| {
-            if trap.syndrome >> 26 != 0x18 {
-                return Ok(false);
-            }
-            let mut state = self.state.borrow_mut();
-            state.system_register(cpu, core, trap.syndrome)?;
-            state.due(&self.cpus)?;
-            state.push_pins(&self.cpus)?;
-            Ok(true)
-        });
+        let result = cpu.service_pending_callback_in_place(
+            token,
+            &mut |trap| {
+                if trap.syndrome >> 26 != 0x18 {
+                    return Ok(false);
+                }
+                let mut state = self.state.borrow_mut();
+                // An SGI changes a peer's pending state even when its IRQ/FIQ
+                // pins stay unchanged, such as when that interrupt is active.
+                let register = SystemRegister::from_trap_syndrome(trap.syndrome).encoding()?;
+                if trap.syndrome & 1 == 0 && matches!(register, 0xc65d | 0xc65f) {
+                    state.callback_peers.as_ref().unwrap().park(&self.cpus)?;
+                }
+                state.system_register(cpu, core, trap.syndrome)?;
+                state.due(&self.cpus)?;
+                state.push_pins(&self.cpus)?;
+                Ok(true)
+            },
+            &mut || {
+                let state = self.state.borrow();
+                let peers = state.callback_peers.as_ref().unwrap();
+                if !peers.is_parked()
+                    && (state.released != before.0
+                        || state.waiting != before.1
+                        || state.power_off != before.2
+                        || state.decoders.pending()
+                        || state.error.is_some()
+                        || self.host_pause.get()
+                        || state.continuation.borrow().fired
+                        || peers.has_parked_peer(&self.cpus)?)
+                {
+                    peers.park(&self.cpus)?;
+                }
+                Ok(())
+            },
+        );
         entries[index].pending = false;
         let mut state = self.state.borrow_mut();
         let peers = state.callback_peers.take().unwrap();
@@ -660,13 +702,7 @@ impl Board {
         if let Some(error) = state.error.take() {
             return Err(error);
         }
-        Ok(peers.parked.get()
-            || state.released != before.0
-            || state.waiting != before.1
-            || state.power_off != before.2
-            || state.decoders.pending()
-            || self.host_pause.get()
-            || state.continuation.borrow().fired)
+        Ok(peers.is_parked())
     }
 
     fn settle_interactive_entry(
