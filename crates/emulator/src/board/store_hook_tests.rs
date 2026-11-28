@@ -152,3 +152,21 @@ fn one_span_hook_witnesses_exactly_the_watched_entries_of_an_every_instruction_p
     assert_eq!((status, word), (0, 99));
     assert_eq!(witnessed, [(0, 0x10104), (0, 0x10108), (1, 0x14004)]);
 }
+
+#[test]
+fn a_store_hook_installed_only_for_concurrent_reservations_skips_while_none_is_live() {
+    let need = |concurrent_reservations, watching, reserved| StoreHookNeed {
+        concurrent_reservations,
+        watching,
+        reserved,
+    };
+    assert!(!need(false, false, false).installed());
+    assert!(need(true, false, false).installed());
+    assert!(need(true, false, false).clears_reservations_only());
+    for (watching, reserved) in [(true, false), (false, true), (true, true)] {
+        let need = need(true, watching, reserved);
+        assert!(need.installed());
+        assert!(!need.clears_reservations_only());
+    }
+    assert!(!need(false, true, false).clears_reservations_only());
+}
