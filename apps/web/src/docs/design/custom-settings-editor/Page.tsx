@@ -129,9 +129,9 @@ function DesignBrief() {
             curves or color matrices unless they ask for them.
           </li>
           <li>
-            <strong class="text-white">The Deep Customizer</strong>: Wants full creative control
-            over tone curves, color mix, chroma, and luma saturation as part of their custom setting
-            or current shot, without having to invent, name, or manage separate &ldquo;film
+            <strong class="text-white">The Professional</strong>: Wants full creative control over
+            tone curves, color mix, chroma, and luma saturation as part of their custom setting or
+            current shot, without having to invent, name, or manage separate &ldquo;film
             simulation&rdquo; files.
           </li>
           <li>
