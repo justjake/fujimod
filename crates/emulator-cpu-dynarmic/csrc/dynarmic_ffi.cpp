@@ -291,6 +291,13 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         }
         return true;
     };
+    const auto guard_transfer = [&](uint32_t transfer) {
+        const auto reg = static_cast<Reg>((transfer >> 16) & 15);
+        ir.CallHostFunction(&fujimod_dynarmic_guard_transfer,
+            ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.Imm64(transfer),
+            ir.ZeroExtendWordToLong(ir.GetRegister(reg)));
+        compiled_multiple_transfer = true;
+    };
     uint32_t kind = word ? callbacks.batch_instruction(*word) : 0;
     if (kind >= 4 && kind <= 6 && (instance->jit->Cpsr() & 31) == 0x10) kind = 0;
     if (kind == 8) kind = instance->vfp_enabled ? 1 : 0;
@@ -328,6 +335,15 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
                     return consume_word();
                 }
             }
+            // An immediate, pre-indexed single extra transfer can guard
+            // its span from the preceding IR's current base value alone.
+            if (kind == 3 && !compiled_multiple_transfer
+                && ir.block.GetCondition() == Dynarmic::IR::Cond::AL
+                && (*word & 0xff600090) == 0xe1600090
+                && (*word & 0x0e1000d0) != 0x000000d0) {
+                guard_transfer(*word);
+                return consume_word();
+            }
 #endif
         }
         ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
@@ -343,10 +359,7 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         return false;
     }
     if (kind == 3) {
-        const auto reg = static_cast<Reg>((*word >> 16) & 15);
-        ir.CallHostFunction(&fujimod_dynarmic_guard_transfer,
-            ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.Imm64(*word),
-            ir.ZeroExtendWordToLong(ir.GetRegister(reg)));
+        guard_transfer(*word);
     }
     if (kind == 7) {
         // Fall-through retires the branch in the JIT. A taken back edge
@@ -356,7 +369,6 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         ir.block.SetConditionFailedLocation(ir.current_location);
         ir.block.ConditionFailedCycleCount() = 1;
     } else if (kind != 0) {
-        compiled_multiple_transfer = kind == 3;
         return consume_word();
     }
     ir.BranchWritePC(ir.Imm32(pc));
