@@ -78,8 +78,13 @@ run = "cargo test --doc --workspace --exclude fujimod-emulator-gui-app --all-fea
 description = "CI: build the Rust tests once with the ci profile into an archive the shards run"
 run = "mkdir -p target/nextest && cargo nextest archive --cargo-profile ci --workspace --exclude fujimod-emulator-gui-app --all-features --locked --archive-file target/nextest/rust-tests.tar.zst"
 
+[tasks.emulator-gui-build]
+description = "Build the emulator GUI frontend the desktop crate embeds at compile time"
+run = "pnpm --filter @fujimod/emulator-gui run build"
+
 [tasks.rust-desktop-test]
 description = "CI: test the desktop app, which needs the GTK and WebKit headers and its built frontend"
+depends = ["emulator-gui-build"]
 run = "cargo nextest run --cargo-profile ci --profile ci -p fujimod-emulator-gui-app --all-features --locked"
 
 [tasks.rust-test-shard]
@@ -87,6 +92,8 @@ description = "CI: run one shard (N/COUNT) of the archived Rust tests"
 run = "cargo nextest run --profile ci --archive-file target/nextest/rust-tests.tar.zst --workspace-remap . --extract-to . --extract-overwrite --partition hash:{{arg(name='shard')}}"
 
 [tasks.rust-check]
+description = "Clippy over the workspace; the desktop crate embeds the built GUI frontend"
+depends = ["emulator-gui-build"]
 run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
 
 [tasks.rust-hack]
