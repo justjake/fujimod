@@ -1486,6 +1486,11 @@ mod tests {
                 &["boot", "--execution-policy", "interactive"],
                 RunCpuBackend::Unicorn,
             ),
+            (
+                "xt3-511",
+                &["boot", "--engine", "unicorn"],
+                RunCpuBackend::Unicorn,
+            ),
             ("xt3-511", &["boot", "--discovery"], RunCpuBackend::Unicorn),
         ] {
             let resolved = parse(args(flags))

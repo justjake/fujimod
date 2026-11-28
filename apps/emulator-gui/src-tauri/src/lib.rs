@@ -172,6 +172,8 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
         .map_err(|error| error.to_string())?;
     if let Some(engine) = request.engine {
         resolved.override_engine(engine)?;
+    } else {
+        fujimod_emulator_boot::application::prefer_dynarmic(&mut resolved)?;
     }
     if !matches!(resolved.start, RunStart::Loader | RunStart::Rom) {
         return Err("This camera cannot start from the firmware file alone.".into());
