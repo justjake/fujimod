@@ -3118,8 +3118,17 @@ impl State {
     }
     /// Close a slice of the code shadow at the processor's stop PC.
     fn end_code_slice(&mut self, cpu: &dyn Cpu, core: usize) {
-        if let Ok(pc) = scalar(cpu, Register::Pc)
-            && let Err(error) = self.watch_code(cpu, core, pc & !1, 4)
+        let watching = self.blocks[core]
+            .as_ref()
+            .is_some_and(|blocks| blocks.watching);
+        // Only M-profile controllers watch code pages or keep a code shadow;
+        // other processors have no use for the stop PC, so skip the engine read.
+        if !watching && self.code_shadow[core].is_none() {
+            return;
+        }
+        let pc = scalar(cpu, Register::Pc).ok().map(|pc| pc & !1);
+        if let Some(pc) = pc
+            && let Err(error) = self.watch_code(cpu, core, pc, 4)
         {
             self.fail(error);
         }
@@ -3131,11 +3140,7 @@ impl State {
         } = self;
         if let Some(shadow) = code_shadow[core].as_mut() {
             let profile = &mprofile[core];
-            shadow.end_slice(
-                cpu,
-                scalar(cpu, Register::Pc).ok().map(|pc| pc & !1),
-                |address| Self::code_page_checked(profile, address),
-            );
+            shadow.end_slice(cpu, pc, |address| Self::code_page_checked(profile, address));
             // DMA invalidated overlapping translated blocks before acknowledging
             // the write. Other unknown writes can leave stale blocks behind.
             if !code_run.keeps_shadow(core) {
