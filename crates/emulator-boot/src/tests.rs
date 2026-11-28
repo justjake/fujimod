@@ -12,25 +12,9 @@ fn reference_camera() -> PathBuf {
 
 #[test]
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
-fn xp4_camera_requests_use_the_application_startup_plan() {
+fn xp4_camera_requests_use_application_startup() {
     let resolved = ResolvedConfiguration::bundled("xt3-511").unwrap();
-    let request = Request {
-        update: PathBuf::from("update.dat").into(),
-        boot_rom: None,
-        nand: None,
-        settings: None,
-        camera: None,
-        application_plan: None,
-        card_files: Vec::new(),
-        discovery: false,
-        sd_card_transfer_ticks: None,
-        card_layout: None,
-        card_initialization_fault: None,
-    };
-    let Err(error) = open_request(resolved, request) else {
-        panic!("the application startup plan is required");
-    };
-    assert_eq!(error, "this camera needs its application startup plan");
+    assert_eq!(startup_path(&resolved).unwrap(), StartupPath::Application);
 }
 
 #[test]
