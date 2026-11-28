@@ -362,7 +362,11 @@ impl Cpu for Core {
             }
             if let Some(exception) = e.exception.take() {
                 let fetch = exception == arm::Exception::PrefetchAbort;
-                armv7a::abort::enter(&*e.cpu, fetch)?;
+                if e.a32 {
+                    armv7a::abort::enter(&*e.cpu, fetch)?;
+                } else {
+                    arm64::enter_abort(&*e.cpu, fetch)?;
+                }
                 e.count_entry(|n| {
                     if fetch {
                         n.prefetch_abort += 1
