@@ -201,6 +201,8 @@ enum GuardedTransfer {
     },
 }
 
+const NATIVE_PAGES_PER_ACCESS: usize = 16;
+
 #[derive(Clone, Copy)]
 struct NativePage {
     generation: u64,
@@ -470,7 +472,7 @@ struct CoreShared {
     touched_pages: RefCell<Vec<u32>>,
     observed_backings: RefCell<Vec<BackingObserver>>,
 
-    native_pages: [Cell<Option<NativePage>>; 24],
+    native_pages: [[Cell<Option<NativePage>>; NATIVE_PAGES_PER_ACCESS]; 3],
     fault: RefCell<Option<ExecutionError>>,
     abort: Cell<Option<(u32, u32, Access)>>,
     inst: Cell<*mut ffi::DynarmicInstance>,
@@ -1246,10 +1248,12 @@ impl CoreShared {
         let generation = self.native_generation.get();
         let group = match access {
             Access::Read => 0,
-            Access::Write => 8,
-            Access::Fetch => 16,
+            Access::Write => 1,
+            Access::Fetch => 2,
         };
-        let slot = &self.native_pages[group + (page as usize & 7)];
+        // Fold page-number bits so equal offsets in distant regions can coexist.
+        let index = (page ^ (page >> 4) ^ (page >> 8)) as usize & (NATIVE_PAGES_PER_ACCESS - 1);
+        let slot = &self.native_pages[group][index];
         if let Some(cached) = slot.get()
             && cached.generation == generation
             && cached.page == page
