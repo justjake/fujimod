@@ -19,7 +19,6 @@ export function CustomSettingsApp(props: {
           collapsed: {
             raw: false,
             recipe: false,
-            film: false,
             light: false,
             color: false,
             detail: false,

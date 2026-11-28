@@ -895,16 +895,6 @@ export const SETTING_GROUP_TITLES: Record<SettingGroupId, string> = {
   effects: 'EFFECTS',
 };
 
-/** Groups rows that share an icon (e.g. Grain Effect + Grain Size) within each section. */
-export function rowsByIcon(group: SettingGroupId): RecipeSetting[][] {
-  const list = RECIPE_SETTINGS.filter((s) => s.group === group);
-  return list.reduce<RecipeSetting[][]>((acc, setting) => {
-    if (setting.continues && acc.length) acc[acc.length - 1].push(setting);
-    else acc.push([setting]);
-    return acc;
-  }, []);
-}
-
 export const ICON_WORDS: Record<string, string> = {
   [0x5f3]: 'Film',
   [0x609]: 'WB',
@@ -1094,7 +1084,6 @@ export type FocusTarget =
   | { kind: 'rail'; id: RailId }
   | { kind: 'raw'; item: 'strip' | 'reflect' | 'create' | number }
   | { kind: 'recipe'; item: 'name' | 'save' | 'saveas' | 'open' }
-  | { kind: 'film-header' }
   | { kind: 'film-tiles' }
   | { kind: 'film-action'; action: 'update' | 'saveas' | 'reset' }
   | { kind: 'film-tool-header'; tool: FilmTool }
@@ -1159,8 +1148,8 @@ export interface UnifiedState {
   /** Local film simulation edits; compared against the active FilmEntry.film to detect dirty state. */
   film: Film;
 
-  /** Section collapse/expand state. Film simulation starts collapsed in casual view. */
-  collapsed: Record<TopSection, boolean>;
+  /** Which sections are closed. The film simulation and its tools are always open. */
+  collapsed: Record<Exclude<TopSection, 'film'>, boolean>;
 
   /** Film ONLY isolation toggle: renders neutral recipe settings and dims Light/Color/Detail/Effects. */
   filmOnly: boolean;
@@ -1210,7 +1199,6 @@ export function isFilmToolEdited(s: UnifiedState, tool: FilmTool): boolean {
 
 export function isInFilmArea(focus: FocusTarget): boolean {
   switch (focus.kind) {
-    case 'film-header':
     case 'film-tiles':
     case 'film-action':
     case 'film-tool-header':
@@ -1226,28 +1214,23 @@ export function isInFilmArea(focus: FocusTarget): boolean {
   }
 }
 
-export function sectionOfFocus(focus: FocusTarget): RailId {
+/** The rail's section that holds a focus: the film tools are inside FILM. */
+export function sectionOfFocus(focus: FocusTarget): TopSection {
   switch (focus.kind) {
     case 'rail':
-      return focus.id;
+      return (FILM_TOOLS as RailId[]).includes(focus.id) ? 'film' : (focus.id as TopSection);
     case 'raw':
       return 'raw';
     case 'recipe':
       return 'recipe';
-    case 'film-header':
     case 'film-tiles':
     case 'film-action':
-      return 'film';
     case 'film-tool-header':
-      return focus.tool;
     case 'film-curve':
-      return 'curve';
     case 'film-chroma':
-      return 'chroma';
     case 'film-mix':
-      return 'mix';
     case 'film-luma':
-      return 'luma';
+      return 'film';
     case 'setting': {
       const setting = RECIPE_SETTINGS.find((r) => r.id === focus.id);
       return setting?.group ?? 'light';
@@ -1259,17 +1242,6 @@ export function visibleTopSections(s: UnifiedState): TopSection[] {
   return s.mode === 'raw'
     ? ['raw', 'recipe', 'film', 'light', 'color', 'detail', 'effects']
     : ['recipe', 'film', 'light', 'color', 'detail', 'effects'];
-}
-
-export function visibleRailIds(s: UnifiedState): RailId[] {
-  const list: RailId[] = [];
-  for (const sec of visibleTopSections(s)) {
-    list.push(sec);
-    if (sec === 'film' && !s.collapsed.film) {
-      list.push(...FILM_TOOLS);
-    }
-  }
-  return list;
 }
 
 export function nextName(name: string): string {
@@ -1311,7 +1283,6 @@ export function createInitialState(over: Partial<UnifiedState> = {}): UnifiedSta
     collapsed: {
       raw: false,
       recipe: false,
-      film: true,
       light: false,
       color: false,
       detail: false,
@@ -1731,36 +1702,33 @@ export function pressPad(
 function linearStops(s: UnifiedState): FocusTarget[] {
   const stops: FocusTarget[] = [];
   if (s.mode === 'raw' && !s.collapsed.raw) {
-    stops.push({ kind: 'raw', item: 'strip' }, { kind: 'raw', item: 'reflect' });
+    stops.push({ kind: 'raw', item: 'strip' });
     RAW_OPTIONS.forEach((_, i) => stops.push({ kind: 'raw', item: i }));
-    stops.push({ kind: 'raw', item: 'create' });
+    stops.push({ kind: 'raw', item: 'reflect' }, { kind: 'raw', item: 'create' });
   }
   if (!s.collapsed.recipe) {
     stops.push({ kind: 'recipe', item: 'name' }, { kind: 'recipe', item: 'save' });
   }
-  stops.push({ kind: 'film-header' });
   stops.push({ kind: 'film-tiles' });
-  if (!s.collapsed.film) {
-    if (isFilmDirty(s)) {
-      stops.push({ kind: 'film-action', action: activeFilmEntry(s).isCard ? 'update' : 'saveas' });
-    }
-    stops.push({ kind: 'film-tool-header', tool: 'curve' }, { kind: 'film-curve' });
-    stops.push(
-      { kind: 'film-tool-header', tool: 'chroma' },
-      { kind: 'film-chroma', row: 0 },
-      { kind: 'film-chroma', row: 1 },
-      { kind: 'film-chroma', row: 2 },
-      { kind: 'film-chroma', row: 3 },
-    );
-    stops.push(
-      { kind: 'film-tool-header', tool: 'mix' },
-      { kind: 'film-mix', row: 'chips' },
-      { kind: 'film-mix', row: 0 },
-      { kind: 'film-mix', row: 1 },
-      { kind: 'film-mix', row: 'numbers' },
-    );
-    stops.push({ kind: 'film-tool-header', tool: 'luma' }, { kind: 'film-luma' });
+  if (isFilmDirty(s)) {
+    stops.push({ kind: 'film-action', action: activeFilmEntry(s).isCard ? 'update' : 'saveas' });
   }
+  stops.push({ kind: 'film-tool-header', tool: 'curve' }, { kind: 'film-curve' });
+  stops.push(
+    { kind: 'film-tool-header', tool: 'chroma' },
+    { kind: 'film-chroma', row: 0 },
+    { kind: 'film-chroma', row: 1 },
+    { kind: 'film-chroma', row: 2 },
+    { kind: 'film-chroma', row: 3 },
+  );
+  stops.push(
+    { kind: 'film-tool-header', tool: 'mix' },
+    { kind: 'film-mix', row: 'chips' },
+    { kind: 'film-mix', row: 0 },
+    { kind: 'film-mix', row: 1 },
+    { kind: 'film-mix', row: 'numbers' },
+  );
+  stops.push({ kind: 'film-tool-header', tool: 'luma' }, { kind: 'film-luma' });
   for (const group of SETTING_GROUPS) {
     if (!s.collapsed[group]) {
       for (const setting of RECIPE_SETTINGS) {
@@ -1794,28 +1762,24 @@ export function enterSection(s: UnifiedState, id: RailId): UnifiedState {
   if (id === 'curve')
     return {
       ...s,
-      collapsed: { ...s.collapsed, film: false },
       focus: { kind: 'film-curve' },
       scrollTo: undefined,
     };
   if (id === 'chroma')
     return {
       ...s,
-      collapsed: { ...s.collapsed, film: false },
       focus: { kind: 'film-chroma', row: 0 },
       scrollTo: undefined,
     };
   if (id === 'mix')
     return {
       ...s,
-      collapsed: { ...s.collapsed, film: false },
       focus: { kind: 'film-mix', row: 'chips' },
       scrollTo: undefined,
     };
   if (id === 'luma')
     return {
       ...s,
-      collapsed: { ...s.collapsed, film: false },
       focus: { kind: 'film-luma' },
       scrollTo: undefined,
     };
@@ -2066,8 +2030,8 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
 
   /* Quick-scroll rail navigation. */
   if (s.focus.kind === 'rail') {
-    const list = visibleRailIds(s);
-    const at = list.indexOf(s.focus.id);
+    const list = visibleTopSections(s);
+    const at = list.indexOf(sectionOfFocus(s.focus));
     if (key === 'up' || key === 'dial-') {
       const next = list[Math.max(0, at - 1)];
       return { ...s, focus: { kind: 'rail', id: next }, scrollTo: next };
@@ -2156,17 +2120,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     return s;
   }
 
-  if (f.kind === 'film-header') {
-    if (key === 'ok' || key === 'left' || key === 'right') {
-      return { ...s, collapsed: { ...s.collapsed, film: !s.collapsed.film } };
-    }
-    return s;
-  }
-
   if (f.kind === 'film-tiles') {
-    if (key === 'ok') {
-      return { ...s, collapsed: { ...s.collapsed, film: !s.collapsed.film } };
-    }
     if (key === 'left' || key === 'right' || key === 'dial-' || key === 'dial+') {
       const idx = s.films.findIndex((entry) => entry.id === s.filmId);
       const nextIdx = Math.max(0, Math.min(s.films.length - 1, idx + step));
