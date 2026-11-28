@@ -2165,7 +2165,7 @@ impl Board {
         let (wanted, gate) = wanted;
         // A backend that accepts the gate runs stores natively while no
         // reservation is live; the hook still serves its other stores.
-        self.cpus[core].gate_store_hooks(gate)?;
+        let _ = gate; self.cpus[core].gate_store_hooks(None)?;
         match (wanted, installed) {
             (true, None) => {
                 let data = (&*self.bindings[core] as *const Binding).cast_mut().cast();
