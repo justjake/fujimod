@@ -14,30 +14,17 @@
         "inputs": {
           "gpio": {
             "gpio_inputs": {
-              "0": 3104,
+              "0": 3680,
               "2": 4608,
               "3": 776,
               "12": 128,
               "11": 0
             },
-            "profile_name": "Synthetic static service entry: UP ADC8, S1/S2 GPIO0 pins2/3 active-low; switch GPIO0/5 high"
+            "profile_name": "Synthetic static service entry: UP ADC8, S1/S2 GPIO0 pins2/3 active-low; switch GPIO0/5 high; GPIO0.6 and GPIO0.9 read the closed acquisition contacts of the body's resting actuator"
           },
           "power": {
             "profile_name": "Synthetic loader boot reason0; remaining ADC borrowed; MCU runtime status still separate rehearsal input",
-            "adc_samples": [
-              0,
-              0,
-              1023,
-              63,
-              534,
-              640,
-              0,
-              825,
-              128,
-              60,
-              0,
-              0
-            ],
+            "adc_samples": [0, 0, 1023, 63, 534, 640, 0, 825, 128, 60, 0, 0],
             "boot_reply": 0,
             "spi0_input_profile": "absent-hot-shoe-flash-fixed-low-miso"
           },
