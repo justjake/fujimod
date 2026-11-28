@@ -279,7 +279,7 @@ pub(super) mod frames {
                         sequence: frame.sequence,
                         width: frame.width,
                         height: frame.height,
-                        rgba: frame.rgba.0,
+                        rgba: frame.rgba.0.into(),
                     },
                 ))
             })

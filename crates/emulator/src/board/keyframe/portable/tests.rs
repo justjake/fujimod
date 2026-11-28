@@ -44,7 +44,7 @@ fn scheduler_frames_console_and_outputs_are_detached_captured_data() {
                 sequence: 7,
                 width: 2,
                 height: 1,
-                rgba: vec![1, 2, 3, 255, 4, 5, 6, 255],
+                rgba: std::sync::Arc::from([1, 2, 3, 255, 4, 5, 6, 255]),
             },
         );
         state.console.push("captured serial output".into());

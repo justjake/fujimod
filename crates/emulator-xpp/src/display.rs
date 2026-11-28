@@ -60,6 +60,7 @@ use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub struct FrameClock {
     irqs: Vec<u32>,
@@ -192,7 +193,7 @@ const DIGEST_CHUNK_FACTOR: u64 = FNV_PRIME.wrapping_pow(DIGEST_CHUNK as u32);
 
 struct RenderedFrame {
     inputs: fujimod_framebuffer_xpp::Capture,
-    rgba: Vec<u8>,
+    rgba: Arc<[u8]>,
     digest: Vec<u64>,
 }
 
@@ -348,7 +349,7 @@ impl Output {
             let digest = RenderedFrame::digest((width, height), &rgba, self.last.take());
             self.last = Some(RenderedFrame {
                 inputs,
-                rgba,
+                rgba: rgba.into(),
                 digest,
             });
         }
@@ -760,11 +761,13 @@ mod tests {
         assert_eq!(out.next_deadline(25), Some(30));
         let frame = host.frames.last().unwrap();
         assert_eq!((frame.width, frame.height, frame.sequence), (2, 1, 1));
-        assert_eq!(frame.rgba, [255, 128, 128, 255, 0, 0, 0, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 128, 128, 255, 0, 0, 0, 255]);
         let saved = out.save();
         host.now = 30;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
-        assert_eq!(host.frames.last().unwrap().sequence, 1);
+        assert_eq!(host.frames.len(), 2);
+        assert_eq!(host.frames[1], host.frames[0]);
+        assert!(Arc::ptr_eq(&host.frames[1].rgba, &host.frames[0].rgba));
         out.restore(&saved).unwrap();
         assert_eq!(out.next_deadline(30), Some(30));
         // A layer origin away from the corner is not modeled.
@@ -811,8 +814,8 @@ mod tests {
         host.now = 10;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(
-            host.frames.last().unwrap().rgba,
-            [0, 0, 255, 255, 0, 0, 255, 255]
+            host.frames.last().unwrap().rgba.as_ref(),
+            &[0, 0, 255, 255, 0, 0, 255, 255]
         );
         write(&mut out, &mut host, LAYER_ENABLE, 1);
         write(&mut out, &mut host, LAYER_SIZE, 0x1_0000);
@@ -820,7 +823,7 @@ mod tests {
         host.now = 20;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
-        assert_eq!(frame.rgba, [0, 0, 255, 255, 128, 128, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[0, 0, 255, 255, 128, 128, 255, 255]);
         assert_eq!(frame.sequence, 2);
         let cached_pixels = out.last.as_ref().unwrap().rgba.as_ptr();
         host.ram.copy_within(0x80..0x88, 0x90);
@@ -829,7 +832,7 @@ mod tests {
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
         assert_eq!(frame.sequence, 2);
-        assert_eq!(frame.rgba, [0, 0, 255, 255, 128, 128, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[0, 0, 255, 255, 128, 128, 255, 255]);
         assert_eq!(host.source.as_deref(), Some("0x90"));
         assert_eq!(out.last.as_ref().unwrap().rgba.as_ptr(), cached_pixels);
         // With the OSD group disabled (+0x000 bit 2 clear) the video layer
@@ -839,7 +842,7 @@ mod tests {
         host.now = 40;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
-        assert_eq!(frame.rgba, [0, 0, 255, 255, 0, 0, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[0, 0, 255, 255, 0, 0, 255, 255]);
         // Only the packed 4:2:2 format is modeled.
         write(&mut out, &mut host, CONTROL, VIDEO_ENABLE | OSD_ENABLE);
         write(&mut out, &mut host, VIDEO_FORMAT, 0x222);
@@ -889,8 +892,8 @@ mod tests {
         out.advance(&mut cx);
         assert!(!cx.is_unmodeled());
         assert_eq!(
-            host.frames.last().unwrap().rgba,
-            [255, 0, 0, 255, 0, 0, 0, 255]
+            host.frames.last().unwrap().rgba.as_ref(),
+            &[255, 0, 0, 255, 0, 0, 0, 255]
         );
     }
 
@@ -942,7 +945,7 @@ mod tests {
         assert!(!cx.is_unmodeled());
         let frame = host.frames.last().unwrap();
         assert_eq!((frame.width, frame.height), (2, 1));
-        assert_eq!(frame.rgba, [255, 0, 0, 255, 0, 0, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 0, 0, 255, 255]);
     }
 
     #[test]
@@ -986,14 +989,14 @@ mod tests {
         host.now = 10;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
-        assert_eq!(frame.rgba, [0, 0, 255, 255, 0, 0, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[0, 0, 255, 255, 0, 0, 255, 255]);
         // The same words with the OSD group on composite the stale layer.
         write(&mut out, &mut host, CONTROL, 0x1010105 & 0xf);
         host.now = 20;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(
-            host.frames.last().unwrap().rgba,
-            [255, 0, 0, 255, 255, 0, 0, 255]
+            host.frames.last().unwrap().rgba.as_ref(),
+            &[255, 0, 0, 255, 255, 0, 0, 255]
         );
         // The firmware update page: OSD group on, video plane off and not
         // programmed; the layer composes over black.
@@ -1005,8 +1008,8 @@ mod tests {
         out.advance(&mut cx);
         assert!(!cx.is_unmodeled());
         assert_eq!(
-            host.frames.last().unwrap().rgba,
-            [255, 0, 0, 255, 255, 0, 0, 255]
+            host.frames.last().unwrap().rgba.as_ref(),
+            &[255, 0, 0, 255, 255, 0, 0, 255]
         );
     }
 

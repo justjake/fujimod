@@ -4,6 +4,7 @@ use super::{Board, bus, memory};
 use fujimod_emulator_cpu::Model;
 use serde_json::Value;
 use std::fmt;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProcessorState {
@@ -19,7 +20,7 @@ pub struct FrameState {
     pub sequence: u64,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub rgba: Arc<[u8]>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -155,7 +156,7 @@ impl BoardState {
                         "height":frame.height,
                     }),
                 )?
-                .with_blobs(vec![frame.rgba.clone().into()]),
+                .with_blobs(vec![frame.rgba.clone()]),
             );
         }
         Ok(Checkpoint::encode(
