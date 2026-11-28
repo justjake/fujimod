@@ -471,7 +471,6 @@ struct CoreShared {
     native_generation: Cell<u64>,
     direct_pages: Cell<*mut *mut u8>,
     touched_pages: RefCell<Vec<u32>>,
-    inline_page_dependencies: RefCell<HashMap<usize, BTreeSet<u32>>>,
     observed_backings: RefCell<Vec<BackingObserver>>,
 
     native_pages: [[Cell<Option<NativePage>>; NATIVE_PAGES_PER_ACCESS]; 3],
@@ -866,18 +865,13 @@ impl CoreShared {
         let previous = self.seen_revision.replace(revision);
         if previous != revision {
             self.memory_flushes.set(self.memory_flushes.get() + 1);
+            self.clear_inline_pages();
             if !recycle_contexts {
                 let mut words = BTreeSet::new();
                 let mut pages = BTreeSet::new();
                 let mut compiled = self.compiled_words.borrow_mut();
                 let mut descriptors = self.compiled_descriptors.borrow_mut();
-                let mut inline = self.inline_page_dependencies.borrow_mut();
                 let complete = self.code_visibility.changed_since(previous, |word| {
-                    if let Some(page_numbers) = inline.remove(&word) {
-                        for page in page_numbers {
-                            self.clear_inline_page(page);
-                        }
-                    }
                     if let Some(targets) = compiled.remove(&word) {
                         words.extend(targets.addresses().iter().copied());
                     }
@@ -1100,7 +1094,6 @@ impl CoreShared {
         for page in self.touched_pages.borrow_mut().drain(..) {
             self.clear_inline_page(page);
         }
-        self.inline_page_dependencies.borrow_mut().clear();
     }
 
     fn install_inline_page(&self, address: u32, pointer: *mut u8, access: Access) {
@@ -1161,13 +1154,6 @@ impl CoreShared {
         unsafe { slot.write(tagged) };
         if previous.is_null() {
             self.touched_pages.borrow_mut().push(page);
-            for (descriptor, _) in checked.descriptors.into_iter().flatten() {
-                self.inline_page_dependencies
-                    .borrow_mut()
-                    .entry(descriptor.addr())
-                    .or_default()
-                    .insert(page);
-            }
         }
     }
 
@@ -1750,7 +1736,6 @@ impl Core {
             native_generation: Cell::new(0),
             direct_pages: Cell::new(std::ptr::null_mut()),
             touched_pages: RefCell::new(Vec::with_capacity(16)),
-            inline_page_dependencies: RefCell::new(HashMap::new()),
             observed_backings: RefCell::new(Vec::new()),
 
             native_pages: Default::default(),
@@ -3611,63 +3596,6 @@ mod tests {
                 assert_eq!(loaded, 12);
             }
         }
-    }
-
-    #[test]
-    fn code_writes_keep_inline_data_until_its_translation_changes() {
-        let cpu = Core::new(Model::CortexA7).unwrap();
-        cpu.map_zeroed(0, 0x201000, 7).unwrap();
-        for (address, word) in [
-            (0x1000, 0xe591_0000u32), // ldr r0, [r1]
-            (0x1004, 0xe282_2001),    // add r2, r2, #1
-            (0x1008, 0xeaff_fffe),    // b .
-            (0x4000, 0x0000_0c02),    // identity-map the first virtual section
-            (0x4004, 0x0010_0c02),    // identity-map the second virtual section
-            (0x100000, 0x1234_5678),
-            (0x200000, 0x8765_4321),
-        ] {
-            cpu.write_memory(address, &word.to_le_bytes()).unwrap();
-        }
-        cpu.write_register(arm::CORE[1], &0x100000u32.to_le_bytes())
-            .unwrap();
-        let cp = |crn| arm::Coprocessor {
-            cp: 15,
-            crn,
-            crm: 0,
-            opc1: 0,
-            opc2: 0,
-            secure: 0,
-            wide: false,
-        };
-        cpu.coprocessor(cp(2), Some(0x4000)).unwrap();
-        cpu.coprocessor(cp(3), Some(1)).unwrap();
-        cpu.coprocessor(cp(1), Some(0x0080_0001)).unwrap();
-        let run = || {
-            cpu.set_loop_window(true).unwrap();
-            cpu.run(Run {
-                begin: 0x1000,
-                until: None,
-                watchdog_us: 0,
-                instructions: Some(8),
-            })
-            .unwrap();
-            [0, 2].map(|register| unsafe { ffi::dynarmic_get_reg(cpu.inst, register) })
-        };
-        assert_eq!(run(), [0x1234_5678, 1]);
-        let initial = cpu.shared.inline_page(0x100000);
-        assert!(!initial.is_null());
-        let generation = cpu.shared.native_generation.get();
-        cpu.write_memory(0x1004, &0xe282_2002u32.to_le_bytes())
-            .unwrap();
-        assert_eq!(run(), [0x1234_5678, 3]);
-        assert_eq!(cpu.shared.native_generation.get(), generation);
-        assert_eq!(cpu.shared.inline_page(0x100000), initial);
-
-        cpu.write_memory(0x4004, &0x0020_0c02u32.to_le_bytes())
-            .unwrap();
-        assert_eq!(run(), [0x8765_4321, 5]);
-        assert_eq!(cpu.shared.native_generation.get(), generation);
-        assert_ne!(cpu.shared.inline_page(0x100000), initial);
     }
 
     #[test]
