@@ -51,6 +51,51 @@
       ],
       "description": "One file on a card: a host file, or its bytes in base64."
     },
+    "CardInitializationFault": {
+      "description": "How the modeled SD host fails a card's initialization.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "No fault.",
+          "type": "string"
+        },
+        {
+          "const": "reject_cmd8",
+          "description": "CMD8 completes with a command timeout and no response.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "This many CMD8 responses, then one CMD8 times out.",
+          "properties": {
+            "reject_cmd8_once_after": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "reject_cmd8_once_after"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "As `reject_cmd8_once_after`, and every CMD3 in stand-by times out, so\nthe host must identify the card again.",
+          "properties": {
+            "reject_standby_cmd3_and_cmd8_once_after": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "reject_standby_cmd3_and_cmd8_once_after"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "CardLayout": {
       "additionalProperties": false,
       "description": "A declared FAT geometry for a freshly formatted card.",
@@ -180,7 +225,15 @@
           ]
         },
         "initialization_fault": {
-          "description": "The modeled SD host's initialization fault, as the device model names\nit."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardInitializationFault"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The modeled SD host's initialization fault."
         },
         "layout": {
           "anyOf": [
