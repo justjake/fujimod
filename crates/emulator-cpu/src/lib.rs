@@ -975,6 +975,18 @@ pub trait Cpu {
             "backend does not support owner-serviced callbacks".into(),
         ))
     }
+    /// Service a parked callback within an active cohort. The owner handles
+    /// framework traps and checks the cohort before the processor can resume.
+    fn service_pending_callback_in_place(
+        &self,
+        _run: RunToken,
+        _handle: &mut dyn FnMut(Trap) -> Result<bool, ExecutionError>,
+        _before_resume: &mut dyn FnMut() -> Result<(), ExecutionError>,
+    ) -> Result<(), ExecutionError> {
+        Err(ExecutionError::Backend(
+            "backend does not support in-place callbacks".into(),
+        ))
+    }
     /// Reject one callback parked by [`Cpu::poll_run`] without invoking its
     /// owner callback. This lets a failed cluster barrier drain worker threads
     /// without permitting additional device or memory effects.
