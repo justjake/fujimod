@@ -18,7 +18,7 @@ use crate::{
     CardContents, CardFile, Flash, Library, OpenError, Opened, Plan, Request, Stage, Start,
     StateDir,
 };
-use fujimod_catalog_configuration::RunEngine;
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator_boot as boot;
 use sha2::{Digest, Sha256};
@@ -432,28 +432,15 @@ mod tests {
     #[test]
     fn boot_cache_slots_distinguish_cpu_backends() {
         let state = StateDir::at("state");
-        let request = Request {
-            firmware: "x70-110".into(),
-            files: crate::FirmwareInput::Library,
-            overlays: Vec::new(),
-            start: Start::Rom,
-            flash: Flash::Stock,
-            card: Default::default(),
-            policy: crate::ExecutionPolicy::Exact,
-            engine: None,
-            cache: crate::BootCache::Reuse,
-            run_to_rec: true,
-            nand_image: None,
-            face_result_profile: None,
-            camera_settings: Default::default(),
-            kept: Default::default(),
+        let library = Library::without_directory().unwrap();
+        let mut request = Request::new("x70", crate::FirmwareChoice::Named("x70-110".into()));
+        let mut key = |backend| {
+            request.cpu_backend = Some(backend);
+            let plan = crate::plan(&library, &request).unwrap();
+            Key::new(&state, &request, &plan).unwrap()
         };
-        let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-        let unicorn = Key::new(&state, &request, &resolved).unwrap();
-        resolved
-            .override_cpu_backend(RunCpuBackend::Dynarmic)
-            .unwrap();
-        let dynarmic = Key::new(&state, &request, &resolved).unwrap();
+        let unicorn = key(RunCpuBackend::Unicorn);
+        let dynarmic = key(RunCpuBackend::Dynarmic);
         assert_ne!(unicorn.path(), dynarmic.path());
         assert!(!unicorn.supersedes(&dynarmic.file));
         assert!(!dynarmic.supersedes(&unicorn.file));

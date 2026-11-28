@@ -126,6 +126,21 @@ impl ResolvedConfiguration {
         Ok(())
     }
 
+    /// Apply a CPU backend after catalog overlays have resolved.
+    pub fn override_cpu_backend(&mut self, backend: RunCpuBackend) -> Result<(), String> {
+        validate_cpu_backend(backend, &self.reference)?;
+        if let Some(preset) = self.configuration.preset.as_mut() {
+            preset.factory_options.cpu_backend = Some(backend);
+        } else if backend != RunCpuBackend::default() {
+            self.configuration
+                .preset
+                .get_or_insert_with(Default::default)
+                .factory_options
+                .cpu_backend = Some(backend);
+        }
+        Ok(())
+    }
+
     /// The reset inputs the board powers on with: the run's service-entry
     /// inputs when it declares them, else the body's resting inputs.
     pub fn hardware_inputs(&self) -> Option<&fujimod_catalog_run_inputs::HardwareReset> {
@@ -352,6 +367,24 @@ impl ResolvedConfiguration {
         resolved.validate()?;
         Ok(resolved)
     }
+}
+
+fn validate_cpu_backend(
+    backend: RunCpuBackend,
+    selection: &ResolvedSelection,
+) -> Result<(), String> {
+    use fujimod_catalog::reference::ProcessorModel;
+    if backend == RunCpuBackend::Dynarmic
+        && !selection.soc.processors.iter().any(|processor| {
+            matches!(
+                processor.model,
+                ProcessorModel::CortexA7 | ProcessorModel::CortexR5f
+            )
+        })
+    {
+        return Err("cpu_backend=dynarmic requires a Cortex-A7 or Cortex-R5F processor".into());
+    }
+    Ok(())
 }
 
 /// Check that every run-input identity exists in the selected hardware.

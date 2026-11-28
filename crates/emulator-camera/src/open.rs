@@ -15,7 +15,7 @@ use crate::{
     library::{FirmwareFiles, processor_name},
 };
 use fujimod_catalog::reference::StorageSlotId;
-use fujimod_catalog_configuration::{RunEngine, RunInputs};
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine, RunInputs};
 use fujimod_catalog_controls::{BootCombination, BootMode, PhysicalControls};
 use fujimod_catalog_remote::{Facts, Selection};
 use fujimod_catalog_resolution::ResolvedConfiguration;
@@ -249,6 +249,8 @@ pub struct Request {
     pub policy: ExecutionPolicy,
     /// Scheduler engine override; the run configuration's engine otherwise.
     pub engine: Option<RunEngine>,
+    /// CPU backend override, including a backend taken from a saved boot.
+    pub cpu_backend: Option<RunCpuBackend>,
     /// Whether the open may restore a saved boot and keep a new one.
     pub cache: BootCache,
     /// Run the camera to REC before returning. When false, the open applies
@@ -287,6 +289,7 @@ impl Request {
             cards: Cards::default(),
             policy: ExecutionPolicy::Exact,
             engine: None,
+            cpu_backend: None,
             cache: BootCache::Bypass,
             run_to_rec: true,
             nand_image: None,
@@ -573,6 +576,11 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
     }
     if let Some(engine) = request.engine {
         resolved.override_engine(engine).map_err(refuse)?;
+    }
+    if let Some(backend) = request.cpu_backend {
+        resolved.override_cpu_backend(backend).map_err(refuse)?;
+    } else if request.engine.is_none() && request.policy == ExecutionPolicy::Exact {
+        boot::prefer_dynarmic(&mut resolved).map_err(refuse)?;
     }
     if let Some(profile) = request.face_result_profile.clone() {
         let preset = resolved.configuration.preset.as_mut().ok_or_else(|| {

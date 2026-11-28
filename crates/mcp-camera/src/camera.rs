@@ -101,39 +101,20 @@ impl fujimod_emulator_gui::Run for Camera {
     }
 }
 
-/// Keep the catalog engine for a checkpoint written before the JIT default.
-fn checkpoint_engine(
-    library: &Library,
-    request: &CameraRequest,
-    checkpoint: &boot::SnapshotFile,
-) -> Result<Option<RunEngine>, String> {
-    if request.policy != ExecutionPolicy::Exact || checkpoint.uses_dynarmic()? {
-        return Ok(None);
-    }
-    let mut resolved = library
-        .resolved(&request.firmware)
-        .map_err(|error| error.to_string())?;
-    let engine = resolved
-        .configuration
-        .execution
-        .map_or(RunEngine::Unicorn, |execution| execution.engine);
-    let previous_backend = resolved.configuration.cpu_backend();
-    boot::prefer_dynarmic(&mut resolved)?;
-    Ok((previous_backend != resolved.configuration.cpu_backend()).then_some(engine))
-}
-
 /// The catalog facts `fujimod-remote` needs for a resolved selection.
 impl Camera {
     pub fn open(request: OpenRequest) -> Result<(Self, (Value, Option<Vec<u8>>)), String> {
         let library = Library::from_env().map_err(|error| error.to_string())?;
         let state = StateDir::from_env();
         let started = std::time::Instant::now();
-        let camera_request = request.camera_request()?;
+        let mut camera_request = request.camera_request()?;
         let policy = camera_request.camera.policy;
         let preset = camera_request.preset;
         let snapshot = request.snapshot();
         let opened = match &snapshot {
-            Some(snapshot) => {
+            Some(path) => {
+                let snapshot = boot::SnapshotFile::read(path)?;
+                camera_request.camera.cpu_backend = Some(snapshot.cpu_backend()?);
                 let mut opened = open_unbooted(&library, &state, camera_request)
                     .map_err(|error| error.to_string())?;
                 snapshot.restore(&mut opened.camera.camera.session)?;
@@ -732,16 +713,16 @@ mod tests {
         drop(restored);
 
         if dynarmic {
-            let mut legacy = request(OpenBoot::Stock, None).camera_request().unwrap();
-            legacy.engine = Some(RunEngine::Unicorn);
+            let mut legacy = x70("stock").camera_request().unwrap();
+            legacy.camera.cpu_backend = Some(fujimod_catalog_configuration::RunCpuBackend::Unicorn);
             let library = Library::from_env().unwrap();
             let saved = open_camera(&library, &StateDir::from_env(), legacy).unwrap();
             let file = directory.join("unicorn.snapshot");
             boot::save_snapshot(&saved.camera.camera.session, &file).unwrap();
             drop(saved);
 
-            let mut restored = request(OpenBoot::Stock, None);
-            restored.snapshot = Some(file);
+            let mut restored = x70("stock");
+            restored.camera.snapshot = Some(file.to_string_lossy().into_owned());
             let (restored, (summary, _)) = Camera::open(restored).unwrap();
             assert_eq!(summary["opened"]["cpu_backend"], "unicorn");
             assert_eq!(summary["opened"]["execution_policy"], "exact");

@@ -61,7 +61,7 @@ pub fn prefer_dynarmic(resolved: &mut ResolvedConfiguration) -> Result<(), Strin
             .configuration
             .preset
             .as_ref()
-            .is_some_and(|preset| preset.factory_options.cpu_backend.is_none())
+            .is_none_or(|preset| preset.factory_options.cpu_backend.is_none())
     {
         resolved.override_cpu_backend(RunCpuBackend::Dynarmic)?;
     }
@@ -1233,17 +1233,22 @@ impl SnapshotFile {
         })
     }
 
-    pub fn uses_dynarmic(&self) -> Result<bool, String> {
+    pub fn cpu_backend(&self) -> Result<RunCpuBackend, String> {
         let definition = fujimod_emulator_session::checkpoint::Snapshot::definition(&self.state)
             .map_err(|error| format!("{}: {error}", self.path.display()))?;
-        Ok(definition
+        let dynarmic = definition
             .pointer("/execution/processors")
             .and_then(Value::as_array)
             .is_some_and(|processors| {
                 processors
                     .iter()
                     .any(|processor| processor["cpu_backend"] == "dynarmic")
-            }))
+            });
+        Ok(if dynarmic {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::Unicorn
+        })
     }
 
     pub fn restore(self, session: &mut Session) -> Result<(), String> {
