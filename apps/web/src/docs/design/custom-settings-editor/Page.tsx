@@ -99,13 +99,98 @@ function ReviewScreen(props: { start: UnifiedState }) {
   return <UnifiedEditor s={state()} set={setState} />;
 }
 
+function DesignBrief() {
+  return (
+    <article class="mx-auto mt-[28px] max-w-[720px] space-y-[20px] text-[15px] leading-[1.6] text-white/80">
+      <section class="space-y-[8px]">
+        <h2 class="text-[18px] font-semibold tracking-tight text-white">Why one unified editor</h2>
+        <p>
+          Photographers do not think of custom settings, custom film simulations, and in-camera RAW
+          conversion as three separate apps—they think of shaping one look. Traditional camera menus
+          scatter those controls across nested lists and separate modes, forcing you to bounce in
+          and out just to judge a single tweak.
+        </p>
+        <p>
+          Just as importantly, a shooter who wants to deeply customize their image—bending a tone
+          curve, shifting chroma, or tuning color mix—should be able to do that directly inside a
+          custom setting without having to buy into the &ldquo;film simulation&rdquo; analogy or
+          curate a standalone film library. Fusing the advanced film tools into the custom settings
+          editor lets every adjustment live in one non-modal workspace, judged directly against the
+          picture.
+        </p>
+      </section>
+
+      <section class="space-y-[8px]">
+        <h2 class="text-[18px] font-semibold tracking-tight text-white">Who it is for</h2>
+        <ul class="list-disc space-y-[6px] pl-[20px]">
+          <li>
+            <strong class="text-white">The Recipe Shooter</strong>: Picks a favorite recipe, nudges
+            white balance, tone, or color on location, and keeps shooting—never wading through
+            curves or color matrices unless they ask for them.
+          </li>
+          <li>
+            <strong class="text-white">The Deep Customizer</strong>: Wants full creative control
+            over tone curves, color mix, chroma, and luma saturation as part of their custom setting
+            or current shot, without having to invent, name, or manage separate &ldquo;film
+            simulation&rdquo; files.
+          </li>
+          <li>
+            <strong class="text-white">The Film Curator</strong>: Intentionally builds and shares
+            reusable custom film simulations, judging a film both in isolation (<em>Film Only</em>)
+            and inside a full recipe, and promoting edits to a standalone film when worth reusing.
+          </li>
+          <li>
+            <strong class="text-white">The In-Camera RAW Developer</strong>: Experiments with looks
+            on a captured frame in playback and exports JPEGs without relearning a different tool.
+            Switching between live view and RAW playback changes the canvas, not the workflow.
+          </li>
+        </ul>
+      </section>
+
+      <section class="space-y-[8px]">
+        <h2 class="text-[18px] font-semibold tracking-tight text-white">Design principles</h2>
+        <ul class="list-disc space-y-[6px] pl-[20px]">
+          <li>
+            <strong class="text-white">Keep the picture in view</strong>: Leave the image
+            unobstructed beside the controls so adjustments are judged visually rather than by
+            reading numbers in a blind menu.
+          </li>
+          <li>
+            <strong class="text-white">Progressive disclosure over separate modes</strong>: Film
+            Simulation starts as a single quiet row like any other setting. Expanding it reveals the
+            deeper color and tone tools in place, visually recessed so it stays clear when you are
+            bending the underlying film look versus the surrounding recipe.
+          </li>
+          <li>
+            <strong class="text-white">No curation tax, no silent loss</strong>: Deep film tweaks
+            made while editing a custom setting save inline with that recipe by default instead of
+            requiring a standalone film slot. Promoting a look to a reusable film is an explicit
+            choice, and switching away from unsaved edits always asks first.
+          </li>
+          <li>
+            <strong class="text-white">First-class on touch and camera controls</strong>: Direct,
+            physical touch manipulation alongside fast D-pad, dial, and button navigation for
+            one-handed use.
+          </li>
+          <li>
+            <strong class="text-white">Native to the camera&rsquo;s look</strong>: Adapts cleanly to
+            the chosen menu aesthetic—matching FujiMod&rsquo;s menu feel by default while honoring
+            High Contrast and Glass without inventing bespoke chrome.
+          </li>
+        </ul>
+      </section>
+    </article>
+  );
+}
+
 /** /docs/design/custom-settings-editor/: the unified custom settings and film
- * simulation editor, live, followed by each review state. */
+ * simulation editor, live, followed by its design philosophy and review states. */
 export default function CustomSettingsEditorPage() {
   return (
     <SiteFrame class="design-page">
       <DesignFrame title="Custom settings editor">
         <CustomSettingsApp />
+        <DesignBrief />
         <States
           title="Review states"
           states={REVIEW_STATES}
