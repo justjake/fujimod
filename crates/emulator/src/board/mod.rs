@@ -435,6 +435,26 @@ struct Binding {
     stores_clear_reservations_only: Cell<bool>,
 }
 
+/// Why a core's on-demand store hook is installed.
+#[derive(Clone, Copy, Debug)]
+struct StoreHookNeed {
+    /// A peer running concurrently may hold a reservation this core's stores clear.
+    concurrent_reservations: bool,
+    /// An explicit write watch is armed.
+    watching: bool,
+    /// A framework reservation is live at the run's start.
+    reserved: bool,
+}
+impl StoreHookNeed {
+    fn installed(self) -> bool {
+        self.concurrent_reservations || self.watching || self.reserved
+    }
+    /// A store has work only while a reservation is live.
+    fn clears_reservations_only(self) -> bool {
+        self.concurrent_reservations && !self.watching && !self.reserved
+    }
+}
+
 fn callback_service_sample(
     binding: &Binding,
     cpus: &[Rc<dyn Cpu>],
@@ -2133,11 +2153,15 @@ impl Board {
                     .lock()
                     .map_err(|_| "exclusive monitors poisoned")?
                     .active();
-            let concurrent = concurrent_windows && concurrent_monitor;
+            let need = StoreHookNeed {
+                concurrent_reservations: concurrent_windows && concurrent_monitor,
+                watching,
+                reserved,
+            };
             self.bindings[core]
                 .stores_clear_reservations_only
-                .set(concurrent && !watching && !reserved);
-            concurrent || watching || reserved
+                .set(need.clears_reservations_only());
+            need.installed()
         };
         match (wanted, installed) {
             (true, None) => {
