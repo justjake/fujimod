@@ -368,17 +368,7 @@ fn validate_selection(
         return Err("run configuration identities differ from resolved hardware".into());
     }
 
-    if configuration.cpu_backend() == RunCpuBackend::Dynarmic
-        && !selection.soc.processors.iter().any(|processor| {
-            use fujimod_catalog::reference::ProcessorModel;
-            matches!(
-                processor.model,
-                ProcessorModel::CortexA7 | ProcessorModel::CortexR5f
-            )
-        })
-    {
-        return Err("cpu_backend=dynarmic requires a Cortex-A7 or Cortex-R5F processor".into());
-    }
+    validate_cpu_backend(configuration.cpu_backend(), selection)?;
 
     if selection.body.dram_bytes.is_none() && selection.firmware.dram_address_space.is_none() {
         return Err(format!(
