@@ -85,6 +85,7 @@ impl Monitors {
             reservations: 0,
             live: cores.values().any(|slot| slot.reservation.is_some()),
             cores,
+            store_guards: Vec::new(),
         })
     }
 }
