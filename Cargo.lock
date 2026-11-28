@@ -2500,6 +2500,8 @@ dependencies = [
  "cmake",
  "fujimod-emulator-cpu",
  "fujimod-workspace-hack",
+ "postcard",
+ "serde",
 ]
 
 [[package]]
