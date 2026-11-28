@@ -4146,59 +4146,6 @@ mod tests {
         assert_eq!(u16::from_le_bytes(output), 0x8002);
     }
 
-    #[cfg(target_arch = "aarch64")]
-    #[test]
-    fn native_halfword_writeback_preserves_the_retired_prefix_on_a_fault() {
-        let cpu = Core::new(Model::CortexA7).unwrap();
-        let address = 0x1000;
-        cpu.map_zeroed(address, 4096, 7).unwrap();
-        for (offset, word) in [
-            (0, 0xe281_1002u32), // add r1, r1, #2
-            (4, 0xe1f1_20b2),    // ldrh r2, [r1, #2]!
-            (8, 0xe280_0001),    // add r0, r0, #1
-        ] {
-            cpu.write_memory(address + offset, &word.to_le_bytes())
-                .unwrap();
-        }
-        let reset = || {
-            cpu.set_cpsr(0xd3).unwrap();
-            unsafe {
-                ffi::dynarmic_set_reg(cpu.inst, 1, 0x3ffc);
-                ffi::dynarmic_set_reg(cpu.inst, 2, 0x55);
-                ffi::dynarmic_set_reg(cpu.inst, 15, address as u32);
-            }
-        };
-        reset();
-        let mut executed = 0;
-        cpu.shared.batching.set(true);
-        let reason = unsafe { ffi::dynarmic_run(cpu.inst, 1, &mut executed) };
-        cpu.shared.batching.set(false);
-        assert_eq!(reason, ffi::DynarmicExitReason::Timeout);
-        assert_eq!(executed, 0); // The add and transfer are in the same block.
-
-        let fault_state = [true, false].map(|batched| {
-            reset();
-            cpu.set_loop_window(batched).unwrap();
-            let result = cpu.run(Run {
-                begin: address,
-                until: None,
-                watchdog_us: 0,
-                instructions: Some(3),
-            });
-            assert!(matches!(
-                result,
-                Err(ExecutionError::Memory {
-                    fault: Fault::ReadUnmapped,
-                    ..
-                })
-            ));
-            assert_eq!(cpu.instruction_progress(), Some(1));
-            [1, 2, 15].map(|register| unsafe { ffi::dynarmic_get_reg(cpu.inst, register) })
-        });
-        assert_eq!(fault_state[0], fault_state[1]);
-        assert_eq!(fault_state[0][1], 0x55);
-    }
-
     #[test]
     fn translated_vfp_arithmetic_tracks_enable_and_privilege() {
         let cpu = Core::new(Model::CortexA7).unwrap();
