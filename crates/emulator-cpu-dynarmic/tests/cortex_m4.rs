@@ -438,3 +438,34 @@ fn gated_store_hooks_see_stores_only_while_a_reservation_is_live() {
     assert!(cpu.gate_store_hooks(None).unwrap());
     assert!(observed() >= 1);
 }
+
+#[test]
+fn a_worker_services_dynarmic_batch_observations_on_its_owner_thread() {
+    let owner = std::thread::current().id();
+    let cpu = fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
+        assert_ne!(std::thread::current().id(), owner);
+        Ok(Box::new(Core::new(Model::CortexM4)?))
+    })
+    .unwrap();
+    install_program(&cpu, &[0x2007, 0xbf30]); // movs r0, #7; wfi
+    put(&cpu, Arm::Xpsr, 1 << 24);
+    let mut observed = false;
+    let exit = cpu
+        .run_mprofile_batch(request(CODE, 2), &mut |event| {
+            assert_eq!(std::thread::current().id(), owner);
+            if matches!(
+                event,
+                MProfileObservation::Instruction { first: 0xbf30, .. }
+            ) {
+                assert_eq!(get(&cpu, arm::CORE[0]), 7);
+                assert_eq!(cpu.instruction_progress(), Some(1));
+                observed = true;
+                return Ok(MProfileAction::Stop);
+            }
+            Ok(MProfileAction::Execute)
+        })
+        .unwrap();
+    assert!(matches!(exit, Exit::Stopped));
+    assert!(observed);
+    assert_eq!(cpu.instruction_progress(), Some(1));
+}
