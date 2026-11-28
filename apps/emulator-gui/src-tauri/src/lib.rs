@@ -1,7 +1,8 @@
 use fujimod_camera::{self as camera, Library, LibraryFirmware, StateDir};
-use fujimod_catalog_configuration::{RunInputs, RunStart};
+use fujimod_catalog_configuration::{RunCpuBackend, RunInputs, RunStart};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator_boot::xp5::RunHost;
+use fujimod_emulator_cpu::ExecutionPolicy;
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
@@ -239,7 +240,7 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                 ..fujimod_emulator_boot::xp5::Run::new(
                     resolved.clone(),
                     update,
-                    fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+                    ExecutionPolicy::Interactive,
                     output,
                 )
             };
