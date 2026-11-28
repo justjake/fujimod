@@ -375,3 +375,55 @@ fn an_a53_store_through_an_alias_invalidates_compiled_thumb_code() {
     m4.run_mprofile_batch(request(0x1ffe, 2)).unwrap();
     assert_eq!(get(&m4, arm::CORE[0]), 9);
 }
+
+unsafe fn count_store(_: fujimod_emulator_cpu::Access, _: u64, _: i32, _: i64, data: *mut c_void) {
+    let count = unsafe { &*data.cast::<Cell<u64>>() };
+    count.set(count.get() + 1);
+}
+
+#[test]
+fn gated_store_hooks_see_stores_only_while_a_reservation_is_live() {
+    use fujimod_emulator_cpu::exclusive;
+    let cpu = Core::new(Model::CortexM4).unwrap();
+    // loop: str r1, [r0]; b loop
+    install_program(&cpu, &[0x6001, 0xe7fd]);
+    put(&cpu, Arm::R(0), DATA);
+    put(&cpu, Arm::R(1), 5);
+    let stores = Cell::new(0u64);
+    unsafe {
+        cpu.install_hook(Hook::Memory {
+            callback: count_store,
+            data: (&stores as *const Cell<u64>).cast_mut().cast(),
+            read: false,
+            write: true,
+            range: HookRange::All,
+        })
+        .unwrap();
+    }
+    let next = Cell::new(CODE);
+    let run = |stores_before: u64| {
+        cpu.run_mprofile_batch(request(next.get(), 200)).unwrap();
+        next.set(get(&cpu, Register::Pc));
+        stores.get() - stores_before
+    };
+    // An observed store ends its batch before it executes, so a run sees at
+    // most one; two runs reach the loop's store whatever the start PC.
+    let observed = || run(stores.get()) + run(stores.get());
+    // Ungated, the hook sees the stores.
+    assert!(observed() >= 1);
+    let domain = exclusive::Shared::default();
+    let peer = domain.lock().unwrap().register(64).unwrap();
+    assert!(cpu.gate_store_hooks(Some(domain.clone())).unwrap());
+    // Warm the translation, then no reservation: stores stay native.
+    observed();
+    assert_eq!(observed(), 0);
+    assert_eq!(cpu.instruction_progress(), Some(200));
+    // A peer reserves: stores reach the hook again.
+    domain.lock().unwrap().load(peer, u64::from(DATA) + 0x800, 4);
+    assert!(observed() >= 1);
+    domain.lock().unwrap().clear(peer);
+    observed();
+    assert_eq!(observed(), 0);
+    assert!(cpu.gate_store_hooks(None).unwrap());
+    assert!(observed() >= 1);
+}

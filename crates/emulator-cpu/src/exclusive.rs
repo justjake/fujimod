@@ -3,7 +3,7 @@ mod checkpoint;
 use std::collections::BTreeMap;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicU8, AtomicU64, Ordering},
 };
 
 pub type Shared = Arc<Mutex<Monitors>>;
@@ -37,6 +37,10 @@ pub struct Monitors {
     /// every store can ask without walking the slots.
     live: bool,
     cores: BTreeMap<Owner, Slot>,
+    /// Raised whenever a reservation becomes live. An engine that runs its
+    /// stores natively while none is live reads one; it lowers its own guard,
+    /// under this monitor's lock, only while no reservation is live.
+    store_guards: Vec<Arc<AtomicU8>>,
 }
 #[derive(Clone)]
 struct Slot {
@@ -65,8 +69,11 @@ impl Monitors {
         // one a live reader already cached an answer for. Move past both so a
         // restore always reads as a new reservation state.
         let next = self.reservations.max(saved.reservations).wrapping_add(1);
+        let store_guards = std::mem::take(&mut self.store_guards);
         self.clone_from(saved);
+        self.store_guards = store_guards;
         self.reservations = next;
+        self.raise_store_guards();
         Ok(())
     }
     /// Register once at processor construction, so guest reservations never
@@ -129,6 +136,31 @@ impl Monitors {
     fn bump_reservations(&mut self) {
         self.reservations = self.reservations.wrapping_add(1);
         self.live = self.cores.values().any(|slot| slot.reservation.is_some());
+        self.raise_store_guards();
+    }
+    fn raise_store_guards(&mut self) {
+        if self.live {
+            for guard in &self.store_guards {
+                guard.store(1, Ordering::SeqCst);
+            }
+        }
+    }
+    /// Raise `guard` while any reservation is live, now and whenever one
+    /// becomes live.
+    pub fn add_store_guard(&mut self, guard: Arc<AtomicU8>) {
+        if !self.store_guards.iter().any(|g| Arc::ptr_eq(g, &guard)) {
+            self.store_guards.push(guard);
+        }
+        self.raise_store_guards();
+    }
+    pub fn remove_store_guard(&mut self, guard: &Arc<AtomicU8>) {
+        self.store_guards.retain(|g| !Arc::ptr_eq(g, guard));
+    }
+    /// Lower `guard` unless a reservation is live. Returns the guard's value.
+    pub fn settle_store_guard(&self, guard: &AtomicU8) -> bool {
+        let raised = self.live;
+        guard.store(u8::from(raised), Ordering::SeqCst);
+        raised
     }
     /// Changes whenever any owner's reservation changed.
     pub fn reservations(&self) -> u64 {

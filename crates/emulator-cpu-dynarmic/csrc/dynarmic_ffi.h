@@ -58,6 +58,7 @@ void dynarmic_destroy(DynarmicInstance* inst);
 
 void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value);
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled);
+void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard);
 void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values);
 uint8_t** dynarmic_data_pages(DynarmicInstance* inst);
 DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_t* executed);

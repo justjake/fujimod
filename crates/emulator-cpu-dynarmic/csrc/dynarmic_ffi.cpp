@@ -450,6 +450,15 @@ void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled) {
 #endif
 }
 
+void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard) {
+#if defined(__aarch64__)
+    inst->jit->SetStoreGuard(guard);
+#else
+    (void)inst;
+    (void)guard;
+#endif
+}
+
 void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values) {
     const auto& registers = inst->jit->Regs();
     std::memcpy(values, registers.data(), 15 * sizeof(uint32_t));

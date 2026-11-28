@@ -231,6 +231,10 @@ struct NativeReadWindow {
 struct CoreShared {
     thumb_only: bool,
     thumb_observe_stores: Cell<bool>,
+    /// The JIT's shared store guard: raised by `store_gate`'s monitors while a
+    /// reservation is live, so native stores reach the store hooks again.
+    store_guard: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    store_gate: RefCell<Option<exclusive::Shared>>,
     thumb_stack_rejected: Cell<bool>,
     thumb_fast_reads: RefCell<HashMap<u64, Vec<FastMmioRead>>>,
     thumb_cpacr: Cell<u32>,
@@ -288,6 +292,30 @@ fn contains(range: HookRange, address: u64) -> bool {
 }
 
 impl CoreShared {
+    /// Whether a store must reach the store hooks: every store while a hook
+    /// observes them all, or any store while the shared guard is raised.
+    fn stores_observed(&self) -> bool {
+        self.thumb_observe_stores.get()
+            || self.store_guard.load(std::sync::atomic::Ordering::Acquire) != 0
+    }
+
+    /// Before a run: observe every store for ungated write hooks; with a
+    /// gate, run stores natively unless a reservation is live.
+    fn settle_store_observation(&self, write_hooks: bool) -> Result<bool, String> {
+        let gate = self.store_gate.borrow();
+        let observe_all = write_hooks && gate.is_none();
+        match &*gate {
+            Some(domain) if write_hooks => {
+                domain
+                    .lock()
+                    .map_err(|_| "exclusive monitors poisoned")?
+                    .settle_store_guard(&self.store_guard);
+            }
+            _ => self.store_guard.store(0, std::sync::atomic::Ordering::SeqCst),
+        }
+        Ok(observe_all)
+    }
+
     fn refresh_exclusive_stores(&self) -> Result<(), String> {
         let context = self.exclusive.borrow();
         let observing = match &*context {
@@ -1094,7 +1122,7 @@ impl CoreShared {
         if self.thumb_only && self.batching.get() {
             let access = if output.is_some() { Access::Write } else { Access::Read };
             if !self.thumb_stack_rejected.replace(false)
-                && (output.is_none() || !self.thumb_observe_stores.get())
+                && (output.is_none() || !self.stores_observed())
                 && let Some((page, mapping)) = self.native_page(address, size, access)
             {
                 match mapping {
@@ -1352,6 +1380,8 @@ impl Core {
         let shared = Box::new(CoreShared {
             thumb_only,
             thumb_observe_stores: Cell::new(false),
+            store_guard: Default::default(),
+            store_gate: RefCell::new(None),
             thumb_stack_rejected: Cell::new(false),
             thumb_fast_reads: RefCell::default(),
             thumb_cpacr: Cell::new(0),
@@ -1424,6 +1454,7 @@ impl Core {
             return Err("failed to create Dynarmic JIT instance".into());
         }
         shared.inst.set(inst);
+        unsafe { ffi::dynarmic_set_store_guard(inst, shared.store_guard.as_ptr()) };
         shared
             .direct_pages
             .set(unsafe { ffi::dynarmic_data_pages(inst) });
@@ -1641,6 +1672,11 @@ impl Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
+        if let Some(domain) = self.shared.store_gate.take()
+            && let Ok(mut monitors) = domain.lock()
+        {
+            monitors.remove_store_guard(&self.shared.store_guard);
+        }
         if !self.inst.is_null() {
             unsafe { ffi::dynarmic_destroy(self.inst) };
         }
@@ -1714,6 +1750,34 @@ impl Cpu for Core {
                 .exclusive
                 .replace(Some(BoardExclusive { monitors, owner }));
         }
+    }
+
+    fn gate_store_hooks(&self, domain: Option<exclusive::Shared>) -> Result<bool, String> {
+        if self.model != Model::CortexM4 {
+            return Ok(false);
+        }
+        let mut gate = self.shared.store_gate.borrow_mut();
+        let same = match (&*gate, &domain) {
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return Ok(true);
+        }
+        if let Some(old) = gate.take() {
+            old.lock()
+                .map_err(|_| "exclusive monitors poisoned")?
+                .remove_store_guard(&self.shared.store_guard);
+        }
+        if let Some(domain) = &domain {
+            domain
+                .lock()
+                .map_err(|_| "exclusive monitors poisoned")?
+                .add_store_guard(self.shared.store_guard.clone());
+        }
+        *gate = domain;
+        Ok(true)
     }
 
     fn exclusive_domain(&self) -> Option<exclusive::Shared> {

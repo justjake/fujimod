@@ -802,6 +802,13 @@ pub trait Cpu {
     fn exclusive_domain(&self) -> Option<exclusive::Shared> {
         None
     }
+    /// The owner's write hooks only clear reservations in `domain`. A backend
+    /// that accepts (returns true) may skip them while no reservation in
+    /// `domain` is live, provided its stores reach the hooks again as soon
+    /// as one becomes live. `None` restores ordinary hooks.
+    fn gate_store_hooks(&self, _domain: Option<exclusive::Shared>) -> Result<bool, String> {
+        Ok(false)
+    }
     fn model(&self) -> Model;
     fn features(&self) -> Features;
     fn set_guest_clock(&self, _clock: Clock) -> Result<(), String> {
