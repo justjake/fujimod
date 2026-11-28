@@ -1,7 +1,8 @@
-import { Show } from 'solid-js';
+import { Show, createEffect, createSignal, untrack } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
 import { Chevron } from './controls';
+import { disclosureLeft } from './looks';
 import {
   BODY,
   CAPTION,
@@ -70,6 +71,18 @@ export function SectionHeader(props: {
   focused?: boolean;
   onToggle: () => void;
 }) {
+  const arrow = () => (
+    <span
+      class="flex shrink-0"
+      style={{
+        color: DIM,
+        transform: props.open ? 'rotate(90deg)' : 'none',
+        transition: `transform ${EXPAND_MS}ms ${EASE}`,
+      }}
+    >
+      <Chevron dir="right" size={14} />
+    </span>
+  );
   return (
     <button
       type="button"
@@ -81,6 +94,7 @@ export function SectionHeader(props: {
       }}
       onClick={() => props.onToggle()}
     >
+      <Show when={disclosureLeft()}>{arrow()}</Show>
       <span class={`grow truncate font-semibold ${CAPTION}`} style={{ color: DIM }}>
         {props.title}
       </span>
@@ -89,25 +103,30 @@ export function SectionHeader(props: {
           {props.summary}
         </span>
       </Show>
-      <span
-        class="flex shrink-0"
-        style={{
-          color: DIM,
-          transform: props.open ? 'rotate(90deg)' : 'none',
-          transition: `transform ${EXPAND_MS}ms ${EASE}`,
-        }}
-      >
-        <Chevron dir="right" size={14} />
-      </span>
+      <Show when={!disclosureLeft()}>{arrow()}</Show>
     </button>
   );
 }
 
-/** Content that opens and closes under its header, its height animating. */
+/** Content that opens and closes under its header, its height animating.
+ * Closed content is not drawn: it mounts as the section opens and unmounts
+ * once it has finished closing. */
 export function Disclosure(props: { open: boolean; children: JSX.Element }) {
+  const [mounted, setMounted] = createSignal(untrack(() => props.open));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  createEffect(
+    () => props.open,
+    (open) => {
+      clearTimeout(timer);
+      if (open) setMounted(true);
+      else timer = setTimeout(() => setMounted(false), EXPAND_MS);
+    },
+  );
   return (
     <div class="fm-disclosure" data-closed={props.open ? undefined : ''}>
-      <div>{props.children}</div>
+      <div>
+        <Show when={mounted()}>{props.children}</Show>
+      </div>
     </div>
   );
 }

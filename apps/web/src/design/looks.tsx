@@ -146,6 +146,9 @@ function Toggle(props: { label: string; on: boolean; set: (on: boolean) => void 
 const [rounded, setRounded] = createSignal(true);
 const [upper, setUpper] = createSignal(true);
 const [markChosen, setMarkChosen] = createSignal(false);
+const [leftDisclosure, setLeftDisclosure] = createSignal(false);
+/** Whether section headers lead with their disclosure arrow. */
+export const disclosureLeft = leftDisclosure;
 const [look, setLook] = createSignal<Look>('fujimod');
 const [opacity, setOpacity] = createSignal(GLASS_DEFAULT.opacity);
 const [contrast, setContrast] = createSignal(GLASS_DEFAULT.contrast);
@@ -177,6 +180,7 @@ export function DesignFrame(props: { title: string; children: JSX.Element }) {
         <Toggle label="Rounded corners" on={rounded()} set={setRounded} />
         <Toggle label="Uppercase" on={upper()} set={setUpper} />
         <Toggle label="Mark color choices" on={markChosen()} set={setMarkChosen} />
+        <Toggle label="Arrow at left" on={leftDisclosure()} set={setLeftDisclosure} />
         <For each={LOOK_NAMES}>
           {([value, label]) => (
             <button

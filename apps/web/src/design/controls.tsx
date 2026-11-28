@@ -440,28 +440,25 @@ export function Dial(props: {
      tick every few steps, counted from zero. */
   /* Without a name every step is labeled, so steps sit as far apart as the
      widest label needs (the noise-reduction mod's words). */
-  const widest = Math.max(
-    ...Array.from(
-      { length: count() },
-      (_, i) => (props.format ?? signed)(props.min + i * props.step).length,
-    ),
-  );
-  const SPACING =
-    props.name === undefined
-      ? Math.max(38, widest * 13 + 10)
-      : count() <= 11
-        ? 30
-        : count() <= 21
-          ? 20
-          : 15;
-  const MAJOR = props.name === undefined ? 1 : SPACING >= 30 ? 2 : SPACING >= 20 ? 4 : 5;
+  const spacing = createMemo(() => {
+    if (props.name !== undefined) return count() <= 11 ? 30 : count() <= 21 ? 20 : 15;
+    const widest = Math.max(
+      ...Array.from(
+        { length: count() },
+        (_, i) => (props.format ?? signed)(props.min + i * props.step).length,
+      ),
+    );
+    return Math.max(38, widest * 13 + 10);
+  });
+  const major = () =>
+    props.name === undefined ? 1 : spacing() >= 30 ? 2 : spacing() >= 20 ? 4 : 5;
   const label = (v: number) => (props.format ?? signed)(v);
   const indexOf = (v: number) => (v - props.min) / props.step;
   const zero = () => indexOf(props.zero ?? 0);
   const dial = useDialGesture({
     count,
     index: () => indexOf(props.value),
-    spacing: () => SPACING,
+    spacing,
     commit: (i) => props.set(props.min + i * props.step),
     onFocus: () => props.onFocus?.(),
     tap: (x, box) => {
@@ -509,28 +506,28 @@ export function Dial(props: {
         <div
           class="absolute inset-y-0 left-0"
           style={{
-            transform: `translateX(${center() - shown() * SPACING}px)`,
+            transform: `translateX(${center() - shown() * spacing()}px)`,
             transition: active() ? 'none' : 'transform 160ms ease-out',
             'will-change': 'transform',
           }}
         >
           <For each={Array.from({ length: count() }, (_, i) => i)}>
             {(i) => {
-              const major = () => (i - Math.round(zero())) % MAJOR === 0;
+              const labeled = () => (i - Math.round(zero())) % major() === 0;
               const near = () => (active() ? Math.max(0, 1 - Math.abs(i - shown()) / 2.5) : 0);
               /* With a name the value reads in its pill, so the label under
                  the needle steps aside rather than colliding with it. */
               const clear = () =>
                 props.name === undefined
                   ? 1
-                  : Math.min(1, Math.max(0, (Math.abs(i - shown()) * SPACING - 10) / 14));
+                  : Math.min(1, Math.max(0, (Math.abs(i - shown()) * spacing() - 10) / 14));
               return (
                 <>
-                  <Show when={major()}>
+                  <Show when={labeled()}>
                     <span
                       class={`absolute top-[3px] -translate-x-1/2 font-medium tabular-nums ${CAPTION}`}
                       style={{
-                        left: `${i * SPACING}px`,
+                        left: `${i * spacing()}px`,
                         color: `rgb(255 255 255 / ${(0.5 + near() * 0.4) * clear()})`,
                         'letter-spacing': '0',
                       }}
@@ -541,18 +538,18 @@ export function Dial(props: {
                   <span
                     class="fm-round absolute bottom-[4px] w-[2px] -translate-x-1/2 rounded-[1px]"
                     style={{
-                      left: `${i * SPACING}px`,
-                      height: `${major() ? 14 : 9}px`,
-                      background: `rgb(255 255 255 / ${(major() ? 0.6 : 0.35) + near() * 0.25})`,
+                      left: `${i * spacing()}px`,
+                      height: `${labeled() ? 14 : 9}px`,
+                      background: `rgb(255 255 255 / ${(labeled() ? 0.6 : 0.35) + near() * 0.25})`,
                     }}
                   />
-                  <Show when={i < count() - 1 && SPACING >= 15}>
+                  <Show when={i < count() - 1 && spacing() >= 15}>
                     <For each={[1, 2]}>
                       {(third) => (
                         <span
                           class="fm-round absolute bottom-[4px] h-[5px] w-[1px] -translate-x-1/2"
                           style={{
-                            left: `${(i + third / 3) * SPACING}px`,
+                            left: `${(i + third / 3) * spacing()}px`,
                             background: 'rgb(255 255 255 / 0.22)',
                           }}
                         />

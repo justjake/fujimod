@@ -116,10 +116,8 @@ import { Picture, useHistogram } from './picture';
 
 /* ---- Constants ------------------------------------------------------------------- */
 
-/** A focused row grows to show its control: a title line and the well. */
-const OPEN_ROW = 88;
-/** The pictogram before a row's name. */
-const PICTOGRAM = { width: 34, height: 26 };
+/** The pictogram column before a setting's control. */
+const PICTOGRAM = { width: 48 };
 
 /** A row on the page: flat, the focus plate and stripe when focused, an
  * inset hairline otherwise. */
@@ -282,23 +280,11 @@ function RowIconView(props: { icon: RowIcon; color: string }) {
   );
 }
 
-/** A row's pictogram, in a box of one size so names line up. */
-function Pictogram(props: { icon?: RowIcon; color: string }) {
-  return (
-    <span
-      class="flex shrink-0 items-center justify-center"
-      style={{ width: `${PICTOGRAM.width}px`, height: `${PICTOGRAM.height}px` }}
-    >
-      <Show when={props.icon}>{(icon) => <RowIconView icon={icon()} color={props.color} />}</Show>
-    </span>
-  );
-}
-
 /* ---- Setting rows (Light / Color / Detail / Effects) ----------------------------- */
 
-/** A setting: one line with its pictogram, name and value; focused, it grows
- * to show its dial or choice strip, the value read in the strip or the
- * dial's pill. */
+/** A setting: its pictogram, then its choice strip or dial inline, the value
+ * read where the strip's plate or the dial's needle sits. A row that continues
+ * the one above (GRAIN SIZE under GRAIN EFFECT) leaves the pictogram out. */
 function SettingRow(props: {
   setting: RecipeSetting;
   s: UnifiedState;
@@ -322,10 +308,15 @@ function SettingRow(props: {
       focus: { kind: 'setting', id: props.setting.id },
       recipe: { ...props.s.recipe, [props.setting.id]: value },
     });
-  const name = () =>
-    shifted()
-      ? `${props.setting.name} ${signed(props.s.recipe.shiftR)},${signed(props.s.recipe.shiftB)}`
-      : props.setting.name;
+  const tapPictogram = () =>
+    props.setting.id === 'wb'
+      ? props.update({
+          ...props.s,
+          filmOnly: false,
+          focus: { kind: 'setting', id: 'wb' },
+          wbShift: { open: true, from: [props.s.recipe.shiftR, props.s.recipe.shiftB] },
+        })
+      : focus();
 
   const items = (): ChoiceItem[] =>
     props.setting.kind === 'choice'
@@ -338,7 +329,7 @@ function SettingRow(props: {
                 art: (ink) => (
                   <Artwork
                     src={src}
-                    class="h-[24px] w-[40px]"
+                    class="h-[22px] w-[36px]"
                     fillInk={props.setting.id === 'wb'}
                     color={ink}
                   />
@@ -350,51 +341,34 @@ function SettingRow(props: {
   return (
     <div
       data-anchor={`setting-${props.setting.id}`}
-      class="relative overflow-hidden"
-      style={{
-        height: `${focused() ? OPEN_ROW : ROW}px`,
-        transition: `height ${EXPAND_MS}ms ${EASE}`,
-      }}
+      class="flex items-center"
+      style={{ height: `${ROW}px`, 'box-shadow': HAIRLINE }}
     >
-      <Show
-        when={focused()}
-        fallback={
-          <button
-            type="button"
-            class={`flex w-full items-center gap-[8px] text-left whitespace-nowrap ${BODY}`}
-            style={{
-              height: `${ROW}px`,
-              'padding-left': `${MARGIN - 6}px`,
-              'padding-right': `${MARGIN}px`,
-              color: DIM,
-              'box-shadow': HAIRLINE,
-            }}
-            onClick={focus}
-          >
-            <Pictogram
-              icon={props.setting.continues ? undefined : props.setting.icon}
-              color={DIM}
-            />
-            <span class="min-w-0 grow truncate">{name()}</span>
-            <Show when={changed()}>
-              <EditedDot />
-            </Show>
-            <span class={`shrink-0 ${VALUE}`} style={{ color: '#fff' }}>
-              {settingValueName(props.setting, props.s.recipe)}
-            </span>
-          </button>
-        }
+      <button
+        type="button"
+        class="flex shrink-0 flex-col items-center justify-center gap-[2px] self-stretch"
+        style={{ width: `${PICTOGRAM.width}px` }}
+        onClick={tapPictogram}
       >
+        <Show when={!props.setting.continues}>
+          <RowIconView icon={props.setting.icon} color={focused() ? '#fff' : DIM} />
+        </Show>
+        <Show when={shifted()}>
+          <span class="text-[10px] leading-none font-semibold text-white/75 tabular-nums">
+            {signed(props.s.recipe.shiftR)},{signed(props.s.recipe.shiftB)}
+          </span>
+        </Show>
+      </button>
+      <div class="min-w-0 grow" style={{ height: `${ROW - 8}px`, 'padding-right': '4px' }}>
         <Show
           when={props.setting.kind === 'slider' ? (props.setting as SliderSetting) : undefined}
           fallback={
             <Choice
-              name={name()}
               items={items()}
               value={props.s.recipe[props.setting.id] ?? 0}
-              width={CONTENT}
-              height={OPEN_ROW}
-              focused
+              width={CONTENT - PICTOGRAM.width - 4}
+              height={ROW - 8}
+              focused={focused()}
               changed={changed()}
               pick={pick}
               onFocus={focus}
@@ -403,23 +377,22 @@ function SettingRow(props: {
         >
           {(slider) => (
             <Dial
-              name={name()}
               value={props.s.recipe[slider().id] ?? 0}
               min={0}
               max={slider().steps.length - 1}
               step={1}
               zero={Math.max(0, slider().steps.indexOf(0))}
               format={(i) => fmtStep(slider().steps[i])}
-              width={CONTENT}
-              height={OPEN_ROW}
-              focused
+              width={CONTENT - PICTOGRAM.width - 4}
+              height={ROW - 8}
+              focused={focused()}
               changed={changed()}
               set={pick}
               onFocus={focus}
             />
           )}
         </Show>
-      </Show>
+      </div>
     </div>
   );
 }
@@ -777,7 +750,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   type="button"
                   class="flex w-full items-center gap-[8px] text-left"
                   style={{
-                    height: `${OPEN_ROW - 24}px`,
+                    height: `${ROW + 16}px`,
                     'padding-inline': `${MARGIN}px`,
                     ...CELL(isRawFocused('strip')),
                   }}
@@ -867,7 +840,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                 type="button"
                 class="flex w-full items-center gap-[12px] text-left"
                 style={{
-                  height: `${OPEN_ROW - 16}px`,
+                  height: `${ROW + 24}px`,
                   'padding-inline': `${MARGIN}px`,
                   ...CELL(isRecipeFocused('name')),
                 }}
