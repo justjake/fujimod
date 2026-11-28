@@ -10,6 +10,25 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Parse JSON `text` as a `T`, naming the field a failure is at: `root.boot:
+/// unknown variant ...` rather than only a line and column.
+pub fn parse_json<T: serde::de::DeserializeOwned>(text: &str, root: &str) -> Result<T, String> {
+    let mut deserializer = serde_json::Deserializer::from_str(text);
+    let value: T = serde_path_to_error::deserialize(&mut deserializer).map_err(|failure| {
+        let path = failure.path().to_string();
+        let at = if path == "." {
+            root.to_owned()
+        } else {
+            format!("{root}.{path}")
+        };
+        format!("{at}: {}", failure.into_inner())
+    })?;
+    deserializer
+        .end()
+        .map_err(|failure| format!("{root}: {failure}"))?;
+    Ok(value)
+}
+
 /// Schema URI of a [`CameraDescription`].
 pub const CAMERA_SCHEMA_URI: &str =
     "https://fujimod.com/schemas/emulator-camera.generated.schema.json";
@@ -153,10 +172,25 @@ pub struct StorageCard {
     /// Guest ticks the modeled host charges for each data transfer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transfer_ticks: Option<u64>,
-    /// The modeled SD host's initialization fault, as the device model names
-    /// it.
+    /// The modeled SD host's initialization fault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initialization_fault: Option<serde_json::Value>,
+    pub initialization_fault: Option<CardInitializationFault>,
+}
+
+/// How the modeled SD host fails a card's initialization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CardInitializationFault {
+    /// No fault.
+    None,
+    /// CMD8 completes with a command timeout and no response.
+    RejectCmd8,
+    /// This many CMD8 responses, then one CMD8 times out.
+    RejectCmd8OnceAfter(u32),
+    /// As `reject_cmd8_once_after`, and every CMD3 in stand-by times out, so
+    /// the host must identify the card again.
+    RejectStandbyCmd3AndCmd8OnceAfter(u32),
 }
 
 impl Default for StorageCard {

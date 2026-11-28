@@ -171,7 +171,11 @@ pub fn card_from(card: &StorageCard, base: &Path, slot: &str) -> Result<Card, St
             sectors_per_cluster: layout.sectors_per_cluster,
         }),
         transfer_ticks: card.transfer_ticks,
-        initialization_fault: card.initialization_fault.clone(),
+        initialization_fault: card
+            .initialization_fault
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|error| format!("{slot} initialization_fault: {error}"))?,
     })
 }
 

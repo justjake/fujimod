@@ -50,8 +50,9 @@ impl Board {
     /// held; running it and calling `release_holds` finishes the boot.
     #[staticmethod]
     fn open_camera(camera: &str) -> PyResult<Self> {
-        let document: fujimod_camera::CameraDescription = serde_json::from_str(camera)
-            .map_err(|failure| PyValueError::new_err(format!("camera: {failure}")))?;
+        let document: fujimod_camera::CameraDescription =
+            fujimod_catalog_configuration::parse_json(camera, "camera")
+                .map_err(PyValueError::new_err)?;
         let base = std::env::current_dir().map_err(|failure| error(failure.to_string()))?;
         let request = fujimod_camera::Request::from_description(&document, &base)
             .map_err(|failure| PyValueError::new_err(failure.to_string()))?;
