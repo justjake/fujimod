@@ -1461,7 +1461,7 @@ mod tests {
     }
 
     #[test]
-    fn native_application_default_honors_explicit_cpu_and_policy_overrides() {
+    fn native_default_honors_explicit_cpu_and_policy_overrides() {
         let default = if cfg!(all(
             feature = "dynarmic",
             any(target_arch = "aarch64", target_arch = "x86_64"),
@@ -1474,7 +1474,8 @@ mod tests {
         for (configuration, flags, expected) in [
             ("xt3-511", &["boot"][..], default),
             ("xt20-211", &["boot"], default),
-            ("x70-110-rec", &["boot"], RunCpuBackend::Unicorn),
+            ("x70-110-rec", &["boot"], default),
+            ("xe2-411", &["boot"], default),
             ("xt5-431", &["boot"], RunCpuBackend::Unicorn),
             (
                 "xt3-511",
