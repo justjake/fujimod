@@ -156,12 +156,12 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
         0 | 1 => {
             let extra_transfer = body & 0x0e00_0090 == 0x0000_0090 && body & 0x60 != 0;
             if extra_transfer && rn != 15 && rd < 14 && (pre || !writeback) {
-                if unconditional {
-                    3
-                } else if pre && !writeback && body & 0x0e10_00d0 != 0x0000_00d0 {
-                    // A predicated single transfer with no base update needs
+                if pre && !writeback && body & 0x0e10_00d0 != 0x0000_00d0 {
+                    // A single transfer with no base update needs
                     // neither a preflight callback nor a writeback rollback.
                     2
+                } else if unconditional {
+                    3
                 } else {
                     0
                 }
@@ -4103,6 +4103,47 @@ mod tests {
         let mut output = [0; 2];
         cpu.read_memory(ram, &mut output).unwrap();
         assert_eq!(u16::from_le_bytes(output), 0x8001);
+
+        #[cfg(target_arch = "aarch64")]
+        {
+            cpu.set_cpsr(0x2000_00d3).unwrap();
+            let mut executed = 0;
+            cpu.shared.batching.set(true);
+            let reason = unsafe {
+                ffi::dynarmic_set_reg(cpu.inst, 1, ram as u32);
+                ffi::dynarmic_set_reg(cpu.inst, 15, address as u32 + 4);
+                ffi::dynarmic_run(cpu.inst, 1, &mut executed)
+            };
+            cpu.shared.batching.set(false);
+            assert_eq!(reason, ffi::DynarmicExitReason::Timeout);
+            assert_eq!(executed, 0); // Both stores and loads now share a single predicate.
+        }
+
+        // Fault the second transfer after the first has retired. The first
+        // store and preceding compare must remain visible at the exact exit.
+        cpu.write_memory(address + 8, &0xc1d4_30f0u32.to_le_bytes())
+            .unwrap(); // ldrshgt r3, [r4]
+        for (register, value) in [(0, 1), (1, ram as u32), (2, 0x8002), (4, 0x4000)] {
+            unsafe { ffi::dynarmic_set_reg(cpu.inst, register, value) };
+        }
+        cpu.set_loop_window(true).unwrap();
+        let result = cpu.run(Run {
+            begin: address,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(4),
+        });
+        assert!(matches!(
+            result,
+            Err(ExecutionError::Memory {
+                fault: Fault::ReadUnmapped,
+                ..
+            })
+        ));
+        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } >> 28, 2);
+        cpu.read_memory(ram, &mut output).unwrap();
+        assert_eq!(u16::from_le_bytes(output), 0x8002);
     }
 
     #[test]

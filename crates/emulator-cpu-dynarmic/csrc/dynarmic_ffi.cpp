@@ -312,14 +312,21 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         if (pc - start.PC() < max_block_instructions * 4) {
             if (kind == 1) return consume_word();
 #if defined(__aarch64__)
-            constexpr uint32_t condition_and_writeback = 0xf0200000;
-            constexpr uint32_t unconditional_without_explicit_writeback = 0xe0000000;
-            // The replay path can recover a post-indexed base directly
-            // from the faulting address, even after a retired block prefix.
             if (kind == 2 && !compiled_multiple_transfer
-                && (*word & condition_and_writeback) == unconditional_without_explicit_writeback
+                && (*word & (1 << 21)) == 0
                 && ((*word >> 12) & 15) != 15) {
-                return consume_word();
+                const auto condition = static_cast<Dynarmic::IR::Cond>(*word >> 28);
+                // An unconditional post-indexed transfer can recover its
+                // base from the faulting address. A predicated transfer
+                // extends only a contiguous region with the same predicate
+                // and no base update.
+                const bool continues_predicate = (*word & (1 << 24)) != 0
+                    && ir.block.GetCondition() == condition
+                    && ir.block.HasConditionFailedLocation()
+                    && ir.block.ConditionFailedLocation() == static_cast<Dynarmic::IR::LocationDescriptor>(ir.current_location);
+                if (condition == Dynarmic::IR::Cond::AL || continues_predicate) {
+                    return consume_word();
+                }
             }
 #endif
         }
