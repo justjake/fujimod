@@ -8,6 +8,50 @@
       ],
       "type": "string"
     },
+    "Arm32Register": {
+      "additionalProperties": false,
+      "description": "A 32-bit ARM register, `{\"Arm32\": {\"R\": n}}`.",
+      "properties": {
+        "Arm32": {
+          "$ref": "#/$defs/CoreRegister",
+          "description": "The core register."
+        }
+      },
+      "required": [
+        "Arm32"
+      ],
+      "type": "object"
+    },
+    "CoreRegister": {
+      "additionalProperties": false,
+      "description": "An ARM core register, `{\"R\": n}`.",
+      "properties": {
+        "R": {
+          "description": "Register number.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "R"
+      ],
+      "type": "object"
+    },
+    "EntryRegister": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NamedRegister",
+          "description": "A named register."
+        },
+        {
+          "$ref": "#/$defs/Arm32Register",
+          "description": "A 32-bit ARM core register."
+        }
+      ],
+      "description": "A register a core enters the kernel with."
+    },
     "FlashContents": {
       "additionalProperties": false,
       "description": "Where the NOR contents start in the bit-inverted update.",
@@ -109,6 +153,21 @@
         "sha256"
       ],
       "type": "object"
+    },
+    "NamedRegister": {
+      "description": "A named entry register.",
+      "oneOf": [
+        {
+          "const": "Pc",
+          "description": "Program counter.",
+          "type": "string"
+        },
+        {
+          "const": "Pstate",
+          "description": "Processor state.",
+          "type": "string"
+        }
+      ]
     },
     "PlacedImage": {
       "additionalProperties": false,
@@ -221,7 +280,9 @@
         "maxItems": 2,
         "minItems": 2,
         "prefixItems": [
-          true,
+          {
+            "$ref": "#/$defs/EntryRegister"
+          },
           {
             "format": "uint64",
             "minimum": 0,

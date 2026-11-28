@@ -482,11 +482,7 @@ pub struct NativeStatisticsInputs {
     pub diagnostic_reads: bool,
     /// Contrast arithmetic of a body with contrast autofocus.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(target_os = "emscripten")),
-        tsify(type = "unknown")
-    )]
-    pub contrast: Option<serde_json::Value>,
+    pub contrast: Option<Contrast>,
     /// Metering arithmetic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metering: Option<String>,
@@ -509,7 +505,6 @@ pub enum NativeOutputChannelInputsClock {
     Fixed { ticks: u64 },
     Throughput { bytes_per_tick: u64 },
 }
-
 
 /// Closed NativeOutputChannelInputsGeometry selection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -610,11 +605,7 @@ pub struct NativeExternalFramesInputs {
     pub period_ticks: u64,
     /// Focus optics the frames' sharpness follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(target_os = "emscripten")),
-        tsify(type = "unknown")
-    )]
-    pub optics: Option<serde_json::Value>,
+    pub optics: Option<FocusImagingOptics>,
     /// Phase-detection source index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase_source: Option<u64>,
@@ -936,7 +927,6 @@ pub enum NativeImageInputInputsClockSource {
     },
     Sensor,
 }
-
 
 /// Declared NativeImageInputInputsClock startup inputs and execution limits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1334,11 +1324,7 @@ pub struct NativeEncoderInputs {
     pub pins: Vec<NativeEncoderInputsPinsItem>,
     /// ADC channels and their levels, for an encoder read through the ADC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(target_os = "emscripten")),
-        tsify(type = "unknown")
-    )]
-    pub outputs: Option<serde_json::Value>,
+    pub outputs: Option<EncoderOutputs>,
     pub phase_ticks: u64,
     pub rest_phase: u64,
 }
@@ -1571,4 +1557,71 @@ impl RunNativeDeviceInputs {
         }
         Ok(())
     }
+}
+
+/// Raw ADC codes for one encoder phase channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct EncoderLevels {
+    pub low: u16,
+    pub high: u16,
+}
+
+/// Physical encoder output levels; channel order is high phase bit, low phase bit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum EncoderOutputs {
+    Gpio,
+    Adc {
+        channels: [usize; 2],
+        levels: [EncoderLevels; 2],
+    },
+}
+
+/// Declared contrast facts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "HardwareContrast"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct Contrast {
+    /// Declared kind.
+    pub kind: String,
+    /// Declared luma bits.
+    pub luma_bits: u64,
+}
+
+/// Declared focus imaging optics facts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "HardwareFocusImagingOptics"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct FocusImagingOptics {
+    /// Declared maximum radius.
+    pub maximum_radius: u64,
+    /// Declared pulses per radius.
+    pub pulses_per_radius: u64,
+    /// Declared target position.
+    pub target_position: i64,
 }
