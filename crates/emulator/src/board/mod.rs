@@ -429,6 +429,10 @@ struct Binding {
     // are evaluated after the access reaches the bus timeline.
     published_reads: Vec<fujimod_emulator_cpu::FastMmioRead>,
     published_hits: Cell<u64>,
+    /// The store hook is installed only so a store clears a reservation a
+    /// concurrently running peer may hold. While no reservation is live, a
+    /// store does what it would do without the hook: nothing.
+    stores_clear_reservations_only: Cell<bool>,
 }
 
 fn callback_service_sample(
@@ -840,6 +844,7 @@ impl Board {
                 base: 0,
                 published_reads: vec![],
                 published_hits: Cell::new(0),
+                stores_clear_reservations_only: Cell::new(false),
             });
             let data = (&*binding as *const Binding).cast_mut().cast();
             let features = board.cpus[core].features();
@@ -1455,6 +1460,7 @@ impl Board {
             base: physical,
             published_reads,
             published_hits: Cell::new(0),
+            stores_clear_reservations_only: Cell::new(false),
         });
         let data = (&*binding as *const Binding).cast_mut().cast();
         unsafe {
@@ -2121,13 +2127,17 @@ impl Board {
             let concurrent_monitor = self.cpus[core].model()
                 != fujimod_emulator_cpu::Model::CortexA7
                 || s.mprofile.iter().any(Option::is_some);
-            (concurrent_windows && concurrent_monitor)
-                || s.memory.watching_writes()
-                || (self.cpus[core].exclusive_domain().is_none()
-                    && s.exclusive
-                        .lock()
-                        .map_err(|_| "exclusive monitors poisoned")?
-                        .active())
+            let watching = s.memory.watching_writes();
+            let reserved = self.cpus[core].exclusive_domain().is_none()
+                && s.exclusive
+                    .lock()
+                    .map_err(|_| "exclusive monitors poisoned")?
+                    .active();
+            let concurrent = concurrent_windows && concurrent_monitor;
+            self.bindings[core]
+                .stores_clear_reservations_only
+                .set(concurrent && !watching && !reserved);
+            concurrent || watching || reserved
         };
         match (wanted, installed) {
             (true, None) => {
@@ -4752,6 +4762,16 @@ unsafe fn written(
     let Some(cpus) = b.cpus.upgrade() else {
         return;
     };
+    if b.stores_clear_reservations_only.get()
+        && !b
+            .state
+            .borrow()
+            .exclusive
+            .lock()
+            .is_ok_and(|monitors| monitors.active())
+    {
+        return;
+    }
     let _callback_sample = callback_service_sample(b, &cpus, callback_timing::CallbackKind::Store);
     let diagnostic_m4;
     let mut observed_reasons = 0u8;
