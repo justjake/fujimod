@@ -942,7 +942,7 @@ impl Board {
         self.cpus
             .get(index)
             .map(|c| &**c)
-            .ok_or("absent processor".into())
+            .ok_or_else(|| "absent processor".into())
     }
     pub fn instruction_counts(&self) -> Vec<u64> {
         self.state.borrow().instructions.clone()
@@ -1710,7 +1710,7 @@ impl Board {
                         } else {
                             limit
                                 .checked_sub(n)
-                                .ok_or("board instruction limit exceeded".into())
+                                .ok_or_else(|| "board instruction limit exceeded".into())
                         }
                     })
                 })
@@ -3239,7 +3239,7 @@ impl State {
     fn total_instructions(&self) -> Result<u64, String> {
         self.instructions.iter().try_fold(0u64, |sum, n| {
             sum.checked_add(*n)
-                .ok_or("board instruction count overflow".into())
+                .ok_or_else(|| "board instruction count overflow".into())
         })
     }
     fn hint(&mut self, core: usize, hint: fujimod_emulator_cpu::Hint) {
@@ -4216,7 +4216,7 @@ impl Host for Services<'_> {
         let r = self
             .interrupts
             .as_mut()
-            .ok_or("SPI without interrupt controller".into())
+            .ok_or_else(|| "SPI without interrupt controller".into())
             .and_then(|g| g.gic.set_spi(line as usize, level));
         self.remember(r);
     }
@@ -4224,7 +4224,7 @@ impl Host for Services<'_> {
         let r = self
             .interrupts
             .as_mut()
-            .ok_or("SPI without interrupt controller".into())
+            .ok_or_else(|| "SPI without interrupt controller".into())
             .and_then(|g| g.gic.pulse_spi(line as usize));
         self.remember(r);
     }

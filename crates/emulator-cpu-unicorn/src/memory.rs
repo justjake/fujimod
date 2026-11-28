@@ -589,7 +589,7 @@ impl Memory {
             .next()
             .ok_or("empty exclusive range")??;
         Self::canonical_pointer(&s.bindings, pointer, bytes)
-            .ok_or("exclusive is outside checked physical RAM views".into())
+            .ok_or_else(|| "exclusive is outside checked physical RAM views".into())
     }
     pub(crate) fn watch_exclusive(
         &self,
