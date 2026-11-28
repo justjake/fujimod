@@ -49,6 +49,24 @@
         "source": "firmware_update",
         "erased_tail": 255,
         "seeds": []
+      },
+      {
+        "kind": "gpio",
+        "block_id": "gpio",
+        "levels": [],
+        "outputs": [
+          {
+            "port": 12,
+            "levels": 1280
+          }
+        ],
+        "pins": [
+          {
+            "port": 11,
+            "pin": 4,
+            "high": false
+          }
+        ]
       }
     ],
     "parts": [
@@ -57,6 +75,42 @@
         "part_id": "power-controller",
         "seconds": 845151906,
         "valid": true
+      },
+      {
+        "kind": "bis_revision",
+        "part_id": "bis-configuration",
+        "revision": [
+          0,
+          0
+        ],
+        "samples": [
+          0,
+          0
+        ],
+        "block": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "idle_high": false
+      },
+      {
+        "kind": "motion",
+        "part_id": "icm42688",
+        "temperature": 0,
+        "angular_rate": [
+          0,
+          0,
+          0
+        ],
+        "acceleration": [
+          0,
+          0,
+          16384
+        ]
       }
     ],
     "timings": [],
@@ -64,10 +118,76 @@
   },
   "scene": {
     "kind": "xp5",
-    "frames": [],
+    "frames": [
+      {
+        "block_ids": [
+          "receiver0"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": 10000000,
+        "luma": null
+      },
+      {
+        "block_ids": [
+          "receiver1"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": null
+      },
+      {
+        "block_ids": [
+          "movdc0"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      },
+      {
+        "block_ids": [
+          "movdc1"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      },
+      {
+        "block_ids": [
+          "movdc2"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      },
+      {
+        "block_ids": [
+          "preview"
+        ],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      }
+    ],
     "statistics": [],
-    "command_images": []
+    "command_images": [
+      {
+        "block_ids": [
+          "rifp"
+        ],
+        "luma": 128
+      }
+    ]
   },
+  "bus_byte_times": [
+    {
+      "block_id": "i2c1",
+      "ticks": 1000000
+    },
+    {
+      "block_id": "i2c2",
+      "ticks": 1000000
+    }
+  ],
   "overlays": [],
   "preset": {
     "factory_options": {},
@@ -76,5 +196,42 @@
       "body_profile_id": "xs20"
     },
     "firmware_profile_id": "xs20-330"
-  }
+  },
+  "polled_serial_blocks": [
+    "spi3",
+    "spi4",
+    "spi5",
+    "spi8"
+  ],
+  "audio_signals": [
+    {
+      "block_id": "audio-serial-0",
+      "sample_rate_hz": 48000,
+      "tone_hz": 1000,
+      "tone_amplitude_thousandths": 250
+    },
+    {
+      "block_id": "audio-serial-1",
+      "sample_rate_hz": 48000,
+      "tone_hz": 1000,
+      "tone_amplitude_thousandths": 250
+    }
+  ],
+  "idle_status_blocks": [
+    "input"
+  ],
+  "sd_clock_steps": [
+    {
+      "block_id": "sd-host-0",
+      "interface": 2,
+      "default_speed": 4,
+      "high_speed": 2
+    },
+    {
+      "block_id": "sd-host-1",
+      "interface": 2,
+      "default_speed": 4,
+      "high_speed": 2
+    }
+  ]
 }
