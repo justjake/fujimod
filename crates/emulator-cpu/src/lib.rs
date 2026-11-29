@@ -972,6 +972,10 @@ pub trait Cpu {
     /// performed by device activity. Other write effects stay immediate.
     /// Scopes nest; the backend flushes when the outermost one ends.
     fn begin_deferred_icache(&self) {}
+    /// Whether device backing writes currently defer host icache invalidation.
+    fn icache_deferral_active(&self) -> bool {
+        false
+    }
     /// End one deferred-icache scope and flush after the outermost scope.
     fn flush_deferred_icache(&self) -> Result<(), String> {
         Ok(())

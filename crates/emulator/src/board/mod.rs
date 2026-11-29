@@ -3397,9 +3397,9 @@ impl State {
         self.release_state_changed = false;
         Ok(())
     }
-    /// Device callbacks may publish many words into code backing; host icache
-    /// maintenance may wait until the callback returns, but memory and monitor
-    /// effects do not.
+    /// Device work may publish many words into code backing; host icache
+    /// maintenance may wait until the surrounding board operation returns, but
+    /// memory and monitor effects do not.
     fn begin_deferred_icache(&self, cpus: &[Rc<dyn Cpu>]) {
         for cpu in cpus {
             cpu.begin_deferred_icache();
@@ -3417,6 +3417,12 @@ impl State {
         result
     }
     fn due(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
+        self.begin_deferred_icache(cpus);
+        let result = self.due_inner(cpus);
+        let flushed = self.flush_deferred_icache(cpus);
+        result.and(flushed)
+    }
+    fn due_inner(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
         if self.decoders.pending() {
             return Ok(());
         }
@@ -3457,10 +3463,7 @@ impl State {
                     continue;
                 }
             };
-            self.begin_deferred_icache(cpus);
-            let event = self.with_host(cpus, |bus, host| bus.event(host, id, token));
-            let flushed = self.flush_deferred_icache(cpus);
-            event.and(flushed)?;
+            self.with_host(cpus, |bus, host| bus.event(host, id, token))?;
             self.refresh_deadlines()?;
             if self.release_state_changed {
                 self.refresh_processors()?;

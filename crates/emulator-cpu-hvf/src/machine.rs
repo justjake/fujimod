@@ -4,7 +4,10 @@ use fujimod_emulator_cpu::exclusive::{Monitors, Owner, Saved, Shared};
 use fujimod_emulator_cpu::{Identity, MemoryRegion, Trap, code::CodeTracker};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{
+    Arc, Mutex, RwLock, Weak,
+    atomic::{AtomicBool, Ordering},
+};
 
 pub const PAGE: usize = 0x4000;
 static LIVE: Mutex<Weak<Machine>> = Mutex::new(Weak::new());
@@ -43,11 +46,44 @@ struct CodeWatches {
     /// Guest IPA page to its declared permissions, including write.
     protected: BTreeMap<u64, u32>,
 }
+#[derive(Default)]
+struct IcacheDeferral {
+    depth: usize,
+    ranges: Vec<(usize, usize)>,
+}
+impl IcacheDeferral {
+    fn merge(&mut self) -> usize {
+        self.ranges.sort_unstable_by_key(|&(start, _)| start);
+        let mut merged = 0;
+        for read in 0..self.ranges.len() {
+            let (start, end) = self.ranges[read];
+            if start >= end {
+                continue;
+            }
+            if merged != 0 && start <= self.ranges[merged - 1].1 {
+                self.ranges[merged - 1].1 = self.ranges[merged - 1].1.max(end);
+                continue;
+            }
+            self.ranges[merged] = (start, end);
+            merged += 1;
+        }
+        merged
+    }
+    fn flush(&mut self) {
+        let merged = self.merge();
+        for &(start, end) in &self.ranges[..merged] {
+            unsafe { ffi::sys_icache_invalidate((start as *mut u8).cast(), end - start) };
+        }
+        self.ranges.clear();
+    }
+}
 pub struct Machine {
     maps: Mutex<BTreeMap<u64, Mapping>>,
     devices: Mutex<BTreeMap<Identity, Vec<(u64, u64)>>>,
     pub(super) monitors: Shared,
     code_watches: Mutex<CodeWatches>,
+    icache_deferral: Mutex<IcacheDeferral>,
+    icache_deferring: AtomicBool,
     pub(super) native_execution: RwLock<()>,
 }
 impl Machine {
@@ -66,6 +102,8 @@ impl Machine {
             devices: Mutex::new(BTreeMap::new()),
             monitors: Arc::new(Mutex::new(Monitors::default())),
             code_watches: Mutex::new(CodeWatches::default()),
+            icache_deferral: Mutex::new(IcacheDeferral::default()),
+            icache_deferring: AtomicBool::new(false),
             native_execution: RwLock::new(()),
         });
         *live = Arc::downgrade(&vm);
@@ -463,6 +501,48 @@ impl Machine {
             .map_err(|_| "exclusive monitors poisoned")?
             .written(range)
     }
+    pub(super) fn begin_deferred_icache(&self) {
+        let mut deferral = self
+            .icache_deferral
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        deferral.depth = deferral.depth.saturating_add(1);
+        self.icache_deferring.store(true, Ordering::Relaxed);
+    }
+    pub(super) fn deferring_icache(&self) -> bool {
+        self.icache_deferring.load(Ordering::Relaxed)
+    }
+    pub(super) fn flush_deferred_icache(&self) -> Result<(), String> {
+        let mut deferral = self
+            .icache_deferral
+            .lock()
+            .map_err(|_| "HVF icache deferral poisoned")?;
+        if deferral.depth == 0 {
+            return Err("HVF icache deferral is not active".into());
+        }
+        deferral.depth -= 1;
+        if deferral.depth == 0 {
+            deferral.flush();
+            self.icache_deferring.store(false, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+    pub(super) fn icache_written(&self, start: usize, bytes: usize) -> Result<(), String> {
+        let mut deferral = self
+            .icache_deferral
+            .lock()
+            .map_err(|_| "HVF icache deferral poisoned")?;
+        if deferral.depth == 0 {
+            drop(deferral);
+            unsafe { ffi::sys_icache_invalidate((start as *mut u8).cast(), bytes) };
+        } else if let Some(end) = start.checked_add(bytes) {
+            deferral.ranges.push((start, end));
+        } else {
+            drop(deferral);
+            unsafe { ffi::sys_icache_invalidate((start as *mut u8).cast(), bytes) };
+        }
+        Ok(())
+    }
     pub fn has_exclusive(&self) -> bool {
         self.monitors
             .lock()
@@ -610,5 +690,25 @@ impl Drop for Machine {
         unsafe {
             let _ = ffi::hv_vm_destroy();
         }
+    }
+}
+#[cfg(test)]
+mod icache_deferral_tests {
+    use super::IcacheDeferral;
+    #[test]
+    fn adjacent_and_overlapping_ranges_merge_without_bridging_gaps() {
+        let mut deferral = IcacheDeferral::default();
+        deferral.ranges = vec![
+            (0x300, 0x310),
+            (0x100, 0x108),
+            (0x108, 0x110),
+            (0x10c, 0x120),
+            (0x200, 0x204),
+        ];
+        let merged = deferral.merge();
+        assert_eq!(
+            &deferral.ranges[..merged],
+            &[(0x100, 0x120), (0x200, 0x204), (0x300, 0x310)]
+        );
     }
 }

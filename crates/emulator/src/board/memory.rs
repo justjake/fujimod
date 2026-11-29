@@ -72,6 +72,39 @@ enum Access {
     Read,
     Write,
 }
+/// Notify every processor of one host backing write. Outside an already open
+/// device scope, bracket the notification so a shared machine invalidates the
+/// written range once rather than once per vCPU.
+unsafe fn notify_backing_written(
+    cpus: &[Rc<dyn Cpu>],
+    physical: u64,
+    pointer: NonNull<u8>,
+    bytes: usize,
+) -> Result<(), String> {
+    let scoped = !cpus.iter().any(|cpu| cpu.icache_deferral_active());
+    if scoped {
+        for cpu in cpus {
+            cpu.begin_deferred_icache();
+        }
+    }
+    let mut result = Ok(());
+    for cpu in cpus {
+        if let Err(error) = unsafe { cpu.backing_written(physical, pointer, bytes) } {
+            result = Err(error);
+            break;
+        }
+    }
+    if scoped {
+        for cpu in cpus {
+            if let Err(error) = cpu.flush_deferred_icache()
+                && result.is_ok()
+            {
+                result = Err(error);
+            }
+        }
+    }
+    result
+}
 #[derive(Default)]
 pub struct Memory {
     pub(super) continuation: RefCell<Option<std::rc::Weak<RefCell<super::continuation::Stops>>>>,
@@ -358,9 +391,7 @@ impl Memory {
                 }
                 unsafe {
                     self.code_tracker.note_write(pointer.as_ptr(), bytes);
-                    for cpu in cpus {
-                        cpu.backing_written(physical, pointer, bytes)?;
-                    }
+                    notify_backing_written(cpus, physical, pointer, bytes)?;
                 }
                 domain
                     .lock()
@@ -511,9 +542,7 @@ impl Memory {
             unsafe {
                 std::ptr::copy_nonoverlapping(bytes.as_ptr().add(offset), pointer.as_ptr(), len);
                 self.code_tracker.note_write(pointer.as_ptr(), len);
-                for cpu in cpus {
-                    cpu.backing_written(physical, pointer, len)?;
-                }
+                notify_backing_written(cpus, physical, pointer, len)?;
             }
             domain
                 .lock()
@@ -657,9 +686,7 @@ impl Memory {
                 }
                 std::ptr::copy_nonoverlapping(bytes.as_ptr().add(offset), pointer.as_ptr(), len);
                 self.code_tracker.note_write(pointer.as_ptr(), len);
-                for cpu in cpus {
-                    cpu.backing_written(physical, pointer, len)?;
-                }
+                notify_backing_written(cpus, physical, pointer, len)?;
             }
             domain
                 .lock()
