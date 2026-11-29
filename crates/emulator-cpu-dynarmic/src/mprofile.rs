@@ -459,9 +459,17 @@ impl Core {
                 self.shared.batching.set(true);
                 let mut executed = 0;
                 let native_budget = remaining().min(i64::MAX as u64);
+                self.shared.native_base.set(self.last_progress.get());
+                self.shared.native_budget.set(native_budget);
                 let status = unsafe { ffi::dynarmic_run(self.inst, native_budget, &mut executed) };
                 self.shared.batching.set(false);
+                if let Some(error) = self.shared.fault.take() {
+                    return Err(error);
+                }
                 let replay = self.shared.replay_memory.take().is_some();
+                // An access served inside the batch may have published an
+                // interrupt or moved a deadline, as a stepped one.
+                recheck |= self.shared.served_in_batch.replace(false);
                 if executed > remaining() {
                     return Err("Dynarmic Thumb instruction budget overrun".into());
                 }

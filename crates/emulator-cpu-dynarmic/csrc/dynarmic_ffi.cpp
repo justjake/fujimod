@@ -233,6 +233,12 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
                 else ir.BXWritePC(ir.Imm32(pc));
                 ir.CallSupervisor(ir.Imm32(exit_before_instruction));
                 ir.SetTerm(Dynarmic::IR::Term::CheckHalt{Dynarmic::IR::Term::ReturnToDispatch{}});
+            } else if (compiled_thumb_access) {
+                // An access served in place may ask to stop after it; the
+                // halt returns at this instruction.
+                if (thumb) ir.BranchWritePC(ir.Imm32(pc));
+                else ir.BXWritePC(ir.Imm32(pc));
+                ir.SetTerm(Dynarmic::IR::Term::CheckHalt{Dynarmic::IR::Term::LinkBlock{ir.current_location}});
             } else {
                 ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
             }
@@ -421,6 +427,10 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.enable_cycle_counting = true;
     conf.check_cycle_budget = true;
     conf.guard_native_writes = true;
+#if defined(__aarch64__)
+    // Thumb blocks start at each memory access, so its position is exact.
+    conf.record_access_position = thumb_only;
+#endif
     conf.hook_hint_instructions = true;
     conf.hook_isb = false;
 
@@ -450,6 +460,15 @@ void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled) {
 #endif
 }
 
+uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst) {
+#if defined(__aarch64__)
+    return inst->jit->AccessTicksRemaining();
+#else
+    (void)inst;
+    return ~uint64_t(0);
+#endif
+}
+
 void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard) {
 #if defined(__aarch64__)
     inst->jit->SetStoreGuard(guard);
@@ -472,7 +491,7 @@ DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_
     inst->exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
     inst->callbacks_impl->ResetTicks(budget);
     inst->stop_requested.store(false, std::memory_order_relaxed);
-    inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::MemoryAbort);
+    inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::UserDefined2 | Dynarmic::HaltReason::MemoryAbort);
     inst->jit->Run();
     *executed = inst->callbacks_impl->ExecutedTicks();
     if (inst->stop_requested.load(std::memory_order_relaxed)) {
@@ -486,13 +505,17 @@ DynarmicExitReason dynarmic_step(DynarmicInstance* inst, uint64_t* executed) {
     inst->exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
     inst->callbacks_impl->ResetTicks(1);
     inst->stop_requested.store(false, std::memory_order_relaxed);
-    inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::MemoryAbort);
+    inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::UserDefined2 | Dynarmic::HaltReason::MemoryAbort);
     inst->jit->Step();
     *executed = inst->callbacks_impl->ExecutedTicks();
     if (inst->stop_requested.load(std::memory_order_relaxed)) {
         return DYNARMIC_EXIT_REASON_STOPPED;
     }
     return inst->exit_reason;
+}
+
+void dynarmic_halt_after_access(DynarmicInstance* inst) {
+    inst->jit->HaltExecution(Dynarmic::HaltReason::UserDefined2);
 }
 
 void dynarmic_abort_access(DynarmicInstance* inst) {
