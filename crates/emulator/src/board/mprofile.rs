@@ -632,6 +632,36 @@ impl Profile {
             Entry::Execute
         })
     }
+    /// Serve a System Control Space access (`offset` from `0xe000e000`) that
+    /// needs neither the processor's registers nor an exact guest time, so
+    /// translated code can make it in place. A batch ends before the next
+    /// SysTick deadline, so the controller's tick finds at any instruction
+    /// of it what it finds at `now`, the batch's start. None declines:
+    /// SysTick, the registers with processor or system effects, and a write
+    /// that leaves an exception ready, which the ordinary access then makes
+    /// again; every write accepted here is idempotent.
+    pub fn access_in_place(
+        &mut self,
+        offset: u64,
+        size: u8,
+        value: Option<u64>,
+        now: u64,
+    ) -> Option<u64> {
+        if offset >= 0x1000
+            || (0x10..0x20).contains(&offset)
+            || matches!(offset, 0xd0c | 0xd88 | 0xdfc)
+        {
+            return None;
+        }
+        let ns = self.ns(now).ok()?;
+        match value {
+            None => self.nvic.read(offset, u32::from(size), ns).ok(),
+            Some(v) => {
+                self.nvic.write(offset, u32::from(size), v, ns).ok()?;
+                (!self.pending()).then_some(0)
+            }
+        }
+    }
     pub fn access(
         &mut self,
         cpu: &dyn Cpu,

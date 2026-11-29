@@ -322,7 +322,21 @@ fn translated_thumb_budget_matches_the_observer_at_each_stop() {
 /// NVIC enable register, or the end of mapped RAM. The last case faults partway through
 /// a translated block after several successful iterations.
 fn transfer_loop(blocks: bool, address: u32, advance: bool) -> Board {
-    let mut b = board(blocks);
+    transfer_loop_on(
+        fujimod_catalog_configuration::RunCpuBackend::Unicorn,
+        blocks,
+        address,
+        advance,
+    )
+}
+
+fn transfer_loop_on(
+    backend: fujimod_catalog_configuration::RunCpuBackend,
+    blocks: bool,
+    address: u32,
+    advance: bool,
+) -> Board {
+    let mut b = board_with_backend(blocks, backend);
     b.set_execution_policy(ExecutionPolicy::Interactive)
         .unwrap();
     b.state.borrow_mut().settled.verify = 0;
@@ -412,6 +426,45 @@ fn translated_transfers_match_at_watched_stores_and_data_faults() {
                 "loop never reached unmapped memory"
             );
         }
+    }
+}
+
+/// Dynarmic serves NVIC enable and priority accesses inside translated code;
+/// the guest sees what Unicorn's board callbacks give it.
+#[cfg(all(
+    feature = "dynarmic",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
+    any(target_os = "linux", target_os = "macos")
+))]
+#[test]
+fn dynarmic_serves_system_registers_in_place_as_the_board_does() {
+    use fujimod_catalog_configuration::RunCpuBackend::{Dynarmic, Unicorn};
+    for address in [0xe000_e100, 0xe000_e400] {
+        let mut reference = transfer_loop_on(Unicorn, false, address, false);
+        let mut translated = transfer_loop_on(Dynarmic, true, address, false);
+        for stop in [11, 51, 139, 2031] {
+            reference.run_until(stop, 63).unwrap();
+            translated.run_until(stop, 63).unwrap();
+            let expected = outcome(&reference);
+            let actual = outcome(&translated);
+            assert_eq!(
+                actual.registers, expected.registers,
+                "{address:#x} at {stop}"
+            );
+            assert_eq!(actual.memory, expected.memory, "{address:#x} at {stop}");
+            assert_eq!(actual.state, expected.state, "{address:#x} at {stop}");
+            assert_eq!(
+                translated.state.borrow().timeline.now(),
+                reference.state.borrow().timeline.now()
+            );
+        }
+        let callbacks = |b: &Board| b.state.borrow().blocks[0].as_ref().unwrap().mmio_callbacks;
+        assert!(
+            callbacks(&translated) * 10 < callbacks(&reference),
+            "{address:#x}: {} in place against {} through the board",
+            callbacks(&translated),
+            callbacks(&reference)
+        );
     }
 }
 
