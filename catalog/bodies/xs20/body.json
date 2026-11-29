@@ -9,6 +9,64 @@
       "dram_basis": "The firmware memory map and the supplied Linux device tree (identical to X-T5 4.31's, SHA-256 9cb8691a..., mem=256M) end at 1.5 GiB; installed capacity is unmeasured.",
       "limits": []
     },
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [2713, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095]
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "xs20-serial-nor",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": []
+        }
+      ],
+      "parts": [
+        {
+          "kind": "clock",
+          "part_id": "power-controller",
+          "seconds": 845151906,
+          "valid": true
+        }
+      ],
+      "timings": []
+    },
+    "bus_byte_times": [
+      {
+        "block_id": "i2c1",
+        "ticks": 1000000
+      },
+      {
+        "block_id": "i2c2",
+        "ticks": 1000000
+      }
+    ],
+    "polled_serial_blocks": [
+      "spi8"
+    ],
+    "serial_attachments": [
+      {
+        "part_id": "power-controller",
+        "controller_id": "spi8",
+        "connection_id": "power-controller-bus",
+        "select_connection_id": "power-controller-select"
+      }
+    ],
+    "gpio_feedback": [
+      {
+        "output_connection_id": "sensor-power-enable",
+        "input_connection_id": "sensor-power-sense"
+      }
+    ],
+    "thermal_connection_ids": [
+      "thermal-0"
+    ],
     "bus_drain": [
       {
         "address": 1610612736,
@@ -28,10 +86,69 @@
       "basis": "X-S20 specifications: one SD card slot (UHS-II)."
     }
   ],
+  "connections": [
+    {
+      "id": "power-controller-bus",
+      "kind": "power-control"
+    },
+    {
+      "id": "power-controller-select",
+      "kind": "power-control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 15,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "sensor-power-enable",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 4,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "sensor-power-sense",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 4,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "thermal-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 0
+        }
+      ]
+    }
+  ],
   "parts": [
-    "xs20-serial-nor"
+    "power-controller",
+    "xs20-serial-nor",
+    "xs20-image-sensor"
   ],
   "wiring": [
+    {
+      "source_id": "spi8",
+      "target_id": "power-controller",
+      "signal": "serial_data"
+    },
     {
       "source_id": "flash",
       "target_id": "xs20-serial-nor",

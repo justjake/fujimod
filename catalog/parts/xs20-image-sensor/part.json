@@ -1,0 +1,20 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "xs20-image-sensor",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "image-sensor",
+      "read_gate": {
+        "register": 89,
+        "mask": 4
+      },
+      "standby_gate": {
+        "register": 0,
+        "mask": 1
+      },
+      "basis": "The 26 MP X-Trans CMOS 4 of the X-S20, the sensor family of the X-M5. UNVERIFIED: both gates are carried over from the X-M5 part, which took them from the X100VI (X-Trans CMOS 5 HR) model, and are not measured on this sensor. Its fast readout is not decoded."
+    }
+  }
+}
