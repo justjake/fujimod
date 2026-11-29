@@ -572,6 +572,45 @@ mod tests {
     }
 
     #[test]
+    fn the_x_e4_document_publishes_its_wake_alarm_power_off() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../../catalog/firmware/xe4/2.01/restart.generated.json"
+        ))
+        .unwrap();
+        restart.validate().unwrap();
+        let power_off = restart.mechanism.power_off.as_ref().unwrap();
+        assert_eq!(
+            (power_off.entry, power_off.halt, power_off.power_cut),
+            (0x021a_6508, 0x021a_6598, 0x011c_373c)
+        );
+        assert_eq!(power_off.request_deadline_offset, Some(8));
+        assert_eq!(
+            (
+                &power_off.alarm.seconds[..],
+                power_off.alarm.enable,
+                power_off.alarm.enable_value
+            ),
+            (&[37][..], 25, 1)
+        );
+        for routine in [power_off.entry, power_off.power_cut] {
+            assert!(
+                restart
+                    .code_checks
+                    .iter()
+                    .any(|check| check.address == routine),
+                "{routine:#x} is not checked"
+            );
+        }
+        let (mut session, script) = opened(vec![fujimod_usb::testing::Exchange::Read {
+            maximum: 8,
+            data: vec![0; 8],
+        }]);
+        let result = block_on(request(&mut session, &restart, limits(), false));
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(script.remaining(), 1, "no camera I/O before the refusal");
+    }
+
+    #[test]
     fn an_x_processor_4_request_with_its_power_off_is_refused_before_camera_io() {
         let mut restart: FirmwareRestart = serde_json::from_str(include_str!(
             "../../catalog-restart/tests/fixtures/xp4-wake-deadline.json"
