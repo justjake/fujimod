@@ -8,6 +8,7 @@ pub mod boot;
 #[cfg(test)]
 mod checkpoint_tests;
 pub mod clocks;
+pub mod codec;
 pub mod development;
 pub mod display;
 pub mod dram;

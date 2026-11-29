@@ -192,6 +192,7 @@ pub struct Control {
     write_log: Option<Vec<FrameRecord>>,
     write_log_sequence: u64,
     integration: Option<Integration>,
+    sensor_cache: std::sync::Mutex<Option<(u64, u64, usize, u64, u64, std::sync::Arc<[u8]>)>>,
 }
 /// A chip register pair (low and high byte of one select) published as one
 /// integration value for another device.
@@ -221,6 +222,7 @@ impl Control {
             write_log: None,
             write_log_sequence: 0,
             integration: None,
+            sensor_cache: std::sync::Mutex::new(None),
         })
     }
     /// A sensor readout unit at a channel offset.
@@ -277,6 +279,26 @@ impl Control {
         self.sensor_image = Some((width, height, rgb.into()));
         Ok(self)
     }
+    /// Replace the host RGB sensor image at runtime without resetting guest state.
+    pub fn set_sensor_image(
+        &mut self,
+        width: u64,
+        height: u64,
+        rgb: std::sync::Arc<[u8]>,
+    ) -> Result<(), String> {
+        if !self.sensor_frame {
+            return Ok(());
+        }
+        if !(1..=16384).contains(&width)
+            || !(1..=16384).contains(&height)
+            || width.checked_mul(height).and_then(|n| n.checked_mul(3)) != Some(rgb.len() as u64)
+        {
+            return Err("Invalid X-Processor Pro sensor host image".into());
+        }
+        self.sensor_image = Some((width, height, rgb));
+        *self.sensor_cache.lock().unwrap() = None;
+        Ok(())
+    }
     /// Record every register-bus frame (diagnostic only; off by default and
     /// kept out of the checkpoint state).
     pub fn with_write_log(mut self) -> Self {
@@ -313,43 +335,103 @@ impl Control {
     }
     /// Lines of the declared sensor frame into the programmed buffer.
     fn write_frame(&self, cx: &mut Cx<'_>, r: Readout) {
-        let lines = u64::from(self.word(r.offset + READOUT_LINES));
+        let lines = u64::from(self.word(r.offset + READOUT_LINES) & 0x3fff);
         let stride = u64::from(self.word(r.offset + READOUT_STRIDE));
         let destination = u64::from(self.word(r.offset + READOUT_DESTINATION));
         if !(6..=8192).contains(&lines) || !(12..=0x8000).contains(&stride) || stride & 1 != 0 {
             return cx.fail("Unsupported sensor readout geometry");
         }
         let width = stride / 2;
-        let scene = fujimod_virtual_scene::Scene {
-            width,
-            height: lines,
-            frame: 0,
+        let cache_key = match &self.sensor_image {
+            Some((w, h, image)) => (*w, *h, std::sync::Arc::as_ptr(image) as *const u8 as usize, width, lines),
+            None => (0, 0, 0, width, lines),
         };
-        let response: Vec<u16> = (0..=255u8)
-            .map(|v| {
-                let srgb = f64::from(v) / 255.;
+        let cached = {
+            let guard = self.sensor_cache.lock().unwrap();
+            guard.as_ref().and_then(|c| {
+                if (c.0, c.1, c.2, c.3, c.4) == cache_key {
+                    Some(std::sync::Arc::clone(&c.5))
+                } else {
+                    None
+                }
+            })
+        };
+        let frame = if let Some(frame) = cached {
+            frame
+        } else {
+            let response: [u16; 256] = std::array::from_fn(|v| {
+                let srgb = (v as f64) / 255.;
                 let linear = if srgb <= 0.04045 {
                     srgb / 12.92
                 } else {
                     ((srgb + 0.055) / 1.055).powf(2.4)
                 };
                 BLACK + (linear * f64::from(WHITE - BLACK)).round() as u16
-            })
-            .collect();
-        let mut line = vec![0; stride as usize];
-        for y in 0..lines {
-            let sites = &XTRANS[((y + TILE_PHASE.0) % 6) as usize];
-            for (x, sample) in line.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                let color = sites[(x + TILE_PHASE.1 as usize) % 6] as usize;
-                let rgb = match &self.sensor_image {
-                    Some((w, h, image)) => bilinear(image, *w, *h, x as u64, y, width, lines),
-                    None => fujimod_virtual_scene::rgb(scene, x as u64, y),
-                };
-                sample.copy_from_slice(&response[usize::from(rgb[color])].to_le_bytes());
+            });
+            let mut raw = vec![0u8; (lines * stride) as usize];
+            match &self.sensor_image {
+                Some((w, h, image)) => {
+                    let (w_usize, h_usize) = (*w as usize, *h as usize);
+                    let at = |site: u64, sites: u64, size: u64| {
+                        let p = ((2 * site + 1) * size * 256 / (2 * sites)).saturating_sub(128);
+                        let p = p.min((size - 1) * 256);
+                        ((p / 256) as usize, (p % 256) as u32)
+                    };
+                    let x_lut: Vec<(usize, usize, u32)> = (0..width)
+                        .map(|x| {
+                            let (x0, fx) = at(x, width, *w);
+                            (x0, (x0 + 1).min(w_usize - 1), fx)
+                        })
+                        .collect();
+                    for y in 0..lines {
+                        let sites = &XTRANS[((y + TILE_PHASE.0) % 6) as usize];
+                        let (y0, fy) = at(y, lines, *h);
+                        let y1 = (y0 + 1).min(h_usize - 1);
+                        let row0 = &image[y0 * w_usize * 3..];
+                        let row1 = &image[y1 * w_usize * 3..];
+                        let dst = &mut raw[(y * stride) as usize..((y + 1) * stride) as usize];
+                        for (x, sample) in dst.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                            let color = sites[(x + TILE_PHASE.1 as usize) % 6] as usize;
+                            let (x0, x1, fx) = x_lut[x];
+                            let top = u32::from(row0[x0 * 3 + color]) * (256 - fx)
+                                + u32::from(row0[x1 * 3 + color]) * fx;
+                            let bottom = u32::from(row1[x0 * 3 + color]) * (256 - fx)
+                                + u32::from(row1[x1 * 3 + color]) * fx;
+                            let v = ((top * (256 - fy) + bottom * fy + 32768) >> 16) as usize;
+                            sample.copy_from_slice(&response[v].to_le_bytes());
+                        }
+                    }
+                }
+                None => {
+                    let scene = fujimod_virtual_scene::Scene {
+                        width,
+                        height: lines,
+                        frame: 0,
+                    };
+                    for y in 0..lines {
+                        let sites = &XTRANS[((y + TILE_PHASE.0) % 6) as usize];
+                        let dst = &mut raw[(y * stride) as usize..((y + 1) * stride) as usize];
+                        for (x, sample) in dst.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                            let color = sites[(x + TILE_PHASE.1 as usize) % 6] as usize;
+                            let rgb = fujimod_virtual_scene::rgb(scene, x as u64, y);
+                            sample.copy_from_slice(&response[usize::from(rgb[color])].to_le_bytes());
+                        }
+                    }
+                }
             }
-            if cx.ram_write(destination + y * stride, &line).is_err() {
-                return cx.fail("Sensor readout buffer outside RAM");
-            }
+            let arc: std::sync::Arc<[u8]> = raw.into();
+            *self.sensor_cache.lock().unwrap() = Some((
+                cache_key.0,
+                cache_key.1,
+                cache_key.2,
+                cache_key.3,
+                cache_key.4,
+                std::sync::Arc::clone(&arc),
+            ));
+            arc
+        };
+        if cx.ram_write(destination, &frame).is_err() {
+            cx.fail("Sensor readout buffer outside RAM");
         }
     }
     fn word(&self, offset: u64) -> u32 {
@@ -405,25 +487,6 @@ impl Control {
         }
     }
 }
-/// The host image at raster site (`x`, `y`) of a `width` x `height` raster,
-/// interpolated bilinearly between pixel centers (8-bit fixed point).
-fn bilinear(image: &[u8], w: u64, h: u64, x: u64, y: u64, width: u64, height: u64) -> [u8; 3] {
-    // Pixel-center position in 1/256 units, clamped to the image.
-    let at = |site: u64, sites: u64, size: u64| {
-        let p = ((2 * site + 1) * size * 256 / (2 * sites)).saturating_sub(128);
-        let p = p.min((size - 1) * 256);
-        ((p / 256) as usize, (p % 256) as u32)
-    };
-    let ((x0, fx), (y0, fy)) = (at(x, width, w), at(y, height, h));
-    let (x1, y1) = ((x0 + 1).min(w as usize - 1), (y0 + 1).min(h as usize - 1));
-    let pixel = |px: usize, py: usize, c: usize| u32::from(image[(py * w as usize + px) * 3 + c]);
-    [0, 1, 2].map(|c| {
-        let top = pixel(x0, y0, c) * (256 - fx) + pixel(x1, y0, c) * fx;
-        let bottom = pixel(x0, y1, c) * (256 - fx) + pixel(x1, y1, c) * fx;
-        ((top * (256 - fy) + bottom * fy + 32768) >> 16) as u8
-    })
-}
-
 impl Device for Control {
     fn name(&self) -> &'static str {
         "xpp-imaging-control"

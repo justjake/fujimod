@@ -81,7 +81,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 
 /// Words a block publishes: its current register file.
@@ -178,6 +181,7 @@ pub struct Frames {
 pub struct Job {
     pub start: (u64, u32),
     pub status: Option<(u64, u32)>,
+    pub clear: Option<(u64, u32)>,
     pub stop: Option<(u64, u32)>,
     pub irq: u32,
     pub ticks: u64,
@@ -192,6 +196,10 @@ pub struct MovieOutput {
 }
 /// X-T20 2.11 playback display engine register window.
 pub const MOVIE_OUTPUT_BASE: u64 = 0xfffd_5000;
+/// X-Processor Pro hardware PDAF correlation engine register window.
+pub const PDAF_BASE: u64 = 0xfff7_0000;
+const PDAF_OUTPUT: u64 = 0x18;
+const PDAF_HALF_RANGE: u64 = 0xf8;
 /// Host output index of the movie display, separate from the panel OSD output.
 pub const MOVIE_OUTPUT: usize = 1;
 const MOVIE_LUMA: u64 = 0x008;
@@ -417,7 +425,16 @@ pub struct Block {
     /// The last developed picture and what it was developed from; derived
     /// output only, never part of the block's state.
     film_frame: Mutex<Option<FilmFrame>>,
+    /// The last scaled host live-view picture; derived output only.
+    host_frame: Mutex<Option<(u64, u64, usize, u64, u64, Arc<[u8]>)>>,
+    /// Hardware PDAF correlation output driven by lens focus position.
+    pdaf: Option<Pdaf>,
     state: State,
+}
+struct Pdaf {
+    position: Arc<AtomicU32>,
+    iris_steps: Arc<AtomicU32>,
+    peak_position: u32,
 }
 /// One developed film picture and its inputs.
 struct FilmFrame {
@@ -469,6 +486,8 @@ impl Block {
             film_light: None,
             film_picture: None,
             film_frame: Mutex::new(None),
+            host_frame: Mutex::new(None),
+            pdaf: None,
             state: State::default(),
         })
     }
@@ -479,6 +498,12 @@ impl Block {
             || bit(job.start)
             || job.status.is_some() && job.stop.is_some()
             || job.stop.is_some_and(bit)
+            || job.clear.is_some_and(|clear| {
+                bit(clear)
+                    || job.status.is_none()
+                    || job.start.0 == clear.0
+                    || job.status.is_some_and(|s| s.0 == clear.0)
+            })
             || job.status.is_some_and(|status| {
                 bit(status)
                     || job.start.0 == status.0
@@ -504,6 +529,99 @@ impl Block {
         Ok(self)
     }
     /// Data the job moves when it finishes.
+    /// Attach hardware PDAF correlation output driven by `position` vs `peak_position`,
+    /// attenuated by `iris_steps` (1/3-stop increments from wide open).
+    pub fn with_pdaf(
+        mut self,
+        position: Arc<AtomicU32>,
+        iris_steps: Arc<AtomicU32>,
+        peak_position: u32,
+    ) -> Result<Self, String> {
+        if self.job.is_none() || PDAF_HALF_RANGE >= self.size {
+            return Err("Invalid X-Processor Pro PDAF block".into());
+        }
+        self.pdaf = Some(Pdaf {
+            position,
+            iris_steps,
+            peak_position,
+        });
+        Ok(self)
+    }
+    fn write_pdaf(&self, cx: &mut Cx<'_>, pdaf: &Pdaf) -> Result<(), String> {
+        let word = |o| self.state.words.get(&o).copied().unwrap_or(0);
+        let (out_base, half_range, start_offset) = if self.base == 0xfffe_0000 {
+            let desc = u64::from(word(0x1c));
+            let out = if desc != 0 {
+                let bytes = cx.ram_bytes(desc + 0x28, 4)?;
+                u64::from(u32::from_le_bytes(bytes.try_into().unwrap()))
+            } else {
+                0
+            };
+            (out, 40u32, 0usize)
+        } else {
+            let hr = word(PDAF_HALF_RANGE).min(40);
+            (
+                u64::from(word(PDAF_OUTPUT)),
+                hr,
+                (0x30usize.saturating_sub(hr as usize)) * 4,
+            )
+        };
+        if out_base == 0 || half_range == 0 {
+            return Ok(());
+        }
+        let max_shift = (half_range as i32 - 2).max(0);
+        let pos = pdaf.position.load(Ordering::Relaxed) as i32;
+        let iris = pdaf.iris_steps.load(Ordering::Relaxed);
+        let aperture_scale = 2.0_f64.powf(-(f64::from(iris) / 6.0));
+        let raw_shift = f64::from(pos - pdaf.peak_position as i32) * (5.0 / 3.0) * aperture_scale;
+        let shift = (raw_shift.round() as i32).clamp(-max_shift, max_shift);
+        let center = half_range as i32 + shift;
+        let shifts = (2 * half_range + 1) as usize;
+        let mut row = [0u8; 0x200];
+        row[0x18..0x1c].copy_from_slice(&10000u32.to_le_bytes());
+        row[0x1c..0x20].copy_from_slice(&10000u32.to_le_bytes());
+        for i in 0..shifts {
+            let sad = 1000u32 + (i as i32 - center).unsigned_abs() * 2000;
+            let off = start_offset + i * 4;
+            if off + 4 <= row.len() {
+                row[off..off + 4].copy_from_slice(&sad.to_le_bytes());
+            }
+        }
+        for r in 0..8u64 {
+            let mut r_row = row;
+            if shift == 0 {
+                let asym = (r as u32) * 40;
+                let left = (center - 1) as usize;
+                let right = (center + 1) as usize;
+                let lo = start_offset + left * 4;
+                let ro = start_offset + right * 4;
+                if lo + 4 <= r_row.len() && ro + 4 <= r_row.len() {
+                    let lsad = u32::from_le_bytes(r_row[lo..lo + 4].try_into().unwrap()) + asym;
+                    let rsad = u32::from_le_bytes(r_row[ro..ro + 4].try_into().unwrap()) - asym;
+                    r_row[lo..lo + 4].copy_from_slice(&lsad.to_le_bytes());
+                    r_row[ro..ro + 4].copy_from_slice(&rsad.to_le_bytes());
+                }
+            }
+            cx.ram_write(out_base + r * 0x200, &r_row)
+                .map_err(|e| format!("PDAF output outside RAM: {e}"))?;
+        }
+        // Populate the PDAF pixel-contrast buffer (+0x10 + 0x400) used by 0x01727074.
+        let px_word = word(0x10);
+        if px_word != 0 {
+            let px_base = u64::from(px_word) + 0x400;
+            let mut px = [0u8; 0x100];
+            for (j, chunk) in px.chunks_exact_mut(4).enumerate() {
+                let _ = j;
+                chunk[0..2].copy_from_slice(&1000i16.to_le_bytes());
+                chunk[2..4].copy_from_slice(&2000i16.to_le_bytes());
+            }
+            for k in 0..16u64 {
+                cx.ram_write(px_base + k * 0x400, &px)
+                    .map_err(|e| format!("PDAF pixel output outside RAM: {e}"))?;
+            }
+        }
+        Ok(())
+    }
     pub fn with_work(mut self, work: Work) -> Result<Self, String> {
         let words = match work {
             Work::Develop { phase } if phase.0 < 6 && phase.1 < 6 => DEVELOP_RAW_DESTINATION_STRIDE,
@@ -714,6 +832,9 @@ impl Block {
                 )
             }
         };
+        if destination == 0 && destination_stride == 0 && matches!(work, Work::Develop { .. }) {
+            return Ok(());
+        }
         if let Some(row) = rows.first().filter(|row| row.len() > destination_stride) {
             return Err(format!(
                 "Still picture line of {} bytes wider than its destination stride {destination_stride} ({} lines to {destination:#x})",
@@ -759,6 +880,7 @@ impl Block {
                 || self.job.is_some_and(|j| {
                     j.start.0 == o
                         || j.status.is_some_and(|s| s.0 == o)
+                        || j.clear.is_some_and(|c| c.0 == o)
                         || j.stop.is_some_and(|s| s.0 == o)
                 })
                 || self
@@ -946,6 +1068,35 @@ impl Block {
         }
         self.with_picture(lines, Picture::Host(width, height, rgb.into()))
     }
+    /// Replace the live-view host RGB image at runtime without resetting guest state.
+    pub fn set_host_image(
+        &mut self,
+        width: u64,
+        height: u64,
+        rgb: Arc<[u8]>,
+    ) -> Result<(), String> {
+        let Some((lines, picture)) = &self.image else {
+            return Ok(());
+        };
+        let scene = fujimod_virtual_scene::Scene {
+            width,
+            height,
+            frame: 0,
+        };
+        if fujimod_virtual_scene::validate_crop(scene, whole(scene)).is_err()
+            || width.checked_mul(height).and_then(|n| n.checked_mul(3)) != Some(rgb.len() as u64)
+        {
+            return Err("Invalid X-Processor Pro live-view host image".into());
+        }
+        if matches!(picture, Picture::Film(..)) {
+            self.film_picture = Some((width, height, rgb));
+            *self.film_frame.lock().unwrap() = None;
+        } else {
+            self.image = Some((*lines, Picture::Host(width, height, rgb)));
+            *self.host_frame.lock().unwrap() = None;
+        }
+        Ok(())
+    }
     fn with_picture(mut self, lines: u32, picture: Picture) -> Result<Self, String> {
         if self.frames.is_none() || self.size <= WIDTH || !(1..=4096).contains(&lines) {
             return Err("Invalid X-Processor Pro live-view image".into());
@@ -1014,22 +1165,46 @@ impl Block {
                 fujimod_virtual_scene::output(scene, whole(scene), width, lines, None)
             }
             Picture::Host(w, h, rgb) => {
-                let scene = fujimod_virtual_scene::Scene {
-                    width: *w,
-                    height: *h,
-                    frame: 0,
+                let ptr = Arc::as_ptr(rgb) as *const u8 as usize;
+                let frame = {
+                    let mut cached = self.host_frame.lock().unwrap();
+                    if let Some((_, _, _, _, _, frame)) = cached.as_ref().filter(|c| {
+                        c.0 == *w && c.1 == *h && c.2 == ptr && c.3 == width && c.4 == lines
+                    }) {
+                        Ok(Arc::clone(frame))
+                    } else {
+                        let scene = fujimod_virtual_scene::Scene {
+                            width: *w,
+                            height: *h,
+                            frame: 0,
+                        };
+                        let res = fujimod_virtual_scene::output_rgb(
+                            scene,
+                            whole(scene),
+                            width,
+                            lines,
+                            None,
+                            |x, y| {
+                                let i = ((y * w + x) * 3) as usize;
+                                [rgb[i], rgb[i + 1], rgb[i + 2]]
+                            },
+                        )
+                        .map(Arc::<[u8]>::from);
+                        if let Ok(frame) = &res {
+                            *cached = Some((*w, *h, ptr, width, lines, Arc::clone(frame)));
+                        }
+                        res
+                    }
                 };
-                fujimod_virtual_scene::output_rgb(
-                    scene,
-                    whole(scene),
-                    width,
-                    lines,
-                    None,
-                    |x, y| {
-                        let i = ((y * w + x) * 3) as usize;
-                        [rgb[i], rgb[i + 1], rgb[i + 2]]
-                    },
-                )
+                match frame {
+                    Ok(frame) => {
+                        if cx.ram_write(u64::from(address), &frame).is_err() {
+                            cx.fail("Live-view buffer outside RAM");
+                        }
+                    }
+                    Err(_) => cx.fail("Live-view scene output refused"),
+                }
+                return;
             }
         };
         let Ok(image) = image else {
@@ -1179,14 +1354,22 @@ impl Device for Block {
                 self.state.status = 0;
                 cx.set_irq(job.irq, false);
             }
-            if job.status.is_some_and(|s| s.0 == offset) {
+            if job.clear.or(job.status).is_some_and(|s| s.0 == offset) {
                 self.state.status &= !value;
                 if self.state.status == 0 {
                     cx.set_irq(job.irq, false);
                 }
                 return;
             }
-            if offset == job.start.0 && value & job.start.1 != 0 && self.state.due.is_none() {
+            if offset == job.start.0
+                && value & job.start.1 != 0
+                && (self.state.due.is_none()
+                    || (job.status.is_none() && job.stop.is_none() && self.state.status != 0))
+            {
+                if self.state.status != 0 {
+                    self.state.status = 0;
+                    cx.set_irq(job.irq, false);
+                }
                 self.state.due = cx.now().checked_add(job.ticks);
                 if self.state.due.is_none() {
                     cx.fail("Register block job deadline overflow");
@@ -1229,6 +1412,11 @@ impl Device for Block {
         if let Some(job) = self.job {
             if self.state.due.is_some_and(|at| at <= cx.now()) {
                 self.state.due = None;
+                if job.status.is_none() && job.stop.is_none() && self.state.status != 0 {
+                    self.state.status = 0;
+                    cx.set_irq(job.irq, false);
+                    return;
+                }
                 if let Some(Work::Audio) = self.work {
                     match self.run_audio(cx) {
                         Ok(Some(true)) => self.state.audio_converted += 1,
@@ -1246,12 +1434,23 @@ impl Device for Block {
                 {
                     return cx.fail(e);
                 }
+                if let Some(pdaf) = &self.pdaf
+                    && let Err(e) = self.write_pdaf(cx, pdaf)
+                {
+                    return cx.fail(e);
+                }
                 self.state.jobs += 1;
                 if job.status.is_none() && job.stop.is_none() {
                     // Pulse job: the start bit clears, the edge line pulses.
                     self.clear_start(job.start);
                     cx.set_irq(job.irq, true);
-                    cx.set_irq(job.irq, false);
+                    if self.base == 0xfffe_0000 {
+                        // GIC 145 is level-sensitive; hold briefly so the CPU enters the ISR.
+                        self.state.status = 1;
+                        self.state.due = cx.now().checked_add(2000);
+                    } else {
+                        cx.set_irq(job.irq, false);
+                    }
                     return;
                 }
                 self.state.status |= job.status.map_or(1, |(_, mask)| mask);
@@ -1384,6 +1583,7 @@ mod tests {
             .with_job(Job {
                 start: (0, 1),
                 status: Some((0x64, 1)),
+                clear: None,
                 stop: None,
                 irq: 143,
                 ticks: 100,
@@ -1526,6 +1726,7 @@ mod tests {
         let job = Job {
             start: (0x04, 1),
             status: Some((0x44, 1)),
+            clear: None,
             stop: None,
             irq: 128,
             ticks: 100,
@@ -1930,6 +2131,7 @@ mod tests {
         let job = Job {
             start: (0, 1),
             status: Some((0x3c, 1)),
+            clear: None,
             stop: None,
             irq: 132,
             ticks: 10,
@@ -1951,6 +2153,7 @@ mod tests {
         let job = Job {
             start: (4, 1),
             status: None,
+            clear: None,
             stop: Some((0, 1)),
             irq: 130,
             ticks: 10,
@@ -2056,6 +2259,7 @@ mod tests {
         let job = Job {
             start: (4, 1),
             status: None,
+            clear: None,
             stop: Some((0, 1)),
             irq: 130,
             ticks: 10,
@@ -2396,6 +2600,7 @@ mod tests {
         let job = Job {
             start: (4, 1),
             status: None,
+            clear: None,
             stop: None,
             irq: 144,
             ticks: 10,
@@ -2424,6 +2629,7 @@ mod tests {
         let job = Job {
             start: (4, 1),
             status: None,
+            clear: None,
             stop: None,
             irq: 144,
             ticks: 10,

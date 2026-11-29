@@ -894,6 +894,14 @@ class Board:
         self._ensure_open()
         self._native.restore_checkpoint(saved)
 
+    def set_scene_rgb(
+        self, width: int, height: int, rgb: Buffer, *, white_luminance: float | None = None
+    ) -> dict[str, object]:
+        """Replace the XPP host RGB scene on sensor and live-view nodes without resetting guest state."""
+        return self.session.set_scene_rgb(
+            width, height, rgb, white_luminance=white_luminance
+        )
+
     def close(self) -> None:
         """Release the native board; repeated calls are safe."""
         if self._closed:
@@ -1168,6 +1176,20 @@ class Session:
         if len(payload) != width * height * 3:
             raise ValueError("RGB input must contain exactly width * height * 3 bytes")
         self._native_board().image_rgb(self._node(name), width, height, payload)
+
+    def set_scene_rgb(
+        self, width: int, height: int, rgb: Buffer, *, white_luminance: float | None = None
+    ) -> dict[str, object]:
+        """Replace the XPP host RGB scene on sensor and live-view nodes without resetting guest state."""
+        if type(width) is not int or not 1 <= width <= sys.maxsize:
+            raise ValueError("width must be a positive host-sized integer")
+        if type(height) is not int or not 1 <= height <= sys.maxsize:
+            raise ValueError("height must be a positive host-sized integer")
+        payload = bytes(rgb)
+        if len(payload) != width * height * 3:
+            raise ValueError("RGB input must contain exactly width * height * 3 bytes")
+        self._native_board().xpp_set_scene_rgb(width, height, payload)
+        return dict(scene="external-rgb", width=width, height=height)
 
     def set_sensor_raw16(
         self, name: str, width: int, height: int, raw16: Buffer

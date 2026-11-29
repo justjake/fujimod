@@ -134,7 +134,9 @@ pub struct Engine {
     scene: Option<[u32; 3]>,
     picture: Option<Picture>,
     exposure: Option<Exposure>,
+    aperture: Option<std::sync::Arc<std::sync::atomic::AtomicU32>>,
     light: Option<SceneLight>,
+    contrast_focus: Option<ContrastFocus>,
     buffers: Vec<Buffer>,
     state: State,
 }
@@ -155,6 +157,21 @@ struct Buffer {
     output: u64,
     words: Vec<u32>,
     light: Vec<u32>,
+    contrast: Vec<(u32, u32)>,
+}
+/// Lens focus position shared with the lens port and the Gaussian contrast
+/// curve parameters for declared AF contrast buffers.
+pub struct ContrastFocus {
+    pub position: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    pub peak_position: u32,
+    pub sigma: f64,
+}
+impl ContrastFocus {
+    fn weight(&self) -> f64 {
+        let pos = f64::from(self.position.load(std::sync::atomic::Ordering::Relaxed));
+        let delta = (pos - f64::from(self.peak_position)) / self.sigma;
+        (-delta * delta).exp()
+    }
 }
 /// The integration value another device publishes (0 = not yet set) and the
 /// value at which the declared zone sums hold: the sums scale by
@@ -301,7 +318,9 @@ impl Engine {
             scene: None,
             picture: None,
             exposure: None,
+            aperture: None,
             light: None,
+            contrast_focus: None,
             buffers: Vec::new(),
             state: State::default(),
         })
@@ -383,11 +402,25 @@ impl Engine {
                 .store(self.state.light, std::sync::atomic::Ordering::Relaxed);
         }
     }
+    /// The zone sums attenuate by the lens iris steps closed from wide open
+    /// (each step is 1/3 stop, so light scales by 2^(-steps / 3)).
+    pub fn with_aperture(
+        mut self,
+        iris_steps: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    ) -> Self {
+        self.aperture = Some(iris_steps);
+        self
+    }
     /// Scale of the declared scene light: the published integration value
-    /// (1 until one is published) times the published scene-light scale.
+    /// (1 until one is published) times the lens aperture transmission times
+    /// the published scene-light scale.
     fn scene_factor(&self) -> f64 {
         let exposure = self.exposure.as_ref().map_or(1., Exposure::factor);
-        exposure * f64::from(self.state.light) / f64::from(LIGHT_UNIT)
+        let aperture = self.aperture.as_ref().map_or(1., |steps| {
+            let s = steps.load(std::sync::atomic::Ordering::Relaxed);
+            2.0_f64.powf(-(f64::from(s) / 3.0))
+        });
+        exposure * aperture * f64::from(self.state.light) / f64::from(LIGHT_UNIT)
     }
     /// A declared buffer: the output word (+0x1b8..+0x1e4) and its contents.
     pub fn with_buffer(mut self, output: u64, words: &[u32]) -> Result<Self, String> {
@@ -403,7 +436,46 @@ impl Engine {
             output,
             words: words.to_vec(),
             light: Vec::new(),
+            contrast: Vec::new(),
         });
+        Ok(self)
+    }
+    /// Focus-dependent contrast curve shared with the lens port's focus
+    /// position.
+    pub fn with_contrast_focus(mut self, contrast: ContrastFocus) -> Result<Self, String> {
+        if self.contrast_focus.is_some() || !contrast.sigma.is_finite() || contrast.sigma <= 0. {
+            return Err("Invalid X-Processor Pro statistics contrast focus".into());
+        }
+        self.contrast_focus = Some(contrast);
+        Ok(self)
+    }
+    /// Peak (in-focus) values for selected `u32` indices of a declared buffer,
+    /// interpolated against the buffer's baseline words by [`ContrastFocus`].
+    pub fn with_buffer_contrast_words(
+        mut self,
+        output: u64,
+        indices: &[u32],
+        peak_words: &[u32],
+    ) -> Result<Self, String> {
+        let buffer = self
+            .buffers
+            .iter_mut()
+            .find(|buffer| buffer.output == output)
+            .ok_or("Invalid X-Processor Pro statistics buffer contrast words")?;
+        if indices.is_empty()
+            || indices.len() != peak_words.len()
+            || !buffer.contrast.is_empty()
+            || indices
+                .iter()
+                .any(|word| *word as usize >= buffer.words.len())
+        {
+            return Err("Invalid X-Processor Pro statistics buffer contrast words".into());
+        }
+        buffer.contrast = indices
+            .iter()
+            .copied()
+            .zip(peak_words.iter().copied())
+            .collect();
         Ok(self)
     }
     /// The words of a declared buffer that are linear light sums: `words` are
@@ -475,6 +547,7 @@ impl Engine {
         } else {
             None
         };
+        let contrast_weight = self.contrast_focus.as_ref().map(ContrastFocus::weight);
         for buffer in &self.buffers {
             let data: Vec<u8> = buffer
                 .words
@@ -482,15 +555,27 @@ impl Engine {
                 .enumerate()
                 .flat_map(|(index, word)| {
                     let index = index as u32;
+                    let base = if let Some(weight) = contrast_weight
+                        && let Some((_, peak)) =
+                            buffer.contrast.iter().find(|(i, _)| *i == index)
+                    {
+                        let lo = f64::from(*word);
+                        let hi = f64::from(*peak);
+                        (lo + (hi - lo) * weight)
+                            .round()
+                            .clamp(0., f64::from(u32::MAX)) as u32
+                    } else {
+                        *word
+                    };
                     let word = match &self.picture {
                         Some(picture)
                             if buffer.output == WINDOW_OUTPUT && WINDOW_CENTRE.contains(&index) =>
                         {
                             let c = (index / 2) as usize;
-                            scaled(f64::from(*word) * picture.centre[c] / picture.reference[c])
+                            scaled(f64::from(base) * picture.centre[c] / picture.reference[c])
                         }
-                        _ if buffer.light.contains(&index) => scaled(f64::from(*word)),
-                        _ => *word,
+                        _ if buffer.light.contains(&index) => scaled(f64::from(base)),
+                        _ => base,
                     };
                     word.to_le_bytes()
                 })

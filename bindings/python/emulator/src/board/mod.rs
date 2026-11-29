@@ -1800,6 +1800,64 @@ impl Board {
             })
             .map_err(error)
     }
+    /// Replace the host RGB scene on every X-Processor Pro imaging-control and
+    /// live-view register-block node without resetting guest state.
+    fn xpp_set_scene_rgb(&mut self, width: u64, height: u64, rgb: Vec<u8>) -> PyResult<()> {
+        if !(1..=16384).contains(&width)
+            || !(1..=16384).contains(&height)
+            || width.checked_mul(height).and_then(|n| n.checked_mul(3)) != Some(rgb.len() as u64)
+        {
+            return Err(error("Invalid X-Processor Pro scene RGB image".to_string()));
+        }
+        let shared: std::sync::Arc<[u8]> = rgb.into();
+        let targets: Vec<(usize, String)> = {
+            let session = self.session()?;
+            let mut list = Vec::new();
+            if let Some(nodes) = session
+                .definition
+                .get("devices")
+                .and_then(|d| d.get("nodes"))
+                .and_then(serde_json::Value::as_array)
+            {
+                for node in nodes {
+                    let Some(name) = node.get("name").and_then(serde_json::Value::as_str) else {
+                        continue;
+                    };
+                    let Some(model) = node.get("model") else {
+                        continue;
+                    };
+                    let Some(kind) = model.get("kind").and_then(serde_json::Value::as_str) else {
+                        continue;
+                    };
+                    if kind == "imaging-control"
+                        || (kind == "register-block" && model.get("live_view_image").is_some())
+                    {
+                        if let Some(&id) = session.nodes.get(name) {
+                            list.push((id, kind.to_owned()));
+                        }
+                    }
+                }
+            }
+            list
+        };
+        let board = self.board_mut()?;
+        for (id, kind) in targets {
+            if kind == "imaging-control" {
+                board
+                    .with_device_inputs::<fujimod_emulator_xpp::imaging::Control, _>(id, |ctrl, _| {
+                        ctrl.set_sensor_image(width, height, std::sync::Arc::clone(&shared))
+                    })
+                    .map_err(error)?;
+            } else {
+                board
+                    .with_device_inputs::<fujimod_emulator_xpp::blocks::Block, _>(id, |blk, _| {
+                        blk.set_host_image(width, height, std::sync::Arc::clone(&shared))
+                    })
+                    .map_err(error)?;
+            }
+        }
+        Ok(())
+    }
     /// Change a declared register supplied by an X-Processor Pro I2C part.
     /// Firmware sees the new value only through its normal I2C transactions.
     fn xpp_i2c_part_input(

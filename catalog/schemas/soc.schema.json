@@ -3163,6 +3163,17 @@
       "additionalProperties": false,
       "description": "Job law of a register block, with its interrupt line on the block.",
       "properties": {
+        "clear": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HardwareRegisterIdleBits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Separate write-to-clear bit for `status`, when writing `status` itself\ndoes not clear it."
+        },
         "start": {
           "$ref": "#/$defs/HardwareRegisterIdleBits",
           "description": "Start bit."
