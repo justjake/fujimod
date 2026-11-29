@@ -630,6 +630,23 @@ const M4: usize = 4;
 const MMIO: u64 = 0x0800_0000;
 
 fn mixed_board(policy: ExecutionPolicy, bus: Bus, m4_registers: &[(Register, u64)]) -> Board {
+    let board = mixed_board_with(policy, bus, m4_registers, Default::default());
+    assert!(
+        board
+            .cpus
+            .iter()
+            .all(|cpu| cpu.features().asynchronous_runs)
+    );
+    board
+}
+
+/// Four Unicorn worker A53s and an M4 on `m4_backend`.
+fn mixed_board_with(
+    policy: ExecutionPolicy,
+    bus: Bus,
+    m4_registers: &[(Register, u64)],
+    m4_backend: fujimod_catalog_configuration::RunCpuBackend,
+) -> Board {
     use crate::board::{factory, mprofile};
     use fujimod_catalog_configuration::RunEngine;
     use fujimod_emulator_cpu::{Model, arm};
@@ -665,7 +682,11 @@ fn mixed_board(policy: ExecutionPolicy, bus: Bus, m4_registers: &[(Register, u64
                 registers.extend_from_slice(m4_registers);
             }
             factory::Processor {
-                cpu_backend: Default::default(),
+                cpu_backend: if core == M4 {
+                    m4_backend
+                } else {
+                    Default::default()
+                },
                 model,
                 registers,
                 released: true,
@@ -714,12 +735,6 @@ fn mixed_board(policy: ExecutionPolicy, bus: Bus, m4_registers: &[(Register, u64
     board.write_physical(4, &0x1001u32.to_le_bytes()).unwrap();
     board.set_block_execution(true);
     board.set_execution_policy(policy).unwrap();
-    assert!(
-        board
-            .cpus
-            .iter()
-            .all(|cpu| cpu.features().asynchronous_runs)
-    );
     board
 }
 
@@ -800,6 +815,54 @@ fn five_unicorn_cores_share_ram_and_service_the_same_deadline_as_exact() {
         run(ExecutionPolicy::Exact),
         run(ExecutionPolicy::Interactive)
     );
+}
+
+#[cfg(all(
+    feature = "dynarmic",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
+    any(target_os = "linux", target_os = "macos")
+))]
+#[test]
+fn a_batched_m4_runs_inline_while_its_peers_run_in_windows() {
+    use fujimod_catalog_configuration::RunCpuBackend;
+
+    let run = |policy| {
+        let mut board = mixed_board_with(policy, Bus::new(bus::Mode::Strict), &[], RunCpuBackend::Dynarmic);
+        assert!(!board.cpus[M4].features().asynchronous_runs);
+        for core in 0..M4 {
+            board
+                .write_register(core, Register::X(1), 0x3000 + core as u64 * 4)
+                .unwrap();
+            a64_code(
+                &board,
+                core,
+                &[
+                    0xd280_0000 | (((core + 1) as u32) << 5), // mov x0,#core+1
+                    0xb900_0020,                              // str w0,[x1]
+                    0xd503_207f,                              // wfi
+                ],
+            );
+        }
+        // The M4 never waits: before inline M4 turns, no window could open.
+        thumb_code(&board, 0x1000, &[0x3001, 0xe7fd]); // adds r0,#1; b to the add
+        board.run_until(400, 64).unwrap();
+        let mut bytes = [0; 16];
+        board.read_physical(0x3000, &mut bytes).unwrap();
+        let words: Vec<_> = bytes
+            .chunks_exact(4)
+            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+            .collect();
+        assert_eq!(words, [1, 2, 3, 4]);
+        assert_eq!(
+            board.interactive_windows.get() != 0,
+            policy == ExecutionPolicy::Interactive
+        );
+        let state = board.state.borrow();
+        assert!(state.instructions[M4] > 0);
+        state.instructions[..M4].to_vec()
+    };
+    assert_eq!(run(ExecutionPolicy::Exact), vec![3; 4]);
+    assert_eq!(run(ExecutionPolicy::Interactive), vec![3; 4]);
 }
 
 struct MprofileDoorbell;
