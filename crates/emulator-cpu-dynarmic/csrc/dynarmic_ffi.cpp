@@ -194,6 +194,7 @@ private:
     std::optional<std::uint32_t> ReadCheckedCode(VAddr address);
 #if defined(__aarch64__)
     std::optional<Dynarmic::IR::A32RestoringDivision> MatchRestoringDivision(VAddr pc, uint32_t first);
+    std::optional<Dynarmic::IR::A32CountedShift> MatchCountedShift(VAddr pc, uint32_t first);
 #endif
     std::optional<PrefetchedCode> prefetched_code;
     bool compiled_multiple_transfer = false;
@@ -213,6 +214,7 @@ struct DynarmicInstance {
     DynarmicExitReason exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
     std::atomic<bool> stop_requested{false};
     bool vfp_enabled = false;
+    bool loop_acceleration = true;
 };
 
 extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
@@ -223,6 +225,30 @@ constexpr uint32_t exit_before_instruction = 0x01000000;
 constexpr uint32_t max_block_instructions = 24;
 
 #if defined(__aarch64__)
+std::optional<Dynarmic::IR::A32CountedShift> UserCallbacksImpl::MatchCountedShift(VAddr pc, uint32_t first) {
+    using Dynarmic::IR::A32CountedShift;
+    constexpr uint32_t bytes = A32CountedShift::instruction_count * 4;
+    const uint32_t shifted = (first >> 12) & 15;
+    // MOV Rv, Rv, LSR #1. A proof must exclude the program counter.
+    if (shifted == 15 || first != (0xe1a000a0 | (shifted << 12) | shifted)
+        || pc > UINT32_MAX - bytes) {
+        return std::nullopt;
+    }
+    const auto add = ReadCheckedCode(pc + 4);
+    if (!add) {
+        return std::nullopt;
+    }
+    const uint32_t counter = (*add >> 12) & 15;
+    // ADD Rc, Rc, #1; CMP Rv, #1; BHI to the first instruction.
+    if (counter == 15 || counter == shifted
+        || *add != (0xe2800001 | (counter << 16) | (counter << 12))
+        || ReadCheckedCode(pc + 8) != (0xe3500001 | (shifted << 16))
+        || ReadCheckedCode(pc + 12) != 0x8afffffb) {
+        return std::nullopt;
+    }
+    return A32CountedShift{static_cast<uint8_t>(shifted), static_cast<uint8_t>(counter)};
+}
+
 std::optional<Dynarmic::IR::A32RestoringDivision> UserCallbacksImpl::MatchRestoringDivision(VAddr pc, uint32_t first) {
     using Dynarmic::IR::A32RestoringDivision;
     constexpr uint32_t bytes = A32RestoringDivision::instruction_count * 4;
@@ -279,9 +305,11 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     if (entry) compiled_multiple_transfer = false;
     const auto word = thumb ? std::nullopt : ReadCheckedCode(pc);
 #if defined(__aarch64__)
-    if (entry && word) {
+    if (entry && word && instance->loop_acceleration) {
         if (auto division = MatchRestoringDivision(pc, *word)) {
             ir.block.SetRestoringDivision(*division);
+        } else if (auto counted_shift = MatchCountedShift(pc, *word)) {
+            ir.block.SetCountedShift(*counted_shift);
         }
     }
 #endif
@@ -478,6 +506,13 @@ void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value, bo
 #if defined(__aarch64__)
     inst->jit->SetTranslationContext(value);
 #endif
+}
+
+void dynarmic_set_native_loop_acceleration(DynarmicInstance* inst, bool enabled) {
+    if (inst->loop_acceleration != enabled) {
+        inst->loop_acceleration = enabled;
+        inst->jit->ClearCache();
+    }
 }
 
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled) {

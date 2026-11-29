@@ -1,0 +1,128 @@
+diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
+--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -601,9 +601,12 @@
+     const A32::LocationDescriptor end_location{block.EndLocation()};
+     // Also invalidate the fast entry if a word proved beyond this ordinary
+     // block's end changes.
+-    const u32 end_pc = block.RestoringDivision()
+-        ? std::max(end_location.PC(), descriptor.PC() + 4 * IR::A32RestoringDivision::instruction_count)
+-        : end_location.PC();
++    u32 end_pc = end_location.PC();
++    if (block.RestoringDivision()) {
++        end_pc = std::max(end_pc, descriptor.PC() + 4 * IR::A32RestoringDivision::instruction_count);
++    } else if (block.CountedShift()) {
++        end_pc = std::max(end_pc, descriptor.PC() + 4 * IR::A32CountedShift::instruction_count);
++    }
+     const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_pc - 1);
+     block_ranges.AddRange(range, descriptor);
+ }
+diff --git a/src/dynarmic/backend/arm64/emit_arm64.cpp b/src/dynarmic/backend/arm64/emit_arm64.cpp
+--- a/src/dynarmic/backend/arm64/emit_arm64.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64.cpp
+@@ -305,6 +305,8 @@
+
+     if (const auto division = block.RestoringDivision()) {
+         EmitA32RestoringDivision(code, ctx, *division);
++    } else if (const auto counted_shift = block.CountedShift()) {
++        EmitA32CountedShift(code, ctx, *counted_shift);
+     }
+
+     const A32::LocationDescriptor location{block.Location()};
+diff --git a/src/dynarmic/backend/arm64/emit_arm64.h b/src/dynarmic/backend/arm64/emit_arm64.h
+--- a/src/dynarmic/backend/arm64/emit_arm64.h
++++ b/src/dynarmic/backend/arm64/emit_arm64.h
+@@ -29,6 +29,7 @@
+
+ namespace Dynarmic::IR {
+ struct A32RestoringDivision;
++struct A32CountedShift;
+ class Block;
+ class Inst;
+ enum class Cond;
+@@ -173,6 +174,7 @@
+ void EmitIR(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
+ void EmitRelocation(oaknut::CodeGenerator& code, EmitContext& ctx, LinkTarget link_target);
+ void EmitA32RestoringDivision(oaknut::CodeGenerator& code, EmitContext& ctx, IR::A32RestoringDivision division);
++void EmitA32CountedShift(oaknut::CodeGenerator& code, EmitContext& ctx, IR::A32CountedShift loop);
+ void EmitBlockLinkRelocation(oaknut::CodeGenerator& code, EmitContext& ctx, const IR::LocationDescriptor& descriptor, BlockRelocationType type);
+ oaknut::Label EmitA32Cond(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Cond cond);
+ oaknut::Label EmitA64Cond(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Cond cond);
+diff --git a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
+--- a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
+@@ -99,6 +99,41 @@
+     EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
+ }
+
++void EmitA32CountedShift(oaknut::CodeGenerator& code, EmitContext& ctx, IR::A32CountedShift loop) {
++    using namespace oaknut::util;
++    const auto shifted = offsetof(A32JitState, regs) + sizeof(u32) * loop.shifted;
++    const auto counter = offsetof(A32JitState, regs) + sizeof(u32) * loop.counter;
++    oaknut::Label ordinary;
++
++    // An unsigned value reaches one after floor(log2(value)) shifts.
++    // The body runs once even when the initial value is zero or one.
++    code.LDR(W0, Xstate, shifted);
++    code.CLZ(W1, W0);
++    code.MOV(W2, 31);
++    code.SUB(W1, W2, W1);
++    code.MOV(W2, 1);
++    code.CMP(W1, W2);
++    code.CSEL(W1, W1, W2, GE);
++    code.LSL(X2, X1, 2);
++    code.CMP(Xticks, X2);
++    code.B(LT, ordinary);
++    code.SUB(Xticks, Xticks, X2);
++
++    code.LDR(W2, Xstate, counter);
++    code.LSR(W0, W0, W1);
++    code.ADD(W2, W2, W1);
++    code.STR(W0, Xstate, shifted);
++    code.STR(W2, Xstate, counter);
++    code.CMP(W0, 1);
++    code.MRS(X3, oaknut::SystemReg::NZCV);
++    code.STR(W3, Xstate, offsetof(A32JitState, cpsr_nzcv));
++
++    const auto location = A32::LocationDescriptor{ctx.block.Location()};
++    const auto next = location.AdvancePC(4 * IR::A32CountedShift::instruction_count);
++    EmitA32Terminal(code, ctx, IR::Term::LinkBlock{next}, location, false);
++    code.l(ordinary);
++}
++
+ static u64 TryRestoringDivision(A32JitState& state, s64 budget, u32 operands) {
+     constexpr u32 cost = IR::A32RestoringDivision::instruction_count;
+     if (budget < cost) {
+diff --git a/src/dynarmic/ir/basic_block.h b/src/dynarmic/ir/basic_block.h
+--- a/src/dynarmic/ir/basic_block.h
++++ b/src/dynarmic/ir/basic_block.h
+@@ -26,6 +26,12 @@
+
+ enum class Cond;
+ enum class Opcode;
++
++struct A32CountedShift {
++    static constexpr u32 instruction_count = 4;
++    u8 shifted;
++    u8 counter;
++};
+
+ struct A32RestoringDivision {
+     static constexpr u32 instruction_count = 16;
+@@ -149,6 +155,8 @@
+
+     void SetRestoringDivision(A32RestoringDivision division) { restoring_division = division; }
+     std::optional<A32RestoringDivision> RestoringDivision() const { return restoring_division; }
++    void SetCountedShift(A32CountedShift loop) { counted_shift = loop; }
++    std::optional<A32CountedShift> CountedShift() const { return counted_shift; }
+
+ private:
+     /// Description of the starting location of this block
+@@ -172,6 +180,7 @@
+     /// Number of cycles this block takes to execute.
+     size_t cycle_count = 0;
+     std::optional<A32RestoringDivision> restoring_division;
++    std::optional<A32CountedShift> counted_shift;
+ };
+
+ /// Returns a string representation of the contents of block. Intended for debugging.

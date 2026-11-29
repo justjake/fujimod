@@ -86,6 +86,7 @@ unsafe extern "C" {
         value: u32,
         vfp_enabled: bool,
     );
+    pub fn dynarmic_set_native_loop_acceleration(inst: *mut DynarmicInstance, enabled: bool);
     pub fn dynarmic_observe_stores(inst: *mut DynarmicInstance, enabled: bool);
     pub fn dynarmic_read_gprs(inst: *mut DynarmicInstance, values: *mut u32);
     pub fn dynarmic_write_loop_state(

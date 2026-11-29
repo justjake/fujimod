@@ -2763,7 +2763,12 @@ impl Cpu for Core {
     }
 
     fn set_loop_mode(&self, mode: fujimod_emulator_cpu::loops::LoopMode) -> Result<(), String> {
-        self.loops.mode.set(mode);
+        use fujimod_emulator_cpu::loops::LoopMode;
+        let previous = self.loops.mode.replace(mode);
+        let enabled = mode == LoopMode::Accelerate;
+        if cfg!(target_arch = "aarch64") && (previous == LoopMode::Accelerate) != enabled {
+            unsafe { ffi::dynarmic_set_native_loop_acceleration(self.inst, enabled) };
+        }
         Ok(())
     }
 
@@ -3908,6 +3913,60 @@ mod tests {
             }
         }
         assert!(skipped_inside_loop);
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn arm64_shift_count_loop_keeps_exact_budget_and_code_visibility() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        for (index, word) in [
+            0xe1a0_20a2u32, // mov r2, r2, lsr #1
+            0xe284_4001,    // add r4, r4, #1
+            0xe352_0001,    // cmp r2, #1
+            0x8aff_fffb,    // bhi 0x1000
+            0xe3a0_500c,    // mov r5, #12
+            0xeaff_fffe,    // b .
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
+                .unwrap();
+        }
+        let run = |batch, value: u32, budget| {
+            for (reg, value) in [(2, value), (4, u32::MAX - 1), (5, 0)] {
+                cpu.write_register(arm::CORE[reg], &value.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.set_cpsr(0x0800_00d3).unwrap();
+            cpu.set_loop_window(batch).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(budget),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(budget as u64));
+            let regs = [2, 4, 5, 15].map(|reg| unsafe { ffi::dynarmic_get_reg(cpu.inst, reg) });
+            (regs, unsafe { ffi::dynarmic_get_cpsr(cpu.inst) })
+        };
+        for value in [0, 1, 2, 16, 0x8000_0021, u32::MAX] {
+            for budget in 1..=127 {
+                assert_eq!(run(true, value, budget), run(false, value, budget));
+            }
+        }
+        // The budget fits exactly the complete loop. It can finish in native
+        // code without the Rust loop handler or the following self-branch.
+        let skipped = cpu.loops.skipped.get();
+        assert_eq!(run(true, u32::MAX, 124), run(false, u32::MAX, 124));
+        assert_eq!(cpu.loops.skipped.get(), skipped);
+
+        // Changing the watched comparison must invalidate the proof.
+        cpu.write_memory(0x1008, &0xe352_0003u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(run(true, u32::MAX, 124), run(false, u32::MAX, 124));
     }
 
     #[test]

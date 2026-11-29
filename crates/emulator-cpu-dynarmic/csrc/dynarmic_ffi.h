@@ -50,6 +50,7 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool rprof
 void dynarmic_destroy(DynarmicInstance* inst);
 
 void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value, bool vfp_enabled);
+void dynarmic_set_native_loop_acceleration(DynarmicInstance* inst, bool enabled);
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled);
 void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values);
 void dynarmic_write_loop_state(DynarmicInstance* inst, const uint32_t* values, uint32_t cpsr, bool flags_changed);
