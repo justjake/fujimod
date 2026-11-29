@@ -61,7 +61,6 @@ pub const EV_CLEAR: u16 = 0x0020;
 pub const NOTE_TRIGGER: u32 = 0x0100_0000;
 pub const NOTE_ABSOLUTE: u32 = 0x0000_0008;
 pub const NOTE_MACHTIME: u32 = 0x0000_0100;
-pub const NOTE_CRITICAL: u32 = 0x0000_0020;
 #[link(name = "System")]
 unsafe extern "C" {
     pub fn mach_absolute_time() -> u64;
