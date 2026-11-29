@@ -25,13 +25,75 @@ function declarationSignature(declaration: FocalApiDeclaration): string {
 }
 
 const sdkRoot = '/docs/sdk/focal/';
-const chapters = [
+const primitives = new Set([
+  'artwork',
+  'caret',
+  'changed-dot',
+  'checkbox',
+  'checkmark',
+  'custom',
+  'drop-shadow',
+  'floating-chevron',
+  'focus-bar',
+  'grid',
+  'image',
+  'inline-text',
+  'material',
+  'monogram',
+  'pointer',
+  'row-card',
+  'scroll-arrow',
+  'switch',
+  'theme-assets',
+  'value',
+  'vector-icon',
+]);
+const reference = new Set(['action-kind', 'components']);
+const fluidKit = (component: FocalComponent) => component.header.startsWith('focal/fluid-kit/');
+const groups = [
   {
-    title: 'Components',
-    pages: focalComponents.map((component) => ({
-      title: component.title,
-      href: `${sdkRoot}components/${component.slug}/`,
-    })),
+    id: 'primitives',
+    title: 'Primitives',
+    example: 'material',
+    description: 'Drawing and layout building blocks for your own controls.',
+    components: focalComponents.filter((component) => primitives.has(component.slug)),
+  },
+  {
+    id: 'compositions',
+    title: 'Compositions',
+    example: 'fly-out-picker',
+    description: 'Controls and screens that combine layout, drawing, focus, and input.',
+    components: focalComponents.filter(
+      (component) =>
+        !fluidKit(component) && !primitives.has(component.slug) && !reference.has(component.slug),
+    ),
+  },
+  {
+    id: 'fluid-kit',
+    title: 'Fluid Kit',
+    example: 'fluid-glass',
+    description: 'Glass, gesture and motion components, and their shared C library.',
+    components: focalComponents.filter(fluidKit),
+  },
+  {
+    id: 'shared-api',
+    title: 'Shared API',
+    components: focalComponents.filter((component) => reference.has(component.slug)),
+  },
+].filter((group) => group.components.length);
+
+const componentHref = (component: FocalComponent) => `${sdkRoot}components/${component.slug}/`;
+const chapters = groups.map((group) => ({
+  title: group.title,
+  pages: group.components.map((component) => ({
+    title: component.title,
+    href: componentHref(component),
+  })),
+}));
+const indexChapters = [
+  {
+    title: 'On this page',
+    pages: groups.map((group) => ({ title: group.title, href: `${sdkRoot}#${group.id}` })),
   },
 ];
 
@@ -94,22 +156,32 @@ function Index() {
   return (
     <article class="sdk-index">
       <h1>FocalUI</h1>
-      <ul>
-        <For each={focalComponents}>
-          {(component) => (
-            <li>
-              <a href={`/docs/sdk/focal/components/${component.slug}/`}>
-                <h2>{component.title}</h2>
-                <Show when={component.summary}>
-                  <p>
-                    <Markdown text={component.summary.split('\n\n')[0]} inline />
-                  </p>
-                </Show>
-              </a>
-            </li>
-          )}
-        </For>
-      </ul>
+      <For each={groups}>
+        {(group) => (
+          <section class="sdk-index-group" id={group.id} aria-labelledby={`${group.id}-title`}>
+            <h2 id={`${group.id}-title`}>{group.title}</h2>
+            <Show when={group.description}>
+              <p>{group.description}</p>
+            </Show>
+            <Show
+              when={
+                group.components.find((component) => component.slug === group.example)?.previews[0]
+              }
+            >
+              {(preview) => <FocalUIPreview preview={preview()} />}
+            </Show>
+            <ul>
+              <For each={group.components}>
+                {(component) => (
+                  <li>
+                    <a href={componentHref(component)}>{component.title}</a>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </section>
+        )}
+      </For>
     </article>
   );
 }
@@ -122,7 +194,7 @@ export default function Docs() {
       <DocsLayout
         title="FocalUI"
         home={{ title: 'FocalUI', href: sdkRoot }}
-        chapters={chapters}
+        chapters={component ? chapters : indexChapters}
         path={path}
       >
         <Show when={component} fallback={<Index />}>
