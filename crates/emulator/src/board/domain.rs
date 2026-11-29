@@ -647,6 +647,71 @@ impl Service {
             }
         }
     }
+
+    /// Change one modelled device with the device list on this thread.
+    pub(super) fn with_device_mut<T: fujimod_emulator_devices::Device, R>(
+        &mut self,
+        device: usize,
+        f: impl FnOnce(&mut T) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.with_domain(|domain| domain.bus_mut().device_mut::<T>(device).and_then(f))
+    }
+
+    /// Read one device through its type-erased model.
+    pub(super) fn with_device_dyn<R>(
+        &self,
+        device: usize,
+        f: impl FnOnce(&dyn fujimod_emulator_devices::Device) -> R,
+    ) -> Result<R, String> {
+        match self {
+            Self::Inline(domain) => Ok(f(domain.bus().device_dyn(device)?)),
+            Self::Thread(remote) => {
+                let domain = remote.take()?;
+                let result = domain.bus().device_dyn(device).map(f);
+                remote.give(domain)?;
+                result
+            }
+        }
+    }
+
+    /// Change one device through its type-erased model.
+    pub(super) fn with_device_dyn_mut<R>(
+        &mut self,
+        device: usize,
+        f: impl FnOnce(&mut dyn fujimod_emulator_devices::Device) -> R,
+    ) -> Result<R, String> {
+        self.with_domain(|domain| Ok(f(domain.bus_mut().device_dyn_mut(device)?)))
+    }
+
+    /// Change one modelled device while it runs against this thread's host.
+    pub(super) fn with_side_device_inputs<T: fujimod_emulator_devices::Device, R>(
+        &mut self,
+        device: usize,
+        side: &mut dyn Side,
+        f: impl FnOnce(&mut T, &mut dyn fujimod_emulator_devices::Host) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.with_side_domain(side, |domain, side| {
+            let device = domain.bus_mut().device_mut::<T>(device)?;
+            f(device, side.host())
+        })
+    }
+
+    /// Change one device through its type-erased capability against this
+    /// thread's host, which carries the access's IRQ and DMA wires.
+    pub(super) fn with_side_capability<R>(
+        &mut self,
+        device: usize,
+        side: &mut dyn Side,
+        f: impl FnOnce(
+            &mut dyn fujimod_emulator_devices::Device,
+            &mut dyn fujimod_emulator_devices::Host,
+        ) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.with_side_domain(side, |domain, side| {
+            let device = domain.bus_mut().device_dyn_mut(device)?;
+            f(device, side.host())
+        })
+    }
 }
 
 /// Whether a sorted range list owns the whole access.

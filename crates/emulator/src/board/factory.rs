@@ -284,6 +284,7 @@ impl Engines {
         memory: &fujimod_emulator_cpu_unicorn::memory::Memory,
         coherence: Option<&CoherenceDomain>,
         ram: &super::memory::Memory,
+        owns_domain: bool,
     ) -> Result<Box<dyn Cpu>, String> {
         let model = processor.model;
         if processor.cpu_backend == RunCpuBackend::Dynarmic {
@@ -293,11 +294,27 @@ impl Engines {
                 any(target_os = "linux", target_os = "macos")
             ))]
             {
-                let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
-                    model,
-                    ram.code_tracker.clone(),
-                )?;
-                if !ram.all_code_writers_report {
+                let tracker = ram.code_tracker.clone();
+                let unreported_writes = !ram.all_code_writers_report;
+                if owns_domain && model == Model::CortexM4 {
+                    // The board moves its device domain onto this thread once
+                    // the M4 exists there, so both are built on one worker.
+                    // The tracker is shared, so this stays a reporting writer.
+                    return Ok(Box::new(
+                        fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
+                            let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
+                                Model::CortexM4,
+                                tracker,
+                            )?;
+                            if unreported_writes {
+                                cpu.enable_unreported_writes();
+                            }
+                            Ok(Box::new(cpu))
+                        })?,
+                    ));
+                }
+                let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(model, tracker)?;
+                if unreported_writes {
                     cpu.enable_unreported_writes();
                 }
                 return Ok(Box::new(cpu));
@@ -659,10 +676,12 @@ impl Graph {
             ram.all_code_writers_report &= !engines.unicorn_workers;
         }
         let memory = fujimod_emulator_cpu_unicorn::memory::Memory::default();
+        let domain_core = domain.as_ref().map(|attachment| attachment.core);
         let cpus = self
             .processors
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(core, p)| {
                 engines.cpu(
                     p,
                     &options,
@@ -670,6 +689,7 @@ impl Graph {
                     &memory,
                     coherence.as_ref(),
                     &ram,
+                    domain_core == Some(core),
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
