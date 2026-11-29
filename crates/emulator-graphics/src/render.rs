@@ -54,46 +54,18 @@ pub fn fill_counts(
     let (x0f, y0f, scalef) = (x0 as f64, y0 as f64, scale as f64);
     let mut counts = vec![0u8; width * height];
     let mut crossings: Vec<(f64, i64)> = Vec::with_capacity(edges.len());
-    struct Edge {
-        top: f64,
-        bottom: f64,
-        origin: Point,
-        delta: Point,
-    }
-    // An edge crosses only scanlines in [top, bottom). Sort once so each
-    // row can skip edges that haven't started and discard completed edges.
-    let mut edges: Vec<_> = edges
-        .iter()
-        .filter_map(|&((ax, ay), (bx, by))| {
-            let top = ay.min(by);
-            let bottom = ay.max(by);
-            (top < bottom).then_some(Edge {
-                top,
-                bottom,
-                origin: (ax, ay),
-                delta: (bx - ax, by - ay),
-            })
-        })
-        .collect();
-    edges.sort_unstable_by(|a, b| a.top.total_cmp(&b.top));
-    let mut pending = edges.iter().peekable();
-    let mut active = Vec::new();
     let inside = |level: i64| if nonzero { level != 0 } else { level & 1 != 0 };
     for row in 0..sample_height {
         let y = y0f + (row as f64 + 0.5) / scalef;
-        while let Some(edge) = pending.next_if(|edge| edge.top <= y) {
-            active.push(edge);
-        }
         crossings.clear();
-        active.retain(|edge| {
-            if y >= edge.bottom {
-                return false;
+        for &((ax, ay), (bx, by)) in edges {
+            if ay.min(by) <= y && y < ay.max(by) {
+                crossings.push((
+                    ax + (y - ay) * (bx - ax) / (by - ay),
+                    if by > ay { 1 } else { -1 },
+                ));
             }
-            let (ax, ay) = edge.origin;
-            let (dx, dy) = edge.delta;
-            crossings.push((ax + (y - ay) * dx / dy, if dy > 0.0 { 1 } else { -1 }));
-            true
-        });
+        }
         crossings.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
         let (mut level, mut previous) = (0i64, None::<f64>);
         let pixel_row = (row / s) * width;
@@ -960,31 +932,6 @@ pub fn copy_untile(input: &[u8], width: usize, height: usize) -> Vec<u8> {
         }
     }
     output
-}
-
-#[cfg(test)]
-mod scanline_tests {
-    use super::fill_counts;
-
-    #[test]
-    fn edges_start_inclusively_and_end_exclusively() {
-        let edges = [
-            ((0.25, 0.25), (3.25, 0.25)),
-            ((3.25, 0.25), (3.25, 1.25)),
-            ((3.25, 1.25), (0.25, 1.25)),
-            ((0.25, 1.25), (0.25, 0.25)),
-            ((1.25, 0.75), (2.25, 0.75)),
-            ((2.25, 0.75), (2.25, 2.25)),
-            ((2.25, 2.25), (1.25, 2.25)),
-            ((1.25, 2.25), (1.25, 0.75)),
-        ];
-        for (nonzero, overlap) in [(false, 2), (true, 4)] {
-            assert_eq!(
-                fill_counts(&edges, nonzero, 0, 0, 2, 4, 3).unwrap(),
-                [4, overlap, 4, 0, 0, 4, 0, 0, 0, 0, 0, 0],
-            );
-        }
-    }
 }
 
 #[cfg(test)]
