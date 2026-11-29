@@ -183,45 +183,70 @@ fn table(data: &[u8]) -> Result<Table> {
     )?;
     Ok(found.remove(0))
 }
+const XPP_HEADER_SIZE: usize = 0x800;
+const XPP_HEADER_SIGNATURE: [u32; 4] = [0xffffffff, 0, 0x55555555, 0xaaaaaaaa];
+
+#[derive(Clone, Copy)]
+enum XppCopyHelper {
+    Single,
+    Dual,
+}
+
+fn xpp_copy_helpers(prefix: &[u8]) -> impl Iterator<Item = (usize, XppCopyHelper)> + '_ {
+    (12..prefix.len().saturating_sub(20))
+        .step_by(4)
+        .filter_map(move |at| {
+            let w = word(prefix, at).ok()?;
+            // LDRNE selects the initial header after testing the initialization flag.
+            if w & 0xfffff000 == 0x159f2000
+                && sequence(prefix, at - 12, &[0xe5913000, 0xe3530000])
+                && sequence(prefix, at + 4, &[0xe0801005, 0xe0822006, 0xe1a03007])
+            {
+                Some((at, XppCopyHelper::Dual))
+            } else if w & 0xfffff000 == 0xe59f2000
+                && word(prefix, at - 4).ok()? == 0xe0801005
+                && sequence(
+                    prefix,
+                    at + 4,
+                    &[0xe0822006, 0xe1a03007, 0xe4924004, 0xe4814004, 0xe2533001],
+                )
+            {
+                Some((at, XppCopyHelper::Single))
+            } else {
+                None
+            }
+        })
+}
+
+fn xpp_header_pointer(prefix: &[u8], at: usize) -> Result<usize> {
+    let load = word(prefix, at)? as usize;
+    Ok(word(prefix, at + 8 + (load & 0xfff))? as usize)
+}
+
+fn xpp_header_is_valid(header: &[u8]) -> bool {
+    let Ok(count) = word(header, 0x3c) else {
+        return false;
+    };
+    sequence(header, 0, &XPP_HEADER_SIGNATURE)
+        && count <= 56
+        && (0..count as usize).all(|i| {
+            word(header, 0x40 + i * 8)
+                .is_ok_and(|address| (0xf0000000..0xfffff000).contains(&address))
+        })
+}
+
 fn xpp_header(data: &[u8], bias: usize, loader: usize) -> Result<usize> {
     let prefix = extent(data, bias, loader - bias)?;
     let mut found = vec![];
-    // DDR copy helper selects its initial configuration with LDRNE after
-    // testing the initialization flag, then adds each ROM-compatible offset.
-    for at in (12..prefix.len().saturating_sub(20)).step_by(4) {
-        let w = word(prefix, at)?;
-        let dual = w & 0xfffff000 == 0x159f2000
-            && sequence(prefix, at - 12, &[0xe5913000, 0xe3530000])
-            && sequence(prefix, at + 4, &[0xe0801005, 0xe0822006, 0xe1a03007]);
-        let single = w & 0xfffff000 == 0xe59f2000
-            && word(prefix, at - 4)? == 0xe0801005
-            && sequence(
-                prefix,
-                at + 4,
-                &[0xe0822006, 0xe1a03007, 0xe4924004, 0xe4814004, 0xe2533001],
-            );
-        if !dual && !single {
-            continue;
-        }
-        let pointer = word(prefix, at + 8 + (w as usize & 0xfff))? as usize;
-        let Some(native) = pointer.checked_sub(0xf0000000) else {
+    for (at, _) in xpp_copy_helpers(prefix) {
+        let Some(native) = xpp_header_pointer(prefix, at)?.checked_sub(0xf0000000) else {
             continue;
         };
         let at = bias + native;
-        let header = extent(data, at, 0x800)?;
-        if !sequence(header, 0, &[0xffffffff, 0, 0x55555555, 0xaaaaaaaa]) {
-            continue;
+        let header = extent(data, at, XPP_HEADER_SIZE)?;
+        if xpp_header_is_valid(header) {
+            found.push(at);
         }
-        let count = word(header, 0x3c)? as usize;
-        if count > 56 || 0x40 + count * 8 > 0x200 {
-            continue;
-        }
-        if (0..count).any(|i| {
-            word(header, 0x40 + i * 8).is_ok_and(|a| !(0xf0000000..0xfffff000).contains(&a))
-        }) {
-            continue;
-        }
-        found.push(at);
     }
     require(
         found.len() == 1,
@@ -229,6 +254,67 @@ fn xpp_header(data: &[u8], bias: usize, loader: usize) -> Result<usize> {
     )?;
     Ok(found[0])
 }
+
+fn xpp_dual_headers(prefix: &[u8]) -> Result<(usize, usize)> {
+    let mut helpers = xpp_copy_helpers(prefix);
+    let Some((initial_load, XppCopyHelper::Dual)) = helpers.next() else {
+        return Err(image::Error::Invalid(
+            "Agate alternate DDR configuration requires the stock dual-header copy helper".into(),
+        ));
+    };
+    require(helpers.next().is_none(), "Ambiguous Agate DDR copy helper")?;
+    let alternate_load = initial_load - 4;
+    require(
+        word(prefix, alternate_load)? & 0xfffff000 == 0x059f2000
+            && sequence(
+                prefix,
+                initial_load + 16,
+                &[0xe4924004, 0xe4814004, 0xe2533001, 0x1afffffb, 0xe12fff1e],
+            ),
+        "Agate alternate DDR configuration lacks the conditional copy loop",
+    )?;
+
+    let checked_offset = |load| {
+        require(word(prefix, load)? & 3 == 0, "Unaligned Agate DDR literal")?;
+        let pointer = xpp_header_pointer(prefix, load)?;
+        let offset = pointer.checked_sub(0xf0000000).ok_or_else(|| {
+            image::Error::Invalid("Agate DDR configuration is outside the flash prefix".into())
+        })?;
+        require(offset % 4 == 0, "Unaligned Agate DDR configuration")?;
+        let header = extent(prefix, offset, XPP_HEADER_SIZE)?;
+        require(
+            xpp_header_is_valid(header),
+            "Invalid Agate DDR configuration",
+        )?;
+        Ok::<_, image::Error>(offset)
+    };
+    let initial = checked_offset(initial_load)?;
+    let alternate = checked_offset(alternate_load)?;
+    require(
+        initial.abs_diff(alternate) >= XPP_HEADER_SIZE,
+        "Overlapping Agate DDR configurations",
+    )?;
+    Ok((initial, alternate))
+}
+
+pub(crate) fn alternate_xpp_packaging(data: &[u8], packaging: &Packaging) -> Result<Packaging> {
+    let table = table(data)?;
+    let (bias, loader) = loader_mapping(data, &table)?;
+    let prefix = extent(data, bias, loader - bias)?;
+    let (initial, alternate) = xpp_dual_headers(prefix)?;
+    require(
+        matches!(packaging.header_parts.as_slice(), [part]
+            if part.dat_offset == bias + initial && part.size == XPP_HEADER_SIZE)
+            && packaging.edits.is_empty(),
+        "Stock initial Agate DDR configuration differs from recipe",
+    )?;
+    packaging.header(data)?;
+    let mut selected = packaging.clone();
+    selected.header_parts[0].dat_offset = bias + alternate;
+    selected.header_sha256 = fujimod_firmware::sha256(extent(prefix, alternate, XPP_HEADER_SIZE)?);
+    Ok(selected)
+}
+
 fn xpp_edits(code: &[u8], table: &Table) -> Result<Vec<Edit>> {
     let mut found = vec![];
     for at in (0..code.len().saturating_sub(0x120)).step_by(4) {
@@ -407,13 +493,7 @@ fn exr_edits(code: &[u8], table: &Table, flash: usize, nand_free: bool) -> Resul
     Ok(result)
 }
 
-/// Locate mappings and packaging from fresh update bytes, without a body ID.
-pub fn locate(processor: Processor, data: &[u8]) -> Result<Located> {
-    let table = match table(data) {
-        Ok(table) => table,
-        Err(_) if processor == Processor::Exr => return crate::exr_load_maps::locate(data),
-        Err(error) => return Err(error),
-    };
+fn loader_mapping(data: &[u8], table: &Table) -> Result<(usize, usize)> {
     let vector: Vec<_> = (0..8).flat_map(|_| 0xe59ff018u32.to_le_bytes()).collect();
     let loaders: Vec<_> = (0..table.offset)
         .step_by(4)
@@ -449,6 +529,17 @@ pub fn locate(processor: Processor, data: &[u8]) -> Result<Located> {
     )?;
     let bias = biases[0];
     require(bias < loader, "DAT bias must precede the loader")?;
+    Ok((bias, loader))
+}
+
+/// Locate mappings and packaging from fresh update bytes, without a body ID.
+pub fn locate(processor: Processor, data: &[u8]) -> Result<Located> {
+    let table = match table(data) {
+        Ok(table) => table,
+        Err(_) if processor == Processor::Exr => return crate::exr_load_maps::locate(data),
+        Err(error) => return Err(error),
+    };
+    let (bias, loader) = loader_mapping(data, &table)?;
     let first = table
         .rows
         .iter()
@@ -570,13 +661,13 @@ pub fn locate(processor: Processor, data: &[u8]) -> Result<Located> {
         bias
     };
     let header_size = if processor == Processor::Xpp {
-        0x800
+        XPP_HEADER_SIZE
     } else {
         0x200
     };
     let bytes = extent(data, header, header_size)?;
     let signature = if processor == Processor::Xpp {
-        vec![0xffffffff, 0, 0x55555555, 0xaaaaaaaa]
+        XPP_HEADER_SIGNATURE.to_vec()
     } else {
         vec![0x00ffaa55, 0x01234567, 0x89abcdef]
     };
@@ -733,6 +824,114 @@ mod tests {
             );
         }
     }
+    fn dual_header_prefix() -> Vec<u8> {
+        let mut prefix = vec![0; 0x2000];
+        for (index, instruction) in [
+            0xe5913000, 0xe3530000, 0x059f2020, 0x159f2020, 0xe0801005, 0xe0822006, 0xe1a03007,
+            0xe4924004, 0xe4814004, 0xe2533001, 0x1afffffb, 0xe12fff1e,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            image::put(&mut prefix, 0x100 + index * 4, instruction).unwrap();
+        }
+        for (at, pointer) in [(0x130, 0xf0001000), (0x134, 0xf0000800)] {
+            image::put(&mut prefix, at, pointer).unwrap();
+        }
+        for (at, value) in [(0x800, 1), (0x1000, 2)] {
+            for (index, word) in XPP_HEADER_SIGNATURE.into_iter().enumerate() {
+                image::put(&mut prefix, at + index * 4, word).unwrap();
+            }
+            image::put(&mut prefix, at + 0x3c, 1).unwrap();
+            image::put(&mut prefix, at + 0x40, 0xfff00000).unwrap();
+            image::put(&mut prefix, at + 0x44, value).unwrap();
+        }
+        prefix
+    }
+
+    #[test]
+    fn alternate_header_changes_only_the_packaged_ddr_header() {
+        let mut data = vec![0; 0x3800];
+        let bias = 0x100;
+        let loader = bias + 0x2000;
+        let kernel = bias + 0x2800;
+        let table_at = 0x3000;
+        data[bias..loader].copy_from_slice(&dual_header_prefix());
+        for index in 0..8 {
+            image::put(&mut data, loader + index * 4, 0xe59ff018).unwrap();
+        }
+        image::put(&mut data, loader + 32, 0x100).unwrap();
+        for (at, word) in [(4, 0x40000), (8, 0x400), (28, 0xaaaaffff)] {
+            image::put(&mut data, kernel + at, word).unwrap();
+        }
+        let mut section_table = rooted_table();
+        image::put(&mut section_table, 0x54, 0x2800).unwrap();
+        data[table_at..].copy_from_slice(&section_table);
+
+        let primary = bias + 0x800;
+        let alternate = bias + 0x1000;
+        let primary_bytes = &data[primary..primary + XPP_HEADER_SIZE];
+        let alternate_bytes = &data[alternate..alternate + XPP_HEADER_SIZE];
+        let mut packaging = Packaging {
+            header_parts: vec![Part {
+                dat_offset: primary,
+                size: XPP_HEADER_SIZE,
+            }],
+            header_sha256: fujimod_firmware::sha256(primary_bytes),
+            header_words: vec![],
+            edits: vec![],
+            header_filename: "ffsys.bin".into(),
+            image_filename: "ffboot.bin".into(),
+            entry: 0,
+            load_address: 0,
+        };
+        assert_eq!(xpp_header(&data, bias, loader).unwrap(), primary);
+        let default = packaging.package_bytes(&data, 0, vec![5]).unwrap();
+        let selected = alternate_xpp_packaging(&data, &packaging)
+            .unwrap()
+            .package_bytes(&data, 0, vec![5])
+            .unwrap();
+        assert_eq!(default[0].bytes, primary_bytes);
+        assert_eq!(selected[0].bytes, alternate_bytes);
+        assert_eq!(selected[0].name, default[0].name);
+        assert_eq!(selected[1].name, default[1].name);
+        assert_eq!(selected[1].bytes, default[1].bytes);
+        assert_eq!(packaging.header(&data).unwrap(), primary_bytes);
+
+        packaging.header_sha256 = fujimod_firmware::sha256(alternate_bytes);
+        assert!(alternate_xpp_packaging(&data, &packaging).is_err());
+        packaging.header_parts[0].dat_offset = alternate;
+        assert!(alternate_xpp_packaging(&data, &packaging).is_err());
+    }
+
+    #[test]
+    fn alternate_header_rejects_bad_grammar_pointers_and_header_contents() {
+        let prefix = dual_header_prefix();
+        assert_eq!(xpp_dual_headers(&prefix).unwrap(), (0x800, 0x1000));
+        for (at, value) in [
+            (0x108, 0xe59f2020), // Alternate load must be conditional.
+            (0x124, 0xe3530000), // Copy-loop decrement must set flags.
+            (0x130, 0xffffffff), // Alternate must be wholly inside the prefix.
+            (0x130, 0xf0001804),
+            (0x130, 0xf0000800), // Alternate must be disjoint from the initial header.
+            (0x130, 0xf0001001), // Alternate must be word-aligned.
+            (0x134, 0xf0000000), // Initial header must also be valid.
+            (0x1000, 0),         // Alternate must have the same header format.
+            (0x103c, 57),
+            (0x1040, 0x0ff00000),
+        ] {
+            let mut bad = prefix.clone();
+            image::put(&mut bad, at, value).unwrap();
+            assert!(
+                xpp_dual_headers(&bad).is_err(),
+                "accepted changed word {at:#x}"
+            );
+        }
+        let mut ambiguous = prefix;
+        ambiguous.copy_within(0x100..0x138, 0x200);
+        assert!(xpp_dual_headers(&ambiguous).is_err());
+    }
+
     #[test]
     fn header_selection_follows_both_stock_copy_helper_forms() {
         for dual in [false, true] {
