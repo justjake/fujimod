@@ -3979,11 +3979,11 @@ mod tests {
                 cpu.set_cpsr(0x13).unwrap();
                 cpu.set_interrupt(Interrupt::Irq, true).unwrap();
                 let before = cpu.exception_entries().unwrap().irq;
-                assert_eq!(run(0x100, native), Exit::Stopped);
+                assert!(matches!(run(0x100, native), Exit::Stopped));
                 if !native {
                     assert_eq!(cpu.instruction_progress(), Some(0));
                     assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x18);
-                    assert_eq!(run(0x18, false), Exit::Stopped);
+                    assert!(matches!(run(0x18, false), Exit::Stopped));
                 }
                 assert_eq!(cpu.exception_entries().unwrap().irq, before + 1);
                 assert_eq!(cpu.instruction_progress(), Some(2));
