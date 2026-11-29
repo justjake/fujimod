@@ -127,7 +127,10 @@ pub(super) struct ProjectedRead {
 
 pub struct Bus {
     transactions: Option<Transactions>,
-    continuation: Option<std::rc::Rc<std::cell::RefCell<super::continuation::Stops>>>,
+    /// The owner's passive watch over the devices on this bus. Shared rather
+    /// than thread-affine so a domain bus can move with its devices to the
+    /// processor thread that services them.
+    continuation: Option<std::sync::Arc<std::sync::Mutex<super::continuation::Stops>>>,
     windows: Vec<Window>,
     // Sparse 1 MiB groups of 4 KiB pages. Several independent register blocks
     // can occupy one page; only that page's candidates participate in dispatch.
@@ -184,7 +187,7 @@ pub struct BusLink {
     pub source: DeviceSlot,
     pub dependent: DeviceSlot,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Checkpoint {
     #[serde(skip)]
@@ -363,14 +366,14 @@ impl Bus {
     }
     pub(super) fn continuation(
         &mut self,
-        stops: Option<std::rc::Rc<std::cell::RefCell<super::continuation::Stops>>>,
+        stops: Option<std::sync::Arc<std::sync::Mutex<super::continuation::Stops>>>,
     ) {
         self.continuation = stops;
     }
     fn publication_before(&self, id: usize) -> Option<Publication> {
         self.continuation
             .as_ref()
-            .filter(|s| s.borrow().devices.contains(&id))
+            .filter(|s| super::continuation::lock(s).devices.contains(&id))
             .map(|_| {
                 let device = &self.windows[id].device;
                 match device.publication_generation() {
@@ -389,7 +392,7 @@ impl Bus {
                 Publication::State(state) => device.save() != state,
             };
             if changed && let Some(stops) = &self.continuation {
-                stops.borrow_mut().device(id);
+                super::continuation::lock(stops).device(id);
             }
         }
     }
@@ -654,6 +657,22 @@ impl Bus {
                 .any(|id| self.window_contains_range(id, address, bytes))
         })
     }
+    /// Every device mapping's half-open physical extent, sorted.
+    pub(super) fn declared_ranges(&self) -> Vec<(u64, u64)> {
+        let mut ranges = self
+            .windows
+            .iter()
+            .flat_map(|window| window.mappings.iter())
+            .filter_map(|mapping| {
+                mapping
+                    .base
+                    .checked_add(mapping.size)
+                    .map(|end| (mapping.base, end))
+            })
+            .collect::<Vec<_>>();
+        ranges.sort_unstable();
+        ranges
+    }
     pub fn continue_refusals(&mut self, enabled: bool) -> Result<(), String> {
         if enabled && self.mode != Mode::Discovery {
             return Err("continuing modeled refusals requires discovery".into());
@@ -737,7 +756,7 @@ impl Bus {
             && self
                 .continuation
                 .as_ref()
-                .is_none_or(|stops| stops.borrow().devices.is_empty())
+                .is_none_or(|stops| super::continuation::lock(stops).devices.is_empty())
     }
     /// Published reads that fall inside this CPU's physical MMIO mapping.
     /// Device declarations are relative to their registered windows; return
@@ -774,6 +793,36 @@ impl Bus {
             }
         }
         reads.sort_by_key(|(offset, _)| *offset);
+        reads
+    }
+    /// Every published read on this bus, with its absolute physical address.
+    pub(super) fn declared_fast_reads(&self) -> Vec<(u64, FastReadValue)> {
+        let mut reads = Vec::new();
+        for node in &self.windows {
+            for mapping in &node.mappings {
+                let Some(mapping_end) = mapping.base.checked_add(mapping.size) else {
+                    continue;
+                };
+                for FastReadWord { offset, value } in
+                    node.device.fast_reads(mapping.base, mapping.size)
+                {
+                    let width = value.width();
+                    let (Some(address), Some(end)) = (
+                        mapping.base.checked_add(offset),
+                        mapping
+                            .base
+                            .checked_add(offset)
+                            .and_then(|a| a.checked_add(width)),
+                    ) else {
+                        continue;
+                    };
+                    if offset.is_multiple_of(width) && end <= mapping_end {
+                        reads.push((address, value));
+                    }
+                }
+            }
+        }
+        reads.sort_by_key(|(address, _)| *address);
         reads
     }
     pub fn register(

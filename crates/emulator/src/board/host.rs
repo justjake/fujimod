@@ -121,14 +121,11 @@ impl Board {
         self.track_device_read(id);
         match slot.domain {
             None => observe(state.bus.device::<T>(slot.device)?),
-            Some(_) => observe(
-                state
-                    .domain
-                    .as_ref()
-                    .ok_or("device belongs to an absent domain")?
-                    .bus()
-                    .device::<T>(slot.device)?,
-            ),
+            Some(_) => state
+                .domain
+                .as_ref()
+                .ok_or("device belongs to an absent domain")?
+                .with_device::<T, Result<R, String>>(slot.device, observe)?,
         }
     }
 
@@ -143,12 +140,12 @@ impl Board {
         self.track_device_read(id);
         let device = match slot.domain {
             None => state.bus.device_dyn(slot.device)?,
-            Some(_) => state
-                .domain
-                .as_ref()
-                .ok_or("device belongs to an absent domain")?
-                .bus()
-                .device_dyn(slot.device)?,
+            Some(_) => {
+                return Err(
+                    "a capability on a threaded device domain cannot be inspected on the board thread"
+                        .into(),
+                );
+            }
         };
         observe(C::of(device).ok_or_else(|| missing_capability::<C>(device))?)
     }
@@ -166,12 +163,12 @@ impl Board {
                 .map_err(|_| "board is executing")?;
             let device = match slot.domain {
                 None => state.bus.device_dyn_mut(slot.device)?,
-                Some(_) => state
-                    .domain
-                    .as_mut()
-                    .ok_or("device belongs to an absent domain")?
-                    .bus_mut()
-                    .device_dyn_mut(slot.device)?,
+                Some(_) => {
+                    return Err(
+                        "a capability on a threaded device domain cannot be edited on the board thread"
+                            .into(),
+                    );
+                }
             };
             let message = missing_capability::<C>(device);
             edit(C::of_mut(device).ok_or(message)?)

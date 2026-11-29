@@ -8,6 +8,7 @@
 use crate::Library;
 use crate::memory::SharedMemory;
 use crate::{aprofile, rprofile::core};
+use fujimod_emulator_cpu::domain::{DomainAnchor, DomainReport, DomainService, DomainWindow};
 use fujimod_emulator_cpu::*;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -48,6 +49,13 @@ pub struct CpuWorker {
     owner_accounting: bool,
     mprofile_batch: Cell<Option<MProfileBatchCallback>>,
     external_mprofile: bool,
+    /// A device domain adopted onto this worker's thread.
+    domain_adopted: Cell<bool>,
+    /// Effects and position the adopted domain reported, until the owner takes
+    /// them.
+    domain_report: RefCell<Option<DomainReport>>,
+    /// Where the adopted domain should place its clock at the next callback.
+    domain_anchor: Cell<Option<DomainAnchor>>,
     execution_policy: Cell<ExecutionPolicy>,
     features: Features,
     thumb_accounting: Option<NonNull<ThumbBlockAccounting>>,
@@ -319,6 +327,9 @@ fn spawn_engine(
                 owner_accounting,
                 mprofile_batch: Cell::new(None),
                 external_mprofile,
+                domain_adopted: Cell::new(false),
+                domain_report: RefCell::new(None),
+                domain_anchor: Cell::new(None),
                 execution_policy: Cell::new(ExecutionPolicy::Exact),
                 features,
                 memory,
@@ -368,8 +379,21 @@ enum Message {
         id: u64,
         result: CallbackResult,
         tighten: Option<u64>,
+        domain: Option<DomainAnchor>,
         applied: Option<Sender<Result<(), String>>>,
     },
+    AdoptDomain {
+        service: Box<dyn DomainService>,
+        windows: Vec<DomainWindow>,
+        core: usize,
+        anchor: Option<DomainAnchor>,
+        reply: Sender<Result<(), String>>,
+    },
+    Domain {
+        request: Box<dyn Any + Send>,
+        reply: Sender<Result<Box<dyn Any + Send>, String>>,
+    },
+    DomainNotice(Box<dyn Any + Send>),
     ReleaseSnapshot(u64),
     SetRunWakeup(RunWakeup),
     Shutdown,
@@ -383,6 +407,7 @@ enum Event {
         progress: Option<u64>,
         pc: Option<u64>,
         pstate: Option<u64>,
+        domain: DomainReport,
     },
     RunComplete {
         id: u64,
@@ -390,6 +415,7 @@ enum Event {
         progress: Option<u64>,
         pc: Option<u64>,
         pstate: Option<u64>,
+        domain: DomainReport,
     },
 }
 
@@ -800,6 +826,14 @@ struct WorkerLoop {
     callback_error: RefCell<Option<String>>,
     wakeup: RefCell<Option<RunWakeup>>,
     shutdown: Cell<bool>,
+    /// The device domain adopted onto this thread.
+    domain: RefCell<Option<Box<dyn DomainService>>>,
+    /// Callback identity to the processor's mapping base and size.
+    callback_addresses: RefCell<BTreeMap<usize, (u64, u64)>>,
+    /// Callback identity to the physical base of a domain mapping.
+    domain_pages: RefCell<BTreeMap<usize, u64>>,
+    domain_core: Cell<usize>,
+    domain_anchor: Cell<Option<DomainAnchor>>,
 }
 fn read_scalar(cpu: &dyn Cpu, register: Register) -> Option<u64> {
     let mut bytes = [0; 8];
@@ -809,6 +843,110 @@ fn read_scalar(cpu: &dyn Cpu, register: Register) -> Option<u64> {
     }
 }
 impl WorkerLoop {
+    /// Take what the adopted device domain accumulated.
+    fn domain_report(&self) -> DomainReport {
+        match self.domain.borrow_mut().as_mut() {
+            Some(service) => service.report(),
+            None => DomainReport::default(),
+        }
+    }
+
+    /// Attach a domain and the mappings it serves from this thread.
+    fn adopt_domain(
+        &self,
+        service: Box<dyn DomainService>,
+        windows: Vec<DomainWindow>,
+        core: usize,
+        anchor: Option<DomainAnchor>,
+    ) -> Result<(), String> {
+        let mut pages = BTreeMap::new();
+        for (&callback, &(address, bytes)) in self.callback_addresses.borrow().iter() {
+            if let Some(window) = windows
+                .iter()
+                .find(|window| window.address == address && window.bytes == bytes)
+            {
+                pages.insert(callback, window.physical);
+            }
+        }
+        *self.domain.borrow_mut() = Some(service);
+        *self.domain_pages.borrow_mut() = pages;
+        self.domain_core.set(core);
+        self.domain_anchor.set(anchor);
+        Ok(())
+    }
+
+    /// The processor's guest clock at its current position.
+    fn domain_time(&self, engine: &Engine) -> Clock {
+        let Some(anchor) = self.domain_anchor.get() else {
+            return Clock {
+                now: 0,
+                phase: 0,
+                ratio: fujimod_emulator_cpu::timeline::Ratio::new(1, 1)
+                    .expect("one instruction per tick"),
+            };
+        };
+        let Some(progress) = engine.progress() else {
+            return anchor.clock;
+        };
+        anchor
+            .clock
+            .after(progress.saturating_sub(anchor.entries))
+            .unwrap_or(anchor.clock)
+    }
+
+    /// Serve one access that the domain owns on this thread.
+    ///
+    /// Returns None for every access another bus owns, which keeps crossing to
+    /// the owner.
+    fn serve_domain(&self, callback: usize, call: &CallbackCall) -> Option<CallbackResult> {
+        let (offset, size, value) = match *call {
+            CallbackCall::MmioRead { offset, size } => (offset, size, None),
+            CallbackCall::MmioWrite {
+                offset,
+                size,
+                value,
+            } => (offset, size, Some(value)),
+            _ => return None,
+        };
+        let physical = *self.domain_pages.borrow().get(&callback)?;
+        let size = u8::try_from(size).ok()?;
+        let address = physical.checked_add(offset)?;
+        let engine = unsafe { self.core.get().as_ref() }?;
+        let mut domain = self.domain.borrow_mut();
+        let service = domain.as_mut()?;
+        if !service.owns(address, size) {
+            return None;
+        }
+        let at = self.domain_time(engine);
+        let published = self.domain_anchor.get().is_some_and(|a| a.published);
+        let result = (|| -> Result<u64, String> {
+            service.advance(at)?;
+            service.access(fujimod_emulator_cpu::domain::DomainAccess {
+                at,
+                core: self.domain_core.get(),
+                pc: read_scalar(engine.cpu(), Register::Pc).unwrap_or(0),
+                address,
+                size,
+                value,
+                published,
+            })
+        })();
+        Some(match result {
+            Ok(word) => {
+                if value.is_some() {
+                    CallbackResult::Unit
+                } else {
+                    CallbackResult::U64(word)
+                }
+            }
+            Err(error) => {
+                *self.callback_error.borrow_mut() = Some(error);
+                engine.cpu().stop().ok();
+                CallbackResult::Error
+            }
+        })
+    }
+
     fn notify_wakeup(&self) {
         if let Some(wakeup) = self.wakeup.borrow().as_ref() {
             wakeup.notify();
@@ -827,6 +965,11 @@ impl WorkerLoop {
             .as_mut() as *mut CallbackContext as *mut std::ffi::c_void
     }
     fn wait_callback(&self, callback: usize, call: CallbackCall) -> CallbackResult {
+        // A device domain on this thread owns its windows here; its accesses
+        // never cross to the owner.
+        if let Some(result) = self.serve_domain(callback, &call) {
+            return result;
+        }
         let Some(engine) = (unsafe { self.core.get().as_ref() }) else {
             return CallbackResult::Error;
         };
@@ -876,6 +1019,7 @@ impl WorkerLoop {
                 progress,
                 pc,
                 pstate,
+                domain: self.domain_report(),
             })
             .is_err()
         {
@@ -892,8 +1036,12 @@ impl WorkerLoop {
                     id: response_id,
                     result,
                     tighten,
+                    domain,
                     applied,
                 } if response_id == id => {
+                    if domain.is_some() {
+                        self.domain_anchor.set(domain);
+                    }
                     let apply = if !matches!(result, CallbackResult::Error) {
                         tighten.map_or(Ok(()), |total| cpu.tighten_instruction_limit(total))
                     } else {
@@ -918,6 +1066,28 @@ impl WorkerLoop {
                     let result = dispatch(self, engine, operation);
                     let _ = reply.send(result);
                 }
+                Message::Domain { request, reply } => {
+                    let result = match self.domain.borrow_mut().as_mut() {
+                        Some(service) => service.request(request),
+                        None => Err("this processor thread owns no device domain".into()),
+                    };
+                    let _ = reply.send(result);
+                }
+                Message::DomainNotice(notice) => {
+                    if let Some(service) = self.domain.borrow_mut().as_mut() {
+                        let _ = service.notice(notice);
+                    }
+                }
+                Message::AdoptDomain {
+                    service,
+                    windows,
+                    core,
+                    anchor,
+                    reply,
+                } => {
+                    let result = self.adopt_domain(service, windows, core, anchor);
+                    let _ = reply.send(result);
+                }
                 Message::ReleaseSnapshot(token) => {
                     self.snapshots.borrow_mut().remove(&token);
                 }
@@ -933,6 +1103,7 @@ impl WorkerLoop {
                         progress: engine.progress(),
                         pc: read_scalar(cpu, Register::Pc),
                         pstate: read_scalar(cpu, Register::Pstate),
+                        domain: self.domain_report(),
                     });
                     self.notify_wakeup();
                 }
@@ -1096,6 +1267,11 @@ fn serve(
         wakeup: RefCell::new(None),
         shutdown: Cell::new(false),
         code_store: RefCell::new(None),
+        domain: RefCell::new(None),
+        callback_addresses: RefCell::new(BTreeMap::new()),
+        domain_pages: RefCell::new(BTreeMap::new()),
+        domain_core: Cell::new(usize::MAX),
+        domain_anchor: Cell::new(None),
     });
     let engine = (|| -> Result<Engine, String> {
         let config = match config {
@@ -1211,6 +1387,7 @@ fn serve(
                     progress,
                     pc,
                     pstate,
+                    domain: context.domain_report(),
                 });
                 context.notify_wakeup();
                 if context.shutdown.get() {
@@ -1219,6 +1396,28 @@ fn serve(
             }
             Message::ReleaseSnapshot(token) => {
                 context.snapshots.borrow_mut().remove(&token);
+            }
+            Message::AdoptDomain {
+                service,
+                windows,
+                core,
+                anchor,
+                reply,
+            } => {
+                let result = context.adopt_domain(service, windows, core, anchor);
+                let _ = reply.send(result);
+            }
+            Message::Domain { request, reply } => {
+                let result = match context.domain.borrow_mut().as_mut() {
+                    Some(service) => service.request(request),
+                    None => Err("this processor thread owns no device domain".into()),
+                };
+                let _ = reply.send(result);
+            }
+            Message::DomainNotice(notice) => {
+                if let Some(service) = context.domain.borrow_mut().as_mut() {
+                    let _ = service.notice(notice);
+                }
             }
             Message::SetRunWakeup(wakeup) => {
                 *context.wakeup.borrow_mut() = Some(wakeup);
@@ -1341,6 +1540,10 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             Value::Unit
         }
         Operation::MapMmio(address, bytes, callback, fast_reads) => {
+            context
+                .callback_addresses
+                .borrow_mut()
+                .insert(callback, (address, bytes as u64));
             let data = context.callback_context(callback);
             let callbacks = Mmio {
                 read: mmio_read,
@@ -1623,6 +1826,23 @@ impl CpuWorker {
             .set(id.checked_add(1).ok_or("callback identity overflow")?);
         Ok(id)
     }
+
+    /// Merge a domain report the worker sent with a run event.
+    fn record_domain(&self, report: DomainReport) {
+        if !self.domain_adopted.get() {
+            return;
+        }
+        let mut slot = self.domain_report.borrow_mut();
+        match slot.as_mut() {
+            Some(accumulated) => {
+                accumulated.effects.extend(report.effects);
+                accumulated.wakes.extend(report.wakes);
+                accumulated.next_event = report.next_event;
+                accumulated.now = report.now;
+            }
+            None => *slot = Some(report),
+        }
+    }
     fn service_callback(&self, callback: usize, call: CallbackCall) -> CallbackResult {
         if let CallbackCall::MProfile(observation) = call {
             let Some(callback) = self.mprofile_batch.get() else {
@@ -1831,7 +2051,9 @@ impl CpuWorker {
                 progress,
                 pc,
                 pstate,
+                domain,
             } => {
+                self.record_domain(domain);
                 if self.pending_callback.borrow().is_some() {
                     return Err(ExecutionError::Backend(
                         "Unicorn worker sent a second callback before the first was serviced"
@@ -1856,7 +2078,9 @@ impl CpuWorker {
                 progress,
                 pc,
                 pstate,
+                domain,
             } if id == run.sequence() => {
+                self.record_domain(domain);
                 self.running.set(false);
                 self.mprofile_batch.set(None);
                 self.stopped_progress.set(progress);
@@ -1986,6 +2210,54 @@ impl Cpu for CpuWorker {
     }
     fn set_guest_clock(&self, clock: Clock) -> Result<(), String> {
         self.unit(Operation::SetGuestClock(clock))
+    }
+    fn set_domain_anchor(&self, anchor: Option<DomainAnchor>) {
+        self.domain_anchor.set(anchor);
+    }
+    fn owns_domain_thread(&self) -> bool {
+        self.external_mprofile
+    }
+    fn adopt_domain(
+        &self,
+        service: Box<dyn DomainService>,
+        windows: Vec<DomainWindow>,
+        core: usize,
+    ) -> Result<(), String> {
+        if self.running.get() {
+            return Err("device domain requires a stopped processor".into());
+        }
+        let (reply, response) = mpsc::channel();
+        self.commands
+            .send(Message::AdoptDomain {
+                service,
+                windows,
+                core,
+                anchor: self.domain_anchor.get(),
+                reply,
+            })
+            .map_err(|_| "Unicorn CPU worker disconnected")?;
+        response
+            .recv()
+            .map_err(|_| "Unicorn CPU worker reply disconnected")??;
+        self.domain_adopted.set(true);
+        Ok(())
+    }
+    fn take_domain_report(&self) -> Option<DomainReport> {
+        self.domain_report.borrow_mut().take()
+    }
+    fn domain_request(&self, request: Box<dyn Any + Send>) -> Result<Box<dyn Any + Send>, String> {
+        let (reply, response) = mpsc::channel();
+        self.commands
+            .send(Message::Domain { request, reply })
+            .map_err(|_| "Unicorn CPU worker disconnected")?;
+        response
+            .recv()
+            .map_err(|_| "Unicorn CPU worker reply disconnected")?
+    }
+    fn domain_notice(&self, notice: Box<dyn Any + Send>) -> Result<(), String> {
+        self.commands
+            .send(Message::DomainNotice(notice))
+            .map_err(|_| "Unicorn CPU worker disconnected".into())
     }
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String> {
         let pc_width = if self.model == Model::ArmV8A { 8 } else { 4 };
@@ -2275,6 +2547,7 @@ impl Cpu for CpuWorker {
                 id,
                 result,
                 tighten,
+                domain: self.domain_anchor.get(),
                 applied,
             })
             .is_err()
@@ -2316,6 +2589,7 @@ impl Cpu for CpuWorker {
                 id,
                 result: CallbackResult::Error,
                 tighten: None,
+                domain: None,
                 applied: None,
             })
             .is_err()

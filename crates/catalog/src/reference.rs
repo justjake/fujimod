@@ -5372,6 +5372,7 @@ mod layout_tests {
             parent_block_id: None,
             processor_core_id: None,
             clock_id: None,
+            domain: None,
             views: vec![],
             interrupts: vec![],
             device: None,
