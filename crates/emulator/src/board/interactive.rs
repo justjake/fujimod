@@ -162,7 +162,11 @@ impl Entry {
     /// the flags for its next round strands a peer that set its flag but has
     /// not yet read the others (XP5 cross-core cache maintenance).
     fn stops_peers(&self) -> bool {
-        self.pending || self.failed || (self.done && self.watch_or_observer_stop)
+        self.pending || self.ends_segment()
+    }
+    /// A failure, watch or host stop: every peer pauses and the segment ends.
+    fn ends_segment(&self) -> bool {
+        self.failed || (self.done && self.watch_or_observer_stop)
     }
 }
 
@@ -474,6 +478,41 @@ impl Board {
             let mut running = false;
             for entry in entries.iter_mut().filter(|entry| !entry.done) {
                 running |= self.poll_turn(entry, &mut error);
+            }
+            // A peer's device access is served in place, as the inline core's
+            // own accesses are, while the other peers keep running: on the
+            // camera an access stalls only the accessing core.
+            if !barrier && error.is_none() && !entries.iter().any(Entry::ends_segment) {
+                let mut served = false;
+                for entry in entries.iter_mut().filter(|entry| entry.pending) {
+                    entry.pending = false;
+                    served = true;
+                    let mut state = self.state.borrow_mut();
+                    if let Err(e) = self.settle_interactive_entry(&mut state, entry, None) {
+                        error.get_or_insert(e);
+                        break;
+                    }
+                    match schedule::Slice::new(
+                        entry.core,
+                        state.instructions[entry.core],
+                        quantum,
+                        quantum,
+                    ) {
+                        Ok(slice) => state.active_slice = Some(slice),
+                        Err(e) => {
+                            error.get_or_insert(e);
+                            break;
+                        }
+                    }
+                    drop(state);
+                    let result = self.cpus[entry.core].service_pending_callback(entry.token);
+                    self.state.borrow_mut().active_slice = None;
+                    if let Err(e) = result {
+                        error.get_or_insert_with(|| e.to_string());
+                        break;
+                    }
+                }
+                running |= served;
             }
             if !barrier && (error.is_some() || entries.iter().any(Entry::stops_peers)) {
                 barrier = true;
