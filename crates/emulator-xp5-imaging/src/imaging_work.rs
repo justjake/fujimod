@@ -109,7 +109,6 @@ struct State {
     regs: BTreeMap<u64, u32>,
     pending: u32,
     irq_enable: u32,
-    reset_generation: u64,
     frame_generation: u64,
     reset_deadline: Option<u64>,
     frame_deadline: Option<u64>,
@@ -638,13 +637,12 @@ impl Device for Work {
                     self.cancel_frame();
                     self.state.pending = 0;
                     self.state.regs.insert(4, 0);
-                    self.state.reset_generation = self.state.reset_generation.wrapping_add(1);
                     let Some(at) = cx.now().checked_add(100_000) else {
                         cx.fail("imaging reset deadline overflow");
                         return;
                     };
+                    // Reset completion only affects checks of readiness.
                     self.state.reset_deadline = Some(at);
-                    cx.schedule(at, self.state.reset_generation);
                     self.irq(cx);
                 } else {
                     self.state.reset_deadline = None;
@@ -676,9 +674,7 @@ impl Device for Work {
         }
     }
     fn event(&mut self, cx: &mut Cx<'_>, token: u64) {
-        if (token & (1 << 63) == 0 && token == self.state.reset_generation)
-            || (token & (1 << 63) != 0 && token & !(1 << 63) == self.state.frame_generation)
-        {
+        if token == (self.state.frame_generation | (1 << 63)) {
             self.advance(cx);
         }
     }
@@ -707,16 +703,11 @@ impl Device for Work {
         }
     }
     fn next_deadline(&self, _: u64) -> Option<u64> {
-        self.state
-            .reset_deadline
-            .into_iter()
-            .chain(self.state.frame_deadline)
-            .min()
+        self.state.frame_deadline
     }
     fn poll_stable(&self, address: u64, size: u8) -> bool {
-        // The ready word follows the reset deadline, and a retained word its
-        // last write: both change only at a write or at a deadline above.
-        size == 4 && address == self.base
+        // A reset in progress can change the ready word between accesses.
+        size == 4 && address == self.base && self.ready()
     }
     fujimod_emulator_devices::checkpoint_fields!(state: State);
     fn save(&self) -> Value {
@@ -1038,10 +1029,20 @@ mod reset_tests {
         assert_eq!(work.read(&mut cx, BASE, 4), 1);
         work.write(&mut cx, BASE, 4, 0);
         assert_eq!(work.read(&mut cx, BASE, 4), 0);
+        assert_eq!(work.next_deadline(0), None);
+        assert!(!work.poll_stable(BASE, 4));
         assert!(cx.refusal().is_none());
+
+        let mut saved = work.save();
+        saved["state"]["reset_generation"] = 1.into();
+        work.restore(&saved).unwrap();
+        host.now = 99_999;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        assert_eq!(work.read(&mut cx, BASE, 4), 0);
         host.now = 100_000;
         let mut cx = Cx::new(&mut host, 0, 0, 0);
         assert_eq!(work.read(&mut cx, BASE, 4), 1);
+        assert!(work.poll_stable(BASE, 4));
         // Read-modify-write of +4 bit 0 in both directions.
         let word = work.read(&mut cx, BASE + 4, 4);
         work.write(&mut cx, BASE + 4, 4, word | 1);
@@ -1051,6 +1052,7 @@ mod reset_tests {
         assert_eq!(work.read(&mut cx, BASE + 4, 4), 0);
         assert!(cx.refusal().is_none());
         assert!(host.irqs.is_empty());
+        assert!(host.events.is_empty());
     }
     #[test]
     fn reset_gate_control_word_at_8_is_a_plain_read_modify_write_word() {
