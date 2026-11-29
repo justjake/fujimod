@@ -437,7 +437,8 @@
       "manual_page": 5,
       "short_name": "FOCUS",
       "connection_ids": [
-        "controls-gpio-7-7"
+        "controls-gpio-7-7",
+        "controls-contacts-7-3-7-4-7-5-7-6"
       ],
       "assignable": false,
       "pushable": true,
@@ -446,10 +447,26 @@
       "behavior": {
         "kind": "pad",
         "directions": {
-          "up": null,
-          "down": null,
-          "left": null,
-          "right": null
+          "up": {
+            "kind": "debug_key",
+            "name": "8DIR_U"
+          },
+          "down": {
+            "kind": "debug_key",
+            "name": "8DIR_D"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "8DIR_L"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "8DIR_R"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "8DIR_PUSH"
         }
       }
     },

@@ -2066,7 +2066,8 @@
       "event": 62,
       "debug_key": "8DIR_D",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.down"
       },
       "scanner": {
         "index": 9,
@@ -2078,14 +2079,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          true,
+          true,
+          false,
+          true
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-10",
       "event": 64,
       "debug_key": "8DIR_L",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.left"
       },
       "scanner": {
         "index": 10,
@@ -2097,14 +2109,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          true,
+          false,
+          true,
+          true
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-11",
       "event": 60,
       "debug_key": "8DIR_R",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.right"
       },
       "scanner": {
         "index": 11,
@@ -2116,14 +2139,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          false,
+          true,
+          true,
+          true
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-12",
       "event": 58,
       "debug_key": "8DIR_U",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.up"
       },
       "scanner": {
         "index": 12,
@@ -2135,7 +2169,17 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-13",
@@ -2154,7 +2198,17 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          false,
+          true,
+          true,
+          false
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-14",
@@ -2173,7 +2227,17 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          false,
+          true,
+          false,
+          true
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-15",
@@ -2192,7 +2256,17 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          true,
+          false,
+          true,
+          false
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-16",
@@ -2211,14 +2285,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          true,
+          false,
+          false,
+          true
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-17",
       "event": 66,
       "debug_key": "8DIR_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick"
       },
       "scanner": {
         "index": 17,
