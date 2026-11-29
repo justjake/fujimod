@@ -1398,6 +1398,8 @@ pub struct XppSdHost {
     pub size: u64,
     /// Ticks of one command or data transfer.
     pub transfer_ticks: u64,
+    /// Offset of the vendor update port before the SDHCI bank.
+    pub update_offset: u64,
 }
 
 /// X-Processor 4 SD host: one standard SDHCI register bank at the window base.

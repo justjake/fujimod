@@ -457,6 +457,8 @@ pub enum BlockDevice {
     XppSd {
         /// Offset of the SDHCI bank inside the window.
         register_offset: u64,
+        /// Offset of the vendor update port before the SDHCI bank.
+        update_offset: u64,
         /// SD channel of the reset-gate line.
         reset_channel: u64,
         /// Ticks for one transfer.

@@ -593,6 +593,7 @@ fn block_register_layouts(
             )),
             BlockDevice::XppSd {
                 register_offset,
+                update_offset,
                 reset_channel,
                 transfer_ticks,
                 clock_ticks,
@@ -612,6 +613,7 @@ fn block_register_layouts(
                     reset_ticks: *reset_ticks,
                     size: block.size,
                     transfer_ticks: *transfer_ticks,
+                    update_offset: *update_offset,
                 });
             }
             BlockDevice::H264Encoder { run_ticks, basis } => {
@@ -1072,6 +1074,10 @@ fn selected_sd_hosts<'a>(
             || host.base != 0xfff92000 + 0x1000 * channel
             || host.size != 0x1000
             || host.register_offset != if channel == 0 { 0x200 } else { 0x100 }
+            || !fujimod_emulator_xpp::sd::valid_update_offset(
+                host.register_offset,
+                host.update_offset,
+            )
             || [host.transfer_ticks, host.clock_ticks, host.reset_ticks]
                 .iter()
                 .any(|ticks| !(1..=1 << 32).contains(ticks))
@@ -1613,7 +1619,7 @@ fn nodes(
             json!({
                 "kind": "sd",
                 "options": {
-                    "base": sd.base, "register_offset": sd.register_offset,
+                    "base": sd.base, "register_offset": sd.register_offset, "update_offset": sd.update_offset,
                     "transfer_ticks": sd.transfer_ticks, "clock_ticks": sd.clock_ticks,
                     "reset_ticks": sd.reset_ticks, "rca": card.rca, "ram_bytes": ram_bytes,
                     "high_speed": card.high_speed, "ram_banks": ram_banks,
@@ -1896,13 +1902,14 @@ mod tests {
             },
         )
         .unwrap();
-        for (name, base, offset, irq, reset) in [
-            ("sd", 0xfff92000_u64, 0x200, 83, 0),
-            ("sd1", 0xfff93000, 0x100, 84, 1),
+        for (name, base, offset, update, irq, reset) in [
+            ("sd", 0xfff92000_u64, 0x200, 0x10, 83, 0),
+            ("sd1", 0xfff93000, 0x100, 0xb0, 84, 1),
         ] {
             let sd = node(&assembly.devices, name);
             assert_eq!(sd["options"]["base"], base);
             assert_eq!(sd["options"]["register_offset"], offset);
+            assert_eq!(sd["options"]["update_offset"], update);
             assert_eq!(sd["irq"], irq);
             assert_eq!(sd["reset_channel"], reset);
         }

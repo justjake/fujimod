@@ -2993,11 +2993,18 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "update_offset": {
+              "description": "Offset of the vendor update port before the SDHCI bank.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "model",
             "register_offset",
+            "update_offset",
             "reset_channel",
             "transfer_ticks",
             "clock_ticks",

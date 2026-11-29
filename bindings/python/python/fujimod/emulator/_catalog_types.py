@@ -714,6 +714,7 @@ class BlockDeviceVariant46(TypedDict, total=False):
     reset_channel: Required[int]
     reset_ticks: Required[int]
     transfer_ticks: Required[int]
+    update_offset: Required[int]
 
 
 class BlockDeviceVariant47(TypedDict, total=False):
