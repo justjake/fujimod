@@ -5,6 +5,7 @@
   "base": 4287791104,
   "size": 4096,
   "kind": "address-window",
+  "domain": "m4",
   "interrupts": [
     {
       "output": "channel2",

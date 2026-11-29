@@ -706,6 +706,7 @@ pub fn windows_from_blocks(
                 base: block.base,
                 size: block.size,
                 kind: kind.to_owned(),
+                domain: block.domain.clone(),
                 options,
             });
         }
@@ -726,6 +727,7 @@ pub fn windows_from_blocks(
             base: address,
             size: 4,
             kind: "discarded-read".into(),
+            domain: None,
             options: Default::default(),
         });
     }
@@ -2572,6 +2574,7 @@ pub fn assemble_devices(
         ))
     };
     xp5_board::register_all(&mut graph, &windows, &mut resources, &mut unknown)?;
+    assign_window_domains(&mut graph, &windows)?;
     xp5_board::sd::require_hosts(&resources.sd)?;
     if !resources.displays.is_empty() {
         return Err("XP5 profile has unused display configurations".into());
@@ -2671,13 +2674,23 @@ pub fn assemble_devices(
         .find(|window| window.kind == "hdmi-transmitter")
         .map(|window| graph.at(window.base))
         .transpose()?;
-    let bus = Bus::from_graph(mode, graph)?;
+    let bus = Bus::from_graph_one_bus(mode, graph)?;
     Ok(DeviceAssembly {
         contacts,
         bus,
         inputs: crate::session::Inputs::new(resources.pins, gpio_devices, usb, hdmi),
         nodes,
     })
+}
+
+/// Apply the device domains the catalog assigns to the graph's windows.
+fn assign_window_domains(graph: &mut DeviceGraph, windows: &[DeviceWindow]) -> Result<(), String> {
+    for window in windows {
+        if let Some(domain) = &window.domain {
+            graph.assign_domain(window.base, window.size, domain)?;
+        }
+    }
+    Ok(())
 }
 
 /// One caller-supplied initial memory region for an XP5 run.
@@ -2779,6 +2792,113 @@ pub fn open(
         recording_frames: Default::default(),
     };
     Ok((session, assembly.inputs))
+}
+
+#[cfg(test)]
+mod domain_selection_tests {
+    use super::{assign_window_domains, device_windows};
+    use fujimod_catalog_resolution::ResolvedConfiguration;
+    use fujimod_emulator::board::bus::{Bus, Mode};
+    use fujimod_emulator_devices::graph::{DeviceGraph, DeviceWindow};
+
+    fn xt5_windows() -> Vec<DeviceWindow> {
+        let resolved = ResolvedConfiguration::bundled("xt5-431").unwrap();
+        device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap()
+    }
+
+    fn graph(windows: &[DeviceWindow]) -> DeviceGraph {
+        let mut resources = crate::board::Resources {
+            sd: Default::default(),
+            counting_dial: None,
+            adc_samples: None,
+            pins: fujimod_emulator_devices::xp5::pins::Pins::shared(),
+            clocks: fujimod_emulator_devices::xp5::panel_clocks::Clocks::new(),
+            companion: Some(crate::board::Companion {
+                pins: fujimod_emulator_xp5_io::mailbox::Pins {
+                    companion: 4,
+                    request: 0,
+                    control: 0,
+                    reply: 0,
+                    status: 0,
+                    fault: 0,
+                },
+                channel: Default::default(),
+            }),
+            storage: None,
+            displays: Default::default(),
+            pwm: Default::default(),
+        };
+        let mut graph = DeviceGraph::new();
+        let mut unknown =
+            |window: &DeviceWindow| Err(format!("unknown {} at {:#x}", window.kind, window.base));
+        crate::board::register_all(&mut graph, windows, &mut resources, &mut unknown).unwrap();
+        assign_window_domains(&mut graph, windows).unwrap();
+        graph
+    }
+
+    #[test]
+    fn xt5_431_puts_exactly_the_m4_group_in_the_domain_bus() {
+        let all = xt5_windows();
+        let mut tagged = all
+            .iter()
+            .filter_map(|window| {
+                window
+                    .domain
+                    .as_deref()
+                    .map(|domain| (window.base, window.kind.as_str(), domain))
+            })
+            .collect::<Vec<_>>();
+        tagged.sort_unstable();
+        assert_eq!(
+            tagged,
+            [
+                (0xff90_7000, "gpio", "m4"),
+                (0xff90_9000, "timer-extended", "m4"),
+                (0xff90_b000, "gpio-port3", "m4"),
+                (0xff90_e500, "dma-request-routing", "m4"),
+                (0xff90_e748, "dma-address-high", "m4"),
+                (0xff91_0000, "pl022", "m4"),
+                (0xff91_1000, "pl022", "m4"),
+                (0xff91_2000, "pl022", "m4"),
+                (0xff91_7000, "pl022", "m4"),
+                (0xff91_9000, "pl022", "m4"),
+                (0xff92_8000, "input-capture", "m4"),
+                (0xff92_9000, "input-capture", "m4"),
+                (0xff93_0000, "general-dma", "m4"),
+            ]
+        );
+        let windows = all
+            .into_iter()
+            .filter(|window| window.domain.as_deref() == Some("m4"))
+            .collect::<Vec<_>>();
+        let buses = Bus::from_graph(Mode::Strict, graph(&windows)).unwrap();
+        assert_eq!(buses.domains.keys().collect::<Vec<_>>(), ["m4"]);
+        let m4 = buses.domains.get("m4").unwrap().device_inventory();
+        let mut expected = vec![
+            (Some(0xff90_7000), "gpio-ports"),
+            (Some(0xff90_9000), "soc-extended-timers"),
+            (Some(0xff90_b000), "gpio-port3"),
+            (Some(0xff91_0000), "xp5-x-mount-lens"),
+            (Some(0xff91_1000), "pl022"),
+            (Some(0xff91_2000), "pl022"),
+            (Some(0xff91_7000), "pl022"),
+            (Some(0xff91_9000), "pl022"),
+            (Some(0xff92_8000), "input-capture"),
+            (Some(0xff92_9000), "input-capture"),
+        ];
+        for bank in 0..8 {
+            expected.push((Some(0xff93_0000 + bank * 0x1000), "xdmac-pair"));
+        }
+        expected.push((Some(0xff90_e500), "dma-request-routing"));
+        expected.push((Some(0xff90_e748), "dma-address-high"));
+        assert_eq!(m4, expected);
+        // The DMA controller's retained word sits outside the bank block and
+        // stays on the shared bus.
+        assert_eq!(
+            buses.shared.device_inventory(),
+            [(Some(0xff90_e560), "general-dma-global")]
+        );
+    }
 }
 
 #[cfg(test)]

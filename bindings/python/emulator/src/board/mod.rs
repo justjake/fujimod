@@ -812,7 +812,8 @@ impl Board {
                 "Python devices supplied for nodes that do not select an adapter",
             ));
         }
-        let mut bus = Bus::from_graph(mode, built.graph).map_err(error)?;
+        let bus = Bus::from_graph(mode, built.graph).map_err(error)?;
+        let mut bus = bus.shared;
         bus.continue_refusals(continue_refusals).map_err(error)?;
         let mut board = graph
             .build(factory::Options::new(engine), bus, None)

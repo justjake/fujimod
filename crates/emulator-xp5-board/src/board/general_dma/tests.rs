@@ -12,6 +12,7 @@ fn window(base: u64, size: u64, kind: &str, options: serde_json::Value) -> Devic
         base,
         size,
         kind: kind.into(),
+        domain: None,
         options: serde_json::from_value(options).unwrap(),
     }
 }

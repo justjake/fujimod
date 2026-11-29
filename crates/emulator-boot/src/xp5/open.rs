@@ -520,6 +520,7 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
         base: 0xff90_e000,
         size: 4,
         kind: "boot-control".into(),
+        domain: None,
         options,
     });
     let mut fragment = rom_start::Fragment::bundled()?;

@@ -5,6 +5,7 @@
   "base": 4287655936,
   "size": 4096,
   "kind": "gpio",
+  "domain": "m4",
   "interrupts": [
     {
       "output": "port0-pin0",

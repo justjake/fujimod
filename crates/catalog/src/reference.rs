@@ -1046,6 +1046,12 @@ pub struct SocBlock {
     /// Clock domain supplying this block, when specified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_id: Option<String>,
+    /// Device domain that serves this block, when the design assigns one.
+    ///
+    /// A domain is a separate bus in the emulator; the shared board bus keeps
+    /// every block without this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     /// Per-core addresses where processors see this block.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<SocBlockView>,

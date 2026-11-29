@@ -1681,7 +1681,7 @@ fn open_prepared_epoch(
         epoch.as_ref().map_or(0, |e| e.0),
         &mut RefuseAdapters,
     )?;
-    let bus = Bus::from_graph(mode, built.graph)?;
+    let bus = Bus::from_graph(mode, built.graph)?.shared;
     let mut options = factory::Options::new(prepared.execution_policy.engine);
     if epoch.is_none()
         && let Some(byte) = ram_fill

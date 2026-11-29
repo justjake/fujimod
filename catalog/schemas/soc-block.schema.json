@@ -3999,6 +3999,13 @@
       ],
       "description": "Device model and its typed parameters, when declared."
     },
+    "domain": {
+      "description": "Device domain that serves this block, when the design assigns one.\n\nA domain is a separate bus in the emulator; the shared board bus keeps\nevery block without this field.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "evidence": {
       "description": "How the block's facts were established.",
       "items": {
