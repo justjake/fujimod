@@ -44,6 +44,8 @@ pub(crate) struct Domain {
     outbound: BTreeMap<usize, Vec<usize>>,
     pending: Vec<PendingEffect>,
     proxy: u64,
+    /// When the board's live proxy entry fires, if one is queued.
+    proxy_at: Option<u64>,
 }
 
 /// The domain's devices before the board timeline exists.
@@ -138,6 +140,7 @@ impl Domain {
             outbound,
             pending: Vec::new(),
             proxy: 0,
+            proxy_at: None,
         };
         domain.deadlines = vec![None; domain.bus.len()];
         domain.generations = vec![0; domain.bus.len()];
@@ -280,9 +283,11 @@ impl Domain {
         self.generations.clone_from(&saved.generations);
         self.pending.clone_from(&saved.pending);
         self.proxy = saved.proxy;
+        self.proxy_at = None;
         board.cancel_target(Target::DomainEvent);
         if let Some(event) = self.timeline.next_event() {
             board.schedule(Target::DomainEvent, event.at, self.proxy)?;
+            self.proxy_at = Some(event.at);
         }
         Ok(())
     }
@@ -376,8 +381,16 @@ impl Domain {
         self.proxy
     }
 
+    /// Requeue the board's proxy entry unconditionally.
     pub(super) fn synchronize_proxy(&mut self, board: &mut Timeline) -> Result<(), String> {
-        synchronize_proxy(board, &self.timeline, &mut self.proxy)
+        board.cancel_target(Target::DomainEvent);
+        self.proxy_at = None;
+        synchronize_proxy(board, &self.timeline, &mut self.proxy, &mut self.proxy_at)
+    }
+
+    /// The board popped the live proxy entry.
+    pub(super) fn proxy_fired(&mut self) {
+        self.proxy_at = None;
     }
 
     fn with_services<T>(
@@ -392,6 +405,7 @@ impl Domain {
             generations,
             pending,
             proxy,
+            proxy_at,
             ..
         } = self;
         let mut services = DomainServices {
@@ -401,24 +415,37 @@ impl Domain {
             generations,
             pending,
             proxy,
+            proxy_at,
         };
         f(&mut services, bus)
     }
 }
 
 /// Point the board's proxy target at the domain's next queued event.
+///
+/// Nothing changes while the live entry already fires at that time. A later
+/// entry left behind by an earlier one is skipped by its stale token; an
+/// earlier one is removed so it cannot end a run before anything is due.
 fn synchronize_proxy(
     board: &mut Timeline,
     domain: &Timeline,
     proxy: &mut u64,
+    proxy_at: &mut Option<u64>,
 ) -> Result<(), String> {
-    board.cancel_target(Target::DomainEvent);
+    let at = domain.next_event().map(|event| event.at);
+    if at == *proxy_at && at.is_some() {
+        return Ok(());
+    }
+    if proxy_at.is_some_and(|live| at.is_none_or(|at| at > live)) {
+        board.cancel_target(Target::DomainEvent);
+    }
     *proxy = proxy.wrapping_add(1);
     if *proxy == 0 {
         *proxy = 1;
     }
-    if let Some(event) = domain.next_event() {
-        board.schedule(Target::DomainEvent, event.at, *proxy)?;
+    *proxy_at = at;
+    if let Some(at) = at {
+        board.schedule(Target::DomainEvent, at, *proxy)?;
     }
     Ok(())
 }
@@ -456,6 +483,7 @@ struct DomainServices<'a, 'b> {
     generations: &'a mut [u64],
     pending: &'a mut Vec<PendingEffect>,
     proxy: &'a mut u64,
+    proxy_at: &'a mut Option<u64>,
 }
 
 impl DomainServices<'_, '_> {
@@ -493,7 +521,7 @@ impl DomainServices<'_, '_> {
     }
 
     fn sync_proxy(&mut self, _bus: &mut Bus) -> Result<(), String> {
-        synchronize_proxy(self.board.timeline, self.timeline, self.proxy)
+        synchronize_proxy(self.board.timeline, self.timeline, self.proxy, self.proxy_at)
     }
 }
 

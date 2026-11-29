@@ -3592,9 +3592,13 @@ impl State {
             }
             let (id, token) = match event.target {
                 Target::DomainEvent => {
-                    if self.domain.as_ref().map(domain::Domain::proxy_token) != Some(event.token) {
+                    let Some(domain) = self.domain.as_mut() else {
+                        continue;
+                    };
+                    if domain.proxy_token() != event.token {
                         continue;
                     }
+                    domain.proxy_fired();
                     self.fire_domain(cpus)?;
                     self.relay_domain_links(cpus)?;
                     self.refresh_processors()?;
