@@ -38,6 +38,7 @@
 
 .sdk-markdown th {
   color: #f5f5f7;
+  overflow-wrap: normal;
 }
 
 .sdk-inline-code {
