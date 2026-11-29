@@ -40,9 +40,9 @@ const LOOKS = {
   fujimod: `
     ${POPUP}
     --m-column: #080808; --m-column-edge: inset -1px 0 0 #000, inset -2px 0 0 rgb(255 255 255 / 0.1);
-    --m-rail: #1a1a1a; --m-rail-edge: inset -1px 0 0 #000, inset -2px 0 0 #323234;
+    --m-rail: #080808; --m-rail-edge: inset -1px 0 0 #000, inset -2px 0 0 #323234;
     --m-panel: linear-gradient(#1b1b1b, #0e0e0e);
-    --m-group: transparent; --m-group-edge: none; --m-group-gap: 0px; --m-group-margin: -6px;
+    --m-group: transparent; --m-group-edge: none; --m-group-gap: 0px; --m-group-margin: -6px; --m-group-margin-end: -4px;
     --m-cell: #161616; --m-cell-edge: inset 0 1px 0 #282828, inset 0 -2px 0 #000, inset -1px 0 0 #000;
     --m-chip: linear-gradient(#3a3a3a, #262626); --m-chip-edge: inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 -1px 0 rgb(0 0 0 / 0.7), 0 1px 2px rgb(0 0 0 / 0.6);
     --m-track: linear-gradient(#262626, #1a1a1a); --m-track-edge: inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 -1px 0 rgb(0 0 0 / 0.8), 0 1px 0 rgb(0 0 0 / 0.9);

@@ -27,11 +27,20 @@ const REVIEW_STATES: { id: string; title: string; state: UnifiedState }[] = [
   },
   {
     id: 'recipe-open',
-    title: 'Recipe opened: its file as a grid of menu rows',
+    title: 'Custom settings opened: the file as a grid of menu rows',
     state: createInitialState({
       collapsed: { ...ALL_OPEN, film: true },
       recipe: { ...createInitialState().recipe, shadow: 4 },
       focus: { kind: 'recipe', item: 'save' },
+    }),
+  },
+  {
+    id: 'setting-control',
+    title: 'Setting control: the settings these custom settings carry',
+    state: createInitialState({
+      collapsed: { ...ALL_OPEN, film: true },
+      focus: { kind: 'recipe', item: 'control' },
+      control: { at: 2 },
     }),
   },
   {

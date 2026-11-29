@@ -274,12 +274,12 @@ export function Keyboard(props: { s: UnifiedState; t: Typing; update: (s: Unifie
   const title = () => {
     switch (t().target) {
       case 'recipe-name':
-        return 'RENAME RECIPE';
+        return 'EDIT CUSTOM NAME';
       case 'recipe-author':
       case 'film-author':
         return 'ENTER AUTHOR INFO';
       case 'recipe-saveas':
-        return 'SAVE NEW RECIPE';
+        return 'SAVE NEW CUSTOM SETTINGS';
       case 'film-name':
         return 'RENAME FILM SIMULATION';
       case 'film-saveas':
@@ -289,12 +289,12 @@ export function Keyboard(props: { s: UnifiedState; t: Typing; update: (s: Unifie
   const fieldLabel = () => {
     switch (t().target) {
       case 'recipe-name':
-        return 'RECIPE NAME';
+        return 'CUSTOM NAME';
       case 'recipe-author':
       case 'film-author':
         return 'AUTHOR';
       case 'recipe-saveas':
-        return 'NEW RECIPE NAME';
+        return 'NEW CUSTOM NAME';
       case 'film-name':
         return 'FILM SIMULATION NAME';
       case 'film-saveas':
