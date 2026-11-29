@@ -4,8 +4,7 @@
 //! supplies the domain itself. Everything here is expressed in physical
 //! addresses, guest entries and opaque requests so the device models stay out
 //! of the backend crates.
-use crate::Clock;
-use crate::FastMmioRead;
+use crate::{Clock, Cpu, Exit, FastMmioRead, MProfileAction, MProfileObservation};
 use std::any::Any;
 
 /// Where a domain on a processor thread places its clock.
@@ -70,7 +69,22 @@ pub trait DomainService: Send {
     /// Move the domain's clock to the given time and fire every due event.
     fn advance(&mut self, at: Clock) -> Result<(), String>;
     /// Serve one access. Reads return the device word; writes return zero.
-    fn access(&mut self, access: DomainAccess) -> Result<u64, String>;
+    fn access(&mut self, cpu: &dyn Cpu, access: DomainAccess) -> Result<u64, String>;
+    /// Settle the local architectural controller and bound the next native
+    /// batch by the first deadline on this thread.
+    fn prepare_batch(&mut self, cpu: &dyn Cpu, at: Clock, cap: u64) -> Result<(u64, u64), String>;
+    /// Handle an architectural observation on the processor thread.
+    fn observe(
+        &mut self,
+        cpu: &dyn Cpu,
+        at: Clock,
+        observation: MProfileObservation,
+    ) -> Result<MProfileAction, String>;
+    /// Apply local architectural exits and report a processor wait.
+    fn finish_batch(&mut self, cpu: &dyn Cpu, exit: Exit) -> Result<Exit, String>;
+    /// Invalidate reservations for a guest store when the owner only needs
+    /// the store observer to maintain the exclusive monitors.
+    fn note_store(&mut self, address: u64, size: usize) -> Result<(), String>;
     /// Take the effects, wakes and position accumulated so far.
     fn report(&mut self) -> DomainReport;
     /// Run one owner request and return its reply.

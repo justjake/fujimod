@@ -8,6 +8,23 @@ use crate::architecture::mprofile;
 use crate::architecture::mprofile::nvic::Nvic;
 use fujimod_emulator_cpu::{Access, Cpu, Register, arm, exclusive};
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// One architectural controller shared by the board and, for a threaded
+/// domain, its processor. Register and memory access on the board side must
+/// only take place while that processor is stopped or parked in a callback.
+#[derive(Clone)]
+pub(super) struct SharedProfile(Arc<Mutex<Profile>>);
+
+impl SharedProfile {
+    pub(super) fn new(profile: Profile) -> Self {
+        Self(Arc::new(Mutex::new(profile)))
+    }
+
+    pub(super) fn lock(&self) -> MutexGuard<'_, Profile> {
+        self.0.lock().unwrap_or_else(|error| error.into_inner())
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -534,7 +551,12 @@ impl Profile {
         self.before_instruction(cpu, pc, word)
     }
 
-    fn take_pending(&mut self, cpu: &dyn Cpu, pc: u64, idle: bool) -> Result<bool, String> {
+    pub(super) fn take_pending(
+        &mut self,
+        cpu: &dyn Cpu,
+        pc: u64,
+        idle: bool,
+    ) -> Result<bool, String> {
         self.ready = !idle && self.pending();
         // Without a ready exception the mask registers cannot select one.
         if self.ready
@@ -554,7 +576,12 @@ impl Profile {
         Ok(false)
     }
 
-    fn before_instruction(&mut self, cpu: &dyn Cpu, pc: u64, word: u16) -> Result<Entry, String> {
+    pub(super) fn before_instruction(
+        &mut self,
+        cpu: &dyn Cpu,
+        pc: u64,
+        word: u16,
+    ) -> Result<Entry, String> {
         // Only the encodings handled below need the condition state; every
         // other instruction executes natively whether or not it passes.
         if !super::mprofile_blocks::observed(word) {

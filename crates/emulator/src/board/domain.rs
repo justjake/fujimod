@@ -60,7 +60,7 @@ pub(crate) struct Remote {
     written: Vec<(u64, usize)>,
     /// The next domain event the owner still has to queue, as the thread
     /// reported it.
-    next: Option<u64>,
+    next: Option<Option<u64>>,
     /// Whether the domain bus allows instruction-loop windows.
     loop_window: bool,
 }
@@ -157,25 +157,25 @@ impl Remote {
         );
         self.wakes.extend(report.wakes);
         self.written.extend(report.written);
-        if let Some((at, token)) = report.next_event {
-            self.proxy = token;
-            self.next = Some(at);
-        }
+        self.next = Some(report.next_event.map(|(at, _)| at));
     }
 
     /// Queue the domain's reported next event on the board timeline.
-    fn queue_proxy(&mut self, board: &mut dyn Proxy) -> Result<(), String> {
+    fn queue_proxy(&mut self, board: &mut Timeline) -> Result<(), String> {
         let Some(at) = self.next.take() else {
             return Ok(());
         };
-        if Some(at) == self.proxy_at {
+        if at == self.proxy_at {
             return Ok(());
         }
-        if self.proxy_at.is_some_and(|live| at > live) {
+        if self.proxy_at.is_some() {
             board.cancel_proxy();
         }
-        self.proxy_at = Some(at);
-        board.schedule_proxy(at, self.proxy)?;
+        self.proxy_at = at;
+        if let Some(at) = at {
+            self.proxy = self.proxy.wrapping_add(1);
+            board.schedule_proxy(at.max(board.now()), self.proxy)?;
+        }
         Ok(())
     }
 }
@@ -440,12 +440,14 @@ impl Service {
 
     /// Merge the report a processor attached to its last run event. This is
     /// cheap: the worker already sent it with the callback.
-    pub(super) fn absorb_cpu(&mut self, cpu: &dyn fujimod_emulator_cpu::Cpu) {
+    pub(super) fn absorb_cpu(&mut self, cpu: &dyn fujimod_emulator_cpu::Cpu) -> bool {
         if let Self::Thread(remote) = self
             && let Some(report) = cpu.take_domain_report()
         {
             remote.absorb_report(report);
+            return true;
         }
+        false
     }
 
     pub(super) fn take_external_wakes(&mut self) -> Vec<usize> {
@@ -614,7 +616,7 @@ impl Service {
 
     /// Queue a threaded domain's reported next event. An inline domain
     /// already keeps its own entry where it services the domain.
-    pub(super) fn refresh_proxy(&mut self, side: &mut dyn Proxy) -> Result<(), String> {
+    pub(super) fn refresh_proxy(&mut self, side: &mut Timeline) -> Result<(), String> {
         match self {
             Self::Inline(_) => Ok(()),
             Self::Thread(remote) => {
@@ -1018,6 +1020,7 @@ impl Domain {
     }
 
     /// Re-queue the domain's changed deadlines and proxy them to the board.
+    #[cfg(test)]
     pub(super) fn reschedule(&mut self, side: &mut dyn Proxy) -> Result<(), String> {
         schedule_deadlines(
             &mut self.timeline,
@@ -1865,7 +1868,7 @@ mod tests {
             vec![crate::board::memory::BusMapping::ram(0, 0x4000)],
         )
         .unwrap();
-        let ram = worker::SharedRam::view(&memory);
+        let ram = worker::SharedRam::view(&memory, Default::default());
         let meta = RemoteMeta::of(&domain);
         let clock = fujimod_emulator_cpu::Clock {
             now: 10,
@@ -1874,7 +1877,7 @@ mod tests {
         };
         let (calls, requests) = std::sync::mpsc::channel();
         let worker_thread = std::thread::spawn(move || {
-            let mut service = worker::WorkerDomain::new(domain, ram, &[], clock);
+            let mut service = worker::WorkerDomain::new(domain, ram, &[], clock, None);
             while let Ok(call) = requests.recv() {
                 match call {
                     Call::Request(request, reply) => {

@@ -15,6 +15,7 @@ fn admit(
     pc: u64,
     remaining: u64,
 ) -> Result<Admission, String> {
+    s.sync_threaded_domain(&board.cpus, core)?;
     if remaining == 0
         || s.scheduler_room(core) == 0
         || s.error.is_some()
@@ -24,17 +25,7 @@ fn admit(
         return Ok(Admission::Stop);
     }
     s.due(&board.cpus)?;
-    // A domain on this processor's thread reports its effects and position at
-    // every observation; the owner applies them before admitting further
-    // instructions.
-    if s.domain
-        .as_ref()
-        .is_some_and(|domain| domain.core() == core)
-    {
-        if let Some(domain) = s.domain.as_mut() {
-            domain.absorb_cpu(cpu);
-        }
-        s.apply_domain_effects(&board.cpus)?;
+    if matches!(s.domain, Some(crate::board::domain::Service::Thread(_))) {
         let published = s.execution_policy == ExecutionPolicy::Interactive
             && crate::board::board_loop_window(s);
         cpu.set_domain_anchor(Some(fujimod_emulator_cpu::domain::DomainAnchor {
@@ -63,9 +54,11 @@ fn admit(
         return Ok(Admission::Stop);
     }
     let idle = settled && s.settled.idle == Some(core);
-    let profile = s.mprofile[core].as_mut().unwrap();
+    let mut profile = s.mprofile[core].as_ref().unwrap().lock();
     let redirected = profile.take_pending(cpu, pc, idle)?;
-    if profile.take_alias_write() {
+    let alias = profile.take_alias_write();
+    drop(profile);
+    if alias {
         s.code_run = RunCode::Unknown;
     }
     if redirected {
@@ -140,10 +133,12 @@ impl Board {
                 let MProfileObservation::Instruction { first, .. } = observation else {
                     return Ok(MProfileAction::Execute);
                 };
-                let profile = s.mprofile[core].as_mut().unwrap();
+                let mut profile = s.mprofile[core].as_ref().unwrap().lock();
                 let entry = profile.before_instruction(cpu, pc, first)?;
                 finish_slice = profile.take_stopped() || matches!(entry, Entry::Wait);
-                if profile.take_alias_write() {
+                let alias = profile.take_alias_write();
+                drop(profile);
+                if alias {
                     s.code_run = RunCode::Unknown;
                 }
                 if matches!(entry, Entry::Execute) {
@@ -174,6 +169,7 @@ impl Board {
             );
             let mut s = self.state.borrow_mut();
             s.sync(cpu, core)?;
+            s.sync_threaded_domain(&self.cpus, core)?;
             if s.error.is_some() {
                 break;
             }
@@ -186,12 +182,15 @@ impl Board {
                     s.mprofile[core]
                         .as_mut()
                         .unwrap()
+                        .lock()
                         .exception_return(cpu, target)?;
                 }
                 Exit::Trap(trap) if matches!(trap.syndrome, thumb::INVSTATE | thumb::NOCP) => {
-                    let profile = s.mprofile[core].as_mut().unwrap();
+                    let mut profile = s.mprofile[core].as_ref().unwrap().lock();
                     profile.usage_fault(cpu, trap.syndrome as u32, trap.virtual_address as u32)?;
-                    if profile.take_alias_write() {
+                    let alias = profile.take_alias_write();
+                    drop(profile);
+                    if alias {
                         s.code_run = RunCode::Unknown;
                     }
                 }

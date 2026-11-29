@@ -191,7 +191,7 @@ impl State {
             outputs: outputs.clone(),
             mprofile: mprofile
                 .iter()
-                .map(|p| p.as_ref().map(|p| p.checkpoint()))
+                .map(|p| p.as_ref().map(|p| p.lock().checkpoint()))
                 .collect(),
             aprofile: aprofile.clone(),
             armv7a: armv7a.clone(),
@@ -233,7 +233,7 @@ impl State {
         self.outputs.clone_from(&saved.outputs);
         for (profile, saved) in self.mprofile.iter_mut().zip(&saved.mprofile) {
             if let (Some(profile), Some(saved)) = (profile, saved) {
-                profile.restore_checkpoint(saved);
+                profile.lock().restore_checkpoint(saved);
             }
         }
         self.aprofile.clone_from(&saved.aprofile);
@@ -377,7 +377,7 @@ impl Board {
         state.decoders.validate_checkpoint(&saved.decoders)?;
         for (profile, saved_profile) in state.mprofile.iter().zip(&saved.saved.mprofile) {
             if let (Some(profile), Some(saved_profile)) = (profile, saved_profile) {
-                profile.validate_checkpoint(saved_profile)?;
+                profile.lock().validate_checkpoint(saved_profile)?;
             }
         }
         for (profile, saved_profile) in state.aprofile.iter().zip(&saved.saved.aprofile) {

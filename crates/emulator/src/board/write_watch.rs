@@ -232,7 +232,7 @@ pub(super) fn observe_store(
 ) -> bool {
     let physical = match &state.mprofile[core] {
         // M-profile aliases resolve to the shared RAM; peripheral stores are not RAM writes.
-        Some(profile) => match profile.physical(physical, size) {
+        Some(profile) => match profile.lock().physical(physical, size) {
             Ok(address) => address,
             Err(_) => return false,
         },

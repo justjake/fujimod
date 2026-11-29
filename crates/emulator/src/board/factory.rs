@@ -284,7 +284,7 @@ impl Engines {
         memory: &fujimod_emulator_cpu_unicorn::memory::Memory,
         coherence: Option<&CoherenceDomain>,
         ram: &super::memory::Memory,
-        owns_domain: bool,
+        _owns_domain: bool,
     ) -> Result<Box<dyn Cpu>, String> {
         let model = processor.model;
         if processor.cpu_backend == RunCpuBackend::Dynarmic {
@@ -296,7 +296,10 @@ impl Engines {
             {
                 let tracker = ram.code_tracker.clone();
                 let unreported_writes = !ram.all_code_writers_report;
-                if owns_domain && model == Model::CortexM4 {
+                if _owns_domain
+                    && model == Model::CortexM4
+                    && options.engine == RunEngine::Hypervisor
+                {
                     // The board moves its device domain onto this thread once
                     // the M4 exists there, so both are built on one worker.
                     // The tracker is shared, so this stays a reporting writer.
@@ -313,7 +316,8 @@ impl Engines {
                         })?,
                     ));
                 }
-                let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(model, tracker)?;
+                let cpu =
+                    fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(model, tracker)?;
                 if unreported_writes {
                     cpu.enable_unreported_writes();
                 }

@@ -136,10 +136,7 @@ impl Board {
         observe: impl FnOnce(&C) -> Result<R, String>,
     ) -> Result<R, String> {
         let slot = self.device_slot(id)?;
-        let mut state = self
-            .state
-            .try_borrow_mut()
-            .map_err(|_| "board is executing")?;
+        let state = self.state.try_borrow().map_err(|_| "board is executing")?;
         self.track_device_read(id);
         match slot.domain {
             None => {
@@ -147,12 +144,14 @@ impl Board {
                 let message = missing_capability::<C>(device);
                 observe(C::of(device).ok_or(message)?)
             }
-            Some(_) => state.with_domain_host(&self.cpus, |_host, domain| {
-                domain.with_device_dyn(slot.device, |device| {
+            Some(_) => state
+                .domain
+                .as_ref()
+                .ok_or("device belongs to an absent domain")?
+                .with_device_dyn(slot.device, |device| {
                     let message = missing_capability::<C>(device);
                     observe(C::of(device).ok_or(message)?)
-                })
-            })?,
+                })?,
         }
     }
 
@@ -199,20 +198,21 @@ impl Board {
                 .map_err(|_| "board is executing")?;
             match slot.domain {
                 None => state.with_host(&self.cpus, |bus, host| {
-                    apply_capability_input::<C, R>(
+                    Ok(apply_capability_input::<C, R>(
                         id,
                         bus.device_dyn_mut(slot.device)?,
                         host,
                         input,
-                    )
+                    ))
                 }),
                 Some(_) => state.with_domain_host(&self.cpus, |host, domain| {
                     domain.with_side_capability(slot.device, host, |device, host| {
-                        apply_capability_input::<C, R>(id, device, host, input)
+                        Ok(apply_capability_input::<C, R>(id, device, host, input))
                     })
                 }),
             }
-        };
+        }
+        .and_then(|result| result);
         let refresh = self.inputs_changed(id);
         result.and_then(|value| refresh.map(|()| value))
     }
@@ -220,16 +220,15 @@ impl Board {
     /// A device's diagnostic state while processors are stopped.
     pub fn device_save(&self, id: usize) -> Result<serde_json::Value, String> {
         let slot = self.device_slot(id)?;
-        let mut state = self
-            .state
-            .try_borrow_mut()
-            .map_err(|_| "board is executing")?;
+        let state = self.state.try_borrow().map_err(|_| "board is executing")?;
         self.track_device_read(id);
         match slot.domain {
             None => Ok(state.bus.device_dyn(slot.device)?.save()),
-            Some(_) => state.with_domain_host(&self.cpus, |_host, domain| {
-                domain.with_device_dyn(slot.device, |device| device.save())
-            }),
+            Some(_) => state
+                .domain
+                .as_ref()
+                .ok_or("device belongs to an absent domain")?
+                .with_device_dyn(slot.device, |device| device.save()),
         }
     }
 
@@ -271,15 +270,21 @@ impl Board {
                 .map_err(|_| "board is executing")?;
             match slot.domain {
                 None => state.with_host(&self.cpus, |bus, host| {
-                    apply_device_input::<T, R>(id, bus.device_mut::<T>(slot.device)?, host, input)
+                    Ok(apply_device_input::<T, R>(
+                        id,
+                        bus.device_mut::<T>(slot.device)?,
+                        host,
+                        input,
+                    ))
                 }),
                 Some(_) => state.with_domain_host(&self.cpus, |host, domain| {
-                    domain.with_side_device_inputs::<T, R>(slot.device, host, |device, host| {
-                        apply_device_input::<T, R>(id, device, host, input)
+                    domain.with_side_device_inputs::<T, _>(slot.device, host, |device, host| {
+                        Ok(apply_device_input::<T, R>(id, device, host, input))
                     })
                 }),
             }
-        };
+        }
+        .and_then(|result| result);
         let refresh = self.inputs_changed(id);
         result.and_then(|value| refresh.map(|()| value))
     }
@@ -300,8 +305,6 @@ fn apply_capability_input<C: fujimod_emulator_devices::capability::Capability + 
     if !cx.take_posted_writes().is_empty() {
         cx.fail("an external device input cannot issue bus-master MMIO writes");
     }
-    // Return the operation's refusal inside the host result so already
-    // emitted IRQ effects still wake their controllers.
     match cx.take_refusal() {
         Some(error) => Err(error),
         None => result,
