@@ -177,11 +177,7 @@ pub fn handoff_recv<T>(
 pub struct RunWakeup(Arc<WakeupState>);
 impl RunWakeup {
     pub fn generation(&self) -> u64 {
-        *self
-            .0
-            .generation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0.published.load(std::sync::atomic::Ordering::Acquire)
     }
     pub fn notify(&self) {
         let mut generation = self
@@ -1178,6 +1174,11 @@ pub trait Cpu {
         Err(ExecutionError::Backend(
             "backend does not support asynchronous runs".into(),
         ))
+    }
+    /// Attempt to start a run, returning None if peers must first be parked
+    /// to install shared execution state.
+    fn try_start_run(&self, request: Run) -> Result<Option<RunToken>, ExecutionError> {
+        self.start_run(request).map(Some)
     }
     /// Request a pause at the next backend block boundary.
     fn request_pause(&self, _run: RunToken) -> Result<(), ExecutionError> {

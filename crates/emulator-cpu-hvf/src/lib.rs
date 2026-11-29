@@ -870,6 +870,10 @@ impl Cpu for Core {
         }
     }
     fn start_run(&self, request: Run) -> Result<RunToken, ExecutionError> {
+        self.try_start_run(request)?
+            .ok_or_else(|| "HVF code watches require parked vCPUs".into())
+    }
+    fn try_start_run(&self, request: Run) -> Result<Option<RunToken>, ExecutionError> {
         if self.execution_policy.get() != ExecutionPolicy::Interactive {
             return Err(ExecutionError::Backend(
                 "asynchronous HVF runs require interactive execution policy".into(),
@@ -886,9 +890,13 @@ impl Cpu for Core {
                 "interactive execution cannot observe instructions".into(),
             ));
         }
-        if let Err(error) = self.machine.sync_code_watches(&self.code_tracker) {
-            self.running.set(false);
-            return Err(error.into());
+        match self.machine.try_sync_code_watches(&self.code_tracker) {
+            Ok(true) => (),
+            result => {
+                self.running.set(false);
+                result?;
+                return Ok(None);
+            }
         }
 
         let sequence = self.next_run.get();
@@ -916,7 +924,7 @@ impl Cpu for Core {
             result: None,
             watchdog: Some(watchdog),
         });
-        Ok(token)
+        Ok(Some(token))
     }
 
     fn poll_run(&self, run: RunToken) -> Result<RunStatus, ExecutionError> {

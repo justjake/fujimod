@@ -2724,6 +2724,7 @@ pub struct OpenOptions {
     pub dials: Dials,
     pub resources: xp5_board::Resources,
     pub engine: RunEngine,
+    pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
     pub interrupts: Option<InterruptMap>,
     pub aprofile: Vec<(usize, aprofile::Config)>,
     pub images: Vec<MemoryImage>,
@@ -2798,7 +2799,10 @@ pub fn open(
         None => None,
     };
     let mut board = options.processors.build_with_domain(
-        factory::Options::new(options.engine),
+        factory::Options::new(options.engine).with_mprofile_domain_worker(
+            options.mode == Mode::Strict
+                && options.execution_policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+        ),
         bus,
         options.interrupts,
         attachment,
