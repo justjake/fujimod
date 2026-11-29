@@ -808,6 +808,18 @@ impl Catalog {
             json!({"base": jpeg.base(), "irq": jpeg.interrupt(None),
             "run_ticks": jpeg.number("run_ticks")?, "memory_type": memory_type.base()}),
         );
+        // Playback decodes card JPEGs on the decoder beside the encoder.
+        if let Some(decoder) = self
+            .with_device("jpeg_codec")
+            .into_iter()
+            .find(|b| b.id().contains("decoder"))
+        {
+            out.insert(
+                "jpeg_decoder".into(),
+                json!({"base": decoder.base(), "irq": decoder.interrupt(None),
+                "run_ticks": decoder.number("run_ticks")?}),
+            );
+        }
         let engines = self
             .with_device("still_engine")
             .into_iter()
@@ -1223,6 +1235,19 @@ mod tests {
         assert_eq!(fields["timer_routes"][0], json!([0, 57]));
         assert_eq!(fields["storage_irq"], 37);
         assert_eq!(fields["decompressor"], json!([0xfff79000u64, 128]));
+    }
+
+    #[test]
+    fn xp4_bodies_take_the_jpeg_decoder_beside_the_encoder() {
+        for id in ["xt3-511", "xt4-212"] {
+            let resolved = ResolvedConfiguration::bundled(id).unwrap();
+            let fields = Catalog::new(&resolved).unwrap().processor_fields().unwrap();
+            assert_eq!(
+                fields["jpeg_decoder"],
+                json!({"base": 0xfffa1000u64, "irq": 136, "run_ticks": 54000}),
+                "{id}"
+            );
+        }
     }
 
     #[test]
