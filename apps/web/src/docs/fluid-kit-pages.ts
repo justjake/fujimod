@@ -377,6 +377,65 @@ Focal's scroll view updates the fade from the same offset it uses for panning an
     api: [{ name: 'Motion and springs', component: 'fluid-motion' }],
   },
   {
+    slug: 'text',
+    title: 'Text',
+    sections: [
+      {
+        id: 'start',
+        title: 'Get started',
+        content: `
+Fluid Kit's web examples use [torph](https://github.com/lochie/torph) by Lochie Axon. The Focal examples use an animated label driven by Fluid Kit's spring.
+
+Include \`Text.h\` and declare \`FOCAL_FLUID_TEXT\`:
+
+\`\`\`c
+#include "Text.h"
+
+FOCAL_FLUID_TEXT(FOCAL_ID("label"), .text = "Following", .size = 16,
+    .color = {24, 26, 30, 255});
+\`\`\`
+
+Keep the label ID stable and pass the new text on the next layout. Shared characters slide to their new positions. Set \`roll_digits\` to roll the digits of the last number in the label up or down as its value changes. Set \`instant\` for reduced motion.
+`,
+      },
+      {
+        id: 'examples',
+        title: 'Examples',
+        examples: [
+          example(undefined, 'On glass', 'fluid-text', 'on-glass'),
+          example(undefined, 'Tabs with counts', 'fluid-text', 'tabs-with-counts'),
+          example(undefined, 'A total', 'fluid-text', 'a-total'),
+        ],
+      },
+      {
+        id: 'kit',
+        title: 'With the kit',
+        content: `
+### Glass
+
+Place the animated label inside a fit-sized [Glass pane](/docs/fluid-kit/blur/#start). The pane follows the label's width each frame, including its press effects.
+
+### Indicator
+
+Set \`animate_labels\` on the [Indicator](/docs/fluid-kit/indicator/) to animate label changes. A resting thumb follows its tab as the label widens or narrows. A moving thumb aims at the current tab bounds.
+
+### Morph
+
+Use a stable label ID inside the content of a [Morph](/docs/fluid-kit/morph/) state. Give each state enough room for its label as it changes.
+`,
+      },
+      {
+        id: 'notes',
+        title: 'Notes',
+        content: `
+- Text animates single-line UTF-8 labels up to 32 code points. Longer labels display immediately.
+- Torph supports [caret-aware updates for editable fields](https://github.com/lochie/torph#editable-fields). The Focal examples use display labels.
+`,
+      },
+    ],
+    api: [{ name: 'Text', component: 'fluid-text' }],
+  },
+  {
     slug: 'core',
     title: 'Core',
     sections: [

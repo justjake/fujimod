@@ -109,6 +109,25 @@ try {
             );
           }
         }
+        if (route === '/docs/fluid-kit/text/' && sdk) {
+          const sections = await page
+            .locator('.fluid-kit-section[id]')
+            .evaluateAll((items) => items.map((item) => item.id));
+          assert.deepEqual(sections, ['start', 'examples', 'kit', 'notes', 'api']);
+          const examples = page.locator('#examples');
+          assert.deepEqual(
+            await examples
+              .locator('iframe')
+              .evaluateAll((frames) =>
+                frames.map((frame) => [frame.getAttribute('title'), frame.getAttribute('src')]),
+              ),
+            [
+              ['On glass', '/docs/sdk/focal/fluid-text/on-glass/preview.html'],
+              ['Tabs with counts', '/docs/sdk/focal/fluid-text/tabs-with-counts/preview.html'],
+              ['A total', '/docs/sdk/focal/fluid-text/a-total/preview.html'],
+            ],
+          );
+        }
         const manual = manualPageAt(route);
         if (manual) {
           const anchors = await page
