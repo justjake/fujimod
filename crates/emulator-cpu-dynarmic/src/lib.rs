@@ -278,6 +278,9 @@ struct CoreShared {
     access_progress: Cell<Option<u64>>,
     /// A device access was served inside the batch, which stopped after it.
     served_in_batch: Cell<bool>,
+    /// The board lowered the run's limit below the batch's end while an
+    /// access was served in the batch.
+    limit_lowered: Cell<bool>,
     replay_mmio: Cell<Option<PreparedMmio>>,
     replay_base: Cell<Option<(u32, u32)>>,
     transfer: Cell<Option<GuardedTransfer>>,
@@ -1134,8 +1137,10 @@ impl CoreShared {
 
     /// Serve a Thumb device access from inside a batch, where Dynarmic
     /// recorded its exact position: board callbacks see the same entry count
-    /// and PC as in a single step. The batch stops after the instruction so
-    /// the run rechecks interrupts and budget before the next one.
+    /// and PC as in a single step. The batch stops after the instruction
+    /// when the run must recheck before the next one: the board lowered the
+    /// limit (a new deadline or a ready exception), stopped the core, or
+    /// the access changed code.
     fn device_access_in_batch(
         &self,
         address: u32,
@@ -1150,8 +1155,14 @@ impl CoreShared {
         let value = self.access_at(address, size, output, None);
         self.batching.set(true);
         self.access_progress.set(None);
-        self.served_in_batch.set(true);
-        unsafe { ffi::dynarmic_halt_after_access(self.inst.get()) };
+        if self.limit_lowered.replace(false)
+            || self.stopped.get()
+            || self.fault.borrow().is_some()
+            || self.code_tracker.revision() != self.seen_revision.get()
+        {
+            self.served_in_batch.set(true);
+            unsafe { ffi::dynarmic_halt_after_access(self.inst.get()) };
+        }
         Some(value)
     }
 
@@ -1482,6 +1493,7 @@ impl Core {
             replay_memory: Cell::new(None),
             access_progress: Cell::new(None),
             served_in_batch: Cell::new(false),
+            limit_lowered: Cell::new(false),
             replay_mmio: Cell::new(None),
             replay_base: Cell::new(None),
             transfer: Cell::new(None),
@@ -2494,7 +2506,13 @@ impl Cpu for Core {
 
     fn tighten_instruction_limit(&self, total_entries: u64) -> Result<(), String> {
         let cap = self.run_limit.get().ok_or("Dynarmic has no active run")?;
-        self.run_limit.set(Some(cap.min(total_entries)));
+        let limit = cap.min(total_entries);
+        if self.shared.access_progress.get().is_some()
+            && limit < self.shared.native_base.get() + self.shared.native_budget.get()
+        {
+            self.shared.limit_lowered.set(true);
+        }
+        self.run_limit.set(Some(limit));
         self.tightened.set(true);
         Ok(())
     }
