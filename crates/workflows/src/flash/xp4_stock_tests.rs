@@ -93,6 +93,7 @@ fn fixture() -> (FirmwareBulk, FirmwareFlash, Payload) {
                 address: u64::from(PART),
                 descriptors: DESCRIPTORS.map(u64::from).to_vec(),
             }),
+            geometry: vec![],
         }),
         transport: Some(TRANSPORT.into()),
         code_ranges: vec![FlashCodeRange {
@@ -511,8 +512,98 @@ fn validation_requires_the_stock_query_contract() {
     assert!(refused(&other, &bulk, &payload, &[]).contains("scratch is absent"));
     let mut other = flash.clone();
     other.reader.as_mut().unwrap().part = None;
-    assert!(refused(&other, &bulk, &payload, &[]).contains("part descriptor is absent"));
+    assert!(refused(&other, &bulk, &payload, &[]).contains("part descriptor or a fixed geometry"));
+    let mut other = flash.clone();
+    other.reader.as_mut().unwrap().geometry = fixed_geometry();
+    assert!(refused(&other, &bulk, &payload, &[]).contains("part descriptor or a fixed geometry"));
+    let mut other = geometry_fixture().1;
+    other.reader.as_mut().unwrap().geometry[2].values.clear();
+    assert!(refused(&other, &bulk, &payload, &[]).contains("driver geometry"));
     let mut other = payload.clone();
     other.callback.checks.clear();
     assert!(refused(&flash, &bulk, &other, &[]).contains("callback code"));
+}
+
+/// A driver built for one part: page, subsector and sector words, the
+/// sector size chosen by the hardware between two values.
+fn fixed_geometry() -> Vec<FlashReaderGeometry> {
+    [
+        ("page size", 0x10, vec![0x100]),
+        ("subsector size", 0x14, vec![0x1000]),
+        ("sector size", 0x18, vec![0x10000, 0x20000]),
+    ]
+    .into_iter()
+    .map(|(name, offset, values)| FlashReaderGeometry {
+        name: name.into(),
+        address: u64::from(DRIVER + offset),
+        values,
+    })
+    .collect()
+}
+
+fn geometry_fixture() -> (FirmwareBulk, FirmwareFlash, Payload) {
+    let (bulk, mut flash, payload) = fixture();
+    let reader = flash.reader.as_mut().unwrap();
+    reader.part = None;
+    reader.geometry = fixed_geometry();
+    reader.scratch.as_mut().unwrap().state.size = 0x40;
+    (bulk, flash, payload)
+}
+
+/// Identity, gate and code checks, then the driver state and its geometry.
+fn measured(gate: Vec<E>, sector: u32) -> Vec<E> {
+    let mut steps = info(4, "X-M5");
+    steps.extend(info(8, "2.06"));
+    steps.extend(gate);
+    steps.extend(memory_read(STOCK_CALLBACK, &CALLBACK_CODE));
+    steps.extend(memory_read(READER, &READER_CODE));
+    steps.extend(memory_read(DRIVER, &word(1)));
+    steps.extend(memory_read(DRIVER + 0x10, &word(0x100)));
+    steps.extend(memory_read(DRIVER + 0x14, &word(0x1000)));
+    steps.extend(memory_read(DRIVER + 0x18, &word(sector)));
+    steps
+}
+
+#[test]
+fn a_fixed_geometry_driver_reads_the_whole_window() {
+    let (bulk, flash, payload) = geometry_fixture();
+    payload.validate(&flash, &bulk, &[]).unwrap();
+    let data = flash_bytes();
+    for sector in [0x10000, 0x20000] {
+        let mut steps = measured(gate(1, false), sector);
+        steps.extend(memory_read(DRIVER + 0x38, &word(SCRATCH)));
+        steps.extend(memory_read(DRIVER + 0x14, &word(SCRATCH_SIZE)));
+        steps.extend(memory_read(REGISTERED, &descriptor()));
+        steps.extend(memory_read(TABLE, &word(TABLE_BASE)));
+        steps.extend(reads(BASE, &saved()));
+        steps.extend(stock_read(0, &data[..CONTROL as usize]));
+        steps.extend(stock_read(0, &data[..TAIL as usize]));
+        let overlap = TAIL - 256;
+        steps.extend(stock_read(overlap, &data[overlap as usize..TAIL as usize]));
+        steps.extend(reads(
+            WINDOW + overlap,
+            &data[overlap as usize..TAIL as usize],
+        ));
+        steps.extend(reads(WINDOW + TAIL, &data[TAIL as usize..]));
+        steps.extend(restore(&request(overlap, 256)));
+        let (result, state, remaining, image) = run(steps, &payload, &flash, &bulk);
+        let backup = result.unwrap();
+        assert_eq!(remaining, 0, "every scripted exchange is consumed");
+        assert_eq!(state, SessionState::Ready);
+        assert_eq!(backup.sha256, hex(&data));
+        assert_eq!(image, data);
+    }
+}
+
+#[test]
+fn a_geometry_word_the_driver_cannot_set_stops_before_the_buffer_is_read() {
+    let (bulk, flash, payload) = geometry_fixture();
+    for sector in [0, 0x40000] {
+        let (result, state, remaining, _) =
+            run(measured(gate(1, false), sector), &payload, &flash, &bulk);
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("flash sector size"), "{error}");
+        assert_eq!(remaining, 0);
+        assert_eq!(state, SessionState::Ready);
+    }
 }

@@ -3609,10 +3609,17 @@ class FlashRange(TypedDict, total=False):
 
 class FlashReader(TypedDict, total=False):
     alignment: Required[int]
+    geometry: NotRequired[list[FlashReaderGeometry]]
     nand: NotRequired[NandPageReader | None]
     part: NotRequired[FlashReaderPart | None]
     scratch: NotRequired[FlashReaderScratch | None]
     symbol: Required[str]
+
+
+class FlashReaderGeometry(TypedDict, total=False):
+    address: Required[int]
+    name: Required[str]
+    values: Required[list[int]]
 
 
 class FlashReaderPart(TypedDict, total=False):

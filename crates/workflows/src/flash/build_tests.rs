@@ -196,6 +196,7 @@ fn fixture() -> Fixture {
             nand: None,
             scratch: None,
             part: None,
+            geometry: vec![],
         }),
         transport: Some("xp4-camera-code".into()),
         code_ranges: vec![FlashCodeRange {
@@ -405,6 +406,7 @@ fn stock_fixture() -> Fixture {
             address: BSS + 0x80 + 0x58,
             descriptors: vec![BSS],
         }),
+        geometry: vec![],
     });
     flash.transport = Some(super::super::xp4_stock::TRANSPORT.into());
     flash.control = FlashControl {

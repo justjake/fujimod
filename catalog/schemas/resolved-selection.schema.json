@@ -16572,6 +16572,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "geometry": {
+          "description": "Geometry words a driver without part identification sets from fixed\nroutines, in place of `part`; empty when the contract does not\nestablish them.",
+          "items": {
+            "$ref": "#/$defs/FlashReaderGeometry"
+          },
+          "type": "array"
+        },
         "nand": {
           "anyOf": [
             {
@@ -16613,6 +16620,37 @@
       "required": [
         "symbol",
         "alignment"
+      ],
+      "type": "object"
+    },
+    "FlashReaderGeometry": {
+      "additionalProperties": false,
+      "description": "A driver geometry word and every value its fixed routine can return.",
+      "properties": {
+        "address": {
+          "description": "CPU address of the word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Role of the word: page, subsector or sector size.",
+          "type": "string"
+        },
+        "values": {
+          "description": "The values the routine that sets it can return, ascending.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "values"
       ],
       "type": "object"
     },

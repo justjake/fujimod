@@ -8,7 +8,8 @@
 //! gate is opened for the capture when it was closed, and closed afterwards.
 //!
 //! The driver must hold one of the part descriptors its identification
-//! stores. The borrowed buffer must not overlap the driver state or the
+//! stores, or, for a driver without part identification, each geometry word
+//! must hold a value its fixed routine can return. The borrowed buffer must not overlap the driver state or the
 //! staging buffer the reader copies through, which is located from the driver
 //! state on the camera.
 //!
@@ -130,9 +131,22 @@ impl Payload {
             reader.scratch.is_some(),
             "XP4 stock reader scratch is absent",
         )?;
+        // A driver either identifies its part or sets a fixed geometry; the
+        // contract names exactly one of them.
         require(
-            reader.part.is_some(),
-            "XP4 stock reader part descriptor is absent",
+            reader.part.is_some() != !reader.geometry.is_empty(),
+            "XP4 stock reader needs a part descriptor or a fixed geometry",
+        )?;
+        require(
+            reader.geometry.iter().all(|word| {
+                !word.values.is_empty()
+                    && word.address.is_multiple_of(4)
+                    && word
+                        .values
+                        .iter()
+                        .all(|&value| value != 0 && value <= u64::from(u32::MAX))
+            }),
+            "Invalid XP4 flash driver geometry",
         )?;
         let window = &flash.window;
         require(
@@ -324,16 +338,39 @@ async fn execute(
         .reader
         .as_ref()
         .ok_or_else(|| BulkError::Check("XP4 stock flash reader is absent".into()))?;
-    let (Some(scratch), Some(part)) = (&reader.scratch, &reader.part) else {
+    let Some(scratch) = &reader.scratch else {
         return Err(BulkError::Check(
-            "XP4 stock reader scratch or part descriptor is absent".into(),
+            "XP4 stock reader scratch is absent".into(),
         ));
     };
-    require(
-        part.descriptors
-            .contains(&word(&access.raw(part.address, 4).await?)),
-        "Flash driver state differs: flash part descriptor",
-    )?;
+    // The driver words that name the flash it reads: the identified part, or
+    // each fixed geometry word.
+    let mut driver_words = vec![];
+    match &reader.part {
+        Some(part) => {
+            require(
+                part.descriptors
+                    .contains(&word(&access.raw(part.address, 4).await?)),
+                "Flash driver state differs: flash part descriptor",
+            )?;
+            driver_words.push(part.address);
+        }
+        None => {
+            require(
+                !reader.geometry.is_empty(),
+                "XP4 stock reader part descriptor or geometry is absent",
+            )?;
+            for geometry in &reader.geometry {
+                require(
+                    geometry
+                        .values
+                        .contains(&word(&access.raw(geometry.address, 4).await?)),
+                    format!("Flash driver state differs: flash {}", geometry.name),
+                )?;
+                driver_words.push(geometry.address);
+            }
+        }
+    }
     let staging = BulkRange {
         address: word(&access.raw(scratch.pointer, 4).await?),
         size: word(&access.raw(scratch.size, 4).await?),
@@ -376,7 +413,7 @@ async fn execute(
                 .iter()
                 .any(|check| overlaps(check.address, u64::from(check.size)))
             && !overlaps(scratch.state.address, scratch.state.size)
-            && !overlaps(part.address, 4)
+            && !driver_words.iter().any(|&address| overlaps(address, 4))
             && !overlaps(staging.address, staging.size),
         "The borrowed diagnostic buffer overlaps checked state or the reader scratch",
     )?;

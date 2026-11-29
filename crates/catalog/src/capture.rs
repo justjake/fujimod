@@ -148,6 +148,29 @@ pub struct FlashReader {
     /// the contract does not establish it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<FlashReaderPart>,
+    /// Geometry words a driver without part identification sets from fixed
+    /// routines, in place of `part`; empty when the contract does not
+    /// establish them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub geometry: Vec<FlashReaderGeometry>,
+}
+
+/// A driver geometry word and every value its fixed routine can return.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct FlashReaderGeometry {
+    /// Role of the word: page, subsector or sector size.
+    pub name: String,
+    /// CPU address of the word.
+    pub address: u64,
+    /// The values the routine that sets it can return, ascending.
+    pub values: Vec<u64>,
 }
 
 /// Driver RAM a stock reader reads, writes and stages data in. The staging
