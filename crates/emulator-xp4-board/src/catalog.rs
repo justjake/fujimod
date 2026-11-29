@@ -1225,6 +1225,33 @@ mod tests {
         assert_eq!(fields["decompressor"], json!([0xfff79000u64, 128]));
     }
 
+    /// Both X-T3 SD card slots: each declared card builds its own SD host
+    /// with that host's status interrupt, in declaration order.
+    #[test]
+    fn xt3_builds_an_sd_host_for_each_declared_card() {
+        let catalog = xt3();
+        let fields = catalog.body_fields().unwrap();
+        let hosts: Vec<(u64, u64)> = fields["sd_hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|host| {
+                (
+                    host["options"]["base"].as_u64().unwrap(),
+                    host["irq"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(hosts, [(0xfffc_4000, 230), (0xfffc_8000, 237)]);
+        let storage = catalog.register_storage().unwrap();
+        for (base, _) in hosts {
+            assert!(
+                !storage.iter().any(|&(lo, hi)| lo < base + 0x1000 && hi > base),
+                "{base:#x} is plain register storage"
+            );
+        }
+    }
+
     #[test]
     fn xe4_checksum_power_peer_carries_its_declared_wake_alarm() {
         let resolved = ResolvedConfiguration::bundled("xe4-201-handoff").unwrap();

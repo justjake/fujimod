@@ -75,6 +75,18 @@ fn xt30_boot_inputs_declare_the_sd_host_slot() {
 }
 
 #[test]
+fn xt3_boot_inputs_declare_an_sd_card_in_each_host() {
+    let inputs = resting("xt3");
+    let hosts: Vec<u64> = inputs.sd_cards.iter().map(|slot| slot.host_base).collect();
+    // sd-host-0 and sd-host-1: one card per slot of the two-slot body.
+    assert_eq!(hosts, [0xFFFC_4000, 0xFFFC_8000]);
+    for slot in &inputs.sd_cards {
+        assert_eq!(slot.card.sectors, 16_777_216);
+        assert_eq!(slot.card.format.filesystem, "fat32");
+    }
+}
+
+#[test]
 fn xt3_boot_wires_the_touch_bus_to_a_declared_byte_i2c_controller() {
     let soc = fujimod_catalog::ReferenceCatalog::bundled()
         .unwrap()
