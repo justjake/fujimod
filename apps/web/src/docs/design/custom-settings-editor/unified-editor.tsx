@@ -1,4 +1,4 @@
-import { For, Show, createEffect, onSettled } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
 import { Artwork, Monogram, Wordmark, stockArtwork } from '../../../design/artwork';
@@ -279,41 +279,81 @@ function SectionHeading(props: {
   /** Beside the arrow: a status. */
   accessory?: JSX.Element;
 }) {
+  /* The whole heading is the control: a tap anywhere on it, or OK while it holds the focus,
+     opens or closes its section, so the whole heading takes the highlight. An open section's
+     heading is brighter, and its arrow has turned down. */
+  const ink = () => (props.collapsed ? 0.56 : 0.86);
   return (
-    <div
-      class="flex h-[26px] items-center"
-      style={{ 'margin-inline': 'var(--m-group-margin, 0px)' }}
+    <button
+      type="button"
+      aria-expanded={props.collapsed ? 'false' : 'true'}
+      class="flex h-[26px] items-center text-left"
+      style={{
+        width: 'calc(100% - 2 * var(--m-group-margin, 0px))',
+        'margin-inline': 'var(--m-group-margin, 0px)',
+        ...(props.focused
+          ? { background: 'var(--m-focus)', 'box-shadow': 'var(--m-focus-edge)' }
+          : {}),
+      }}
+      onClick={() => props.onToggle()}
     >
-      <button
-        type="button"
-        class="flex h-full min-w-0 grow items-center text-left"
-        style={props.focused ? { ...SELECTED, 'box-shadow': FOCUS_RING } : {}}
-        onClick={() => props.onToggle()}
+      <span class="flex shrink-0 items-center justify-center" style={{ width: `${ICON_COL}px` }}>
+        <RailIcon id={props.icon} color={`rgb(255 255 255 / ${ink() - 0.08})`} size={17} />
+      </span>
+      <span
+        class={`grow font-semibold tracking-[0.09em] whitespace-nowrap transition-colors duration-200 ${HEAD}`}
+        style={{ color: `rgb(255 255 255 / ${ink()})` }}
       >
-        <span class="flex shrink-0 items-center justify-center" style={{ width: `${ICON_COL}px` }}>
-          <RailIcon id={props.icon} color="rgb(255 255 255 / 0.5)" size={17} />
-        </span>
-        <span
-          class={`font-semibold tracking-[0.09em] whitespace-nowrap ${HEAD}`}
-          style={{ color: 'rgb(255 255 255 / 0.6)' }}
-        >
-          {props.title}
-        </span>
-      </button>
+        {props.title}
+      </span>
       {props.accessory}
-      <button
-        type="button"
-        aria-label={props.collapsed ? 'Expand' : 'Collapse'}
+      <span
         class="flex h-full w-[30px] shrink-0 items-center justify-center"
-        onClick={() => props.onToggle()}
+        style={{
+          transform: props.collapsed ? 'none' : 'rotate(90deg)',
+          transition: 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+        }}
       >
-        <Chevron
-          dir={props.collapsed ? 'right' : 'down'}
-          size={10}
-          color="rgb(255 255 255 / 0.5)"
-        />
-      </button>
-    </div>
+        <Chevron dir="right" size={10} color={`rgb(255 255 255 / ${ink() - 0.06})`} />
+      </span>
+    </button>
+  );
+}
+
+/* A section's rows, revealed as it opens and folded away as it closes. The rows are built
+   when the section first opens and dropped once it has closed. */
+function Reveal(props: { open: boolean; children: JSX.Element }) {
+  const DURATION = 200;
+  const [mounted, setMounted] = createSignal(untrack(() => props.open));
+  const [shown, setShown] = createSignal(untrack(() => props.open));
+  let timer = 0;
+  createEffect(
+    () => props.open,
+    (open) => {
+      window.clearTimeout(timer);
+      if (open) {
+        setMounted(true);
+        requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
+      } else {
+        setShown(false);
+        timer = window.setTimeout(() => setMounted(false), DURATION);
+      }
+    },
+  );
+  return (
+    <Show when={mounted()}>
+      <div
+        class="grid"
+        style={{
+          'grid-template-rows': shown() ? '1fr' : '0fr',
+          opacity: shown() ? 1 : 0,
+          transition: `grid-template-rows ${DURATION}ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity ${DURATION}ms ease-out`,
+        }}
+      >
+        {/* The clip reaches the column's edges, so full-width rows are not cut at their sides. */}
+        <div class="-mx-[6px] min-h-0 overflow-hidden px-[6px]">{props.children}</div>
+      </div>
+    </Show>
   );
 }
 
@@ -519,7 +559,7 @@ function SettingRow(props: {
                     src={src}
                     class="h-[22px] w-[36px]"
                     fillInk={props.setting.id === 'wb'}
-                    color={ink}
+                    color={ink()}
                   />
                 ),
               };
@@ -678,6 +718,31 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
     return { film: s().film, recipe: s().recipe };
   };
 
+  /* The film strip's cells, rebuilt only when the list of films changes. */
+  const films = createMemo(() => s().films);
+  const filmItems = createMemo(() =>
+    films().map((entry): ChoiceItem => {
+      const src = entry.stockIcon !== undefined ? stockArtwork(entry.stockIcon) : undefined;
+      const label = entry.icon.startsWith('text:')
+        ? entry.icon.slice(5)
+        : entry.short.replace(/\s+/g, '').slice(0, 3).toUpperCase();
+      return {
+        name: entry.name,
+        art: (ink) =>
+          src !== undefined ? (
+            <Artwork
+              src={src}
+              class="h-[24px] w-[40px]"
+              color={ink()}
+              fallback={<Monogram text={label} size={26} color={ink()} />}
+            />
+          ) : (
+            <Monogram text={label} size={26} color={ink()} />
+          ),
+      };
+    }),
+  );
+
   const activeFilm = () => activeFilmEntry(s());
   const dirtyFilm = () => isFilmDirty(s());
   const dirtyRecipe = () => isRecipeDirty(s());
@@ -722,6 +787,37 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
     return undefined;
   };
 
+  /* What OK does where the focus is, for the legend at the picture's bottom right. */
+  const okLabel = (): string | undefined => {
+    const f = s().focus;
+    switch (f.kind) {
+      case 'header':
+        return s().collapsed[f.section] ? 'EXPAND' : 'COLLAPSE';
+      case 'film-tiles':
+        return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
+      case 'recipe':
+        return f.item === 'name' ? 'RENAME' : undefined;
+      case 'film-tool-header':
+        return 'COPY FROM';
+      case 'film-curve':
+        return s().inside ? (s().fullCurve ? 'SIDEBAR' : 'FULL SCREEN') : 'EDIT';
+      case 'film-luma':
+        return s().inside ? undefined : 'EDIT';
+      case 'film-chroma':
+        return f.row === 3 ? 'NUMBERS' : 'ENTER VALUE';
+      case 'film-mix':
+        return f.row === 'numbers' ? 'NUMBERS' : f.row === 'chips' ? undefined : 'ENTER VALUE';
+      case 'setting':
+        return focusedSetting()?.kind === 'choice' ? 'LIST' : undefined;
+      default:
+        return undefined;
+    }
+  };
+
+  const isHeadingFocused = (section: TopSection) => {
+    const f = s().focus;
+    return f.kind === 'header' && f.section === section;
+  };
   const isRailFocused = (id: RailId) => {
     const f = s().focus;
     return f.kind === 'rail' && f.id === id;
@@ -961,9 +1057,10 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                 icon="raw"
                 title="RAW CONVERSION"
                 collapsed={s().collapsed.raw}
+                focused={isHeadingFocused('raw')}
                 onToggle={() => toggleSection('raw')}
               />
-              <Show when={!s().collapsed.raw}>
+              <Reveal open={!s().collapsed.raw}>
                 <div
                   class="flex flex-col"
                   style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}
@@ -1063,7 +1160,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     </button>
                   </div>
                 </div>
-              </Show>
+              </Reveal>
             </section>
           </Show>
 
@@ -1073,6 +1170,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
               icon="recipe"
               title="RECIPE"
               collapsed={s().collapsed.recipe}
+              focused={isHeadingFocused('recipe')}
               onToggle={() => toggleSection('recipe')}
               accessory={
                 <Show when={s().collapsed.recipe}>
@@ -1085,7 +1183,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                 </Show>
               }
             />
-            <Show when={!s().collapsed.recipe}>
+            <Reveal open={!s().collapsed.recipe}>
               <FileBlock
                 slot={s().slot}
                 name={s().recipeName}
@@ -1136,7 +1234,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   },
                 ]}
               />
-            </Show>
+            </Reveal>
           </section>
 
           {/* 3. FILM SIMULATION: its strip always; opened, the film's file and its tools */}
@@ -1145,7 +1243,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
               icon="film"
               title="FILM SIMULATION"
               collapsed={s().collapsed.film}
-              focused={s().focus.kind === 'film-header'}
+              focused={isHeadingFocused('film')}
               onToggle={() => toggleSection('film')}
               accessory={
                 <Show when={s().collapsed.film && dirtyFilm()}>
@@ -1174,27 +1272,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   />
                 </div>
                 <Choice
-                  items={s().films.map((entry): ChoiceItem => {
-                    const src =
-                      entry.stockIcon !== undefined ? stockArtwork(entry.stockIcon) : undefined;
-                    const label = entry.icon.startsWith('text:')
-                      ? entry.icon.slice(5)
-                      : entry.short.replace(/\s+/g, '').slice(0, 3).toUpperCase();
-                    return {
-                      name: entry.name,
-                      art: (ink) =>
-                        src !== undefined ? (
-                          <Artwork
-                            src={src}
-                            class="h-[24px] w-[40px]"
-                            color={ink}
-                            fallback={<Monogram text={label} size={26} color={ink} />}
-                          />
-                        ) : (
-                          <Monogram text={label} size={26} color={ink} />
-                        ),
-                    };
-                  })}
+                  items={filmItems()}
                   value={Math.max(
                     0,
                     s().films.findIndex((e) => e.id === s().filmId),
@@ -1216,7 +1294,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
               </div>
             </div>
 
-            <Show when={!s().collapsed.film}>
+            <Reveal open={!s().collapsed.film}>
               {/* The film's file: its name and the same three actions a recipe has */}
               <FileBlock
                 name={activeFilm().name}
@@ -1497,7 +1575,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   </div>
                 </div>
               </div>
-            </Show>
+            </Reveal>
           </section>
 
           {/* 4-7. LIGHT, COLOR, DETAIL, EFFECTS */}
@@ -1512,9 +1590,10 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   icon={group}
                   title={SETTING_GROUP_TITLES[group]}
                   collapsed={s().collapsed[group]}
+                  focused={isHeadingFocused(group)}
                   onToggle={() => toggleSection(group)}
                 />
-                <Show when={!s().collapsed[group]}>
+                <Reveal open={!s().collapsed[group]}>
                   <div style={GROUP_CARD_STYLE}>
                     <For each={rowsByIcon(group)}>
                       {(rows) => (
@@ -1531,7 +1610,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                       )}
                     </For>
                   </div>
-                </Show>
+                </Reveal>
               </section>
             )}
           </For>
@@ -1594,12 +1673,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
         }
       >
         <div class="absolute right-[10px] bottom-[10px] flex flex-col items-end gap-[6px]">
-          <Show when={s().inside && isCurveFocused()}>
-            <KeyHint
-              glyph="OK"
-              label={s().fullCurve ? 'SIDEBAR' : 'FULL SCREEN'}
-              tap={() => update(press(s(), 'ok'))}
-            />
+          <Show when={okLabel()}>
+            {(label) => <KeyHint glyph="OK" label={label()} tap={() => update(press(s(), 'ok'))} />}
           </Show>
           <Show when={!s().fullCurve}>
             <div class="flex gap-[6px]">
@@ -1732,8 +1807,22 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
             if (q.kind === 'raw-option') return `raw-${q.index}`;
             return `setting-${q.settingId}`;
           };
-          const options = () => {
+          /* The list's rows are built when the list changes, not as its cursor moves. */
+          const list = createMemo(() => {
             const q = p();
+            const of =
+              q.kind === 'copy'
+                ? q.tool
+                : q.kind === 'raw-option'
+                  ? q.index
+                  : q.kind === 'setting-list'
+                    ? q.settingId
+                    : '';
+            return `${q.kind}:${of}`;
+          });
+          const options = createMemo(() => {
+            list();
+            const q = untrack(p);
             if (q.kind === 'copy') return BASES.map((b) => ({ label: b.name }));
             if (q.kind === 'open-recipe')
               return CARD_RECIPES.map((r) => ({ label: `${r.slot} ${r.name}` }));
@@ -1771,7 +1860,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     : undefined,
               };
             });
-          };
+          });
           const currentIdx = () => {
             const q = p();
             if (q.kind === 'copy') return groupSource(s().film, q.tool);

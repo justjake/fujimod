@@ -259,7 +259,9 @@ function RowCard(props: {
    chooses each cell as it reaches the middle; a swipe coasts and settles. A
    tap on a cell chooses it; LEFT, RIGHT and the dial step. */
 /** A choice: a word, or artwork drawn in the given ink. */
-export type ChoiceItem = string | { name: string; art: (ink: string) => JSX.Element };
+/* The artwork is built once and takes its ink as it changes, so a choice elsewhere never
+   rebuilds an image. */
+export type ChoiceItem = string | { name: string; art: (ink: () => string) => JSX.Element };
 
 export function Choice(props: {
   /** The top line's name; without one the strip fills the card. */
@@ -378,14 +380,15 @@ export function Choice(props: {
         >
           <For each={[...props.items]}>
             {(item, i) => {
-              const distance = () => Math.abs(i() - dial.shown());
-              const ink = () => (distance() < 0.5 ? CHOSEN_INK : 'rgb(255 255 255 / 0.72)');
+              const chosen = createMemo(() => Math.abs(i() - dial.shown()) < 0.5);
+              const ink = () => (chosen() ? CHOSEN_INK : 'rgb(255 255 255 / 0.72)');
+              const art = typeof item === 'string' ? undefined : item.art(ink);
               return (
                 <span
                   class={`relative flex shrink-0 items-center justify-center font-medium tracking-[0.02em] whitespace-nowrap ${VALUE} ${typeof item === 'string' ? 'px-[7px]' : 'px-[4px]'}`}
                   style={{ color: ink() }}
                 >
-                  {typeof item === 'string' ? item : item.art(ink())}
+                  {typeof item === 'string' ? item : art}
                 </span>
               );
             }}

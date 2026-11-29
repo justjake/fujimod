@@ -121,7 +121,7 @@ export function Confirmation(props: {
                   class={`mx-[8px] mt-[6px] flex h-[40px] items-center px-[16px] text-left tracking-[0.03em] text-white ${VALUE}`}
                   style={{
                     background: active() ? '#3a3a3c' : '#1c1c1c',
-                    'box-shadow': active() ? 'inset 4px 0 0 var(--m-accent)' : 'none',
+                    'box-shadow': active() ? 'inset 0 0 0 2px #fff' : 'none',
                   }}
                   onClick={() => props.onSelect(i())}
                 >
