@@ -1094,7 +1094,7 @@ export type FocusTarget =
   | { kind: 'rail'; id: RailId }
   | { kind: 'raw'; item: 'strip' | 'reflect' | 'create' | number }
   | { kind: 'recipe'; item: 'name' | 'save' | 'saveas' | 'open' }
-  | { kind: 'film-header' }
+  | { kind: 'header'; section: TopSection }
   | { kind: 'film-tiles' }
   | { kind: 'film-action'; action: 'update' | 'saveas' | 'reset' }
   | { kind: 'film-tool-header'; tool: FilmTool }
@@ -1210,7 +1210,8 @@ export function isFilmToolEdited(s: UnifiedState, tool: FilmTool): boolean {
 
 export function isInFilmArea(focus: FocusTarget): boolean {
   switch (focus.kind) {
-    case 'film-header':
+    case 'header':
+      return focus.section === 'film';
     case 'film-tiles':
     case 'film-action':
     case 'film-tool-header':
@@ -1234,7 +1235,8 @@ export function sectionOfFocus(focus: FocusTarget): RailId {
       return 'raw';
     case 'recipe':
       return 'recipe';
-    case 'film-header':
+    case 'header':
+      return focus.section;
     case 'film-tiles':
     case 'film-action':
       return 'film';
@@ -1730,15 +1732,17 @@ export function pressPad(
 
 function linearStops(s: UnifiedState): FocusTarget[] {
   const stops: FocusTarget[] = [];
+  if (s.mode === 'raw') stops.push({ kind: 'header', section: 'raw' });
   if (s.mode === 'raw' && !s.collapsed.raw) {
     stops.push({ kind: 'raw', item: 'strip' }, { kind: 'raw', item: 'reflect' });
     RAW_OPTIONS.forEach((_, i) => stops.push({ kind: 'raw', item: i }));
     stops.push({ kind: 'raw', item: 'create' });
   }
+  stops.push({ kind: 'header', section: 'recipe' });
   if (!s.collapsed.recipe) {
     stops.push({ kind: 'recipe', item: 'name' }, { kind: 'recipe', item: 'save' });
   }
-  stops.push({ kind: 'film-header' });
+  stops.push({ kind: 'header', section: 'film' });
   stops.push({ kind: 'film-tiles' });
   if (!s.collapsed.film) {
     stops.push({
@@ -1763,6 +1767,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
     stops.push({ kind: 'film-tool-header', tool: 'luma' }, { kind: 'film-luma' });
   }
   for (const group of SETTING_GROUPS) {
+    stops.push({ kind: 'header', section: group });
     if (!s.collapsed[group]) {
       for (const setting of RECIPE_SETTINGS) {
         if (setting.group === group) stops.push({ kind: 'setting', id: setting.id });
@@ -2157,9 +2162,9 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     return s;
   }
 
-  if (f.kind === 'film-header') {
+  if (f.kind === 'header') {
     if (key === 'ok' || key === 'left' || key === 'right') {
-      return { ...s, collapsed: { ...s.collapsed, film: !s.collapsed.film } };
+      return { ...s, collapsed: { ...s.collapsed, [f.section]: !s.collapsed[f.section] } };
     }
     return s;
   }
