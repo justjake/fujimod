@@ -999,7 +999,7 @@ pub(crate) fn construct(
 
 /// Whether a start reads the boot ROM file, and whether it can start without one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RomRead {
+pub enum RomRead {
     /// The start does not read the boot ROM.
     Skip,
     /// The start runs the boot ROM when the caller names one or the library
@@ -1013,7 +1013,7 @@ enum RomRead {
 /// the catalog declares one for the firmware. A declared record alone does not
 /// make an optional ROM required: the start runs the ROM when a file is given
 /// and its catalog hand-off otherwise.
-fn rom_read(boot_rom: BootRomUse, declared: bool) -> RomRead {
+pub fn rom_read(boot_rom: BootRomUse, declared: bool) -> RomRead {
     match boot_rom {
         BootRomUse::Required => RomRead::Required,
         BootRomUse::Optional if declared => RomRead::WhenAvailable,

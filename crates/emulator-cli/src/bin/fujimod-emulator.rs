@@ -572,28 +572,32 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
     }
     .map_err(|error| error.to_string())?;
     let plan = emulator::plan(&library, &request).map_err(|error| error.to_string())?;
-    let rom_required = plan.boot_rom == emulator::BootRomUse::Required;
-    // An optional boot ROM is read when the caller names one or the library holds it.
-    let rom_wanted = rom_required
-        || (plan.boot_rom == emulator::BootRomUse::Optional
-            && plan.resolved.reference.firmware.boot_rom.is_some());
-    let files = match &request.files {
-        emulator::FirmwareInput::Library if rom_required || !rom_wanted => {
-            library.files(&plan.firmware, rom_required)
+    let rom = emulator::rom_read(
+        plan.boot_rom,
+        plan.resolved.reference.firmware.boot_rom.is_some(),
+    );
+    let files = match (&request.files, rom) {
+        (emulator::FirmwareInput::Library, emulator::RomRead::Skip) => {
+            library.files(&plan.firmware, false)
         }
-        emulator::FirmwareInput::Library => library.files_with_available_rom(&plan.firmware),
-        emulator::FirmwareInput::Files { update, boot_rom } => library.files_from(
+        (emulator::FirmwareInput::Library, emulator::RomRead::WhenAvailable) => {
+            library.files_with_available_rom(&plan.firmware)
+        }
+        (emulator::FirmwareInput::Library, emulator::RomRead::Required) => {
+            library.files(&plan.firmware, true)
+        }
+        (emulator::FirmwareInput::Files { update, boot_rom }, rom) => library.files_from(
             &plan.firmware,
             update,
-            if rom_wanted {
-                boot_rom.as_deref()
-            } else {
+            if rom == emulator::RomRead::Skip {
                 None
+            } else {
+                boot_rom.as_deref()
             },
         ),
     }
     .map_err(|error| error.to_string())?;
-    if rom_required && files.boot_rom.is_none() {
+    if rom == emulator::RomRead::Required && files.boot_rom.is_none() {
         return Err(format!(
             "firmware {} starts from the boot ROM; firmware_files names no boot_rom",
             plan.firmware
