@@ -436,8 +436,17 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps"
-        }
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD2_L"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD2_R"
+          }
+        },
+        "endless": true
       }
     },
     "lcd_touchscreen": {
@@ -584,8 +593,17 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps"
-        }
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD_LEFT"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD_RIGHT"
+          }
+        },
+        "endless": true
       }
     },
     "selector_down_button": {
