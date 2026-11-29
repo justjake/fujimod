@@ -18,6 +18,7 @@ pub mod exclusive;
 pub mod loop_proof;
 pub mod loops;
 pub mod memory;
+pub mod pacing;
 pub mod timeline;
 #[cfg(target_os = "emscripten")]
 mod wasm_backing;
@@ -923,6 +924,12 @@ pub trait Cpu {
     fn features(&self) -> Features;
     fn set_guest_clock(&self, _clock: Clock) -> Result<(), String> {
         Err("backend does not consume a guest-clock anchor".into())
+    }
+    /// Pace the next run against its concurrent peers: at its limit it
+    /// extends itself within `turn` instead of stopping. Backends without
+    /// asynchronous runs ignore it and stop at their limit.
+    fn set_turn_pacing(&self, _turn: Option<pacing::PacedTurn>) -> Result<(), String> {
+        Ok(())
     }
     fn supports_projected_device_reads(&self) -> bool {
         false

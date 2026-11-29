@@ -1,6 +1,8 @@
 //! Concurrent CPU windows with owner-only device and memory barriers.
 use super::*;
+use fujimod_emulator_cpu::pacing::{PacedTurn, TurnPacing};
 use fujimod_emulator_cpu::{Clock, ExecutionError, Fault, Model, RunStatus, RunToken};
+use std::sync::Arc;
 use std::time::Instant;
 
 #[cfg(test)]
@@ -18,6 +20,9 @@ pub(super) struct Epoch {
     /// run on their own threads. Only the owner changes board state, so
     /// while it executes that core, pins and deadlines can be a fixed point.
     pub(super) inline: Option<usize>,
+    /// The cohort's shared progress, so each asynchronous core extends its
+    /// own turn by `turn`'s rule without the owner; member index by core.
+    pacing: Option<(Arc<TurnPacing>, Vec<Option<usize>>)>,
 }
 impl Epoch {
     fn new(
@@ -33,7 +38,29 @@ impl Epoch {
             progress: vec![0; cores],
             advanced: 0,
             inline: None,
+            pacing: None,
         }
+    }
+    /// Pace `cohort`'s turns against each other for the rest of the epoch.
+    fn pace(&mut self, cohort: &[usize], quantum: u64) {
+        let mut members = vec![None; self.progress.len()];
+        let progress: Vec<u64> = cohort
+            .iter()
+            .enumerate()
+            .map(|(member, &core)| {
+                members[core] = Some(member);
+                self.progress[core]
+            })
+            .collect();
+        self.pacing = Some((TurnPacing::new(&progress, self.limit, quantum), members));
+    }
+    fn paced_turn(&self, core: usize) -> Option<PacedTurn> {
+        let (pacing, members) = self.pacing.as_ref()?;
+        Some(PacedTurn {
+            pacing: pacing.clone(),
+            member: members[core]?,
+            base: self.progress[core],
+        })
     }
     pub(super) fn constrain(
         &mut self,
@@ -69,6 +96,9 @@ impl Epoch {
             self.boundary = fujimod_perf::EngineEndReason::OtherExit;
         }
         self.limit = self.limit.min(event_budget.min(until_budget));
+        if let Some((pacing, _)) = &self.pacing {
+            pacing.restrict(self.limit);
+        }
         Ok(())
     }
     pub(super) fn room(&self, core: usize) -> u64 {
@@ -110,6 +140,11 @@ impl Epoch {
         self.progress[core] = self.progress[core]
             .checked_add(delta)
             .ok_or("concurrent processor progress overflow")?;
+        if let Some((pacing, members)) = &self.pacing
+            && let Some(member) = members[core]
+        {
+            pacing.publish(member, self.progress[core]);
+        }
         let furthest = self.progress.iter().copied().max().unwrap_or(0);
         let delta = furthest.saturating_sub(self.advanced);
         self.advanced = furthest;
@@ -223,6 +258,15 @@ impl Board {
             .copied()
             .find(|&core| self.cpus[core].model() == Model::CortexM4);
         let inline = self.state.borrow().parallel.as_ref().unwrap().inline;
+        {
+            let cohort: Vec<usize> = cores
+                .iter()
+                .copied()
+                .filter(|&core| Some(core) != inline)
+                .collect();
+            let mut state = self.state.borrow_mut();
+            state.parallel.as_mut().unwrap().pace(&cohort, quantum as u64);
+        }
         loop {
             let mut prepared = Vec::with_capacity(cores.len());
             {
@@ -306,6 +350,7 @@ impl Board {
             cpu.set_guest_clock(epoch.clock(core)?)?;
         }
         cpu.set_loop_window(false)?;
+        cpu.set_turn_pacing(epoch.paced_turn(core))?;
         let pc = scalar(&**cpu, Register::Pc)?;
         let begin = match cpu.model() {
             Model::CortexM4 => pc | 1,

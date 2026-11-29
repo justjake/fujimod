@@ -1,7 +1,7 @@
 //! A vCPU never leaves its owning thread. Callbacks execute on the Cpu owner;
 //! while paused for one, this worker serves register/snapshot/stop RPCs.
 use super::{NativeExit, ffi, machine::Machine};
-use fujimod_emulator_cpu::{arm64::TranslationState, *};
+use fujimod_emulator_cpu::{arm64::TranslationState, pacing::PacedTurn, *};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
@@ -235,6 +235,8 @@ pub struct Shared {
     /// evaluate clocked device reads at anchor + executed time.
     pub guest_clock: Mutex<Option<Clock>>,
     pub fast_counters: Mutex<Option<FastCounters>>,
+    /// The next interactive run's place among its concurrent peers.
+    pub pacing: Mutex<Option<PacedTurn>>,
     /// PC and PSTATE as the worker hands control to its owner: before each
     /// event, run completion and command reply. They stay exact until the
     /// owner lets the vCPU execute again, so the owner reads them without a
@@ -320,6 +322,7 @@ impl Default for Shared {
             budget_lock: Mutex::new(()),
             guest_clock: Mutex::new(None),
             fast_counters: Mutex::new(None),
+            pacing: Mutex::new(None),
             parked_pc: AtomicU64::new(0),
             parked_pstate: AtomicU64::new(0),
             parked_valid: AtomicBool::new(false),
@@ -1683,10 +1686,35 @@ impl Processor {
     /// Stop at the execution budget. A wall timer that fired while the thread
     /// was not running only interrupts the vCPU; the worker re-arms it for the
     /// budget that execution has not consumed yet.
-    fn interactive_budget_spent(&self, progress: u64, scale: u64) -> Result<bool, ExecutionError> {
-        let limit = self.shared.limit.load(Ordering::Acquire);
+    fn interactive_budget_spent(
+        &self,
+        progress: u64,
+        scale: u64,
+        pacing: Option<&PacedTurn>,
+    ) -> Result<bool, ExecutionError> {
+        let mut limit = self.shared.limit.load(Ordering::Acquire);
         if progress >= limit {
-            return Ok(true);
+            let Some(turn) = pacing else {
+                return Ok(true);
+            };
+            // At the bound, wait for the slowest peer as a handoff would.
+            let spin = fujimod_emulator_cpu::handoff_spin();
+            let started = std::time::Instant::now();
+            loop {
+                let extended = turn.extend(progress);
+                if extended > progress {
+                    limit = extended;
+                    break;
+                }
+                if self.shared.stop.load(Ordering::Acquire) || started.elapsed() >= spin {
+                    return Ok(true);
+                }
+                std::hint::spin_loop();
+            }
+            self.shared.limit.store(limit, Ordering::Release);
+            self.shared.deadline.store(true, Ordering::Release);
+        } else if let Some(turn) = pacing {
+            turn.publish(progress);
         }
         if self.shared.deadline.load(Ordering::Acquire) {
             {
@@ -1882,6 +1910,12 @@ impl Processor {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let scale = self.shared.interactive_time_scale.load(Ordering::Relaxed);
+        let pacing = self
+            .shared
+            .pacing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         let mut virtual_counter_offset = match (clock, counters) {
             (Some(clock), Some(counters)) => Some(self.anchor_virtual_counter(clock, counters)?),
             _ => None,
@@ -1893,7 +1927,7 @@ impl Processor {
             if self.shared.stop.load(Ordering::Acquire) {
                 return Ok(Exit::Stopped);
             }
-            if self.interactive_budget_spent(progress, scale)? {
+            if self.interactive_budget_spent(progress, scale, pacing.as_ref())? {
                 return Ok(Exit::Stopped);
             }
 
@@ -1917,7 +1951,7 @@ impl Processor {
             if self.shared.stop.load(Ordering::Acquire) {
                 return Ok(Exit::Stopped);
             }
-            if self.interactive_budget_spent(progress, scale)? {
+            if self.interactive_budget_spent(progress, scale, pacing.as_ref())? {
                 return Ok(Exit::Stopped);
             }
             match exit.reason {
@@ -1974,7 +2008,7 @@ impl Processor {
                                 let to = clock
                                     .ratio
                                     .budget(clock.now, clock.phase, until)?
-                                    .min(limit);
+                                    .min(self.shared.limit.load(Ordering::Acquire));
                                 if to > progress {
                                     skipped += to - progress;
                                     self.poll_skips += 1;

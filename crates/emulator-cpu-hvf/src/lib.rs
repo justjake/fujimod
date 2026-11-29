@@ -609,6 +609,20 @@ impl Cpu for Core {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(clock);
         Ok(())
     }
+    fn set_turn_pacing(
+        &self,
+        turn: Option<fujimod_emulator_cpu::pacing::PacedTurn>,
+    ) -> Result<(), String> {
+        if self.running.get() {
+            return Err("turn pacing requires a stopped processor".into());
+        }
+        *self
+            .shared
+            .pacing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = turn;
+        Ok(())
+    }
     fn set_fast_counters(&self, counters: Option<FastCounters>) -> Result<(), String> {
         if self.running.get() {
             return Err("fast counters require a stopped processor".into());
