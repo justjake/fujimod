@@ -354,8 +354,9 @@ impl Gic {
         if self.state.shared[id].level == high {
             return Ok(());
         }
-        Self::set_level(&mut self.state.shared[id], high);
-        self.refresh();
+        if Self::set_level(&mut self.state.shared[id], high) {
+            self.refresh();
+        }
         Ok(())
     }
     pub fn set_ppi(&mut self, core: usize, id: usize, high: bool) -> Result<(), String> {
@@ -366,15 +367,21 @@ impl Gic {
         if self.state.private[core][id].level == high {
             return Ok(());
         }
-        Self::set_level(&mut self.state.private[core][id], high);
-        self.refresh();
+        if Self::set_level(&mut self.state.private[core][id], high) {
+            self.refresh();
+        }
         Ok(())
     }
-    fn set_level(line: &mut Line, high: bool) {
+    /// Set the input level and return whether the change can alter any
+    /// processor's eligible interrupt. Eligibility counts only enabled,
+    /// inactive lines; the writes that enable a line or end its activation
+    /// refresh every processor themselves.
+    fn set_level(line: &mut Line, high: bool) -> bool {
         if line.edge && high && !line.level {
             line.latched = true;
         }
         line.level = high;
+        line.enabled && !line.active
     }
     fn acknowledge(&mut self, core: usize, group: usize) -> u64 {
         let Some(id) = self.eligible[core][group] else {
@@ -1050,6 +1057,32 @@ mod tests {
             .unwrap();
         g.distributor((0x100 + (id / 32) * 4) as u64, 4, Some(bit))
             .unwrap();
+    }
+    #[test]
+    fn a_disabled_line_keeps_its_edge_for_the_enable_that_follows() {
+        let mut g = enabled(vec![0]);
+        for (id, edge) in [(40, true), (41, false)] {
+            spi(&mut g, id, true, 0x80, 0);
+            if edge {
+                let word = 0xc00 + (id / 16) * 4;
+                let old = g.distributor(word as u64, 4, None).unwrap();
+                g.distributor(word as u64, 4, Some(old | 2 << ((id % 16) * 2)))
+                    .unwrap();
+            }
+            g.distributor((0x180 + (id / 32) * 4) as u64, 4, Some(1 << (id % 32)))
+                .unwrap();
+            g.set_spi(id, true).unwrap();
+            g.set_spi(id, false).unwrap();
+            assert_eq!(g.pins(0).unwrap(), (false, false));
+            g.distributor((0x100 + (id / 32) * 4) as u64, 4, Some(1 << (id % 32)))
+                .unwrap();
+            // The latched edge is pending once enabled; a level pulse is gone.
+            assert_eq!(g.pins(0).unwrap(), (edge, false), "line {id}");
+            if edge {
+                assert_eq!(g.system(0, 0xc660, None).unwrap(), id as u64);
+                g.system(0, 0xc661, Some(id as u64)).unwrap();
+            }
+        }
     }
     #[test]
     fn routed_level_irq_acknowledgment_and_inspection_are_independent() {
