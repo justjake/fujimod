@@ -624,7 +624,7 @@ impl Device for Spi {
             address - window_base,
             Arc::new(move |tick| {
                 let at = shifting_until.load(Ordering::Acquire);
-                (tick < at).then_some(STATUS_BUSY)
+                (tick < at).then_some((STATUS_BUSY, at))
             }),
         )]
     }
@@ -899,7 +899,7 @@ mod tests {
         assert!(cx.refusal().unwrap().contains("chip select changed"));
         assert_eq!(spi.save(), before);
     }
-    fn published_status(spi: &Spi) -> Arc<dyn Fn(u64) -> Option<u32> + Send + Sync> {
+    fn published_status(spi: &Spi) -> fujimod_emulator_devices::bus::ClockedRead {
         use fujimod_emulator_devices::bus::FastReadValue;
         match spi.fast_reads(BASE, 0x1000).as_slice() {
             [
@@ -924,11 +924,12 @@ mod tests {
         let at = spi.next_deadline(0).unwrap();
         assert_eq!(at, 8_000);
         // Polling the published value has no effect and agrees with the
-        // register at every tick before the edge, however often it is read.
+        // register at every tick before the edge, however often it is read;
+        // it holds until the edge.
         let saved = spi.save();
         for tick in [0, 1, at / 2, at - 1] {
             for _ in 0..3 {
-                assert_eq!(status(tick), Some(STATUS_BUSY));
+                assert_eq!(status(tick), Some((STATUS_BUSY, at)));
             }
             host.now = tick;
             assert_eq!(
@@ -943,7 +944,7 @@ mod tests {
         let (mut restored, _, _) = fixture(false);
         let restored_status = published_status(&restored);
         restored.restore(&saved).unwrap();
-        assert_eq!(restored_status(at - 1), Some(STATUS_BUSY));
+        assert_eq!(restored_status(at - 1), Some((STATUS_BUSY, at)));
         host.now = at;
         assert_eq!(spi.read(&mut Cx::new(&mut host, 0, 0, 6), BASE + 0xc, 4), 7);
         assert_eq!(status(at - 1), None);

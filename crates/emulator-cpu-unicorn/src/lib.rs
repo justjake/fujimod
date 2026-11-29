@@ -143,7 +143,6 @@ const TRANSLATION_REPEAT_COUNTER_NAMES: [&str; 24] = [
     "translation_repeat_same_generation_invalidation_physical_write_tb_gen_code_elapsed_ns",
 ];
 
-
 pub struct Library {
     api: Rc<ffi::Api>,
 }
@@ -494,7 +493,10 @@ unsafe extern "C" fn mmio_read(_: ffi::Engine, offset: u64, size: u32, data: *mu
     let mut candidates = reads[first..]
         .iter()
         .take_while(|read| read.register_offset == offset);
-    if reads.get(first).is_some_and(|read| read.register_offset == offset) {
+    if reads
+        .get(first)
+        .is_some_and(|read| read.register_offset == offset)
+    {
         let policy = FAST_MMIO_READS.get();
         let tick = approximate_guest_tick();
         if let Some(value) = candidates.find_map(|read| match policy {
@@ -1632,12 +1634,7 @@ impl Cpu for Core {
             .ok_or("CPU backend has no code-store observer")?;
         // The engine calls the C trampoline with a context this core owns, so
         // the pointer stays valid for as long as the observer is installed.
-        let mut context = callback.map(|callback| {
-            Box::new(InstalledCodeStore {
-                callback,
-                data,
-            })
-        });
+        let mut context = callback.map(|callback| Box::new(InstalledCodeStore { callback, data }));
         let user = context.as_mut().map_or(std::ptr::null_mut(), |c| {
             (&mut **c as *mut InstalledCodeStore).cast()
         });
@@ -2032,11 +2029,7 @@ pub(crate) unsafe extern "C" fn code_store(data: *mut c_void, address: u64, size
 }
 /// The same trampoline as an ordinary Rust function pointer, for a backend
 /// that forwards the observer across a thread boundary.
-pub(crate) unsafe fn code_store_trampoline(
-    data: *mut c_void,
-    address: u64,
-    size: usize,
-) {
+pub(crate) unsafe fn code_store_trampoline(data: *mut c_void, address: u64, size: usize) {
     // `data` is a `CodeStoreContext` this backend owns for the life of the
     // observer (`observe_code_stores`), the same layout `InstalledCodeStore`
     // has: the callback first, then the owner's user pointer.
@@ -3064,7 +3057,10 @@ mod tests {
 
         let cpu = library().open(Model::CortexM4, 4 * 1024 * 1024).unwrap();
         cpu.set_guard_diagnostics(true).unwrap();
-        assert_ne!(cpu.api.extensions.features & ffi::FEATURE_THUMB_PAGE_BITMAP, 0);
+        assert_ne!(
+            cpu.api.extensions.features & ffi::FEATURE_THUMB_PAGE_BITMAP,
+            0
+        );
         assert!(cpu.features().thumb_block_recovery);
 
         // Two SRAM pages in different bitmap words: 1 KiB page 4 (0x0000_1000, word 0 bit 4)
@@ -3311,7 +3307,7 @@ mod tests {
         let fallback_count = AtomicUsize::new(0);
         let fast = FastMmioRead::clocked_u32(
             0,
-            Arc::new(|tick| Some((tick as u32).wrapping_add(1000))),
+            Arc::new(|tick| Some(((tick as u32).wrapping_add(1000), tick + 1))),
         );
         fast.set_enabled(true);
         unsafe {

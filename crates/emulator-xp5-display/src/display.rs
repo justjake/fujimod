@@ -309,7 +309,8 @@ impl Device for Display {
                     if view.deadline.is_some_and(|d| now >= d) {
                         return None;
                     }
-                    Some(if o == 0 { 1 } else { view.regs[o as usize / 4] })
+                    let value = if o == 0 { 1 } else { view.regs[o as usize / 4] };
+                    Some((value, view.deadline.unwrap_or(now + 1)))
                 }),
             ));
         }
@@ -1024,7 +1025,10 @@ mod tests {
                     let FastReadValue::ClockedU32(read) = word.value else {
                         panic!("expected ClockedU32 at {:#x}", word.offset);
                     };
-                    (word.offset, read)
+                    (
+                        word.offset,
+                        fujimod_emulator_devices::test_host::clocked_values(read),
+                    )
                 })
                 .collect();
 

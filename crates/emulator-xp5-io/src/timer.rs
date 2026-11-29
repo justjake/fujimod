@@ -87,10 +87,12 @@ impl TimerFastView {
     }
     fn read_offset(&self, offset: u64, now: u64) -> Option<u32> {
         if offset == 0 {
-            return Some(self.general[..self.general_len()].iter().enumerate().fold(
-                0u32,
-                |v, (n, g)| v | ((g.count.enabled as u32) << n),
-            ));
+            return Some(
+                self.general[..self.general_len()]
+                    .iter()
+                    .enumerate()
+                    .fold(0u32, |v, (n, g)| v | ((g.count.enabled as u32) << n)),
+            );
         }
         if offset == 4 || offset == 8 {
             return Some(self.routing[(offset / 4 - 1) as usize]);
@@ -123,9 +125,12 @@ impl TimerFastView {
             return None;
         }
         if offset == 0x300 {
-            return Some(self.counters.iter().enumerate().fold(0u32, |v, (n, c)| {
-                v | ((c.enabled as u32) << n)
-            }));
+            return Some(
+                self.counters
+                    .iter()
+                    .enumerate()
+                    .fold(0u32, |v, (n, c)| v | ((c.enabled as u32) << n)),
+            );
         }
         if let Some((n, reload)) = Timer::channel(offset) {
             return Some(if reload {
@@ -329,7 +334,10 @@ impl Device for Timer {
             let view = self.fast_view.clone();
             words.push(FastReadWord::clocked_u32(
                 address - window_base,
-                Arc::new(move |now| view.read().ok()?.read_offset(reg_offset, now)),
+                Arc::new(move |now| {
+                    let value = view.read().ok()?.read_offset(reg_offset, now)?;
+                    Some((value, now + 1))
+                }),
             ));
         }
         words
@@ -850,7 +858,10 @@ mod tests {
                 let FastReadValue::ClockedU32(read) = word.value else {
                     panic!("expected ClockedU32 at {:#x}", word.offset);
                 };
-                (word.offset, read)
+                (
+                    word.offset,
+                    fujimod_emulator_devices::test_host::clocked_values(read),
+                )
             })
             .collect();
 
@@ -931,7 +942,10 @@ mod tests {
                 let FastReadValue::ClockedU32(read) = word.value else {
                     panic!("expected ClockedU32");
                 };
-                (word.offset, read)
+                (
+                    word.offset,
+                    fujimod_emulator_devices::test_host::clocked_values(read),
+                )
             })
             .collect();
         for offset in (0u64..0x400).step_by(4) {
@@ -940,7 +954,10 @@ mod tests {
             if cx.is_unmodeled() {
                 assert!(!ext_fast.contains_key(&offset), "ext unmodeled {offset:#x}");
             } else {
-                assert_eq!(ext_fast[&offset](h.now.as_nanos() as u64), Some(expected as u32));
+                assert_eq!(
+                    ext_fast[&offset](h.now.as_nanos() as u64),
+                    Some(expected as u32)
+                );
             }
         }
     }

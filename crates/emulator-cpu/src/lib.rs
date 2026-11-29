@@ -9,6 +9,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
+pub mod a64_round;
 pub mod arm;
 pub mod arm64;
 pub mod armv7a;
@@ -313,6 +314,8 @@ pub struct Mmio {
 /// A device-published register value or bounded FIFO word that can be read
 /// directly by an execution backend. Clocked values are evaluated against an
 /// approximate guest tick and may decline reads outside their valid interval.
+/// A clocked read returns its value and the first tick at which a scheduled
+/// device event may change it; bus accesses can change it sooner.
 #[derive(Clone)]
 pub struct FastMmioRead {
     pub register_offset: u64,
@@ -323,9 +326,11 @@ pub struct FastMmioRead {
 enum FastMmioReadKind {
     AtomicU16(Arc<AtomicU16>),
     AtomicU32(Arc<AtomicU32>),
-    ClockedU32(Arc<dyn Fn(u64) -> Option<u32> + Send + Sync>),
+    ClockedU32(ClockedRead),
     ConsumingU32(Arc<dyn Fn() -> Option<u32> + Send + Sync>),
 }
+/// A clocked read at a guest tick: the value and the tick it holds until.
+pub type ClockedRead = Arc<dyn Fn(u64) -> Option<(u32, u64)> + Send + Sync>;
 impl FastMmioRead {
     pub fn atomic_u16(register_offset: u64, value: Arc<AtomicU16>) -> Self {
         Self {
@@ -341,10 +346,7 @@ impl FastMmioRead {
             enabled: Arc::new(AtomicBool::new(false)),
         }
     }
-    pub fn clocked_u32(
-        register_offset: u64,
-        read: Arc<dyn Fn(u64) -> Option<u32> + Send + Sync>,
-    ) -> Self {
+    pub fn clocked_u32(register_offset: u64, read: ClockedRead) -> Self {
         Self {
             register_offset,
             kind: FastMmioReadKind::ClockedU32(read),
@@ -386,22 +388,43 @@ impl FastMmioRead {
     /// Return a fast value for the declared access width in the enabled policy.
     /// Clocked descriptors receive the backend's approximate guest tick.
     pub fn read_at(&self, offset: u64, size: u32, tick: Option<u64>) -> Option<u64> {
+        self.held_at(offset, size, tick).map(|(value, _)| value)
+    }
+    /// `read_at` with the first tick at which a scheduled device event may
+    /// change a clocked value. Other values have no such promise: the
+    /// device can change them at any moment, so they hold only at `tick`.
+    pub fn held_at(&self, offset: u64, size: u32, tick: Option<u64>) -> Option<(u64, Option<u64>)> {
         if !self.enabled.load(Ordering::Acquire) {
             return None;
         }
-        self.published_at(offset, size, tick)
+        self.published_held_at(offset, size, tick)
     }
     /// Evaluate the publication after an execution owner has checked its
     /// interactive policy, access observation and guest clock.
     pub fn published_at(&self, offset: u64, size: u32, tick: Option<u64>) -> Option<u64> {
+        self.published_held_at(offset, size, tick)
+            .map(|(value, _)| value)
+    }
+    fn published_held_at(
+        &self,
+        offset: u64,
+        size: u32,
+        tick: Option<u64>,
+    ) -> Option<(u64, Option<u64>)> {
         if offset != self.register_offset || size != self.width() {
             return None;
         }
         match &self.kind {
-            FastMmioReadKind::AtomicU16(value) => Some(u64::from(value.load(Ordering::Acquire))),
-            FastMmioReadKind::AtomicU32(value) => Some(u64::from(value.load(Ordering::Acquire))),
-            FastMmioReadKind::ClockedU32(read) => read(tick?).map(u64::from),
-            FastMmioReadKind::ConsumingU32(read) => read().map(u64::from),
+            FastMmioReadKind::AtomicU16(value) => {
+                Some((u64::from(value.load(Ordering::Acquire)), None))
+            }
+            FastMmioReadKind::AtomicU32(value) => {
+                Some((u64::from(value.load(Ordering::Acquire)), None))
+            }
+            FastMmioReadKind::ClockedU32(read) => {
+                read(tick?).map(|(value, until)| (u64::from(value), Some(until)))
+            }
+            FastMmioReadKind::ConsumingU32(read) => read().map(|value| (u64::from(value), None)),
         }
     }
 }
@@ -471,7 +494,8 @@ pub type MProfileObserver<'a> =
 /// Owner-side observation of a remotely executing M-profile batch.
 #[derive(Clone, Copy)]
 pub struct MProfileBatchCallback {
-    pub observe: unsafe fn(*mut c_void, MProfileObservation) -> Result<MProfileAction, ExecutionError>,
+    pub observe:
+        unsafe fn(*mut c_void, MProfileObservation) -> Result<MProfileAction, ExecutionError>,
     pub data: *mut c_void,
 }
 
@@ -698,9 +722,7 @@ const _: () = {
     assert!(std::mem::offset_of!(ThumbBlockAccounting, thumb_page) == 48);
     assert!(std::mem::size_of::<ThumbBlockRecoveryAccounting>() == 208);
     assert!(std::mem::offset_of!(ThumbBlockRecoveryAccounting, last_block_start) == 56);
-    assert!(
-        std::mem::offset_of!(ThumbBlockRecoveryAccounting, last_block_remaining_budget) == 64
-    );
+    assert!(std::mem::offset_of!(ThumbBlockRecoveryAccounting, last_block_remaining_budget) == 64);
     assert!(std::mem::offset_of!(ThumbBlockRecoveryAccounting, last_block_bytes) == 72);
     assert!(std::mem::offset_of!(ThumbBlockRecoveryAccounting, last_block_icount) == 76);
     assert!(std::mem::offset_of!(ThumbBlockRecoveryAccounting, thumb_page_bitmap) == 80);
@@ -1252,8 +1274,10 @@ mod fast_mmio_read_tests {
 
     #[test]
     fn clocked_reads_are_not_constant_loop_inputs_and_decline_past_validity() {
-        let read =
-            FastMmioRead::clocked_u32(0x20, Arc::new(|tick| (tick < 20).then_some(tick as u32)));
+        let read = FastMmioRead::clocked_u32(
+            0x20,
+            Arc::new(|tick| (tick < 20).then_some((tick as u32, tick + 1))),
+        );
         assert_eq!(read.read(0x20, 4), None);
         assert_eq!(read.read_at(0x20, 4, Some(19)), None);
         read.set_enabled(true);

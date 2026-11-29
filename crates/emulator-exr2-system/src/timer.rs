@@ -793,7 +793,7 @@ impl fujimod_emulator_devices::Device for Timers {
                         address - window_base,
                         Arc::new(move |now| {
                             let snapshot = snapshot.read().ok()?.clone();
-                            snapshot.read_count(counter, now)
+                            Some((snapshot.read_count(counter, now)?, now + 1))
                         }),
                     )
                 })
@@ -878,7 +878,9 @@ mod tests {
             .into_iter()
             .find(|word| word.offset == offset)
             .and_then(|word| match word.value {
-                FastReadValue::ClockedU32(read) => Some(read),
+                FastReadValue::ClockedU32(read) => {
+                    Some(fujimod_emulator_devices::test_host::clocked_values(read))
+                }
                 _ => None,
             })
             .expect("timer counter has a clocked fast read")

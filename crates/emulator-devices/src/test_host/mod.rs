@@ -4,6 +4,13 @@ pub mod ram;
 pub mod recording;
 use crate::{Cx, Device, Host, Record};
 
+/// The values of a clocked fast read, without the tick each holds until.
+pub fn clocked_values(
+    read: crate::bus::ClockedRead,
+) -> std::sync::Arc<dyn Fn(u64) -> Option<u32> + Send + Sync> {
+    std::sync::Arc::new(move |tick| read(tick).map(|(value, _)| value))
+}
+
 #[derive(Clone, Default)]
 pub struct TestHost {
     pub now: u64,

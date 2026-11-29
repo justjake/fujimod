@@ -114,9 +114,11 @@ fn main() -> Result<(), String> {
         assert_eq!(get(&cpu, Register::X(1)), 0x44000);
         cpu.protect(0x40000, 0x4000, 5)?;
         set(&cpu, Register::X(1), 0x43ff8);
-        assert!(matches!(run(&cpu, 0x10000, 100_000_000).map_err(|e| e.to_string())?,
+        assert!(
+            matches!(run(&cpu, 0x10000, 100_000_000).map_err(|e| e.to_string())?,
             Exit::Trap(trap)
-                if trap.physical_address == 0x43ff8));
+                if trap.physical_address == 0x43ff8)
+        );
         assert_eq!(tracker.revision(), revision);
         println!("PASS: stage-2 code writes through a backing alias");
         Ok(())
@@ -794,7 +796,7 @@ fn main() -> Result<(), String> {
             0xc,
             Arc::new(move |tick| {
                 seen.lock().unwrap().push(tick);
-                (counter.fetch_add(1, Ordering::Relaxed) < 1000).then_some(0x10)
+                (counter.fetch_add(1, Ordering::Relaxed) < 1000).then_some((0x10, tick + 1))
             }),
         );
         unsafe {
@@ -855,6 +857,76 @@ fn main() -> Result<(), String> {
         set(&cpu, Register::X(1), 0x8000000);
     }
     println!("PASS: interactive clocked MMIO reads stay on the vCPU");
+    // A pure poll round on a clocked value that holds until a tick is
+    // traced once, then the run charges the guest time to that tick instead
+    // of executing the rounds; the first read at it reaches the device.
+    {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        };
+        const HOLD: u64 = 4_000_000;
+        let calls = Arc::new(AtomicU64::new(0));
+        let counter = calls.clone();
+        let status = FastMmioRead::clocked_u32(
+            0xc,
+            Arc::new(move |tick| {
+                counter.fetch_add(1, Ordering::Relaxed);
+                (tick < HOLD).then_some((0x10, HOLD))
+            }),
+        );
+        unsafe {
+            cpu.map_mmio_fast(
+                0x8900000,
+                0x1000,
+                Mmio {
+                    read,
+                    write,
+                    data: (&mut io as *mut Io<'_>).cast(),
+                },
+                vec![status],
+            )?;
+        }
+        code(&cpu, 0x10320, &[0xb9400c20, 0x3727ffe0, 0x14000000]);
+        cpu.invalidate_code(Some((0x10320, 0x1032c)))?;
+        set(&cpu, Register::X(1), 0x8900000);
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)?;
+        cpu.set_guest_clock(Clock {
+            now: 1_000_000,
+            phase: 0,
+            ratio: timeline::Ratio::new(1, 1)?,
+        })?;
+        let before = io.reads.len();
+        let held_run = cpu
+            .start_run(Run {
+                begin: 0x10320,
+                until: None,
+                watchdog_us: 2_000_000,
+                instructions: Some(20_000_000),
+            })
+            .map_err(|e| e.to_string())?;
+        loop {
+            match cpu.poll_run(held_run).map_err(|e| e.to_string())? {
+                RunStatus::Running => thread::yield_now(),
+                RunStatus::CallbackPending => cpu
+                    .service_pending_callback(held_run)
+                    .map_err(|e| e.to_string())?,
+                RunStatus::Complete(result) => {
+                    result.map_err(|e| e.to_string())?;
+                    break;
+                }
+            }
+        }
+        assert_eq!(io.reads.split_off(before), vec![(0xc, 4)]);
+        // Record, repeat (trace), repeat (skip), then the read at the tick:
+        // the three guest milliseconds between were not spent in rounds.
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        assert_eq!(get(&cpu, Register::Pc), 0x10328);
+        cpu.set_execution_policy(ExecutionPolicy::Exact)?;
+        cpu.unmap(0x8900000, 0x1000)?;
+        set(&cpu, Register::X(1), 0x8000000);
+    }
+    println!("PASS: interactive poll rounds skip to the device change");
     // Signed loads, post-index writeback and pairs use the shared decoder.
     code(&cpu, 0x10320, &[0x39800020]);
     run(&cpu, 0x10320, 1).unwrap();

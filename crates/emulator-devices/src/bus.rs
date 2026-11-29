@@ -27,11 +27,15 @@ pub struct HostRequest {
     pub kind: String,
     pub payload: Vec<u8>,
 }
+/// A clocked read at a guest tick: the value and the tick it holds until.
+pub type ClockedRead = Arc<dyn Fn(u64) -> Option<(u32, u64)> + Send + Sync>;
 #[derive(Clone)]
 pub enum FastReadValue {
     AtomicU16(Arc<AtomicU16>),
     AtomicU32(Arc<AtomicU32>),
-    ClockedU32(Arc<dyn Fn(u64) -> Option<u32> + Send + Sync>),
+    /// The value at a guest tick and the first tick at which a scheduled
+    /// event of the device may change it.
+    ClockedU32(ClockedRead),
     /// Consume only prepublished data; decline before IRQ, DMA, deadline or
     /// other framework-visible effects. The device owns the shared cursor and
     /// includes it in checkpoints. Returning None must leave it unchanged.
@@ -66,7 +70,7 @@ impl FastReadWord {
         }
     }
 
-    pub fn clocked_u32(offset: u64, read: Arc<dyn Fn(u64) -> Option<u32> + Send + Sync>) -> Self {
+    pub fn clocked_u32(offset: u64, read: ClockedRead) -> Self {
         Self {
             offset,
             value: FastReadValue::ClockedU32(read),

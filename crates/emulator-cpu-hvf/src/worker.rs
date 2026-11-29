@@ -698,6 +698,42 @@ struct Processor {
     /// Host-only diagnostic: with `FUJIMOD_ACCESS_HISTOGRAM` set, device
     /// reads served in place, by physical address and PC.
     fast_read_histogram: std::cell::RefCell<Option<std::collections::HashMap<(u64, u64), u64>>>,
+    /// Poll rounds of an interactive run (`PollRound`); `FUJIMOD_POLL_LOOPS=0`
+    /// turns them off.
+    poll_rounds: bool,
+    poll: Option<PollRound>,
+    /// Counters: rounds skipped to a device change or the end of a run, and
+    /// the guest nanoseconds they charged.
+    poll_skips: u64,
+    poll_skipped_ns: u64,
+}
+/// A device read served in place: the load's PC and physical address, the
+/// value and the first tick at which a scheduled device event may change it.
+struct Served {
+    pc: u64,
+    address: u64,
+    value: u64,
+    until: Option<u64>,
+}
+/// The last device read an interactive run served in place, as the start of
+/// a poll round. Firmware that waits for a device reads its status in a
+/// loop; a round from the read back to it that only computes in registers
+/// (`a64_round::round_is_pure`) has no input but the registers and the
+/// value. When two consecutive reads, with no owner callback between them,
+/// are of the same address at the same PC, return the same clocked value
+/// and find X0-X30, SP and PSTATE the same, and the round between them is
+/// pure, every later round repeats it until the value can change. The run
+/// then charges the guest time up to that tick, or to its limit, instead of
+/// executing those rounds. The round's length is found once by
+/// single-stepping it. Host-only: only interactive runs, which are not
+/// repeatable, skip rounds.
+struct PollRound {
+    pc: u64,
+    address: u64,
+    value: u64,
+    registers: [u64; 33],
+    /// The traced round's proof, once made.
+    proven: Option<bool>,
 }
 impl Processor {
     fn create(
@@ -746,6 +782,10 @@ impl Processor {
             fast_read_histogram: std::cell::RefCell::new(
                 std::env::var_os("FUJIMOD_ACCESS_HISTOGRAM").map(|_| Default::default()),
             ),
+            poll_rounds: std::env::var_os("FUJIMOD_POLL_LOOPS").is_none_or(|v| v != "0"),
+            poll: None,
+            poll_skips: 0,
+            poll_skipped_ns: 0,
         };
         unsafe {
             ffi::check(
@@ -1302,17 +1342,27 @@ impl Processor {
         })
     }
 
-    fn fast_mmio_isv(&self, isv: IsvMmio, tick: Option<u64>) -> Result<bool, ExecutionError> {
+    fn fast_mmio_isv(
+        &self,
+        isv: IsvMmio,
+        tick: Option<u64>,
+    ) -> Result<Option<Served>, ExecutionError> {
         if !isv.load {
-            return Ok(false);
+            return Ok(None);
         }
         let transfer = isv.transfer();
-        let Some(raw) = self.fast_mmio_value(&transfer, tick)? else {
-            return Ok(false);
+        let Some((raw, until)) = self.fast_mmio_value(&transfer, tick)? else {
+            return Ok(None);
         };
         self.write_mmio_load(&transfer, raw)?;
-        self.set_reg(ffi::PC, self.reg(ffi::PC)?.wrapping_add(4))?;
-        Ok(true)
+        let pc = self.reg(ffi::PC)?;
+        self.set_reg(ffi::PC, pc.wrapping_add(4))?;
+        Ok(Some(Served {
+            pc,
+            address: transfer.physical,
+            value: raw,
+            until,
+        }))
     }
 
     /// Serve a single scalar device load from a published read in an
@@ -1323,9 +1373,9 @@ impl Processor {
         trap: &Trap,
         access: &MmioAccess,
         tick: Option<u64>,
-    ) -> Result<bool, ExecutionError> {
+    ) -> Result<Option<Served>, ExecutionError> {
         let [t] = access.transfers.as_slice() else {
-            return Ok(false);
+            return Ok(None);
         };
         if access.failure.is_some()
             || !access.load
@@ -1334,24 +1384,30 @@ impl Processor {
             || t.size > 8
             || t.physical != trap.physical_address
         {
-            return Ok(false);
+            return Ok(None);
         }
-        let Some(raw) = self.fast_mmio_value(t, tick)? else {
-            return Ok(false);
+        let Some((raw, until)) = self.fast_mmio_value(t, tick)? else {
+            return Ok(None);
         };
         self.write_mmio_load(t, raw)?;
         if let Some((r, v)) = access.writeback {
             self.write(base_register(r), &v.to_le_bytes())?;
         }
         self.set_reg(ffi::PC, access.pc.wrapping_add(4))?;
-        Ok(true)
+        Ok(Some(Served {
+            pc: access.pc,
+            address: t.physical,
+            value: raw,
+            // A written-back base register changes every round.
+            until: until.filter(|_| access.writeback.is_none()),
+        }))
     }
 
     fn fast_mmio_value(
         &self,
         transfer: &MmioTransfer,
         tick: Option<u64>,
-    ) -> Result<Option<u64>, ExecutionError> {
+    ) -> Result<Option<(u64, Option<u64>)>, ExecutionError> {
         let address = transfer.physical;
         let Some(end) = address.checked_add(u64::from(transfer.size)) else {
             return Ok(None);
@@ -1373,7 +1429,7 @@ impl Processor {
         let value = window
             .reads
             .iter()
-            .find_map(|read| read.read_at(offset, u32::from(transfer.size), tick));
+            .find_map(|read| read.held_at(offset, u32::from(transfer.size), tick));
         if value.is_some()
             && let Some(histogram) = self.fast_read_histogram.borrow_mut().as_mut()
         {
@@ -1614,8 +1670,15 @@ impl Processor {
         }
         Ok(mach_nanoseconds(time, self.timebase))
     }
-    fn update_interactive_progress(&self, started: u64, scale: u64) -> Result<u64, ExecutionError> {
-        let progress = host_to_guest_ns(self.exec_time()?.saturating_sub(started), scale);
+    /// Progress is the vCPU's execution time plus the poll rounds it skipped.
+    fn update_interactive_progress(
+        &self,
+        started: u64,
+        scale: u64,
+        skipped: u64,
+    ) -> Result<u64, ExecutionError> {
+        let progress = host_to_guest_ns(self.exec_time()?.saturating_sub(started), scale)
+            .saturating_add(skipped);
         self.shared.progress.fetch_max(progress, Ordering::Relaxed);
         Ok(progress)
     }
@@ -1679,6 +1742,106 @@ impl Processor {
         }
         Ok(())
     }
+    /// After a device read served in place: whether it repeats the last one
+    /// with the same registers after a pure round (`PollRound`), and if so
+    /// the tick its value holds until. The first repeat traces the round.
+    fn poll_round(&mut self, served: Served) -> Result<Option<u64>, ExecutionError> {
+        let Some(until) = served.until.filter(|_| self.poll_rounds) else {
+            self.poll = None;
+            return Ok(None);
+        };
+        if self.interrupts != [false; 2] {
+            self.poll = None;
+            return Ok(None);
+        }
+        let mut registers = [0; 33];
+        for (index, slot) in registers.iter_mut().enumerate() {
+            *slot = match index {
+                0..=30 => self.reg(index as u32)?,
+                31 => self.sys(self.sp()?)?,
+                _ => self.reg(ffi::PSTATE)?,
+            };
+        }
+        let repeat = self.poll.as_ref().is_some_and(|last| {
+            last.pc == served.pc
+                && last.address == served.address
+                && last.value == served.value
+                && last.registers == registers
+        });
+        if !repeat {
+            self.poll = Some(PollRound {
+                pc: served.pc,
+                address: served.address,
+                value: served.value,
+                registers,
+                proven: None,
+            });
+            return Ok(None);
+        }
+        match self.poll.as_ref().and_then(|last| last.proven) {
+            Some(true) => Ok(Some(until)),
+            Some(false) => Ok(None),
+            None => {
+                let pure = self.trace_round(served.pc, registers[30])?;
+                if let Some(last) = self.poll.as_mut() {
+                    last.proven = Some(pure);
+                }
+                Ok(None)
+            }
+        }
+    }
+    /// Single-step from just after the load at `pc` until execution comes
+    /// back to it, stepping only instructions a pure round may hold, and
+    /// prove the round of that length (`a64_round::round_is_pure`).
+    fn trace_round(&self, pc: u64, lr: u64) -> Result<bool, String> {
+        let mdscr = self.sys(ffi::MDSCR)?;
+        self.set_sys(ffi::MDSCR, mdscr | 1)?;
+        let result = (|| {
+            let mut steps = 1;
+            loop {
+                if self.shared.stop.load(Ordering::Acquire) {
+                    return Ok(false);
+                }
+                let at = self.reg(ffi::PC)?;
+                if at == pc {
+                    let mut read = |address| self.instruction(address);
+                    return Ok(a64_round::round_is_pure(&mut read, pc, steps, lr));
+                }
+                if steps >= a64_round::LONGEST_ROUND {
+                    return Ok(false);
+                }
+                match self.instruction(at) {
+                    Some(word) if a64_round::computes_in_registers(word) => {}
+                    _ => return Ok(false),
+                }
+                self.set_reg(ffi::PSTATE, self.reg(ffi::PSTATE)? | (1 << 21))?;
+                self.run_vcpu("trace poll round")?;
+                let exit = unsafe { *self.exit };
+                match exit.reason {
+                    // A canceled entry may not have executed it.
+                    0 if self.reg(ffi::PC)? == at => continue,
+                    0 => {}
+                    1 if exit.exception.syndrome >> 26 == 0x32 => {}
+                    reason => {
+                        return Err(format!(
+                            "HVF poll round trace exit {reason} syndrome {:#x}",
+                            exit.exception.syndrome
+                        ));
+                    }
+                }
+                steps += 1;
+            }
+        })();
+        self.set_sys(ffi::MDSCR, mdscr & !1)?;
+        self.disable_single_step()?;
+        result
+    }
+    fn instruction(&self, address: u64) -> Option<u32> {
+        let physical = self.translate(address, Access::Fetch).ok()?;
+        let mut word = [0; 4];
+        self.vm.read(physical, &mut word).ok()?;
+        Some(u32::from_le_bytes(word))
+    }
     fn run_interactive(
         &mut self,
         request: Run,
@@ -1708,6 +1871,8 @@ impl Processor {
         let started = self.exec_time()?;
         // Cumulative vCPU execution time changes only across a native run.
         let mut progress = 0;
+        let mut skipped = 0;
+        self.poll = None;
         let clock = *self
             .shared
             .guest_clock
@@ -1719,7 +1884,7 @@ impl Processor {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let scale = self.shared.interactive_time_scale.load(Ordering::Relaxed);
-        let virtual_counter_offset = match (clock, counters) {
+        let mut virtual_counter_offset = match (clock, counters) {
             (Some(clock), Some(counters)) => Some(self.anchor_virtual_counter(clock, counters)?),
             _ => None,
         };
@@ -1749,7 +1914,7 @@ impl Processor {
                 self.virtual_counter_floor =
                     unsafe { ffi::mach_absolute_time() }.wrapping_sub(offset);
             }
-            progress = self.update_interactive_progress(started, scale)?;
+            progress = self.update_interactive_progress(started, scale, skipped)?;
             let exit = unsafe { *self.exit };
             if self.shared.stop.load(Ordering::Acquire) {
                 return Ok(Exit::Stopped);
@@ -1790,29 +1955,59 @@ impl Processor {
                         let tick = clock
                             .and_then(|clock| clock.after(progress).ok())
                             .map(|clock| clock.now);
-                        let access = if let Some(isv) = decode_mmio_from_esr(&trap) {
-                            if self.fast_mmio_isv(isv, tick)? {
-                                continue;
+                        let (served, access) = if let Some(isv) = decode_mmio_from_esr(&trap) {
+                            match self.fast_mmio_isv(isv, tick)? {
+                                Some(served) => (Some(served), None),
+                                None => (None, Some(self.prepare_mmio_from_isv(isv)?)),
                             }
-                            self.prepare_mmio_from_isv(isv)?
                         } else {
                             let access = self.prepare_mmio();
-                            if self.fast_mmio(&trap, &access, tick)? {
-                                continue;
+                            match self.fast_mmio(&trap, &access, tick)? {
+                                Some(served) => (Some(served), None),
+                                None => (None, Some(access)),
                             }
-                            access
                         };
-                        Event::Mmio(trap, access)
+                        if let Some(served) = served {
+                            if let Some(clock) = clock
+                                && let Some(until) = self.poll_round(served)?
+                            {
+                                // Charge the rounds up to the first tick at
+                                // which the value can change, or the limit.
+                                let to = clock
+                                    .ratio
+                                    .budget(clock.now, clock.phase, until)?
+                                    .min(limit);
+                                if to > progress {
+                                    skipped += to - progress;
+                                    self.poll_skips += 1;
+                                    self.poll_skipped_ns += to - progress;
+                                    progress = to;
+                                    self.shared.progress.fetch_max(progress, Ordering::Relaxed);
+                                    if let Some(counters) = counters {
+                                        virtual_counter_offset =
+                                            Some(self.anchor_virtual_counter(
+                                                clock.after(progress)?,
+                                                counters,
+                                            )?);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        Event::Mmio(trap, access.ok_or("HVF device read lost its access")?)
                     } else {
                         Event::Trap
                     };
+                    // The owner may act on this callback: a round must
+                    // start after it.
+                    self.poll = None;
                     self.send_event(events, event, "HVF trap owner disconnected")?;
                     let handled = self.paused(commands)?;
                     if !handled {
                         return Ok(Exit::Trap(trap));
                     }
                     if code_write {
-                        progress = self.update_interactive_progress(started, scale)?;
+                        progress = self.update_interactive_progress(started, scale, skipped)?;
                     }
                 }
                 2 => return Err("masked host virtual timer unexpectedly activated".into()),
@@ -1903,11 +2098,20 @@ impl Processor {
 }
 impl Drop for Processor {
     fn drop(&mut self) {
+        if self.poll_skips != 0 {
+            eprintln!(
+                "FUJIMOD poll rounds: vCPU {} skipped {} times, {} guest ns",
+                self.cpu, self.poll_skips, self.poll_skipped_ns
+            );
+        }
         if let Some(histogram) = self.fast_read_histogram.get_mut().take() {
             let mut rows: Vec<_> = histogram.into_iter().collect();
             rows.sort_by_key(|&(key, n)| (std::cmp::Reverse(n), key));
             let total: u64 = rows.iter().map(|(_, n)| n).sum();
-            eprintln!("FUJIMOD fast read histogram: vCPU {} served {total} device reads in place", self.cpu);
+            eprintln!(
+                "FUJIMOD fast read histogram: vCPU {} served {total} device reads in place",
+                self.cpu
+            );
             for ((address, pc), n) in rows.into_iter().take(12) {
                 eprintln!(
                     "FUJIMOD fast read histogram: vCPU {} read {address:#x} pc={pc:#x} count={n}",
