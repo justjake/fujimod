@@ -93,7 +93,7 @@ FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
         id: 'groups',
         title: 'Glass groups',
         content:
-          'Glass Group shares one translucent fill and rim across the merged outline. The Blob examples show the shape geometry and let you change the merge distance.',
+          'Glass Group shares the fill, volume shade, and rim across the merged outline. Use the effects toggle to compare the default material with an opaque fill. The Blob examples show how the shapes merge.',
         examples: [
           example(
             'blur-dock',
@@ -207,11 +207,46 @@ See the [sheet with a list preview](#examples) and the [scroll handoff fields in
     title: 'Morph',
     sections: [
       {
+        id: 'start',
+        title: 'Get started',
+        content: `
+Include \`Morph.h\` and declare the component with \`FOCAL_FLUID_MORPH\`. Set the button and panel sizes, corner radii, and colors. The component draws its own MORE/CLOSE label and two sample rows; tapping the shape opens or closes it.
+
+\`\`\`c
+FOCAL_FLUID_MORPH("details", .button_width = 160, .button_height = 44,
+    .panel_width = 320, .panel_height = 180,
+    .button_radius = 22, .panel_radius = 16,
+    .button = {36, 38, 44, 255}, .panel = {240, 242, 247, 255},
+    .text = {24, 26, 30, 255});
+\`\`\`
+
+See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
+`,
+      },
+      {
         id: 'examples',
         title: 'Examples',
         examples: [
           example('morph-corner', 'Corner menu', 'fluid-morph', 'a-button-unfolding-into-a-panel'),
         ],
+      },
+      {
+        id: 'match',
+        title: 'Shared elements',
+        content: `
+Use \`matches\` to describe a visual part in both states. Each \`Focal_FluidMorphMatch\` supplies a name, button and panel coordinates and sizes, and a color. The two copies crossfade and move between those boxes during the spring. At rest, only the copy for the current state is drawn.
+
+The component draws up to four matches as colored rounded rectangles. Caller-provided match content remains open. See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
+`,
+      },
+      {
+        id: 'layout',
+        title: 'How it works',
+        content: `
+The shape starts at the button size, centered in a fixed footprint sized to the panel. Springs animate its position, width, height, fill, and corner radius. The panel rows appear as the shape opens and are replaced by the MORE/CLOSE label as it closes. The current component supplies the content for both states.
+
+The optional \`controlled\` and \`open\` props let the caller own the open state. In controlled mode, update \`open\` after \`on_open\` reports a tap. See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
+`,
       },
     ],
     api: [{ name: 'Morph', component: 'fluid-morph' }],
