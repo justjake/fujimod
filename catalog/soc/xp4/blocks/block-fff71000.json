@@ -1,0 +1,19 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "block-fff71000",
+  "base": 4294381568,
+  "size": 4096,
+  "kind": "address-window",
+  "device": {
+    "model": "register_block",
+    "idle_bits": [
+      {
+        "mask": 65536,
+        "offset": 0
+      }
+    ],
+    "basis": "X-T4 2.12 engine control word at 0xfff71000, reached once a lens is attached. Its driver writes 0 to +0x00 and waits for bit 16 to read set (0x020da8a4); with the bit clear the wait never ends and the task that shares its processor with the lens communication task starves it. Bit 16 reads set. Other words (+0x004, +0x038, +0x208, +0x210) read back their last write. The engine's function is not identified.",
+    "order": 25
+  }
+}
