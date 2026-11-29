@@ -220,10 +220,7 @@ impl Core {
         self.commands
             .send(op)
             .map_err(|_| "HVF worker disconnected")?;
-        let result = self
-            .replies
-            .recv()
-            .map_err(|_| "HVF worker reply disconnected")?;
+        let result = handoff_recv(&self.replies).map_err(|_| "HVF worker reply disconnected")?;
         self.parked.set(!resumes);
         result
     }
@@ -847,7 +844,7 @@ impl Cpu for Core {
             .map_err(|_| ExecutionError::Backend("HVF worker disconnected".into()))?;
         let mut error = None;
         loop {
-            let event = self.events.recv().map_err(|_| {
+            let event = handoff_recv(&self.events).map_err(|_| {
                 ExecutionError::Backend("HVF worker disconnected during run".into())
             })?;
             self.parked.set(true);
