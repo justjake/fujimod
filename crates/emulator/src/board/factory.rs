@@ -4,6 +4,7 @@ use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_emulator_cpu::{Cpu, Model, Register, memory::Backing, timeline::Ratio};
 use fujimod_emulator_cpu_unicorn::Library;
 use fujimod_emulator_cpu_unicorn::aprofile::{CoherenceDomain, CoherenceOptions};
+use std::num::NonZeroU64;
 use std::ptr::NonNull;
 
 #[derive(serde::Deserialize)]
@@ -131,7 +132,17 @@ impl Options {
 
     /// Allow a wider window when at most one A-profile core is runnable, no
     /// software interrupt is live, and no core is held for a startup SGI.
-    pub fn with_parallel_window_widths(mut self, ticks: u64, parked: u64) -> Result<Self, String> {
+    pub fn with_parallel_window_widths(self, ticks: u64, parked: u64) -> Result<Self, String> {
+        self.with_parallel_window_timing(ticks, parked, NonZeroU64::MIN)
+    }
+
+    /// Also set the native progress scale for the wider parked-peer windows.
+    pub fn with_parallel_window_timing(
+        mut self,
+        ticks: u64,
+        parked: u64,
+        parked_native_time_scale: NonZeroU64,
+    ) -> Result<Self, String> {
         if ticks == 0 {
             return Err("parallel window width must be positive".into());
         }
@@ -141,6 +152,7 @@ impl Options {
         self.parallel_window_ticks = Some(WindowTicks {
             standard: ticks,
             parked,
+            parked_native_time_scale,
         });
         Ok(self)
     }

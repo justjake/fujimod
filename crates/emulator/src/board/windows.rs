@@ -4,6 +4,7 @@ use fujimod_emulator_cpu::{
     Clock, ExecutionError, MProfileAction, MProfileBatchCallback, MProfileObservation, Model,
     RunCohort, RunStatus, RunToken, RunTurn, arm::thumb,
 };
+use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,7 @@ const SOFTWARE_INTERRUPT_GRANT: u64 = 256;
 pub(super) struct WindowTicks {
     pub standard: u64,
     pub parked: u64,
+    pub parked_native_time_scale: NonZeroU64,
 }
 
 fn poll_for_window_progress(wakeup: &fujimod_emulator_cpu::RunWakeup, generation: u64) {
@@ -96,7 +98,12 @@ impl Board {
         widths.parked
     }
 
-    pub(super) fn run_fixed_window(&self, end: u64, room: u64) -> Result<(), String> {
+    pub(super) fn run_fixed_window(
+        &self,
+        end: u64,
+        room: u64,
+        native_time_scale: NonZeroU64,
+    ) -> Result<(), String> {
         let started = Instant::now();
         #[cfg(not(target_os = "emscripten"))]
         let exclusive_window = self.window_services.begin_processor_window()?;
@@ -153,7 +160,7 @@ impl Board {
             }
         }
         let result = loop {
-            match self.run_window_processors() {
+            match self.run_window_processors(native_time_scale) {
                 Ok(true) if !self.host_pause.get() => continue,
                 result => break result,
             }
@@ -213,11 +220,12 @@ impl Board {
         mprofile: Option<&MProfileContext<'_>>,
         budget: u64,
         clock: Clock,
+        native_time_scale: NonZeroU64,
         turn: Option<RunTurn>,
     ) -> Result<Option<RunToken>, String> {
         let cpu = &*self.cpus[core];
         if cpu.features().guest_clock {
-            cpu.set_guest_clock(clock)?;
+            cpu.set_window_guest_clock(clock, native_time_scale)?;
         }
         let pc = scalar(cpu, Register::Pc)?;
         let request = Run {
@@ -255,7 +263,7 @@ impl Board {
         }
     }
 
-    fn run_window_processors(&self) -> Result<bool, String> {
+    fn run_window_processors(&self, native_time_scale: NonZeroU64) -> Result<bool, String> {
         let contexts: Vec<_> = self
             .cpus
             .iter()
@@ -317,6 +325,11 @@ impl Board {
                 .collect::<Vec<_>>()
         };
         let bounded = self.state.borrow().software_interrupt_work();
+        let native_time_scale = if bounded {
+            NonZeroU64::MIN
+        } else {
+            native_time_scale
+        };
         #[cfg(not(target_os = "emscripten"))]
         self.window_services.set_gic_cohort(Some(bounded))?;
         let mut peers = self
@@ -490,6 +503,7 @@ impl Board {
                     contexts[core].as_ref(),
                     budget,
                     clock,
+                    native_time_scale,
                     turn,
                 ) {
                     Ok(Some(token)) => {

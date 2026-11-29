@@ -30,6 +30,7 @@ use fujimod_emulator_ip_arm::gicv3::Gic;
 use serde_json::Value;
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 
 /// Generic CPU and interrupt-controller state declared by a caller-selected
 /// firmware startup profile. The profile is data; opening the board does not
@@ -2795,12 +2796,15 @@ pub fn open(
             .clock
             .ticks_per_second;
         let standard = ticks_per_second / 10_000;
-        let parked = if options.engine == RunEngine::Hypervisor {
-            ticks_per_second / 2_000
+        factory_options = if options.engine == RunEngine::Hypervisor {
+            factory_options.with_parallel_window_timing(
+                standard,
+                ticks_per_second / 2_000,
+                NonZeroU64::new(2).unwrap(),
+            )?
         } else {
-            standard
+            factory_options.with_parallel_windows(standard)?
         };
-        factory_options = factory_options.with_parallel_window_widths(standard, parked)?;
     }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;
