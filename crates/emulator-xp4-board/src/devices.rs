@@ -442,7 +442,13 @@ impl Devices {
         self.spi_input(base, Box::new(part))
     }
 
-    pub fn adc(&mut self, inputs: [u16; 12], sample_ticks: u64) -> Result<(), String> {
+    pub fn adc(
+        &mut self,
+        inputs: [u16; 12],
+        sample_ticks: u64,
+        dials: &[crate::definition::AdcDial],
+    ) -> Result<(), String> {
+        use fujimod_emulator_xp4_io::adc::DialWiring;
         let base = fujimod_emulator_xp4_io::adc::BASE;
         if self
             .windows
@@ -451,7 +457,27 @@ impl Devices {
         {
             return Err("Overlapping XP4 ADC window".into());
         }
-        let model = Arc::new(Mutex::new(Adc::new(inputs, sample_ticks)?));
+        let wiring: Vec<_> = dials
+            .iter()
+            .map(|d| DialWiring {
+                channels: d.channels,
+                low: d.low,
+                high: d.high,
+                phase_ticks: d.phase_ticks,
+                rest_phase: d.rest_phase,
+            })
+            .collect();
+        let model = Adc::new(inputs, sample_ticks)?.with_dials(&wiring)?;
+        for (index, d) in dials.iter().enumerate() {
+            if d.name.is_empty() || self.dials.contains_key(&d.name) {
+                return Err("Invalid XP4 ADC dial name".into());
+            }
+            self.dials.insert(
+                d.name.clone(),
+                model.dial_input(index).ok_or("Unwired XP4 ADC dial")?,
+            );
+        }
+        let model = Arc::new(Mutex::new(model));
         let id = self.models.len();
         self.models.push(Some(Box::new(Connected(model.clone()))));
         self.adc = Some((id, model));

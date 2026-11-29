@@ -95,7 +95,14 @@ pub fn build(
     let dials = definition
         .countdown_dials
         .iter()
-        .map(|dial| (dial.name.clone(), dial.channel))
+        .map(|dial| (dial.name.clone(), DialRoute::Countdown(dial.channel)))
+        .chain(
+            definition
+                .adc_dials
+                .iter()
+                .enumerate()
+                .map(|(index, dial)| (dial.name.clone(), DialRoute::Adc(index))),
+        )
         .collect();
     let built = device_build::build(definition, &memory, storage_image, card_files, card_media)?;
     // Serial-flash execution is served by the controller's execute-in-place
@@ -612,9 +619,18 @@ pub fn card_medium(
 /// strap and the DWC3 host transactions, single ADC channels, GPIO pins and
 /// the touch panel.
 pub struct Inputs {
-    /// Countdown-timer channel of each named command dial.
-    dials: std::collections::BTreeMap<String, usize>,
+    /// Where each named command dial's edges go.
+    dials: std::collections::BTreeMap<String, DialRoute>,
     aperture_ring: Option<fujimod_emulator_xp4_io::lens_link::LensLink>,
+}
+
+/// The model that takes a command dial's edges.
+#[derive(Clone, Copy)]
+enum DialRoute {
+    /// Count inputs of a countdown-timer channel.
+    Countdown(usize),
+    /// Two ADC channels: the index among the ADC's wired dials.
+    Adc(usize),
 }
 
 type Dwc3 = Connected<fujimod_emulator_ip::usb::dwc3::Dwc3>;
@@ -631,11 +647,14 @@ impl Inputs {
 
     /// Queue `edges` detent edges on a named command dial.
     pub fn turn_dial(&self, session: &mut Session, name: &str, edges: i32) -> Result<(), String> {
-        let channel = *self
+        match *self
             .dials
             .get(name)
-            .ok_or_else(|| format!("No XP4 command dial named {name}"))?;
-        turn_countdown_dial(session, channel, edges)
+            .ok_or_else(|| format!("No XP4 command dial named {name}"))?
+        {
+            DialRoute::Countdown(channel) => turn_countdown_dial(session, channel, edges),
+            DialRoute::Adc(index) => turn_adc_dial(session, index, edges),
+        }
     }
     /// Set one external ADC channel (XP4 ADC or X-Processor Pro converter).
     pub fn set_adc_input(
@@ -738,6 +757,22 @@ pub fn turn_countdown_dial(
             timers
                 .dial_input(channel)
                 .ok_or("Unwired XP4 countdown dial")?
+                .queue_edges(now, edges)
+        })
+}
+
+/// Queue `edges` quadrature edges on the `index`th command dial wired to ADC channels.
+pub fn turn_adc_dial(session: &mut Session, index: usize, edges: i32) -> Result<(), String> {
+    use fujimod_emulator_xp4_io::adc::Adc;
+    let node = session.node("xp4-adc")?;
+    session
+        .board
+        .with_device_inputs::<Connected<Adc>, _>(node, |adc, now| {
+            adc.0
+                .lock()
+                .map_err(|_| "XP4 ADC lock poisoned")?
+                .dial_input(index)
+                .ok_or("Unwired XP4 ADC dial")?
                 .queue_edges(now, edges)
         })
 }
