@@ -3918,11 +3918,10 @@ impl State {
     }
     fn refresh_domain_proxy(&mut self) -> Result<(), String> {
         if let Some(core) = self.domain.as_ref().map(domain::Service::core) {
-            // Local deadlines can stay on the worker during a solo turn.
-            // The board still needs a wakeup for a parked domain and a
-            // boundary when a peer can access the domain's devices.
-            let needs_proxy =
-                !self.released[core] || self.waiting[core] || self.runnable_peer(core);
+            // The runnable worker services its own deadlines and publishes
+            // effects at turn boundaries. Keep the proxy to wake a parked
+            // domain when its processor cannot advance the local clock.
+            let needs_proxy = !self.released[core] || self.waiting[core];
             let domain = self.domain.as_mut().unwrap();
             domain.refresh_proxy(&mut self.timeline, needs_proxy)?;
         }
