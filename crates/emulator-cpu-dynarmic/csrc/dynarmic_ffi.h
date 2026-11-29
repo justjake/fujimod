@@ -58,6 +58,11 @@ void dynarmic_destroy(DynarmicInstance* inst);
 
 void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value);
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled);
+/// Inside a memory callback: ticks remaining before the accessing instruction
+/// (its PC is R15), or ~0 when unknown.
+uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst);
+/// Inside a memory callback: finish the accessing instruction, then return.
+void dynarmic_halt_after_access(DynarmicInstance* inst);
 void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard);
 void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values);
 uint8_t** dynarmic_data_pages(DynarmicInstance* inst);

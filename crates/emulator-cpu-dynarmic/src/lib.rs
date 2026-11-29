@@ -273,6 +273,11 @@ struct CoreShared {
     inline_device_reads: Cell<u64>,
     native_read_window: RefCell<Option<NativeReadWindow>>,
     replay_memory: Cell<Option<u32>>,
+    /// The core's entry count while a Thumb device access is served inside
+    /// a batch: the instructions before it, and itself.
+    access_progress: Cell<Option<u64>>,
+    /// A device access was served inside the batch, which stopped after it.
+    served_in_batch: Cell<bool>,
     replay_mmio: Cell<Option<PreparedMmio>>,
     replay_base: Cell<Option<(u32, u32)>>,
     transfer: Cell<Option<GuardedTransfer>>,
@@ -1127,6 +1132,29 @@ impl CoreShared {
         }
     }
 
+    /// Serve a Thumb device access from inside a batch, where Dynarmic
+    /// recorded its exact position: board callbacks see the same entry count
+    /// and PC as in a single step. The batch stops after the instruction so
+    /// the run rechecks interrupts and budget before the next one.
+    fn device_access_in_batch(
+        &self,
+        address: u32,
+        size: usize,
+        output: Option<u64>,
+    ) -> Option<u64> {
+        let remaining = unsafe { ffi::dynarmic_access_ticks_remaining(self.inst.get()) };
+        let before = self.native_budget.get().checked_sub(remaining)?;
+        self.access_progress
+            .set(Some(self.native_base.get() + before + 1));
+        self.batching.set(false);
+        let value = self.access_at(address, size, output, None);
+        self.batching.set(true);
+        self.access_progress.set(None);
+        self.served_in_batch.set(true);
+        unsafe { ffi::dynarmic_halt_after_access(self.inst.get()) };
+        Some(value)
+    }
+
     fn access_at(
         &self,
         address: u32,
@@ -1140,10 +1168,13 @@ impl CoreShared {
             } else {
                 Access::Read
             };
-            if !self.thumb_stack_rejected.replace(false)
+            let stack_rejected = self.thumb_stack_rejected.replace(false);
+            let mut device = false;
+            if !stack_rejected
                 && (output.is_none() || !self.stores_observed())
                 && let Some((page, mapping)) = self.native_page(address, size, access)
             {
+                device = matches!(mapping, NativeAccess::Mmio(_));
                 match mapping {
                     NativeAccess::Ram(pointer, _)
                         if output.is_none() || !self.code_tracker.overlaps(pointer, size) =>
@@ -1187,7 +1218,10 @@ impl CoreShared {
             {
                 return value;
             }
-            // Device accesses and observed stores run once in a single step,
+            if device && let Some(value) = self.device_access_in_batch(address, size, output) {
+                return value;
+            }
+            // Other accesses and observed stores run once in a single step,
             // where board callbacks see the entry's exact count and PC.
             self.replay_memory.set(Some(address));
             unsafe { ffi::dynarmic_abort_access(self.inst.get()) };
@@ -1446,6 +1480,8 @@ impl Core {
             inline_device_reads: Cell::new(0),
             native_read_window: RefCell::new(None),
             replay_memory: Cell::new(None),
+            access_progress: Cell::new(None),
+            served_in_batch: Cell::new(false),
             replay_mmio: Cell::new(None),
             replay_base: Cell::new(None),
             transfer: Cell::new(None),
@@ -2464,7 +2500,12 @@ impl Cpu for Core {
     }
 
     fn instruction_progress(&self) -> Option<u64> {
-        Some(self.last_progress.get() + u64::from(self.shared.thumb_stepping.get()))
+        Some(
+            self.shared
+                .access_progress
+                .get()
+                .unwrap_or(self.last_progress.get() + u64::from(self.shared.thumb_stepping.get())),
+        )
     }
 
     fn stop(&self) -> Result<(), String> {
