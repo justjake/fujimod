@@ -1162,6 +1162,42 @@
       }
     },
     {
+      "id": "controls-contacts-7-3-7-4-7-5-7-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 3,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 4,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 5,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 6,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt4-212"
+        ]
+      }
+    },
+    {
       "id": "xt4-shutter-s1",
       "kind": "control",
       "signals": [
