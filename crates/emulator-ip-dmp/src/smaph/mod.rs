@@ -1081,9 +1081,9 @@ fn paint_rectangles(
     if gpu_enabled {
         let gpu_context = fujimod_emulator_gpu::context()?;
         let _gpu_guard = gpu_context.acquire()?;
-        let gpu_coverages = gpu_coverage::coverage_batch(&coverage_inputs)?;
         let mut verified = None;
         if verify_gpu {
+            let gpu_coverages = gpu_coverage::coverage_batch(&coverage_inputs)?;
             for (index, (cpu, gpu)) in coverages.iter().zip(&gpu_coverages).enumerate() {
                 if cpu != gpu {
                     let offset = cpu
@@ -1140,7 +1140,9 @@ fn paint_rectangles(
 
         for draw in &prepared {
             let input = &coverage_inputs[draw.coverage_index];
-            let coverage = &gpu_coverages[draw.coverage_index];
+            // Submission already computed these samples to identify the DMA
+            // writes. Use that same coverage for painting.
+            let coverage = &coverages[draw.coverage_index];
             let target = &output.get(&draw.address).unwrap().2;
             gpu_paint::paint_resident(
                 surfaces.get(&draw.address).unwrap(),
@@ -1162,13 +1164,11 @@ fn paint_rectangles(
                 &draw.gradient_deltas,
             )?;
         }
-        let write_flags = written_pixels(&prepared, &coverage_inputs, &gpu_coverages);
-
         let limits = gpu_context.device().limits();
         let mask_batch_limit = (limits.max_storage_buffer_binding_size as usize / 12)
             .min(limits.max_compute_workgroups_per_dimension as usize * 64)
             .max(1);
-        for (address, flags) in &write_flags {
+        for (address, flags) in &written {
             let surface = surfaces.get(address).unwrap();
             let width = surface.key().extent.width as usize;
             let writes: Vec<_> = flags
@@ -1225,7 +1225,7 @@ fn paint_rectangles(
             }
         }
         if let Some(cpu_output) = verified {
-            return Ok(written_ranges(&cpu_output, &write_flags, &prepared));
+            return Ok(written_ranges(&cpu_output, &written, &prepared));
         }
         return Ok(gpu_writes);
     }
@@ -1817,6 +1817,10 @@ mod tests {
         assert_eq!(cpu.len(), 1);
         assert_eq!((cpu[0].0, cpu[0].1.len()), (0x102000, 256));
         if fujimod_emulator_gpu::context().is_ok() {
+            assert_eq!(
+                rectangles_on(&mut cx, &paths, &fills, (true, false)).unwrap(),
+                cpu
+            );
             assert_eq!(
                 rectangles_on(&mut cx, &paths, &fills, (true, true)).unwrap(),
                 cpu
