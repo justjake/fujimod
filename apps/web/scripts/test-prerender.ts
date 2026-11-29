@@ -133,6 +133,29 @@ try {
             );
           }
         }
+        if (route === '/docs/fluid-kit/indicator/' && sdk) {
+          const sections = await page
+            .locator('.fluid-kit-section[id]')
+            .evaluateAll((items) => items.map((item) => item.id));
+          assert.deepEqual(sections, [
+            'start',
+            'examples',
+            'triggers',
+            'options',
+            'api',
+            'parts',
+            'composition',
+            'hook',
+            'layout',
+            'glass',
+            'support',
+            'limitations',
+          ]);
+          assert.equal(
+            await page.locator('#indicator-tabs iframe').getAttribute('src'),
+            '/docs/sdk/focal/fluid-indicator/segmented-tabs-with-a-moving-thumb/preview.html',
+          );
+        }
         if (route === '/docs/fluid-kit/text/' && sdk) {
           const sections = await page
             .locator('.fluid-kit-section[id]')

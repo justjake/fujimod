@@ -80,7 +80,7 @@ The upstream web package has optional press and group scripts. Focal handles tho
         id: 'layers',
         title: 'Layers',
         content:
-          'In the SDK preview, a Glass pane blurs and saturates the scene already drawn behind it, then paints the tint, volume shading, rims, and edge. The Backdrop toggle in the variants example changes only the filter. Wrap the pane in `FOCAL_DROP_SHADOW` to add a drop shadow.',
+          'In the SDK preview, Glass blurs and saturates the scene already drawn behind it, then paints the tint, volume shading, rims, and edge. The Backdrop toggle changes only the filter. Wrap the pane in `FOCAL_DROP_SHADOW` to add a drop shadow.',
       },
       {
         id: 'customize',
@@ -122,7 +122,7 @@ The upstream web package has optional press and group scripts. Focal handles tho
         id: 'groups',
         title: 'Glass groups',
         content:
-          'Glass Group shares the fill, volume shade, and rim across the merged outline. Use the effects toggle to compare the default material with an opaque fill. The Blob examples show how the shapes merge.',
+          'Glass Group shares the backdrop filter, fill, volume shade, and rim across the merged outline in the SDK preview. The Backdrop switch isolates the filter. The Effects switch compares the full material with an opaque fill. The Blob examples show how the shapes merge.',
         examples: [
           example(
             'blur-dock',
@@ -162,13 +162,13 @@ The upstream web package has optional press and group scripts. Focal handles tho
         id: 'limitations',
         title: 'Limitations',
         content:
-          'The merged group draws a shared fill, volume shade, and rim. Backdrop blur is currently available for individual panes in WebGL. Focal samples the previously drawn scene and has no CSS backdrop roots.',
+          'The WebGL renderer samples the previously drawn scene for panes and groups. The camera renderer composites the translucent material over the separate live-view plane.',
       },
       {
         id: 'faq',
         title: 'FAQ',
         content:
-          '#### How do I add Glass to a Focal component?\n\nAdd `focal/fluid-kit` to the library dependencies, include `Glass.h`, and declare `FOCAL_FLUID_GLASS`.\n\n#### Does it blur the artwork behind glass?\n\nIn the SDK preview, an individual pane filters any artwork already drawn behind it. Use `FOCAL_GLASS_BACKDROP` in the material’s disabled effects mask to turn off the filter and keep the tint.\n\n#### How do I enable the dark appearance?\n\nSet `dark` on the pane or group.\n\n#### What happens for reduced motion?\n\nSet `reduced_motion` on the pane. Its highlight remains active while swell and stretch are disabled.',
+          '#### How do I add Glass to a Focal component?\n\nAdd `focal/fluid-kit` to the library dependencies, include `Glass.h`, and declare `FOCAL_FLUID_GLASS`.\n\n#### Does it blur the artwork behind glass?\n\nIn the SDK preview, panes and merged groups filter artwork already drawn behind them. Use `FOCAL_GLASS_BACKDROP` in the material’s disabled effects mask to turn off the filter and keep the tint.\n\n#### How do I enable the dark appearance?\n\nSet `dark` on the pane or group.\n\n#### What happens for reduced motion?\n\nSet `reduced_motion` on the pane. Its highlight remains active while swell and stretch are disabled.',
       },
     ],
     api: [
@@ -231,6 +231,24 @@ The optional \`controlled\` and \`open\` props let the caller own the open state
     title: 'Indicator',
     sections: [
       {
+        id: 'start',
+        title: 'Get started',
+        content: `
+Include \`Indicator.h\` and declare \`FOCAL_FLUID_INDICATOR\` where the tabs belong. Give each item a stable value and label. The component draws a track, labels, and a moving thumb.
+
+\`\`\`c
+static const struct Focal_FluidIndicatorItem items[] = {
+    {"photos", "Photos"}, {"albums", "Albums"},
+};
+
+FOCAL_FLUID_INDICATOR("tabs", .items = items, .count = 2,
+    .default_selected = 0);
+\`\`\`
+
+The thumb follows touch or keyboard focus. The items stay in place; position, size, and visibility move on springs.
+`,
+      },
+      {
         id: 'examples',
         title: 'Examples',
         examples: [
@@ -241,6 +259,93 @@ The optional \`controlled\` and \`open\` props let the caller own the open state
             'segmented-tabs-with-a-moving-thumb',
           ),
         ],
+      },
+      {
+        id: 'triggers',
+        title: 'Triggers',
+        content: `
+\`trigger\` controls touch input. \`FOCAL_FLUID_INDICATOR_AUTO\`, \`FOCAL_FLUID_INDICATOR_PRESS\`, and \`FOCAL_FLUID_INDICATOR_HOVER\` currently all follow a press; hover events are not registered. \`FOCAL_FLUID_INDICATOR_MANUAL\` disables touch-driven movement. The default enum value is \`AUTO\`.
+
+For press, the thumb follows the finger across items. Releasing on a different enabled item selects it unless \`no_click\` is set. Disabled items are skipped for selection and active tracking. The implementation does not delay touch display, and gaps do not preserve the last target: a point outside an item hides the thumb. There is no pointer-leave behavior.
+
+In automatic modes, the thumb follows toolkit focus. Arrow keys move between enabled items and wrap at either end. \`no_focus\` suppresses the selected item as the preferred focus target and keeps a touch selection from moving focus.
+`,
+      },
+      {
+        id: 'options',
+        title: 'Options',
+        content: `
+The \`Focal_FluidIndicatorProps\` struct configures the component:
+
+| Field | Behavior |
+| --- | --- |
+| \`items\`, \`count\` | Item values, labels, disabled state, and number of items. At most 16 items are laid out. |
+| \`selected\`, \`default_selected\`, \`controlled\` | Initial or caller-owned selection. In controlled mode the caller supplies \`selected\` on each pass. |
+| \`active\` | Caller-owned active item when controlled; use \`FOCAL_FLUID_INDICATOR_REST\` for none. |
+| \`trigger\` | One of the trigger enum values described above. |
+| \`no_click\`, \`no_focus\` | Disable selecting a different item on drag release, or suppress selection-driven focus changes. |
+| \`width\`, \`height\`, \`item_padding\`, \`radius\`, \`item_radius\`, \`text_size\` | Track dimensions, track inset, corner radii, and label size. Zero width fits the tabs. |
+| \`track\`, \`thumb\`, \`text\`, \`selected_text\` | Track, thumb, ordinary label, and active label colors. Transparent colors use defaults. |
+| \`animate_labels\` | Uses Fluid Text label transitions and retargets the thumb as a label's fitted width changes. |
+| \`on_select\`, \`on_active\`, \`context\` | Selection callback, active-item callback (index \`-1\` means none), and their shared context. |
+
+The position, width, height, and presence each have their own spring. Defaults are 0.10 seconds for x/y, 0.11 for width/height, and 0.12 for presence, all with no bounce. There is no public spring override in the current props.
+`,
+      },
+      {
+        id: 'api',
+        title: 'API',
+      },
+      {
+        id: 'parts',
+        title: 'Parts',
+        content: `
+\`FOCAL_FLUID_INDICATOR\` draws the track, items, and thumb together. Pass the item list and appearance through its props.
+`,
+      },
+      {
+        id: 'composition',
+        title: 'Composition',
+        content: `
+Items are generated from the \`items\` array in a horizontal row. The component owns their layout and rendering; callers cannot provide custom item children or nest a separately managed indicator inside an item.
+`,
+      },
+      {
+        id: 'hook',
+        title: 'The hook',
+        content: `
+There is no separate hook or framework binding in this C component. Read its placed state with \`Focal_FluidIndicator_state\` using the root layer ID, or move it with \`Focal_FluidIndicator_to\`. In controlled mode, update \`selected\` and \`active\` on the next layout pass in response to the callbacks.
+`,
+      },
+      {
+        id: 'layout',
+        title: 'How it works',
+        content: `
+Labels are measured before layout. Each item width fits its label plus fixed horizontal padding; the container lays them out in a row with a fixed gap. Each layout pass recomputes item frames from the current labels, height, padding, and text size. A fixed container width does not stretch the items; zero width fits the row. With \`animate_labels\`, a label-width change resizes the resting thumb immediately or retargets the moving thumb. Changing other geometry props relays out the items; the thumb's current spring target is not automatically retargeted for those changes. The component requests animation frames until the motion settles.
+
+The default height is 44 pixels, the default text size is 15, and the container fits its contents unless \`width\` is set. Item count is capped at 16.
+`,
+      },
+      {
+        id: 'glass',
+        title: 'With Liquid Blur',
+        content: `
+Wrap the Indicator in a [Glass pane](/docs/fluid-kit/blur/) and pass translucent colors for the track and thumb. The [mail tabs](/docs/fluid-kit/text/#tabs-with-counts) show this composition with resizing labels.
+`,
+      },
+      {
+        id: 'support',
+        title: 'Focal support',
+        content: `
+The live examples run the Focal component in WebAssembly. The component uses the same Focal gesture and focus APIs on camera.
+`,
+      },
+      {
+        id: 'limitations',
+        title: 'Limitations',
+        content: `
+The current component does not expose upstream's web API: there is no selector-based item discovery, pointer/pen hover tracking, pointer-leave handling, delayed touch appearance, click event dispatch, configurable spring prop, or dynamically replaceable settings API. It also does not provide upstream's React, Vue, or Svelte parts, composition helpers, or hook. The component owns its item layout and draws text labels rather than accepting arbitrary item content.
+`,
       },
     ],
     api: [{ name: 'Indicator', component: 'fluid-indicator' }],
