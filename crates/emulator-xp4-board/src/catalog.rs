@@ -1492,6 +1492,19 @@ mod tests {
         }
     }
 
+    /// X-T3 5.11 movie recording expects one 1001/30000 s frame, 1801800
+    /// ticks at 54 MHz, and the MOVDC outputs keep the sensor's period.
+    #[test]
+    fn xt3_sensor_and_movdc_frames_share_the_movie_frame_period() {
+        let mut fields = xt3().processor_fields().unwrap();
+        fields.extend(xt3().body_fields().unwrap());
+        assert_eq!(fields["imaging"][1][0], 1_801_800);
+        assert_eq!(fields["imaging"][1][1], 450_450);
+        let movdc = fields["movdc"].as_array().unwrap();
+        assert_eq!(movdc.len(), 2);
+        assert!(movdc.iter().all(|output| output[3] == 1_801_800));
+    }
+
     #[test]
     fn xe4_checksum_power_peer_carries_its_declared_wake_alarm() {
         let resolved = ResolvedConfiguration::bundled("xe4-201-handoff").unwrap();
