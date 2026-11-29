@@ -8,6 +8,25 @@ use std::{
     rc::Rc,
 };
 
+/// Notify each private address space and the board's shared VM once.
+/// The caller must hold the backing allocation live and serialize execution
+/// as required by `Cpu::backing_written`.
+unsafe fn notify_backing_write<'a>(
+    cpus: impl IntoIterator<Item = &'a Rc<dyn Cpu>>,
+    physical: u64,
+    pointer: NonNull<u8>,
+    bytes: usize,
+) -> Result<(), String> {
+    let mut notified_vm = false;
+    for cpu in cpus {
+        if cpu.features().shared_physical_maps && std::mem::replace(&mut notified_vm, true) {
+            continue;
+        }
+        unsafe { cpu.backing_written(physical, pointer, bytes)? };
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BusMapping {
@@ -359,9 +378,7 @@ impl Memory {
                 }
                 unsafe {
                     self.code_tracker.note_write(pointer.as_ptr(), bytes);
-                    for cpu in cpus {
-                        cpu.backing_written(physical, pointer, bytes)?;
-                    }
+                    notify_backing_write(cpus, physical, pointer, bytes)?;
                 }
                 domain
                     .lock()
@@ -496,21 +513,12 @@ impl Memory {
         let pointer = NonNull::new(unsafe { backing.as_ptr().add((physical - base) as usize) })
             .ok_or("domain write has a null backing pointer")?;
         self.mark(pointer, bytes)?;
-        let mut notified_vm = false;
+        let peers = cpus
+            .iter()
+            .enumerate()
+            .filter_map(|(core, cpu)| (core != owner).then_some(cpu));
         unsafe {
-            for (core, cpu) in cpus.iter().enumerate() {
-                if core == owner {
-                    continue;
-                }
-                // The domain worker shares one HVF VM with its A-profile
-                // peers. Its backing notification invalidates the shared VM
-                // range once, regardless of the number of mapped vCPUs.
-                if cpu.features().shared_physical_maps && std::mem::replace(&mut notified_vm, true)
-                {
-                    continue;
-                }
-                cpu.backing_written(physical, pointer, bytes)?;
-            }
+            notify_backing_write(peers, physical, pointer, bytes)?;
         }
         Ok(())
     }
@@ -569,9 +577,7 @@ impl Memory {
             unsafe {
                 std::ptr::copy_nonoverlapping(bytes.as_ptr().add(offset), pointer.as_ptr(), len);
                 self.code_tracker.note_write(pointer.as_ptr(), len);
-                for cpu in cpus {
-                    cpu.backing_written(physical, pointer, len)?;
-                }
+                notify_backing_write(cpus, physical, pointer, len)?;
             }
             domain
                 .lock()
@@ -716,11 +722,10 @@ impl Memory {
                 }
                 std::ptr::copy_nonoverlapping(bytes.as_ptr().add(offset), pointer.as_ptr(), len);
                 self.code_tracker.note_write(pointer.as_ptr(), len);
-                for cpu in cpus {
-                    if changes_code || !cpu.owns_domain_thread() {
-                        cpu.backing_written(physical, pointer, len)?;
-                    }
-                }
+                let affected = cpus
+                    .iter()
+                    .filter(|cpu| changes_code || !cpu.owns_domain_thread());
+                notify_backing_write(affected, physical, pointer, len)?;
             }
             domain
                 .lock()
