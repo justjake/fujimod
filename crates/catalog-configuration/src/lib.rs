@@ -1077,16 +1077,18 @@ mod tests {
     }
 
     #[test]
-    fn xe5_bundles_an_sd_card_start() {
-        let config = RunConfiguration::bundled("xe5-112").unwrap();
-        let overlay = RunOverlay::bundled("xe5-112-sd-card-start").unwrap();
-        overlay.validate(&overlay.id, &config.id).unwrap();
-        assert_eq!(
-            overlay.change,
-            RunOverlayChange::Start {
-                start: RunStart::SdCard
-            }
-        );
+    fn xp5_bodies_bundle_sd_card_starts() {
+        for id in ["xe5-112", "xh2s-730"] {
+            let config = RunConfiguration::bundled(id).unwrap();
+            let overlay = RunOverlay::bundled(&format!("{id}-sd-card-start")).unwrap();
+            overlay.validate(&overlay.id, &config.id).unwrap();
+            assert_eq!(
+                overlay.change,
+                RunOverlayChange::Start {
+                    start: RunStart::SdCard
+                }
+            );
+        }
     }
 
     #[test]
