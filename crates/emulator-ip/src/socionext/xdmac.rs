@@ -6,6 +6,7 @@
 //!
 //! This models causal transfers, with no bus-arbitration timing claim: a ready
 //! beat runs at `now`. No timer is invented while waiting for a peripheral.
+use arc_swap::ArcSwap;
 use fujimod_emulator_devices::bus::{FastReadWord, InterruptLine};
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::dma::{self, Direction, ReadWindow, SharedPort};
@@ -13,7 +14,7 @@ use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 
 const ENABLE: u32 = 1 << 28;
 const SOFTWARE: u32 = 1 << 24;
@@ -170,7 +171,7 @@ impl XdmacFastView {
 pub struct Pair {
     base: u64,
     state: State,
-    fast_view: Arc<RwLock<XdmacFastView>>,
+    fast_view: Arc<ArcSwap<XdmacFastView>>,
     routing: SharedRouting,
     connections: BTreeMap<u8, Connection>,
     interrupts: [Vec<InterruptLine>; 2],
@@ -216,7 +217,7 @@ impl Pair {
             return Err("invalid XDMAC pair wiring".into());
         }
         let state = State::default();
-        let fast_view = Arc::new(RwLock::new(XdmacFastView::from_state(&state)));
+        let fast_view = Arc::new(ArcSwap::from_pointee(XdmacFastView::from_state(&state)));
         Ok(Self {
             base,
             state,
@@ -228,7 +229,8 @@ impl Pair {
         })
     }
     fn publish_fast_view(&self) {
-        *self.fast_view.write().unwrap() = XdmacFastView::from_state(&self.state);
+        self.fast_view
+            .store(Arc::new(XdmacFastView::from_state(&self.state)));
     }
     /// Let the channels read these device-backed windows, such as the serial-flash aperture.
     /// Writes into them still refuse.
@@ -541,7 +543,9 @@ impl Device for Pair {
             let view = self.fast_view.clone();
             words.push(FastReadWord::clocked_u32(
                 address - window_base,
-                Arc::new(move |now| Some((view.read().ok()?.read_offset(reg_offset)?, now + 1))),
+                Arc::new(move |now| {
+                    Some((view.load().read_offset(reg_offset)?, now.saturating_add(1)))
+                }),
             ));
         }
         words

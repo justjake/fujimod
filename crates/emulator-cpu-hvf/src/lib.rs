@@ -38,12 +38,19 @@ impl Vm {
     /// The creating thread owns the VM's cores and serves their callbacks,
     /// so it takes the vCPUs' user-interactive priority too.
     pub fn new_with_code_tracker(code_tracker: CodeTracker) -> Result<Self, String> {
+        Self::with_shared_state(code_tracker, Default::default())
+    }
+    /// Place the VM and board workers in the same code and exclusive domains.
+    pub fn with_shared_state(
+        code_tracker: CodeTracker,
+        monitors: exclusive::Shared,
+    ) -> Result<Self, String> {
         let qos = unsafe { ffi::pthread_set_qos_class_self_np(ffi::QOS_CLASS_USER_INTERACTIVE, 0) };
         if qos != 0 {
             return Err(format!("set HVF owner QoS: {qos}"));
         }
         Ok(Self {
-            machine: Machine::create()?,
+            machine: Machine::create(monitors)?,
             code_tracker,
         })
     }
@@ -69,6 +76,7 @@ struct Window {
     permissions: u32,
     /// Device-published reads, served by the vCPU worker in interactive runs.
     fast_reads: Arc<[FastMmioRead]>,
+    shared: Option<Arc<dyn SharedMmio>>,
 }
 /// How the owner answers one parked callback.
 enum MmioOutcome {
@@ -493,12 +501,16 @@ impl Core {
         );
         let fast = windows
             .iter()
-            .filter(|(_, w)| !w.fast_reads.is_empty() && w.permissions & 1 != 0)
+            .filter(|(_, w)| {
+                w.shared.is_some() || (!w.fast_reads.is_empty() && w.permissions & 1 != 0)
+            })
             .map(|(&base, w)| worker::FastWindow {
                 base,
                 end: w.end,
                 offset: w.offset,
                 reads: w.fast_reads.clone(),
+                permissions: w.permissions,
+                shared: w.shared.clone(),
             })
             .collect();
         drop(windows);
@@ -792,6 +804,7 @@ impl Cpu for Core {
                 offset: 0,
                 callbacks,
                 permissions: 3,
+                shared: None,
                 fast_reads: {
                     let interactive = self.execution_policy.get() == ExecutionPolicy::Interactive;
                     for read in &fast_reads {
@@ -801,6 +814,18 @@ impl Cpu for Core {
                 },
             },
         );
+        self.publish_device_ranges()
+    }
+    unsafe fn map_mmio_shared(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        fast_reads: Vec<FastMmioRead>,
+        shared: Arc<dyn SharedMmio>,
+    ) -> Result<(), String> {
+        unsafe { self.map_mmio_fast(address, bytes, callbacks, fast_reads)? };
+        self.mmio.borrow_mut().get_mut(&address).unwrap().shared = Some(shared);
         self.publish_device_ranges()
     }
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String> {
@@ -1070,8 +1095,24 @@ impl Cpu for Core {
         self.stop()
     }
     fn set_interrupt(&self, line: Interrupt, asserted: bool) -> Result<(), String> {
+        if self.shared.interrupt_registers.get().is_some() {
+            self.shared.interrupt_pins.set(line, asserted);
+            return Ok(());
+        }
         self.rpc(Op::Interrupt(line, asserted))?;
         Ok(())
+    }
+    fn interrupt_pins(&self) -> Option<Arc<InterruptPins>> {
+        Some(self.shared.interrupt_pins.clone())
+    }
+    fn set_interrupt_register_port(
+        &self,
+        port: Arc<dyn InterruptRegisterPort>,
+    ) -> Result<(), String> {
+        self.shared
+            .interrupt_registers
+            .set(port)
+            .map_err(|_| "HVF interrupt port already installed".into())
     }
     fn snapshot(&self, _previous: Option<&dyn Snapshot>) -> Result<Box<dyn Snapshot>, String> {
         match self.rpc(Op::Snapshot)? {

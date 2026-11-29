@@ -911,6 +911,13 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     fn sgi_pending(&self, core: usize) -> Result<bool, String> {
         Gic::sgi_pending(self, core)
     }
+    fn software_interrupt_work(&self) -> bool {
+        self.state.private.iter().any(|bank| {
+            bank[..16]
+                .iter()
+                .any(|line| line.active || line.enabled && line.pending())
+        })
+    }
     fn set_spi(&mut self, id: usize, high: bool) -> Result<(), String> {
         Gic::set_spi(self, id, high)
     }
@@ -1149,20 +1156,25 @@ mod tests {
     }
     #[test]
     fn group_zero_sgi_targets_only_selected_secondary_affinities() {
+        use fujimod_emulator_devices::gic::InterruptController;
         let mut g = enabled(vec![0, 1, 2, 3, 4]);
         for core in 0..5 {
             g.redistributor(core, 0x10100, 4, Some(1)).unwrap();
             g.redistributor(core, 0x10400, 1, Some(0x40)).unwrap();
         }
+        assert!(!g.software_interrupt_work());
         g.system(0, 0xc65f, Some(0xe)).unwrap();
+        assert!(g.software_interrupt_work());
         for core in 0..5 {
             assert_eq!(g.pins(core).unwrap(), (false, (1..=3).contains(&core)));
         }
         for core in 1..=3 {
             assert_eq!(g.system(core, 0xc640, None).unwrap(), 0);
+            assert!(g.software_interrupt_work());
             g.system(core, 0xc641, Some(0)).unwrap();
             assert_eq!(g.pins(core).unwrap(), (false, false));
         }
+        assert!(!g.software_interrupt_work());
     }
     #[test]
     fn sgi_affinity_broadcast_groups_and_private_banks() {

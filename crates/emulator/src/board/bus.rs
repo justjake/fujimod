@@ -26,7 +26,10 @@ enum Publication {
 }
 struct Window {
     mappings: Vec<Mapping>,
+    #[cfg(target_os = "emscripten")]
     device: Box<dyn Device>,
+    #[cfg(not(target_os = "emscripten"))]
+    device: super::parallel_bus::DeviceSlot,
     native_dependencies: Vec<usize>,
 }
 
@@ -768,10 +771,66 @@ impl Bus {
                 .as_ref()
                 .is_none_or(|stops| super::continuation::lock(stops).devices.is_empty())
     }
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn worker_routes(&self, base: u64, bytes: usize) -> Vec<super::parallel_bus::Route> {
+        let end = base.saturating_add(bytes as u64);
+        self.windows
+            .iter()
+            .enumerate()
+            .flat_map(|(id, node)| {
+                node.mappings
+                    .iter()
+                    .filter(move |mapping| mapping.base < end && base < mapping.base + mapping.size)
+                    .map(move |mapping| super::parallel_bus::Route {
+                        mapping: mapping.clone(),
+                        id,
+                        target: node.device.worker.clone(),
+                    })
+            })
+            .collect()
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn lend_worker_devices(&mut self) {
+        for node in self
+            .windows
+            .iter_mut()
+            .filter(|node| !node.mappings.is_empty())
+        {
+            node.device.lend();
+        }
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn recover_worker_devices(&mut self) -> Vec<usize> {
+        let mut sources = Vec::new();
+        for id in 0..self.windows.len() {
+            let node = &mut self.windows[id];
+            if !node.mappings.is_empty() && node.device.recover() {
+                self.touch(id);
+                if !self.dependents[id].is_empty() {
+                    sources.push(id);
+                }
+                for index in 0..self.dependents[id].len() {
+                    self.touch(self.dependents[id][index]);
+                }
+            }
+        }
+        sources
+    }
+
     /// Published reads that fall inside this CPU's physical MMIO mapping.
     /// Device declarations are relative to their registered windows; return
     /// offsets relative to the requested mapping for the CPU backend.
     pub(super) fn fast_reads(&self, physical_base: u64, bytes: usize) -> Vec<(u64, FastReadValue)> {
+        self.fast_reads_for(physical_base, bytes, false)
+    }
+    pub(super) fn fast_reads_for(
+        &self,
+        physical_base: u64,
+        bytes: usize,
+        windowed: bool,
+    ) -> Vec<(u64, FastReadValue)> {
         let Some(physical_end) = physical_base.checked_add(bytes as u64) else {
             return Vec::new();
         };
@@ -781,9 +840,12 @@ impl Bus {
                 let Some(mapping_end) = mapping.base.checked_add(mapping.size) else {
                     continue;
                 };
-                for FastReadWord { offset, value } in
+                let published = if windowed {
+                    node.device.windowed_fast_reads(mapping.base, mapping.size)
+                } else {
                     node.device.fast_reads(mapping.base, mapping.size)
-                {
+                };
+                for FastReadWord { offset, value } in published {
                     let Some(address) = mapping.base.checked_add(offset) else {
                         continue;
                     };
@@ -872,7 +934,10 @@ impl Bus {
         }
         self.windows.push(Window {
             mappings,
+            #[cfg(target_os = "emscripten")]
             device,
+            #[cfg(not(target_os = "emscripten"))]
+            device: super::parallel_bus::DeviceSlot::new(device),
             native_dependencies: vec![],
         });
         self.dependents.push(vec![]);
@@ -1533,7 +1598,11 @@ impl Bus {
         }
         Ok(true)
     }
-    fn wake_dependents(&mut self, host: &mut dyn Host, source: usize) -> Result<(), String> {
+    pub(super) fn wake_dependents(
+        &mut self,
+        host: &mut dyn Host,
+        source: usize,
+    ) -> Result<(), String> {
         if self.dependents[source].is_empty() {
             return Ok(());
         }

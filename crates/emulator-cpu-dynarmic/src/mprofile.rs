@@ -13,6 +13,16 @@ const CP10_CP11: u32 = 0x00f0_0000;
 const CODE_PAGE_BYTES: usize = 4096;
 const CODE_WORD_BYTES: usize = 4;
 
+fn handle_exit(
+    exit: Exit,
+    observer: &mut Option<&mut MProfileExitObserver<'_>>,
+) -> Result<Option<Exit>, ExecutionError> {
+    match observer {
+        Some(observe) => observe(exit),
+        None => Ok(Some(exit)),
+    }
+}
+
 pub(super) struct CodePage {
     backing: *const [u8; CODE_PAGE_BYTES],
     bytes: Box<[u8; CODE_PAGE_BYTES]>,
@@ -214,6 +224,7 @@ impl Core {
         // Native execution checks the Thumb state and EXC_RETURN after a
         // branch. BX need not stop at the board before it runs.
         if (thumb::mprofile_observed(first) && first & 0xff87 != 0x4700)
+            || first == 0xbf40 && shared.parallel_ram.get()
             || thumb::mprofile_unmasks(first)
             || matches!(first, 0xb400..=0xb5ff | 0xbc00..=0xbdff | 0xc000..=0xcfff
                 | 0xe800..=0xe9ff | 0xec00..=0xedff)
@@ -388,6 +399,7 @@ impl Core {
         &self,
         request: Run,
         mut observe: Option<&mut MProfileObserver<'_>>,
+        mut observe_exit: Option<&mut MProfileExitObserver<'_>>,
     ) -> Result<Exit, ExecutionError> {
         if self.run_limit.get().is_some() {
             return Err("nested Dynarmic execution is unsupported".into());
@@ -451,13 +463,18 @@ impl Core {
                 break;
             }
             if let Some(exit) = self.thumb_exit() {
-                return Ok(exit);
+                if let Some(exit) = handle_exit(exit, &mut observe_exit)? {
+                    return Ok(exit);
+                }
+                recheck = true;
+                continue;
             }
             self.shared.flush_changed_code(false);
             if !single_entry {
                 self.shared.thumb_stack_rejected.set(false);
                 self.shared.batching.set(true);
                 let mut executed = 0;
+                self.shared.batch_entries.set(self.last_progress.get());
                 let native_budget = remaining().min(i64::MAX as u64);
                 self.shared.native_base.set(self.last_progress.get());
                 self.shared.native_budget.set(native_budget);
@@ -475,7 +492,11 @@ impl Core {
                 }
                 self.last_progress.set(self.last_progress.get() + executed);
                 if let Some(exit) = self.thumb_exit() {
-                    return Ok(exit);
+                    if let Some(exit) = handle_exit(exit, &mut observe_exit)? {
+                        return Ok(exit);
+                    }
+                    recheck = true;
+                    continue;
                 }
                 if !replay
                     && !matches!(
@@ -499,7 +520,8 @@ impl Core {
 
             let pc = self.reg(15);
             let first = self.thumb_halfword(pc)?;
-            if thumb::mprofile_observed(first)
+            if (thumb::mprofile_observed(first)
+                || first == 0xbf40 && self.shared.parallel_ram.get())
                 && first != 0xf3ef
                 && first & 0xff87 != 0x4700
                 && let Some(observe) = observe.as_mut()
@@ -529,7 +551,13 @@ impl Core {
                 && matches!(second & 0x0f00, 0x0a00 | 0x0b00)
                 && !self.thumb_vfp_accessible()
             {
-                return Ok(Self::thumb_fault(thumb::NOCP, pc));
+                if let Some(exit) =
+                    handle_exit(Self::thumb_fault(thumb::NOCP, pc), &mut observe_exit)?
+                {
+                    return Ok(exit);
+                }
+                recheck = true;
+                continue;
             }
             let masks = self.mprofile.get().interrupt_masks();
             if self.thumb_special(first, second, cpsr)? {
@@ -551,7 +579,11 @@ impl Core {
             }
             self.last_progress.set(self.last_progress.get() + executed);
             if let Some(exit) = self.thumb_exit() {
-                return Ok(exit);
+                if let Some(exit) = handle_exit(exit, &mut observe_exit)? {
+                    return Ok(exit);
+                }
+                recheck = true;
+                continue;
             }
             if status != ffi::DynarmicExitReason::Timeout {
                 return Self::finish_run(status);

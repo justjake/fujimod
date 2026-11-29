@@ -796,19 +796,42 @@ pub fn framework_instruction(word: u32) -> bool {
     if word & 0xffd00000 == 0xd5100000 {
         let encoding = ((word >> 5) & 0xffff) as u16;
         let r = super::arm::SystemRegister::from_encoding(encoding);
-        r.crn == 9
-            || r.crn == 14
-            || r.crn == 15
-            || encoding == 0xc230
-            // ICC_SRE_EL2 and ICC_SRE_EL3, ICC_IGRPEN1_EL3.
-            || encoding == 0xe64d
-            || encoding == 0xf665
-            || encoding == 0xf667
-            || (r.op0 == 3 && r.op1 == 0 && r.crn == 12 && (8..=15).contains(&r.crm))
+        r.crn == 9 || r.crn == 14 || r.crn == 15 || interrupt_controller_register(encoding)
     } else {
-        matches!(word, 0xd503205f | 0xd503207f | 0xd503209f | 0xd50320bf)
+        instruction_hint(word).is_some()
     }
 }
+
+pub fn interrupt_controller_register(encoding: u16) -> bool {
+    let r = super::arm::SystemRegister::from_encoding(encoding);
+    matches!(encoding, 0xc230 | 0xe64d | 0xf665 | 0xf667)
+        || (r.op0 == 3 && r.op1 == 0 && r.crn == 12 && (8..=15).contains(&r.crm))
+}
+
+pub fn validate_framework_register_access(encoding: u16, pstate: u64) -> Result<(), String> {
+    if matches!(encoding, 0xf665 | 0xf667) && pstate & 12 != 12 {
+        return Err("ICC_SRE_EL3 and ICC_IGRPEN1_EL3 require EL3".into());
+    }
+    if encoding == 0xe64d && pstate & 12 < 8 {
+        return Err("ICC_SRE_EL2 requires EL2 or EL3".into());
+    }
+    if pstate & 12 == 0 {
+        return Err("AArch64 EL0 framework register access is unsupported".into());
+    }
+    Ok(())
+}
+
+pub fn instruction_hint(word: u32) -> Option<super::Hint> {
+    use super::Hint;
+    Some(match word {
+        0xd503205f => Hint::WaitForEvent,
+        0xd503207f => Hint::WaitForInterrupt,
+        0xd503209f => Hint::SendEvent,
+        0xd50320bf => Hint::SendEventLocal,
+        _ => return None,
+    })
+}
+
 /// Route an asserted EL1 IRQ/FIQ at an instruction boundary. Entry consumes no
 /// instruction or virtual tick. Unsupported routing above EL1 refuses.
 pub fn enter_interrupt(cpu: &dyn super::Cpu, irq: bool, fiq: bool) -> Result<bool, String> {

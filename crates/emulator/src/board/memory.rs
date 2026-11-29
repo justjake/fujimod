@@ -6,6 +6,7 @@ use std::{
     cell::{Ref, RefCell},
     ptr::NonNull,
     rc::Rc,
+    sync::Arc,
 };
 
 /// Notify each private address space and the board's shared VM once.
@@ -95,12 +96,13 @@ enum Access {
 pub struct Memory {
     pub(super) continuation:
         RefCell<Option<std::sync::Weak<std::sync::Mutex<super::continuation::Stops>>>>,
-    regions: Vec<(u64, std::sync::Arc<Backing>)>,
+    regions: Vec<(u64, Arc<Backing>)>,
     mappings: RefCell<Vec<BusMapping>>,
     trackers: Vec<fujimod_emulator_cpu::memory::pages::Tracker>,
     coherence: Option<CoherenceDomain>,
     pub(super) code_tracker: fujimod_emulator_cpu::code::CodeTracker,
     pub(super) all_code_writers_report: bool,
+    pub(super) window_dma_tracking: bool,
     pub(super) observation: RefCell<Option<std::rc::Weak<RefCell<super::observation::Records>>>>,
     pub(super) preservation:
         RefCell<Option<std::rc::Weak<RefCell<super::preservation::PreservationRecords>>>>,
@@ -482,7 +484,14 @@ impl Memory {
             *slot = None;
         }
     }
-    pub(super) fn regions(&self) -> &[(u64, std::sync::Arc<Backing>)] {
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn dma_view(&self) -> DmaView {
+        DmaView {
+            regions: self.regions.clone(),
+            mappings: self.mappings.borrow().clone(),
+        }
+    }
+    pub(super) fn regions(&self) -> &[(u64, Arc<Backing>)] {
         &self.regions
     }
 
@@ -687,6 +696,23 @@ impl Memory {
         self.observe_transfer("model-bus-read", address, bytes.len());
         Ok(())
     }
+    /// Read the live backing during a hosted window. Device reads never
+    /// write a cached snapshot back into shared RAM.
+    pub(super) fn read_dma_concurrent(&self, address: u64, bytes: &mut [u8]) -> Result<(), String> {
+        let mut offset = 0;
+        for chunk in self.chunks(address, bytes.len(), Access::Read)? {
+            let (_, pointer, count) = chunk?;
+            unsafe {
+                fujimod_emulator_cpu::memory::read_shared(
+                    pointer.as_ptr(),
+                    &mut bytes[offset..offset + count],
+                );
+            }
+            offset += count;
+        }
+        self.observe_transfer("model-bus-read", address, bytes.len());
+        Ok(())
+    }
     fn write(
         &self,
         cpus: &[Rc<dyn Cpu>],
@@ -810,41 +836,91 @@ impl Iterator for Chunks<'_> {
         if self.address == self.end {
             return None;
         }
-        let address = self.address;
-        let Some(map) = self
-            .mappings
-            .iter()
-            .find(|m| m.address <= address && address < m.end())
-        else {
-            self.address = self.end;
-            return Some(Err(format!("no physical bus memory at {address:#x}")));
-        };
-        let bit = match self.access {
-            Access::Host => 0,
-            Access::Read => 1,
-            Access::Write => 2,
-        };
-        if map.permissions & bit != bit {
-            self.address = self.end;
-            return Some(Err(format!(
-                "physical bus memory denies DMA access at {address:#x}"
-            )));
-        }
-        let physical = map.physical + (address - map.address);
-        let (base, backing) = self
-            .memory
-            .regions
-            .iter()
-            .find(|(base, b)| *base <= physical && physical < *base + b.len() as u64)
-            .expect("validated physical bus backing");
-        let len = (self.end.min(map.end()) - address).min(*base + backing.len() as u64 - physical)
-            as usize;
-        let pointer = unsafe { backing.as_ptr().add((physical - base) as usize) };
-        self.address += len as u64;
-        Some(Ok((physical, NonNull::new(pointer).unwrap(), len)))
+        let result = bus_chunk(
+            &self.memory.regions,
+            &self.mappings,
+            self.address,
+            self.end,
+            self.access,
+        );
+        self.address = result
+            .as_ref()
+            .map_or(self.end, |(_, _, len)| self.address + *len as u64);
+        Some(result)
     }
 }
 
+fn bus_chunk(
+    regions: &[(u64, Arc<Backing>)],
+    mappings: &[BusMapping],
+    address: u64,
+    end: u64,
+    access: Access,
+) -> Result<(u64, NonNull<u8>, usize), String> {
+    let map = mappings
+        .iter()
+        .find(|m| m.address <= address && address < m.end())
+        .ok_or_else(|| format!("no physical bus memory at {address:#x}"))?;
+    let bit = match access {
+        Access::Host => 0,
+        Access::Read => 1,
+        Access::Write => 2,
+    };
+    if map.permissions & bit != bit {
+        return Err(format!(
+            "physical bus memory denies DMA access at {address:#x}"
+        ));
+    }
+    let physical = map.physical + (address - map.address);
+    let (base, backing) = regions
+        .iter()
+        .find(|(base, b)| *base <= physical && physical < *base + b.len() as u64)
+        .expect("validated physical bus backing");
+    let len = (end.min(map.end()) - address).min(*base + backing.len() as u64 - physical) as usize;
+    let pointer =
+        NonNull::new(unsafe { backing.as_ptr().add((physical - base) as usize) }).unwrap();
+    Ok((physical, pointer, len))
+}
+
+/// A window's immutable memory decode, keeping the backings alive on workers.
+#[cfg(not(target_os = "emscripten"))]
+pub(super) struct DmaView {
+    regions: Vec<(u64, Arc<Backing>)>,
+    mappings: Vec<BusMapping>,
+}
+#[cfg(not(target_os = "emscripten"))]
+impl DmaView {
+    pub(super) fn read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
+        let end = address
+            .checked_add(out.len() as u64)
+            .ok_or("DMA address overflow")?;
+        let mut cursor = address;
+        while cursor < end {
+            let (_, pointer, len) =
+                bus_chunk(&self.regions, &self.mappings, cursor, end, Access::Read)?;
+            let offset = (cursor - address) as usize;
+            unsafe {
+                fujimod_emulator_cpu::memory::read_shared(
+                    pointer.as_ptr(),
+                    &mut out[offset..offset + len],
+                )
+            };
+            cursor += len as u64;
+        }
+        Ok(())
+    }
+    pub(super) fn check_write(&self, address: u64, len: usize) -> Result<(), String> {
+        let end = address
+            .checked_add(len as u64)
+            .ok_or("DMA address overflow")?;
+        let mut cursor = address;
+        while cursor < end {
+            let (_, _, len) = bus_chunk(&self.regions, &self.mappings, cursor, end, Access::Write)?;
+            cursor += len as u64;
+        }
+        Ok(())
+    }
+}
 fn first_difference(left: &[u8], right: &[u8]) -> Option<usize> {
     left.iter()
         .zip(right)

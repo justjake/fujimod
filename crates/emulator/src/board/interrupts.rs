@@ -1,6 +1,9 @@
 //! Architectural GIC register windows, including the banked GICv2 CPU interface.
 use fujimod_emulator_devices::gic::{InterruptController, SecurityStates};
+#[cfg(not(target_os = "emscripten"))]
+pub(super) mod shared;
 
+#[derive(Clone, Copy)]
 pub enum InterruptRegisters {
     GicV2 {
         distributor: u64,
@@ -11,6 +14,63 @@ pub enum InterruptRegisters {
         redistributor: u64,
         stride: u64,
     },
+}
+
+enum RegisterTarget {
+    Distributor(usize, u64),
+    CpuInterface(usize, u64),
+    Redistributor(usize, u64),
+}
+
+impl RegisterTarget {
+    fn access(
+        self,
+        gic: &mut dyn InterruptController,
+        size: u8,
+        value: Option<u64>,
+    ) -> Result<u64, String> {
+        match self {
+            Self::Distributor(core, offset) => gic.distributor(core, offset, size, value),
+            Self::CpuInterface(core, offset) => gic.cpu_interface(core, offset, size, value),
+            Self::Redistributor(core, offset) => gic.redistributor(core, offset, size, value),
+        }
+    }
+}
+
+impl InterruptRegisters {
+    fn select(self, cores: usize, core: usize, address: u64) -> Option<RegisterTarget> {
+        let [(distributor, bytes), (private, private_bytes)] = self.ranges(cores);
+        if (distributor..distributor + bytes).contains(&address) {
+            return Some(RegisterTarget::Distributor(core, address - distributor));
+        }
+        if !(private..private + private_bytes).contains(&address) {
+            return None;
+        }
+        let offset = address - private;
+        Some(match self {
+            Self::GicV2 { .. } => RegisterTarget::CpuInterface(core, offset),
+            Self::GicV3 { stride, .. } => {
+                RegisterTarget::Redistributor((offset / stride) as usize, offset % stride)
+            }
+        })
+    }
+
+    fn ranges(self, cores: usize) -> [(u64, u64); 2] {
+        match self {
+            Self::GicV2 {
+                distributor,
+                cpu_interface,
+            } => [(distributor, 0x1000), (cpu_interface, 0x1000)],
+            Self::GicV3 {
+                distributor,
+                redistributor,
+                stride,
+            } => [
+                (distributor, 0x10000),
+                (redistributor, stride * cores as u64),
+            ],
+        }
+    }
 }
 pub struct InterruptMap {
     pub gic: Box<dyn InterruptController>,
@@ -66,44 +126,8 @@ impl InterruptMap {
         size: u8,
         value: Option<u64>,
     ) -> Option<Result<u64, String>> {
-        let (distributor, extent) = match self.registers {
-            InterruptRegisters::GicV2 { distributor, .. } => (distributor, 0x1000),
-            InterruptRegisters::GicV3 { distributor, .. } => (distributor, 0x10000),
-        };
-        if (distributor..distributor + extent).contains(&address) {
-            return Some(
-                self.gic
-                    .distributor(core, address - distributor, size, value),
-            );
-        }
-        match self.registers {
-            InterruptRegisters::GicV2 { cpu_interface, .. } => {
-                if (cpu_interface..cpu_interface + 0x1000).contains(&address) {
-                    return Some(self.gic.cpu_interface(
-                        core,
-                        address - cpu_interface,
-                        size,
-                        value,
-                    ));
-                }
-            }
-            InterruptRegisters::GicV3 {
-                redistributor,
-                stride,
-                ..
-            } => {
-                if (redistributor..redistributor + stride * self.cores as u64).contains(&address) {
-                    let offset = address - redistributor;
-                    return Some(self.gic.redistributor(
-                        (offset / stride) as usize,
-                        offset % stride,
-                        size,
-                        value,
-                    ));
-                }
-            }
-        }
-        None
+        let target = self.registers.select(self.cores, core, address)?;
+        Some(target.access(&mut *self.gic, size, value))
     }
     /// Construct a relocated GIC-v3 distributor and redistributor block.
     ///
@@ -153,20 +177,7 @@ impl InterruptMap {
         })
     }
     fn ranges(&self) -> [(u64, u64); 2] {
-        match self.registers {
-            InterruptRegisters::GicV2 {
-                distributor,
-                cpu_interface,
-            } => [(distributor, 0x1000), (cpu_interface, 0x1000)],
-            InterruptRegisters::GicV3 {
-                distributor,
-                redistributor,
-                stride,
-            } => [
-                (distributor, 0x10000),
-                (redistributor, stride * self.cores as u64),
-            ],
-        }
+        self.registers.ranges(self.cores)
     }
 }
 

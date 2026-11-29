@@ -47,6 +47,10 @@ pub trait InterruptController: Send {
     fn sgi_pending(&self, _core: usize) -> Result<bool, String> {
         Ok(false)
     }
+    /// Whether a software interrupt can run or is being serviced on a core.
+    fn software_interrupt_work(&self) -> bool {
+        false
+    }
     /// The interrupt `core`'s CPU interface would signal now, or None.
     fn eligible(&self, core: usize) -> Result<Option<usize>, String>;
     fn set_spi(&mut self, id: usize, high: bool) -> Result<(), String>;
