@@ -209,6 +209,7 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                     application_plan: request.application_plan,
                     cards: Default::default(),
                     discovery: false,
+                    execution_policy: Default::default(),
                     sd_card_transfer_ticks: None,
                     card_layout: None,
                     card_initialization_fault: None,

@@ -11,6 +11,7 @@ const generated = [
   'apps/web/public/runtime/**',
   'apps/web/public/artifacts/**',
   'mods/lib/settings/upstream/**',
+  'crates/emulator-cpu-dynarmic/vendor/**',
   'crates/emulator-cpu-unicorn/vendor/**',
   'crates/workspace-hack/Cargo.toml',
   '**/*.generated.*',

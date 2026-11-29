@@ -1208,20 +1208,18 @@ impl WorkerLoop {
         }
         let at = self.domain_time(self.progress(engine).unwrap_or(0));
         let published = self.domain_anchor.get().is_some_and(|a| a.published);
-        let result = (|| -> Result<u64, String> {
-            service.access(
-                engine.cpu(),
-                fujimod_emulator_cpu::domain::DomainAccess {
-                    at,
-                    core: self.domain_core.get(),
-                    pc: read_scalar(engine.cpu(), Register::Pc).unwrap_or(0),
-                    address,
-                    size,
-                    value,
-                    published,
-                },
-            )
-        })();
+        let result = service.access(
+            engine.cpu(),
+            fujimod_emulator_cpu::domain::DomainAccess {
+                at,
+                core: self.domain_core.get(),
+                pc: read_scalar(engine.cpu(), Register::Pc).unwrap_or(0),
+                address,
+                size,
+                value,
+                published,
+            },
+        );
         Some(match result {
             Ok(word) => {
                 if value.is_some() {

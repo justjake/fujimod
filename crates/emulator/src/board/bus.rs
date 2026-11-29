@@ -782,7 +782,7 @@ impl Bus {
                     .iter()
                     .filter(move |mapping| mapping.base < end && base < mapping.base + mapping.size)
                     .map(move |mapping| super::parallel_bus::Route {
-                        mapping: mapping.clone(),
+                        mapping: *mapping,
                         id,
                         target: node.device.worker.clone(),
                     })
