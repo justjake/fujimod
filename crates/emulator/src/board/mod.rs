@@ -2540,6 +2540,14 @@ impl Board {
         }
         Ok(())
     }
+    /// Each scanning output's status, the `outputs` member of `state`, without
+    /// saving the rest of the board. Like `state`, it counts as a read of every
+    /// device for a run that ends when what was read changes.
+    pub fn outputs_state(&self) -> Value {
+        let s = self.state.borrow();
+        self.track_all_devices(&s.bus);
+        json!(s.outputs)
+    }
     /// Observe the latest scanouts without draining the board's output queue.
     pub fn display_frames(&self) -> Vec<fujimod_emulator_devices::graphics::scanout::Frame> {
         self.state.borrow().frames.values().cloned().collect()
