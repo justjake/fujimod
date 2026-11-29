@@ -1,0 +1,115 @@
+{
+  "$schema": "https://fujimod.com/schemas/rom-start.generated.schema.json",
+  "schema": 1,
+  "firmware_id": "xt4-212",
+  "update_sha256": "853d273b5603d3a2b93493f0ebd6a762b0b4b6bdc70317777775ae5f8ed93bc5",
+  "boot_rom": {
+    "sha256": "2a8b69986dd3fad0b73808c44e0834fa95c7b4e4f84e6c8664d4b0a82f7b24a4",
+    "basis": "Inferred from the X100V capture: the X-T4 boot ROM is not read. The X-T3 and X-E4 ROM reads match this capture byte for byte.",
+    "evidence": [
+      {
+        "kind": "inferred",
+        "firmware_ids": [
+          "xt3-511",
+          "xe4-201"
+        ]
+      }
+    ]
+  },
+  "boot_strap": {
+    "block_id": "boot-strap",
+    "sd_card_word": 0,
+    "serial_flash_word": 24,
+    "basis": "The ROM selects the card when bits 0x18 are clear. Both words are declared virtual inputs following the X-T3; the physical X-T4 strap is unmeasured.",
+    "evidence": [
+      {
+        "kind": "stand-in"
+      }
+    ]
+  },
+  "last_write_banks": [
+    {
+      "base": 4294185984,
+      "end": 4294189056,
+      "basis": "Virtual last-write words above the GPIO model used by the first-stage setup, following the X-E4; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "base": 4211081216,
+      "end": 4211085312,
+      "basis": "Virtual last-write page used by the first-stage setup, following the X-E4; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "base": 4282384384,
+      "end": 4282916864,
+      "basis": "Virtual setup window following the X-T3 and X-E4; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "base": 4282920960,
+      "end": 4283432960,
+      "basis": "Virtual setup window following the X-T3 and X-E4, without the modeled still DSP page; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ],
+  "fixed_words": [
+    {
+      "base": 4284497920,
+      "words": [
+        {
+          "offset": 1100,
+          "value": 2097184
+        },
+        {
+          "offset": 1568,
+          "value": 2097184
+        }
+      ],
+      "basis": "Virtual DRAM training results following the X-T3 and X-E4; physical X-T4 values are unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ],
+  "power_inputs": [
+    {
+      "register": 0,
+      "value": 45063,
+      "basis": "The cached running value 0x3007 with bit 15 set. The stock loader polls register 0 until bit 15 is set and otherwise pulses the power controller reset every 30 polls, so with 0x3007 the ROM start never leaves the loader. The X-E4 and X100V ROM starts declare 0xfbff, which has bit 15 set. The register-0 readers in firmware units 5 and 6 test only bits 0x400 and 0x200, which 0xb007 keeps as cached. No power-on read of the register exists.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "register": 16,
+      "value": 16,
+      "basis": "The X-T4 loader moves bit 4 of register 16 to bit 2 of the boot reason it stores at boot-information offset 0x140, so 0x10 gives the cold boot reason 4 the X-T4 kernel-entry handoff declares; the X-E4 value 4 gives reason 0x10, which startup answers by powering off. No power-on read of the register exists.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ]
+}
