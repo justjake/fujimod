@@ -1,4 +1,5 @@
 //! M-profile architectural state on the board timeline. No firmware policy.
+mod batches;
 #[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
@@ -33,16 +34,19 @@ pub(super) struct Profile {
     domain: exclusive::Shared,
     owner: exclusive::Owner,
     views: Vec<MemoryView>,
+    physical_spans: Vec<(u64, u64)>,
     alias_write: bool,
     /// Host-only: the last entry asked the engine to stop (an exclusive
     /// instruction), as distinct from only moving the PC.
     stopped: bool,
-    /// Host-only: this processor's store hook sees only watched pages, so a
-    /// new reservation's granule must be watched.
-    watch_reservations: bool,
     /// Host-only: the last entry found an exception ready (pending and
     /// enabled, whatever the masks).
     ready: bool,
+    /// Host-only: the exclusive-monitor answer and the reservations generation
+    /// it was computed from. Reservations change only on an exclusive
+    /// load/store or a conflicting write, so the walk over every peer slot is
+    /// repeated only when that generation moved.
+    every_store: std::cell::Cell<Option<(u64, bool)>>,
 }
 pub(super) enum Entry {
     Execute,
@@ -115,10 +119,11 @@ impl Profile {
             domain: _,
             owner: _,
             views,
+            physical_spans: _,
             alias_write,
             stopped: _,
-            watch_reservations: _,
             ready: _,
+            every_store: _,
         } = self;
         Checkpoint {
             config: *config,
@@ -173,6 +178,10 @@ impl Profile {
                 return Err("overlapping M-profile RAM views".into());
             }
         }
+        let physical_spans = views
+            .iter()
+            .map(|view| (view.physical, view.physical + view.size as u64))
+            .collect();
         let owner = domain
             .lock()
             .map_err(|_| "exclusive monitors poisoned")?
@@ -188,10 +197,11 @@ impl Profile {
             domain,
             owner,
             views,
+            physical_spans,
             alias_write: false,
             stopped: false,
-            watch_reservations: false,
             ready: false,
+            every_store: std::cell::Cell::new(None),
         })
     }
     fn ns(&self, now: u64) -> Result<u64, String> {
@@ -262,27 +272,37 @@ impl Profile {
             })
         })
     }
-    /// Whether this processor's store hook must see every store of its next
-    /// slice for the exclusive monitors: another owner holds a reservation
-    /// (its granule is not watched on this engine), or this processor holds
-    /// one taken before it watched its granules. Reservations change only
-    /// while their owner runs, so the answer holds for the slice.
+    /// Whether this processor's store hook must see every store for the
+    /// exclusive monitors: another owner holds a reservation overlapping this
+    /// processor's mapped physical RAM, or this processor holds a live
+    /// reservation of its own (which clears on STREX, CLREX, or exception
+    /// entry/return).
     pub(super) fn monitors_need_every_store(&self) -> Result<bool, String> {
         let monitors = self
             .domain
             .lock()
             .map_err(|_| "exclusive monitors poisoned")?;
-        Ok(monitors.active_except(self.owner)
-            || !self.watch_reservations && monitors.reservation(self.owner).is_some())
-    }
-    /// From now on, watch the granule of every reservation this processor
-    /// takes (its store hook no longer sees every store).
-    pub(super) fn watch_reservations(&mut self) {
-        self.watch_reservations = true;
+        let generation = monitors.reservations();
+        if let Some((cached_generation, answer)) = self.every_store.get()
+            && cached_generation == generation
+        {
+            return Ok(answer);
+        }
+        let answer = monitors.reservation(self.owner).is_some()
+            || monitors.active_except_overlapping(self.owner, &self.physical_spans);
+        drop(monitors);
+        self.every_store.set(Some((generation, answer)));
+        Ok(answer)
     }
     /// Whether the last entry found an exception ready.
     pub(super) fn ready(&self) -> bool {
         self.ready
+    }
+    /// Whether the processor is in Thread Mode (no active exception handler).
+    /// EXC_RETURN is only legal in Handler Mode, so Thread Mode may run
+    /// `POP {..., pc}` and `BX LR` inline.
+    pub(super) fn in_thread_mode(&self) -> bool {
+        self.nvic.active.is_empty()
     }
     /// Whether the last emulated entry stopped the engine itself.
     pub(super) fn take_stopped(&mut self) -> bool {
@@ -303,6 +323,40 @@ impl Profile {
             .lock()
             .map_err(|_| "exclusive monitors poisoned")?
             .written(Some((address, 32)))
+    }
+    pub(super) fn exception_return(&mut self, cpu: &dyn Cpu, target: u32) -> Result<(), String> {
+        mprofile::exception_return(cpu, &mut self.nvic, target)?;
+        self.clear_exclusive()
+    }
+    pub(super) fn usage_fault(
+        &mut self,
+        cpu: &dyn Cpu,
+        status: u32,
+        pc: u32,
+    ) -> Result<(), String> {
+        *self.nvic.regs.entry(0xd28).or_default() |= status;
+        let shcsr = self.nvic.regs.get(&0xd24).copied().unwrap_or(0);
+        let priority = self.nvic.priority[6];
+        let active = self.nvic.active.last().copied();
+        let masked = get(cpu, special(arm::Register::Primask))? != 0;
+        let basepri = get(cpu, special(arm::Register::Basepri))?;
+        let faultmask = get(cpu, special(arm::Register::Faultmask))? != 0;
+        if shcsr & (1 << 18) != 0
+            && !masked
+            && !faultmask
+            && (basepri == 0 || u32::from(priority) < basepri)
+            && active.is_none_or(|e| e > 3 && priority < self.nvic.priority[usize::from(e)])
+        {
+            self.enter(cpu, 6, pc)
+        } else {
+            *self.nvic.regs.entry(0xd2c).or_default() |= 1 << 30;
+            if faultmask || matches!(active, Some(2 | 3)) {
+                return Err(format!(
+                    "M-profile fault lockup at {pc:#010x} (CFSR {status:#010x})"
+                ));
+            }
+            self.enter(cpu, 3, pc)
+        }
     }
     fn exclusive(
         &mut self,
@@ -342,13 +396,6 @@ impl Profile {
                     .lock()
                     .map_err(|_| "exclusive monitors poisoned")?;
                 if load {
-                    if self.watch_reservations {
-                        // This processor's own stores into the reserved
-                        // granule must reach the monitor.
-                        let first = address & !63;
-                        let last = (address + size as u64 - 1) | 63;
-                        cpu.watch_stores(first, last - first + 1)?;
-                    }
                     domain.load(self.owner, physical, size);
                     set(cpu, reg(data), u32::from_le_bytes(value))?;
                 } else {
@@ -465,20 +512,7 @@ impl Profile {
         fetched: Option<u16>,
         idle: bool,
     ) -> Result<Entry, String> {
-        self.ready = !idle && self.pending();
-        // Without a ready exception the mask registers cannot select one.
-        if self.ready
-            && let Some(exception) = self.nvic.next(
-                get(cpu, special(arm::Register::Primask))?,
-                get(cpu, special(arm::Register::Basepri))?,
-                get(cpu, special(arm::Register::Faultmask))?,
-            )
-        {
-            self.enter(
-                cpu,
-                exception,
-                u32::try_from(pc).map_err(|_| "M-profile PC width")?,
-            )?;
+        if self.take_pending(cpu, pc, idle)? {
             return Ok(Entry::Redirect);
         }
         let mut bytes = [0; 2];
@@ -497,6 +531,30 @@ impl Profile {
                 u16::from_le_bytes(bytes)
             }
         };
+        self.before_instruction(cpu, pc, word)
+    }
+
+    fn take_pending(&mut self, cpu: &dyn Cpu, pc: u64, idle: bool) -> Result<bool, String> {
+        self.ready = !idle && self.pending();
+        // Without a ready exception the mask registers cannot select one.
+        if self.ready
+            && let Some(exception) = self.nvic.next(
+                get(cpu, special(arm::Register::Primask))?,
+                get(cpu, special(arm::Register::Basepri))?,
+                get(cpu, special(arm::Register::Faultmask))?,
+            )
+        {
+            self.enter(
+                cpu,
+                exception,
+                u32::try_from(pc).map_err(|_| "M-profile PC width")?,
+            )?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn before_instruction(&mut self, cpu: &dyn Cpu, pc: u64, word: u16) -> Result<Entry, String> {
         // Only the encodings handled below need the condition state; every
         // other instruction executes natively whether or not it passes.
         if !super::mprofile_blocks::observed(word) {
@@ -525,7 +583,8 @@ impl Profile {
                 arm::thumb::advance_it(cpsr),
             )?;
             self.enter(cpu, 11, (pc as u32).wrapping_add(2))?;
-        } else if word == 0xf3ef {
+        } else if word == 0xf3ef && !cpu.features().architectural_exits {
+            let mut bytes = [0; 2];
             cpu.read_memory(pc + 2, &mut bytes)?;
             let suffix = u16::from_le_bytes(bytes);
             if matches!(suffix & 255, 1 | 3 | 5 | 7) {
@@ -548,16 +607,16 @@ impl Profile {
             } else {
                 handled = false;
             }
-        } else if word & 0xff87 == 0x4700 {
+        } else if word & 0xff87 == 0x4700 && !cpu.features().architectural_exits {
             let target = get(cpu, reg(((word >> 3) & 15) as u8))?;
             if target >= 0xffffffe0 {
-                mprofile::exception_return(cpu, &mut self.nvic, target)?;
-                self.clear_exclusive()?;
+                self.exception_return(cpu, target)?;
             } else {
                 handled = false;
             }
         } else if matches!(word & 0xfff0, 0xe850 | 0xe840 | 0xe8d0 | 0xe8c0) || word == 0xf3bf {
-            cpu.read_memory(pc + 2, &mut bytes)?;
+            let mut bytes = [0; 2];
+            cpu.read_virtual(pc + 2, Access::Fetch, &mut bytes)?;
             let suffix = u16::from_le_bytes(bytes);
             if let Some(instruction) = arm::thumb::exclusive::decode(word, suffix)? {
                 self.exclusive(cpu, pc, instruction)?;
@@ -637,14 +696,33 @@ impl Profile {
 }
 
 #[cfg(test)]
+pub(super) fn test_backends() -> impl Iterator<Item = fujimod_catalog_configuration::RunCpuBackend>
+{
+    use fujimod_catalog_configuration::RunCpuBackend::*;
+    [
+        Unicorn,
+        #[cfg(all(
+            feature = "dynarmic",
+            any(target_arch = "aarch64", target_arch = "x86_64"),
+            any(target_os = "linux", target_os = "macos")
+        ))]
+        Dynarmic,
+    ]
+    .into_iter()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn dwt_cycle_counter_is_guest_clocked_gated_and_observational() {
-        let lib = fujimod_emulator_cpu_unicorn::Library::linked().unwrap();
-        let cpu = lib
-            .open(fujimod_emulator_cpu::Model::CortexM4, 1024 * 1024)
-            .unwrap();
+        for backend in test_backends() {
+            let board = exclusive_tests::board(backend, &[0xbf30], &[0xbf30]);
+            check_dwt_cycle_counter(board.cpu(0).unwrap());
+        }
+    }
+
+    fn check_dwt_cycle_counter(cpu: &dyn Cpu) {
         let mut p = Profile::new(
             Config {
                 clock_hz: 100_000_000,
@@ -659,19 +737,57 @@ mod tests {
             }],
         )
         .unwrap();
-        p.access(&cpu, 0xe0001000, 4, Some(1), 0).unwrap();
-        assert_eq!(p.access(&cpu, 0xe0001004, 4, None, 100).unwrap(), 0);
-        p.access(&cpu, 0xe000edfc, 4, Some(1 << 24), 100).unwrap();
+        p.access(cpu, 0xe0001000, 4, Some(1), 0).unwrap();
+        assert_eq!(p.access(cpu, 0xe0001004, 4, None, 100).unwrap(), 0);
+        p.access(cpu, 0xe000edfc, 4, Some(1 << 24), 100).unwrap();
         let saved = p.state(150);
         assert_eq!(saved["dwt_counter"], 5);
         assert_eq!(saved, p.state(150));
-        p.access(&cpu, 0xe0001004, 4, Some(100), 150).unwrap();
-        assert_eq!(p.access(&cpu, 0xe0001004, 4, None, 200).unwrap(), 105);
-        p.access(&cpu, 0xe000edfc, 4, Some(0), 200).unwrap();
-        assert_eq!(p.access(&cpu, 0xe0001004, 4, None, 1000).unwrap(), 105);
-        p.access(&cpu, 0xe000edfc, 4, Some(1 << 24), 1000).unwrap();
-        assert_eq!(p.access(&cpu, 0xe0001004, 4, None, 1050).unwrap(), 110);
-        p.access(&cpu, 0xe0001000, 4, Some(0), 1050).unwrap();
-        assert_eq!(p.access(&cpu, 0xe0001004, 4, None, 10000).unwrap(), 110);
+        p.access(cpu, 0xe0001004, 4, Some(100), 150).unwrap();
+        assert_eq!(p.access(cpu, 0xe0001004, 4, None, 200).unwrap(), 105);
+        p.access(cpu, 0xe000edfc, 4, Some(0), 200).unwrap();
+        assert_eq!(p.access(cpu, 0xe0001004, 4, None, 1000).unwrap(), 105);
+        p.access(cpu, 0xe000edfc, 4, Some(1 << 24), 1000).unwrap();
+        assert_eq!(p.access(cpu, 0xe0001004, 4, None, 1050).unwrap(), 110);
+        p.access(cpu, 0xe0001000, 4, Some(0), 1050).unwrap();
+        assert_eq!(p.access(cpu, 0xe0001004, 4, None, 10000).unwrap(), 110);
+    }
+
+    #[test]
+    fn monitors_need_every_store_tracks_own_and_overlapping_external_reservations() {
+        let domain: exclusive::Shared = Default::default();
+        let peer = domain.lock().unwrap().register(64).unwrap();
+        let profile = Profile::new(
+            Config {
+                clock_hz: 100_000_000,
+                board_ticks_per_second: 1_000_000_000,
+                vector_base: 0,
+            },
+            domain.clone(),
+            vec![MemoryView {
+                address: 0x10000,
+                physical: 0x10000,
+                size: 0x4000,
+            }],
+        )
+        .unwrap();
+
+        assert!(!profile.monitors_need_every_store().unwrap());
+
+        // External reservation outside M4's physical RAM does not force all-stores.
+        domain.lock().unwrap().load(peer, 0x20000, 4);
+        assert!(!profile.monitors_need_every_store().unwrap());
+
+        // External reservation inside M4's physical RAM forces all-stores.
+        domain.lock().unwrap().load(peer, 0x12000, 4);
+        assert!(profile.monitors_need_every_store().unwrap());
+        domain.lock().unwrap().clear(peer);
+        assert!(!profile.monitors_need_every_store().unwrap());
+
+        // Own reservation forces all-stores only while active.
+        domain.lock().unwrap().load(profile.owner, 0x11000, 4);
+        assert!(profile.monitors_need_every_store().unwrap());
+        profile.clear_exclusive().unwrap();
+        assert!(!profile.monitors_need_every_store().unwrap());
     }
 }

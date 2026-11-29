@@ -81,6 +81,7 @@ pub struct Options {
     epoch: Option<(u64, Vec<u64>)>,
     ram_fill: Option<u8>,
     coherence: Option<CoherenceOptions>,
+    unicorn_workers: Option<bool>,
 }
 
 impl Options {
@@ -91,6 +92,7 @@ impl Options {
             epoch: None,
             ram_fill: None,
             coherence: None,
+            unicorn_workers: None,
         }
     }
 
@@ -115,6 +117,13 @@ impl Options {
     /// Set a smaller cache for focused tests.
     pub fn with_translation_cache_size_bytes(mut self, bytes: u32) -> Self {
         self.translation_cache_size_bytes = Some(bytes);
+        self
+    }
+
+    /// Run a Unicorn XP5 board's cores on worker threads in concurrent
+    /// windows, instead of `FUJIMOD_UNICORN_WORKERS` deciding.
+    pub fn with_unicorn_workers(mut self, on: bool) -> Self {
+        self.unicorn_workers = Some(on);
         self
     }
 }
@@ -175,26 +184,61 @@ pub fn validate_engine(
             .into_iter()
             .any(|model| !matches!(model, Model::ArmV8A | Model::CortexM4))
     {
-        return Err(
-            "Hypervisor boards support AArch64 cores and Unicorn M-profile companions".into(),
-        );
+        return Err("Hypervisor boards support AArch64 cores and Cortex-M4 companions".into());
     }
     Ok(())
 }
 
 pub(super) struct Engines {
     unicorn: Option<Library>,
-    #[cfg(all(
-        feature = "dynarmic",
-        any(target_arch = "aarch64", target_arch = "x86_64"),
-        any(target_os = "linux", target_os = "macos")
-    ))]
-    dynarmic_code: fujimod_emulator_cpu_dynarmic::CodeVisibility,
+    #[cfg(not(target_os = "emscripten"))]
+    unicorn_workers: bool,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     hypervisor: Option<fujimod_emulator_cpu_hvf::Vm>,
 }
+
+/// Whether the M-profile companion runs on its own native worker thread.
+///
+/// Only the Unicorn engine can use it. Under the Hypervisor engine the AArch64
+/// cores are native VMs driven from the owner thread, so moving the M-profile
+/// core to a worker turns every cohort handoff into a thread hop while the
+/// owner can no longer do useful work in the same window: measured on an Apple
+/// Silicon host, the worker arrangement took 139.7k interactive windows against
+/// 31.7k inlined, with a 641 us mean window instead of 184 us.
+///
+/// On the Unicorn engine workers are opt-in, through
+/// [`Options::with_unicorn_workers`] or `FUJIMOD_UNICORN_WORKERS=1`. Their
+/// concurrent cohort windows let cores drift up to a whole window apart, so a
+/// lagging core reads devices at a peer's time: on xt5-431 the M4 is never
+/// released. Concurrency is also not a measured win yet: below four hardware
+/// threads the workers thrash their futexes. Serialized slices stay the default
+/// until a measurement shows otherwise.
+fn unicorn_workers(graph: &Graph, options: &Options) -> bool {
+    let one_m4_companion = graph
+        .processors
+        .iter()
+        .filter(|p| p.model == Model::CortexM4)
+        .count()
+        == 1
+        && graph.processors.iter().any(|p| p.model == Model::ArmV8A);
+    if !one_m4_companion || options.engine != RunEngine::Unicorn {
+        return false;
+    }
+    if let Some(on) = options.unicorn_workers {
+        return on;
+    }
+    match std::env::var("FUJIMOD_UNICORN_WORKERS").ok().as_deref() {
+        Some("0") => false,
+        Some("1") => true,
+        Some(other) => {
+            debug_assert!(false, "unexpected FUJIMOD_UNICORN_WORKERS={other}");
+            false
+        }
+        None => false,
+    }
+}
 impl Engines {
-    fn new(graph: &Graph, options: &Options) -> Result<Self, String> {
+    fn new(graph: &Graph, options: &Options, _ram: &super::memory::Memory) -> Result<Self, String> {
         validate_engine(
             options.engine,
             graph.processors.iter().map(|processor| processor.model),
@@ -214,7 +258,9 @@ impl Engines {
         };
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let hypervisor = if need_hvf {
-            Some(fujimod_emulator_cpu_hvf::Vm::new()?)
+            Some(fujimod_emulator_cpu_hvf::Vm::new_with_code_tracker(
+                _ram.code_tracker.clone(),
+            )?)
         } else {
             None
         };
@@ -224,12 +270,8 @@ impl Engines {
         }
         Ok(Self {
             unicorn,
-            #[cfg(all(
-                feature = "dynarmic",
-                any(target_arch = "aarch64", target_arch = "x86_64"),
-                any(target_os = "linux", target_os = "macos")
-            ))]
-            dynarmic_code: Default::default(),
+            #[cfg(not(target_os = "emscripten"))]
+            unicorn_workers: unicorn_workers(graph, options),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             hypervisor,
         })
@@ -241,6 +283,7 @@ impl Engines {
         translation_cache_size_bytes: u32,
         memory: &fujimod_emulator_cpu_unicorn::memory::Memory,
         coherence: Option<&CoherenceDomain>,
+        ram: &super::memory::Memory,
     ) -> Result<Box<dyn Cpu>, String> {
         let model = processor.model;
         if processor.cpu_backend == RunCpuBackend::Dynarmic {
@@ -249,12 +292,16 @@ impl Engines {
                 any(target_arch = "aarch64", target_arch = "x86_64"),
                 any(target_os = "linux", target_os = "macos")
             ))]
-            return Ok(Box::new(
-                fujimod_emulator_cpu_dynarmic::Core::new_with_code_visibility(
+            {
+                let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
                     model,
-                    self.dynarmic_code.clone(),
-                )?,
-            ));
+                    ram.code_tracker.clone(),
+                )?;
+                if !ram.all_code_writers_report {
+                    cpu.enable_unreported_writes();
+                }
+                return Ok(Box::new(cpu));
+            }
             #[cfg(not(all(
                 feature = "dynarmic",
                 any(target_arch = "aarch64", target_arch = "x86_64"),
@@ -273,11 +320,31 @@ impl Engines {
             #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
             return Err("Hypervisor engine requires macOS ARM64".into());
         }
+        #[cfg(not(target_os = "emscripten"))]
+        if self.unicorn_workers {
+            use fujimod_emulator_cpu_unicorn::worker;
+            match model {
+                Model::CortexM4 => {
+                    return Ok(Box::new(worker::spawn_mprofile(
+                        translation_cache_size_bytes,
+                        true,
+                    )?));
+                }
+                Model::ArmV8A => {
+                    return Ok(Box::new(worker::spawn_aprofile(
+                        translation_cache_size_bytes,
+                        memory.shared(),
+                    )?));
+                }
+                _ => {}
+            }
+        }
         let raw = self
             .unicorn
             .as_ref()
             .ok_or("Unicorn engine was not constructed")?
             .open(model, translation_cache_size_bytes)?;
+        let raw = raw.with_code_tracker(ram.code_tracker.clone())?;
         // Cortex-A7 cores run on the counted A-profile backend in ARM state.
         // FUJIMOD_A7_PER_INSTRUCTION keeps the per-instruction ARMv7-A path,
         // for comparing the two.
@@ -390,8 +457,9 @@ impl Graph {
                 .iter()
                 .filter(|processor| processor.cpu_backend == RunCpuBackend::Dynarmic)
         };
-        if dynarmic().any(|processor| processor.model != Model::CortexA7) {
-            return Err("cpu_backend=dynarmic requires a Cortex-A7 processor".into());
+        if dynarmic().any(|processor| !matches!(processor.model, Model::CortexA7 | Model::CortexM4))
+        {
+            return Err("cpu_backend=dynarmic requires a Cortex-A7 or Cortex-M4 processor".into());
         }
         #[cfg(not(all(
             feature = "dynarmic",
@@ -546,7 +614,7 @@ impl Graph {
         let peripheral_pages = self.peripheral_pages()?;
         let coherence = self.coherence_domain(&options)?;
         // Validate maps before creating a process-wide native VM.
-        let ram = super::memory::Memory::new(
+        let mut ram = super::memory::Memory::new(
             self.ram
                 .iter()
                 .map(|r| {
@@ -570,7 +638,14 @@ impl Graph {
             Some(bytes) => bytes,
             None => translation_cache_size_bytes(unicorn_processors)?,
         };
-        let engines = Engines::new(&self, &options)?;
+        let engines = Engines::new(&self, &options, &ram)?;
+        ram.all_code_writers_report = true;
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            // Worker cohorts retain their existing code coherence. They
+            // cannot share a thread-affine tracker with the M4.
+            ram.all_code_writers_report &= !engines.unicorn_workers;
+        }
         let memory = fujimod_emulator_cpu_unicorn::memory::Memory::default();
         let cpus = self
             .processors
@@ -582,6 +657,7 @@ impl Graph {
                     translation_cache_size_bytes,
                     &memory,
                     coherence.as_ref(),
+                    &ram,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
