@@ -1,4 +1,4 @@
-use super::histogram_luma;
+use super::{histogram_luma, nearest_pairs};
 use fujimod_emulator_imaging::analysis::ImageLayout;
 
 fn scalar(source: &[u8], input: ImageLayout, grid: [usize; 2], window: [usize; 4]) -> [u8; 1024] {
@@ -103,5 +103,42 @@ fn histogram_refuses_invalid_input_before_sampling() {
         let mut actual = [0xa5; 1024];
         assert!(histogram_luma(&source, input, grid, window, &mut actual).is_err());
         assert_eq!(actual, [0xa5; 1024]);
+    }
+}
+
+#[test]
+fn packed_pairs_preserve_chroma_and_clear_padding_when_resized() {
+    for [width, height] in [[2, 1], [4, 3], [18, 11], [40, 7]] {
+        for input_padding in [0, 1, 12] {
+            let input = ImageLayout {
+                width,
+                height,
+                stride: width * 2 + input_padding,
+            };
+            let source: Vec<_> = (0..input.bytes().unwrap())
+                .map(|i| ((i * 29 + 7) % 251) as u8)
+                .collect();
+            for [ow, oh] in [[2, 2], [width, height], [width, 2], [26, 4], [48, 11]] {
+                for padding in [0, 3, 13] {
+                    let output = ImageLayout {
+                        width: ow,
+                        height: oh,
+                        stride: ow * 2 + padding,
+                    };
+                    let mut expected = vec![0; output.bytes().unwrap()];
+                    for y in 0..oh {
+                        for pair in 0..ow / 2 {
+                            let from = (y * height / oh) * input.stride
+                                + (pair * (width / 2) / (ow / 2)) * 4;
+                            let to = y * output.stride + pair * 4;
+                            expected[to..to + 4].copy_from_slice(&source[from..from + 4]);
+                        }
+                    }
+                    let mut actual = vec![0x91; expected.len()];
+                    nearest_pairs(&source, input, &mut actual, output).unwrap();
+                    assert_eq!(actual, expected, "{input:?} to {output:?}");
+                }
+            }
+        }
     }
 }
