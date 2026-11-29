@@ -175,10 +175,7 @@ export function FilmSwitchModal(props: { s: UnifiedState; update: (s: UnifiedSta
     <Confirmation
       title="SAVE FILM CHANGES?"
       message={`Switching to ${target()?.name ?? 'another film'} will replace edits to ${active().name}.`}
-      actions={options().map((opt) => ({
-        label: opt.label,
-        destructive: opt.id === 'discard',
-      }))}
+      actions={options().map((opt) => ({ label: opt.label }))}
       focused={modal().focus}
       onSelect={(i) => {
         const opt = options()[i];
@@ -195,7 +192,7 @@ export function ReflectConfirmModal(props: { s: UnifiedState; update: (s: Unifie
     <Confirmation
       title="REFLECT SHOOTING COND.?"
       message="Current recipe and RAW adjustments will be replaced by this photo's shooting settings."
-      actions={[{ label: 'REPLACE SETTINGS', destructive: true }, { label: 'CANCEL' }]}
+      actions={[{ label: 'REPLACE SETTINGS' }, { label: 'CANCEL' }]}
       focused={modal().focus}
       onSelect={(i) => props.update(applyReflectModalChoice(props.s, i === 0))}
       onCancel={() => props.update({ ...props.s, reflectModal: null })}

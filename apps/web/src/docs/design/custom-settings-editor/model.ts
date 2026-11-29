@@ -1159,7 +1159,7 @@ export interface UnifiedState {
   /** Local film simulation edits; compared against the active FilmEntry.film to detect dirty state. */
   film: Film;
 
-  /** Section collapse/expand state. Film simulation starts collapsed in casual view. */
+  /** Section collapse/expand state. The recipe and the film's tools start collapsed. */
   collapsed: Record<TopSection, boolean>;
 
   /** Film ONLY isolation toggle: renders neutral recipe settings and dims Light/Color/Detail/Effects. */
@@ -1310,7 +1310,7 @@ export function createInitialState(over: Partial<UnifiedState> = {}): UnifiedSta
     film: over.film ? cloneFilm(over.film) : cloneFilm(entry.film),
     collapsed: {
       raw: false,
-      recipe: false,
+      recipe: true,
       film: true,
       light: false,
       color: false,
@@ -1434,9 +1434,9 @@ export function switchModalOptions(
   const entry = activeFilmEntry(s);
   const opts: { id: 'update' | 'saveas' | 'discard' | 'cancel'; label: string }[] = [];
   if (entry.isCard) {
-    opts.push({ id: 'update', label: `UPDATE ${entry.short}` });
+    opts.push({ id: 'update', label: 'SAVE' });
   }
-  opts.push({ id: 'saveas', label: 'SAVE AS NEW FILM' });
+  opts.push({ id: 'saveas', label: 'SAVE AS NEW' });
   opts.push({ id: 'discard', label: 'DISCARD' });
   opts.push({ id: 'cancel', label: 'CANCEL' });
   return opts;
@@ -1741,9 +1741,10 @@ function linearStops(s: UnifiedState): FocusTarget[] {
   stops.push({ kind: 'film-header' });
   stops.push({ kind: 'film-tiles' });
   if (!s.collapsed.film) {
-    if (isFilmDirty(s)) {
-      stops.push({ kind: 'film-action', action: activeFilmEntry(s).isCard ? 'update' : 'saveas' });
-    }
+    stops.push({
+      kind: 'film-action',
+      action: isFilmDirty(s) && activeFilmEntry(s).isCard ? 'update' : 'saveas',
+    });
     stops.push({ kind: 'film-tool-header', tool: 'curve' }, { kind: 'film-curve' });
     stops.push(
       { kind: 'film-tool-header', tool: 'chroma' },

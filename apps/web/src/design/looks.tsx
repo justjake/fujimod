@@ -40,16 +40,19 @@ const LOOKS = {
   fujimod: `
     ${POPUP}
     --m-column: #080808; --m-column-edge: inset -1px 0 0 #000, inset -2px 0 0 rgb(255 255 255 / 0.1);
+    --m-rail: #1a1a1a; --m-rail-edge: inset -1px 0 0 #000, inset -2px 0 0 #323234;
     --m-panel: linear-gradient(#1b1b1b, #0e0e0e);
     --m-group: transparent; --m-group-edge: none; --m-group-gap: 0px; --m-group-margin: -6px;
     --m-cell: #161616; --m-cell-edge: inset 0 1px 0 #282828, inset 0 -2px 0 #000, inset -1px 0 0 #000;
     --m-chip: linear-gradient(#3a3a3a, #262626); --m-chip-edge: inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 -1px 0 rgb(0 0 0 / 0.7), 0 1px 2px rgb(0 0 0 / 0.6);
     --m-track: linear-gradient(#262626, #1a1a1a); --m-track-edge: inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 -1px 0 rgb(0 0 0 / 0.8), 0 1px 0 rgb(0 0 0 / 0.9);
-    --m-focus: linear-gradient(#5c5c5e, #3d3d3f); --m-focus-edge: inset 0 0 0 2px #fff, inset 0 -1px 0 rgb(0 0 0 / 0.6), 0 2px 4px rgb(0 0 0 / 0.7);
+    --m-focus: #3a3a3c; --m-focus-edge: inset 4px 0 0 var(--m-accent), inset 0 1px 0 #282828, inset 0 -2px 0 #000; --m-focus-ring: inset 0 0 0 2px #fff;
+    --m-cursor-edge: inset 4px 0 0 var(--m-accent);
     --m-divider: inset 0 1px 0 #000, inset 0 2px 0 rgb(255 255 255 / 0.09);
     --m-well: linear-gradient(#060606, #121212); --m-well-edge: inset 0 2px 3px rgb(0 0 0 / 0.9), inset 0 -1px 0 rgb(255 255 255 / 0.1);
     --m-subpanel: #020202; --m-subpanel-edge: inset 0 3px 8px rgb(0 0 0 / 0.95), inset 0 1px 0 #000, inset 0 -1px 0 #282828; --m-rail-capsule-edge: inset 0 1px 3px rgb(0 0 0 / 0.9), inset 0 0 0 1px #282828;
     --m-mark: #e5333a; --m-mark-plate: #e5333a; --m-mark-ink: #fff;
+    --m-edit: #ffb224;
     --m-accent: #d4282f; --m-confirm: linear-gradient(#d83a40, #a91d23);
     --m-title: linear-gradient(#262626, #121212); --m-text-area: rgb(0 0 0 / 0.82); --m-tray: linear-gradient(#141414, #050505);
     --m-key: linear-gradient(#4a4a4a, #333); --m-key-special: linear-gradient(#2c2c2c, #1e1e1e);
@@ -144,6 +147,7 @@ const [rounded, setRounded] = createSignal(true);
 const [upper, setUpper] = createSignal(true);
 const [markChosen, setMarkChosen] = createSignal(false);
 const [look, setLook] = createSignal<Look>('fujimod');
+const [stepped, setStepped] = createSignal<'slider' | 'tape'>('slider');
 const [opacity, setOpacity] = createSignal(GLASS_DEFAULT.opacity);
 const [contrast, setContrast] = createSignal(GLASS_DEFAULT.contrast);
 const [lightness, setLightness] = createSignal(GLASS_DEFAULT.lightness);
@@ -158,6 +162,7 @@ export function designLook() {
     rounded: rounded(),
     uppercase: upper(),
     mark: markChosen(),
+    stepped: stepped(),
   };
 }
 
@@ -188,6 +193,31 @@ export function DesignFrame(props: { title: string; children: JSX.Element }) {
                 setLook(value);
                 if (value === 'fujimod') setUpper(true);
               }}
+            >
+              {label}
+            </button>
+          )}
+        </For>
+      </div>
+      <div class="mb-[14px] flex flex-wrap gap-[8px]">
+        <For
+          each={
+            [
+              ['slider', 'Sliders'],
+              ['tape', 'Tape dials'],
+            ] as const
+          }
+        >
+          {([value, label]) => (
+            <button
+              type="button"
+              class="h-[44px] rounded-[12px] px-[14px] text-[16px] font-semibold"
+              style={
+                stepped() === value
+                  ? { background: '#fff', color: '#000' }
+                  : { background: '#2c2c2e', color: '#fff' }
+              }
+              onClick={() => setStepped(value)}
             >
               {label}
             </button>

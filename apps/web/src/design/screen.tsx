@@ -1,7 +1,7 @@
 import { For, Show, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
-import { ACCENT, GLASS, SMALL } from './materials';
+import { ACCENT, FINE, GLASS, NOTE } from './materials';
 
 /** The camera's screen, in its own pixels. */
 export const SCREEN = { width: 720, height: 480 } as const;
@@ -157,7 +157,7 @@ export function KeyHint(props: {
   return (
     <button
       type="button"
-      class="flex h-[36px] items-center gap-[8px] rounded-[12px] px-[7px] whitespace-nowrap"
+      class="flex h-[34px] items-center gap-[7px] rounded-[12px] px-[6px] whitespace-nowrap"
       style={{ ...GLASS, ...(props.accent ? { background: ACCENT } : {}) }}
       onClick={(e) => {
         e.stopPropagation();
@@ -165,12 +165,12 @@ export function KeyHint(props: {
       }}
     >
       <span
-        class={`flex h-[26px] min-w-[26px] items-center justify-center rounded-[6px] bg-white px-[4px] font-semibold text-black ${SMALL}`}
+        class={`flex h-[24px] min-w-[24px] items-center justify-center rounded-[6px] bg-white px-[4px] font-bold text-black ${FINE}`}
       >
         {props.glyph}
       </span>
       <Show when={props.label}>
-        <span class={`pr-[3px] font-light tracking-[0.04em] ${SMALL}`}>{props.label}</span>
+        <span class={`pr-[3px] font-medium tracking-[0.05em] ${NOTE}`}>{props.label}</span>
       </Show>
     </button>
   );
