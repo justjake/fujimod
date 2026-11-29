@@ -627,7 +627,9 @@ impl Board {
                         }
                         let epoch = state.parallel.as_ref().unwrap();
                         let room = if Some(core) == threaded {
-                            epoch.room(core).min(quantum as u64)
+                            // Peer requests can be serviced inside this turn
+                            // at a native batch boundary.
+                            epoch.room(core).min((quantum as u64).saturating_mul(4))
                         } else {
                             epoch.turn(&paced_peers, core, quantum as u64)
                         };
