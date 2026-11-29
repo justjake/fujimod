@@ -4011,6 +4011,7 @@ class HardwareRegisterIdleBits(TypedDict, total=False):
 
 
 class HardwareReset(TypedDict, total=False):
+    adc_dials: NotRequired[ResetAdcDials | None]
     adc_input: NotRequired[ResetAdcInput | None]
     autofocus_gate: NotRequired[ResetAutofocusGate | None]
     battery_gauge: NotRequired[ResetBatteryGauge | None]
@@ -5587,6 +5588,20 @@ class RequestTransportVariant1(TypedDict, total=False):
     stub_area: Required[int]
     stub_bytes: Required[int]
     translation: Required[list[WordValue]]
+
+
+class ResetAdcDial(TypedDict, total=False):
+    channels: Required[list[int]]
+    control: Required[str]
+    high: Required[int]
+    low: Required[int]
+    phase_ticks: Required[int]
+    rest_phase: Required[int]
+
+
+class ResetAdcDials(TypedDict, total=False):
+    basis: Required[str]
+    dials: Required[list[ResetAdcDial]]
 
 
 class ResetAdcInput(TypedDict, total=False):

@@ -93,6 +93,7 @@ pub(crate) fn build(
         register_banks,
         countdown_timers,
         countdown_dials,
+        adc_dials,
         jpeg_encoder,
         jpeg_decoder,
         still_engines,
@@ -483,9 +484,13 @@ pub(crate) fn build(
         return Err("X-Processor Pro battery gauge shares its serial port".to_owned());
     }
     if let Some((inputs, sample_ticks)) = adc {
-        devices
-            .get_or_insert_with(devices::Devices::empty)
-            .adc(inputs, sample_ticks)?;
+        devices.get_or_insert_with(devices::Devices::empty).adc(
+            inputs,
+            sample_ticks,
+            &adc_dials,
+        )?;
+    } else if !adc_dials.is_empty() {
+        return Err("XP4 ADC dials require the ADC".into());
     }
     if imaging_frame_start_pulse.is_some() && imaging.is_none() {
         return Err("An imaging frame start pulse requires the imaging wiring".into());

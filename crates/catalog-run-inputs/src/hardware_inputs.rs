@@ -523,6 +523,38 @@ pub struct CountdownDialsInput {
     pub dials: Vec<CountdownDial>,
 }
 
+/// Command dials whose quadrature phases are analog levels on pairs of ADC channels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetAdcDials"))]
+pub struct AdcDialsInput {
+    /// Declared basis.
+    pub basis: String,
+    /// Each dial and the two channels that carry its phases.
+    pub dials: Vec<AdcDial>,
+}
+
+/// One command dial whose two phase lines are ADC channels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetAdcDial"))]
+pub struct AdcDial {
+    /// Physical control id the host turns.
+    pub control: String,
+    /// ADC channels of the two phase lines (phase bit 1, then bit 0).
+    pub channels: [u64; 2],
+    /// Sample of a phase line at its low level.
+    pub low: u16,
+    /// Sample of a phase line at its high level.
+    pub high: u16,
+    /// Ticks between successive edges of one turn.
+    pub phase_ticks: u64,
+    /// Gray-code phase at rest (first channel in bit 1, second in bit 0).
+    pub rest_phase: u8,
+}
+
 /// One command dial wired to a countdown timer channel's count inputs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1483,6 +1515,9 @@ pub struct HardwareReset {
     /// Declared command dials on countdown timer channels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub countdown_dials: Option<CountdownDialsInput>,
+    /// Declared command dials on pairs of ADC channels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adc_dials: Option<AdcDialsInput>,
     /// Declared frame period of the imaging pipeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imaging_frames: Option<ImagingFramesInput>,
