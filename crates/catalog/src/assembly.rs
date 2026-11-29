@@ -291,6 +291,15 @@ impl BodyHardware {
                 .validate()
                 .map_err(|error| format!("body {}: {error}", body.id))?;
         }
+        if let Some(audio) = self
+            .reset_inputs
+            .as_ref()
+            .and_then(|reset| reset.xp4_storage_dma_audio.as_ref())
+        {
+            audio
+                .validate()
+                .map_err(|error| format!("body {}: {error}", body.id))?;
+        }
         let connection = |id: &str| {
             body.connections
                 .iter()

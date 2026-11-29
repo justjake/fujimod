@@ -11598,6 +11598,17 @@
           ],
           "description": "Declared USB PHY programming-port state."
         },
+        "xp4_storage_dma_audio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4StorageDmaAudio"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 storage DMA channels that carry sound."
+        },
         "xp4_storage_dma_linked": {
           "anyOf": [
             {
@@ -16591,6 +16602,42 @@
         "name",
         "offset",
         "value"
+      ],
+      "type": "object"
+    },
+    "ResetXp4StorageDmaAudio": {
+      "additionalProperties": false,
+      "description": "Storage DMA channels of the XP4 that carry sound: a peripheral FIFO side\nthat moves at the far end's pace, linked descriptor lists, and the\nchannel interrupt at the end of a list only. Read by the board option\n`storage_dma_audio`, with the processor's `cpu-tick` clock as its tick\nrate.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "bytes_per_second": {
+          "description": "Bytes a second a FIFO side moves.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "description": "Storage DMA channels (0..15) that carry sound.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "irq_at_end": {
+          "description": "A linked block completes without raising the channel interrupt; only\nthe end of the list does.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "basis",
+        "channels",
+        "bytes_per_second",
+        "irq_at_end"
       ],
       "type": "object"
     },

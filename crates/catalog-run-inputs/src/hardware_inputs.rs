@@ -1368,6 +1368,48 @@ pub struct Xp4StorageDmaLinked {
     pub channels: Vec<u64>,
 }
 
+/// Storage DMA channels of the XP4 that carry sound: a peripheral FIFO side
+/// that moves at the far end's pace, linked descriptor lists, and the
+/// channel interrupt at the end of a list only. Read by the board option
+/// `storage_dma_audio`, with the processor's `cpu-tick` clock as its tick
+/// rate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4StorageDmaAudio"))]
+pub struct Xp4StorageDmaAudio {
+    /// Declared basis.
+    pub basis: String,
+    /// Storage DMA channels (0..15) that carry sound.
+    pub channels: Vec<u64>,
+    /// Bytes a second a FIFO side moves.
+    pub bytes_per_second: u64,
+    /// A linked block completes without raising the channel interrupt; only
+    /// the end of the list does.
+    pub irq_at_end: bool,
+}
+
+impl Xp4StorageDmaAudio {
+    /// Refuse an empty basis or channel list, a repeated channel, a channel
+    /// outside the sixteen storage DMA channels and a zero byte rate.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.basis.trim().is_empty() || self.channels.is_empty() || self.bytes_per_second == 0 {
+            return Err(
+                "XP4 storage DMA audio channels require a basis, a channel and a byte rate".into(),
+            );
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for &channel in &self.channels {
+            if channel >= 16 || !seen.insert(channel) {
+                return Err(format!(
+                    "XP4 storage DMA audio channel {channel} is repeated or out of range"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Xp4StorageDmaLinked {
     /// Refuse an empty basis or channel list, a repeated channel and a
     /// channel outside the sixteen storage DMA channels.
@@ -1471,6 +1513,9 @@ pub struct HardwareReset {
     /// Declared XP4 storage DMA channels that follow a linked descriptor list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_storage_dma_linked: Option<Xp4StorageDmaLinked>,
+    /// Declared XP4 storage DMA channels that carry sound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_storage_dma_audio: Option<Xp4StorageDmaAudio>,
     /// Declared shutter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutter: Option<ShutterInput>,
@@ -1516,6 +1561,21 @@ pub type SerialEndpointInputs = (u64, u64, Vec<u64>, bool, Vec<Vec<u64>>);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_storage_channels_refuse_repeats_out_of_range_empty_lists_and_no_rate() {
+        let audio = |channels: Vec<u64>, bytes_per_second| Xp4StorageDmaAudio {
+            basis: "declared".into(),
+            channels,
+            bytes_per_second,
+            irq_at_end: true,
+        };
+        assert!(audio(vec![4, 8], 384_000).validate().is_ok());
+        assert!(audio(vec![], 384_000).validate().is_err());
+        assert!(audio(vec![4, 4], 384_000).validate().is_err());
+        assert!(audio(vec![16], 384_000).validate().is_err());
+        assert!(audio(vec![4], 0).validate().is_err());
+    }
 
     #[test]
     fn linked_storage_channels_refuse_repeats_out_of_range_and_empty_lists() {
