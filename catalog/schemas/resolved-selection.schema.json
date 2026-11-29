@@ -4077,6 +4077,10 @@
               ],
               "description": "Interrupt-enable word, when declared."
             },
+            "irq_pulse": {
+              "description": "Pulse the interrupt line at each unmasked completion instead of holding it until\nthe acknowledgement: an edge-configured line whose driver has no acknowledge word.",
+              "type": "boolean"
+            },
             "model": {
               "const": "completion",
               "type": "string"

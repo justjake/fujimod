@@ -2047,9 +2047,13 @@ fn block_window(
             completion,
             ack,
             irq_mask,
+            irq_pulse,
             delay_ticks,
             ..
         } => {
+            if *irq_pulse {
+                options.insert("irq_pulse".into(), toml::Value::Boolean(true));
+            }
             if !fixed_words.is_empty() {
                 options.insert(
                     "registers".into(),
@@ -2984,8 +2988,10 @@ mod image_sensor_tests {
         ] {
             assert!(!options.contains_key(key), "xh2s {key}");
         }
+        // The X-M5's X-Trans CMOS 4 opens register 0x51 bit 3 before its first read, as the
+        // X-T3 record of the same sensor does.
         let options = sensor(&ResolvedConfiguration::bundled("xm5-130").unwrap()).unwrap();
-        assert_eq!(options.get("read_gate"), Some(&gate(0x59, 4)));
+        assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
         assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
         assert!(!options.contains_key("frame_timing_readout"));
     }
@@ -3291,5 +3297,32 @@ mod firmware_entry_tests {
             .err()
             .expect("wrong-mode entry must refuse before Board construction");
         assert!(error.contains("does not match declared level"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::{catalog_dram, device_windows};
+    use fujimod_catalog_resolution::ResolvedConfiguration;
+
+    #[test]
+    fn a_completion_block_without_an_acknowledge_word_pulses_its_interrupt() {
+        let resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let windows = device_windows(&resolved, &catalog_dram(&resolved)).unwrap();
+        let stub = |base: u64| {
+            windows
+                .iter()
+                .find(|window| window.kind == "completion-stub" && window.base == base)
+                .unwrap_or_else(|| panic!("no completion stub at {base:#x}"))
+        };
+        let pulsed = stub(0xffd2_8000);
+        assert_eq!(
+            pulsed.options.get("irq_pulse"),
+            Some(&toml::Value::Boolean(true))
+        );
+        assert!(!pulsed.options.contains_key("ack"));
+        let acknowledged = stub(0xffd2_7000);
+        assert!(!acknowledged.options.contains_key("irq_pulse"));
+        assert!(acknowledged.options.contains_key("ack"));
     }
 }
