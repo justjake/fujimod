@@ -1,5 +1,5 @@
 //! Checked construction and memory ownership for every execution backend.
-use super::{Board, InterruptMap, bus::Bus, domain::DomainAttachment, set};
+use super::{Board, InterruptMap, bus::Bus, domain::DomainAttachment, set, windows::WindowTicks};
 use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_emulator_cpu::{Cpu, Model, Register, memory::Backing, timeline::Ratio};
 use fujimod_emulator_cpu_unicorn::Library;
@@ -83,7 +83,7 @@ pub struct Options {
     coherence: Option<CoherenceOptions>,
     unicorn_workers: Option<bool>,
     mprofile_domain_worker: bool,
-    parallel_window_ticks: Option<u64>,
+    parallel_window_ticks: Option<WindowTicks>,
 }
 
 impl Options {
@@ -125,11 +125,23 @@ impl Options {
     }
 
     /// Provision thread-owned processors for fixed Interactive windows.
-    pub fn with_parallel_windows(mut self, ticks: u64) -> Result<Self, String> {
+    pub fn with_parallel_windows(self, ticks: u64) -> Result<Self, String> {
+        self.with_parallel_window_widths(ticks, ticks)
+    }
+
+    /// Allow a wider window when at most one A-profile core is runnable, no
+    /// software interrupt is live, and no core is held for a startup SGI.
+    pub fn with_parallel_window_widths(mut self, ticks: u64, parked: u64) -> Result<Self, String> {
         if ticks == 0 {
             return Err("parallel window width must be positive".into());
         }
-        self.parallel_window_ticks = Some(ticks);
+        if parked < ticks {
+            return Err("parked window width must cover the standard window".into());
+        }
+        self.parallel_window_ticks = Some(WindowTicks {
+            standard: ticks,
+            parked,
+        });
         Ok(self)
     }
 

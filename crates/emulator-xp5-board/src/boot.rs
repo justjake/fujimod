@@ -2794,7 +2794,13 @@ pub fn open(
             .1
             .clock
             .ticks_per_second;
-        factory_options = factory_options.with_parallel_windows(ticks_per_second / 10_000)?;
+        let standard = ticks_per_second / 10_000;
+        let parked = if options.engine == RunEngine::Hypervisor {
+            ticks_per_second / 2_000
+        } else {
+            standard
+        };
+        factory_options = factory_options.with_parallel_window_widths(standard, parked)?;
     }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;

@@ -639,7 +639,7 @@ pub struct Board {
     /// Atomic fast-read descriptors installed directly on Cortex-M4 MMIO maps.
     m4_engine_reads: Vec<fujimod_emulator_cpu::FastMmioRead>,
     mmio_callback_counts: Rc<RefCell<Vec<u64>>>,
-    parallel_window_ticks: Option<u64>,
+    parallel_window_ticks: Option<windows::WindowTicks>,
     #[cfg(not(target_os = "emscripten"))]
     window_services: std::sync::Arc<parallel_bus::WindowServices>,
     interactive_windows: Cell<u64>,
@@ -2114,7 +2114,7 @@ impl Board {
                 return Ok(());
             }
             if s.execution_policy == ExecutionPolicy::Interactive
-                && let Some(width) = self.parallel_window_ticks
+                && let Some(widths) = self.parallel_window_ticks
                 && self.isolated_core.get().is_none()
                 && (until.is_some()
                     || s.timeline.next_event().is_some()
@@ -2122,6 +2122,7 @@ impl Board {
             {
                 let entered = s.total_instructions()?;
                 let room = remaining.min(pause_after.unwrap_or(u64::MAX).saturating_sub(entered));
+                let width = self.window_width(&s, widths);
                 let end = s
                     .timeline
                     .now()

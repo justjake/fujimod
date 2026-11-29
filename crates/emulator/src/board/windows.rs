@@ -11,6 +11,13 @@ use std::time::{Duration, Instant};
 // Give each runnable A-profile processor short, nonoverlapping grants while
 // that hardware work is live.
 const SOFTWARE_INTERRUPT_GRANT: u64 = 256;
+
+#[derive(Clone, Copy)]
+pub(super) struct WindowTicks {
+    pub standard: u64,
+    pub parked: u64,
+}
+
 fn poll_for_window_progress(wakeup: &fujimod_emulator_cpu::RunWakeup, generation: u64) {
     if wakeup.generation() != generation {
         return;
@@ -76,6 +83,19 @@ unsafe fn mprofile_observe(
 }
 
 impl Board {
+    pub(super) fn window_width(&self, state: &State, widths: WindowTicks) -> u64 {
+        if widths.standard == widths.parked || state.parked_until_sgi.contains(&true) {
+            return widths.standard;
+        }
+        let ap_processors = self.cpus.iter().enumerate().filter(|&(core, cpu)| {
+            cpu.model() == Model::ArmV8A && state.released[core] && !state.waiting[core]
+        });
+        if ap_processors.take(2).count() > 1 || state.software_interrupt_work() {
+            return widths.standard;
+        }
+        widths.parked
+    }
+
     pub(super) fn run_fixed_window(&self, end: u64, room: u64) -> Result<(), String> {
         let started = Instant::now();
         #[cfg(not(target_os = "emscripten"))]
