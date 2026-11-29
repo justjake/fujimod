@@ -86,6 +86,24 @@ try {
         assert.equal((await page.goto(base + route))?.status(), 200);
         const header = page.locator('.site-header');
         assert.equal(await header.count(), 1);
+        if (route === '/docs/fluid-kit/blur/' && sdk) {
+          const groups = page.locator('#groups');
+          for (const [title, preview, upstream] of [
+            ['Group: split and dock', 'when-blobs-join', 'blur-dock'],
+            ['Group: drops', 'drag-a-drop-into-the-pill', 'blur-drops'],
+          ]) {
+            const example = groups.locator('#' + upstream);
+            assert.equal(
+              await example.locator('iframe').getAttribute('src'),
+              `/docs/sdk/focal/fluid-blob/${preview}/preview.html`,
+            );
+            assert.equal(await example.getByRole('heading', { name: title }).count(), 1);
+            assert.equal(
+              new URL((await example.getByRole('link').getAttribute('href')) ?? '').hash,
+              '#' + upstream,
+            );
+          }
+        }
         const manual = manualPageAt(route);
         if (manual) {
           const anchors = await page

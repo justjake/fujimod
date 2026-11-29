@@ -48,7 +48,8 @@ function PreviewControls(props: { sendKey: (key: string) => void }) {
 }
 
 /** A FocalUI preview running in Wasm, scaled to the surrounding column. */
-export default function FocalUIPreview(props: { preview: FocalPreview }) {
+export default function FocalUIPreview(props: { preview: FocalPreview; title?: string }) {
+  const title = () => props.title ?? props.preview.title;
   const [view, setView] = createSignal<'preview' | 'source'>('preview');
   const [showControls, setShowControls] = createSignal(false);
   let frame: HTMLIFrameElement | undefined;
@@ -57,9 +58,11 @@ export default function FocalUIPreview(props: { preview: FocalPreview }) {
   };
   return (
     <figure class="sdk-preview">
-      <h2 class="sdk-preview-title">{props.preview.title}</h2>
+      <Show when={props.title} fallback={<h2 class="sdk-preview-title">{title()}</h2>}>
+        <h3 class="sdk-preview-title">{title()}</h3>
+      </Show>
       <div class="sdk-preview-toolbar">
-        <div class="sdk-preview-tabs" role="tablist" aria-label={props.preview.title}>
+        <div class="sdk-preview-tabs" role="tablist" aria-label={title()}>
           <button
             type="button"
             role="tab"
@@ -108,7 +111,7 @@ export default function FocalUIPreview(props: { preview: FocalPreview }) {
                   frame = element;
                 }}
                 src={props.preview.page}
-                title={props.preview.title}
+                title={title()}
                 width={props.preview.width}
                 height={props.preview.height}
                 loading="lazy"

@@ -2,6 +2,7 @@ import { For, Show } from 'solid-js';
 import { getRequestEvent } from '@solidjs/web';
 import { SiteFrame } from '../ui/SiteFrame';
 import { DocsLayout } from './DocsLayout';
+import { fluidKitPagePath, fluidKitRoot } from './fluid-kit-pages';
 import { focalComponents, type FocalApiDeclaration, type FocalComponent } from './sdk-data';
 import FocalUIPreview from './FocalUIPreview';
 import { Markdown, highlightC } from './Markdown';
@@ -142,6 +143,11 @@ function ComponentPage(props: { component: FocalComponent }) {
           <a href={`${path()}#api`}>API reference</a>
         </nav>
       </Show>
+      <Show when={props.component.slug === 'fluid-blob'}>
+        <p>
+          <a href={fluidKitPagePath('blur') + '#groups'}>Glass groups in the Liquid Blur guide</a>
+        </p>
+      </Show>
       <Show when={props.component.summary}>
         <div class="sdk-summary">
           <Markdown text={props.component.summary} />
@@ -187,6 +193,11 @@ function Index() {
         {(group) => (
           <section class="sdk-index-group" id={group.id} aria-labelledby={`${group.id}-title`}>
             <h2 id={`${group.id}-title`}>{group.title}</h2>
+            <Show when={group.id === 'fluid-kit'}>
+              <p>
+                <a href={fluidKitRoot}>Fluid Kit guides</a>
+              </p>
+            </Show>
             <Show when={group.description}>
               <p>{group.description}</p>
             </Show>

@@ -1,3 +1,4 @@
+import { fluidKitPageAt, fluidKitRoot } from './docs/fluid-kit-pages';
 import { focalComponents } from './docs/sdk-data';
 import { isManualPath } from './docs/manual-routes';
 import { textPagePath, textPages } from './text/routes';
@@ -123,6 +124,13 @@ export function pageMetadata(path: string) {
       title: 'Fujimod Playback Demo',
       description:
         'An interactive prototype of a modernized playback UI for Fujifilm cameras with grouped bursts, culling, compare, and calendar views.',
+      canonical: siteOrigin + normalized,
+    };
+  const fluidKitPage = fluidKitPageAt(normalized);
+  if (fluidKitPage || normalized === fluidKitRoot)
+    return {
+      title: fluidKitPage ? `${fluidKitPage.title} · Fluid Kit · Fujimod` : 'Fluid Kit · Fujimod',
+      description: 'Interactive examples and API references for the FocalUI port of Fluid Kit.',
       canonical: siteOrigin + normalized,
     };
   if (normalized === '/docs/sdk/focal/')

@@ -71,7 +71,7 @@ export default function App() {
                   ? CustomSettingsEditorFeature
                   : path === '/features/playback/' || path === '/features/playback'
                     ? PlaybackFeature
-                    : path.startsWith('/docs/fluid-kit/')
+                    : path === '/docs/fluid-kit' || path.startsWith('/docs/fluid-kit/')
                       ? FluidKitCompare
                       : path.startsWith('/docs/sdk/')
                         ? SdkDocs

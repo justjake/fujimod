@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Wizard, toolPath } from '../src/dev-tools/routes.ts';
 import { readSdkDocs, sdkDocsPath } from './sdk-docs.ts';
 import { manualRoutes } from '../src/docs/manual-data.ts';
+import { fluidKitPagePath, fluidKitPages, fluidKitRoot } from '../src/docs/fluid-kit-pages.ts';
 import { isManualPath } from '../src/docs/manual-routes.ts';
 import { textPagePath, textPages } from '../src/text/routes.ts';
 import { errorPages } from '../src/error-pages/routes.ts';
@@ -27,6 +28,8 @@ export function siteRoutes(client: string) {
     '/docs/design/custom-settings-editor/',
     '/features/custom-settings-editor/',
     '/features/playback/',
+    fluidKitRoot,
+    ...fluidKitPages.map((page) => fluidKitPagePath(page.slug)),
     `/${sdkDocsPath}/`,
     ...components.map((component) => `/${sdkDocsPath}/components/${component.slug}/`),
   ];
@@ -46,7 +49,7 @@ export async function prerender(output = 'dist') {
       ? 'class="text-page'
       : isManualPath(route)
         ? 'class="shell manual"'
-        : route.startsWith('/docs/sdk/focal/')
+        : route.startsWith('/docs/sdk/focal/') || route.startsWith(fluidKitRoot)
           ? 'class="shell sdk-docs"'
           : tools.includes(route)
             ? 'Dev Tools'
