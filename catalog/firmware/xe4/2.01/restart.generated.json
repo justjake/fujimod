@@ -220,8 +220,15 @@
       "rollover_parameter": null,
       "fixed_interval": null
     },
-    "parameter_storage": null,
+    "parameter_storage": {
+      "address": 52623140,
+      "bytes": 12
+    },
     "runtime_qualified": false,
+    "request_token": {
+      "offset": 8,
+      "value": 16908289
+    },
     "deferred_timer": {
       "kind": "software-timer-callback-v1",
       "period_unit": "milliseconds",
