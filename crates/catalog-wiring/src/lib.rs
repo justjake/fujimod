@@ -1301,6 +1301,31 @@ mod tests {
     }
 
     #[test]
+    fn xt3_front_dial_press_is_an_active_low_key_beside_the_dial_count() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt3-511")
+            .unwrap();
+        assert_eq!(
+            super::digital_key(&selection, "xt3-front-dial-press").unwrap(),
+            Some(super::DigitalKey {
+                port: 2,
+                pin: 2,
+                active: false
+            })
+        );
+        // The contact leaves the dial's located keys as they were.
+        let located = super::locate(&selection).unwrap();
+        let dial = located
+            .controls
+            .iter()
+            .find(|control| control.id == "front_command_dial")
+            .unwrap();
+        assert_eq!(dial.unavailable, None);
+        assert_eq!(dial.keys, ["CMD2_L", "CMD2_R", "CMD2_PUSH"]);
+    }
+
+    #[test]
     fn x70_menu_ok_is_one_calibrated_adc_band_reported_by_one_scanner_record() {
         let selection = ReferenceCatalog::bundled()
             .unwrap()
