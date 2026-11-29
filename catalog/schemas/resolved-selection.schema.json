@@ -34699,6 +34699,10 @@
           "maxItems": 2,
           "minItems": 2,
           "type": "array"
+        },
+        "supply_data_only": {
+          "description": "The lens supplies follow the supply pads' data register alone. Otherwise a pad set in either of its\nbank's first two registers counts as driven.",
+          "type": "boolean"
         }
       },
       "required": [

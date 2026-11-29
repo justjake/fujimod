@@ -209,6 +209,10 @@ pub struct Xp4LensMount {
     pub mounted: bool,
     /// MISO level when the lens is not driving the bus.
     pub miso_high: bool,
+    /// The lens supplies follow the supply pads' data register alone. Otherwise a pad set in either of its
+    /// bank's first two registers counts as driven.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supply_data_only: bool,
 }
 
 /// How a sensor-shift stage is wired: its position sensor and its coil drive.

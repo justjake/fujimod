@@ -238,7 +238,7 @@
         ]
       },
       "gpio_interrupts": {
-        "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link. Shutter button: key scanner rows 4 and 5 of X-T4 2.12 (table 0x0172c034) are interrupt-kind inputs on GPIO 0.0 (S1) and 0.1 (S2). The running firmware enables GIC lines 167 and 168, the X-T3 shutter lines; in a strict run each row reads pressed while its pad is held low with the pad routed to that line, and released again after. Each line is asserted while its pad is low.",
+        "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link. Shutter button: key scanner rows 4 and 5 of X-T4 2.12 (table 0x0172c034) are interrupt-kind inputs on GPIO 0.0 (S1) and 0.1 (S2). The running firmware enables GIC lines 167 and 168, the X-T3 shutter lines; in a strict run each row reads pressed while its pad is held low with the pad routed to that line, and released again after. Each line is asserted while its pad is low. Lens ready pad 15.1 on two level-sensitive interrupt inputs, as rows 0x6f to 0x72 of the X-T4 2.12 interrupt source table (0x015836bc) name them: GIC 182 is asserted while the pad is low (handler 0x011e2ae0) and GIC 166 while it is high (handler 0x011e2aac); both handlers read pad 15.1. After it powers the lens the camera starts a timeout and waits for line 166 (0x011ef898); when the line never comes it powers the lens off and starts over. The lens mount declares line 182; this route adds line 166.",
         "routes": [
           {
             "port": 0,
@@ -263,6 +263,12 @@
             "pin": 1,
             "line": 168,
             "active_high": false
+          },
+          {
+            "port": 15,
+            "pin": 1,
+            "line": 166,
+            "active_high": true
           }
         ]
       },
@@ -691,7 +697,26 @@
       "thermal-0",
       "thermal-8",
       "thermal-10"
-    ]
+    ],
+    "xp4_lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "xt4-lens-detect",
+      "sense_connection_ids": [
+        "xt4-lens-sense-0",
+        "xt4-lens-sense-1",
+        "xt4-lens-sense-2",
+        "xt4-lens-sense-3"
+      ],
+      "supply_connection_ids": [
+        "xt4-lens-supply-0",
+        "xt4-lens-supply-1"
+      ],
+      "ready_connection_id": "xt4-lens-ready",
+      "lens_part_id": "xf16-80-lens",
+      "mounted": true,
+      "miso_high": true,
+      "supply_data_only": true
+    }
   },
   "storage_slots": [
     {
@@ -1113,12 +1138,114 @@
           "line": 168
         }
       ]
+    },
+    {
+      "id": "xt4-lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 12,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 13,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 0,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-sense-3",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 0,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 182
+        }
+      ]
     }
   ],
   "parts": [
     "xt4-serial-nor",
     "xt3-power-registers",
-    "xt3-image-sensor"
+    "xt3-image-sensor",
+    "xf16-80-lens"
   ],
   "wiring": [
     {
@@ -1135,6 +1262,11 @@
       "source_id": "xt3-image-sensor",
       "target_id": "imaging-receiver",
       "signal": "image_data"
+    },
+    {
+      "source_id": "spi0",
+      "target_id": "xf16-80-lens",
+      "signal": "serial_data"
     }
   ]
 }
