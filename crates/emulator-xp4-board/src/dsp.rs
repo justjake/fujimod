@@ -331,7 +331,10 @@ mod tests {
         let saved = d.save();
         let mut other = Dsp::new(IRQ, 30).unwrap();
         other.restore(&saved).unwrap();
-        assert_eq!(access(&mut other, &mut h, CONTROL + 0x98, 4, None), 0xfeed_f00d);
+        assert_eq!(
+            access(&mut other, &mut h, CONTROL + 0x98, 4, None),
+            0xfeed_f00d
+        );
     }
 
     #[test]
