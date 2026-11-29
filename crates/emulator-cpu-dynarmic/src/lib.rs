@@ -220,8 +220,6 @@ struct PreparedMmio {
     callbacks: Mmio,
     offset: u64,
     project: Option<DeviceReadProjection>,
-    generation: u64,
-    descriptors: [Option<(*const [u8; 4], u32)>; 2],
 }
 
 enum NativeAccess {
@@ -230,7 +228,7 @@ enum NativeAccess {
 }
 
 impl NativePage {
-    fn prepare(&self, offset: usize, len: usize, access: Access) -> Option<NativeAccess> {
+    fn prepare(self, offset: usize, len: usize, access: Access) -> Option<NativeAccess> {
         let physical = self.physical_page + offset as u64;
         let mapped_offset = usize::try_from(physical.checked_sub(self.mapped_base)?).ok()?;
         let end = mapped_offset.checked_add(len)?;
@@ -262,8 +260,6 @@ impl NativePage {
                     callbacks,
                     offset: mapped_offset as u64,
                     project,
-                    generation: self.generation,
-                    descriptors: self.descriptors,
                 }))
             }
             _ => None,
@@ -1246,26 +1242,17 @@ impl CoreShared {
     }
 
     fn native_access(&self, address: u32, len: usize, access: Access) -> Option<NativeAccess> {
-        self.with_native_page(address, len, access, |_, prepared| prepared)
+        self.native_page(address, len, access)
+            .map(|(_, prepared)| prepared)
     }
 
+    #[inline]
     fn native_page(
         &self,
         address: u32,
         len: usize,
         access: Access,
     ) -> Option<(NativePage, NativeAccess)> {
-        self.with_native_page(address, len, access, |page, prepared| (page, prepared))
-    }
-
-    #[inline]
-    fn with_native_page<T>(
-        &self,
-        address: u32,
-        len: usize,
-        access: Access,
-        read: impl FnOnce(NativePage, NativeAccess) -> T,
-    ) -> Option<T> {
         let page = address >> 12;
         let offset = (address & 4095) as usize;
         if len > 4096 - offset {
@@ -1290,24 +1277,8 @@ impl CoreShared {
                 .all(|(pointer, value)| u32::from_le_bytes(unsafe { pointer.read() }) == value)
             && let Some(prepared) = cached.prepare(offset, len, access)
         {
-            return Some(read(cached, prepared));
+            return Some((cached, prepared));
         }
-        let (cached, prepared) = self.reload_native_page(address, len, access)?;
-        slot.set(Some(cached));
-        Some(read(cached, prepared))
-    }
-
-    // Keep translation and physical-map walks out of the cached access path.
-    #[inline(never)]
-    fn reload_native_page(
-        &self,
-        address: u32,
-        len: usize,
-        access: Access,
-    ) -> Option<(NativePage, NativeAccess)> {
-        let page = address >> 12;
-        let offset = (address & 4095) as usize;
-        let generation = self.native_generation.get();
         let mut descriptors = [None; 2];
         let mut n = 0;
         let physical = self
@@ -1327,6 +1298,7 @@ impl CoreShared {
             descriptors,
         };
         let prepared = cached.prepare(offset, len, access)?;
+        slot.set(Some(cached));
         Some((cached, prepared))
     }
 
@@ -1381,7 +1353,7 @@ impl CoreShared {
         &self,
         address: u32,
         anchor: DeviceReadAnchor,
-        prepared: &PreparedMmio,
+        page: NativePage,
         value: u64,
         countdown_expiry: Option<u64>,
         entry_limit: u64,
@@ -1407,7 +1379,7 @@ impl CoreShared {
         let [
             (first_descriptor, first_value),
             (second_descriptor, second_value),
-        ] = prepared
+        ] = page
             .descriptors
             .map(|descriptor| descriptor.unwrap_or((inactive, 0)));
         Some(ffi::DynarmicDirectRead {
@@ -1427,7 +1399,8 @@ impl CoreShared {
     fn project_read(
         &self,
         address: u32,
-        prepared: &PreparedMmio,
+        page: NativePage,
+        prepared: PreparedMmio,
         elapsed: Option<u64>,
     ) -> Option<u64> {
         let project = prepared.project?;
@@ -1447,8 +1420,8 @@ impl CoreShared {
         {
             self.native_read_window.replace(Some(NativeReadWindow {
                 address,
-                generation: prepared.generation,
-                descriptors: prepared.descriptors,
+                generation: page.generation,
+                descriptors: page.descriptors,
                 data: prepared.callbacks.data,
                 entry_limit,
                 value: read.value,
@@ -1459,7 +1432,7 @@ impl CoreShared {
                 && let Some(cache) = self.direct_read_cache(
                     address,
                     anchor,
-                    prepared,
+                    page,
                     read.value,
                     window.countdown_expiry,
                     entry_limit,
@@ -1521,13 +1494,15 @@ impl CoreShared {
                     pointer,
                     physical,
                 }) if next == address && size <= remaining => Some((pointer, physical, remaining)),
-                _ => match self.native_access(address, len, access) {
-                    Some(NativeAccess::Ram(pointer, physical)) => Some((pointer, physical, len)),
-                    Some(NativeAccess::Mmio(prepared)) if len == size => {
+                _ => match self.native_page(address, len, access) {
+                    Some((_, NativeAccess::Ram(pointer, physical))) => {
+                        Some((pointer, physical, len))
+                    }
+                    Some((page, NativeAccess::Mmio(prepared))) if len == size => {
                         if output.is_none()
                             && size == 4
                             && transfer.is_none()
-                            && let Some(value) = self.project_read(address, &prepared, elapsed)
+                            && let Some(value) = self.project_read(address, page, prepared, elapsed)
                         {
                             self.projected_reads.set(self.projected_reads.get() + 1);
                             return value;
