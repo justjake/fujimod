@@ -518,6 +518,20 @@ impl Catalog {
                     buffer
                 ]),
             );
+            // The sensor pulses its frame start line at every frame start,
+            // with no enable or status word.
+            match lines(command, "frame-start").as_slice() {
+                [] => {}
+                [line] => {
+                    out.insert("imaging_frame_start_pulse".into(), line.clone());
+                }
+                more => {
+                    return Err(format!(
+                        "the sensor command block declares {} frame start lines",
+                        more.len()
+                    ));
+                }
+            }
         }
         let usb_input = &board["usb_input"];
         if let Some(usb) = self.device("usb").filter(|_| usb_input.is_object()) {
@@ -1428,6 +1442,26 @@ mod tests {
                     .iter()
                     .any(|&(lo, hi)| lo < base + 0x1000 && hi > base),
                 "{base:#x} is plain register storage"
+            );
+        }
+    }
+
+    /// The X-T3 sensor pulses GIC 101 at every frame start; a definition
+    /// without a sensor command block has no pulse.
+    #[test]
+    fn xt3_sensor_pulses_its_frame_start_line() {
+        let mut fields = xt3().processor_fields().unwrap();
+        fields.extend(xt3().body_fields().unwrap());
+        assert_eq!(fields["imaging_frame_start_pulse"], 101);
+        assert_eq!(fields["imaging"][0][4], json!([102, 100]));
+        for (id, resolved) in xp4_configurations() {
+            let catalog = Catalog::new(&resolved).unwrap();
+            let mut fields = catalog.processor_fields().unwrap();
+            fields.extend(catalog.body_fields().unwrap());
+            assert_eq!(
+                fields.contains_key("imaging_frame_start_pulse"),
+                fields.contains_key("imaging"),
+                "{id}"
             );
         }
     }
