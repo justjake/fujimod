@@ -144,7 +144,7 @@ impl Board {
         saved.timeline.validate_targets(state.bus.len(), n)?;
         for (profile, saved) in state.mprofile.iter().zip(&saved.mprofile) {
             match (profile, saved) {
-                (Some(profile), Some(saved)) => profile.validate_checkpoint(saved)?,
+                (Some(profile), Some(saved)) => profile.lock().validate_checkpoint(saved)?,
                 (None, None) => (),
                 _ => return Err("snapshot M-profile wiring differs".into()),
             }

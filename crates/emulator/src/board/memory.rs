@@ -476,13 +476,13 @@ impl Memory {
 
     /// Apply page and cache notifications for RAM a domain thread wrote.
     ///
-    /// The domain thread already copied the bytes; this brings the owner's
-    /// page trackers, processor backings and exclusive monitors to the same
-    /// view at the synchronization boundary.
+    /// The domain thread already notified its code tracker and the exclusive
+    /// monitors. Bring the owner's page tracking and the other processors'
+    /// backing notifications up to date.
     pub(super) fn note_domain_write(
         &self,
         cpus: &[Rc<dyn Cpu>],
-        exclusive: &exclusive::Shared,
+        owner: usize,
         physical: u64,
         bytes: usize,
     ) -> Result<(), String> {
@@ -497,15 +497,12 @@ impl Memory {
             .ok_or("domain write has a null backing pointer")?;
         self.mark(pointer, bytes)?;
         unsafe {
-            self.code_tracker.note_write(pointer.as_ptr(), bytes);
-            for cpu in cpus {
-                cpu.backing_written(physical, pointer, bytes)?;
+            for (core, cpu) in cpus.iter().enumerate() {
+                if core != owner {
+                    cpu.backing_written(physical, pointer, bytes)?;
+                }
             }
         }
-        exclusive
-            .lock()
-            .map_err(|_| "exclusive monitors poisoned")?
-            .written(Some((physical, bytes)))?;
         Ok(())
     }
     pub(super) fn backing_chunks(

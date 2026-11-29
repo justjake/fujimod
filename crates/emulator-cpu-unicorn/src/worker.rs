@@ -49,6 +49,7 @@ pub struct CpuWorker {
     owner_accounting: bool,
     mprofile_batch: Cell<Option<MProfileBatchCallback>>,
     external_mprofile: bool,
+    external_store_gate: RefCell<Option<(Option<exclusive::Shared>, bool)>>,
     /// A device domain adopted onto this worker's thread.
     domain_adopted: Cell<bool>,
     /// Effects and position the adopted domain reported, until the owner takes
@@ -327,6 +328,7 @@ fn spawn_engine(
                 owner_accounting,
                 mprofile_batch: Cell::new(None),
                 external_mprofile,
+                external_store_gate: RefCell::new(None),
                 domain_adopted: Cell::new(false),
                 domain_report: RefCell::new(None),
                 domain_anchor: Cell::new(None),
@@ -374,6 +376,7 @@ enum Message {
         id: u64,
         request: Run,
         mprofile_batch: bool,
+        domain_anchor: Option<DomainAnchor>,
     },
     CallbackResponse {
         id: u64,
@@ -391,7 +394,7 @@ enum Message {
     },
     Domain {
         request: Box<dyn Any + Send>,
-        reply: Sender<Result<Box<dyn Any + Send>, String>>,
+        reply: Sender<(Result<Box<dyn Any + Send>, String>, DomainReport)>,
     },
     DomainNotice(Box<dyn Any + Send>),
     ReleaseSnapshot(u64),
@@ -834,6 +837,8 @@ struct WorkerLoop {
     domain_pages: RefCell<BTreeMap<usize, u64>>,
     domain_core: Cell<usize>,
     domain_anchor: Cell<Option<DomainAnchor>>,
+    domain_entries: Cell<u64>,
+    local_store_observer: Cell<bool>,
 }
 fn read_scalar(cpu: &dyn Cpu, register: Register) -> Option<u64> {
     let mut bytes = [0; 8];
@@ -876,7 +881,7 @@ impl WorkerLoop {
     }
 
     /// The processor's guest clock at its current position.
-    fn domain_time(&self, engine: &Engine) -> Clock {
+    fn domain_time(&self, entries: u64) -> Clock {
         let Some(anchor) = self.domain_anchor.get() else {
             return Clock {
                 now: 0,
@@ -885,13 +890,78 @@ impl WorkerLoop {
                     .expect("one instruction per tick"),
             };
         };
-        let Some(progress) = engine.progress() else {
-            return anchor.clock;
-        };
         anchor
             .clock
-            .after(progress.saturating_sub(anchor.entries))
+            .after(entries.saturating_sub(anchor.entries))
             .unwrap_or(anchor.clock)
+    }
+
+    fn progress(&self, engine: &Engine) -> Option<u64> {
+        engine
+            .progress()
+            .map(|entries| self.domain_entries.get() + entries)
+    }
+
+    fn run_domain_batch(
+        &self,
+        engine: &Engine,
+        request: Run,
+    ) -> Result<(Exit, u64), ExecutionError> {
+        let cpu = engine.cpu();
+        let limit = request
+            .instructions
+            .ok_or("device-domain run requires an instruction limit")? as u64;
+        let mut entered = 0;
+        let mut redirects = 0;
+        while entered < limit && self.pause_requested.load(Ordering::Acquire) == 0 {
+            let at = self.domain_time(entered);
+            let (begin, budget) = self.domain.borrow_mut().as_mut().unwrap().prepare_batch(
+                cpu,
+                at,
+                limit - entered,
+            )?;
+            if budget == 0 {
+                break;
+            }
+            self.domain_entries.set(entered);
+            let exit = cpu.run_mprofile_batch(
+                Run {
+                    begin,
+                    instructions: Some(budget as usize),
+                    ..request
+                },
+                &mut |observation| {
+                    if self.pause_requested.load(Ordering::Acquire) != 0 {
+                        return Ok(MProfileAction::Stop);
+                    }
+                    let at = self.domain_time(self.progress(engine).unwrap_or(entered));
+                    self.domain
+                        .borrow_mut()
+                        .as_mut()
+                        .unwrap()
+                        .observe(cpu, at, observation)
+                        .map_err(Into::into)
+                },
+            )?;
+            let progress = engine
+                .progress()
+                .ok_or("device-domain run did not report entries")?;
+            entered += progress;
+            let exit = self
+                .domain
+                .borrow_mut()
+                .as_mut()
+                .unwrap()
+                .finish_batch(cpu, exit)?;
+            if !matches!(exit, Exit::Stopped) || self.callback_error.borrow().is_some() {
+                return Ok((exit, entered));
+            }
+            redirects = if progress == 0 { redirects + 1 } else { 0 };
+            if redirects == 16 {
+                break;
+            }
+        }
+        Ok((Exit::Stopped, entered))
     }
 
     /// Serve one access that the domain owns on this thread.
@@ -917,19 +987,21 @@ impl WorkerLoop {
         if !service.owns(address, size) {
             return None;
         }
-        let at = self.domain_time(engine);
+        let at = self.domain_time(self.progress(engine).unwrap_or(0));
         let published = self.domain_anchor.get().is_some_and(|a| a.published);
         let result = (|| -> Result<u64, String> {
-            service.advance(at)?;
-            service.access(fujimod_emulator_cpu::domain::DomainAccess {
-                at,
-                core: self.domain_core.get(),
-                pc: read_scalar(engine.cpu(), Register::Pc).unwrap_or(0),
-                address,
-                size,
-                value,
-                published,
-            })
+            service.access(
+                engine.cpu(),
+                fujimod_emulator_cpu::domain::DomainAccess {
+                    at,
+                    core: self.domain_core.get(),
+                    pc: read_scalar(engine.cpu(), Register::Pc).unwrap_or(0),
+                    address,
+                    size,
+                    value,
+                    published,
+                },
+            )
         })();
         Some(match result {
             Ok(word) => {
@@ -965,6 +1037,27 @@ impl WorkerLoop {
             .as_mut() as *mut CallbackContext as *mut std::ffi::c_void
     }
     fn wait_callback(&self, callback: usize, call: CallbackCall) -> CallbackResult {
+        if self.local_store_observer.get()
+            && let CallbackCall::Memory {
+                access: Access::Write,
+                address,
+                size,
+                ..
+            } = call
+            && let Some(service) = self.domain.borrow_mut().as_mut()
+        {
+            if let Err(error) = usize::try_from(size)
+                .map_err(|_| "invalid memory-store width".into())
+                .and_then(|size| service.note_store(address, size))
+            {
+                *self.callback_error.borrow_mut() = Some(error);
+                if let Some(engine) = unsafe { self.core.get().as_ref() } {
+                    let _ = engine.cpu().stop();
+                }
+                return CallbackResult::Error;
+            }
+            return CallbackResult::Unit;
+        }
         // A device domain on this thread owns its windows here; its accesses
         // never cross to the owner.
         if let Some(result) = self.serve_domain(callback, &call) {
@@ -979,7 +1072,7 @@ impl WorkerLoop {
             cpu.stop().ok();
             return CallbackResult::Error;
         }
-        let progress = engine.progress();
+        let progress = self.progress(engine);
         let pc = read_scalar(cpu, Register::Pc);
         let pstate = read_scalar(cpu, Register::Pstate);
         let is_synchronization = matches!(call, CallbackCall::Synchronization);
@@ -1043,7 +1136,11 @@ impl WorkerLoop {
                         self.domain_anchor.set(domain);
                     }
                     let apply = if !matches!(result, CallbackResult::Error) {
-                        tighten.map_or(Ok(()), |total| cpu.tighten_instruction_limit(total))
+                        tighten.map_or(Ok(()), |total| {
+                            cpu.tighten_instruction_limit(
+                                total.saturating_sub(self.domain_entries.get()),
+                            )
+                        })
                     } else {
                         Ok(())
                     };
@@ -1071,7 +1168,7 @@ impl WorkerLoop {
                         Some(service) => service.request(request),
                         None => Err("this processor thread owns no device domain".into()),
                     };
-                    let _ = reply.send(result);
+                    let _ = reply.send((result, self.domain_report()));
                 }
                 Message::DomainNotice(notice) => {
                     if let Some(service) = self.domain.borrow_mut().as_mut() {
@@ -1272,6 +1369,8 @@ fn serve(
         domain_pages: RefCell::new(BTreeMap::new()),
         domain_core: Cell::new(usize::MAX),
         domain_anchor: Cell::new(None),
+        domain_entries: Cell::new(0),
+        local_store_observer: Cell::new(false),
     });
     let engine = (|| -> Result<Engine, String> {
         let config = match config {
@@ -1360,9 +1459,21 @@ fn serve(
                 id,
                 request,
                 mprofile_batch,
+                domain_anchor,
             } => {
+                context.domain_anchor.set(domain_anchor);
+                context.domain_entries.set(0);
                 context.callback_error.borrow_mut().take();
-                let mut result = if mprofile_batch {
+                let local_domain = !mprofile_batch && context.domain.borrow().is_some();
+                let mut local_progress = None;
+                let mut result = if local_domain {
+                    context
+                        .run_domain_batch(&engine, request)
+                        .map(|(exit, progress)| {
+                            local_progress = Some(progress);
+                            exit
+                        })
+                } else if mprofile_batch {
                     cpu.run_mprofile_batch(request, &mut |observation| {
                         if context.pause_requested.load(Ordering::Acquire) != 0 {
                             return Ok(MProfileAction::Stop);
@@ -1378,7 +1489,7 @@ fn serve(
                 if let Some(error) = context.callback_error.borrow_mut().take() {
                     result = Err(ExecutionError::Backend(error));
                 }
-                let progress = engine.progress();
+                let progress = local_progress.or_else(|| context.progress(&engine));
                 let pc = read_scalar(cpu, Register::Pc);
                 let pstate = read_scalar(cpu, Register::Pstate);
                 let _ = events.send(Event::RunComplete {
@@ -1412,7 +1523,7 @@ fn serve(
                     Some(service) => service.request(request),
                     None => Err("this processor thread owns no device domain".into()),
                 };
-                let _ = reply.send(result);
+                let _ = reply.send((result, context.domain_report()));
             }
             Message::DomainNotice(notice) => {
                 if let Some(service) = context.domain.borrow_mut().as_mut() {
@@ -1579,7 +1690,7 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             cpu.tighten_instruction_limit(total)?;
             Value::Unit
         }
-        Operation::Progress => Value::OptionalU64(engine.progress()),
+        Operation::Progress => Value::OptionalU64(context.progress(engine)),
         Operation::Stop => {
             cpu.stop()?;
             Value::Unit
@@ -1787,7 +1898,12 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             Value::Unit
         }
         Operation::ExitCounters => Value::Counters(cpu.exit_counters()?.into_iter().collect()),
-        Operation::GateStoreHooks(domain) => Value::U64(cpu.gate_store_hooks(domain)?.into()),
+        Operation::GateStoreHooks(domain) => {
+            let local = domain.is_some() && context.domain.borrow().is_some();
+            let gated = cpu.gate_store_hooks(domain)?;
+            context.local_store_observer.set(local && gated);
+            Value::U64(gated.into())
+        }
     };
     Ok(result)
 }
@@ -1837,6 +1953,7 @@ impl CpuWorker {
             Some(accumulated) => {
                 accumulated.effects.extend(report.effects);
                 accumulated.wakes.extend(report.wakes);
+                accumulated.written.extend(report.written);
                 accumulated.next_event = report.next_event;
                 accumulated.now = report.now;
             }
@@ -1994,7 +2111,9 @@ impl CpuWorker {
         self.stopped_progress.set(None);
         self.stopped_pc.set(None);
         self.stopped_pstate.set(None);
-        self.loop_window.set(None);
+        if !self.external_mprofile {
+            self.loop_window.set(None);
+        }
         self.pending_callback.borrow_mut().take();
         self.run_result.borrow_mut().take();
         self.mprofile_batch.set(observer);
@@ -2004,6 +2123,10 @@ impl CpuWorker {
                 id,
                 request,
                 mprofile_batch: observer.is_some(),
+                domain_anchor: self.domain_anchor.get().map(|anchor| DomainAnchor {
+                    entries: 0,
+                    ..anchor
+                }),
             })
             .is_err()
         {
@@ -2086,7 +2209,9 @@ impl CpuWorker {
                 self.stopped_progress.set(progress);
                 self.stopped_pc.set(pc);
                 self.stopped_pstate.set(pstate);
-                self.loop_window.set(Some(false));
+                if !self.external_mprofile {
+                    self.loop_window.set(Some(false));
+                }
                 *self.run_result.borrow_mut() = Some(result.clone());
                 Ok(RunStatus::Complete(result))
             }
@@ -2197,10 +2322,24 @@ impl Cpu for CpuWorker {
         (self.model == Model::CortexR5F).then(|| self.memory.exclusive_domain())
     }
     fn gate_store_hooks(&self, domain: Option<exclusive::Shared>) -> Result<bool, String> {
-        match self.rpc(Operation::GateStoreHooks(domain))? {
-            Value::U64(gated) => Ok(gated != 0),
-            _ => Err("Unicorn CPU worker returned an unexpected store-hook gate".into()),
+        if let Some((known, active)) = self.external_store_gate.borrow().as_ref() {
+            let same = match (known, &domain) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                return Ok(*active);
+            }
         }
+        let Value::U64(gated) = self.rpc(Operation::GateStoreHooks(domain.clone()))? else {
+            return Err("Unicorn CPU worker returned an unexpected store-hook gate".into());
+        };
+        let active = gated != 0;
+        if self.external_mprofile {
+            *self.external_store_gate.borrow_mut() = Some((domain, active));
+        }
+        Ok(active)
     }
     fn model(&self) -> Model {
         self.model
@@ -2250,9 +2389,11 @@ impl Cpu for CpuWorker {
         self.commands
             .send(Message::Domain { request, reply })
             .map_err(|_| "Unicorn CPU worker disconnected")?;
-        response
+        let (result, report) = response
             .recv()
-            .map_err(|_| "Unicorn CPU worker reply disconnected")?
+            .map_err(|_| "Unicorn CPU worker reply disconnected")?;
+        self.record_domain(report);
+        result
     }
     fn domain_notice(&self, notice: Box<dyn Any + Send>) -> Result<(), String> {
         self.commands

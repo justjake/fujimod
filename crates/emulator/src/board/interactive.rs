@@ -251,9 +251,10 @@ impl Board {
                     return Ok(());
                 }
             }
-            if let Some(core) = inline {
+            let threaded = mprofile.filter(|&core| self.state.borrow().domain_thread(core));
+            if let Some(core) = inline.or(threaded) {
                 self.prepare_inline_mprofile(core)?;
-                let result = self.inline_segment(cores, core, quantum);
+                let result = self.paced_segment(cores, inline, threaded, quantum);
                 let mut state = self.state.borrow_mut();
                 state.end_code_slice(&*self.cpus[core], core);
                 state.code_run = RunCode::Unknown;
@@ -309,6 +310,13 @@ impl Board {
         let cpu = &self.cpus[core];
         if cpu.features().guest_clock {
             cpu.set_guest_clock(epoch.clock(core)?)?;
+        }
+        if state.domain_thread(core) {
+            cpu.set_domain_anchor(Some(fujimod_emulator_cpu::domain::DomainAnchor {
+                clock: epoch.clock(core)?,
+                entries: 0,
+                published: board_loop_window(state),
+            }));
         }
         cpu.set_loop_window(false)?;
         let pc = scalar(&**cpu, Register::Pc)?;
@@ -441,34 +449,41 @@ impl Board {
     /// each peer whose turn ended. The inline core runs to the epoch limit,
     /// as in an ordered slice. A peer callback pauses every peer and is
     /// served between batches; a core that waits or stops ends the segment.
-    fn inline_segment(
+    fn paced_segment(
         &mut self,
         cores: &[usize],
-        inline: usize,
+        inline: Option<usize>,
+        threaded: Option<usize>,
         quantum: usize,
     ) -> Result<(), String> {
         let peers: Vec<usize> = cores
             .iter()
             .copied()
-            .filter(|&core| core != inline)
+            .filter(|&core| Some(core) != inline)
             .collect();
+        let paced_peers = peers
+            .iter()
+            .copied()
+            .filter(|&core| Some(core) != threaded)
+            .collect::<Vec<_>>();
         let mut entries: Vec<Entry> = Vec::with_capacity(peers.len());
         let mut error = None;
-        let cpu = &*self.cpus[inline];
-        let (inline_pc, inline_start, inline_limit, inline_boundary) = {
-            let state = self.state.borrow();
-            let epoch = state.parallel.as_ref().unwrap();
-            (
-                scalar(cpu, Register::Pc)?,
-                state.instructions[inline],
-                epoch.room(inline),
-                epoch.boundary,
-            )
-        };
-        let mut inline_run =
-            fujimod_perf::engine_run(u8::try_from(inline).unwrap_or(u8::MAX), true);
+        let inline_turn = inline
+            .map(|core| -> Result<_, String> {
+                let state = self.state.borrow();
+                let epoch = state.parallel.as_ref().unwrap();
+                Ok((
+                    core,
+                    scalar(&*self.cpus[core], Register::Pc)?,
+                    state.instructions[core],
+                    epoch.room(core),
+                    epoch.boundary,
+                    fujimod_perf::engine_run(u8::try_from(core).unwrap_or(u8::MAX), true),
+                ))
+            })
+            .transpose()?;
         let mut inline_exit = None;
-        let mut inline_done = false;
+        let mut inline_done = inline.is_none();
         let mut inline_failed = false;
         // A peer callback, failure or host stop: pause and serve; no new turns.
         let mut barrier = false;
@@ -596,12 +611,12 @@ impl Board {
                         if entries.iter().any(|entry| entry.core == core) {
                             continue;
                         }
-                        let room =
-                            state
-                                .parallel
-                                .as_ref()
-                                .unwrap()
-                                .turn(&peers, core, quantum as u64);
+                        let epoch = state.parallel.as_ref().unwrap();
+                        let room = if Some(core) == threaded {
+                            epoch.room(core).min(quantum as u64)
+                        } else {
+                            epoch.turn(&paced_peers, core, quantum as u64)
+                        };
                         if room == 0 {
                             continue;
                         }
@@ -618,7 +633,11 @@ impl Board {
                     }
                 }
             }
-            if !inline_done && !ending && error.is_none() {
+            if let Some(inline) = inline
+                && !inline_done
+                && !ending
+                && error.is_none()
+            {
                 let room = self.state.borrow().parallel.as_ref().unwrap().room(inline);
                 if room == 0 {
                     inline_done = true;
@@ -650,41 +669,52 @@ impl Board {
             if entries.is_empty() {
                 break;
             }
-            if !running || inline_done || ending {
+            if !running || inline.is_some() && inline_done || ending {
                 self.run_wakeup.wait_for_change(generation);
             }
         }
-        inline_run.stop();
         let mut state = self.state.borrow_mut();
         for entry in std::mem::take(&mut entries) {
             self.close_turn(&mut state, entry, &mut error);
         }
         state.active_slice = None;
-        let settled = state
-            .settle_block(inline, None)
-            .and_then(|()| state.sync(cpu, inline));
-        if let Err(e) = settled {
-            inline_failed = true;
-            error.get_or_insert(e);
-        }
-        if let Some(exit) = inline_exit
-            && let Err(e) = state.finish_exit(cpu, inline, inline_pc, exit)
-        {
-            inline_failed = true;
-            error.get_or_insert(e);
-        }
-        let instructions = state.instructions[inline].saturating_sub(inline_start);
-        let reason = super::engine_end_reason(
-            inline_exit,
-            instructions,
+        if let Some((
+            inline,
+            inline_pc,
+            inline_start,
             inline_limit,
             inline_boundary,
-            self.host_pause.get() || super::continuation::lock(&state.continuation).fired,
-            inline_failed,
-            false,
-        );
-        inline_run.set_instructions(instructions);
-        inline_run.finish(reason);
+            mut inline_run,
+        )) = inline_turn
+        {
+            inline_run.stop();
+            let cpu = &*self.cpus[inline];
+            let settled = state
+                .settle_block(inline, None)
+                .and_then(|()| state.sync(cpu, inline));
+            if let Err(e) = settled {
+                inline_failed = true;
+                error.get_or_insert(e);
+            }
+            if let Some(exit) = inline_exit
+                && let Err(e) = state.finish_exit(cpu, inline, inline_pc, exit)
+            {
+                inline_failed = true;
+                error.get_or_insert(e);
+            }
+            let instructions = state.instructions[inline].saturating_sub(inline_start);
+            let reason = super::engine_end_reason(
+                inline_exit,
+                instructions,
+                inline_limit,
+                inline_boundary,
+                self.host_pause.get() || super::continuation::lock(&state.continuation).fired,
+                inline_failed,
+                false,
+            );
+            inline_run.set_instructions(instructions);
+            inline_run.finish(reason);
+        }
         if let Err(e) = state.apply_memory(&self.cpus) {
             error.get_or_insert(e);
         }
@@ -703,6 +733,7 @@ impl Board {
         if state.mprofile[core]
             .as_ref()
             .ok_or("M-profile processor requires its architectural controller")?
+            .lock()
             .needs_reset
         {
             if let Some(shadow) = state.code_shadow[core].as_mut() {
@@ -713,7 +744,7 @@ impl Board {
                     .as_deref()
                     .ok_or("M-profile reset context is missing")?,
             )?;
-            state.mprofile[core].as_mut().unwrap().reset(cpu)?;
+            state.mprofile[core].as_mut().unwrap().lock().reset(cpu)?;
         }
         let peer_ran = !state.code_run.is_running(core);
         if let Some(shadow) = state.code_shadow[core].as_mut() {
@@ -750,7 +781,7 @@ impl Board {
             let profile = state.mprofile[core]
                 .as_ref()
                 .ok_or("M-profile processor requires its architectural controller")?;
-            if profile.needs_reset {
+            if profile.lock().needs_reset {
                 let reset = state.reset_contexts[core]
                     .as_deref()
                     .ok_or("M-profile reset context is missing")?;
@@ -758,6 +789,7 @@ impl Board {
                 state.mprofile[core]
                     .as_mut()
                     .unwrap()
+                    .lock()
                     .reset(&*self.cpus[core])?;
                 if let Some(shadow) = state.code_shadow[core].as_mut() {
                     shadow.invalidate();
@@ -801,8 +833,12 @@ impl Board {
         // All device/DMA and guest MMIO callbacks pause the cohort.
         state.settled.pass = true;
         state.arm_settled()?;
-        let in_thread_mode = state.mprofile[core].as_ref().unwrap().in_thread_mode();
-        let interrupt_ready = state.mprofile[core].as_mut().unwrap().pending();
+        let in_thread_mode = state.mprofile[core]
+            .as_ref()
+            .unwrap()
+            .lock()
+            .in_thread_mode();
+        let interrupt_ready = state.mprofile[core].as_mut().unwrap().lock().pending();
         if !interrupt_ready {
             state.settled.idle = Some(core);
             let pc = scalar(cpu, Register::Pc)? & !1;
@@ -1030,6 +1066,7 @@ impl Board {
                 state.settle_block(core, None)?;
             }
         }
-        state.sync(cpu, core)
+        state.sync(cpu, core)?;
+        state.sync_threaded_domain(&self.cpus, core)
     }
 }

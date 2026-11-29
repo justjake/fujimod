@@ -2180,6 +2180,24 @@ impl Cpu for Core {
         self.install_mmio(address, bytes, callbacks, None)
     }
 
+    unsafe fn map_mmio_fast(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        mut fast_reads: Vec<FastMmioRead>,
+    ) -> Result<(), String> {
+        self.install_mmio(address, bytes, callbacks, None)?;
+        if self.model == Model::CortexM4 && !fast_reads.is_empty() {
+            fast_reads.sort_by_key(|read| read.register_offset);
+            self.shared
+                .thumb_fast_reads
+                .borrow_mut()
+                .insert(address, fast_reads);
+        }
+        Ok(())
+    }
+
     unsafe fn map_mmio_projected(
         &self,
         address: u64,
