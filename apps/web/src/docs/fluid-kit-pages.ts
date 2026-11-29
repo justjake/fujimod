@@ -11,7 +11,8 @@ type Example = {
 type Section = {
   id: string;
   title: string;
-  examples: readonly Example[];
+  content?: string;
+  examples?: readonly Example[];
 };
 
 type Page = {
@@ -39,6 +40,20 @@ export const fluidKitPages: readonly Page[] = [
     title: 'Liquid Blur',
     sections: [
       {
+        id: 'start',
+        title: 'Get started',
+        content: `
+Add \`focal/fluid-kit\` to your library dependencies and include \`Glass.h\`. Declare the contents inside \`FOCAL_FLUID_GLASS\`. Put the artwork in an earlier sibling layer so it shows through.
+
+\`\`\`c
+FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
+    .variants.interactive = 1, .dark = 1) {
+    FOCAL_FLUID_GLASS_LABEL(.label = "Select");
+}
+\`\`\`
+`,
+      },
+      {
         id: 'classes',
         title: 'Glass variants',
         examples: [
@@ -51,8 +66,34 @@ export const fluidKitPages: readonly Page[] = [
         ],
       },
       {
+        id: 'layers',
+        title: 'Layers',
+        content:
+          'The Fluid Kit Glass pane draws a translucent fill, top and bottom volume shading, rims, and an edge. The caller provides the backdrop and can wrap the pane in `FOCAL_DROP_SHADOW`. Backdrop blur remains open.',
+      },
+      {
+        id: 'customize',
+        title: 'Customize',
+        content:
+          "Pass a `Focal_FluidGlassVariants` value on the pane's props. `transparency` and `depth` default to 0.5. Set `opaque` for zero transparency or `flat` for zero depth. Set `radius` on the pane to control its corners. The default is a capsule.",
+      },
+      {
+        id: 'colors',
+        title: 'Colors',
+        content:
+          'Set `dark` to choose the dark palette. Set `variants.tint` and `variants.tint_color` for a colored fill, and pass `label_color` to `FOCAL_FLUID_GLASS_LABEL` to override the label color.',
+      },
+      {
+        id: 'press',
+        title: 'Press effects',
+        content:
+          'Set `variants.interactive` to enable highlight, swell, and stretch together. Use `highlight`, `swell`, and `stretch` to enable them individually. Set `stretch` to `FOCAL_FLUID_STRETCH_X` or `FOCAL_FLUID_STRETCH_Y` to constrain it to one axis.',
+      },
+      {
         id: 'groups',
         title: 'Glass groups',
+        content:
+          'The Blob examples show the merged outline. The Glass Group component draws a bridge between children. Rendering that same outline in Glass Group remains open.',
         examples: [
           example('blur-dock', 'Group: split and dock', 'fluid-blob', 'when-blobs-join'),
           example('blur-drops', 'Group: drops', 'fluid-blob', 'drag-a-drop-into-the-pill'),
@@ -174,6 +215,76 @@ export const fluidKitPages: readonly Page[] = [
       },
     ],
     api: [{ name: 'Motion and springs', component: 'fluid-motion' }],
+  },
+  {
+    slug: 'core',
+    title: 'Core',
+    sections: [
+      {
+        id: 'packages',
+        title: 'Packages',
+        content:
+          "Add `focal/fluid-kit` to the mod or shared library's `libs` list and include `FluidKit.h` for the public API. Include individual headers, such as `Spring.h` and `Motion.h`, when you only need the core library.",
+      },
+      {
+        id: 'spring',
+        title: 'Spring',
+        content: `
+\`Focal_FluidMotion\` is the Focal version of \`SpringAnimator\`. It animates up to eight values and carries velocity through a reversal. Duration is in seconds. Bounce controls overshoot, and \`settle\` sets the bounce after the first turn.
+
+\`\`\`c
+struct Focal_FluidMotion motion;
+const float start[] = {100.0f, 12.0f};
+const float opened[] = {240.0f, 24.0f};
+const struct Focal_FluidSpringSet springs = {
+    .shared = {.duration = 0.4f, .bounce = 0.2f, .settle = 0.2f},
+};
+Focal_FluidMotion_init(&motion, start, 2, &springs, 0.1f, 0, 0, 0);
+Focal_FluidMotion_to(&motion, opened, 0, now_ms);
+\`\`\`
+
+Store \`motion\` in the caller's state. Call \`Focal_FluidMotion_advance\` with the current frame time until it returns zero. \`Focal_FluidMotion_to\` starts another flight, \`Focal_FluidMotion_retarget\` moves the goal during a flight, and \`Focal_FluidMotion_jump\` sets positions immediately.
+
+See [Motion](/docs/fluid-kit/motion/#springs) for the named presets.
+`,
+      },
+      {
+        id: 'box',
+        title: 'Boxes',
+        content:
+          'Use `Focal_Layer_bounds` for the placed box and `Focal_FluidRadii_fit` to fit the four corner radii to its width and height. The radii are ordered clockwise from the top left. If any side is too short for its two radii, the fitting function shrinks all four by the same factor.',
+      },
+      {
+        id: 'clicks',
+        title: 'Clicks and selection',
+        content:
+          'Attach tap and pan recognizers with `Focal_Gesture_attach`. The gesture arena resolves which recognizer owns the touch. A pan that wins consumes the gesture so releasing over a button does not also trigger its tap.',
+      },
+      {
+        id: 'contract',
+        title: 'Contract',
+        content:
+          'The core spring, box, and Blob functions operate on caller-owned values. Components marshal layer bounds and gesture events into those values, then apply the results to layout and rendering. The public props and callbacks connect components to their callers.',
+      },
+    ],
+    api: [
+      {
+        name: 'Spring solver',
+        component: 'fluid-spring',
+      },
+      {
+        name: 'Motion animator',
+        component: 'fluid-motion',
+      },
+      {
+        name: 'Boxes and radii',
+        component: 'fluid-box',
+      },
+      {
+        name: 'Blob geometry',
+        component: 'fluid-blob',
+      },
+    ],
   },
 ];
 

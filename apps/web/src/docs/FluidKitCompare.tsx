@@ -3,6 +3,7 @@ import { getRequestEvent } from '@solidjs/web';
 import { SiteFrame } from '../ui/SiteFrame';
 import { DocsLayout } from './DocsLayout';
 import FocalUIPreview from './FocalUIPreview';
+import { Markdown } from './Markdown';
 import { focalComponents } from './sdk-data';
 import {
   fluidKitPageAt,
@@ -44,12 +45,7 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
         {(section) => (
           <section class="fluid-kit-section" id={section.id}>
             <h2>{section.title}</h2>
-            <Show when={section.id === 'groups'}>
-              <p>
-                The Blob examples show the merged outline. The Glass Group component draws a bridge
-                between its children and still needs the exact outline and backdrop blur.
-              </p>
-            </Show>
+            <Show when={section.content}>{(content) => <Markdown text={content()} />}</Show>
             <For each={section.examples}>
               {(example) => {
                 const preview = focalComponents
