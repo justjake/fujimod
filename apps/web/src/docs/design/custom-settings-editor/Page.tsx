@@ -27,11 +27,20 @@ const REVIEW_STATES: { id: string; title: string; state: UnifiedState }[] = [
   },
   {
     id: 'recipe-open',
-    title: 'Recipe opened: its name and file actions',
+    title: 'Recipe opened: its file as a grid of menu rows',
     state: createInitialState({
       collapsed: { ...ALL_OPEN, film: true },
       recipe: { ...createInitialState().recipe, shadow: 4 },
       focus: { kind: 'recipe', item: 'save' },
+    }),
+  },
+  {
+    id: 'show-qr-code',
+    title: 'Show QR code (a stand-in pattern: the prototype has no encoder)',
+    state: createInitialState({
+      collapsed: { ...ALL_OPEN, film: true },
+      focus: { kind: 'recipe', item: 'share' },
+      qr: 'recipe',
     }),
   },
   {

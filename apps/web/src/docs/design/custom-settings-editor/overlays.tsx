@@ -275,8 +275,13 @@ export function Keyboard(props: { s: UnifiedState; t: Typing; update: (s: Unifie
     switch (t().target) {
       case 'recipe-name':
         return 'RENAME RECIPE';
+      case 'recipe-author':
+      case 'film-author':
+        return 'ENTER AUTHOR INFO';
       case 'recipe-saveas':
         return 'SAVE NEW RECIPE';
+      case 'film-name':
+        return 'RENAME FILM SIMULATION';
       case 'film-saveas':
         return 'SAVE NEW FILM SIMULATION';
     }
@@ -285,8 +290,13 @@ export function Keyboard(props: { s: UnifiedState; t: Typing; update: (s: Unifie
     switch (t().target) {
       case 'recipe-name':
         return 'RECIPE NAME';
+      case 'recipe-author':
+      case 'film-author':
+        return 'AUTHOR';
       case 'recipe-saveas':
         return 'NEW RECIPE NAME';
+      case 'film-name':
+        return 'FILM SIMULATION NAME';
       case 'film-saveas':
         return 'NEW FILM SIMULATION NAME';
     }

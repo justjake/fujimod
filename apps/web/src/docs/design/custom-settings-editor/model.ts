@@ -332,6 +332,7 @@ export interface FilmEntry {
   stockIcon?: number;
   isCard: boolean;
   from?: string;
+  author?: string;
   film: Film;
 }
 
@@ -509,6 +510,13 @@ export function groupSource(f: Film, tool: FilmTool): number | undefined {
   if (same(FILM_GROUPS[tool](baseFilm(f.base)), value)) return f.base;
   const k = BASES.findIndex((_, i) => same(FILM_GROUPS[tool](baseFilm(i)), value));
   return k < 0 ? undefined : k;
+}
+
+/** AUTO UPDATE's choices, as the camera's on and off settings read. */
+export const AUTO_UPDATE = ['OFF', 'ON'];
+
+export function setAutoUpdate(s: UnifiedState, of: 'recipe' | 'film', on: boolean): UnifiedState {
+  return of === 'recipe' ? { ...s, recipeAutoUpdate: on } : { ...s, filmAutoUpdate: on };
 }
 
 /** The names in a tool's list of sources: CURRENT first while the tool is edited (it keeps
@@ -1103,13 +1111,35 @@ export const CARD_RECIPES: SavedRecipe[] = [
 export type TopSection = 'raw' | 'recipe' | 'film' | 'light' | 'color' | 'detail' | 'effects';
 export type RailId = TopSection | FilmTool;
 
+/** A recipe's file rows. */
+export type RecipeItem = 'name' | 'author' | 'auto' | 'save' | 'saveas' | 'open' | 'share';
+/** A film's file rows. */
+export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
+type RawItem = 'strip' | 'reflect' | 'create' | number;
+
+/* Grids of menu rows, as they are laid out: LEFT and RIGHT move along a row, UP and DOWN
+   between rows, and only OK changes anything. */
+export const RECIPE_GRID: RecipeItem[][] = [
+  ['name'],
+  ['author', 'auto'],
+  ['save', 'saveas'],
+  ['open', 'share'],
+];
+export const FILM_GRID: FilmFileItem[][] = [
+  ['name'],
+  ['author', 'auto'],
+  ['update', 'saveas'],
+  ['reset', 'share'],
+];
+export const RAW_GRID: RawItem[][] = [['strip'], [0, 1], [2, 3], [4, 5], ['reflect', 'create']];
+
 export type FocusTarget =
   | { kind: 'rail'; id: RailId }
   | { kind: 'raw'; item: 'strip' | 'reflect' | 'create' | number }
-  | { kind: 'recipe'; item: 'name' | 'save' | 'saveas' | 'open' }
+  | { kind: 'recipe'; item: RecipeItem }
   | { kind: 'header'; section: TopSection }
   | { kind: 'film-tiles' }
-  | { kind: 'film-action'; action: 'update' | 'saveas' | 'reset' }
+  | { kind: 'film-action'; action: FilmFileItem }
   | { kind: 'film-tool-header'; tool: FilmTool }
   | { kind: 'film-curve' }
   | { kind: 'film-chroma'; row: 0 | 1 | 2 | 3 }
@@ -1122,9 +1152,16 @@ export type PickerState =
   | { kind: 'open-recipe'; at: number }
   | { kind: 'compare'; at: number }
   | { kind: 'setting-list'; settingId: string; at: number }
-  | { kind: 'raw-option'; index: number; at: number };
+  | { kind: 'raw-option'; index: number; at: number }
+  | { kind: 'auto-update'; of: 'recipe' | 'film'; at: number };
 
-export type TypingTarget = 'recipe-name' | 'recipe-saveas' | 'film-saveas';
+export type TypingTarget =
+  | 'recipe-name'
+  | 'recipe-author'
+  | 'recipe-saveas'
+  | 'film-name'
+  | 'film-author'
+  | 'film-saveas';
 
 export interface Typing {
   text: string;
@@ -1162,6 +1199,9 @@ export interface UnifiedState {
   slot: string;
   recipeName: string;
   recipeAuthor: string;
+  /** Changes are saved to the file as they are made. */
+  recipeAutoUpdate: boolean;
+  filmAutoUpdate: boolean;
   recipe: RecipeValues;
   savedRecipe: RecipeValues;
   savedFilmId: string;
@@ -1196,6 +1236,8 @@ export interface UnifiedState {
   keyboard: Typing | null;
   switchModal: FilmSwitchModalState | null;
   reflectModal: { focus: number } | null;
+  /** The share code on screen, for the recipe or the film. */
+  qr: 'recipe' | 'film' | null;
 
   /** Compare A|B. */
   compare: { b: 'opened' | number; split: number } | null;
@@ -1317,6 +1359,8 @@ export function createInitialState(over: Partial<UnifiedState> = {}): UnifiedSta
     slot: 'C1',
     recipeName: 'KODAK GOLD 200',
     recipeAuthor: 'FujiXWeekly',
+    recipeAutoUpdate: false,
+    filmAutoUpdate: false,
     recipe,
     savedRecipe: { ...BASE_RECIPE },
     savedFilmId: filmId,
@@ -1348,6 +1392,7 @@ export function createInitialState(over: Partial<UnifiedState> = {}): UnifiedSta
     keyboard: null,
     switchModal: null,
     reflectModal: null,
+    qr: null,
     compare: null,
     ...over,
   };
@@ -1550,6 +1595,17 @@ export function typeKey(s: UnifiedState, t: Typing, cap: KeyCap): UnifiedState {
       const value = t.text.trim();
       if (t.target === 'recipe-name')
         return { ...s, keyboard: null, recipeName: value || s.recipeName };
+      if (t.target === 'recipe-author') return { ...s, keyboard: null, recipeAuthor: value };
+      if (t.target === 'film-name' || t.target === 'film-author') {
+        const films = s.films.map((entry) =>
+          entry.id !== s.filmId
+            ? entry
+            : t.target === 'film-name'
+              ? { ...entry, name: value || entry.name }
+              : { ...entry, author: value },
+        );
+        return { ...s, keyboard: null, films };
+      }
       if (t.target === 'recipe-saveas') {
         return {
           ...s,
@@ -1747,21 +1803,16 @@ function linearStops(s: UnifiedState): FocusTarget[] {
   const stops: FocusTarget[] = [];
   if (s.mode === 'raw') stops.push({ kind: 'header', section: 'raw' });
   if (s.mode === 'raw' && !s.collapsed.raw) {
-    stops.push({ kind: 'raw', item: 'strip' }, { kind: 'raw', item: 'reflect' });
-    RAW_OPTIONS.forEach((_, i) => stops.push({ kind: 'raw', item: i }));
-    stops.push({ kind: 'raw', item: 'create' });
+    for (const item of RAW_GRID.flat()) stops.push({ kind: 'raw', item });
   }
   stops.push({ kind: 'header', section: 'recipe' });
   if (!s.collapsed.recipe) {
-    stops.push({ kind: 'recipe', item: 'name' }, { kind: 'recipe', item: 'save' });
+    for (const item of RECIPE_GRID.flat()) stops.push({ kind: 'recipe', item });
   }
   stops.push({ kind: 'header', section: 'film' });
   stops.push({ kind: 'film-tiles' });
   if (!s.collapsed.film) {
-    stops.push({
-      kind: 'film-action',
-      action: isFilmDirty(s) && activeFilmEntry(s).isCard ? 'update' : 'saveas',
-    });
+    for (const action of FILM_GRID.flat()) stops.push({ kind: 'film-action', action });
     stops.push({ kind: 'film-tool-header', tool: 'curve' }, { kind: 'film-curve' });
     stops.push(
       { kind: 'film-tool-header', tool: 'chroma' },
@@ -1788,6 +1839,38 @@ function linearStops(s: UnifiedState): FocusTarget[] {
     }
   }
   return stops;
+}
+
+/** The grid of menu rows the focus is in, and where in it. */
+function gridAt(
+  focus: FocusTarget,
+):
+  | { rows: unknown[][]; row: number; column: number; focus: (cell: unknown) => FocusTarget }
+  | undefined {
+  const locate = <T>(rows: T[][], cell: T, make: (cell: T) => FocusTarget) => {
+    const row = rows.findIndex((r) => r.includes(cell));
+    if (row < 0) return undefined;
+    return {
+      rows: rows as unknown[][],
+      row,
+      column: rows[row].indexOf(cell),
+      focus: (c: unknown) => make(c as T),
+    };
+  };
+  if (focus.kind === 'raw') return locate(RAW_GRID, focus.item, (item) => ({ kind: 'raw', item }));
+  if (focus.kind === 'recipe')
+    return locate(RECIPE_GRID, focus.item, (item) => ({ kind: 'recipe', item }));
+  if (focus.kind === 'film-action')
+    return locate(FILM_GRID, focus.action, (action) => ({ kind: 'film-action', action }));
+  return undefined;
+}
+
+/** LEFT or RIGHT inside a grid of menu rows: the cell beside, in the same row. */
+function gridSide(focus: FocusTarget, step: number): FocusTarget {
+  const grid = gridAt(focus);
+  if (!grid) return focus;
+  const row = grid.rows[grid.row];
+  return grid.focus(row[Math.max(0, Math.min(row.length - 1, grid.column + step))]);
 }
 
 function sameFocus(a: FocusTarget, b: FocusTarget): boolean {
@@ -1853,6 +1936,7 @@ export function enterSection(s: UnifiedState, id: RailId): UnifiedState {
 export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   if (s.keyboard) return pressKeyboard(s, s.keyboard, key);
   if (s.pad) return pressPad(s, s.pad, key);
+  if (s.qr) return key === 'ok' || key === 'back' ? { ...s, qr: null } : s;
 
   /* Switch film confirmation modal. */
   if (s.switchModal) {
@@ -1904,10 +1988,12 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
           ? CARD_RECIPES.length
           : p.kind === 'compare'
             ? BASES.length + 1
-            : p.kind === 'raw-option'
-              ? (RAW_OPTIONS[p.index]?.values.length ?? 0)
-              : ((RECIPE_SETTINGS.find((r) => r.id === p.settingId) as ChoiceSetting | undefined)
-                  ?.choices.length ?? 0);
+            : p.kind === 'auto-update'
+              ? AUTO_UPDATE.length
+              : p.kind === 'raw-option'
+                ? (RAW_OPTIONS[p.index]?.values.length ?? 0)
+                : ((RECIPE_SETTINGS.find((r) => r.id === p.settingId) as ChoiceSetting | undefined)
+                    ?.choices.length ?? 0);
     const at = pickerStep(p.at, count, key, 1);
     if (at !== undefined) return { ...s, picker: { ...p, at } };
     if (key === 'back') return { ...s, picker: null };
@@ -1942,6 +2028,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
         raw[p.index] = p.at;
         return { ...s, picker: null, raw };
       }
+      if (p.kind === 'auto-update') return setAutoUpdate({ ...s, picker: null }, p.of, p.at === 1);
       if (p.kind === 'setting-list') {
         return {
           ...s,
@@ -2114,11 +2201,19 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   /* UP / DOWN moves between vertical focus stops. */
   if (key === 'up' || key === 'down') {
     const stops = linearStops(s);
-    let idx = stops.findIndex((t) => sameFocus(t, s.focus));
-    if (idx < 0 && s.focus.kind === 'recipe')
-      idx = stops.findIndex((t) => t.kind === 'recipe' && t.item === 'save');
-    if (idx < 0 && s.focus.kind === 'film-action')
-      idx = stops.findIndex((t) => t.kind === 'film-action');
+    const grid = gridAt(s.focus);
+    if (grid) {
+      const row = grid.rows[grid.row + (key === 'up' ? -1 : 1)];
+      if (row) {
+        const focus = grid.focus(row[Math.min(grid.column, row.length - 1)]);
+        return { ...s, focus, scrollTo: undefined };
+      }
+    }
+    /* Past a grid's first or last row, the stop before its first cell or after its last. */
+    const edge = grid
+      ? grid.focus(key === 'up' ? grid.rows[0][0] : grid.rows.at(-1)!.at(-1)!)
+      : s.focus;
+    const idx = stops.findIndex((t) => sameFocus(t, edge));
     const nextIdx = Math.max(
       0,
       Math.min(stops.length - 1, (idx < 0 ? 0 : idx) + (key === 'up' ? -1 : 1)),
@@ -2135,44 +2230,38 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
       if (key === 'ok') return { ...s, focus: { kind: 'raw', item: 'create' } };
       return { ...s, crop: Math.max(1, Math.min(RAWS.length, s.crop + step)), created: 0 };
     }
-    if (f.item === 'reflect') {
-      return key === 'ok' ? requestReflectShootingCond(s) : s;
-    }
-    if (f.item === 'create') {
-      return key === 'ok' ? { ...s, created: s.crop } : s;
-    }
+    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(f, step) };
+    if (key !== 'ok') return s;
+    if (f.item === 'reflect') return requestReflectShootingCond(s);
+    if (f.item === 'create') return { ...s, created: s.crop };
     if (typeof f.item === 'number') {
-      if (key === 'ok') {
-        return { ...s, picker: { kind: 'raw-option', index: f.item, at: s.raw[f.item] ?? 0 } };
-      }
-      if (key === 'left' || key === 'right' || key === 'dial-' || key === 'dial+') {
-        const opt = RAW_OPTIONS[f.item];
-        const raw = [...s.raw];
-        raw[f.item] = Math.max(0, Math.min(opt.values.length - 1, raw[f.item] + step));
-        return { ...s, raw };
-      }
-      return s;
+      return { ...s, picker: { kind: 'raw-option', index: f.item, at: s.raw[f.item] ?? 0 } };
     }
     return s;
   }
 
   if (f.kind === 'recipe') {
-    if (f.item === 'name') {
-      return key === 'ok' ? { ...s, keyboard: typing(s.recipeName, 'recipe-name') } : s;
-    }
-    const buttons: ('save' | 'saveas' | 'open')[] = ['save', 'saveas', 'open'];
-    const bi = buttons.indexOf(f.item);
-    if (key === 'left' || key === 'right') {
-      const next = buttons[Math.max(0, Math.min(buttons.length - 1, bi + step))];
-      return { ...s, focus: { kind: 'recipe', item: next } };
-    }
-    if (key === 'ok') {
-      if (f.item === 'save') return { ...s, savedRecipe: { ...s.recipe }, savedFilmId: s.filmId };
-      if (f.item === 'saveas')
+    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(f, step) };
+    if (key !== 'ok') return s;
+    switch (f.item) {
+      case 'name':
+        return { ...s, keyboard: typing(s.recipeName, 'recipe-name') };
+      case 'author':
+        return { ...s, keyboard: typing(s.recipeAuthor, 'recipe-author') };
+      case 'auto':
+        return {
+          ...s,
+          picker: { kind: 'auto-update', of: 'recipe', at: s.recipeAutoUpdate ? 1 : 0 },
+        };
+      case 'save':
+        return { ...s, savedRecipe: { ...s.recipe }, savedFilmId: s.filmId };
+      case 'saveas':
         return { ...s, keyboard: typing(nextName(s.recipeName), 'recipe-saveas') };
-      if (f.item === 'open') return { ...s, picker: { kind: 'open-recipe', at: 0 } };
+      case 'open':
+        return { ...s, picker: { kind: 'open-recipe', at: 0 } };
+      case 'share':
+        return { ...s, qr: 'recipe' };
     }
-    return s;
   }
 
   if (f.kind === 'header') {
@@ -2195,25 +2284,25 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   }
 
   if (f.kind === 'film-action') {
-    const actions: ('update' | 'saveas' | 'reset')[] = activeFilmEntry(s).isCard
-      ? ['update', 'saveas', 'reset']
-      : ['saveas', 'reset'];
-    const ai = Math.max(0, actions.indexOf(f.action));
-    if (key === 'left' || key === 'right') {
-      return {
-        ...s,
-        focus: {
-          kind: 'film-action',
-          action: actions[Math.max(0, Math.min(actions.length - 1, ai + step))],
-        },
-      };
+    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(f, step) };
+    if (key !== 'ok') return s;
+    const entry = activeFilmEntry(s);
+    switch (f.action) {
+      case 'name':
+        return entry.isCard ? { ...s, keyboard: typing(entry.name, 'film-name') } : s;
+      case 'author':
+        return entry.isCard ? { ...s, keyboard: typing(entry.author ?? '', 'film-author') } : s;
+      case 'auto':
+        return { ...s, picker: { kind: 'auto-update', of: 'film', at: s.filmAutoUpdate ? 1 : 0 } };
+      case 'update':
+        return updateCardFilm(s);
+      case 'saveas':
+        return openSaveFilmKeyboard(s);
+      case 'reset':
+        return resetFilmEdits(s);
+      case 'share':
+        return { ...s, qr: 'film' };
     }
-    if (key === 'ok') {
-      if (f.action === 'update') return updateCardFilm(s);
-      if (f.action === 'saveas') return openSaveFilmKeyboard(s);
-      return resetFilmEdits(s);
-    }
-    return s;
   }
 
   if (f.kind === 'film-tool-header') {
