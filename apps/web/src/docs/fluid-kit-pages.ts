@@ -113,6 +113,55 @@ FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
     ],
   },
   {
+    slug: 'morph',
+    title: 'Morph',
+    sections: [
+      {
+        id: 'start',
+        title: 'Get started',
+        content: `
+Include \`Morph.h\` and declare the component with \`FOCAL_FLUID_MORPH\`. Set the button and panel sizes, corner radii, and colors. The component draws its own MORE/CLOSE label and two sample rows; tapping the shape opens or closes it.
+
+\`\`\`c
+FOCAL_FLUID_MORPH("details", .button_width = 160, .button_height = 44,
+    .panel_width = 320, .panel_height = 180,
+    .button_radius = 22, .panel_radius = 16,
+    .button = {36, 38, 44, 255}, .panel = {240, 242, 247, 255},
+    .text = {24, 26, 30, 255});
+\`\`\`
+
+See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
+`,
+      },
+      {
+        id: 'examples',
+        title: 'Examples',
+        examples: [
+          example('morph-corner', 'Corner menu', 'fluid-morph', 'a-button-unfolding-into-a-panel'),
+        ],
+      },
+      {
+        id: 'match',
+        title: 'Shared elements',
+        content: `
+Use \`matches\` to describe a visual part in both states. Each \`Focal_FluidMorphMatch\` supplies a name, button and panel coordinates and sizes, and a color. The two copies crossfade and move between those boxes during the spring. At rest, only the copy for the current state is drawn.
+
+The component draws up to four matches as colored rounded rectangles. Caller-provided match content remains open. See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
+`,
+      },
+      {
+        id: 'layout',
+        title: 'How it works',
+        content: `
+The shape starts at the button size, centered in a fixed footprint sized to the panel. Springs animate its position, width, height, fill, and corner radius. The panel rows appear as the shape opens and are replaced by the MORE/CLOSE label as it closes. The current component supplies the content for both states.
+
+The optional \`controlled\` and \`open\` props let the caller own the open state. In controlled mode, update \`open\` after \`on_open\` reports a tap. See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
+`,
+      },
+    ],
+    api: [{ name: 'Morph', component: 'fluid-morph' }],
+  },
+  {
     slug: 'indicator',
     title: 'Indicator',
     sections: [
@@ -203,53 +252,16 @@ See the [sheet with a list preview](#examples) and the [scroll handoff fields in
     api: [{ name: 'Drag', component: 'fluid-drag' }],
   },
   {
-    slug: 'morph',
-    title: 'Morph',
+    slug: 'lift',
+    title: 'Lift',
     sections: [
-      {
-        id: 'start',
-        title: 'Get started',
-        content: `
-Include \`Morph.h\` and declare the component with \`FOCAL_FLUID_MORPH\`. Set the button and panel sizes, corner radii, and colors. The component draws its own MORE/CLOSE label and two sample rows; tapping the shape opens or closes it.
-
-\`\`\`c
-FOCAL_FLUID_MORPH("details", .button_width = 160, .button_height = 44,
-    .panel_width = 320, .panel_height = 180,
-    .button_radius = 22, .panel_radius = 16,
-    .button = {36, 38, 44, 255}, .panel = {240, 242, 247, 255},
-    .text = {24, 26, 30, 255});
-\`\`\`
-
-See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
-`,
-      },
       {
         id: 'examples',
         title: 'Examples',
-        examples: [
-          example('morph-corner', 'Corner menu', 'fluid-morph', 'a-button-unfolding-into-a-panel'),
-        ],
-      },
-      {
-        id: 'match',
-        title: 'Shared elements',
-        content: `
-Use \`matches\` to describe a visual part in both states. Each \`Focal_FluidMorphMatch\` supplies a name, button and panel coordinates and sizes, and a color. The two copies crossfade and move between those boxes during the spring. At rest, only the copy for the current state is drawn.
-
-The component draws up to four matches as colored rounded rectangles. Caller-provided match content remains open. See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
-`,
-      },
-      {
-        id: 'layout',
-        title: 'How it works',
-        content: `
-The shape starts at the button size, centered in a fixed footprint sized to the panel. Springs animate its position, width, height, fill, and corner radius. The panel rows appear as the shape opens and are replaced by the MORE/CLOSE label as it closes. The current component supplies the content for both states.
-
-The optional \`controlled\` and \`open\` props let the caller own the open state. In controlled mode, update \`open\` after \`on_open\` reports a tap. See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
-`,
+        examples: [example('lift-below', 'Menu below', 'fluid-lift', 'a-card-lifting-its-menu')],
       },
     ],
-    api: [{ name: 'Morph', component: 'fluid-morph' }],
+    api: [{ name: 'Lift', component: 'fluid-lift' }],
   },
   {
     slug: 'layout',
@@ -271,16 +283,78 @@ The optional \`controlled\` and \`open\` props let the caller own the open state
     api: [{ name: 'Layout', component: 'fluid-layout' }],
   },
   {
-    slug: 'lift',
-    title: 'Lift',
+    slug: 'edge',
+    title: 'Scroll Edge',
     sections: [
+      {
+        id: 'start',
+        title: 'Get started',
+        content: `
+Add \`focal/fluid-kit\` to your library dependencies and include \`Edge.h\`. Set \`edge\` on the scrolling view's \`Focal_ScrollViewStyle\`; \`horizontal\` selects the axis.
+
+\`\`\`c
+struct Focal_ScrollViewStyle style = {
+    .edge = FOCAL_FLUID_EDGE_DEFAULT,
+};
+\`\`\`
+
+The default fades up to 28 pixels at each end with full strength. Set \`start\` or \`end\` to zero to disable that side. Each fade is limited by the content hidden past its edge.
+`,
+      },
       {
         id: 'examples',
         title: 'Examples',
-        examples: [example('lift-below', 'Menu below', 'fluid-lift', 'a-card-lifting-its-menu')],
+        content: `
+### A list and a row of chips
+
+The vertical list fades at its top and bottom, while the horizontal chips fade at their sides. Each fade appears as content moves under that edge and disappears when the scroll reaches the end, keeping the last item visible.
+
+The sheet in [Drag](/docs/fluid-kit/drag/#examples) uses the same fade on the list below its title.
+`,
+        examples: [
+          example('blur-edge', 'A list and a row of chips', 'fluid-edge', 'list-and-chips'),
+          example(undefined, 'Under a sheet title', 'fluid-drag', 'a-sheet-with-a-list-inside'),
+        ],
+      },
+      {
+        id: 'options',
+        title: 'Options',
+        content: `
+| Field | Description |
+| --- | --- |
+| \`edge.start\` | Fade length at the start of the selected axis; zero disables this side |
+| \`edge.end\` | Fade length at the end of the selected axis; zero disables this side |
+| \`edge.strength\` | Maximum transparency at the edge; \`1\` fades fully and \`0.5\` fades halfway |
+| \`horizontal\` | Selects horizontal scrolling; otherwise the edge applies vertically |
+
+\`Edge.h\` provides the \`FOCAL_FLUID_EDGE_DEFAULT\` initializer, which sets both lengths to 28 pixels and strength to 1. For a chat that grows upward, for example:
+
+\`\`\`c
+style.edge = (struct Focal_ScrollEdge){.start = 48, .end = 0, .strength = 1};
+\`\`\`
+`,
+      },
+      {
+        id: 'how',
+        title: 'How it works',
+        content: `
+Focal's scroll view updates the fade from the same offset it uses for panning and momentum. The renderer reduces content opacity toward the edge, so the photo or glass behind the list shows through. A view with nothing to scroll has no fade. Scroll indicators and fixed controls keep their usual opacity.
+`,
+      },
+      {
+        id: 'support',
+        title: 'Focal support',
+        content:
+          'Scroll Edge uses the same Focal rendering path on camera and in the SDK preview.',
+      },
+      {
+        id: 'limitations',
+        title: 'Limitations',
+        content:
+          'Each image, line of text, and shape fades separately. Overlapping draws can appear more opaque than a single composited mask. Custom GL drawers keep their own opacity.',
       },
     ],
-    api: [{ name: 'Lift', component: 'fluid-lift' }],
+    api: [{ name: 'Edge', component: 'fluid-edge' }],
   },
   {
     slug: 'motion',
