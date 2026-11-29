@@ -560,8 +560,41 @@ function ShareCode(props: { name: string; close: () => void }) {
 
 /* ---- SETTING CONTROL: the camera's menu of that name, as a sheet over the editor ---- */
 
+/* A sheet as the camera's menus present one: full height from 100px to the screen's right
+   edge, moving in from the right in the time of a page push, over a scrim, while the page
+   under it shrinks and drops a little. */
+const SHEET = {
+  left: 100,
+  scale: 0.92,
+  drop: 0.03,
+  scrim: 0.4,
+  ms: 500,
+  curve: 'cubic-bezier(0.32, 0.72, 0, 1)',
+};
+
 function SettingControlSheet(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
-  const at = () => props.s.control?.at ?? 0;
+  const open = () => Boolean(props.s.control);
+  /* Laid out from the frame before it moves in until it has moved out. */
+  const [mounted, setMounted] = createSignal(false);
+  const [shown, setShown] = createSignal(false);
+  let leaving: ReturnType<typeof setTimeout> | undefined;
+  createEffect(open, (isOpen) => {
+    clearTimeout(leaving);
+    if (isOpen) {
+      setMounted(true);
+      requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
+    } else {
+      setShown(false);
+      leaving = setTimeout(() => setMounted(false), SHEET.ms);
+    }
+  });
+  /* The cursor stays where it was while the sheet moves out. */
+  let last = 0;
+  const at = () => {
+    const control = props.s.control;
+    if (control) last = control.at;
+    return last;
+  };
   let list: HTMLDivElement | undefined;
   /* The menu follows its cursor. */
   createEffect(at, () => {
@@ -570,19 +603,28 @@ function SettingControlSheet(props: { s: UnifiedState; update: (s: UnifiedState)
       if (list && row) reveal(list, row.offsetTop, row.offsetTop + row.offsetHeight, 44, true);
     });
   });
+  const close = () => props.update({ ...props.s, control: null, picker: null });
   return (
-    <div
-      class="absolute inset-0 flex justify-center px-[44px] pt-[26px]"
-      style={{ background: 'rgb(0 0 0 / 0.55)' }}
-      onClick={() => props.update({ ...props.s, control: null, picker: null })}
-    >
+    <Show when={mounted()}>
       <div
-        class="flex min-h-0 w-full flex-col overflow-hidden rounded-t-[14px]"
+        class="absolute inset-0"
         style={{
-          background: 'var(--m-popup)',
-          'box-shadow': 'var(--m-popup-edge), 0 -6px 30px rgb(0 0 0 / 0.6)',
+          background: `rgb(0 0 0 / ${SHEET.scrim})`,
+          opacity: shown() ? 1 : 0,
+          transition: `opacity ${SHEET.ms}ms ${SHEET.curve}`,
+          'pointer-events': open() ? undefined : 'none',
         }}
-        onClick={(e) => e.stopPropagation()}
+        onClick={close}
+      />
+      <div
+        class="absolute inset-y-0 right-0 flex flex-col overflow-hidden rounded-l-[14px]"
+        style={{
+          left: `${SHEET.left}px`,
+          background: fujimod() ? 'var(--m-column)' : 'var(--m-popup)',
+          'box-shadow': '-10px 0 30px rgb(0 0 0 / 0.6)',
+          transform: shown() ? 'none' : 'translateX(100%)',
+          transition: `transform ${SHEET.ms}ms ${SHEET.curve}`,
+        }}
       >
         <div
           class="flex h-[46px] shrink-0 items-center gap-[12px] px-[14px]"
@@ -591,7 +633,7 @@ function SettingControlSheet(props: { s: UnifiedState; update: (s: UnifiedState)
           <button
             type="button"
             class="flex size-[32px] items-center justify-center text-white/70"
-            onClick={() => props.update({ ...props.s, control: null, picker: null })}
+            onClick={close}
           >
             <Chevron dir="left" size={20} />
           </button>
@@ -636,7 +678,7 @@ function SettingControlSheet(props: { s: UnifiedState; update: (s: UnifiedState)
           <div class="h-[24px] shrink-0" />
         </Scroller>
       </div>
-    </div>
+    </Show>
   );
 }
 
@@ -1196,949 +1238,973 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
       class="absolute inset-0"
       style={{ '--m-accent': s().mode === 'raw' ? 'var(--color-play)' : undefined }}
     >
-      {/* Live developed picture */}
-      <Picture
-        film={shown().film}
-        recipe={shown().recipe}
-        filmOnly={s().filmOnly}
-        crop={s().mode === 'raw' ? s().crop : 0}
-        compare={compareTarget()}
-      />
-
-      {/* Compare A | B split divider & pills */}
-      <Show when={s().compare}>
-        {(c) => (
-          <>
-            <div
-              class="absolute inset-y-0 touch-none"
-              style={{ left: `${PICTURE_LEFT}px`, right: '0' }}
-              onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-              onPointerMove={(e) => {
-                if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                const box = e.currentTarget.getBoundingClientRect();
-                const x = PICTURE_LEFT + ((e.clientX - box.left) / box.width) * (W - PICTURE_LEFT);
-                update({
-                  ...s(),
-                  compare: {
-                    ...c(),
-                    split: Math.round(Math.max(PICTURE_LEFT + 28, Math.min(W - 28, x))),
-                  },
-                });
-              }}
-            />
-            <div
-              class="pointer-events-none absolute inset-y-0 w-[3px] -translate-x-1/2 bg-white"
-              style={{ left: `${c().split}px`, 'box-shadow': '0 0 6px rgb(0 0 0 / 0.6)' }}
-            />
-            <div
-              class="pointer-events-none absolute top-[220px] flex size-[38px] -translate-x-1/2 items-center justify-center rounded-full bg-white text-[20px] font-semibold text-black"
-              style={{ left: `${c().split}px` }}
-            >
-              ⇆
-            </div>
-            <div
-              class="absolute"
-              style={{
-                left: `${PICTURE_LEFT + 8}px`,
-                top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px`,
-              }}
-            >
-              <KeyHint glyph="A" label={s().slot} />
-            </div>
-            <div
-              class="absolute right-[10px]"
-              data-anchor="compare"
-              style={{ top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px` }}
-            >
-              <KeyHint
-                glyph="B"
-                label={c().b === 'opened' ? 'SAVED' : BASES[c().b as number].name}
-                tap={() =>
-                  update({
-                    ...s(),
-                    picker: { kind: 'compare', at: c().b === 'opened' ? 0 : (c().b as number) + 1 },
-                  })
-                }
-              />
-            </div>
-          </>
-        )}
-      </Show>
-
-      {/* RAW frame strip over top of right picture */}
-      <Show when={s().mode === 'raw' && !s().picker && !s().wbShift.open}>
-        <RawStrip s={s()} update={update} />
-      </Show>
-
-      {/* Left 60px quick-scroll rail + 392px glass scroller */}
+      {/* The editor itself; a sheet pushes it back as the camera's menu does: smaller, a
+          little lower and under a scrim. */}
       <div
-        class="absolute inset-y-0 left-0"
+        class="absolute inset-0"
         style={{
-          width: `${RAIL + SCROLLER}px`,
-          ...(hideColumn() ? { opacity: 0, 'pointer-events': 'none' } : {}),
-          transition: 'opacity 180ms ease-out',
+          transform: s().control
+            ? `translateY(${SHEET.drop * 100}%) scale(${SHEET.scale})`
+            : 'none',
+          transition: `transform ${SHEET.ms}ms ${SHEET.curve}`,
         }}
       >
-        {/* 60px Quick-Scroll Rail */}
-        <div
-          class="absolute inset-y-0 left-0 flex flex-col items-center gap-[3px] overflow-y-auto pt-[6px] pb-[8px]"
-          style={{ ...RAIL_SURFACE, width: `${RAIL}px`, 'scrollbar-width': 'none' }}
-        >
-          <For each={topSections()}>
-            {(sec) => {
-              const isChosen = () => railActive() === sec;
-              const isLit = () => isRailFocused(sec);
-              const dimmed = () => s().filmOnly && SETTING_GROUPS.includes(sec as SettingGroupId);
-              const filmExpanded = () => sec === 'film' && !s().collapsed.film;
-              const topBtn = (compact = false) => (
-                <button
-                  type="button"
-                  aria-label={sec}
-                  class={`relative flex shrink-0 items-center justify-center transition-opacity duration-150 ${compact ? 'size-[38px] rounded-[9px]' : 'size-[42px] rounded-[11px]'}`}
-                  style={{
-                    ...(isLit()
-                      ? { ...SELECTED, 'box-shadow': FOCUS_RING }
-                      : isChosen()
-                        ? SELECTED
-                        : {}),
-                    opacity: dimmed() ? 0.42 : 1,
-                  }}
-                  onClick={() => {
-                    scrollToSection(sec, true);
-                    update(enterSection(s(), sec));
-                  }}
-                >
-                  <RailIcon
-                    id={sec}
-                    color={isChosen() || isLit() ? '#fff' : 'rgb(255 255 255 / 0.6)'}
-                    size={compact ? 21 : 23}
-                  />
-                  <Show when={sec === 'film' && dirtyFilm()}>
-                    <span
-                      class="absolute top-[3px] right-[3px] size-[6px] rounded-full"
-                      style={{ background: AMBER, 'box-shadow': '0 0 0 1.5px #000' }}
-                    />
-                  </Show>
-                </button>
-              );
-              return (
-                <Show when={filmExpanded()} fallback={topBtn(false)}>
-                  <div
-                    class="my-[2px] flex flex-col items-center gap-[2px] rounded-[11px] p-[3px]"
-                    style={RAIL_CAPSULE_STYLE}
-                  >
-                    {topBtn(true)}
-                    <For each={FILM_TOOLS}>
-                      {(tool) => {
-                        const toolChosen = () => railActive() === tool;
-                        const toolLit = () => isRailFocused(tool);
-                        return (
-                          <button
-                            type="button"
-                            aria-label={FILM_TOOL_NAMES[tool]}
-                            class="relative flex size-[36px] shrink-0 items-center justify-center rounded-[9px]"
-                            style={
-                              toolLit()
-                                ? { ...SELECTED, 'box-shadow': FOCUS_RING }
-                                : toolChosen()
-                                  ? SELECTED
-                                  : {}
-                            }
-                            onClick={() => {
-                              scrollToSection(tool, true);
-                              update(enterSection(s(), tool));
-                            }}
-                          >
-                            <RailIcon id={tool} color="rgba(255,255,255,0.9)" size={20} />
-                            <Show when={isFilmToolEdited(s(), tool)}>
-                              <span
-                                class="absolute top-[2px] right-[2px] size-[6px] rounded-full"
-                                style={{ background: AMBER, 'box-shadow': '0 0 0 1.5px #000' }}
-                              />
-                            </Show>
-                          </button>
-                        );
-                      }}
-                    </For>
-                  </div>
-                </Show>
-              );
-            }}
-          </For>
-        </div>
+        {/* Live developed picture */}
+        <Picture
+          film={shown().film}
+          recipe={shown().recipe}
+          filmOnly={s().filmOnly}
+          crop={s().mode === 'raw' ? s().crop : 0}
+          compare={compareTarget()}
+        />
 
-        {/* 2x2 or 3x3 Numbers sheet over scroller */}
-        <Show when={s().numbers}>
-          <NumbersSheet s={s()} update={update} />
-        </Show>
-
-        {/* 308px Scroller (50% total column with 52px rail) */}
-        <Scroller
-          ref={(element) => (scroller = element)}
-          class="absolute inset-y-0 px-[6px]"
-          style={{
-            left: `${RAIL}px`,
-            width: `${SCROLLER}px`,
-            visibility: s().numbers ? 'hidden' : undefined,
-          }}
-        >
-          {/* 1. [if mode === 'raw'] RAW CONVERSION (flush Focal Group in Fujimod, spaced single-stroke tiles in High Contrast / Glass) */}
-          <Show when={s().mode === 'raw'}>
-            <section ref={(el) => (sectionRefs.raw = el)} class="pt-[5px] pb-[6px]">
-              <SectionHeading
-                icon="raw"
-                title="RAW CONVERSION"
-                collapsed={s().collapsed.raw}
-                focused={isHeadingFocused('raw')}
-                onToggle={() => toggleSection('raw')}
-              />
-              <Reveal open={!s().collapsed.raw}>
-                <div
-                  class="flex flex-col"
-                  style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}
-                >
-                  <div
-                    class="flex h-[46px] items-center gap-[8px] px-[10px]"
-                    data-focused={isRawFocused('strip') ? '' : undefined}
-                    style={CELL(isRawFocused('strip'))}
-                    onPointerDown={() => update({ ...s(), focus: { kind: 'raw', item: 'strip' } })}
-                  >
-                    <div class="flex min-w-0 grow flex-col gap-[2px]">
-                      <span class="truncate text-[18px] leading-none font-semibold text-white">
-                        {RAWS[s().crop - 1].name}
-                      </span>
-                      <span class="truncate text-[13px] leading-none text-white/60 tabular-nums">
-                        {RAWS[s().crop - 1].info}
-                      </span>
-                    </div>
-                    <span class="shrink-0 text-[16px] leading-none text-white/70 tabular-nums">
-                      {s().crop}/{RAWS.length}
-                    </span>
-                  </div>
-                  {/* The conversion's settings and actions, as a grid of menu rows: the arrows
-                      move among them and OK opens a row's list. */}
-                  <div class="grid grid-cols-2" style={{ gap: 'var(--m-group-gap)' }}>
-                    <For each={RAW_OPTIONS}>
-                      {(o, k) => (
-                        <MenuTile
-                          label={o.short}
-                          value={o.values[s().raw[k()] ?? 0]}
-                          edited={(s().raw[k()] ?? 0) !== RAW_DEFAULT[k()]}
-                          focused={isRawFocused(k())}
-                          anchor={`raw-${k()}`}
-                          opens
-                          run={() =>
-                            update({
-                              ...s(),
-                              focus: { kind: 'raw', item: k() },
-                              picker: { kind: 'raw-option', index: k(), at: s().raw[k()] ?? 0 },
-                            })
-                          }
-                        />
-                      )}
-                    </For>
-                    <MenuTile
-                      value="REFLECT COND."
-                      focused={isRawFocused('reflect')}
-                      run={() =>
-                        update(
-                          requestReflectShootingCond({
-                            ...s(),
-                            focus: { kind: 'raw', item: 'reflect' },
-                          }),
-                        )
-                      }
-                    />
-                    <MenuTile
-                      value={s().created === s().crop ? 'CREATED' : 'CREATE JPEG'}
-                      focused={isRawFocused('create')}
-                      accent={s().created === s().crop && !isRawFocused('create')}
-                      run={() =>
-                        update({
-                          ...s(),
-                          created: s().crop,
-                          focus: { kind: 'raw', item: 'create' },
-                        })
-                      }
-                    />
-                  </div>
-                </div>
-              </Reveal>
-            </section>
-          </Show>
-
-          {/* 2. CUSTOM SETTINGS: one heading until opened; then the file's menu rows */}
-          <section ref={(el) => (sectionRefs.recipe = el)} class="pt-[4px] pb-[4px]">
-            <SectionHeading
-              icon="recipe"
-              title="CUSTOM SETTINGS"
-              collapsed={s().collapsed.recipe}
-              focused={isHeadingFocused('recipe')}
-              onToggle={() => toggleSection('recipe')}
-              accessory={
-                <Show when={s().collapsed.recipe}>
-                  <span class="flex items-center gap-[6px]">
-                    <SlotBadge slot={s().slot} />
-                    <Show when={dirtyRecipe()}>
-                      <EditedDot />
-                    </Show>
-                  </span>
-                </Show>
-              }
-            />
-            <Reveal open={!s().collapsed.recipe}>
-              <MenuGrid>
-                <MenuTile
-                  wide
-                  label="NAME"
-                  typed
-                  value={
-                    <>
-                      <SlotBadge slot={s().slot} />
-                      {s().recipeName}
-                    </>
-                  }
-                  edited={dirtyRecipe()}
-                  idle={s().recipeProtected}
-                  focused={isRecipeFocused('name')}
-                  opens={!s().recipeProtected}
-                  run={() => runRecipe('name')}
-                />
-                <MenuTile
-                  label="AUTHOR"
-                  typed
-                  value={s().recipeAuthor || '—'}
-                  focused={isRecipeFocused('author')}
-                  opens
-                  run={() => runRecipe('author')}
-                />
-                <MenuTile
-                  label="AUTO UPDATE"
-                  value={AUTO_UPDATE[s().recipeAutoUpdate ? 1 : 0]}
-                  focused={isRecipeFocused('auto')}
-                  anchor="recipe-auto"
-                  opens
-                  run={() => runRecipe('auto')}
-                />
-                <MenuTile
-                  label="MOVE TO"
-                  value={s().slot || 'LIBRARY'}
-                  focused={isRecipeFocused('move')}
-                  anchor="recipe-move"
-                  opens
-                  run={() => runRecipe('move')}
-                />
-                <MenuTile
-                  label="PROTECT"
-                  value={PROTECT[s().recipeProtected ? 1 : 0]}
-                  focused={isRecipeFocused('protect')}
-                  anchor="recipe-protect"
-                  opens
-                  run={() => runRecipe('protect')}
-                />
-                <MenuTile
-                  wide
-                  value="SETTING CONTROL"
-                  focused={isRecipeFocused('control')}
-                  opens
-                  run={() => runRecipe('control')}
-                />
-                <MenuTile
-                  value="SAVE"
-                  idle={!dirtyRecipe() || s().recipeProtected}
-                  focused={isRecipeFocused('save')}
-                  run={() => runRecipe('save')}
-                />
-                <MenuTile
-                  value="SAVE AS NEW"
-                  focused={isRecipeFocused('saveas')}
-                  run={() => runRecipe('saveas')}
-                />
-                <MenuTile
-                  value="RESET"
-                  idle={!dirtyRecipe()}
-                  focused={isRecipeFocused('reset')}
-                  run={() => runRecipe('reset')}
-                />
-                <MenuTile
-                  value="OPEN"
-                  focused={isRecipeFocused('open')}
-                  anchor="open-recipe"
-                  opens
-                  run={() => runRecipe('open')}
-                />
-                <MenuTile
-                  wide
-                  value="SHOW QR CODE"
-                  focused={isRecipeFocused('share')}
-                  run={() => runRecipe('share')}
-                />
-              </MenuGrid>
-            </Reveal>
-          </section>
-
-          {/* 3. FILM SIMULATION: its strip always; opened, the film's file and its tools */}
-          <section ref={(el) => (sectionRefs.film = el)} class="pt-[4px] pb-[4px]">
-            <SectionHeading
-              icon="film"
-              title="FILM SIMULATION"
-              collapsed={s().collapsed.film}
-              focused={isHeadingFocused('film')}
-              onToggle={() => toggleSection('film')}
-              accessory={
-                <Show when={s().collapsed.film && dirtyFilm()}>
-                  <EditedDot />
-                </Show>
-              }
-            />
-
-            <div style={GROUP_CARD_STYLE}>
+        {/* Compare A | B split divider & pills */}
+        <Show when={s().compare}>
+          {(c) => (
+            <>
               <div
-                data-focused={s().focus.kind === 'film-tiles' ? '' : undefined}
-                class="relative flex items-center"
+                class="absolute inset-y-0 touch-none"
+                style={{ left: `${PICTURE_LEFT}px`, right: '0' }}
+                onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+                onPointerMove={(e) => {
+                  if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                  const box = e.currentTarget.getBoundingClientRect();
+                  const x =
+                    PICTURE_LEFT + ((e.clientX - box.left) / box.width) * (W - PICTURE_LEFT);
+                  update({
+                    ...s(),
+                    compare: {
+                      ...c(),
+                      split: Math.round(Math.max(PICTURE_LEFT + 28, Math.min(W - 28, x))),
+                    },
+                  });
+                }}
+              />
+              <div
+                class="pointer-events-none absolute inset-y-0 w-[3px] -translate-x-1/2 bg-white"
+                style={{ left: `${c().split}px`, 'box-shadow': '0 0 6px rgb(0 0 0 / 0.6)' }}
+              />
+              <div
+                class="pointer-events-none absolute top-[220px] flex size-[38px] -translate-x-1/2 items-center justify-center rounded-full bg-white text-[20px] font-semibold text-black"
+                style={{ left: `${c().split}px` }}
+              >
+                ⇆
+              </div>
+              <div
+                class="absolute"
                 style={{
-                  height: `${ROW_H}px`,
-                  'padding-right': `${ROW_INSET.right}px`,
-                  ...(fujimod() ? CELL(s().focus.kind === 'film-tiles') : {}),
+                  left: `${PICTURE_LEFT + 8}px`,
+                  top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px`,
                 }}
               >
-                <div
-                  class="flex shrink-0 items-center justify-center self-stretch"
-                  style={{ width: `${ICON_COL}px` }}
-                  onClick={() => update({ ...s(), focus: { kind: 'film-tiles' } })}
-                >
-                  <Show when={fujimod() && s().filmId !== s().savedFilmId}>
-                    <span class="absolute top-[7px] left-[36px]">
-                      <EditedDot />
-                    </span>
-                  </Show>
-                  <RowIconView
-                    icon={{ stock: 0x5f3 }}
-                    color={s().focus.kind === 'film-tiles' ? '#fff' : 'rgb(255 255 255 / 0.72)'}
-                  />
-                </div>
-                <Choice
-                  items={filmItems()}
-                  value={Math.max(
-                    0,
-                    s().films.findIndex((e) => e.id === s().filmId),
-                  )}
-                  width={controlWidth()}
-                  height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
-                  focused={s().focus.kind === 'film-tiles'}
-                  changed={!fujimod() && s().filmId !== s().savedFilmId}
-                  bare={fujimod()}
-                  pick={(idx) => {
-                    const target = s().films[idx];
-                    if (target)
-                      update(
-                        requestFilmSelect({ ...s(), focus: { kind: 'film-tiles' } }, target.id),
-                      );
-                  }}
-                  onFocus={() => update({ ...s(), focus: { kind: 'film-tiles' } })}
+                <KeyHint glyph="A" label={s().slot} />
+              </div>
+              <div
+                class="absolute right-[10px]"
+                data-anchor="compare"
+                style={{ top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px` }}
+              >
+                <KeyHint
+                  glyph="B"
+                  label={c().b === 'opened' ? 'SAVED' : BASES[c().b as number].name}
+                  tap={() =>
+                    update({
+                      ...s(),
+                      picker: {
+                        kind: 'compare',
+                        at: c().b === 'opened' ? 0 : (c().b as number) + 1,
+                      },
+                    })
+                  }
                 />
               </div>
-            </div>
+            </>
+          )}
+        </Show>
 
-            <Reveal open={!s().collapsed.film}>
-              {/* The film's file: the same grid of menu rows a recipe has. A camera's own
-                  film has no name or author to change. */}
-              <div class="mt-[4px]">
+        {/* RAW frame strip over top of right picture */}
+        <Show when={s().mode === 'raw' && !s().picker && !s().wbShift.open}>
+          <RawStrip s={s()} update={update} />
+        </Show>
+
+        {/* Left 60px quick-scroll rail + 392px glass scroller */}
+        <div
+          class="absolute inset-y-0 left-0"
+          style={{
+            width: `${RAIL + SCROLLER}px`,
+            ...(hideColumn() ? { opacity: 0, 'pointer-events': 'none' } : {}),
+            transition: 'opacity 180ms ease-out',
+          }}
+        >
+          {/* 60px Quick-Scroll Rail */}
+          <div
+            class="absolute inset-y-0 left-0 flex flex-col items-center gap-[3px] overflow-y-auto pt-[6px] pb-[8px]"
+            style={{ ...RAIL_SURFACE, width: `${RAIL}px`, 'scrollbar-width': 'none' }}
+          >
+            <For each={topSections()}>
+              {(sec) => {
+                const isChosen = () => railActive() === sec;
+                const isLit = () => isRailFocused(sec);
+                const dimmed = () => s().filmOnly && SETTING_GROUPS.includes(sec as SettingGroupId);
+                const filmExpanded = () => sec === 'film' && !s().collapsed.film;
+                const topBtn = (compact = false) => (
+                  <button
+                    type="button"
+                    aria-label={sec}
+                    class={`relative flex shrink-0 items-center justify-center transition-opacity duration-150 ${compact ? 'size-[38px] rounded-[9px]' : 'size-[42px] rounded-[11px]'}`}
+                    style={{
+                      ...(isLit()
+                        ? { ...SELECTED, 'box-shadow': FOCUS_RING }
+                        : isChosen()
+                          ? SELECTED
+                          : {}),
+                      opacity: dimmed() ? 0.42 : 1,
+                    }}
+                    onClick={() => {
+                      scrollToSection(sec, true);
+                      update(enterSection(s(), sec));
+                    }}
+                  >
+                    <RailIcon
+                      id={sec}
+                      color={isChosen() || isLit() ? '#fff' : 'rgb(255 255 255 / 0.6)'}
+                      size={compact ? 21 : 23}
+                    />
+                    <Show when={sec === 'film' && dirtyFilm()}>
+                      <span
+                        class="absolute top-[3px] right-[3px] size-[6px] rounded-full"
+                        style={{ background: AMBER, 'box-shadow': '0 0 0 1.5px #000' }}
+                      />
+                    </Show>
+                  </button>
+                );
+                return (
+                  <Show when={filmExpanded()} fallback={topBtn(false)}>
+                    <div
+                      class="my-[2px] flex flex-col items-center gap-[2px] rounded-[11px] p-[3px]"
+                      style={RAIL_CAPSULE_STYLE}
+                    >
+                      {topBtn(true)}
+                      <For each={FILM_TOOLS}>
+                        {(tool) => {
+                          const toolChosen = () => railActive() === tool;
+                          const toolLit = () => isRailFocused(tool);
+                          return (
+                            <button
+                              type="button"
+                              aria-label={FILM_TOOL_NAMES[tool]}
+                              class="relative flex size-[36px] shrink-0 items-center justify-center rounded-[9px]"
+                              style={
+                                toolLit()
+                                  ? { ...SELECTED, 'box-shadow': FOCUS_RING }
+                                  : toolChosen()
+                                    ? SELECTED
+                                    : {}
+                              }
+                              onClick={() => {
+                                scrollToSection(tool, true);
+                                update(enterSection(s(), tool));
+                              }}
+                            >
+                              <RailIcon id={tool} color="rgba(255,255,255,0.9)" size={20} />
+                              <Show when={isFilmToolEdited(s(), tool)}>
+                                <span
+                                  class="absolute top-[2px] right-[2px] size-[6px] rounded-full"
+                                  style={{ background: AMBER, 'box-shadow': '0 0 0 1.5px #000' }}
+                                />
+                              </Show>
+                            </button>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </Show>
+                );
+              }}
+            </For>
+          </div>
+
+          {/* 2x2 or 3x3 Numbers sheet over scroller */}
+          <Show when={s().numbers}>
+            <NumbersSheet s={s()} update={update} />
+          </Show>
+
+          {/* 308px Scroller (50% total column with 52px rail) */}
+          <Scroller
+            ref={(element) => (scroller = element)}
+            class="absolute inset-y-0 px-[6px]"
+            style={{
+              left: `${RAIL}px`,
+              width: `${SCROLLER}px`,
+              visibility: s().numbers ? 'hidden' : undefined,
+            }}
+          >
+            {/* 1. [if mode === 'raw'] RAW CONVERSION (flush Focal Group in Fujimod, spaced single-stroke tiles in High Contrast / Glass) */}
+            <Show when={s().mode === 'raw'}>
+              <section ref={(el) => (sectionRefs.raw = el)} class="pt-[5px] pb-[6px]">
+                <SectionHeading
+                  icon="raw"
+                  title="RAW CONVERSION"
+                  collapsed={s().collapsed.raw}
+                  focused={isHeadingFocused('raw')}
+                  onToggle={() => toggleSection('raw')}
+                />
+                <Reveal open={!s().collapsed.raw}>
+                  <div
+                    class="flex flex-col"
+                    style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}
+                  >
+                    <div
+                      class="flex h-[46px] items-center gap-[8px] px-[10px]"
+                      data-focused={isRawFocused('strip') ? '' : undefined}
+                      style={CELL(isRawFocused('strip'))}
+                      onPointerDown={() =>
+                        update({ ...s(), focus: { kind: 'raw', item: 'strip' } })
+                      }
+                    >
+                      <div class="flex min-w-0 grow flex-col gap-[2px]">
+                        <span class="truncate text-[18px] leading-none font-semibold text-white">
+                          {RAWS[s().crop - 1].name}
+                        </span>
+                        <span class="truncate text-[13px] leading-none text-white/60 tabular-nums">
+                          {RAWS[s().crop - 1].info}
+                        </span>
+                      </div>
+                      <span class="shrink-0 text-[16px] leading-none text-white/70 tabular-nums">
+                        {s().crop}/{RAWS.length}
+                      </span>
+                    </div>
+                    {/* The conversion's settings and actions, as a grid of menu rows: the arrows
+                      move among them and OK opens a row's list. */}
+                    <div class="grid grid-cols-2" style={{ gap: 'var(--m-group-gap)' }}>
+                      <For each={RAW_OPTIONS}>
+                        {(o, k) => (
+                          <MenuTile
+                            label={o.short}
+                            value={o.values[s().raw[k()] ?? 0]}
+                            edited={(s().raw[k()] ?? 0) !== RAW_DEFAULT[k()]}
+                            focused={isRawFocused(k())}
+                            anchor={`raw-${k()}`}
+                            opens
+                            run={() =>
+                              update({
+                                ...s(),
+                                focus: { kind: 'raw', item: k() },
+                                picker: { kind: 'raw-option', index: k(), at: s().raw[k()] ?? 0 },
+                              })
+                            }
+                          />
+                        )}
+                      </For>
+                      <MenuTile
+                        value="REFLECT COND."
+                        focused={isRawFocused('reflect')}
+                        run={() =>
+                          update(
+                            requestReflectShootingCond({
+                              ...s(),
+                              focus: { kind: 'raw', item: 'reflect' },
+                            }),
+                          )
+                        }
+                      />
+                      <MenuTile
+                        value={s().created === s().crop ? 'CREATED' : 'CREATE JPEG'}
+                        focused={isRawFocused('create')}
+                        accent={s().created === s().crop && !isRawFocused('create')}
+                        run={() =>
+                          update({
+                            ...s(),
+                            created: s().crop,
+                            focus: { kind: 'raw', item: 'create' },
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                </Reveal>
+              </section>
+            </Show>
+
+            {/* 2. CUSTOM SETTINGS: one heading until opened; then the file's menu rows */}
+            <section ref={(el) => (sectionRefs.recipe = el)} class="pt-[4px] pb-[4px]">
+              <SectionHeading
+                icon="recipe"
+                title="CUSTOM SETTINGS"
+                collapsed={s().collapsed.recipe}
+                focused={isHeadingFocused('recipe')}
+                onToggle={() => toggleSection('recipe')}
+                accessory={
+                  <Show when={s().collapsed.recipe}>
+                    <span class="flex items-center gap-[6px]">
+                      <SlotBadge slot={s().slot} />
+                      <Show when={dirtyRecipe()}>
+                        <EditedDot />
+                      </Show>
+                    </span>
+                  </Show>
+                }
+              />
+              <Reveal open={!s().collapsed.recipe}>
                 <MenuGrid>
                   <MenuTile
                     wide
                     label="NAME"
                     typed
-                    value={activeFilm().name}
-                    edited={dirtyFilm()}
-                    idle={!activeFilm().isCard}
-                    opens={Boolean(activeFilm().isCard)}
-                    focused={isFilmActionFocused('name')}
-                    run={() =>
-                      update(
-                        press({ ...s(), focus: { kind: 'film-action', action: 'name' } }, 'ok'),
-                      )
+                    value={
+                      <>
+                        <SlotBadge slot={s().slot} />
+                        {s().recipeName}
+                      </>
                     }
+                    edited={dirtyRecipe()}
+                    idle={s().recipeProtected}
+                    focused={isRecipeFocused('name')}
+                    opens={!s().recipeProtected}
+                    run={() => runRecipe('name')}
                   />
                   <MenuTile
                     label="AUTHOR"
                     typed
-                    value={activeFilm().author || (activeFilm().isCard ? '—' : 'FUJIFILM')}
-                    idle={!activeFilm().isCard}
-                    opens={Boolean(activeFilm().isCard)}
-                    focused={isFilmActionFocused('author')}
-                    run={() =>
-                      update(
-                        press({ ...s(), focus: { kind: 'film-action', action: 'author' } }, 'ok'),
-                      )
-                    }
+                    value={s().recipeAuthor || '—'}
+                    focused={isRecipeFocused('author')}
+                    opens
+                    run={() => runRecipe('author')}
                   />
                   <MenuTile
                     label="AUTO UPDATE"
-                    value={AUTO_UPDATE[s().filmAutoUpdate ? 1 : 0]}
-                    focused={isFilmActionFocused('auto')}
-                    anchor="film-auto"
+                    value={AUTO_UPDATE[s().recipeAutoUpdate ? 1 : 0]}
+                    focused={isRecipeFocused('auto')}
+                    anchor="recipe-auto"
                     opens
-                    run={() =>
-                      update(
-                        press({ ...s(), focus: { kind: 'film-action', action: 'auto' } }, 'ok'),
-                      )
-                    }
+                    run={() => runRecipe('auto')}
+                  />
+                  <MenuTile
+                    label="MOVE TO"
+                    value={s().slot || 'LIBRARY'}
+                    focused={isRecipeFocused('move')}
+                    anchor="recipe-move"
+                    opens
+                    run={() => runRecipe('move')}
+                  />
+                  <MenuTile
+                    label="PROTECT"
+                    value={PROTECT[s().recipeProtected ? 1 : 0]}
+                    focused={isRecipeFocused('protect')}
+                    anchor="recipe-protect"
+                    opens
+                    run={() => runRecipe('protect')}
+                  />
+                  <MenuTile
+                    wide
+                    value="SETTING CONTROL"
+                    focused={isRecipeFocused('control')}
+                    opens
+                    run={() => runRecipe('control')}
                   />
                   <MenuTile
                     value="SAVE"
-                    idle={!(dirtyFilm() && activeFilm().isCard)}
-                    focused={isFilmActionFocused('update')}
-                    run={() => update(updateCardFilm(s()))}
+                    idle={!dirtyRecipe() || s().recipeProtected}
+                    focused={isRecipeFocused('save')}
+                    run={() => runRecipe('save')}
                   />
                   <MenuTile
                     value="SAVE AS NEW"
-                    focused={isFilmActionFocused('saveas')}
-                    run={() => update(openSaveFilmKeyboard(s()))}
+                    focused={isRecipeFocused('saveas')}
+                    run={() => runRecipe('saveas')}
                   />
                   <MenuTile
                     value="RESET"
-                    idle={!dirtyFilm()}
-                    focused={isFilmActionFocused('reset')}
-                    run={() => update(resetFilmEdits(s()))}
+                    idle={!dirtyRecipe()}
+                    focused={isRecipeFocused('reset')}
+                    run={() => runRecipe('reset')}
                   />
                   <MenuTile
+                    value="OPEN"
+                    focused={isRecipeFocused('open')}
+                    anchor="open-recipe"
+                    opens
+                    run={() => runRecipe('open')}
+                  />
+                  <MenuTile
+                    wide
                     value="SHOW QR CODE"
-                    focused={isFilmActionFocused('share')}
-                    run={() =>
-                      update({
-                        ...s(),
-                        focus: { kind: 'film-action', action: 'share' },
-                        qr: 'film',
-                      })
-                    }
+                    focused={isRecipeFocused('share')}
+                    run={() => runRecipe('share')}
                   />
                 </MenuGrid>
-              </div>
-              {/* The film's tools, in a well below the surface of the column */}
-              <div
-                class="-mx-[6px] mt-[4px] px-[6px] pt-[8px] pb-[8px]"
-                style={RECESSED_WELL_STYLE}
-              >
-                {/* 3a. TONE CURVE */}
-                <div ref={(el) => (sectionRefs.curve = el)} class="pb-[10px]">
-                  <ToolHeading
-                    tool="curve"
-                    s={s()}
-                    update={update}
-                    focused={isToolHeaderFocused('curve')}
-                  />
+              </Reveal>
+            </section>
 
+            {/* 3. FILM SIMULATION: its strip always; opened, the film's file and its tools */}
+            <section ref={(el) => (sectionRefs.film = el)} class="pt-[4px] pb-[4px]">
+              <SectionHeading
+                icon="film"
+                title="FILM SIMULATION"
+                collapsed={s().collapsed.film}
+                focused={isHeadingFocused('film')}
+                onToggle={() => toggleSection('film')}
+                accessory={
+                  <Show when={s().collapsed.film && dirtyFilm()}>
+                    <EditedDot />
+                  </Show>
+                }
+              />
+
+              <div style={GROUP_CARD_STYLE}>
+                <div
+                  data-focused={s().focus.kind === 'film-tiles' ? '' : undefined}
+                  class="relative flex items-center"
+                  style={{
+                    height: `${ROW_H}px`,
+                    'padding-right': `${ROW_INSET.right}px`,
+                    ...(fujimod() ? CELL(s().focus.kind === 'film-tiles') : {}),
+                  }}
+                >
                   <div
-                    data-focused={isCurveFocused() ? '' : undefined}
-                    class="relative rounded-[11px] p-[4px]"
-                    style={{
-                      background: 'rgba(0,0,0,0.28)',
-                      ...FULL_BLEED,
-                      ...toolFrame(isCurveFocused()),
-                    }}
-                    onClick={() => update({ ...s(), focus: { kind: 'film-curve' } })}
+                    class="flex shrink-0 items-center justify-center self-stretch"
+                    style={{ width: `${ICON_COL}px` }}
+                    onClick={() => update({ ...s(), focus: { kind: 'film-tiles' } })}
                   >
-                    {/* Expand button + ALL | R | G | B channel tabs right inside the curve card */}
-                    <div class="flex items-center justify-between px-[4px] pt-[2px] pb-[2px]">
-                      <button
-                        type="button"
-                        class="flex size-[26px] items-center justify-center rounded-[6px]"
-                        style={{ background: 'rgb(255 255 255 / 0.12)' }}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() =>
-                          update({
-                            ...s(),
-                            focus: { kind: 'film-curve' },
-                            inside: true,
-                            fullCurve: true,
-                          })
-                        }
-                      >
-                        <ExpandIcon />
-                      </button>
-                      <CurveChannelTabs
-                        channel={s().curveChannel}
-                        film={shown().film}
-                        onSelect={(curveChannel) =>
-                          update({ ...s(), curveChannel, focus: { kind: 'film-curve' } })
-                        }
-                      />
-                    </div>
-
-                    <CurveGraph
-                      film={shown().film}
-                      opened={activeFilm().film}
-                      channel={s().curveChannel}
-                      histogram={histogram()}
-                      width={rowWidth() - 8}
-                      height={148}
-                      focus={s().inside && isCurveFocused() ? s().knot : -1}
-                      bend={s().inside && isCurveFocused() && s().bend}
-                      set={(film) => update({ ...s(), film })}
-                      focusKnot={(knot) =>
-                        update({ ...s(), knot, focus: { kind: 'film-curve' }, inside: true })
-                      }
-                      active={s().inside && isCurveFocused()}
+                    <Show when={fujimod() && s().filmId !== s().savedFilmId}>
+                      <span class="absolute top-[7px] left-[36px]">
+                        <EditedDot />
+                      </span>
+                    </Show>
+                    <RowIconView
+                      icon={{ stock: 0x5f3 }}
+                      color={s().focus.kind === 'film-tiles' ? '#fff' : 'rgb(255 255 255 / 0.72)'}
                     />
-                    <div class="h-[20px] px-[6px] pt-[2px] text-[13px] leading-none font-medium text-white/80 tabular-nums">
-                      {s().inside && isCurveFocused()
-                        ? knotReadout(shown().film, s().curveChannel, s().knot, s().bend)
-                        : ''}
-                    </div>
                   </div>
-                </div>
-
-                {/* 3b. CHROMA */}
-                <div
-                  ref={(el) => (sectionRefs.chroma = el)}
-                  class="-mx-[6px] px-[6px] pt-[10px] pb-[8px]"
-                  style={{ 'box-shadow': 'var(--m-subdivider, var(--m-divider))' }}
-                >
-                  <ToolHeading
-                    tool="chroma"
-                    s={s()}
-                    update={update}
-                    focused={isToolHeaderFocused('chroma')}
-                  />
-
-                  <ColorWheel film={shown().film} set={(film) => update({ ...s(), film })} />
-                  <For each={CHROMA_SCALES}>
-                    {(c, k) => (
-                      <div
-                        class="py-[2px]"
-                        style={FULL_BLEED}
-                        data-focused={isChromaFocused(k() as 0 | 1 | 2) ? '' : undefined}
-                      >
-                        <Dial
-                          name={c.name}
-                          value={c.get(shown().film)}
-                          min={c.min}
-                          max={c.max}
-                          step={c.step}
-                          width={rowWidth()}
-                          focused={isChromaFocused(k() as 0 | 1 | 2)}
-                          changed={c.get(s().film) !== c.get(activeFilm().film)}
-                          track={c.track}
-                          onFocus={() =>
-                            update({
-                              ...s(),
-                              focus: { kind: 'film-chroma', row: k() as 0 | 1 | 2 },
-                              inside: false,
-                            })
-                          }
-                          set={(v) =>
-                            update({
-                              ...s(),
-                              focus: { kind: 'film-chroma', row: k() as 0 | 1 | 2 },
-                              film: c.put(s().film, v),
-                            })
-                          }
-                        />
-                      </div>
+                  <Choice
+                    items={filmItems()}
+                    value={Math.max(
+                      0,
+                      s().films.findIndex((e) => e.id === s().filmId),
                     )}
-                  </For>
-                  <ToolRow
-                    name="NUMBERS"
-                    value="2×2"
-                    focused={isChromaFocused(3)}
-                    open={() =>
-                      update({
-                        ...s(),
-                        focus: { kind: 'film-chroma', row: 3 },
-                        numbers: { tool: 'chroma', cell: 0 },
-                      })
-                    }
+                    width={controlWidth()}
+                    height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
+                    focused={s().focus.kind === 'film-tiles'}
+                    changed={!fujimod() && s().filmId !== s().savedFilmId}
+                    bare={fujimod()}
+                    pick={(idx) => {
+                      const target = s().films[idx];
+                      if (target)
+                        update(
+                          requestFilmSelect({ ...s(), focus: { kind: 'film-tiles' } }, target.id),
+                        );
+                    }}
+                    onFocus={() => update({ ...s(), focus: { kind: 'film-tiles' } })}
                   />
                 </div>
+              </div>
 
-                {/* 3c. COLOR MIX */}
+              <Reveal open={!s().collapsed.film}>
+                {/* The film's file: the same grid of menu rows a recipe has. A camera's own
+                  film has no name or author to change. */}
+                <div class="mt-[4px]">
+                  <MenuGrid>
+                    <MenuTile
+                      wide
+                      label="NAME"
+                      typed
+                      value={activeFilm().name}
+                      edited={dirtyFilm()}
+                      idle={!activeFilm().isCard}
+                      opens={Boolean(activeFilm().isCard)}
+                      focused={isFilmActionFocused('name')}
+                      run={() =>
+                        update(
+                          press({ ...s(), focus: { kind: 'film-action', action: 'name' } }, 'ok'),
+                        )
+                      }
+                    />
+                    <MenuTile
+                      label="AUTHOR"
+                      typed
+                      value={activeFilm().author || (activeFilm().isCard ? '—' : 'FUJIFILM')}
+                      idle={!activeFilm().isCard}
+                      opens={Boolean(activeFilm().isCard)}
+                      focused={isFilmActionFocused('author')}
+                      run={() =>
+                        update(
+                          press({ ...s(), focus: { kind: 'film-action', action: 'author' } }, 'ok'),
+                        )
+                      }
+                    />
+                    <MenuTile
+                      label="AUTO UPDATE"
+                      value={AUTO_UPDATE[s().filmAutoUpdate ? 1 : 0]}
+                      focused={isFilmActionFocused('auto')}
+                      anchor="film-auto"
+                      opens
+                      run={() =>
+                        update(
+                          press({ ...s(), focus: { kind: 'film-action', action: 'auto' } }, 'ok'),
+                        )
+                      }
+                    />
+                    <MenuTile
+                      value="SAVE"
+                      idle={!(dirtyFilm() && activeFilm().isCard)}
+                      focused={isFilmActionFocused('update')}
+                      run={() => update(updateCardFilm(s()))}
+                    />
+                    <MenuTile
+                      value="SAVE AS NEW"
+                      focused={isFilmActionFocused('saveas')}
+                      run={() => update(openSaveFilmKeyboard(s()))}
+                    />
+                    <MenuTile
+                      value="RESET"
+                      idle={!dirtyFilm()}
+                      focused={isFilmActionFocused('reset')}
+                      run={() => update(resetFilmEdits(s()))}
+                    />
+                    <MenuTile
+                      value="SHOW QR CODE"
+                      focused={isFilmActionFocused('share')}
+                      run={() =>
+                        update({
+                          ...s(),
+                          focus: { kind: 'film-action', action: 'share' },
+                          qr: 'film',
+                        })
+                      }
+                    />
+                  </MenuGrid>
+                </div>
+                {/* The film's tools, in a well below the surface of the column */}
                 <div
-                  ref={(el) => (sectionRefs.mix = el)}
-                  class="-mx-[6px] px-[6px] pt-[10px] pb-[8px]"
-                  style={{ 'box-shadow': 'var(--m-subdivider, var(--m-divider))' }}
+                  class="-mx-[6px] mt-[4px] px-[6px] pt-[8px] pb-[8px]"
+                  style={RECESSED_WELL_STYLE}
                 >
-                  <ToolHeading
-                    tool="mix"
-                    s={s()}
-                    update={update}
-                    focused={isToolHeaderFocused('mix')}
-                  />
+                  {/* 3a. TONE CURVE */}
+                  <div ref={(el) => (sectionRefs.curve = el)} class="pb-[10px]">
+                    <ToolHeading
+                      tool="curve"
+                      s={s()}
+                      update={update}
+                      focused={isToolHeaderFocused('curve')}
+                    />
 
-                  <Scope
-                    film={shown().film}
-                    crop={s().mode === 'raw' ? s().crop : 0}
-                    chosen={s().primary}
-                    choose={(primary) =>
-                      update({ ...s(), primary, focus: { kind: 'film-mix', row: 0 } })
-                    }
-                    set={(film) => update({ ...s(), film })}
-                  />
-                  <div
-                    data-focused={isMixFocused('chips') ? '' : undefined}
-                    class="my-[2px] flex gap-[4px] rounded-[10px] p-[4px]"
-                    style={{ ...FULL_BLEED, ...TRACK(isMixFocused('chips')) }}
-                    onPointerDown={() =>
-                      update({ ...s(), focus: { kind: 'film-mix', row: 'chips' } })
-                    }
-                  >
-                    <For each={MIX}>
-                      {(mix, p) => (
+                    <div
+                      data-focused={isCurveFocused() ? '' : undefined}
+                      class="relative rounded-[11px] p-[4px]"
+                      style={{
+                        background: 'rgba(0,0,0,0.28)',
+                        ...FULL_BLEED,
+                        ...toolFrame(isCurveFocused()),
+                      }}
+                      onClick={() => update({ ...s(), focus: { kind: 'film-curve' } })}
+                    >
+                      {/* Expand button + ALL | R | G | B channel tabs right inside the curve card */}
+                      <div class="flex items-center justify-between px-[4px] pt-[2px] pb-[2px]">
                         <button
                           type="button"
-                          class="flex h-[34px] flex-1 items-center justify-center gap-[5px] rounded-[8px] text-[16px] leading-none font-medium"
-                          style={
-                            s().primary === p() ? CHOSEN : { color: 'rgb(255 255 255 / 0.75)' }
-                          }
+                          class="flex size-[26px] items-center justify-center rounded-[6px]"
+                          style={{ background: 'rgb(255 255 255 / 0.12)' }}
+                          onPointerDown={(e) => e.stopPropagation()}
                           onClick={() =>
                             update({
                               ...s(),
-                              primary: p(),
-                              focus: { kind: 'film-mix', row: 'chips' },
+                              focus: { kind: 'film-curve' },
+                              inside: true,
+                              fullCurve: true,
                             })
                           }
                         >
-                          <Swatch film={shown().film} mix={p()} />
-                          {mix.name}
+                          <ExpandIcon />
                         </button>
-                      )}
-                    </For>
+                        <CurveChannelTabs
+                          channel={s().curveChannel}
+                          film={shown().film}
+                          onSelect={(curveChannel) =>
+                            update({ ...s(), curveChannel, focus: { kind: 'film-curve' } })
+                          }
+                        />
+                      </div>
+
+                      <CurveGraph
+                        film={shown().film}
+                        opened={activeFilm().film}
+                        channel={s().curveChannel}
+                        histogram={histogram()}
+                        width={rowWidth() - 8}
+                        height={148}
+                        focus={s().inside && isCurveFocused() ? s().knot : -1}
+                        bend={s().inside && isCurveFocused() && s().bend}
+                        set={(film) => update({ ...s(), film })}
+                        focusKnot={(knot) =>
+                          update({ ...s(), knot, focus: { kind: 'film-curve' }, inside: true })
+                        }
+                        active={s().inside && isCurveFocused()}
+                      />
+                      <div class="h-[20px] px-[6px] pt-[2px] text-[13px] leading-none font-medium text-white/80 tabular-nums">
+                        {s().inside && isCurveFocused()
+                          ? knotReadout(shown().film, s().curveChannel, s().knot, s().bend)
+                          : ''}
+                      </div>
+                    </div>
                   </div>
-                  <For each={[0, 1] as const}>
-                    {(k) => {
-                      const c = () => mixScales(s().primary)[k];
-                      return (
+
+                  {/* 3b. CHROMA */}
+                  <div
+                    ref={(el) => (sectionRefs.chroma = el)}
+                    class="-mx-[6px] px-[6px] pt-[10px] pb-[8px]"
+                    style={{ 'box-shadow': 'var(--m-subdivider, var(--m-divider))' }}
+                  >
+                    <ToolHeading
+                      tool="chroma"
+                      s={s()}
+                      update={update}
+                      focused={isToolHeaderFocused('chroma')}
+                    />
+
+                    <ColorWheel film={shown().film} set={(film) => update({ ...s(), film })} />
+                    <For each={CHROMA_SCALES}>
+                      {(c, k) => (
                         <div
                           class="py-[2px]"
                           style={FULL_BLEED}
-                          data-focused={isMixFocused(k) ? '' : undefined}
+                          data-focused={isChromaFocused(k() as 0 | 1 | 2) ? '' : undefined}
                         >
                           <Dial
-                            name={c().name}
-                            value={c().get(shown().film)}
-                            min={c().min}
-                            max={c().max}
-                            step={c().step}
+                            name={c.name}
+                            value={c.get(shown().film)}
+                            min={c.min}
+                            max={c.max}
+                            step={c.step}
                             width={rowWidth()}
-                            focused={isMixFocused(k)}
-                            changed={c().get(s().film) !== c().get(activeFilm().film)}
-                            track={c().track}
+                            focused={isChromaFocused(k() as 0 | 1 | 2)}
+                            changed={c.get(s().film) !== c.get(activeFilm().film)}
+                            track={c.track}
                             onFocus={() =>
-                              update({ ...s(), focus: { kind: 'film-mix', row: k }, inside: false })
+                              update({
+                                ...s(),
+                                focus: { kind: 'film-chroma', row: k() as 0 | 1 | 2 },
+                                inside: false,
+                              })
                             }
                             set={(v) =>
                               update({
                                 ...s(),
-                                focus: { kind: 'film-mix', row: k },
-                                film: c().put(s().film, v),
+                                focus: { kind: 'film-chroma', row: k() as 0 | 1 | 2 },
+                                film: c.put(s().film, v),
                               })
                             }
                           />
                         </div>
-                      );
-                    }}
-                  </For>
-                  <ToolRow
-                    name="NUMBERS"
-                    value="3×3"
-                    focused={isMixFocused('numbers')}
-                    open={() =>
-                      update({
-                        ...s(),
-                        focus: { kind: 'film-mix', row: 'numbers' },
-                        numbers: { tool: 'mix', cell: 1 },
-                      })
-                    }
-                  />
-                </div>
-
-                {/* 3d. LUMA SAT */}
-                <div
-                  ref={(el) => (sectionRefs.luma = el)}
-                  class="-mx-[6px] px-[6px] pt-[10px] pb-[8px]"
-                  style={{ 'box-shadow': 'var(--m-subdivider, var(--m-divider))' }}
-                >
-                  <ToolHeading
-                    tool="luma"
-                    s={s()}
-                    update={update}
-                    focused={isToolHeaderFocused('luma')}
-                  />
-
-                  <div
-                    data-focused={isLumaFocused() ? '' : undefined}
-                    class="rounded-[11px] p-[6px]"
-                    style={{
-                      background: 'rgba(0,0,0,0.28)',
-                      ...FULL_BLEED,
-                      ...toolFrame(isLumaFocused()),
-                    }}
-                    onClick={() => update({ ...s(), focus: { kind: 'film-luma' } })}
-                  >
-                    <ToneGraph
-                      film={shown().film}
-                      opened={activeFilm().film}
-                      width={rowWidth() - 12}
-                      height={132}
-                      band={s().band}
-                      inside={s().inside && isLumaFocused()}
-                      set={(film) => update({ ...s(), film })}
-                      focusBand={(band) =>
-                        update({ ...s(), band, focus: { kind: 'film-luma' }, inside: true })
+                      )}
+                    </For>
+                    <ToolRow
+                      name="NUMBERS"
+                      value="2×2"
+                      focused={isChromaFocused(3)}
+                      open={() =>
+                        update({
+                          ...s(),
+                          focus: { kind: 'film-chroma', row: 3 },
+                          numbers: { tool: 'chroma', cell: 0 },
+                        })
                       }
                     />
-                    <div class="h-[20px] px-[4px] pt-[4px] text-[13px] leading-none font-medium text-white/80 tabular-nums">
-                      {s().inside && isLumaFocused()
-                        ? `${BAND_NAMES[s().band]} · ${signed(s().film.bands[s().band])}%`
-                        : ''}
+                  </div>
+
+                  {/* 3c. COLOR MIX */}
+                  <div
+                    ref={(el) => (sectionRefs.mix = el)}
+                    class="-mx-[6px] px-[6px] pt-[10px] pb-[8px]"
+                    style={{ 'box-shadow': 'var(--m-subdivider, var(--m-divider))' }}
+                  >
+                    <ToolHeading
+                      tool="mix"
+                      s={s()}
+                      update={update}
+                      focused={isToolHeaderFocused('mix')}
+                    />
+
+                    <Scope
+                      film={shown().film}
+                      crop={s().mode === 'raw' ? s().crop : 0}
+                      chosen={s().primary}
+                      choose={(primary) =>
+                        update({ ...s(), primary, focus: { kind: 'film-mix', row: 0 } })
+                      }
+                      set={(film) => update({ ...s(), film })}
+                    />
+                    <div
+                      data-focused={isMixFocused('chips') ? '' : undefined}
+                      class="my-[2px] flex gap-[4px] rounded-[10px] p-[4px]"
+                      style={{ ...FULL_BLEED, ...TRACK(isMixFocused('chips')) }}
+                      onPointerDown={() =>
+                        update({ ...s(), focus: { kind: 'film-mix', row: 'chips' } })
+                      }
+                    >
+                      <For each={MIX}>
+                        {(mix, p) => (
+                          <button
+                            type="button"
+                            class="flex h-[34px] flex-1 items-center justify-center gap-[5px] rounded-[8px] text-[16px] leading-none font-medium"
+                            style={
+                              s().primary === p() ? CHOSEN : { color: 'rgb(255 255 255 / 0.75)' }
+                            }
+                            onClick={() =>
+                              update({
+                                ...s(),
+                                primary: p(),
+                                focus: { kind: 'film-mix', row: 'chips' },
+                              })
+                            }
+                          >
+                            <Swatch film={shown().film} mix={p()} />
+                            {mix.name}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                    <For each={[0, 1] as const}>
+                      {(k) => {
+                        const c = () => mixScales(s().primary)[k];
+                        return (
+                          <div
+                            class="py-[2px]"
+                            style={FULL_BLEED}
+                            data-focused={isMixFocused(k) ? '' : undefined}
+                          >
+                            <Dial
+                              name={c().name}
+                              value={c().get(shown().film)}
+                              min={c().min}
+                              max={c().max}
+                              step={c().step}
+                              width={rowWidth()}
+                              focused={isMixFocused(k)}
+                              changed={c().get(s().film) !== c().get(activeFilm().film)}
+                              track={c().track}
+                              onFocus={() =>
+                                update({
+                                  ...s(),
+                                  focus: { kind: 'film-mix', row: k },
+                                  inside: false,
+                                })
+                              }
+                              set={(v) =>
+                                update({
+                                  ...s(),
+                                  focus: { kind: 'film-mix', row: k },
+                                  film: c().put(s().film, v),
+                                })
+                              }
+                            />
+                          </div>
+                        );
+                      }}
+                    </For>
+                    <ToolRow
+                      name="NUMBERS"
+                      value="3×3"
+                      focused={isMixFocused('numbers')}
+                      open={() =>
+                        update({
+                          ...s(),
+                          focus: { kind: 'film-mix', row: 'numbers' },
+                          numbers: { tool: 'mix', cell: 1 },
+                        })
+                      }
+                    />
+                  </div>
+
+                  {/* 3d. LUMA SAT */}
+                  <div
+                    ref={(el) => (sectionRefs.luma = el)}
+                    class="-mx-[6px] px-[6px] pt-[10px] pb-[8px]"
+                    style={{ 'box-shadow': 'var(--m-subdivider, var(--m-divider))' }}
+                  >
+                    <ToolHeading
+                      tool="luma"
+                      s={s()}
+                      update={update}
+                      focused={isToolHeaderFocused('luma')}
+                    />
+
+                    <div
+                      data-focused={isLumaFocused() ? '' : undefined}
+                      class="rounded-[11px] p-[6px]"
+                      style={{
+                        background: 'rgba(0,0,0,0.28)',
+                        ...FULL_BLEED,
+                        ...toolFrame(isLumaFocused()),
+                      }}
+                      onClick={() => update({ ...s(), focus: { kind: 'film-luma' } })}
+                    >
+                      <ToneGraph
+                        film={shown().film}
+                        opened={activeFilm().film}
+                        width={rowWidth() - 12}
+                        height={132}
+                        band={s().band}
+                        inside={s().inside && isLumaFocused()}
+                        set={(film) => update({ ...s(), film })}
+                        focusBand={(band) =>
+                          update({ ...s(), band, focus: { kind: 'film-luma' }, inside: true })
+                        }
+                      />
+                      <div class="h-[20px] px-[4px] pt-[4px] text-[13px] leading-none font-medium text-white/80 tabular-nums">
+                        {s().inside && isLumaFocused()
+                          ? `${BAND_NAMES[s().band]} · ${signed(s().film.bands[s().band])}%`
+                          : ''}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            </Reveal>
-          </section>
+              </Reveal>
+            </section>
 
-          {/* 4-7. LIGHT, COLOR, DETAIL, EFFECTS */}
-          <For each={SETTING_GROUPS}>
-            {(group) => (
-              <section
-                ref={(el) => (sectionRefs[group] = el)}
-                class="pt-[4px] pb-[4px] transition-opacity duration-150"
-                style={{ opacity: s().filmOnly ? 0.42 : 1 }}
-              >
-                <SectionHeading
-                  icon={group}
-                  title={SETTING_GROUP_TITLES[group]}
-                  collapsed={s().collapsed[group]}
-                  focused={isHeadingFocused(group)}
-                  onToggle={() => toggleSection(group)}
-                />
-                <Reveal open={!s().collapsed[group]}>
-                  <div style={GROUP_CARD_STYLE}>
-                    <For each={rowsByIcon(group)}>
-                      {(rows) => (
-                        <For each={rows}>
-                          {(setting, i) => (
-                            <SettingRow
-                              setting={setting}
-                              first={i() === 0}
-                              s={s()}
-                              update={update}
-                            />
-                          )}
-                        </For>
-                      )}
-                    </For>
-                  </div>
-                </Reveal>
-              </section>
-            )}
-          </For>
+            {/* 4-7. LIGHT, COLOR, DETAIL, EFFECTS */}
+            <For each={SETTING_GROUPS}>
+              {(group) => (
+                <section
+                  ref={(el) => (sectionRefs[group] = el)}
+                  class="pt-[4px] pb-[4px] transition-opacity duration-150"
+                  style={{ opacity: s().filmOnly ? 0.42 : 1 }}
+                >
+                  <SectionHeading
+                    icon={group}
+                    title={SETTING_GROUP_TITLES[group]}
+                    collapsed={s().collapsed[group]}
+                    focused={isHeadingFocused(group)}
+                    onToggle={() => toggleSection(group)}
+                  />
+                  <Reveal open={!s().collapsed[group]}>
+                    <div style={GROUP_CARD_STYLE}>
+                      <For each={rowsByIcon(group)}>
+                        {(rows) => (
+                          <For each={rows}>
+                            {(setting, i) => (
+                              <SettingRow
+                                setting={setting}
+                                first={i() === 0}
+                                s={s()}
+                                update={update}
+                              />
+                            )}
+                          </For>
+                        )}
+                      </For>
+                    </div>
+                  </Reveal>
+                </section>
+              )}
+            </For>
 
-          <div class="h-[180px]" />
-        </Scroller>
-      </div>
-
-      {/* The caption over the picture: the focused row's name, and its value where the row
-          shows artwork instead of words */}
-      <Show
-        when={
-          !s().compare &&
-          !s().wbShift.open &&
-          !s().fullCurve &&
-          !s().keyboard &&
-          !s().pad &&
-          !s().switchModal &&
-          !s().reflectModal &&
-          !s().picker &&
-          !s().qr &&
-          !s().control &&
-          hudTitle()
-        }
-      >
-        <Card
-          class="absolute flex flex-col items-start gap-[6px] px-[10px] py-[8px]"
-          style={{
-            left: `${PICTURE_LEFT + 10}px`,
-            top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px`,
-            'max-width': `${W - PICTURE_LEFT - 20}px`,
-          }}
-        >
-          <span class={`font-medium tracking-[0.07em] whitespace-nowrap ${NOTE}`}>
-            {hudTitle()}
-          </span>
-          <Show when={hudValue()}>
-            {(v) => (
-              <span
-                class={`flex items-center gap-[6px] font-normal whitespace-nowrap ${FINE}`}
-                style={{ color: 'rgb(255 255 255 / 0.78)' }}
-              >
-                <Show when={hudEdited()}>
-                  <EditedDot />
-                </Show>
-                {v()}
-              </span>
-            )}
-          </Show>
-        </Card>
-      </Show>
-
-      {/* Key hints: every one in the same place, at the picture's bottom right */}
-      <Show
-        when={
-          !s().wbShift.open &&
-          !s().picker &&
-          !s().keyboard &&
-          !s().pad &&
-          !s().switchModal &&
-          !s().reflectModal &&
-          !s().qr &&
-          !s().control
-        }
-      >
-        <div class="absolute right-[10px] bottom-[10px] flex flex-col items-end gap-[6px]">
-          <Show when={okLabel()}>
-            {(label) => <KeyHint glyph="OK" label={label()} tap={() => update(press(s(), 'ok'))} />}
-          </Show>
-          <Show when={!s().fullCurve}>
-            <div class="flex gap-[6px]">
-              <Show when={focusedSetting()?.id === 'wb' && !s().compare}>
-                <KeyHint
-                  glyph="Fn"
-                  label="WB SHIFT"
-                  tap={() =>
-                    update({
-                      ...s(),
-                      filmOnly: false,
-                      wbShift: { open: true, from: [s().recipe.shiftR, s().recipe.shiftB] },
-                    })
-                  }
-                />
-              </Show>
-              <Show when={(isInFilmArea(s().focus) || s().filmOnly) && !s().compare}>
-                <KeyHint
-                  glyph="Fn"
-                  label="FILM ONLY"
-                  accent={s().filmOnly}
-                  tap={() => update({ ...s(), filmOnly: !s().filmOnly })}
-                />
-              </Show>
-              <KeyHint
-                glyph="Q"
-                label="A|B"
-                accent={Boolean(s().compare)}
-                tap={() => update(press(s(), 'q'))}
-              />
-              <KeyHint
-                glyph="▶"
-                label={s().mode === 'raw' ? 'LIVE' : 'RAW'}
-                accent={s().mode === 'raw'}
-                tap={() => update(press(s(), 'play'))}
-              />
-            </div>
-          </Show>
+            <div class="h-[180px]" />
+          </Scroller>
         </div>
-      </Show>
+
+        {/* The caption over the picture: the focused row's name, and its value where the row
+          shows artwork instead of words */}
+        <Show
+          when={
+            !s().compare &&
+            !s().wbShift.open &&
+            !s().fullCurve &&
+            !s().keyboard &&
+            !s().pad &&
+            !s().switchModal &&
+            !s().reflectModal &&
+            !s().picker &&
+            !s().qr &&
+            !s().control &&
+            hudTitle()
+          }
+        >
+          <Card
+            class="absolute flex flex-col items-start gap-[6px] px-[10px] py-[8px]"
+            style={{
+              left: `${PICTURE_LEFT + 10}px`,
+              top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px`,
+              'max-width': `${W - PICTURE_LEFT - 20}px`,
+            }}
+          >
+            <span class={`font-medium tracking-[0.07em] whitespace-nowrap ${NOTE}`}>
+              {hudTitle()}
+            </span>
+            <Show when={hudValue()}>
+              {(v) => (
+                <span
+                  class={`flex items-center gap-[6px] font-normal whitespace-nowrap ${FINE}`}
+                  style={{ color: 'rgb(255 255 255 / 0.78)' }}
+                >
+                  <Show when={hudEdited()}>
+                    <EditedDot />
+                  </Show>
+                  {v()}
+                </span>
+              )}
+            </Show>
+          </Card>
+        </Show>
+
+        {/* Key hints: every one in the same place, at the picture's bottom right */}
+        <Show
+          when={
+            !s().wbShift.open &&
+            !s().picker &&
+            !s().keyboard &&
+            !s().pad &&
+            !s().switchModal &&
+            !s().reflectModal &&
+            !s().qr &&
+            !s().control
+          }
+        >
+          <div class="absolute right-[10px] bottom-[10px] flex flex-col items-end gap-[6px]">
+            <Show when={okLabel()}>
+              {(label) => (
+                <KeyHint glyph="OK" label={label()} tap={() => update(press(s(), 'ok'))} />
+              )}
+            </Show>
+            <Show when={!s().fullCurve}>
+              <div class="flex gap-[6px]">
+                <Show when={focusedSetting()?.id === 'wb' && !s().compare}>
+                  <KeyHint
+                    glyph="Fn"
+                    label="WB SHIFT"
+                    tap={() =>
+                      update({
+                        ...s(),
+                        filmOnly: false,
+                        wbShift: { open: true, from: [s().recipe.shiftR, s().recipe.shiftB] },
+                      })
+                    }
+                  />
+                </Show>
+                <Show when={(isInFilmArea(s().focus) || s().filmOnly) && !s().compare}>
+                  <KeyHint
+                    glyph="Fn"
+                    label="FILM ONLY"
+                    accent={s().filmOnly}
+                    tap={() => update({ ...s(), filmOnly: !s().filmOnly })}
+                  />
+                </Show>
+                <KeyHint
+                  glyph="Q"
+                  label="A|B"
+                  accent={Boolean(s().compare)}
+                  tap={() => update(press(s(), 'q'))}
+                />
+                <KeyHint
+                  glyph="▶"
+                  label={s().mode === 'raw' ? 'LIVE' : 'RAW'}
+                  accent={s().mode === 'raw'}
+                  tap={() => update(press(s(), 'play'))}
+                />
+              </div>
+            </Show>
+          </div>
+        </Show>
+      </div>
 
       {/* WB SHIFT 2D flyout */}
       <Show when={s().wbShift.open}>
@@ -2220,9 +2286,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
       </Show>
 
       {/* SETTING CONTROL: the camera's menu as a sheet over the editor */}
-      <Show when={s().control}>
-        <SettingControlSheet s={s()} update={update} />
-      </Show>
+      <SettingControlSheet s={s()} update={update} />
 
       {/* Pickers (copy-source, open recipe, compare B, RAW option, setting list) */}
       <Show when={s().picker}>
@@ -2323,7 +2387,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           return (
             <AnchoredFlyOut
               anchor={anchor()}
-              left={p().kind === 'control' ? 380 : PICTURE_LEFT}
+              left={p().kind === 'control' ? W : PICTURE_LEFT}
               height={flyOutListHeight(options().length)}
             >
               <div class="flex min-h-0 grow flex-col">
