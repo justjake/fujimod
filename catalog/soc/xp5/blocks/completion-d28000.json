@@ -1,0 +1,46 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "completion-d28000",
+  "base": 4291985408,
+  "size": 4096,
+  "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "irq",
+      "line": 220
+    }
+  ],
+  "device": {
+    "model": "completion",
+    "fixed_words": [
+      {
+        "offset": 0,
+        "value": 1
+      }
+    ],
+    "starts": [
+      {
+        "offset": 4,
+        "mask": 1
+      }
+    ],
+    "completion": [
+      {
+        "offset": 4,
+        "clear": 1
+      }
+    ],
+    "irq_pulse": true,
+    "delay_ticks": 200000,
+    "basis": "completion handshake without an acknowledge word: +0 bit 0 reports ready, +4 bit 0 starts, and the interrupt is the only completion"
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xm5-130"
+      ]
+    }
+  ]
+}
