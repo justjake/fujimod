@@ -215,6 +215,19 @@ impl Machine {
         Ok(())
     }
 
+    /// Whether the installed protections match the tracker, so a run can
+    /// start without parking every vCPU.
+    pub(super) fn code_watches_current(&self, tracker: &CodeTracker) -> bool {
+        let revision = tracker.watch_revision();
+        revision == 0
+            || self
+                .code_watches
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .revision
+                == Some(revision)
+    }
+
     pub(super) fn is_code_page(&self, address: u64) -> bool {
         self.code_watches
             .lock()
