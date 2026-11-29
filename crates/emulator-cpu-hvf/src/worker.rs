@@ -695,6 +695,9 @@ struct Processor {
     /// Upper bound on the count a guest could have read in a previous run.
     virtual_counter_floor: u64,
     reply: mpsc::SyncSender<Result<Value, String>>,
+    /// Host-only diagnostic: with `FUJIMOD_ACCESS_HISTOGRAM` set, device
+    /// reads served in place, by physical address and PC.
+    fast_read_histogram: std::cell::RefCell<Option<std::collections::HashMap<(u64, u64), u64>>>,
 }
 impl Processor {
     fn create(
@@ -740,6 +743,9 @@ impl Processor {
             timebase,
             virtual_counter_floor: 0,
             reply,
+            fast_read_histogram: std::cell::RefCell::new(
+                std::env::var_os("FUJIMOD_ACCESS_HISTOGRAM").map(|_| Default::default()),
+            ),
         };
         unsafe {
             ffi::check(
@@ -1364,10 +1370,17 @@ impl Processor {
             return Ok(None);
         }
         let offset = window.offset + (address - window.base);
-        Ok(window
+        let value = window
             .reads
             .iter()
-            .find_map(|read| read.read_at(offset, u32::from(transfer.size), tick)))
+            .find_map(|read| read.read_at(offset, u32::from(transfer.size), tick));
+        if value.is_some()
+            && let Some(histogram) = self.fast_read_histogram.borrow_mut().as_mut()
+        {
+            let pc = self.reg(ffi::PC).unwrap_or(0);
+            *histogram.entry((address, pc)).or_default() += 1;
+        }
+        Ok(value)
     }
 
     fn write_mmio_load(&self, transfer: &MmioTransfer, raw: u64) -> Result<(), String> {
@@ -1890,6 +1903,18 @@ impl Processor {
 }
 impl Drop for Processor {
     fn drop(&mut self) {
+        if let Some(histogram) = self.fast_read_histogram.get_mut().take() {
+            let mut rows: Vec<_> = histogram.into_iter().collect();
+            rows.sort_by_key(|&(key, n)| (std::cmp::Reverse(n), key));
+            let total: u64 = rows.iter().map(|(_, n)| n).sum();
+            eprintln!("FUJIMOD fast read histogram: vCPU {} served {total} device reads in place", self.cpu);
+            for ((address, pc), n) in rows.into_iter().take(12) {
+                eprintln!(
+                    "FUJIMOD fast read histogram: vCPU {} read {address:#x} pc={pc:#x} count={n}",
+                    self.cpu
+                );
+            }
+        }
         self.vm
             .monitors
             .lock()
