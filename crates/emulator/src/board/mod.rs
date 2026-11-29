@@ -3745,6 +3745,17 @@ impl State {
         })
     }
 
+    /// After an M-profile device access: an exception it made ready is taken
+    /// before the next instruction, so the run ends after this one.
+    fn stop_for_exception(&mut self, cpu: &dyn Cpu, core: usize) -> Result<(), String> {
+        if let Some(p) = self.mprofile[core].as_mut()
+            && p.exception_ready(cpu)?
+            && let Some(entered) = cpu.instruction_progress()
+        {
+            cpu.tighten_instruction_limit(entered)?;
+        }
+        Ok(())
+    }
     /// An M-profile System Control Space access from translated code, when
     /// nothing observes device accesses one by one.
     fn system_access_in_place(
@@ -3811,6 +3822,7 @@ impl State {
             self.push_pins(cpus)?;
             self.settle_after_pin_push(core)?;
             self.tighten(&*cpus[core], core)?;
+            self.stop_for_exception(&*cpus[core], core)?;
             return Ok(result);
         }
         if let Some(g) = &mut self.interrupts
@@ -3857,6 +3869,7 @@ impl State {
             self.poll_round_a64(&*cpus[core], core, pc, address, size, result, poll64)?;
         }
         self.tighten(&*cpus[core], core)?;
+        self.stop_for_exception(&*cpus[core], core)?;
         if cpus[core].supports_projected_device_reads() {
             cpus[core].set_device_read_anchor(self.device_read_anchor(core));
         }

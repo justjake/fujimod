@@ -663,15 +663,19 @@ impl Profile {
         if !self.pending() {
             return Some((0, false));
         }
-        let preempts = self
-            .nvic
-            .next(
-                get(cpu, special(arm::Register::Primask)).ok()?,
-                get(cpu, special(arm::Register::Basepri)).ok()?,
-                get(cpu, special(arm::Register::Faultmask)).ok()?,
-            )
-            .is_some();
-        (!preempts).then_some((0, true))
+        (!self.exception_ready(cpu).ok()?).then_some((0, true))
+    }
+    /// Whether a pending exception preempts before the next instruction.
+    pub fn exception_ready(&mut self, cpu: &dyn Cpu) -> Result<bool, String> {
+        Ok(self.pending()
+            && self
+                .nvic
+                .next(
+                    get(cpu, special(arm::Register::Primask))?,
+                    get(cpu, special(arm::Register::Basepri))?,
+                    get(cpu, special(arm::Register::Faultmask))?,
+                )
+                .is_some())
     }
     pub fn access(
         &mut self,
