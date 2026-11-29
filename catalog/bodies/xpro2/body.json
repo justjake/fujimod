@@ -150,7 +150,8 @@
             "offset": 428,
             "value": 1021
           }
-        ]
+        ],
+        "section_table": true
       },
       "sub_cpu": {
         "basis": "The X-Pro2 research profiles in FujiMod PR #429 model the sub-CPU on serial port 2 and supply normal power-on code 0x10. Other registers use the model's default values.",
