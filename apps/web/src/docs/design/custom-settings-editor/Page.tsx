@@ -36,7 +36,7 @@ const REVIEW_STATES: { id: string; title: string; state: UnifiedState }[] = [
   },
   {
     id: 'setting-control',
-    title: "Setting control: the camera's menu as a sheet over the editor",
+    title: "Setting control: the camera's menu as a sheet from the right",
     state: createInitialState({
       collapsed: { ...ALL_OPEN, film: true },
       focus: { kind: 'recipe', item: 'control' },
