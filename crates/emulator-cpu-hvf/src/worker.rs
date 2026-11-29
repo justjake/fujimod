@@ -1763,15 +1763,37 @@ impl Processor {
         }
         Ok(mach_nanoseconds(time, self.timebase))
     }
-    /// Progress is the vCPU's execution time plus the poll rounds it skipped.
+    /// Fixed windows charge worker CPU time so servicing a synchronous device
+    /// access advances the processor clock. A parked thread uses no CPU time.
+    fn interactive_time(&self, use_worker_clock: bool) -> Result<u64, ExecutionError> {
+        if use_worker_clock {
+            let elapsed = unsafe { ffi::clock_gettime_nsec_np(ffi::CLOCK_THREAD_CPUTIME_ID) };
+            if elapsed == 0 {
+                return Err(format!(
+                    "read HVF worker CPU time: {}",
+                    std::io::Error::last_os_error()
+                )
+                .into());
+            }
+            return Ok(elapsed);
+        }
+        self.exec_time()
+    }
+
+    /// Progress charges the execution clock and any proven skipped rounds.
     fn update_interactive_progress(
         &self,
         started: u64,
         scale: u64,
         skipped: u64,
+        use_worker_clock: bool,
     ) -> Result<u64, ExecutionError> {
-        let progress = host_to_guest_ns(self.exec_time()?.saturating_sub(started), scale)
-            .saturating_add(skipped);
+        let progress = host_to_guest_ns(
+            self.interactive_time(use_worker_clock)?
+                .saturating_sub(started),
+            scale,
+        )
+        .saturating_add(skipped);
         self.shared.progress.fetch_max(progress, Ordering::Relaxed);
         Ok(progress)
     }
@@ -1961,8 +1983,12 @@ impl Processor {
         let limit = request.instructions.map(|n| n as u64).unwrap_or(u64::MAX);
         self.shared.limit.store(limit, Ordering::Release);
 
-        let started = self.exec_time()?;
-        // Cumulative vCPU execution time changes only across a native run.
+        // Synchronous MMIO uses the same worker as the guest instructions.
+        let use_worker_clock = self
+            .fast_windows
+            .iter()
+            .any(|window| window.shared.is_some());
+        let started = self.interactive_time(use_worker_clock)?;
         let mut progress = 0;
         let mut skipped = 0;
         self.poll = None;
@@ -2007,7 +2033,8 @@ impl Processor {
                 self.virtual_counter_floor =
                     unsafe { ffi::mach_absolute_time() }.wrapping_sub(offset);
             }
-            progress = self.update_interactive_progress(started, scale, skipped)?;
+            progress =
+                self.update_interactive_progress(started, scale, skipped, use_worker_clock)?;
             let exit = unsafe { *self.exit };
             if self.shared.stop.load(Ordering::Acquire) {
                 return Ok(Exit::Stopped);
@@ -2116,7 +2143,12 @@ impl Processor {
                         return Ok(Exit::Trap(trap));
                     }
                     if code_write {
-                        progress = self.update_interactive_progress(started, scale, skipped)?;
+                        progress = self.update_interactive_progress(
+                            started,
+                            scale,
+                            skipped,
+                            use_worker_clock,
+                        )?;
                     }
                 }
                 2 => return Err("masked host virtual timer unexpectedly activated".into()),
