@@ -396,6 +396,20 @@ impl Library {
         })
     }
 
+    /// The firmware's files for a start that runs the boot ROM when one is
+    /// available and a catalog hand-off otherwise. A library that holds no
+    /// boot ROM for the catalog's identity yields the update alone; any other
+    /// failure, such as a ROM that does not match, still refuses.
+    pub fn files_with_available_rom(
+        &self,
+        firmware_id: &str,
+    ) -> Result<FirmwareFiles, LibraryError> {
+        match self.files(firmware_id, true) {
+            Err(LibraryError::Missing(_)) => self.files(firmware_id, false),
+            files => files,
+        }
+    }
+
     /// Read caller-named files, which must match the catalog's entry for the
     /// firmware. zstd frames are decoded by their magic number.
     pub fn files_from(

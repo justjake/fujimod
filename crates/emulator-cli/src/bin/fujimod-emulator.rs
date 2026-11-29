@@ -572,21 +572,28 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
     }
     .map_err(|error| error.to_string())?;
     let plan = emulator::plan(&library, &request).map_err(|error| error.to_string())?;
-    let read_rom = match plan.boot_rom {
-        emulator::BootRomUse::Required => true,
-        emulator::BootRomUse::Optional => plan.resolved.reference.firmware.boot_rom.is_some(),
-        emulator::BootRomUse::Unused => false,
-    };
+    let rom_required = plan.boot_rom == emulator::BootRomUse::Required;
+    // An optional boot ROM is read when the caller names one or the library holds it.
+    let rom_wanted = rom_required
+        || (plan.boot_rom == emulator::BootRomUse::Optional
+            && plan.resolved.reference.firmware.boot_rom.is_some());
     let files = match &request.files {
-        emulator::FirmwareInput::Library => library.files(&plan.firmware, read_rom),
+        emulator::FirmwareInput::Library if rom_required || !rom_wanted => {
+            library.files(&plan.firmware, rom_required)
+        }
+        emulator::FirmwareInput::Library => library.files_with_available_rom(&plan.firmware),
         emulator::FirmwareInput::Files { update, boot_rom } => library.files_from(
             &plan.firmware,
             update,
-            if read_rom { boot_rom.as_deref() } else { None },
+            if rom_wanted {
+                boot_rom.as_deref()
+            } else {
+                None
+            },
         ),
     }
     .map_err(|error| error.to_string())?;
-    if read_rom && files.boot_rom.is_none() {
+    if rom_required && files.boot_rom.is_none() {
         return Err(format!(
             "firmware {} starts from the boot ROM; firmware_files names no boot_rom",
             plan.firmware
