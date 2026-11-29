@@ -1398,13 +1398,14 @@ impl Board {
         let profile = mprofile::Profile::new(config, self.state.borrow().exclusive.clone(), views)?;
         self.map_mmio(core, 0xe0000000, 0x100000, 0xe0000000)?;
         let state = Rc::downgrade(&self.state);
+        let cpu = Rc::downgrade(&self.cpus[core]);
         self.cpus[core].set_inline_device(fujimod_emulator_cpu::InlineDevice {
             base: 0xe000e000,
             bytes: 0x1000,
             access: Rc::new(move |offset, size, value| {
-                let state = state.upgrade()?;
+                let (state, cpu) = (state.upgrade()?, cpu.upgrade()?);
                 let mut state = state.try_borrow_mut().ok()?;
-                state.system_access_in_place(core, offset, size, value)
+                state.system_access_in_place(&*cpu, core, offset, size, value)
             }),
         })?;
         let mut state = self.state.borrow_mut();
@@ -3748,6 +3749,7 @@ impl State {
     /// nothing observes device accesses one by one.
     fn system_access_in_place(
         &mut self,
+        cpu: &dyn Cpu,
         core: usize,
         offset: u64,
         size: u8,
@@ -3761,9 +3763,14 @@ impl State {
             return None;
         }
         let now = self.timeline.now();
-        self.mprofile[core]
+        let (result, pending) = self.mprofile[core]
             .as_mut()?
-            .access_in_place(offset, size, value, now)
+            .access_in_place(cpu, offset, size, value, now)?;
+        if pending {
+            // A masked exception is pending: the next observer must scan.
+            self.settled.clear();
+        }
+        Some(result)
     }
     fn access(
         &mut self,

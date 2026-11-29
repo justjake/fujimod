@@ -638,15 +638,17 @@ impl Profile {
     /// SysTick deadline, so the controller's tick finds at any instruction
     /// of it what it finds at `now`, the batch's start. None declines:
     /// SysTick, the registers with processor or system effects, and a write
-    /// that leaves an exception ready, which the ordinary access then makes
-    /// again; every write accepted here is idempotent.
+    /// after which an exception can preempt now, which the ordinary access
+    /// then makes again; every write accepted here is idempotent. The flag
+    /// is whether an exception is pending afterwards, masked for now.
     pub fn access_in_place(
         &mut self,
+        cpu: &dyn Cpu,
         offset: u64,
         size: u8,
         value: Option<u64>,
         now: u64,
-    ) -> Option<u64> {
+    ) -> Option<(u64, bool)> {
         if offset >= 0x1000
             || (0x10..0x20).contains(&offset)
             || matches!(offset, 0xd0c | 0xd88 | 0xdfc)
@@ -654,13 +656,22 @@ impl Profile {
             return None;
         }
         let ns = self.ns(now).ok()?;
-        match value {
-            None => self.nvic.read(offset, u32::from(size), ns).ok(),
-            Some(v) => {
-                self.nvic.write(offset, u32::from(size), v, ns).ok()?;
-                (!self.pending()).then_some(0)
-            }
+        let Some(v) = value else {
+            return Some((self.nvic.read(offset, u32::from(size), ns).ok()?, false));
+        };
+        self.nvic.write(offset, u32::from(size), v, ns).ok()?;
+        if !self.pending() {
+            return Some((0, false));
         }
+        let preempts = self
+            .nvic
+            .next(
+                get(cpu, special(arm::Register::Primask)).ok()?,
+                get(cpu, special(arm::Register::Basepri)).ok()?,
+                get(cpu, special(arm::Register::Faultmask)).ok()?,
+            )
+            .is_some();
+        (!preempts).then_some((0, true))
     }
     pub fn access(
         &mut self,
