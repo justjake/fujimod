@@ -984,6 +984,20 @@ impl Cpu for Core {
         self.resume(outcome)
     }
 
+    fn pending_callback_runs_beside_peers(&self, run: RunToken) -> bool {
+        // A code write reprotects pages, which needs every vCPU parked.
+        self.validate_active_run(run).is_ok_and(|active| {
+            !matches!(
+                active.as_ref().and_then(|a| a.pending_callback.as_ref()),
+                None | Some(Event::CodeWrite(_))
+            )
+        }) && self.machine.code_watches_current(&self.code_tracker)
+    }
+
+    fn runs_beside_peers(&self) -> bool {
+        self.machine.code_watches_current(&self.code_tracker)
+    }
+
     fn cancel_pending_callback(&self, run: RunToken) -> Result<(), ExecutionError> {
         let mut active = self.validate_active_run(run)?;
         let state = active.as_mut().unwrap();
