@@ -141,11 +141,7 @@ export function ViewportControls(props: {
           <SpeedGauge speed={props.speed!} />
         </Show>
         <Show when={props.toggleRealTime}>
-          <button
-            id="real-time-toggle"
-            type="button"
-            onClick={() => props.toggleRealTime?.()}
-          >
+          <button id="real-time-toggle" type="button" onClick={() => props.toggleRealTime?.()}>
             {props.realTime ? 'Limit 100%' : 'No limit'}
           </button>
         </Show>

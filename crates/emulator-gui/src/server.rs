@@ -384,7 +384,9 @@ impl Viewer {
 
     /// In real time, wait while the guest is ahead of the wall clock, at most a frame.
     fn hold_to_real_time(&mut self, run: &dyn Run) {
-        let Some((wall, start)) = self.real_time else { return };
+        let Some((wall, start)) = self.real_time else {
+            return;
+        };
         let rate = run.ticks_per_second().max(1) as f64;
         let ahead = run.session().board.now().saturating_sub(start) as f64 / rate
             - wall.elapsed().as_secs_f64();
@@ -412,7 +414,11 @@ impl Viewer {
         let rate = run.ticks_per_second().max(1) as f64;
         let ratio = |(wall, guest): (Instant, u64)| {
             let elapsed = now.duration_since(wall).as_secs_f64();
-            if elapsed > 0.0 { ticks.saturating_sub(guest) as f64 / rate / elapsed } else { 0.0 }
+            if elapsed > 0.0 {
+                ticks.saturating_sub(guest) as f64 / rate / elapsed
+            } else {
+                0.0
+            }
         };
         let event = Event::Metrics {
             guest_ticks: ticks,

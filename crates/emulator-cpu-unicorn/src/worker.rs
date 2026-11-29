@@ -17,7 +17,7 @@ use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 #[path = "rprofile/worker/durable.rs"]
@@ -192,11 +192,11 @@ enum EngineConfig {
 enum Engine {
     MprofileBackend(Box<dyn Cpu>),
     #[cfg(test)]
-    Raw(crate::Core),
+    Raw(Box<crate::Core>),
     Rprofile(core::Core),
     Aprofile(aprofile::Core),
     Mprofile {
-        raw: crate::Core,
+        raw: Box<crate::Core>,
         owner_accounting: bool,
     },
 }
@@ -206,10 +206,10 @@ impl Engine {
         match self {
             Self::MprofileBackend(cpu) => &**cpu,
             #[cfg(test)]
-            Self::Raw(cpu) => cpu,
+            Self::Raw(cpu) => cpu.as_ref(),
             Self::Rprofile(cpu) => cpu,
             Self::Aprofile(cpu) => cpu,
-            Self::Mprofile { raw, .. } => raw,
+            Self::Mprofile { raw, .. } => raw.as_ref(),
         }
     }
 
@@ -1112,7 +1112,7 @@ fn serve(
         Ok(match config {
             EngineConfig::MprofileBackend(_) => unreachable!(),
             #[cfg(test)]
-            EngineConfig::Armv7a => Engine::Raw(raw),
+            EngineConfig::Armv7a => Engine::Raw(Box::new(raw)),
             EngineConfig::Rprofile(options) => Engine::Rprofile(core::Core::new_parallel_worker(
                 raw,
                 options,
@@ -1141,7 +1141,7 @@ fn serve(
                     raw.set_instruction_counter(true)?;
                 }
                 Engine::Mprofile {
-                    raw,
+                    raw: Box::new(raw),
                     owner_accounting,
                 }
             }
@@ -2529,11 +2529,10 @@ impl Cpu for CpuWorker {
     unsafe fn translation_hooks(&self, hooks: Option<TranslationHooks>) -> Result<(), String> {
         let callback = hooks
             .map(|hooks| {
-                self.next_callback().map(|id| {
+                self.next_callback().inspect(|&id| {
                     self.callbacks
                         .borrow_mut()
                         .insert(id, CallbackEntry::Translation(hooks));
-                    id
                 })
             })
             .transpose()?;
@@ -2726,7 +2725,7 @@ mod architecture_tests {
 
         struct Counters {
             seen: AtomicU32,
-            address: AtomicU64,
+            address: std::sync::atomic::AtomicU64,
         }
         unsafe fn record(data: *mut c_void, address: u64, _: usize) {
             // SAFETY: the test installs a pointer to the `Counters` below and
@@ -2737,7 +2736,7 @@ mod architecture_tests {
         }
         let counters = Box::new(Counters {
             seen: AtomicU32::new(0),
-            address: AtomicU64::new(0),
+            address: std::sync::atomic::AtomicU64::new(0),
         });
         let data = (&*counters as *const Counters).cast_mut().cast();
         unsafe { cpu.observe_code_stores(Some(record), data).unwrap() };

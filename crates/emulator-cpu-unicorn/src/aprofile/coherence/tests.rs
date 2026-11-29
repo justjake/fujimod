@@ -186,12 +186,7 @@ fn a_maintenance_range_spanning_partial_lines_matches_the_walk() {
     let a = batched
         .model
         .maintain_range(CacheOp::CleanInvalidate, begin, end);
-    let b = walked(
-        &mut by_line.model,
-        CacheOp::CleanInvalidate,
-        begin,
-        end,
-    );
+    let b = walked(&mut by_line.model, CacheOp::CleanInvalidate, begin, end);
     assert_eq!(a, b);
     assert_eq!(
         batched.device_read(BASE, 0x100),

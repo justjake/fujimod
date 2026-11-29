@@ -341,7 +341,14 @@ mod tests {
             }
         };
         check(&mut adc, &mut host);
-        for (offset, value) in [(0, 1), (4, 0x55), (8, 0xaa), (0xc, 0), (0x4c, 0x7fff), (0x54, 9)] {
+        for (offset, value) in [
+            (0, 1),
+            (4, 0x55),
+            (8, 0xaa),
+            (0xc, 0),
+            (0x4c, 0x7fff),
+            (0x54, 9),
+        ] {
             let mut cx = Cx::new(&mut host, 0, 0, 0);
             adc.write(&mut cx, BASE + offset, 4, value);
             check(&mut adc, &mut host);

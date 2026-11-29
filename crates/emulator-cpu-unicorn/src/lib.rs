@@ -357,17 +357,6 @@ impl Core {
             .ok_or("CPU backend has no entry-exit control")?;
         check(&self.api, unsafe { set(self.raw, enabled) })
     }
-    /// Request a pause of the engine's current or next run. This is safe from
-    /// another thread: the request outlives the run it was raised in, and it
-    /// wakes a run that is already executing.
-    pub(crate) fn request_pause(&self) -> Result<(), String> {
-        let request = self
-            .api
-            .extensions
-            .request_pause
-            .ok_or("CPU backend has no cross-thread pause request")?;
-        check(&self.api, unsafe { request(self.raw) })
-    }
     #[cfg(test)]
     fn set_guard_diagnostics(&self, enabled: bool) -> Result<(), String> {
         let set = self

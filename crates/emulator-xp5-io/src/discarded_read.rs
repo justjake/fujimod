@@ -70,7 +70,10 @@ mod tests {
         };
         let mut host = RecordingHost::default();
         let mut cx = Cx::new(&mut host, 0, 0, 0);
-        assert_eq!(u64::from(atom.load(Ordering::Acquire)), device.read(&mut cx, base, 4));
+        assert_eq!(
+            u64::from(atom.load(Ordering::Acquire)),
+            device.read(&mut cx, base, 4)
+        );
         assert!(!cx.is_unmodeled());
 
         assert!(device.fast_reads(base + 4, 4).is_empty());

@@ -266,7 +266,11 @@ impl Board {
             {
                 let mut state = self.state.borrow_mut();
                 for &core in cores {
-                    let room = state.parallel.as_ref().unwrap().turn(cores, core, quantum as u64);
+                    let room = state
+                        .parallel
+                        .as_ref()
+                        .unwrap()
+                        .turn(cores, core, quantum as u64);
                     if room == 0 {
                         continue;
                     }
@@ -305,9 +309,7 @@ impl Board {
         let pc = scalar(&**cpu, Register::Pc)?;
         let begin = match cpu.model() {
             Model::CortexM4 => pc | 1,
-            Model::CortexR5F | Model::CortexA7
-                if scalar(&**cpu, Register::Pstate)? & 0x20 != 0 =>
-            {
+            Model::CortexR5F | Model::CortexA7 if scalar(&**cpu, Register::Pstate)? & 0x20 != 0 => {
                 pc | 1
             }
             _ => pc,
@@ -434,17 +436,32 @@ impl Board {
     /// each peer whose turn ended. The inline core runs to the epoch limit,
     /// as in an ordered slice. A peer callback pauses every peer and is
     /// served between batches; a core that waits or stops ends the segment.
-    fn inline_segment(&mut self, cores: &[usize], inline: usize, quantum: usize) -> Result<(), String> {
-        let peers: Vec<usize> = cores.iter().copied().filter(|&core| core != inline).collect();
+    fn inline_segment(
+        &mut self,
+        cores: &[usize],
+        inline: usize,
+        quantum: usize,
+    ) -> Result<(), String> {
+        let peers: Vec<usize> = cores
+            .iter()
+            .copied()
+            .filter(|&core| core != inline)
+            .collect();
         let mut entries: Vec<Entry> = Vec::with_capacity(peers.len());
         let mut error = None;
         let cpu = &*self.cpus[inline];
         let (inline_pc, inline_start, inline_limit, inline_boundary) = {
             let state = self.state.borrow();
             let epoch = state.parallel.as_ref().unwrap();
-            (scalar(cpu, Register::Pc)?, state.instructions[inline], epoch.room(inline), epoch.boundary)
+            (
+                scalar(cpu, Register::Pc)?,
+                state.instructions[inline],
+                epoch.room(inline),
+                epoch.boundary,
+            )
         };
-        let mut inline_run = fujimod_perf::engine_run(u8::try_from(inline).unwrap_or(u8::MAX), true);
+        let mut inline_run =
+            fujimod_perf::engine_run(u8::try_from(inline).unwrap_or(u8::MAX), true);
         let mut inline_exit = None;
         let mut inline_done = false;
         let mut inline_failed = false;
@@ -531,7 +548,12 @@ impl Board {
                         if entries.iter().any(|entry| entry.core == core) {
                             continue;
                         }
-                        let room = state.parallel.as_ref().unwrap().turn(&peers, core, quantum as u64);
+                        let room =
+                            state
+                                .parallel
+                                .as_ref()
+                                .unwrap()
+                                .turn(&peers, core, quantum as u64);
                         if room == 0 {
                             continue;
                         }

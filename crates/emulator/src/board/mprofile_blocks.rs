@@ -211,10 +211,7 @@ pub(super) fn poll_period(code: &[u8]) -> Option<u64> {
         let word = half(offset)?;
         if word >> 11 >= 0x1d {
             let second = half(offset + 2)?;
-            if word & 0xf800 == 0xf000
-                && second & 0xd000 == 0x8000
-                && (word >> 6) & 15 < 14
-            {
+            if word & 0xf800 == 0xf000 && second & 0xd000 == 0x8000 && (word >> 6) & 15 < 14 {
                 let s = u32::from((word >> 10) & 1);
                 let j1 = u32::from((second >> 13) & 1);
                 let j2 = u32::from((second >> 11) & 1);
@@ -952,7 +949,9 @@ mod tests {
         for word in [0xba11, 0xba63, 0xbaf5, 0xbf00, 0xbf10, 0xb251, 0xb29d] {
             assert!(can_run_inline(word), "{word:#06x}");
         }
-        for word in [0xbf20, 0xbf30, 0xbf40, 0xbf50, 0xbf60, 0xbf70, 0xbf80, 0xbfb0] {
+        for word in [
+            0xbf20, 0xbf30, 0xbf40, 0xbf50, 0xbf60, 0xbf70, 0xbf80, 0xbfb0,
+        ] {
             assert!(!can_run_inline(word), "{word:#06x}");
         }
         // SBFX, BFI, BFC, UBFX write one ordinary register from another and
@@ -1175,7 +1174,9 @@ mod tests {
         );
         // ldrh.w r5,[r2,#0x10]; and.w r5,r5,#4; cmp r5,#0; bne.w .-10
         assert_eq!(
-            poll_period(&code(&[0xf8b2, 0x5010, 0xf005, 0x0504, 0x2d00, 0xf47f, 0xaff9])),
+            poll_period(&code(&[
+                0xf8b2, 0x5010, 0xf005, 0x0504, 0x2d00, 0xf47f, 0xaff9
+            ])),
             Some(4)
         );
         // ldrb.w r1,[r0,#1]; tst.w r1,#0x80; beq.w .-8
@@ -1196,10 +1197,7 @@ mod tests {
             poll_period(&code(&[0xf890, 0x1001, 0xf011, 0x0f80, 0xf7ff, 0xbffa])),
             None
         );
-        assert_eq!(
-            poll_period(&code(&[0xf890, 0x1001, 0xf380, 0x8811])),
-            None
-        );
+        assert_eq!(poll_period(&code(&[0xf890, 0x1001, 0xf380, 0x8811])), None);
         // Disallowed head-load base/destination registers (SP, LR, PC).
         for (first, second) in [
             (0xf8df, 0x200c), // Rn = PC (literal)
