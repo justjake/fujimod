@@ -556,6 +556,19 @@ impl Catalog {
                 "channel": d["channel"], "phase_ticks": d["phase_ticks"], "rest_phase": d["rest_phase"]}))
                 .collect::<Vec<_>>()));
         }
+        if let Some(dials) = board["adc_dials"]["dials"].as_array() {
+            out.insert(
+                "adc_dials".into(),
+                json!(
+                    dials
+                        .iter()
+                        .map(|d| json!({"name": d["control"], "channels": d["channels"],
+                            "low": d["low"], "high": d["high"],
+                            "phase_ticks": d["phase_ticks"], "rest_phase": d["rest_phase"]}))
+                        .collect::<Vec<_>>()
+                ),
+            );
+        }
         Ok(out)
     }
 
@@ -1251,6 +1264,47 @@ mod tests {
         assert_eq!(fields["timer_routes"][0], json!([0, 57]));
         assert_eq!(fields["storage_irq"], 37);
         assert_eq!(fields["decompressor"], json!([0xfff79000u64, 128]));
+    }
+
+    /// The X-T4 reads each command dial as two ADC channels; the X-T3 counts
+    /// its dials on countdown timer channels.
+    #[test]
+    fn xt4_command_dials_are_adc_channel_pairs_at_the_declared_rest_samples() {
+        let resolved = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+        assert!(!fields.contains_key("countdown_dials"));
+        assert_eq!(
+            fields["adc_dials"],
+            json!([
+                {"name": "rear_command_dial", "channels": [8, 9], "low": 330, "high": 3620,
+                    "phase_ticks": 1080000, "rest_phase": 0},
+                {"name": "front_command_dial", "channels": [1, 2], "low": 330, "high": 3620,
+                    "phase_ticks": 1080000, "rest_phase": 3},
+            ])
+        );
+        // The declared rest samples sit on the rest phase's side of the two levels,
+        // so the ADC accepts the wiring.
+        let dials: Vec<crate::definition::AdcDial> =
+            serde_json::from_value(fields["adc_dials"].clone()).unwrap();
+        let samples: [u16; 12] = serde_json::from_value(fields["adc"][0].clone()).unwrap();
+        let wiring: Vec<_> = dials
+            .iter()
+            .map(|d| fujimod_emulator_xp4_io::adc::DialWiring {
+                channels: d.channels,
+                low: d.low,
+                high: d.high,
+                phase_ticks: d.phase_ticks,
+                rest_phase: d.rest_phase,
+            })
+            .collect();
+        let adc = fujimod_emulator_xp4_io::adc::Adc::new(samples, 16)
+            .unwrap()
+            .with_dials(&wiring)
+            .unwrap();
+        assert!(adc.dial_input(1).is_some() && adc.dial_input(2).is_none());
+        let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
+        assert!(fields.contains_key("countdown_dials") && !fields.contains_key("adc_dials"));
     }
 
     #[test]

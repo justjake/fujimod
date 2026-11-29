@@ -19,6 +19,33 @@
       "dram_basis": "Declared catalog input."
     },
     "reset_inputs": {
+      "adc_dials": {
+        "basis": "Command dials. X-T4 2.12 keeps four encoder records at 0x0172d2e0 (count at 0x015fe788), two per dial: physical keys 0x73 and 0x74 (translated to CMD_RIGHT and CMD_LEFT) for the rear dial and 0x75 and 0x76 (CMD2_R and CMD2_L) for the front dial. The key scan (0x01205f10) reads each dial's phase through reader kind 1 (0x01206a30): two ADC channels, 8 and 9 for the rear dial and 1 and 2 for the front dial, each compared with the threshold 0x800 stored beside the channel numbers; the first channel is phase bit 1. The 4x4 table 00 02 01 00 / 01 00 00 02 / 02 00 00 01 / 00 01 02 00, indexed by the old phase then the new one, gives the direction, and each single phase step posts one key. In a strict run, stepping channels 8 and 9 through phases 0, 1, 3, 2 posts key 0x73 once per step and the reverse order posts 0x74; channels 1 and 2 post 0x75 and 0x76 the same way. The rest phases are the boot-information samples of the ADC input (rear 338 and 317, both low; front 3615 and 3624, both high). The low and high levels are rounded from those samples; that the other level of each line matches the other dial's is assumed. Edges per detent and the edge pacing are not measured: one firmware step is one edge here, 20 ms apart, several key scans.",
+        "dials": [
+          {
+            "control": "rear_command_dial",
+            "channels": [
+              8,
+              9
+            ],
+            "low": 330,
+            "high": 3620,
+            "phase_ticks": 1080000,
+            "rest_phase": 0
+          },
+          {
+            "control": "front_command_dial",
+            "channels": [
+              1,
+              2
+            ],
+            "low": 330,
+            "high": 3620,
+            "phase_ticks": 1080000,
+            "rest_phase": 3
+          }
+        ]
+      },
       "adc_input": {
         "ambient_celsius": 25,
         "basis": "Channels 0-9 from the X-T4 2.12 loader boot-information block (+0x188..+0x1ac) of a running X-T4, read on 2026-11-26; channels 10-11 declared.",
