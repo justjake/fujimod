@@ -453,6 +453,14 @@ impl Board {
             .collect();
         let mut entries: Vec<Entry> = Vec::with_capacity(peers.len());
         let mut error = None;
+        // Peers extend their own turns within the cohort's bound, so a core
+        // at its bound does not idle until the owner's next restart.
+        let cohort = {
+            let state = self.state.borrow();
+            let epoch = state.parallel.as_ref().unwrap();
+            let progress: Vec<u64> = peers.iter().map(|&core| epoch.progress[core]).collect();
+            fujimod_emulator_cpu::cohort::Cohort::new(&progress, epoch.limit, quantum as u64)
+        };
         let cpu = &*self.cpus[inline];
         let (inline_pc, inline_start, inline_limit, inline_boundary) = {
             let state = self.state.borrow();
@@ -573,6 +581,7 @@ impl Board {
             // Close finished turns and start the next ones.
             {
                 let mut state = self.state.borrow_mut();
+                cohort.lower_limit(state.parallel.as_ref().unwrap().limit);
                 let mut index = 0;
                 while index < entries.len() {
                     if entries[index].done {
@@ -603,6 +612,15 @@ impl Board {
                                 .turn(&peers, core, quantum as u64);
                         if room == 0 {
                             continue;
+                        }
+                        let epoch = state.parallel.as_ref().unwrap();
+                        if let Some(member) = peers.iter().position(|&peer| peer == core) {
+                            cohort.publish(member, epoch.progress[core]);
+                            self.cpus[core].seat_next_run(Some(fujimod_emulator_cpu::cohort::Seat {
+                                cohort: cohort.clone(),
+                                member,
+                                base: epoch.progress[core],
+                            }));
                         }
                         match self.start_turn(&mut state, core, room) {
                             Ok(entry) => {

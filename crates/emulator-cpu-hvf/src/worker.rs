@@ -221,6 +221,10 @@ pub struct Shared {
     pub progress: AtomicU64,
     pub interactive_time_scale: AtomicU64,
     pub limit: AtomicU64,
+    /// The owner lowered this run's limit; the run no longer extends itself.
+    pub tightened: AtomicBool,
+    /// The cohort seat for the next interactive run.
+    pub seat: Mutex<Option<fujimod_emulator_cpu::cohort::Seat>>,
     /// Wall time the timer thread waits before it interrupts the vCPU again. The
     /// worker shrinks it to the execution budget still left after a preemption.
     pub wake_limit_ns: AtomicU64,
@@ -310,6 +314,8 @@ impl Default for Shared {
                     .clamp(1, 16),
             ),
             limit: AtomicU64::new(u64::MAX),
+            tightened: AtomicBool::new(false),
+            seat: Mutex::new(None),
             wake_limit_ns: AtomicU64::new(u64::MAX),
             measured: AtomicBool::new(false),
             budget_active: AtomicBool::new(false),
@@ -366,6 +372,10 @@ impl Shared {
 }
 
 /// One high-priority deadline timer for the lifetime of a vCPU core.
+/// How long a seated vCPU at its cohort bound waits for the slowest member
+/// before it returns to the owner.
+const TURN_SPIN: Duration = Duration::from_micros(20);
+
 pub struct BudgetTimer {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
@@ -1680,6 +1690,61 @@ impl Processor {
         self.shared.progress.fetch_max(progress, Ordering::Relaxed);
         Ok(progress)
     }
+    /// At the budget, raise the limit as far as the cohort allows, spinning
+    /// briefly for the slowest member to move. False returns to the owner:
+    /// no seat, a stop, a tightened limit, or a cohort that did not move.
+    fn extend_turn(
+        &self,
+        seat: Option<&fujimod_emulator_cpu::cohort::Seat>,
+        progress: u64,
+        scale: u64,
+    ) -> Result<bool, ExecutionError> {
+        let Some(seat) = seat else {
+            return Ok(false);
+        };
+        seat.publish(progress);
+        let started = Instant::now();
+        loop {
+            if self.shared.stop.load(Ordering::Acquire)
+                || self.shared.tightened.load(Ordering::Acquire)
+            {
+                return Ok(false);
+            }
+            let bound = seat.run_bound();
+            if bound > progress {
+                {
+                    let _guard = self
+                        .shared
+                        .budget_lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if self.shared.tightened.load(Ordering::Acquire) {
+                        return Ok(false);
+                    }
+                    self.shared.limit.store(bound, Ordering::Release);
+                    self.shared.deadline.store(false, Ordering::Release);
+                    self.shared
+                        .budget_start_ticks
+                        .store(unsafe { ffi::mach_absolute_time() }, Ordering::Release);
+                    self.shared.wake_limit_ns.store(
+                        guest_to_host_wait_ns(bound - progress, scale),
+                        Ordering::Release,
+                    );
+                    self.shared.budget_generation.fetch_add(1, Ordering::AcqRel);
+                }
+                self.shared
+                    .notify_budget_change()
+                    .map_err(ExecutionError::Backend)?;
+                return Ok(true);
+            }
+            if started.elapsed() >= TURN_SPIN {
+                return Ok(false);
+            }
+            for _ in 0..64 {
+                std::hint::spin_loop();
+            }
+        }
+    }
     /// Stop at the execution budget. A wall timer that fired while the thread
     /// was not running only interrupts the vCPU; the worker re-arms it for the
     /// budget that execution has not consumed yet.
@@ -1864,7 +1929,14 @@ impl Processor {
             return Ok(Exit::Stopped);
         }
         let limit = request.instructions.map(|n| n as u64).unwrap_or(u64::MAX);
+        self.shared.tightened.store(false, Ordering::Release);
         self.shared.limit.store(limit, Ordering::Release);
+        let seat = self
+            .shared
+            .seat
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
 
         let started = self.exec_time()?;
         // Cumulative vCPU execution time changes only across a native run.
@@ -1893,7 +1965,9 @@ impl Processor {
             if self.shared.stop.load(Ordering::Acquire) {
                 return Ok(Exit::Stopped);
             }
-            if self.interactive_budget_spent(progress, scale)? {
+            if self.interactive_budget_spent(progress, scale)?
+                && !self.extend_turn(seat.as_ref(), progress, scale)?
+            {
                 return Ok(Exit::Stopped);
             }
 
@@ -1913,11 +1987,16 @@ impl Processor {
                     unsafe { ffi::mach_absolute_time() }.wrapping_sub(offset);
             }
             progress = self.update_interactive_progress(started, scale, skipped)?;
+            if let Some(seat) = &seat {
+                seat.publish(progress);
+            }
             let exit = unsafe { *self.exit };
             if self.shared.stop.load(Ordering::Acquire) {
                 return Ok(Exit::Stopped);
             }
-            if self.interactive_budget_spent(progress, scale)? {
+            if self.interactive_budget_spent(progress, scale)?
+                && !self.extend_turn(seat.as_ref(), progress, scale)?
+            {
                 return Ok(Exit::Stopped);
             }
             match exit.reason {
