@@ -968,6 +968,14 @@ pub trait Cpu {
     fn memory_written(&self, _address: u64, _bytes: usize) -> Result<(), String> {
         Err("backend does not support external memory-write notification".into())
     }
+    /// Begin deferring host instruction-cache invalidation for backing writes
+    /// performed by device activity. Other write effects stay immediate.
+    /// Scopes nest; the backend flushes when the outermost one ends.
+    fn begin_deferred_icache(&self) {}
+    /// End one deferred-icache scope and flush after the outermost scope.
+    fn flush_deferred_icache(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// A committed write to physical backing, bypassing CPU-private mappings.
     /// # Safety
     /// `backing` must address `bytes` live bytes of the declared physical RAM,

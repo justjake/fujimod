@@ -3397,6 +3397,25 @@ impl State {
         self.release_state_changed = false;
         Ok(())
     }
+    /// Device callbacks may publish many words into code backing; host icache
+    /// maintenance may wait until the callback returns, but memory and monitor
+    /// effects do not.
+    fn begin_deferred_icache(&self, cpus: &[Rc<dyn Cpu>]) {
+        for cpu in cpus {
+            cpu.begin_deferred_icache();
+        }
+    }
+    fn flush_deferred_icache(&self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
+        let mut result = Ok(());
+        for cpu in cpus {
+            if let Err(error) = cpu.flush_deferred_icache()
+                && result.is_ok()
+            {
+                result = Err(error);
+            }
+        }
+        result
+    }
     fn due(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
         if self.decoders.pending() {
             return Ok(());
@@ -3438,7 +3457,10 @@ impl State {
                     continue;
                 }
             };
-            self.with_host(cpus, |bus, host| bus.event(host, id, token))?;
+            self.begin_deferred_icache(cpus);
+            let event = self.with_host(cpus, |bus, host| bus.event(host, id, token));
+            let flushed = self.flush_deferred_icache(cpus);
+            event.and(flushed)?;
             self.refresh_deadlines()?;
             if self.release_state_changed {
                 self.refresh_processors()?;
@@ -3790,6 +3812,21 @@ impl State {
         Some(result)
     }
     fn access(
+        &mut self,
+        cpus: &[Rc<dyn Cpu>],
+        binding: &Binding,
+        address: u64,
+        size: u8,
+        value: Option<u64>,
+    ) -> Result<u64, String> {
+        self.begin_deferred_icache(cpus);
+        let result = self.access_inner(cpus, binding, address, size, value);
+        let flushed = self.flush_deferred_icache(cpus);
+        let value = result?;
+        flushed?;
+        Ok(value)
+    }
+    fn access_inner(
         &mut self,
         cpus: &[Rc<dyn Cpu>],
         binding: &Binding,

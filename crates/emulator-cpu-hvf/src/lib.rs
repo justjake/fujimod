@@ -96,6 +96,7 @@ pub struct Core {
     next_run: Cell<u64>,
     active_run: RefCell<Option<ActiveRun>>,
     mmio: RefCell<BTreeMap<u64, Window>>,
+    icache_deferral: RefCell<IcacheDeferral>,
     running: Cell<bool>,
     /// The worker waits for this owner, so its published PC and PSTATE are
     /// current. Cleared whenever the owner lets the vCPU execute.
@@ -103,6 +104,57 @@ pub struct Core {
     instruction_hook: Cell<bool>,
     execution_policy: Cell<ExecutionPolicy>,
     _owner: PhantomData<Rc<()>>,
+}
+#[derive(Default)]
+struct IcacheDeferral {
+    depth: usize,
+    ranges: Vec<(usize, usize)>,
+}
+impl IcacheDeferral {
+    fn merge(&mut self) -> usize {
+        self.ranges.sort_unstable_by_key(|&(start, _)| start);
+        let mut merged = 0;
+        for read in 0..self.ranges.len() {
+            let (start, end) = self.ranges[read];
+            if start >= end {
+                continue;
+            }
+            if merged != 0 && start <= self.ranges[merged - 1].1 {
+                self.ranges[merged - 1].1 = self.ranges[merged - 1].1.max(end);
+                continue;
+            }
+            self.ranges[merged] = (start, end);
+            merged += 1;
+        }
+        merged
+    }
+    fn flush(&mut self) {
+        let merged = self.merge();
+        for &(start, end) in &self.ranges[..merged] {
+            unsafe { ffi::sys_icache_invalidate((start as *mut u8).cast(), end - start) };
+        }
+        self.ranges.clear();
+    }
+}
+#[cfg(test)]
+mod icache_deferral_tests {
+    use super::IcacheDeferral;
+    #[test]
+    fn adjacent_and_overlapping_ranges_merge_without_bridging_gaps() {
+        let mut deferral = IcacheDeferral::default();
+        deferral.ranges = vec![
+            (0x300, 0x310),
+            (0x100, 0x108),
+            (0x108, 0x110),
+            (0x10c, 0x120),
+            (0x200, 0x204),
+        ];
+        let merged = deferral.merge();
+        assert_eq!(
+            &deferral.ranges[..merged],
+            &[(0x100, 0x120), (0x200, 0x204), (0x300, 0x310)]
+        );
+    }
 }
 struct State {
     owner: Identity,
@@ -170,6 +222,7 @@ impl Core {
                     next_run: Cell::new(1),
                     active_run: RefCell::new(None),
                     mmio: RefCell::new(BTreeMap::new()),
+                    icache_deferral: RefCell::new(IcacheDeferral::default()),
                     running: Cell::new(false),
                     parked: Cell::new(false),
                     instruction_hook: Cell::new(false),
@@ -711,6 +764,21 @@ impl Cpu for Core {
     fn memory_written(&self, address: u64, bytes: usize) -> Result<(), String> {
         self.machine.written(Some((address, bytes)))
     }
+    fn begin_deferred_icache(&self) {
+        let mut deferral = self.icache_deferral.borrow_mut();
+        deferral.depth = deferral.depth.saturating_add(1);
+    }
+    fn flush_deferred_icache(&self) -> Result<(), String> {
+        let mut deferral = self.icache_deferral.borrow_mut();
+        if deferral.depth == 0 {
+            return Err("HVF icache deferral is not active".into());
+        }
+        deferral.depth -= 1;
+        if deferral.depth == 0 {
+            deferral.flush();
+        }
+        Ok(())
+    }
     unsafe fn backing_written(
         &self,
         physical: u64,
@@ -718,7 +786,16 @@ impl Cpu for Core {
         bytes: usize,
     ) -> Result<(), String> {
         self.machine.written(Some((physical, bytes)))?;
-        unsafe { ffi::sys_icache_invalidate(backing.as_ptr().cast(), bytes) };
+        let mut deferral = self.icache_deferral.borrow_mut();
+        if deferral.depth == 0 {
+            drop(deferral);
+            unsafe { ffi::sys_icache_invalidate(backing.as_ptr().cast(), bytes) };
+        } else if let Some(end) = (backing.as_ptr() as usize).checked_add(bytes) {
+            deferral.ranges.push((backing.as_ptr() as usize, end));
+        } else {
+            drop(deferral);
+            unsafe { ffi::sys_icache_invalidate(backing.as_ptr().cast(), bytes) };
+        }
         Ok(())
     }
     fn memory_regions(&self) -> Result<Vec<MemoryRegion>, String> {
