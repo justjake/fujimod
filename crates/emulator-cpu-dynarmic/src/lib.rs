@@ -27,6 +27,7 @@ enum Mapping {
         bytes: usize,
         permissions: u32,
         ptr: NonNull<u8>,
+        canonical_base: u64,
     },
     Mmio {
         bytes: usize,
@@ -154,7 +155,7 @@ enum GuardedTransfer {
         next: u32,
         remaining: usize,
         pointer: *mut u8,
-        physical: u64,
+        canonical: u64,
     },
 }
 
@@ -190,6 +191,7 @@ impl NativePage {
                 bytes,
                 permissions,
                 ptr,
+                canonical_base,
             } if end <= bytes => {
                 let required = match access {
                     Access::Read => 1,
@@ -197,7 +199,10 @@ impl NativePage {
                     Access::Fetch => 4,
                 };
                 (permissions & required != 0).then(|| {
-                    NativeAccess::Ram(unsafe { ptr.as_ptr().add(mapped_offset) }, physical)
+                    NativeAccess::Ram(
+                        unsafe { ptr.as_ptr().add(mapped_offset) },
+                        canonical_base + mapped_offset as u64,
+                    )
                 })
             }
             Mapping::Mmio {
@@ -248,7 +253,6 @@ struct CoreShared {
     parallel_domain: RefCell<Option<exclusive::Shared>>,
     sole_code_translator: Cell<bool>,
     window_write_pages: RefCell<Option<Arc<BTreeSet<u64>>>>,
-    physical_bases: RefCell<BTreeMap<u64, u64>>,
     guest_clock: Cell<Option<Clock>>,
     batch_entries: Cell<u64>,
     thumb_cpacr: Cell<u32>,
@@ -382,17 +386,8 @@ impl CoreShared {
         }
     }
 
-    fn canonical_address(&self, guest: u64) -> u64 {
-        self.physical_bases
-            .borrow()
-            .range(..=guest)
-            .next_back()
-            .map_or(guest, |(alias, base)| base + guest - alias)
-    }
-
-    fn note_guest_store(&self, physical: u64, size: usize) {
+    fn note_guest_store(&self, canonical: u64, size: usize) {
         if let Some(domain) = self.parallel_domain.borrow().as_ref() {
-            let canonical = self.canonical_address(physical);
             let result = domain
                 .lock()
                 .map_err(|_| "exclusive monitors poisoned".to_string())
@@ -413,7 +408,7 @@ impl CoreShared {
             .monitors
             .lock()
             .map_err(|_| "exclusive monitors poisoned".to_string())
-            .and_then(|mut monitors| monitors.written(Some((physical, size))));
+            .and_then(|mut monitors| monitors.written(Some((canonical, size))));
         if let Err(error) = result {
             self.fail(Fault::WriteProtected, error);
         }
@@ -814,18 +809,22 @@ impl CoreShared {
             let Some(physical) = self.walk_for_guest(virtual_address, access, protected) else {
                 return 0;
             };
-            let Some((Mapping::Backing { ptr, permissions, .. }, offset)) = self.mapping(physical, count)
+            let Some((Mapping::Backing { ptr, permissions, canonical_base, .. }, offset)) = self
+                .mapping(physical, count)
                 .filter(|(mapping, _)| matches!(mapping, Mapping::Backing { permissions, .. } if permissions & needed != 0))
             else {
                 self.fail(protected, format!("Dynarmic cross-page {access:?} requires RAM at {virtual_address:#010x}"));
                 return 0;
             };
             debug_assert!(permissions & needed != 0);
-            addresses[index] = (unsafe { ptr.as_ptr().add(offset) }, physical);
+            addresses[index] = (
+                unsafe { ptr.as_ptr().add(offset) },
+                canonical_base + offset as u64,
+            );
         }
         let mut bytes = output.unwrap_or(0).to_le_bytes();
         let (first, second) = bytes.split_at_mut(split);
-        for ((&(virtual_address, count), (pointer, physical)), piece) in
+        for ((&(virtual_address, count), (pointer, canonical)), piece) in
             pieces.iter().zip(addresses).zip([first, second])
         {
             let mut value = [0; 8];
@@ -838,7 +837,7 @@ impl CoreShared {
             );
             if output.is_some() {
                 unsafe { self.store_ram(pointer, piece, true) };
-                self.note_guest_store(physical, count);
+                self.note_guest_store(canonical, count);
             } else {
                 unsafe { self.load_ram(pointer, piece) };
             }
@@ -878,7 +877,10 @@ impl CoreShared {
         };
         let Some((
             Mapping::Backing {
-                ptr, permissions, ..
+                ptr,
+                permissions,
+                canonical_base,
+                ..
             },
             offset,
         )) = self.mapping(physical & !4095, 4096)
@@ -886,33 +888,39 @@ impl CoreShared {
             return;
         };
         let within = (address & 4095) as usize;
-        if permissions & 1 == 0 || unsafe { ptr.as_ptr().add(offset + within) } != pointer {
+        let backing_page = unsafe { ptr.as_ptr().add(offset) };
+        if permissions & 1 == 0
+            || backing_page.addr() & 1 != 0
+            || unsafe { backing_page.add(within) } != pointer
+        {
             return;
         }
         let write_allowed = permissions & 2 != 0
             && !self.thumb_observe_stores.get()
-            && self.inline_writes_allowed(physical)
+            && self.inline_writes_allowed(backing_page, canonical_base + offset as u64)
             && !self.code_tracker.watched(pointer)
             && (access == Access::Write
                 || self.walk(address, Access::Write).ok().and_then(Result::ok) == Some(physical));
         let page = address >> 12;
         let slot = unsafe { self.direct_pages.get().add(page as usize) };
-        let tagged =
-            unsafe { ptr.as_ptr().add(offset) }.map_addr(|p| p | usize::from(!write_allowed));
+        let tagged = backing_page.map_addr(|p| p | usize::from(!write_allowed));
         unsafe { slot.write(tagged) };
         self.touched_pages.borrow_mut().push(page);
     }
 
-    fn inline_writes_allowed(&self, physical: u64) -> bool {
+    fn inline_writes_allowed(&self, backing_page: *mut u8, canonical: u64) -> bool {
         !self.parallel_ram.get()
-            || self
-                .window_write_pages
-                .borrow()
-                .as_ref()
-                .is_some_and(|pages| {
-                    let canonical = self.canonical_address(physical);
-                    !pages.contains(&(canonical & !(exclusive::WRITE_WATCH_PAGE - 1)))
-                })
+            || (backing_page.addr().is_multiple_of(4096)
+                && self
+                    .window_write_pages
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|pages| {
+                        let mask = !(exclusive::WRITE_WATCH_PAGE - 1);
+                        let first = canonical & mask;
+                        let last = (canonical + 4095) & mask;
+                        !pages.contains(&first) && (last == first || !pages.contains(&last))
+                    }))
     }
 
     fn write_transfer(word: u32) -> bool {
@@ -1281,7 +1289,7 @@ impl CoreShared {
             {
                 device = matches!(mapping, NativeAccess::Mmio(_));
                 match mapping {
-                    NativeAccess::Ram(pointer, physical)
+                    NativeAccess::Ram(pointer, canonical)
                         if output.is_none() || !self.code_tracker.overlaps(pointer, size) =>
                     {
                         if cfg!(target_arch = "aarch64") {
@@ -1290,7 +1298,7 @@ impl CoreShared {
                         if let Some(value) = output {
                             unsafe { self.store_ram(pointer, &value.to_le_bytes()[..size], false) };
                             if self.parallel_ram.get() {
-                                self.note_guest_store(physical, size);
+                                self.note_guest_store(canonical, size);
                             }
                             return 0;
                         }
@@ -1365,11 +1373,11 @@ impl CoreShared {
                     next,
                     remaining,
                     pointer,
-                    physical,
-                }) if next == address && size <= remaining => Some((pointer, physical, remaining)),
+                    canonical,
+                }) if next == address && size <= remaining => Some((pointer, canonical, remaining)),
                 _ => match self.native_page(address, len, access) {
-                    Some((_, NativeAccess::Ram(pointer, physical))) => {
-                        Some((pointer, physical, len))
+                    Some((_, NativeAccess::Ram(pointer, canonical))) => {
+                        Some((pointer, canonical, len))
                     }
                     Some((page, NativeAccess::Mmio(prepared))) if len == size => {
                         if output.is_none()
@@ -1386,7 +1394,7 @@ impl CoreShared {
                     _ => None,
                 },
             };
-            if let Some((pointer, physical, room)) = memory
+            if let Some((pointer, canonical, room)) = memory
                 && (output.is_none() || !self.code_tracker.overlaps(pointer, room))
             {
                 if room > size {
@@ -1394,14 +1402,14 @@ impl CoreShared {
                         next: address.wrapping_add(size as u32),
                         remaining: room - size,
                         pointer: unsafe { pointer.add(size) },
-                        physical: physical + size as u64,
+                        canonical: canonical + size as u64,
                     }));
                 }
                 if let Some(value) = output {
                     unsafe {
                         std::ptr::copy_nonoverlapping(value.to_le_bytes().as_ptr(), pointer, size)
                     };
-                    self.note_guest_store(physical, size);
+                    self.note_guest_store(canonical, size);
                 }
                 if room == size {
                     self.install_inline_page(address, pointer, access);
@@ -1488,12 +1496,19 @@ impl CoreShared {
                 };
                 u64::from_le_bytes(bytes)
             }
-            (Mapping::Backing { ptr, .. }, Some(value)) => {
+            (
+                Mapping::Backing {
+                    ptr,
+                    canonical_base,
+                    ..
+                },
+                Some(value),
+            ) => {
                 unsafe {
                     let pointer = ptr.as_ptr().add(offset);
                     self.store_ram(pointer, &value.to_le_bytes()[..size], true);
                 }
-                self.note_guest_store(physical, size);
+                self.note_guest_store(canonical_base + offset as u64, size);
                 0
             }
             (Mapping::Mmio { callbacks, .. }, value) => {
@@ -1573,7 +1588,6 @@ impl Core {
             parallel_domain: RefCell::default(),
             sole_code_translator: Cell::new(false),
             window_write_pages: RefCell::default(),
-            physical_bases: RefCell::default(),
             guest_clock: Cell::new(None),
             batch_entries: Cell::new(0),
             thumb_cpacr: Cell::new(0),
@@ -2255,33 +2269,7 @@ impl Cpu for Core {
         permissions: u32,
         backing: NonNull<u8>,
     ) -> Result<(), String> {
-        let end = address
-            .checked_add(bytes as u64)
-            .ok_or("Dynarmic mapping overflows")?;
-        if bytes == 0
-            || end > 1 << 32
-            || !address.is_multiple_of(4096)
-            || !bytes.is_multiple_of(4096)
-        {
-            return Err("Dynarmic requires a nonempty page-aligned 32-bit mapping".into());
-        }
-        self.shared.mapping_changed();
-        self.shared.mappings.borrow_mut().insert(
-            address,
-            Mapping::Backing {
-                bytes,
-                permissions,
-                ptr: backing,
-            },
-        );
-
-        self.memory_regions.borrow_mut().push(MemoryRegion {
-            begin: address,
-            end: address + (bytes as u64) - 1,
-            permissions,
-        });
-
-        Ok(())
+        unsafe { self.map_physical(address, address, bytes, permissions, backing) }
     }
 
     unsafe fn map_physical(
@@ -2292,13 +2280,41 @@ impl Cpu for Core {
         permissions: u32,
         backing: NonNull<u8>,
     ) -> Result<(), String> {
-        unsafe { self.map_backing(address, bytes, permissions, backing)? };
-        if self.shared.parallel_ram.get() {
-            self.shared
-                .physical_bases
-                .borrow_mut()
-                .insert(address, physical);
+        let end = address
+            .checked_add(bytes as u64)
+            .ok_or("Dynarmic mapping overflows")?;
+        if bytes == 0
+            || end > 1 << 32
+            || !address.is_multiple_of(4096)
+            || !bytes.is_multiple_of(4096)
+        {
+            return Err("Dynarmic requires a nonempty page-aligned 32-bit mapping".into());
         }
+        let canonical_base = if self.shared.parallel_ram.get() {
+            physical
+        } else {
+            address
+        };
+        canonical_base
+            .checked_add(bytes as u64)
+            .ok_or("Dynarmic physical mapping overflows")?;
+        self.shared.mapping_changed();
+        self.shared.mappings.borrow_mut().insert(
+            address,
+            Mapping::Backing {
+                bytes,
+                permissions,
+                ptr: backing,
+                canonical_base,
+            },
+        );
+
+        self.memory_regions.borrow_mut().push(MemoryRegion {
+            begin: address,
+            end: address + (bytes as u64) - 1,
+            permissions,
+        });
+
         Ok(())
     }
 
@@ -2363,7 +2379,6 @@ impl Cpu for Core {
         }
         self.shared.mapping_changed();
         self.shared.mappings.borrow_mut().remove(&address);
-        self.shared.physical_bases.borrow_mut().remove(&address);
         self.shared.thumb_fast_reads.borrow_mut().remove(&address);
         self.owned.borrow_mut().remove(&address);
         self.invalidate_code(Some((address, address + bytes as u64)))?;
@@ -2850,7 +2865,7 @@ mod tests {
         unsafe {
             cpu.map_physical(
                 0x3000,
-                0xa000,
+                0xa000 - 4,
                 0x1000,
                 3,
                 NonNull::new(data.as_ptr()).unwrap(),
@@ -2898,8 +2913,13 @@ mod tests {
             monitors.load(owner, 0xa000, 4);
             assert!(monitors.reservation(owner).is_some());
         }
+        // The backing starts on the previous physical page. A store there
+        // can install the cached entry used by the following watched store.
         run();
         assert_eq!(cpu.shared.inline_page(0x3000).addr() & 1, 1);
+        assert!(monitors.lock().unwrap().reservation(owner).is_some());
+        cpu.set_reg(0, 0x3004);
+        run();
         assert_eq!(monitors.lock().unwrap().reservation(owner), None);
         monitors.lock().unwrap().end_write_watch_window();
     }
