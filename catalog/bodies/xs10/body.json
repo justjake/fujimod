@@ -184,6 +184,50 @@
           "level": "low"
         }
       },
+      "usb_cable": {
+        "basis": "The X-S10 VBUS pin is not known. Bank 15 pin 15 is a declared virtual cable input following the X-E4 and X-T3 Discovery profiles. The firmware's cable-present strap is the shared usb-condition word at 0xfff4a300 (bit 0), which a physical X-S10 service-mode entry with USB attached confirmed. The initial GPIO level is low and the USB controller starts disconnected; a later virtual host may negotiate high speed.",
+        "vbus_bank": 15,
+        "vbus_pin": 15,
+        "speed": "high"
+      },
+      "usb_phy_input": {
+        "basis": "Virtual zeroed USB PHY parallel input and register bytes following the X-E4 and X-T3 Discovery profiles; X-S10 PHY inputs are not measured.",
+        "parallel": 0,
+        "registers": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
       "temperature_input": {
         "basis": "Declared catalog input.",
         "millicelsius": 25000
