@@ -211,7 +211,7 @@ impl Device for Dma {
         }
         let v = v as u32;
         if let Some((c, r)) = Self::channel(o) {
-            if self.state.busy & (1 << c) != 0 {
+            if self.state.busy & (1 << c) != 0 && self.state.channels[c][r] != v {
                 cx.fail("reconfiguring active DMA");
                 return;
             }
@@ -373,6 +373,18 @@ mod tests {
             wr(&mut bus, &mut h, o, v);
         }
         assert_eq!(rd(&mut bus, &mut h, 8), 1);
+        // Repeating the active source value must leave the transfer intact.
+        wr(&mut bus, &mut h, 0x108, flash_storage::BASE);
+        assert_eq!(
+            bus.write(
+                &mut Cx::new(&mut h, 0, 0, 0),
+                0xff939108,
+                4,
+                flash_storage::BASE + 4,
+            ),
+            Err("reconfiguring active DMA".into())
+        );
+        assert_eq!(rd(&mut bus, &mut h, 0x108), flash_storage::BASE);
         assert_eq!(h.ram[16], 0xff);
         let (d, at, t) = h.events[0];
         h.now = at;
