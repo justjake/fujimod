@@ -879,6 +879,22 @@ pub trait Cpu {
         Ok(())
     }
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String>;
+    /// Read 4- or 8-byte registers at one stop, in order, as `read_register`
+    /// reads each. A backend that serves several in one engine call
+    /// overrides it.
+    fn read_scalars(&self, registers: &[Register], values: &mut [u64]) -> Result<(), String> {
+        if registers.len() != values.len() {
+            return Err("register and value counts differ".into());
+        }
+        for (&register, value) in registers.iter().zip(values) {
+            let mut bytes = [0; 8];
+            if !matches!(self.read_register(register, &mut bytes)?, 4 | 8) {
+                return Err("invalid scalar register width".into());
+            }
+            *value = u64::from_le_bytes(bytes);
+        }
+        Ok(())
+    }
     fn write_register(&self, register: Register, bytes: &[u8]) -> Result<(), String>;
     fn coprocessor(&self, register: arm::Coprocessor, value: Option<u64>) -> Result<u64, String>;
     fn read_memory(&self, address: u64, bytes: &mut [u8]) -> Result<(), String>;

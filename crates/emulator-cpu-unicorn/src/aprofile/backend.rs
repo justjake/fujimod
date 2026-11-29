@@ -28,6 +28,7 @@ impl Cpu for Core {
         fn identity(&self)->Identity;
         fn model(&self)->Model;
         fn read_register(&self,r:Register,out:&mut [u8])->Result<usize,String>;
+        fn read_scalars(&self,registers:&[Register],values:&mut [u64])->Result<(),String>;
         fn write_register(&self,r:Register,bytes:&[u8])->Result<(),String>;
         fn coprocessor(&self,r:arm::Coprocessor,value:Option<u64>)->Result<u64,String>;
         fn read_memory(&self,address:u64,bytes:&mut [u8])->Result<(),String>;

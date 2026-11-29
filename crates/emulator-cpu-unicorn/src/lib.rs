@@ -38,6 +38,8 @@ pub mod jit;
 pub mod maintenance;
 #[cfg(test)]
 mod maintenance_tests;
+#[cfg(test)]
+mod register_batch_tests;
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::CStr;
@@ -1023,6 +1025,47 @@ impl Cpu for Core {
             return Err("CPU register exceeds supplied output buffer".into());
         }
         Ok(size)
+    }
+    fn read_scalars(&self, registers: &[Register], values: &mut [u64]) -> Result<(), String> {
+        const MOST: usize = 8;
+        if registers.len() != values.len() {
+            return Err("register and value counts differ".into());
+        }
+        if self.model == Model::ArmV8A || registers.len() > MOST {
+            for (&register, value) in registers.iter().zip(values) {
+                let mut bytes = [0; 8];
+                if !matches!(self.read_register(register, &mut bytes)?, 4 | 8) {
+                    return Err("invalid scalar register width".into());
+                }
+                *value = u64::from_le_bytes(bytes);
+            }
+            return Ok(());
+        }
+        // One engine call for every register instead of one call each.
+        let mut ids = [0; MOST];
+        for (id, &register) in ids.iter_mut().zip(registers) {
+            *id = register_id(register)?;
+        }
+        let mut bytes = [[0u8; 8]; MOST];
+        let mut sizes = [8usize; MOST];
+        let pointers: [*mut c_void; MOST] =
+            std::array::from_fn(|index| bytes[index].as_mut_ptr().cast());
+        self.check(unsafe {
+            (self.api.uc_reg_read_batch2)(
+                self.raw,
+                ids.as_ptr(),
+                pointers.as_ptr(),
+                sizes.as_mut_ptr(),
+                registers.len() as std::ffi::c_int,
+            )
+        })?;
+        for ((value, bytes), size) in values.iter_mut().zip(&bytes).zip(&sizes) {
+            if !matches!(size, 4 | 8) {
+                return Err("invalid scalar register width".into());
+            }
+            *value = u64::from_le_bytes(*bytes);
+        }
+        Ok(())
     }
     fn write_register(&self, register: Register, bytes: &[u8]) -> Result<(), String> {
         self.check_tlbi_mutation()?;
