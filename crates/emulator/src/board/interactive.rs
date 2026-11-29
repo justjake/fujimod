@@ -246,60 +246,39 @@ impl Board {
                     return Ok(());
                 }
             }
-            let (blocks, _thumb_slice) = match mprofile {
-                Some(core) if inline == Some(core) => {
-                    self.prepare_inline_mprofile(core)?;
-                    (false, None)
-                }
-                Some(core) => {
-                    let room = self.state.borrow().parallel.as_ref().unwrap().room(core);
-                    self.prepare_mprofile_segment(core, room)?
-                }
-                None => (false, None),
+            if let Some(core) = inline {
+                self.prepare_inline_mprofile(core)?;
+                let result = self.inline_segment(cores, core, quantum);
+                let mut state = self.state.borrow_mut();
+                state.end_code_slice(&*self.cpus[core], core);
+                state.code_run = RunCode::Unknown;
+                state.settled.clear();
+                drop(state);
+                result?;
+                continue;
+            }
+            let (blocks, _thumb_slice) = if let Some(core) = mprofile {
+                let room = self.state.borrow().parallel.as_ref().unwrap().room(core);
+                self.prepare_mprofile_segment(core, room)?
+            } else {
+                (false, None)
             };
             {
                 let mut state = self.state.borrow_mut();
                 for &core in cores {
-                    let epoch = state.parallel.as_ref().unwrap();
-                    let room = epoch.turn(cores, core, quantum as u64);
+                    let room = state.parallel.as_ref().unwrap().turn(cores, core, quantum as u64);
                     if room == 0 {
                         continue;
                     }
-                    let cpu = &self.cpus[core];
-                    if cpu.features().guest_clock {
-                        cpu.set_guest_clock(epoch.clock(core)?)?;
+                    let (pc, start_instructions, boundary, mut run) =
+                        self.prepare_turn(&mut state, core, room)?;
+                    if mprofile == Some(core) && blocks {
+                        run.instructions = None;
                     }
-                    cpu.set_loop_window(false)?;
-                    let pc = scalar(&**cpu, Register::Pc)?;
-                    let begin = match cpu.model() {
-                        Model::CortexM4 => pc | 1,
-                        Model::CortexR5F | Model::CortexA7
-                            if scalar(&**cpu, Register::Pstate)? & 0x20 != 0 =>
-                        {
-                            pc | 1
-                        }
-                        _ => pc,
-                    };
-                    let boundary = epoch.boundary;
-                    state.accounted[core] = 0;
-                    let start_instructions = state.instructions[core];
-                    prepared.push((
-                        core,
-                        pc,
-                        start_instructions,
-                        room,
-                        boundary,
-                        Run {
-                            begin,
-                            until: None,
-                            watchdog_us: 0,
-                            instructions: (!(mprofile == Some(core) && blocks))
-                                .then_some(room.min(usize::MAX as u64) as usize),
-                        },
-                    ));
+                    prepared.push((core, pc, start_instructions, room, boundary, run));
                 }
             }
-            let result = self.interactive_segment(prepared, quantum, mprofile, inline);
+            let result = self.interactive_segment(prepared, quantum, mprofile);
             if let Some(core) = mprofile {
                 let mut state = self.state.borrow_mut();
                 state.end_code_slice(&*self.cpus[core], core);
@@ -308,6 +287,341 @@ impl Board {
             }
             result?;
         }
+    }
+
+    /// Prepare one core's turn of `room` entries from its current state.
+    fn prepare_turn(
+        &self,
+        state: &mut State,
+        core: usize,
+        room: u64,
+    ) -> Result<(u64, u64, fujimod_perf::EngineEndReason, Run), String> {
+        let epoch = state.parallel.as_ref().unwrap();
+        let cpu = &self.cpus[core];
+        if cpu.features().guest_clock {
+            cpu.set_guest_clock(epoch.clock(core)?)?;
+        }
+        cpu.set_loop_window(false)?;
+        let pc = scalar(&**cpu, Register::Pc)?;
+        let begin = match cpu.model() {
+            Model::CortexM4 => pc | 1,
+            Model::CortexR5F | Model::CortexA7
+                if scalar(&**cpu, Register::Pstate)? & 0x20 != 0 =>
+            {
+                pc | 1
+            }
+            _ => pc,
+        };
+        let boundary = epoch.boundary;
+        state.accounted[core] = 0;
+        Ok((
+            pc,
+            state.instructions[core],
+            boundary,
+            Run {
+                begin,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(room.min(usize::MAX as u64) as usize),
+            },
+        ))
+    }
+
+    /// Start one asynchronous core's turn.
+    fn start_turn(&self, state: &mut State, core: usize, room: u64) -> Result<Entry, String> {
+        let (pc, start_instructions, boundary, request) = self.prepare_turn(state, core, room)?;
+        let engine_run = fujimod_perf::engine_run(u8::try_from(core).unwrap_or(u8::MAX), true);
+        match self.cpus[core].start_run(request) {
+            Ok(token) => Ok(Entry {
+                core,
+                pc,
+                token,
+                start_instructions,
+                instruction_limit: room,
+                boundary,
+                engine_run,
+                done: false,
+                pending: false,
+                watch_or_observer_stop: false,
+                interrupted_by_scheduler: false,
+                failed: false,
+                data_fault: false,
+                thumb_settled: false,
+                exit: None,
+            }),
+            Err(e) => {
+                engine_run.cancel();
+                Err(e.to_string())
+            }
+        }
+    }
+
+    /// Account a finished turn and apply its exit.
+    fn close_turn(&self, state: &mut State, mut entry: Entry, error: &mut Option<String>) {
+        if let Err(e) = self.settle_interactive_entry(state, &mut entry, None) {
+            error.get_or_insert(e);
+        }
+        if let Some(exit) = entry.exit
+            && let Err(e) = state.finish_exit(&*self.cpus[entry.core], entry.core, entry.pc, exit)
+        {
+            entry.failed = true;
+            error.get_or_insert(e);
+        }
+        let instructions = state.instructions[entry.core].saturating_sub(entry.start_instructions);
+        let reason = super::engine_end_reason(
+            entry.exit,
+            instructions,
+            entry.instruction_limit,
+            entry.boundary,
+            entry.watch_or_observer_stop,
+            entry.failed,
+            entry.interrupted_by_scheduler,
+        );
+        entry.engine_run.set_instructions(instructions);
+        entry.engine_run.finish(reason);
+    }
+
+    /// Record a polled run status on its entry.
+    fn poll_turn(&self, entry: &mut Entry, error: &mut Option<String>) -> bool {
+        let complete = |entry: &mut Entry| {
+            entry.done = true;
+            entry.pending = false;
+            entry.engine_run.stop();
+            entry
+                .engine_run
+                .set_instructions(self.cpus[entry.core].instruction_progress().unwrap_or(0));
+            entry.watch_or_observer_stop =
+                self.host_pause.get() || self.state.borrow().continuation.borrow().fired;
+        };
+        match self.cpus[entry.core].poll_run(entry.token) {
+            Ok(RunStatus::Running) => {
+                entry.pending = false;
+                return true;
+            }
+            Ok(RunStatus::CallbackPending) => entry.pending = true,
+            Ok(RunStatus::Complete(result)) => {
+                complete(entry);
+                match result {
+                    Ok(exit) => entry.exit = Some(exit),
+                    Err(e) => {
+                        entry.failed = true;
+                        entry.data_fault = matches!(
+                            e,
+                            ExecutionError::Memory {
+                                fault: Fault::ReadUnmapped
+                                    | Fault::WriteUnmapped
+                                    | Fault::ReadProtected
+                                    | Fault::WriteProtected,
+                                ..
+                            }
+                        );
+                        error.get_or_insert_with(|| e.to_string());
+                    }
+                }
+            }
+            Err(e) => {
+                complete(entry);
+                entry.failed = true;
+                error.get_or_insert_with(|| e.to_string());
+            }
+        }
+        false
+    }
+
+    /// One segment with an inline M-profile core. Its peers run turns of at
+    /// most one quantum past the slowest peer on their own threads; between
+    /// the owner's short batches of the inline core, the owner restarts
+    /// each peer whose turn ended. The inline core runs to the epoch limit,
+    /// as in an ordered slice. A peer callback pauses every peer and is
+    /// served between batches; a core that waits or stops ends the segment.
+    fn inline_segment(&mut self, cores: &[usize], inline: usize, quantum: usize) -> Result<(), String> {
+        let peers: Vec<usize> = cores.iter().copied().filter(|&core| core != inline).collect();
+        let mut entries: Vec<Entry> = Vec::with_capacity(peers.len());
+        let mut error = None;
+        let cpu = &*self.cpus[inline];
+        let (inline_pc, inline_start, inline_limit, inline_boundary) = {
+            let state = self.state.borrow();
+            let epoch = state.parallel.as_ref().unwrap();
+            (scalar(cpu, Register::Pc)?, state.instructions[inline], epoch.room(inline), epoch.boundary)
+        };
+        let mut inline_run = fujimod_perf::engine_run(u8::try_from(inline).unwrap_or(u8::MAX), true);
+        let mut inline_exit = None;
+        let mut inline_done = false;
+        let mut inline_failed = false;
+        // A peer callback, failure or host stop: pause and serve; no new turns.
+        let mut barrier = false;
+        // A core waits or left its release: finish the running turns.
+        let mut ending = false;
+        loop {
+            let generation = self.run_wakeup.generation();
+            let mut running = false;
+            for entry in entries.iter_mut().filter(|entry| !entry.done) {
+                running |= self.poll_turn(entry, &mut error);
+            }
+            if !barrier && (error.is_some() || entries.iter().any(Entry::stops_peers)) {
+                barrier = true;
+                for entry in entries.iter_mut().filter(|entry| !entry.done) {
+                    entry.interrupted_by_scheduler = true;
+                    if let Err(e) = self.cpus[entry.core].request_pause(entry.token) {
+                        entry.failed = true;
+                        error.get_or_insert_with(|| e.to_string());
+                    }
+                }
+            }
+            if barrier {
+                if entries.iter().all(|entry| entry.done) {
+                    break;
+                }
+                if !running {
+                    let mut state = self.state.borrow_mut();
+                    for entry in &mut entries {
+                        if let Err(e) = self.settle_interactive_entry(&mut state, entry, None) {
+                            error.get_or_insert(e);
+                        }
+                    }
+                    if let Some(entry) = entries.iter().find(|entry| entry.pending) {
+                        match schedule::Slice::new(
+                            entry.core,
+                            state.instructions[entry.core],
+                            quantum,
+                            quantum,
+                        ) {
+                            Ok(slice) => state.active_slice = Some(slice),
+                            Err(e) => {
+                                error.get_or_insert(e);
+                            }
+                        }
+                        drop(state);
+                        let result = if error.is_some() {
+                            self.cpus[entry.core].cancel_pending_callback(entry.token)
+                        } else {
+                            self.cpus[entry.core].service_pending_callback(entry.token)
+                        };
+                        if let Err(e) = result {
+                            error.get_or_insert_with(|| e.to_string());
+                        }
+                        continue;
+                    }
+                }
+                self.run_wakeup.wait_for_change(generation);
+                continue;
+            }
+            // Close finished turns and start the next ones.
+            {
+                let mut state = self.state.borrow_mut();
+                let mut index = 0;
+                while index < entries.len() {
+                    if entries[index].done {
+                        let entry = entries.swap_remove(index);
+                        self.close_turn(&mut state, entry, &mut error);
+                    } else {
+                        index += 1;
+                    }
+                }
+                state.active_slice = None;
+                ending |= error.is_some()
+                    || state.error.is_some()
+                    || self.host_pause.get()
+                    || state.continuation.borrow().fired
+                    || cores
+                        .iter()
+                        .any(|&core| !state.released[core] || state.waiting[core]);
+                if !ending {
+                    for &core in &peers {
+                        if entries.iter().any(|entry| entry.core == core) {
+                            continue;
+                        }
+                        let room = state.parallel.as_ref().unwrap().turn(&peers, core, quantum as u64);
+                        if room == 0 {
+                            continue;
+                        }
+                        match self.start_turn(&mut state, core, room) {
+                            Ok(entry) => {
+                                entries.push(entry);
+                                running = true;
+                            }
+                            Err(e) => {
+                                error.get_or_insert(e);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if !inline_done && !ending && error.is_none() {
+                let room = self.state.borrow().parallel.as_ref().unwrap().room(inline);
+                if room == 0 {
+                    inline_done = true;
+                } else {
+                    let before = self.state.borrow().instructions[inline];
+                    match self.run_mprofile_batches(inline, room.min(quantum as u64)) {
+                        Ok(Exit::Stopped) => {
+                            let state = self.state.borrow();
+                            inline_done = state.instructions[inline] == before
+                                || state.waiting[inline]
+                                || !state.released[inline];
+                        }
+                        Ok(exit) => {
+                            inline_exit = Some(exit);
+                            inline_done = true;
+                        }
+                        Err(e) => {
+                            inline_failed = true;
+                            inline_done = true;
+                            error.get_or_insert_with(|| e.to_string());
+                        }
+                    }
+                    if let Err(e) = self.code_resync(inline) {
+                        error.get_or_insert(e);
+                    }
+                    continue;
+                }
+            }
+            if entries.is_empty() {
+                break;
+            }
+            if !running || inline_done || ending {
+                self.run_wakeup.wait_for_change(generation);
+            }
+        }
+        inline_run.stop();
+        let mut state = self.state.borrow_mut();
+        for entry in std::mem::take(&mut entries) {
+            self.close_turn(&mut state, entry, &mut error);
+        }
+        state.active_slice = None;
+        let settled = state
+            .settle_block(inline, None)
+            .and_then(|()| state.sync(cpu, inline));
+        if let Err(e) = settled {
+            inline_failed = true;
+            error.get_or_insert(e);
+        }
+        if let Some(exit) = inline_exit
+            && let Err(e) = state.finish_exit(cpu, inline, inline_pc, exit)
+        {
+            inline_failed = true;
+            error.get_or_insert(e);
+        }
+        let instructions = state.instructions[inline].saturating_sub(inline_start);
+        let reason = super::engine_end_reason(
+            inline_exit,
+            instructions,
+            inline_limit,
+            inline_boundary,
+            self.host_pause.get() || state.continuation.borrow().fired,
+            inline_failed,
+            false,
+        );
+        inline_run.set_instructions(instructions);
+        inline_run.finish(reason);
+        if let Err(e) = state.apply_memory(&self.cpus) {
+            error.get_or_insert(e);
+        }
+        if let Some(e) = state.error.take() {
+            error.get_or_insert(e);
+        }
+        error.map_or(Ok(()), Err)
     }
 
     /// Prepare the inline M-profile core as an ordered slice would: the
@@ -441,18 +755,10 @@ impl Board {
         prepared: Vec<(usize, u64, u64, u64, fujimod_perf::EngineEndReason, Run)>,
         quantum: usize,
         mprofile: Option<usize>,
-        inline: Option<usize>,
     ) -> Result<(), String> {
-        // The asynchronous M-profile path below applies only to a worker core.
-        let mprofile = mprofile.filter(|&core| inline != Some(core));
         let mut entries = Vec::with_capacity(prepared.len());
-        let mut inline_run = None;
         let mut error = None;
         for (core, pc, start_instructions, instruction_limit, boundary, request) in prepared {
-            if inline == Some(core) {
-                inline_run = Some((core, pc, start_instructions, instruction_limit, boundary));
-                continue;
-            }
             let cpu = &self.cpus[core];
             let engine_run = fujimod_perf::engine_run(u8::try_from(core).unwrap_or(u8::MAX), true);
             match cpu.start_run(request) {
@@ -479,28 +785,6 @@ impl Board {
                     break;
                 }
             }
-        }
-        // The owner executes the inline core's turn while its peers run.
-        // Their callbacks wait for the end of this turn, at most one
-        // quantum past the slowest core.
-        let inline_run = inline_run.map(|(core, pc, start_instructions, instruction_limit, boundary)| {
-            let mut engine_run =
-                fujimod_perf::engine_run(u8::try_from(core).unwrap_or(u8::MAX), true);
-            let result = if error.is_some() {
-                Ok(Exit::Stopped)
-            } else {
-                self.run_mprofile_batches(core, instruction_limit)
-            };
-            engine_run.stop();
-            engine_run.set_instructions(self.cpus[core].instruction_progress().unwrap_or(0));
-            let watch_or_observer_stop =
-                self.host_pause.get() || self.state.borrow().continuation.borrow().fired;
-            (core, pc, start_instructions, instruction_limit, boundary, engine_run, result, watch_or_observer_stop)
-        });
-        if let Some((core, ..)) = &inline_run
-            && let Err(e) = self.code_resync(*core)
-        {
-            error.get_or_insert(e);
         }
         let mut barrier = false;
         loop {
@@ -627,42 +911,6 @@ impl Board {
             if let Err(e) = self.settle_interactive_entry(&mut state, entry, mprofile) {
                 error.get_or_insert(e);
             }
-        }
-        if let Some((core, pc, start_instructions, instruction_limit, boundary, mut engine_run, result, stop)) =
-            inline_run
-        {
-            let cpu = &*self.cpus[core];
-            let settled = state
-                .settle_block(core, None)
-                .and_then(|()| state.sync(cpu, core));
-            let failed = settled.is_err() || result.is_err();
-            if let Err(e) = settled {
-                error.get_or_insert(e);
-            }
-            let exit = match result {
-                Ok(exit) => Some(exit),
-                Err(e) => {
-                    error.get_or_insert_with(|| e.to_string());
-                    None
-                }
-            };
-            if let Some(exit) = exit
-                && let Err(e) = state.finish_exit(cpu, core, pc, exit)
-            {
-                error.get_or_insert(e);
-            }
-            let instructions = state.instructions[core].saturating_sub(start_instructions);
-            let reason = super::engine_end_reason(
-                exit,
-                instructions,
-                instruction_limit,
-                boundary,
-                stop,
-                failed,
-                false,
-            );
-            engine_run.set_instructions(instructions);
-            engine_run.finish(reason);
         }
         state.active_slice = None;
         for mut entry in entries {
