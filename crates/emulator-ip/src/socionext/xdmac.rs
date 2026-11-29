@@ -593,10 +593,15 @@ impl Device for Pair {
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         for lane in 0..2 {
-            // Every beat the channel is ready for at this instant. A
-            // peripheral port updates its request inside each transfer, so
-            // the loop stops where separate service calls would; serial
-            // clocks supply later beats.
+            // A channel paced by a peripheral moves every beat it is ready
+            // for at this instant: the port updates its request inside each
+            // transfer, so the loop stops where separate service calls
+            // would, and serial clocks supply later beats. A software
+            // transfer moves one beat per service call.
+            let paced = matches!(
+                self.connection(lane, &self.state.channels[lane]),
+                Ok(Some(_))
+            );
             loop {
                 match self.ready(lane, &self.state.channels[lane]) {
                     Ok(true) => {}
@@ -619,6 +624,9 @@ impl Device for Pair {
                         c.control, c.source, c.destination, c.remaining
                     );
                     cx.unsupported(e);
+                    break;
+                }
+                if !paced {
                     break;
                 }
             }
