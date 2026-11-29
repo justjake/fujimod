@@ -19,6 +19,7 @@ def options() -> dict[str, object]:
         ram_size=RAM,
         cores=2,
         discovery=True,
+        cbar=0xFFFF0000,
         memory_regions=[
             dict(base=0xFFF00000, size=0x8000, permissions=5),
             dict(base=0xFFF0D000, size=0x1000, permissions=7),
