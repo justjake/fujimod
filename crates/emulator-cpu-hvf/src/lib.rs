@@ -4,9 +4,9 @@
 //! Shared MMIO ports can serve device accesses on the native vCPU worker.
 //! Exact mode uses host time to cancel execution. Interactive progress uses
 //! the vCPU execution clock, or the worker's CPU clock when the worker serves
-//! device accesses. `FUJIMOD_HVF_TIME_SCALE` scales this progress into guest
-//! nanoseconds. The native virtual counter is anchored to the guest clock
-//! at each interactive segment entry.
+//! device accesses. The board can scale this progress into guest nanoseconds
+//! for a fixed window. `FUJIMOD_HVF_TIME_SCALE` overrides the scale. The
+//! native virtual counter is anchored at each interactive segment entry.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 mod ffi;
@@ -18,6 +18,7 @@ use machine::Machine;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
+use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::thread::JoinHandle;
@@ -612,6 +613,13 @@ impl Cpu for Core {
         Ok(())
     }
     fn set_guest_clock(&self, clock: Clock) -> Result<(), String> {
+        self.set_window_guest_clock(clock, NonZeroU64::MIN)
+    }
+    fn set_window_guest_clock(
+        &self,
+        clock: Clock,
+        native_time_scale: NonZeroU64,
+    ) -> Result<(), String> {
         if self.running.get() {
             return Err("guest clock anchor requires a stopped processor".into());
         }
@@ -619,7 +627,7 @@ impl Cpu for Core {
             .shared
             .guest_clock
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(clock);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((clock, native_time_scale));
         Ok(())
     }
     fn set_fast_counters(&self, counters: Option<FastCounters>) -> Result<(), String> {

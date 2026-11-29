@@ -2,6 +2,7 @@
 //! while paused for one, this worker serves register/snapshot/stop RPCs.
 use super::{NativeExit, ffi, machine::Machine};
 use fujimod_emulator_cpu::{arm64::TranslationState, *};
+use std::num::NonZeroU64;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
@@ -221,7 +222,7 @@ pub struct Shared {
     pub native_active: AtomicBool,
     pub deadline: AtomicBool,
     pub progress: AtomicU64,
-    pub interactive_time_scale: AtomicU64,
+    interactive_time_scale_override: Option<u64>,
     pub limit: AtomicU64,
     /// Wall time the timer thread waits before it interrupts the vCPU again. The
     /// worker shrinks it to the execution budget still left after a preemption.
@@ -235,7 +236,7 @@ pub struct Shared {
     pub budget_lock: Mutex<()>,
     /// The owner's guest-clock anchor for the next run. Interactive runs
     /// evaluate clocked device reads at anchor + executed time.
-    pub guest_clock: Mutex<Option<Clock>>,
+    pub guest_clock: Mutex<Option<(Clock, NonZeroU64)>>,
     pub fast_counters: Mutex<Option<FastCounters>>,
     pub interrupt_pins: Arc<InterruptPins>,
     pub interrupt_registers: std::sync::OnceLock<Arc<dyn InterruptRegisterPort>>,
@@ -306,13 +307,10 @@ impl Default for Shared {
             native_active: AtomicBool::new(false),
             deadline: AtomicBool::new(false),
             progress: AtomicU64::new(0),
-            interactive_time_scale: AtomicU64::new(
-                std::env::var("FUJIMOD_HVF_TIME_SCALE")
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .unwrap_or(1)
-                    .clamp(1, 16),
-            ),
+            interactive_time_scale_override: std::env::var("FUJIMOD_HVF_TIME_SCALE")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(|scale| scale.clamp(1, 16)),
             limit: AtomicU64::new(u64::MAX),
             wake_limit_ns: AtomicU64::new(u64::MAX),
             measured: AtomicBool::new(false),
@@ -1992,7 +1990,7 @@ impl Processor {
         let mut progress = 0;
         let mut skipped = 0;
         self.poll = None;
-        let clock = *self
+        let window_clock = *self
             .shared
             .guest_clock
             .lock()
@@ -2002,7 +2000,12 @@ impl Processor {
             .fast_counters
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let scale = self.shared.interactive_time_scale.load(Ordering::Relaxed);
+        let (clock, window_scale) =
+            window_clock.map_or((None, 1), |(clock, scale)| (Some(clock), scale.get()));
+        let scale = self
+            .shared
+            .interactive_time_scale_override
+            .unwrap_or(window_scale);
         let mut virtual_counter_offset = match (clock, counters) {
             (Some(clock), Some(counters)) => Some(self.anchor_virtual_counter(clock, counters)?),
             _ => None,

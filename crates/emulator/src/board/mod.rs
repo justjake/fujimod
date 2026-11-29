@@ -2128,8 +2128,13 @@ impl Board {
                     .now()
                     .saturating_add(width)
                     .min(until.unwrap_or(u64::MAX));
+                let native_time_scale = if end.saturating_sub(s.timeline.now()) > widths.standard {
+                    widths.parked_native_time_scale
+                } else {
+                    std::num::NonZeroU64::MIN
+                };
                 drop(s);
-                self.run_fixed_window(end, room)?;
+                self.run_fixed_window(end, room, native_time_scale)?;
                 continue;
             }
             if s.execution_policy == ExecutionPolicy::Interactive {

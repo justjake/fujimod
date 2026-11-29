@@ -1076,6 +1076,15 @@ pub trait Cpu {
     fn set_guest_clock(&self, _clock: Clock) -> Result<(), String> {
         Err("backend does not consume a guest-clock anchor".into())
     }
+    /// Anchor a fixed window. Backends that budget by native time can scale
+    /// their progress independently of the board's device clock.
+    fn set_window_guest_clock(
+        &self,
+        clock: Clock,
+        _native_time_scale: std::num::NonZeroU64,
+    ) -> Result<(), String> {
+        self.set_guest_clock(clock)
+    }
     /// Serve `device` inside translated code. Returns whether the backend
     /// installed it; one that does not keeps every access on its callbacks.
     fn set_inline_device(&self, _device: InlineDevice) -> Result<bool, String> {
