@@ -524,14 +524,26 @@ export function moveTo(s: UnifiedState, place: number): UnifiedState {
   return { ...s, slot: place < 7 ? PLACES[place] : '' };
 }
 
-/** SETTING CONTROL's rows: every setting custom settings can carry. */
-export function controlledSettings(): RecipeSetting[] {
-  return SETTING_GROUPS.flatMap((group) => RECIPE_SETTINGS.filter((r) => r.group === group));
-}
+/** The camera's SETTING CONTROL menu: its rows, and the choice each one offers. */
+export const SETTING_CONTROL = [
+  'GRAIN EFFECT',
+  'COLOR CHROME',
+  'HALATION',
+  'CLARITY',
+  'SMOOTH SKIN EFFECT',
+  'LIGHT LEAKS',
+  'D RANGE PRIORITY',
+  'FILM BORDERS',
+  'NEGATIVE',
+  'DATE STAMP',
+];
+export const SETTING_CONTROL_CHOICES = ['GLOBAL', 'FROM CUSTOM SETTING'];
 
-/** SETTING CONTROL: add a setting to the ones these custom settings carry, or remove it. */
-export function toggleControl(s: UnifiedState, id: string): UnifiedState {
-  return { ...s, carried: { ...s.carried, [id]: !s.carried[id] } };
+/** SETTING CONTROL: whether custom settings carry a row's setting or never touch it. */
+export function setControl(s: UnifiedState, row: number, choice: number): UnifiedState {
+  const settingControl = [...s.settingControl];
+  settingControl[row] = choice;
+  return { ...s, settingControl };
 }
 
 /** RESET: the saved values and film again. */
@@ -1201,7 +1213,8 @@ export type PickerState =
   | { kind: 'raw-option'; index: number; at: number }
   | { kind: 'auto-update'; of: 'recipe' | 'film'; at: number }
   | { kind: 'protect'; at: number }
-  | { kind: 'move'; at: number };
+  | { kind: 'move'; at: number }
+  | { kind: 'control'; row: number; at: number };
 
 export type TypingTarget =
   | 'recipe-name'
@@ -1252,9 +1265,9 @@ export interface UnifiedState {
   filmAutoUpdate: boolean;
   /** PROTECT: the file takes no name change and no save. */
   recipeProtected: boolean;
-  /** The settings these custom settings carry, by id; the rest stay as the camera has them. */
-  carried: Record<string, boolean>;
-  /** SETTING CONTROL over the column, and the row its cursor is on. */
+  /** SETTING CONTROL's choice for each of its rows, as an index into its choices. */
+  settingControl: number[];
+  /** The SETTING CONTROL menu over the screen, and the row its cursor is on. */
   control: { at: number } | null;
   recipe: RecipeValues;
   savedRecipe: RecipeValues;
@@ -1416,8 +1429,9 @@ export function createInitialState(over: Partial<UnifiedState> = {}): UnifiedSta
     recipeAutoUpdate: false,
     filmAutoUpdate: false,
     recipeProtected: false,
-    carried: Object.fromEntries(
-      RECIPE_SETTINGS.map((r) => [r.id, r.id !== 'borders' && r.id !== 'dateStamp']),
+    /* The camera starts FILM BORDERS, NEGATIVE and DATE STAMP as GLOBAL. */
+    settingControl: SETTING_CONTROL.map((name) =>
+      name === 'FILM BORDERS' || name === 'NEGATIVE' || name === 'DATE STAMP' ? 0 : 1,
     ),
     control: null,
     recipe,
@@ -1997,14 +2011,14 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   if (s.pad) return pressPad(s, s.pad, key);
   if (s.qr) return key === 'ok' || key === 'back' ? { ...s, qr: null } : s;
 
-  /* SETTING CONTROL: a list of every setting; OK adds or removes the one under the cursor. */
+  /* The SETTING CONTROL menu: OK opens the choice of the row under the cursor. */
   if (s.control && !s.picker) {
-    const rows = controlledSettings();
     const at = s.control.at;
     if (key === 'up' || key === 'dial-') return { ...s, control: { at: Math.max(0, at - 1) } };
     if (key === 'down' || key === 'dial+')
-      return { ...s, control: { at: Math.min(rows.length - 1, at + 1) } };
-    if (key === 'ok') return toggleControl(s, rows[at].id);
+      return { ...s, control: { at: Math.min(SETTING_CONTROL.length - 1, at + 1) } };
+    if (key === 'ok' || key === 'right')
+      return { ...s, picker: { kind: 'control', row: at, at: s.settingControl[at] } };
     if (key === 'back' || key === 'left') return { ...s, control: null };
     return s;
   }
@@ -2065,13 +2079,15 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
                 ? PROTECT.length
                 : p.kind === 'move'
                   ? PLACES.length
-                  : p.kind === 'raw-option'
-                    ? (RAW_OPTIONS[p.index]?.values.length ?? 0)
-                    : ((
-                        RECIPE_SETTINGS.find((r) => r.id === p.settingId) as
-                          | ChoiceSetting
-                          | undefined
-                      )?.choices.length ?? 0);
+                  : p.kind === 'control'
+                    ? SETTING_CONTROL_CHOICES.length
+                    : p.kind === 'raw-option'
+                      ? (RAW_OPTIONS[p.index]?.values.length ?? 0)
+                      : ((
+                          RECIPE_SETTINGS.find((r) => r.id === p.settingId) as
+                            | ChoiceSetting
+                            | undefined
+                        )?.choices.length ?? 0);
     const at = pickerStep(p.at, count, key, 1);
     if (at !== undefined) return { ...s, picker: { ...p, at } };
     if (key === 'back') return { ...s, picker: null };
@@ -2109,6 +2125,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
       if (p.kind === 'auto-update') return setAutoUpdate({ ...s, picker: null }, p.of, p.at === 1);
       if (p.kind === 'protect') return { ...s, picker: null, recipeProtected: p.at === 1 };
       if (p.kind === 'move') return moveTo({ ...s, picker: null }, p.at);
+      if (p.kind === 'control') return setControl({ ...s, picker: null }, p.row, p.at);
       if (p.kind === 'setting-list') {
         return {
           ...s,
