@@ -837,7 +837,7 @@ impl CoreShared {
                     .rprofile
                     .as_ref()
                     .filter(|_| control.sctlr & 1 != 0)
-                    .map(|profile| profile.mpu.borrow().regions),
+                    .map(|profile| profile.mpu.borrow().region_registers()),
                 vfp_enabled,
             };
             if self.mmu_context.replace(Some(context)) != Some(context) {

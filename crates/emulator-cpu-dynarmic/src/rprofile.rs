@@ -168,7 +168,16 @@ fn check_tcm_mmio(
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub(super) struct Mpu {
     selected: u8,
-    pub(super) regions: Regions,
+    regions: Regions,
+    #[serde(skip)]
+    permission_checks: [Cell<Option<PermissionCheck>>; 16],
+}
+
+#[derive(Clone, Copy)]
+struct PermissionCheck {
+    unit: u32,
+    control: u32,
+    result: Result<(), u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -224,6 +233,10 @@ impl MpuRegister {
 }
 
 impl Mpu {
+    pub(super) fn region_registers(&self) -> Regions {
+        self.regions
+    }
+
     pub(super) fn valid(&self) -> bool {
         usize::from(self.selected) < REGIONS
     }
@@ -254,7 +267,10 @@ impl Mpu {
             MpuRegister::Size => &mut region.size,
             MpuRegister::Attributes => &mut region.attributes,
         };
-        *field = value;
+        if *field != value {
+            *field = value;
+            self.permission_checks = Default::default();
+        }
         Ok(())
     }
 
@@ -268,9 +284,56 @@ impl Mpu {
         access: Access,
     ) -> Result<(), u32> {
         let user = cpsr & 31 == 0x10;
-        let begin = u64::from(address);
-        let last = begin + bytes.saturating_sub(1) as u64;
-        let last_address = u32::try_from(last).map_err(|_| 0x0d_u32)?;
+        let last = address
+            .checked_add(u32::try_from(bytes.saturating_sub(1)).map_err(|_| 0x0d_u32)?)
+            .ok_or(0x0d_u32)?;
+        let check = || self.check_span(sctlr, user, address, last, access);
+        if sctlr & 1 == 0 {
+            return check();
+        }
+        // All MPU and background permission boundaries are 32-byte aligned.
+        // Reuse checks for that entire granule or one full native mapping page.
+        let (unit, whole_page) = if address >> 5 == last >> 5 {
+            (address >> 5, false)
+        } else if address & 4095 == 0 && last - address == 4095 {
+            (address >> 12, true)
+        } else {
+            return check();
+        };
+        let access_code = match access {
+            Access::Read => 0,
+            Access::Write => 1,
+            Access::Fetch => 2,
+        };
+        let control = (sctlr & ((1 << 17) | (1 << 13)))
+            | (u32::from(user) << 1)
+            | (access_code << 2)
+            | (u32::from(whole_page) << 4);
+        let index = (unit ^ (unit >> 4) ^ (unit >> 8) ^ (control >> 1)) as usize;
+        let slot = &self.permission_checks[index & (self.permission_checks.len() - 1)];
+        if let Some(cached) = slot.get()
+            && cached.unit == unit
+            && cached.control == control
+        {
+            return cached.result;
+        }
+        let result = check();
+        slot.set(Some(PermissionCheck {
+            unit,
+            control,
+            result,
+        }));
+        result
+    }
+
+    fn check_span(
+        &self,
+        sctlr: u32,
+        user: bool,
+        address: u32,
+        last: u32,
+        access: Access,
+    ) -> Result<(), u32> {
         let check = |address| -> Result<(), u32> {
             armv7r::check(sctlr, &self.regions, address, access, user).map_err(
                 |fault| match fault {
@@ -282,17 +345,19 @@ impl Mpu {
         check(address)?;
         // Every PMSAv7 region and subregion boundary is at least 32-byte
         // aligned. One permission check covers a span within that granule.
-        if begin / 32 == last / 32 {
+        if address >> 5 == last >> 5 {
             return Ok(());
         }
         if sctlr & 1 != 0 {
+            let begin = u64::from(address);
+            let end = u64::from(last);
             for boundary in self.regions.iter().flat_map(|region| region.boundaries()) {
-                if begin < boundary && boundary < last {
+                if begin < boundary && boundary < end {
                     check(boundary as u32)?;
                 }
             }
         }
-        check(last_address)
+        check(last)
     }
 }
 
@@ -441,6 +506,37 @@ mod tests {
         assert_eq!(mpu.check(1, 0x13, 0x101f, 2, Access::Read), Err(0x0d));
         assert_eq!(mpu.check(1, 0x13, 0x101f, 34, Access::Read), Err(0x0d));
         assert_eq!(mpu.check(1, 0x13, 0x1040, 4, Access::Fetch), Ok(()));
+    }
+
+    #[test]
+    fn cached_protection_follows_modes_and_register_changes() {
+        let mut mpu = Mpu::default();
+        mpu.write(MpuRegister::Size, 0x3f).unwrap();
+        mpu.write(MpuRegister::Attributes, (1 << 12) | (1 << 8))
+            .unwrap();
+        for _ in 0..2 {
+            assert_eq!(mpu.check(1, 0x13, 0x1000, 4096, Access::Write), Ok(()));
+            assert_eq!(mpu.check(1, 0x10, 0x1000, 4096, Access::Write), Err(0x0d));
+            assert_eq!(mpu.check(1, 0x13, 0x1000, 4096, Access::Fetch), Err(0x0d));
+            assert_eq!(mpu.check(1, 0x13, 0x1020, 4, Access::Write), Ok(()));
+        }
+        assert!(
+            mpu.permission_checks
+                .iter()
+                .any(|slot| slot.get().is_some())
+        );
+        mpu.write(MpuRegister::Attributes, 3 << 8).unwrap();
+        assert_eq!(mpu.check(1, 0x10, 0x1000, 4096, Access::Write), Ok(()));
+        assert_eq!(mpu.check(1, 0x13, 0x1000, 4096, Access::Fetch), Ok(()));
+        mpu.write(MpuRegister::Number, 1).unwrap();
+        mpu.write(MpuRegister::Base, 0x1020).unwrap();
+        mpu.write(MpuRegister::Size, 9).unwrap();
+        assert_eq!(mpu.check(1, 0x13, 0x1020, 4, Access::Write), Err(0x0d));
+        assert_eq!(mpu.check(1, 0x13, 0x1000, 4096, Access::Write), Err(0x0d));
+        assert_eq!(
+            mpu.check(1 << 13, 0x13, 0xffff_fff0, 4, Access::Fetch),
+            Ok(())
+        );
     }
 
     #[test]
