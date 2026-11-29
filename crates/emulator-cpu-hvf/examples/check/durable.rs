@@ -13,6 +13,7 @@ fn board() -> Result<Board, String> {
     Graph {
         processors: vec![Processor {
             model: Model::ArmV8A,
+            cpu_backend: Default::default(),
             released: true,
             parked_until_sgi: false,
             registers: vec![

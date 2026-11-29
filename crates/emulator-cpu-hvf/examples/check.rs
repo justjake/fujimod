@@ -78,6 +78,7 @@ fn main() -> Result<(), String> {
             (0..2)
                 .map(|core| Processor {
                     model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
                     released: true,
                     parked_until_sgi: false,
                     rprofile: None,
@@ -130,6 +131,7 @@ fn main() -> Result<(), String> {
                     gic.system(0, 0xc667, Some(1))?;
                     let mut board = graph(vec![Processor {
                         model: Model::ArmV8A,
+                        cpu_backend: Default::default(),
                         released: true,
                         parked_until_sgi: false,
                         rprofile: None,
@@ -212,6 +214,7 @@ fn main() -> Result<(), String> {
                     (0..2)
                         .map(|core| Processor {
                             model: Model::ArmV8A,
+                            cpu_backend: Default::default(),
                             released: true,
                             parked_until_sgi: false,
                             rprofile: None,
@@ -1075,6 +1078,7 @@ fn main() -> Result<(), String> {
                 rprofile: None,
                 mprofile: None,
                 model: Model::ArmV8A,
+                cpu_backend: Default::default(),
                 released: true,
                 parked_until_sgi: false,
                 registers: vec![
@@ -1216,6 +1220,7 @@ fn main() -> Result<(), String> {
             processors: vec![
                 Processor {
                     model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: None,
                     released: true,
@@ -1230,6 +1235,7 @@ fn main() -> Result<(), String> {
                 },
                 Processor {
                     model: Model::CortexM4,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: Some(mprofile::Config {
                         clock_hz: 600_000_000,
@@ -1390,6 +1396,7 @@ fn main() -> Result<(), String> {
             processors: vec![
                 Processor {
                     model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: None,
                     released: true,
@@ -1406,6 +1413,7 @@ fn main() -> Result<(), String> {
                 },
                 Processor {
                     model: Model::CortexM4,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: Some(mprofile::Config {
                         clock_hz: 600_000_000,
