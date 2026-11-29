@@ -497,33 +497,37 @@ function ShareCode(props: { name: string; close: () => void }) {
       }
     return d;
   };
+  /* The code takes the screen's full height at the right; its name and the way out are in
+     the column left of it. */
   return (
     <div
-      class="absolute inset-0 z-30 flex items-center justify-center gap-[28px]"
-      style={{ background: 'rgb(0 0 0 / 0.78)' }}
+      class="absolute inset-0 z-30 flex"
+      style={{ background: '#000' }}
       onClick={() => props.close()}
     >
+      <div class="flex min-w-0 grow flex-col items-start justify-between p-[16px]">
+        <div class="flex flex-col items-start gap-[12px]">
+          <span
+            class={`font-semibold tracking-[0.09em] ${HEAD}`}
+            style={{ color: 'rgb(255 255 255 / 0.6)' }}
+          >
+            SHOW QR CODE
+          </span>
+          <span class="text-[22px] leading-[1.2] font-medium" style={{ 'text-wrap': 'balance' }}>
+            {props.name}
+          </span>
+        </div>
+        <KeyHint glyph="BACK" label="CLOSE" tap={() => props.close()} />
+      </div>
       <svg
-        width="300"
-        height="300"
+        class="h-full shrink-0"
+        style={{ 'aspect-ratio': '1' }}
         viewBox={`-3 -3 ${N + 6} ${N + 6}`}
         shape-rendering="crispEdges"
       >
         <rect x="-3" y="-3" width={N + 6} height={N + 6} fill="#fff" />
         <path d={cells()} fill="#000" />
       </svg>
-      <div class="flex w-[250px] flex-col items-start gap-[12px]">
-        <span
-          class={`font-semibold tracking-[0.09em] ${HEAD}`}
-          style={{ color: 'rgb(255 255 255 / 0.6)' }}
-        >
-          SHOW QR CODE
-        </span>
-        <span class="text-[26px] leading-[1.15] font-medium" style={{ 'text-wrap': 'balance' }}>
-          {props.name}
-        </span>
-        <KeyHint glyph="BACK" label="CLOSE" tap={() => props.close()} />
-      </div>
     </div>
   );
 }
