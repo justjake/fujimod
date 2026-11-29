@@ -402,16 +402,34 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "S"
+            "id": "S",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_A"
+            },
+            "asserted": true
           },
           {
-            "id": "C"
+            "id": "C",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_C"
+            },
+            "asserted": true
           },
           {
-            "id": "M"
+            "id": "M",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_M"
+            },
+            "asserted": true
           }
         ]
-      }
+      },
+      "connection_ids": [
+        "controls-contacts-4-7-4-8"
+      ]
     },
     "focus_stick": {
       "name": "Focus stick (focus lever)",
