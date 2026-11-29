@@ -485,6 +485,9 @@ impl Board {
             if !barrier && error.is_none() && !entries.iter().any(Entry::ends_segment) {
                 let mut served = false;
                 for entry in entries.iter_mut().filter(|entry| entry.pending) {
+                    if !self.cpus[entry.core].pending_callback_runs_beside_peers(entry.token) {
+                        continue;
+                    }
                     entry.pending = false;
                     served = true;
                     let mut state = self.state.borrow_mut();
@@ -514,7 +517,12 @@ impl Board {
                 }
                 running |= served;
             }
-            if !barrier && (error.is_some() || entries.iter().any(Entry::stops_peers)) {
+            // A served access can leave state that a new run needs every
+            // peer parked to install.
+            let quiesce = entries.iter().any(|entry| !self.cpus[entry.core].runs_beside_peers());
+            if !barrier
+                && (quiesce || error.is_some() || entries.iter().any(Entry::stops_peers))
+            {
                 barrier = true;
                 for entry in entries.iter_mut().filter(|entry| !entry.done) {
                     entry.interrupted_by_scheduler = true;

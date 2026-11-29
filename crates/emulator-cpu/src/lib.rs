@@ -1156,6 +1156,15 @@ pub trait Cpu {
             "backend does not support owner-serviced callbacks".into(),
         ))
     }
+    /// Whether the callback parked by [`Cpu::poll_run`] may be serviced and
+    /// its run resumed while peers execute.
+    fn pending_callback_runs_beside_peers(&self, _run: RunToken) -> bool {
+        false
+    }
+    /// Whether a run may start while peers execute.
+    fn runs_beside_peers(&self) -> bool {
+        true
+    }
     /// Reject one callback parked by [`Cpu::poll_run`] without invoking its
     /// owner callback. This lets a failed cluster barrier drain worker threads
     /// without permitting additional device or memory effects.
