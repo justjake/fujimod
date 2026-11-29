@@ -1929,11 +1929,12 @@ unsafe extern "C" fn block(_: ffi::Engine, address: u64, size: u32, data: *mut c
                 Block {
                     address,
                     bytes: if thumb.is_some() {
-                        size & 0x3fffffff
+                        size & 0x1fffffff
                     } else {
                         size
                     },
                     thumb,
+                    local_only: thumb == Some(false) && size & 0x20000000 != 0,
                 },
                 data,
             );
