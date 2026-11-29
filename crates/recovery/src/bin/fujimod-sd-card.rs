@@ -200,8 +200,12 @@ fn startup_stop(command: &str) -> StartupStop {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
+    let mut args = env::args().skip(1);
+    let command = args.next();
+    let mut inputs = args.collect();
+    let alternate_dram_header =
+        take_dram_header(&mut inputs, command.as_deref().unwrap_or_default())?;
+    match command.as_deref() {
         Some("list") => {
             let recipes: Vec<Recipe> = serde_json::from_str(include_str!(concat!(
                 env!("OUT_DIR"),
@@ -228,8 +232,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             | "sd-card-recovery-baseline"
             | "sd-boot-v2-sd-card"),
         ) => {
-            let mut inputs = args[1..].to_vec();
-            let alternate_dram_header = take_dram_header(&mut inputs, command)?;
             let storage = if command == "sd-boot-v1-sd-card-startup" {
                 if inputs.len() != 4 || inputs.iter().any(|v| v.starts_with("--")) {
                     return Err("Expected FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY".into());
@@ -350,6 +352,7 @@ mod tests {
             assert!(take_dram_header(&mut args(extra), "sd-boot-v1-startup").is_err());
         }
         for command in [
+            "list",
             "green-led",
             "sd-boot-v1-stage-one",
             "sd-card-recovery-build",

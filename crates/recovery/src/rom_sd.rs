@@ -275,12 +275,18 @@ fn xpp_dual_headers(prefix: &[u8]) -> Result<(usize, usize)> {
     )?;
 
     let checked_offset = |load| {
-        require(word(prefix, load)? & 3 == 0, "Unaligned Agate DDR literal")?;
+        require(
+            word(prefix, load)?.is_multiple_of(4),
+            "Unaligned Agate DDR literal",
+        )?;
         let pointer = xpp_header_pointer(prefix, load)?;
         let offset = pointer.checked_sub(0xf0000000).ok_or_else(|| {
             image::Error::Invalid("Agate DDR configuration is outside the flash prefix".into())
         })?;
-        require(offset % 4 == 0, "Unaligned Agate DDR configuration")?;
+        require(
+            offset.is_multiple_of(4),
+            "Unaligned Agate DDR configuration",
+        )?;
         let header = extent(prefix, offset, XPP_HEADER_SIZE)?;
         require(
             xpp_header_is_valid(header),
@@ -910,7 +916,7 @@ mod tests {
         assert_eq!(xpp_dual_headers(&prefix).unwrap(), (0x800, 0x1000));
         for (at, value) in [
             (0x108, 0xe59f2020), // Alternate load must be conditional.
-            (0x124, 0xe3530000), // Copy-loop decrement must set flags.
+            (0x124, 0xe3530000), // Copy loop must decrement its count.
             (0x130, 0xffffffff), // Alternate must be wholly inside the prefix.
             (0x130, 0xf0001804),
             (0x130, 0xf0000800), // Alternate must be disjoint from the initial header.
