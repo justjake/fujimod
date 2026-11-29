@@ -1301,6 +1301,35 @@ mod tests {
     }
 
     #[test]
+    fn xt4_shutter_stages_are_keys_and_the_focus_selector_is_located() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt4-212")
+            .unwrap();
+        // Scanner rows 4 and 5 claim the shutter contacts; their interrupt
+        // lines are routes of the body's reset inputs, not connection signals.
+        for (key, pin) in [("S1", 0), ("S2", 1)] {
+            assert_eq!(
+                super::digital_key(&selection, key).unwrap(),
+                Some(super::DigitalKey {
+                    port: 0,
+                    pin,
+                    active: false
+                }),
+                "{key}"
+            );
+        }
+        // Rows 101 to 103 read the two selector contacts (pads 4.7 and 4.8).
+        let located = super::locate(&selection).unwrap();
+        assert!(
+            located
+                .controls
+                .iter()
+                .any(|row| row.id == "focus_mode_selector")
+        );
+    }
+
+    #[test]
     fn x70_menu_ok_is_one_calibrated_adc_band_reported_by_one_scanner_record() {
         let selection = ReferenceCatalog::bundled()
             .unwrap()
