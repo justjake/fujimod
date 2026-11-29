@@ -604,6 +604,7 @@ mod tests {
             vec![],
             Some(rtc),
             vec![65, 66],
+            None,
         )
         .unwrap();
         select(&mut gpio, true);
