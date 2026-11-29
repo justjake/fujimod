@@ -927,6 +927,11 @@ pub trait Cpu {
     fn exclusive_domain(&self) -> Option<exclusive::Shared> {
         None
     }
+    /// Whether every relevant write reaches the exclusive domain without a
+    /// board store observer.
+    fn reports_exclusive_writes(&self) -> bool {
+        self.exclusive_domain().is_some()
+    }
     /// The owner's write hooks only clear reservations in `domain`. A backend
     /// that accepts (returns true) may skip them while no reservation in
     /// `domain` is live, provided its stores reach the hooks again as soon
