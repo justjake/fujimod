@@ -49,7 +49,9 @@ const LOOKS = {
     --m-focus: #3a3a3c; --m-focus-edge: inset 0 0 0 2px #fff;
     --m-divider: inset 0 1px 0 #000, inset 0 2px 0 rgb(255 255 255 / 0.09);
     --m-well: linear-gradient(#060606, #121212); --m-well-edge: inset 0 2px 3px rgb(0 0 0 / 0.9), inset 0 -1px 0 rgb(255 255 255 / 0.1);
-    --m-subpanel: #1c1d21; --m-subpanel-edge: inset 0 7px 8px -5px rgb(0 0 0 / 0.95), inset 0 1px 0 #000, inset 0 -1px 0 #34353a; --m-rail-capsule-edge: inset 0 4px 5px -3px rgb(0 0 0 / 0.9), inset 0 0 0 1px #34353a;
+    --m-subpanel: #1e1e1e; --m-subpanel-edge: inset 0 7px 8px -5px rgb(0 0 0 / 0.95), inset 0 1px 0 #000, inset 0 -1px 0 #343434; --m-rail-capsule-edge: inset 0 4px 5px -3px rgb(0 0 0 / 0.9), inset 0 0 0 1px #343434;
+    --m-subcell: #2a2a2a; --m-subcell-edge: inset 0 1px 0 #3a3a3a, inset 0 -2px 0 #0c0c0c;
+    --m-subdivider: inset 0 1px 0 #0a0a0a, inset 0 2px 0 #303030;
     --m-mark: #e5333a; --m-mark-plate: #e5333a; --m-mark-ink: #fff;
     --m-edit: #ffb224;
     --m-accent: #d4282f; --m-confirm: linear-gradient(#d83a40, #a91d23);

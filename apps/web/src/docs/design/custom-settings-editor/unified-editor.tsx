@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack }
 import type { JSX } from '@solidjs/web';
 
 import { Artwork, Monogram, Wordmark, stockArtwork } from '../../../design/artwork';
-import { Scroller } from '../../../design/column';
+import { Scroller, reveal } from '../../../design/column';
 import { Chevron, Choice, Dial, Slider, signed, type ChoiceItem } from '../../../design/controls';
 import { designLook } from '../../../design/looks';
 import {
@@ -18,6 +18,7 @@ import {
   SMALL,
   TEXT,
   TRACK,
+  VALUE,
 } from '../../../design/materials';
 import { NumberPad } from '../../../design/numberpad';
 import { AnchoredFlyOut, FlyOut, PickerList, flyOutListHeight } from '../../../design/picker';
@@ -61,7 +62,8 @@ import {
   activeFilmEntry,
   baseFilm,
   cloneFilm,
-  copyGroup,
+  copyChoice,
+  copySources,
   enterSection,
   fmtStep,
   groupSource,
@@ -287,6 +289,7 @@ function SectionHeading(props: {
     <button
       type="button"
       aria-expanded={props.collapsed ? 'false' : 'true'}
+      data-focused={props.focused ? '' : undefined}
       class="flex h-[26px] items-center text-left"
       style={{
         width: 'calc(100% - 2 * var(--m-group-margin, 0px))',
@@ -397,6 +400,7 @@ function FileBlock(props: {
   return (
     <div class="px-[8px] pt-[1px] pb-[7px]" style={{ ...GROUP_CARD_STYLE, ...CELL(false) }}>
       <div
+        data-focused={props.nameFocused ? '' : undefined}
         class="flex h-[32px] items-center gap-[8px] rounded-[8px] pr-[2px] pl-[6px]"
         style={props.nameFocused ? { ...SELECTED, 'box-shadow': FOCUS_RING } : {}}
         onClick={() => props.rename?.()}
@@ -435,6 +439,7 @@ function FileBlock(props: {
             <button
               type="button"
               data-anchor={action.anchor}
+              data-focused={action.focused ? '' : undefined}
               class="flex h-[28px] grow items-center justify-center rounded-[7px] px-[6px] text-[13px] leading-none font-semibold tracking-[0.07em] whitespace-nowrap"
               style={{
                 background: action.focused
@@ -454,6 +459,34 @@ function FileBlock(props: {
         </For>
       </div>
     </div>
+  );
+}
+
+/* ---- A menu row among a film tool's controls: its name, its value and a chevron ---- */
+
+function ToolRow(props: { name: string; value: string; focused: boolean; open: () => void }) {
+  return (
+    <button
+      type="button"
+      data-focused={props.focused ? '' : undefined}
+      class="flex h-[44px] items-center gap-[10px] pr-[10px] pl-[14px] text-left whitespace-nowrap"
+      style={{
+        width: 'calc(100% - 2 * var(--m-group-margin, 0px))',
+        'margin-inline': 'var(--m-group-margin, 0px)',
+        background: props.focused ? 'var(--m-focus)' : 'var(--m-subcell, var(--m-cell))',
+        'box-shadow': props.focused
+          ? 'var(--m-focus-edge)'
+          : 'var(--m-subcell-edge, var(--m-cell-edge))',
+        'border-radius': '11px',
+      }}
+      onClick={() => props.open()}
+    >
+      <span class={`grow tracking-[0.03em] ${VALUE}`}>{props.name}</span>
+      <span class={`tabular-nums ${VALUE}`} style={{ color: 'rgb(255 255 255 / 0.62)' }}>
+        {props.value}
+      </span>
+      <Chevron dir="right" size={12} color="rgb(255 255 255 / 0.5)" />
+    </button>
   );
 }
 
@@ -483,6 +516,7 @@ function ToolHeading(props: {
       <button
         type="button"
         data-anchor={`copy-${props.tool}`}
+        data-focused={props.focused ? '' : undefined}
         class="flex h-[24px] shrink-0 items-center gap-[5px] rounded-[7px] pr-[6px] pl-[8px] text-[14px] leading-none font-medium tracking-[0.04em] whitespace-nowrap"
         style={{
           background: 'var(--m-chip)',
@@ -500,7 +534,7 @@ function ToolHeading(props: {
         <Show when={source() === undefined}>
           <EditedDot />
         </Show>
-        {source() === undefined ? 'EDITED' : BASES[source() as number].name}
+        {source() === undefined ? 'CURRENT' : BASES[source() as number].name}
         {/* Up and down arrows: this opens a list, it does not expand. */}
         <svg width="8" height="13" viewBox="0 0 10 16" class="shrink-0 opacity-60">
           <path
@@ -569,6 +603,7 @@ function SettingRow(props: {
   return (
     <div
       data-anchor={`setting-${props.setting.id}`}
+      data-focused={focused() ? '' : undefined}
       class="relative flex items-center"
       style={{
         height: `${ROW_H}px`,
@@ -593,6 +628,11 @@ function SettingRow(props: {
           } else focus();
         }}
       >
+        <Show when={fujimod() && props.setting.kind === 'choice' && changed()}>
+          <span class="absolute top-[7px] left-[36px]">
+            <EditedDot />
+          </span>
+        </Show>
         <Show when={props.first}>
           <RowIconView
             icon={props.setting.icon}
@@ -614,7 +654,7 @@ function SettingRow(props: {
             width={controlWidth}
             height={controlHeight}
             focused={focused()}
-            changed={changed()}
+            changed={!fujimod() && changed()}
             bare={fujimod()}
             pick={pick}
             onFocus={focus}
@@ -695,6 +735,23 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
     },
   );
 
+  /* The column follows the focus: whatever takes it is scrolled into view, by the least
+     that shows it. */
+  createEffect(
+    () => JSON.stringify(s().focus),
+    () => {
+      requestAnimationFrame(() => {
+        const target = scroller?.querySelector<HTMLElement>('[data-focused]');
+        if (!scroller || !target) return;
+        const view = scroller.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
+        const scale = scroller.offsetHeight / view.height;
+        const top = (box.top - view.top) * scale + scroller.scrollTop;
+        reveal(scroller, top, top + box.height * scale, 34, true);
+      });
+    },
+  );
+
   const toggleSection = (sec: TopSection) => {
     update({
       ...s(),
@@ -707,7 +764,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
      value. OK keeps it and BACK puts back what was there. */
   const shown = (): { film: Film; recipe: UnifiedState['recipe'] } => {
     const p = s().picker;
-    if (p?.kind === 'copy') return { film: copyGroup(s().film, p.tool, p.at), recipe: s().recipe };
+    if (p?.kind === 'copy') return { film: copyChoice(s().film, p.tool, p.at), recipe: s().recipe };
     if (p?.kind === 'setting-list')
       return { film: s().film, recipe: { ...s().recipe, [p.settingId]: p.at } };
     if (p?.kind === 'open-recipe') {
@@ -1067,6 +1124,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                 >
                   <div
                     class="flex h-[46px] items-center gap-[8px] px-[10px]"
+                    data-focused={isRawFocused('strip') ? '' : undefined}
                     style={CELL(isRawFocused('strip'))}
                     onPointerDown={() => update({ ...s(), focus: { kind: 'raw', item: 'strip' } })}
                   >
@@ -1093,6 +1151,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                           <button
                             type="button"
                             data-anchor={`raw-${k()}`}
+                            data-focused={active() ? '' : undefined}
                             class="relative flex h-[44px] flex-col items-start justify-center gap-[3px] px-[8px] text-left"
                             style={CELL(active())}
                             onClick={() =>
@@ -1129,6 +1188,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     <button
                       type="button"
                       class="flex h-[36px] min-w-0 grow items-center justify-center px-[6px] text-[13px] leading-none font-semibold whitespace-nowrap text-white"
+                      data-focused={isRawFocused('reflect') ? '' : undefined}
                       style={CELL(isRawFocused('reflect'))}
                       onClick={() =>
                         update(
@@ -1254,6 +1314,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
 
             <div style={GROUP_CARD_STYLE}>
               <div
+                data-focused={s().focus.kind === 'film-tiles' ? '' : undefined}
                 class="relative flex items-center"
                 style={{
                   height: `${ROW_H}px`,
@@ -1266,6 +1327,11 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   style={{ width: `${ICON_COL}px` }}
                   onClick={() => update({ ...s(), focus: { kind: 'film-tiles' } })}
                 >
+                  <Show when={fujimod() && s().filmId !== s().savedFilmId}>
+                    <span class="absolute top-[7px] left-[36px]">
+                      <EditedDot />
+                    </span>
+                  </Show>
                   <RowIconView
                     icon={{ stock: 0x5f3 }}
                     color={s().focus.kind === 'film-tiles' ? '#fff' : 'rgb(255 255 255 / 0.72)'}
@@ -1280,7 +1346,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   width={CONTENT - ICON_COL - ROW_INSET.right}
                   height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
                   focused={s().focus.kind === 'film-tiles'}
-                  changed={s().filmId !== s().savedFilmId}
+                  changed={!fujimod() && s().filmId !== s().savedFilmId}
                   bare={fujimod()}
                   pick={(idx) => {
                     const target = s().films[idx];
@@ -1335,6 +1401,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   />
 
                   <div
+                    data-focused={isCurveFocused() ? '' : undefined}
                     class="relative rounded-[11px] p-[4px]"
                     style={{ background: 'rgba(0,0,0,0.28)', ...toolFrame(isCurveFocused()) }}
                     onClick={() => update({ ...s(), focus: { kind: 'film-curve' } })}
@@ -1390,7 +1457,11 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                 </div>
 
                 {/* 3b. CHROMA */}
-                <div ref={(el) => (sectionRefs.chroma = el)} class="pt-[8px] pb-[8px]">
+                <div
+                  ref={(el) => (sectionRefs.chroma = el)}
+                  class="-mx-[6px] px-[6px] pt-[10px] pb-[8px]"
+                  style={{ 'box-shadow': 'var(--m-subdivider, var(--m-divider))' }}
+                >
                   <ToolHeading
                     tool="chroma"
                     s={s()}
@@ -1401,7 +1472,10 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   <ColorWheel film={shown().film} set={(film) => update({ ...s(), film })} />
                   <For each={CHROMA_SCALES}>
                     {(c, k) => (
-                      <div class="py-[2px]">
+                      <div
+                        class="py-[2px]"
+                        data-focused={isChromaFocused(k() as 0 | 1 | 2) ? '' : undefined}
+                      >
                         <Dial
                           name={c.name}
                           value={c.get(shown().film)}
@@ -1430,25 +1504,26 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                       </div>
                     )}
                   </For>
-                  <button
-                    type="button"
-                    class={`my-[2px] flex h-[44px] w-full items-center justify-between rounded-[10px] px-[12px] text-white/55 ${TEXT}`}
-                    style={isChromaFocused(3) ? { ...TRACK(true), color: '#fff' } : {}}
-                    onClick={() =>
+                  <ToolRow
+                    name="NUMBERS"
+                    value="2×2"
+                    focused={isChromaFocused(3)}
+                    open={() =>
                       update({
                         ...s(),
                         focus: { kind: 'film-chroma', row: 3 },
                         numbers: { tool: 'chroma', cell: 0 },
                       })
                     }
-                  >
-                    NUMBERS (2×2)
-                    <Chevron dir="right" size={14} />
-                  </button>
+                  />
                 </div>
 
                 {/* 3c. COLOR MIX */}
-                <div ref={(el) => (sectionRefs.mix = el)} class="pt-[8px] pb-[8px]">
+                <div
+                  ref={(el) => (sectionRefs.mix = el)}
+                  class="-mx-[6px] px-[6px] pt-[10px] pb-[8px]"
+                  style={{ 'box-shadow': 'var(--m-subdivider, var(--m-divider))' }}
+                >
                   <ToolHeading
                     tool="mix"
                     s={s()}
@@ -1466,6 +1541,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     set={(film) => update({ ...s(), film })}
                   />
                   <div
+                    data-focused={isMixFocused('chips') ? '' : undefined}
                     class="my-[2px] flex gap-[4px] rounded-[10px] p-[4px]"
                     style={TRACK(isMixFocused('chips'))}
                     onPointerDown={() =>
@@ -1498,7 +1574,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     {(k) => {
                       const c = () => mixScales(s().primary)[k];
                       return (
-                        <div class="py-[2px]">
+                        <div class="py-[2px]" data-focused={isMixFocused(k) ? '' : undefined}>
                           <Dial
                             name={c().name}
                             value={c().get(shown().film)}
@@ -1524,25 +1600,26 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                       );
                     }}
                   </For>
-                  <button
-                    type="button"
-                    class="my-[2px] flex h-[36px] w-full items-center justify-between rounded-[9px] px-[10px] text-[15px] leading-none text-white/60"
-                    style={isMixFocused('numbers') ? { ...TRACK(true), color: '#fff' } : {}}
-                    onClick={() =>
+                  <ToolRow
+                    name="NUMBERS"
+                    value="3×3"
+                    focused={isMixFocused('numbers')}
+                    open={() =>
                       update({
                         ...s(),
                         focus: { kind: 'film-mix', row: 'numbers' },
                         numbers: { tool: 'mix', cell: 1 },
                       })
                     }
-                  >
-                    NUMBERS (3×3)
-                    <Chevron dir="right" size={13} />
-                  </button>
+                  />
                 </div>
 
                 {/* 3d. LUMA SAT */}
-                <div ref={(el) => (sectionRefs.luma = el)} class="pt-[8px] pb-[4px]">
+                <div
+                  ref={(el) => (sectionRefs.luma = el)}
+                  class="-mx-[6px] px-[6px] pt-[10px] pb-[8px]"
+                  style={{ 'box-shadow': 'var(--m-subdivider, var(--m-divider))' }}
+                >
                   <ToolHeading
                     tool="luma"
                     s={s()}
@@ -1551,6 +1628,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   />
 
                   <div
+                    data-focused={isLumaFocused() ? '' : undefined}
                     class="rounded-[11px] p-[6px]"
                     style={{ background: 'rgba(0,0,0,0.28)', ...toolFrame(isLumaFocused()) }}
                     onClick={() => update({ ...s(), focus: { kind: 'film-luma' } })}
@@ -1823,7 +1901,11 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           const options = createMemo(() => {
             list();
             const q = untrack(p);
-            if (q.kind === 'copy') return BASES.map((b) => ({ label: b.name }));
+            if (q.kind === 'copy')
+              return copySources(
+                untrack(() => s().film),
+                q.tool,
+              ).map((label) => ({ label }));
             if (q.kind === 'open-recipe')
               return CARD_RECIPES.map((r) => ({ label: `${r.slot} ${r.name}` }));
             if (q.kind === 'compare')
@@ -1863,7 +1945,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           });
           const currentIdx = () => {
             const q = p();
-            if (q.kind === 'copy') return groupSource(s().film, q.tool);
+            if (q.kind === 'copy') return groupSource(s().film, q.tool) ?? 0;
             if (q.kind === 'compare') {
               const b = s().compare?.b;
               return b === 'opened' ? 0 : typeof b === 'number' ? b + 1 : undefined;
@@ -1886,7 +1968,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   choose={(idx) => {
                     const q = p();
                     if (q.kind === 'copy')
-                      update({ ...s(), picker: null, film: copyGroup(s().film, q.tool, idx) });
+                      update({ ...s(), picker: null, film: copyChoice(s().film, q.tool, idx) });
                     else if (q.kind === 'open-recipe') {
                       const chosen = CARD_RECIPES[idx];
                       if (!chosen) return update({ ...s(), picker: null });
