@@ -1,0 +1,157 @@
+diff --git a/src/dynarmic/backend/arm64/reg_alloc.cpp b/src/dynarmic/backend/arm64/reg_alloc.cpp
+--- a/src/dynarmic/backend/arm64/reg_alloc.cpp
++++ b/src/dynarmic/backend/arm64/reg_alloc.cpp
+@@ -438,19 +438,21 @@
+ template int RegAlloc::RealizeReadWriteImpl<HostLoc::Kind::Fpr>(const IR::Value&, const IR::Inst*);
+ template int RegAlloc::RealizeReadWriteImpl<HostLoc::Kind::Flags>(const IR::Value&, const IR::Inst*);
+
+-int RegAlloc::AllocateRegister(const std::array<HostLocInfo, 32>& regs, const std::vector<int>& order) const {
++int RegAlloc::AllocateRegister(const std::array<HostLocInfo, 32>& regs, std::span<const int> order) const {
+     const auto empty = std::find_if(order.begin(), order.end(), [&](int i) { return regs[i].IsCompletelyEmpty(); });
+     if (empty != order.end()) {
+         return *empty;
+     }
+
+-    std::vector<int> candidates;
+-    std::copy_if(order.begin(), order.end(), std::back_inserter(candidates), [&](int i) { return regs[i].MaybeAllocatable(); });
++    std::array<int, 32> candidates;
++    const auto end = std::copy_if(order.begin(), order.end(), candidates.begin(), [&](int i) { return regs[i].MaybeAllocatable(); });
++    const size_t count = static_cast<size_t>(end - candidates.begin());
++    ASSERT(count != 0);
+
+     // TODO: The candidate was chosen randomly before, and a LRU was
+     // suggested as an improvement. However, using an incrementing index
+     // seems to be close enough. Determine if an LRU is still needed.
+-    return candidates[alloc_candidate_index++ % candidates.size()];
++    return candidates[alloc_candidate_index++ % count];
+ }
+
+ void RegAlloc::SpillGpr(int index) {
+diff --git a/src/dynarmic/backend/arm64/reg_alloc.h b/src/dynarmic/backend/arm64/reg_alloc.h
+--- a/src/dynarmic/backend/arm64/reg_alloc.h
++++ b/src/dynarmic/backend/arm64/reg_alloc.h
+@@ -8,6 +8,7 @@
+ #include <array>
+ #include <optional>
+ #include <random>
++#include <span>
+ #include <utility>
+ #include <vector>
+
+@@ -154,7 +155,7 @@
+ public:
+     using ArgumentInfo = std::array<Argument, IR::max_arg_count>;
+
+-    explicit RegAlloc(oaknut::CodeGenerator& code, FpsrManager& fpsr_manager, std::vector<int> gpr_order, std::vector<int> fpr_order, size_t instruction_count)
++    explicit RegAlloc(oaknut::CodeGenerator& code, FpsrManager& fpsr_manager, std::span<const int> gpr_order, std::span<const int> fpr_order, size_t instruction_count)
+             : code{code}, fpsr_manager{fpsr_manager}, gpr_order{gpr_order}, fpr_order{fpr_order}, values(instruction_count + 1) {}
+
+     ArgumentInfo GetArgumentInfo(IR::Inst* inst);
+@@ -307,7 +308,7 @@
+     template<HostLoc::Kind kind>
+     int RealizeReadWriteImpl(const IR::Value& read_value, const IR::Inst* write_value);
+
+-    int AllocateRegister(const std::array<HostLocInfo, 32>& regs, const std::vector<int>& order) const;
++    int AllocateRegister(const std::array<HostLocInfo, 32>& regs, std::span<const int> order) const;
+     void SpillGpr(int index);
+     void SpillFpr(int index);
+     int FindFreeSpill() const;
+@@ -331,8 +332,8 @@
+
+     oaknut::CodeGenerator& code;
+     FpsrManager& fpsr_manager;
+-    std::vector<int> gpr_order;
+-    std::vector<int> fpr_order;
++    std::span<const int> gpr_order;
++    std::span<const int> fpr_order;
+
+     std::array<HostLocInfo, 32> gprs;
+     std::array<HostLocInfo, 32> fprs;
+diff --git a/src/dynarmic/ir/opcodes.cpp b/src/dynarmic/ir/opcodes.cpp
+--- a/src/dynarmic/ir/opcodes.cpp
++++ b/src/dynarmic/ir/opcodes.cpp
+@@ -6,8 +6,9 @@
+ #include "dynarmic/ir/opcodes.h"
+
+ #include <array>
+-#include <vector>
++#include <stdexcept>
+
++#include "dynarmic/ir/microinstruction.h"
+ #include "dynarmic/ir/type.h"
+
+ namespace Dynarmic::IR {
+@@ -17,9 +18,14 @@
+ namespace OpcodeInfo {
+
+ struct Meta {
++    template<typename... Args>
++    constexpr Meta(const char* name, Type type, Args... args)
++            : name(name), type(type), arg_types{args...}, arg_count(sizeof...(args)) {}
++
+     const char* name;
+     Type type;
+-    std::vector<Type> arg_types;
++    std::array<Type, max_arg_count> arg_types;
++    size_t arg_count;
+ };
+
+ constexpr Type Void = Type::Void;
+@@ -40,10 +46,10 @@
+ constexpr Type Table = Type::Table;
+ constexpr Type AccType = Type::AccType;
+
+-static const std::array opcode_info{
+-#define OPCODE(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
+-#define A32OPC(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
+-#define A64OPC(name, type, ...) Meta{#name, type, {__VA_ARGS__}},
++static constexpr std::array opcode_info{
++#define OPCODE(name, type, ...) Meta{#name, type __VA_OPT__(, ) __VA_ARGS__},
++#define A32OPC(name, type, ...) Meta{#name, type __VA_OPT__(, ) __VA_ARGS__},
++#define A64OPC(name, type, ...) Meta{#name, type __VA_OPT__(, ) __VA_ARGS__},
+ #include "./opcodes.inc"
+ #undef OPCODE
+ #undef A32OPC
+@@ -57,11 +63,15 @@
+ }
+
+ size_t GetNumArgsOf(Opcode op) {
+-    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).arg_types.size();
++    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).arg_count;
+ }
+
+ Type GetArgTypeOf(Opcode op, size_t arg_index) {
+-    return OpcodeInfo::opcode_info.at(static_cast<size_t>(op)).arg_types.at(arg_index);
++    const auto& meta = OpcodeInfo::opcode_info.at(static_cast<size_t>(op));
++    if (arg_index >= meta.arg_count) {
++        throw std::out_of_range("opcode argument index");
++    }
++    return meta.arg_types[arg_index];
+ }
+
+ std::string GetNameOf(Opcode op) {
+diff --git a/src/dynarmic/ir/value.cpp b/src/dynarmic/ir/value.cpp
+--- a/src/dynarmic/ir/value.cpp
++++ b/src/dynarmic/ir/value.cpp
+@@ -95,10 +95,6 @@
+     if (IsIdentity())
+         return inner.inst->GetArg(0).IsImmediate();
+     return type != Type::Opaque;
+-}
+-
+-bool Value::IsEmpty() const {
+-    return type == Type::Void;
+ }
+
+ Type Value::GetType() const {
+diff --git a/src/dynarmic/ir/value.h b/src/dynarmic/ir/value.h
+--- a/src/dynarmic/ir/value.h
++++ b/src/dynarmic/ir/value.h
+@@ -56,6 +56,6 @@
+     static Value EmptyNZCVImmediateMarker();
+
+     bool IsIdentity() const;
+-    bool IsEmpty() const;
++    bool IsEmpty() const { return type == Type::Void; }
+     bool IsImmediate() const;
+     Type GetType() const;
