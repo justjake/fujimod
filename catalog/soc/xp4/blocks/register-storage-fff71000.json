@@ -1,0 +1,12 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "register-storage-fff71000",
+  "base": 4294381568,
+  "size": 4096,
+  "kind": "address-window",
+  "device": {
+    "model": "register_storage",
+    "basis": "Register words with no modeled behavior: the X-T4 2.12 lens start-up code at 0x0005a9fc writes this page while it opens the lens link."
+  }
+}

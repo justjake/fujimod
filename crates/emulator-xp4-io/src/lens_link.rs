@@ -44,6 +44,10 @@ pub struct Config {
     pub timing: Timing,
     pub lens: String,
     pub mounted: bool,
+    /// The supply follows the data register alone. Otherwise a pad set in
+    /// either of the bank's first two registers counts as driven.
+    #[serde(default)]
+    pub supply_data_only: bool,
 }
 
 impl Config {
@@ -79,7 +83,10 @@ struct State {
 impl State {
     fn supplies_on(&self, pins: &Pins) -> bool {
         self.config.supplies.iter().all(|pad| {
-            let output = pins.register(pad.port, 0) | pins.register(pad.port, 1);
+            let mut output = pins.register(pad.port, 0);
+            if !self.config.supply_data_only {
+                output |= pins.register(pad.port, 1);
+            }
             (output & (1 << pad.pin) != 0) == pad.active_high
         })
     }

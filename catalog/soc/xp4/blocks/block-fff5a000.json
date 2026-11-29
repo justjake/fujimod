@@ -4,5 +4,9 @@
   "id": "block-fff5a000",
   "base": 4294287360,
   "size": 4096,
-  "kind": "address-window"
+  "kind": "address-window",
+  "device": {
+    "model": "register_storage",
+    "basis": "Register words with no modeled behavior: the X-T4 2.12 lens start-up code at 0x0005a9fc writes this page while it opens the lens link."
+  }
 }
