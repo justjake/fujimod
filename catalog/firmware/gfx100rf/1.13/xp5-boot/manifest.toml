@@ -13,12 +13,14 @@ mprofile_block_execution = true
 [[ram]]
 base = 0
 size = 0x40000000 # Stock low Normal map; cfg0x7508000, frames0x8473000, RTOS pools.
+dram = true
 
 # Linux DRAM366MiB plus virtio/IPC/shared arenas through0x68000000.
 # 0x30c86b0 gives the explicit subranges; all SoC devices remain at0xfa/0xff.
 [[ram]]
 base = 0x40000000
 size = 0x28000000
+dram = true
 
 # The first DRAM region ends at 0xa8000000 on this body. The stock bus-drain helper 0x15b0d14
 # (run by every core after the 4-core barrier 0x15b0d7c) makes one discarded read per mask bit:
@@ -47,6 +49,7 @@ size = 0x28000000
 [[ram]]
 base = 0x68000000
 size = 0x40000000
+dram = true
 
 # DDR PHY register and firmware space, two PHYs of 0x1a0000 bytes (the X-T5 runner gives its DDR
 # PHY RAM the same extents: "DDR PHY register/firmware space").
@@ -83,6 +86,7 @@ size = 0x40000
 [[ram]]
 base = 0xa8000000
 size = 0x48000000
+dram = true
 
 # Channels at 0x100000000 and 0x180000000. A full shutter press sends the still RAW frame
 # (about 204 MB) to 0x1738171c0. The drain words at their starts are ordinary memory.
@@ -93,10 +97,12 @@ size = 0x48000000
 [[ram]]
 base = 0x100000000
 size = 0x80000000
+dram = true
 
 [[ram]]
 base = 0x180000000
 size = 0x80000000
+dram = true
 
 # The bus-drain words 0xa8000000, 0x100000000 and 0x180000000 are device windows
 # (manifest.d/20-storage.toml), not RAM.

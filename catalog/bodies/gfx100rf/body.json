@@ -111,7 +111,8 @@
     "gfx100rf-serial-nor",
     "power-controller",
     "bis-configuration",
-    "lsm6ds"
+    "lsm6ds",
+    "gfx100rf-image-sensor"
   ],
   "wiring": [
     {
