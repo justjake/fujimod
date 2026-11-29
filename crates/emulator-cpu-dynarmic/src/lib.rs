@@ -237,6 +237,8 @@ struct CoreShared {
     store_gate: RefCell<Option<exclusive::Shared>>,
     thumb_stack_rejected: Cell<bool>,
     thumb_fast_reads: RefCell<HashMap<u64, Vec<FastMmioRead>>>,
+    /// Device regions a Thumb batch serves without leaving translated code.
+    inline_devices: RefCell<Vec<InlineDevice>>,
     thumb_cpacr: Cell<u32>,
     thumb_stepping: Cell<bool>,
     exclusive: RefCell<Option<BoardExclusive>>,
@@ -1044,6 +1046,17 @@ impl CoreShared {
         })
     }
 
+    fn inline_access(&self, address: u32, size: usize, output: Option<u64>) -> Option<u64> {
+        let address = u64::from(address);
+        let device = self
+            .inline_devices
+            .borrow()
+            .iter()
+            .find(|device| address.wrapping_sub(device.base) < device.bytes)
+            .cloned()?;
+        (device.access)(address - device.base, size as u8, output)
+    }
+
     fn project_read(
         &self,
         address: u32,
@@ -1168,6 +1181,11 @@ impl CoreShared {
                     }
                     _ => {}
                 }
+            }
+            if (output.is_none() || !self.stores_observed())
+                && let Some(value) = self.inline_access(address, size, output)
+            {
+                return value;
             }
             // Device accesses and observed stores run once in a single step,
             // where board callbacks see the entry's exact count and PC.
@@ -1393,6 +1411,7 @@ impl Core {
             store_gate: RefCell::new(None),
             thumb_stack_rejected: Cell::new(false),
             thumb_fast_reads: RefCell::default(),
+            inline_devices: RefCell::default(),
             thumb_cpacr: Cell::new(0),
             thumb_stepping: Cell::new(false),
             exclusive: RefCell::new(None),
@@ -1808,6 +1827,13 @@ impl Cpu for Core {
         }
     }
 
+    fn set_inline_device(&self, device: InlineDevice) -> Result<bool, String> {
+        if !self.shared.thumb_only {
+            return Ok(false);
+        }
+        self.shared.inline_devices.borrow_mut().push(device);
+        Ok(true)
+    }
     fn supports_projected_device_reads(&self) -> bool {
         self.model == Model::CortexA7 && cfg!(target_arch = "aarch64")
     }
