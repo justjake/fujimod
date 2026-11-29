@@ -1420,9 +1420,6 @@ pub struct Core {
 
     run_limit: Cell<Option<u64>>,
     tightened: Cell<bool>,
-    /// Interactive M-profile runs may end a batch before a translated block
-    /// that does not fit its budget instead of stepping the remainder.
-    interactive: Cell<bool>,
     scheduler_hook: Cell<Option<HookId>>,
     board_owns_instructions: Cell<bool>,
     irq: Cell<bool>,
@@ -1551,7 +1548,6 @@ impl Core {
 
             run_limit: Cell::new(None),
             tightened: Cell::new(false),
-            interactive: Cell::new(false),
             scheduler_hook: Cell::new(None),
             board_owns_instructions: Cell::new(false),
             irq: Cell::new(false),
@@ -1805,10 +1801,6 @@ impl Cpu for Core {
         policy: fujimod_emulator_cpu::ExecutionPolicy,
     ) -> Result<(), String> {
         if self.model == Model::CortexM4 || policy == fujimod_emulator_cpu::ExecutionPolicy::Exact {
-            self.interactive.set(
-                self.model == Model::CortexM4
-                    && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
-            );
             Ok(())
         } else {
             Err("Dynarmic Cortex-A7 requires exact execution policy".into())
