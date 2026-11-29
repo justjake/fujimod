@@ -19,6 +19,7 @@ use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 enum Mapping {
@@ -245,6 +246,8 @@ struct CoreShared {
     inline_devices: RefCell<Vec<InlineDevice>>,
     parallel_ram: Cell<bool>,
     parallel_domain: RefCell<Option<exclusive::Shared>>,
+    sole_code_translator: Cell<bool>,
+    window_write_pages: RefCell<Option<Arc<BTreeSet<u64>>>>,
     physical_bases: RefCell<BTreeMap<u64, u64>>,
     guest_clock: Cell<Option<Clock>>,
     batch_entries: Cell<u64>,
@@ -379,14 +382,17 @@ impl CoreShared {
         }
     }
 
+    fn canonical_address(&self, guest: u64) -> u64 {
+        self.physical_bases
+            .borrow()
+            .range(..=guest)
+            .next_back()
+            .map_or(guest, |(alias, base)| base + guest - alias)
+    }
+
     fn note_guest_store(&self, physical: u64, size: usize) {
         if let Some(domain) = self.parallel_domain.borrow().as_ref() {
-            let canonical = self
-                .physical_bases
-                .borrow()
-                .range(..=physical)
-                .next_back()
-                .map_or(physical, |(guest, base)| base + physical - guest);
+            let canonical = self.canonical_address(physical);
             let result = domain
                 .lock()
                 .map_err(|_| "exclusive monitors poisoned".to_string())
@@ -583,6 +589,30 @@ impl CoreShared {
         if self.seen_watch_revision.replace(revision) != revision || !inline_allowed {
             self.clear_inline_pages();
         }
+    }
+
+    fn refresh_write_watches(&self) -> Result<(), String> {
+        if !self.sole_code_translator.get() {
+            return Ok(());
+        }
+        let domain = self.parallel_domain.borrow();
+        let next = domain
+            .as_ref()
+            .unwrap()
+            .lock()
+            .map_err(|_| "exclusive monitors poisoned")?
+            .start_unwatched_stores()?;
+        let mut cached = self.window_write_pages.borrow_mut();
+        let same = match (&*cached, &next) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.clear_inline_pages();
+            *cached = next;
+        }
+        Ok(())
     }
 
     fn mapping_changed(&self) {
@@ -859,10 +889,10 @@ impl CoreShared {
         if permissions & 1 == 0 || unsafe { ptr.as_ptr().add(offset + within) } != pointer {
             return;
         }
-        let write_allowed = !self.parallel_ram.get()
+        let write_allowed = permissions & 2 != 0
             && !self.thumb_observe_stores.get()
+            && self.inline_writes_allowed(physical)
             && !self.code_tracker.watched(pointer)
-            && permissions & 2 != 0
             && (access == Access::Write
                 || self.walk(address, Access::Write).ok().and_then(Result::ok) == Some(physical));
         let page = address >> 12;
@@ -871,6 +901,18 @@ impl CoreShared {
             unsafe { ptr.as_ptr().add(offset) }.map_addr(|p| p | usize::from(!write_allowed));
         unsafe { slot.write(tagged) };
         self.touched_pages.borrow_mut().push(page);
+    }
+
+    fn inline_writes_allowed(&self, physical: u64) -> bool {
+        !self.parallel_ram.get()
+            || self
+                .window_write_pages
+                .borrow()
+                .as_ref()
+                .is_some_and(|pages| {
+                    let canonical = self.canonical_address(physical);
+                    !pages.contains(&(canonical & !(exclusive::WRITE_WATCH_PAGE - 1)))
+                })
     }
 
     fn write_transfer(word: u32) -> bool {
@@ -1505,10 +1547,13 @@ impl Core {
             .set(self.model == Model::CortexM4);
     }
 
-    /// Use the live backing while Unicorn peers can execute concurrent stores.
-    pub fn enable_parallel_ram(&self, domain: exclusive::Shared) {
+    /// Use the live backing while peers can execute concurrent stores.
+    /// Set `sole_code_translator` only when peers cannot register new code
+    /// watches. This core invalidates its own inline pages on registration.
+    pub fn enable_parallel_ram(&self, domain: exclusive::Shared, sole_code_translator: bool) {
         self.shared.parallel_ram.set(true);
         self.shared.parallel_domain.replace(Some(domain));
+        self.shared.sole_code_translator.set(sole_code_translator);
     }
 
     pub fn new_with_code_tracker(model: Model, code_tracker: CodeTracker) -> Result<Self, String> {
@@ -1526,6 +1571,8 @@ impl Core {
             inline_devices: RefCell::default(),
             parallel_ram: Cell::new(false),
             parallel_domain: RefCell::default(),
+            sole_code_translator: Cell::new(false),
+            window_write_pages: RefCell::default(),
             physical_bases: RefCell::default(),
             guest_clock: Cell::new(None),
             batch_entries: Cell::new(0),
@@ -2790,6 +2837,123 @@ impl Cpu for Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
+    fn mprofile_inline_shared_stores_respect_new_physical_watches() {
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        let monitors = exclusive::Shared::default();
+        let owner = monitors.lock().unwrap().register(64).unwrap();
+        cpu.enable_parallel_ram(monitors.clone(), true);
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        let data = Backing::aligned_zeros(0x1000, 0x1000).unwrap();
+        unsafe {
+            cpu.map_physical(
+                0x3000,
+                0xa000,
+                0x1000,
+                3,
+                NonNull::new(data.as_ptr()).unwrap(),
+            )
+            .unwrap();
+        }
+        // str r1, [r0]; b 0x1000
+        cpu.write_memory(0x1000, &[0x01, 0x60, 0xfd, 0xe7]).unwrap();
+        cpu.set_reg(0, 0x3000);
+        cpu.set_reg(1, 47);
+        let run = || {
+            cpu.run_mprofile_batch(
+                Run {
+                    begin: 0x1001,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(8),
+                },
+                &mut |_| Ok(MProfileAction::Execute),
+            )
+            .unwrap();
+            let mut stored = [0; 4];
+            cpu.read_memory(0x3000, &mut stored).unwrap();
+            assert_eq!(u32::from_le_bytes(stored), 47);
+            assert_eq!(cpu.instruction_progress(), Some(8));
+        };
+        assert!(
+            monitors
+                .lock()
+                .unwrap()
+                .begin_write_watch_window()
+                .is_empty()
+        );
+        run();
+        assert_eq!(cpu.shared.inline_page(0x3000), data.as_ptr());
+        {
+            let mut monitors = monitors.lock().unwrap();
+            monitors.load(owner, 0xa000, 4);
+            assert_eq!(monitors.reservation(owner), None);
+            monitors.end_write_watch_window();
+            assert_eq!(
+                monitors.begin_write_watch_window(),
+                BTreeSet::from([0xa000])
+            );
+            monitors.load(owner, 0xa000, 4);
+            assert!(monitors.reservation(owner).is_some());
+        }
+        run();
+        assert_eq!(cpu.shared.inline_page(0x3000).addr() & 1, 1);
+        assert_eq!(monitors.lock().unwrap().reservation(owner), None);
+        monitors.lock().unwrap().end_write_watch_window();
+    }
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
+    fn mprofile_inline_shared_store_demotes_an_executable_alias_when_translated() {
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        let monitors = exclusive::Shared::default();
+        cpu.enable_parallel_ram(monitors.clone(), true);
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        let data = Backing::aligned_zeros(0x1000, 0x1000).unwrap();
+        for (address, permissions) in [(0x3000, 3), (0x5000, 5)] {
+            unsafe {
+                cpu.map_physical(
+                    address,
+                    0xa000,
+                    0x1000,
+                    permissions,
+                    NonNull::new(data.as_ptr()).unwrap(),
+                )
+                .unwrap();
+            }
+        }
+        // str r1, [r0]; b 0x1000
+        cpu.write_memory(0x1000, &[0x01, 0x60, 0xfd, 0xe7]).unwrap();
+        let run = |begin| {
+            cpu.run_mprofile_batch(
+                Run {
+                    begin,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(8),
+                },
+                &mut |_| Ok(MProfileAction::Execute),
+            )
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(8));
+        };
+        monitors.lock().unwrap().begin_write_watch_window();
+        cpu.set_reg(0, 0x3000);
+        cpu.set_reg(1, 0xe7fe_2001); // movs r0, #1; b .
+        run(0x1001);
+        assert_eq!(cpu.shared.inline_page(0x3000), data.as_ptr());
+        run(0x5001);
+        assert_eq!(cpu.reg(0), 1);
+        assert!(cpu.shared.inline_page(0x3000).is_null());
+        cpu.set_reg(0, 0x3000);
+        cpu.set_reg(1, 0xe7fe_2009); // movs r0, #9; b .
+        run(0x1001);
+        run(0x5001);
+        assert_eq!(cpu.reg(0), 9);
+        monitors.lock().unwrap().end_write_watch_window();
+    }
 
     #[test]
     fn thumb_revalidation_covers_both_pages_of_an_instruction_and_their_aliases() {
