@@ -132,6 +132,8 @@ pub struct Bus {
     /// processor thread that services them.
     continuation: Option<std::sync::Arc<std::sync::Mutex<super::continuation::Stops>>>,
     windows: Vec<Window>,
+    /// Offset into the profiler's device names for this graph bus.
+    perf_offset: usize,
     // Sparse 1 MiB groups of 4 KiB pages. Several independent register blocks
     // can occupy one page; only that page's candidates participate in dispatch.
     pages: BTreeMap<u64, Box<[Vec<usize>; 256]>>,
@@ -562,6 +564,7 @@ impl Bus {
     ) -> Result<Self, String> {
         let mut dependencies = vec![Vec::new(); nodes.len()];
         let mut bus = Self::new(mode);
+        bus.perf_offset = names.len();
         let mut local = vec![None; nodes.len()];
         for &index in &indices {
             let node = nodes[index].take().expect("graph node belongs to one bus");
@@ -588,6 +591,7 @@ impl Bus {
             transactions: None,
             continuation: None,
             windows: vec![],
+            perf_offset: 0,
             pages: BTreeMap::new(),
             dependents: vec![],
             mode,
@@ -606,6 +610,9 @@ impl Bus {
             external_sources: BTreeSet::new(),
             external_wakes: BTreeSet::new(),
         }
+    }
+    fn perf_device_id(&self, local: usize) -> u16 {
+        u16::try_from(self.perf_offset + local).unwrap_or(u16::MAX)
     }
     pub fn inputs_changed(&mut self, device: usize) -> Result<(), String> {
         if device >= self.len() {
@@ -1193,7 +1200,7 @@ impl Bus {
                         .read_without_advance(address, size, host.now())
             {
                 let started = fujimod_perf::device(
-                    u16::try_from(id).unwrap_or(u16::MAX),
+                    self.perf_device_id(id),
                     self.windows[id].device.name(),
                     fujimod_perf::DevicePhase::AdvanceRead,
                 );
@@ -1203,7 +1210,7 @@ impl Bus {
             }
             let publication = self.publication_before(id);
             let started = fujimod_perf::device(
-                u16::try_from(id).unwrap_or(u16::MAX),
+                self.perf_device_id(id),
                 self.windows[id].device.name(),
                 if value.is_some() {
                     fujimod_perf::DevicePhase::AdvanceWrite
@@ -1349,7 +1356,7 @@ impl Bus {
             .deadline(device, host.now())
             .is_some_and(|t| t <= host.now());
         let started = fujimod_perf::device(
-            u16::try_from(device).unwrap_or(u16::MAX),
+            self.perf_device_id(device),
             self.windows[device].device.name(),
             if token.is_some() {
                 fujimod_perf::DevicePhase::Event
@@ -1492,7 +1499,7 @@ impl Bus {
     fn advance_dependency(&mut self, host: &mut dyn Host, id: usize) -> Result<bool, String> {
         let mut cx = Cx::new(host, usize::MAX, 0, id);
         let started = fujimod_perf::device(
-            u16::try_from(id).unwrap_or(u16::MAX),
+            self.perf_device_id(id),
             self.windows[id].device.name(),
             fujimod_perf::DevicePhase::Dependency,
         );
@@ -1901,6 +1908,9 @@ mod tests {
         let buses = Bus::from_graph(Mode::Strict, graph).unwrap();
         assert_eq!(buses.shared.len(), 2);
         assert_eq!(buses.domains["m4"].len(), 1);
+        assert_eq!(buses.shared.perf_device_id(0), 0);
+        assert_eq!(buses.shared.perf_device_id(1), 1);
+        assert_eq!(buses.domains["m4"].perf_device_id(0), 2);
         assert_eq!(
             buses.slots,
             [
