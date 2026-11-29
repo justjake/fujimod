@@ -19,10 +19,6 @@ pub(super) struct CodePage {
     fetched: [u64; CODE_PAGE_BYTES / CODE_WORD_BYTES / 64],
 }
 
-/// The most instructions one translated Thumb block holds (the FFI's
-/// `max_block_instructions`).
-const MAX_THUMB_BLOCK: u64 = 24;
-
 impl CoreShared {
     pub(super) fn watch_thumb_code(&self, address: u32, pointer: *const u8) {
         let offset = address as usize % CODE_PAGE_BYTES;
@@ -496,19 +492,6 @@ impl Core {
                 // it here even when the native run retired a prefix.
                 if executed != 0 && !replay && status != ffi::DynarmicExitReason::Replay {
                     continue;
-                }
-                // The next block may be larger than the budget left. An
-                // interactive run that already made progress leaves that
-                // remainder to the next batch rather than stepping it one
-                // instruction at a time; a run that starts short still steps.
-                if executed == 0
-                    && self.last_progress.get() != 0
-                    && !replay
-                    && status == ffi::DynarmicExitReason::Timeout
-                    && self.interactive.get()
-                    && remaining() < MAX_THUMB_BLOCK
-                {
-                    break;
                 }
                 // The entry is observed, needs a slow access, or is in a
                 // translated block larger than the remaining budget.
