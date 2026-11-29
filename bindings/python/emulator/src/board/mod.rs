@@ -1915,6 +1915,11 @@ impl Board {
             .with_device::<Dwc3, _>(id, |usb| usb.save().to_string())
             .map_err(error)
     }
+    /// Each scanning output's status as JSON: the `outputs` member of `state`,
+    /// without saving the rest of the board.
+    fn outputs_state(&self) -> PyResult<String> {
+        serde_json::to_string(&self.board()?.outputs_state()).map_err(|e| error(e.to_string()))
+    }
     /// The frame each scanning output shows now, as
     /// (output, sequence, width, height, RGBA bytes).
     fn display_frames<'py>(&self, py: Python<'py>) -> PyResult<Vec<Frame<'py>>> {
