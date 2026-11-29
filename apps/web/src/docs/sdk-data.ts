@@ -14,6 +14,7 @@ export type FocalPreview = {
   width: number;
   height: number;
   page: string;
+  photo?: boolean;
 };
 export type FocalComponent = {
   title: string;
