@@ -100,6 +100,9 @@
       }
     ],
     "polled_serial_blocks": [
+      "spi3",
+      "spi4",
+      "spi5",
       "spi8"
     ],
     "serial_attachments": [
@@ -132,6 +135,24 @@
         "controller_id": "spi7",
         "connection_id": "unidentified-serial-device-spi7-bus",
         "select_connection_id": "unidentified-serial-device-spi7-select"
+      },
+      {
+        "part_id": "serial-command-16-read",
+        "controller_id": "spi4",
+        "connection_id": "serial-command-16-read-spi4-bus",
+        "select_connection_id": "serial-command-16-read-spi4-select"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi3",
+        "connection_id": "unidentified-serial-device-spi3-bus",
+        "select_connection_id": "unidentified-serial-device-spi3-select"
+      },
+      {
+        "part_id": "serial-command-8-read",
+        "controller_id": "spi5",
+        "connection_id": "serial-command-8-read-spi5-bus",
+        "select_connection_id": "serial-command-8-read-spi5-select"
       }
     ],
     "gpio_feedback": [
@@ -276,6 +297,54 @@
           "active_level": false
         }
       ]
+    },
+    {
+      "id": "serial-command-16-read-spi4-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-16-read-spi4-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 7,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "unidentified-serial-device-spi3-bus",
+      "kind": "control"
+    },
+    {
+      "id": "unidentified-serial-device-spi3-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 19,
+          "pin": 15,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-8-read-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-8-read-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 8,
+          "active_level": false
+        }
+      ]
     }
   ],
   "parts": [
@@ -285,7 +354,9 @@
     "lsm6ds",
     "xs20-image-sensor",
     "serial-command-8-mode3",
-    "unidentified-serial-device"
+    "unidentified-serial-device",
+    "serial-command-16-read",
+    "serial-command-8-read"
   ],
   "wiring": [
     {
