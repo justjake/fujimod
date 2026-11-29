@@ -1254,6 +1254,27 @@ mod tests {
         }
     }
 
+    /// The X-T4's dial keys come from its encoder records, not from scanner
+    /// rows; the body's ADC dial input turns them.
+    #[test]
+    fn xt4_command_dials_name_their_rotation_keys() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt4-212")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        for (id, decrease, increase) in [
+            ("rear_command_dial", "CMD_LEFT", "CMD_RIGHT"),
+            ("front_command_dial", "CMD2_L", "CMD2_R"),
+        ] {
+            let dial = located.controls.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(dial.unavailable, None, "{id}");
+            assert_eq!(dial.action("decrease"), Some(&[decrease.to_owned()][..]));
+            assert_eq!(dial.action("increase"), Some(&[increase.to_owned()][..]));
+            assert!(dial.input.is_empty(), "{id}");
+        }
+    }
+
     #[test]
     fn x70_menu_ok_is_one_calibrated_adc_band_reported_by_one_scanner_record() {
         let selection = ReferenceCatalog::bundled()
