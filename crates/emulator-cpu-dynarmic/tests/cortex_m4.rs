@@ -413,7 +413,10 @@ fn gated_store_hooks_see_stores_only_while_a_reservation_is_live() {
     }
     let next = Cell::new(CODE);
     let run = |stores_before: u64| {
-        cpu.run_mprofile_batch(request(next.get(), 200)).unwrap();
+        cpu.run_mprofile_batch(request(next.get(), 200), &mut |_| {
+            Ok(MProfileAction::Execute)
+        })
+        .unwrap();
         next.set(get(&cpu, Register::Pc));
         stores.get() - stores_before
     };
@@ -430,7 +433,10 @@ fn gated_store_hooks_see_stores_only_while_a_reservation_is_live() {
     assert_eq!(observed(), 0);
     assert_eq!(cpu.instruction_progress(), Some(200));
     // A peer reserves: stores reach the hook again.
-    domain.lock().unwrap().load(peer, u64::from(DATA) + 0x800, 4);
+    domain
+        .lock()
+        .unwrap()
+        .load(peer, u64::from(DATA) + 0x800, 4);
     assert!(observed() >= 1);
     domain.lock().unwrap().clear(peer);
     observed();

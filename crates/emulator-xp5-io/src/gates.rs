@@ -195,7 +195,9 @@ impl Device for Gates {
         self.validate_checkpoint(saved)?;
         self.regs = saved.decode(self.name())?;
         self.publish_mirrors();
-        if !self.power && let Some(clocks) = &self.panel_clocks {
+        if !self.power
+            && let Some(clocks) = &self.panel_clocks
+        {
             clocks.selector(self.regs.get(&0x608).copied().unwrap_or(0));
         }
         Ok(())
@@ -323,7 +325,10 @@ mod tests {
                     let mut cx = Cx::new(host, 0, 0, 0);
                     let expected = gates.read(&mut cx, base + offset, 4);
                     if cx.is_unmodeled() {
-                        assert!(!fast.contains_key(&offset), "power={power} offset={offset:#x}");
+                        assert!(
+                            !fast.contains_key(&offset),
+                            "power={power} offset={offset:#x}"
+                        );
                     } else {
                         assert_eq!(
                             u64::from(fast[&offset].load(Ordering::Acquire)),

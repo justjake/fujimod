@@ -144,9 +144,8 @@ impl PhaseCapture {
     pub(super) fn new(statistics: Option<&SharedStatistics>, core: usize) -> Self {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let enabled = statistics.is_some()
-            && *ENABLED.get_or_init(|| {
-                std::env::var_os("FUJIMOD_BLOCK_PHASES").is_some_and(|v| v != "0")
-            });
+            && *ENABLED
+                .get_or_init(|| std::env::var_os("FUJIMOD_BLOCK_PHASES").is_some_and(|v| v != "0"));
         Self {
             statistics: enabled.then(|| statistics.cloned()).flatten(),
             core,

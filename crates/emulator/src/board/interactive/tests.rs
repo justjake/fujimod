@@ -797,8 +797,10 @@ fn five_unicorn_cores_share_ram_and_service_the_same_deadline_as_exact() {
         let mut bytes = [0; 20];
         board.read_physical(0x3000, &mut bytes).unwrap();
         let words: Vec<_> = bytes
-            .chunks_exact(4)
-            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| u32::from_le_bytes(*word))
             .collect();
         assert_eq!(words, [1, 2, 3, 4, 5]);
         let state = board.state.borrow();
@@ -827,7 +829,12 @@ fn a_batched_m4_runs_inline_while_its_peers_run_in_windows() {
     use fujimod_catalog_configuration::RunCpuBackend;
 
     let run = |policy| {
-        let mut board = mixed_board_with(policy, Bus::new(bus::Mode::Strict), &[], RunCpuBackend::Dynarmic);
+        let mut board = mixed_board_with(
+            policy,
+            Bus::new(bus::Mode::Strict),
+            &[],
+            RunCpuBackend::Dynarmic,
+        );
         assert!(!board.cpus[M4].features().asynchronous_runs);
         for core in 0..M4 {
             board
@@ -849,8 +856,10 @@ fn a_batched_m4_runs_inline_while_its_peers_run_in_windows() {
         let mut bytes = [0; 16];
         board.read_physical(0x3000, &mut bytes).unwrap();
         let words: Vec<_> = bytes
-            .chunks_exact(4)
-            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| u32::from_le_bytes(*word))
             .collect();
         assert_eq!(words, [1, 2, 3, 4]);
         assert_eq!(
@@ -950,13 +959,17 @@ fn pause_stress_board() -> Board {
     // spins. Four cores read the same register, so every window crosses at
     // least four owner callbacks while the other cores are mid-run.
     let mut bus = Bus::new(bus::Mode::Strict);
-    bus.register(MMIO, 0x1000, Box::new(DeadlineSample {
-        due: None,
-        armed_at: None,
-        samples: vec![],
-    }))
+    bus.register(
+        MMIO,
+        0x1000,
+        Box::new(DeadlineSample {
+            due: None,
+            armed_at: None,
+            samples: vec![],
+        }),
+    )
     .unwrap();
-    let mut board = mixed_board(ExecutionPolicy::Interactive, bus, &[(arm::CORE[1], 0x3000)]);
+    let board = mixed_board(ExecutionPolicy::Interactive, bus, &[(arm::CORE[1], 0x3000)]);
     for core in 0..M4 {
         board.write_register(core, Register::X(1), MMIO).unwrap();
         board

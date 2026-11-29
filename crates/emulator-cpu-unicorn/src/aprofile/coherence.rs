@@ -116,7 +116,12 @@ impl CoherentRanges {
     /// The result is the same sequence of calls the per-instruction path
     /// makes when the loop walks the range line by line, so a batched range
     /// and a walked one leave the model in one state.
-    pub fn maintain_range(&mut self, operation: CacheOp, begin: u64, end: u64) -> Vec<Patch> {
+    pub(in crate::aprofile) fn maintain_range(
+        &mut self,
+        operation: CacheOp,
+        begin: u64,
+        end: u64,
+    ) -> Vec<Patch> {
         if begin >= end {
             return Vec::new();
         }

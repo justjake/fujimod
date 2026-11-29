@@ -311,7 +311,9 @@ impl CoreShared {
                     .map_err(|_| "exclusive monitors poisoned")?
                     .settle_store_guard(&self.store_guard);
             }
-            _ => self.store_guard.store(0, std::sync::atomic::Ordering::SeqCst),
+            _ => self
+                .store_guard
+                .store(0, std::sync::atomic::Ordering::SeqCst),
         }
         Ok(observe_all)
     }
@@ -1120,7 +1122,11 @@ impl CoreShared {
         elapsed: Option<u64>,
     ) -> u64 {
         if self.thumb_only && self.batching.get() {
-            let access = if output.is_some() { Access::Write } else { Access::Read };
+            let access = if output.is_some() {
+                Access::Write
+            } else {
+                Access::Read
+            };
             if !self.thumb_stack_rejected.replace(false)
                 && (output.is_none() || !self.stores_observed())
                 && let Some((page, mapping)) = self.native_page(address, size, access)
@@ -1149,8 +1155,8 @@ impl CoreShared {
                     NativeAccess::Mmio(prepared) if output.is_none() => {
                         let reads = self.thumb_fast_reads.borrow();
                         if let Some(reads) = reads.get(&page.mapped_base) {
-                            let first =
-                                reads.partition_point(|read| read.register_offset < prepared.offset);
+                            let first = reads
+                                .partition_point(|read| read.register_offset < prepared.offset);
                             if let Some(value) = reads[first..]
                                 .iter()
                                 .take_while(|read| read.register_offset == prepared.offset)
@@ -1370,7 +1376,9 @@ impl Core {
     /// Keep Thumb backing snapshots when peers cannot report code writes.
     /// Configure before running the core.
     pub fn enable_unreported_writes(&self) {
-        self.shared.unreported_writes.set(self.model == Model::CortexM4);
+        self.shared
+            .unreported_writes
+            .set(self.model == Model::CortexM4);
     }
 
     pub fn new_with_code_tracker(model: Model, code_tracker: CodeTracker) -> Result<Self, String> {
@@ -2105,7 +2113,10 @@ impl Cpu for Core {
         self.install_mmio(address, bytes, callbacks, Some(project))?;
         if self.model == Model::CortexM4 && !fast_reads.is_empty() {
             fast_reads.sort_by_key(|read| read.register_offset);
-            self.shared.thumb_fast_reads.borrow_mut().insert(address, fast_reads);
+            self.shared
+                .thumb_fast_reads
+                .borrow_mut()
+                .insert(address, fast_reads);
         }
         Ok(())
     }

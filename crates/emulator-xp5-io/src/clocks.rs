@@ -170,13 +170,16 @@ impl Device for Bank {
                 && address >= window_base
                 && end <= window_end
             {
-                words.push(FastReadWord::atomic_u32(address - window_base, atom.clone()));
+                words.push(FastReadWord::atomic_u32(
+                    address - window_base,
+                    atom.clone(),
+                ));
             }
         };
         push(0x00, &self.mirrors.config[0]);
         push(0x08, &self.mirrors.config[1]);
-        for i in 0..self.count {
-            push(0x40 + 4 * i as u64, &self.mirrors.dividers[i]);
+        for (i, divider) in self.mirrors.dividers.iter().take(self.count).enumerate() {
+            push(0x40 + 4 * i as u64, divider);
         }
         push(0x80, &self.mirrors.zero);
         push(0xf0, &self.mirrors.idle_status);

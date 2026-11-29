@@ -376,8 +376,10 @@ mod linked {
         fn uc_embedder_exit_counters(engine: Engine) -> *const u64;
         fn uc_embedder_translation_repeat_counters(engine: Engine, count: *mut usize)
         -> *const u64;
-        fn uc_embedder_translation_generation_counters(engine: Engine, count: *mut usize)
-        -> *const u64;
+        fn uc_embedder_translation_generation_counters(
+            engine: Engine,
+            count: *mut usize,
+        ) -> *const u64;
         fn uc_embedder_features() -> u32;
     }
     pub fn extensions() -> Extensions {
@@ -407,9 +409,7 @@ mod linked {
             accounting: Some(uc_embedder_accounting),
             exit_counters: Some(uc_embedder_exit_counters),
             translation_repeat_counters: Some(uc_embedder_translation_repeat_counters),
-            translation_generation_counters: Some(
-                uc_embedder_translation_generation_counters,
-            ),
+            translation_generation_counters: Some(uc_embedder_translation_generation_counters),
             features: unsafe { uc_embedder_features() },
         }
     }

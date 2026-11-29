@@ -173,10 +173,7 @@ enum Op {
     /// The operation is not pure -- it can publish or discard cached bytes --
     /// so a body holding one is only proven when the caller can apply the
     /// whole range before the window ends (see `Proof::maintenance`).
-    Maintenance {
-        operation: CacheOp,
-        src: usize,
-    },
+    Maintenance { operation: CacheOp, src: usize },
 }
 
 /// A by-address cache maintenance operation, as the proof models it.
@@ -243,11 +240,9 @@ pub(super) struct Maintenance {
     pub index: usize,
 }
 
-/// One decoded loop: its head, the branch that closes it and its body.
+/// One decoded loop: its length, exit condition and body.
 #[derive(Clone, Debug)]
 pub(super) struct Proof {
-    pub head: u64,
-    pub branch: u64,
     pub length: u64,
     condition: Condition,
     /// The register and bit mask a `CBZ`/`CBNZ`/`TBZ`/`TBNZ` tests.
@@ -718,7 +713,10 @@ enum Step {
     /// `ADD r, r, Rm` or `SUB r, r, Rm`, where `Register` names an operand
     /// no instruction in the body writes. The change is that register's
     /// value, negated for `SUB`.
-    Register { register: usize, subtract: bool },
+    Register {
+        register: usize,
+        subtract: bool,
+    },
 }
 
 impl Step {
@@ -727,7 +725,11 @@ impl Step {
             Self::Immediate(delta) => return Some(delta),
             Self::Register { register, subtract } => {
                 let value = i64::try_from(state.registers[register] & width.mask()).ok()?;
-                if subtract { value.checked_neg()? } else { value }
+                if subtract {
+                    value.checked_neg()?
+                } else {
+                    value
+                }
             }
         };
         Some(value)
@@ -768,8 +770,6 @@ impl Proof {
             .map(|bytes| decode(u32::from_le_bytes(*bytes)))
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
-            head,
-            branch,
             length: words.len() as u64,
             condition,
             test,
@@ -933,7 +933,9 @@ impl Proof {
         }
         let (register, width, step) = moving?;
         // A step or a bound the body writes is not a constant for the window.
-        if let Step::Register { register: source, .. } = step
+        if let Step::Register {
+            register: source, ..
+        } = step
             && written[source]
         {
             return None;
@@ -990,8 +992,7 @@ impl Proof {
                     } else {
                         after.wrapping_sub(step)
                     } & mask;
-                    let (_, carry, overflow) =
-                        arithmetic(counter.width, subtract, previous, step);
+                    let (_, carry, overflow) = arithmetic(counter.width, subtract, previous, step);
                     flag_bits(after, carry, overflow, counter.width)
                 }
                 Compare::Explicit { subtract, against } => {
@@ -1143,8 +1144,6 @@ pub(super) struct RangeAdvance {
     /// any later round. A body that steps before its operation names
     /// `at + step`; one that maintains first names `at`.
     pub first: u64,
-    /// Whether the body steps before its maintenance operation.
-    pub stepped_first: bool,
 }
 
 impl Proof {
@@ -1222,7 +1221,6 @@ impl Proof {
             iterations: rounds,
             step: delta,
             first,
-            stepped_first,
         })
     }
 }
@@ -1270,10 +1268,6 @@ impl Proofs {
                 .collect();
             eprintln!("  branch={address:#x} words={}", words.join(" "));
         }
-    }
-
-    pub(super) fn invalidate(&self) {
-        self.failures.borrow_mut().clear();
     }
 }
 
@@ -1451,42 +1445,62 @@ mod tests {
             assert!(decode(word).is_none(), "{word:#010x}");
         }
         // The exact aliases the model does implement still decode.
-        assert_eq!(decode(0x5303_7c20).map(|op| op == Op::Shift {
-            width: Width::W,
-            right: true,
-            arithmetic: false,
-            flags: false,
-            dst: 0,
-            src: 1,
-            amount: 3,
-        }), Some(true), "lsr w0,w1,#3");
-        assert_eq!(decode(0x531d_7020).map(|op| op == Op::Shift {
-            width: Width::W,
-            right: false,
-            arithmetic: false,
-            flags: false,
-            dst: 0,
-            src: 1,
-            amount: 3,
-        }), Some(true), "lsl w0,w1,#3");
-        assert_eq!(decode(0xd348_fc20).map(|op| op == Op::Shift {
-            width: Width::X,
-            right: true,
-            arithmetic: false,
-            flags: false,
-            dst: 0,
-            src: 1,
-            amount: 8,
-        }), Some(true), "lsr x0,x1,#8");
-        assert_eq!(decode(0xd378_dc20).map(|op| op == Op::Shift {
-            width: Width::X,
-            right: false,
-            arithmetic: false,
-            flags: false,
-            dst: 0,
-            src: 1,
-            amount: 8,
-        }), Some(true), "lsl x0,x1,#8");
+        assert_eq!(
+            decode(0x5303_7c20).map(|op| op
+                == Op::Shift {
+                    width: Width::W,
+                    right: true,
+                    arithmetic: false,
+                    flags: false,
+                    dst: 0,
+                    src: 1,
+                    amount: 3,
+                }),
+            Some(true),
+            "lsr w0,w1,#3"
+        );
+        assert_eq!(
+            decode(0x531d_7020).map(|op| op
+                == Op::Shift {
+                    width: Width::W,
+                    right: false,
+                    arithmetic: false,
+                    flags: false,
+                    dst: 0,
+                    src: 1,
+                    amount: 3,
+                }),
+            Some(true),
+            "lsl w0,w1,#3"
+        );
+        assert_eq!(
+            decode(0xd348_fc20).map(|op| op
+                == Op::Shift {
+                    width: Width::X,
+                    right: true,
+                    arithmetic: false,
+                    flags: false,
+                    dst: 0,
+                    src: 1,
+                    amount: 8,
+                }),
+            Some(true),
+            "lsr x0,x1,#8"
+        );
+        assert_eq!(
+            decode(0xd378_dc20).map(|op| op
+                == Op::Shift {
+                    width: Width::X,
+                    right: false,
+                    arithmetic: false,
+                    flags: false,
+                    dst: 0,
+                    src: 1,
+                    amount: 8,
+                }),
+            Some(true),
+            "lsl x0,x1,#8"
+        );
         assert!(decode(0xb940_0020).is_some(), "ldr w0,[x1]");
         assert!(decode(0x3940_0020).is_some(), "ldrb w0,[x1]");
         assert!(decode(0x8b02_0020).is_some(), "add x0,x1,x2");
@@ -1537,10 +1551,7 @@ mod tests {
         ] {
             assert_eq!(
                 decode(word),
-                Some(Op::Maintenance {
-                    operation,
-                    src: 4
-                }),
+                Some(Op::Maintenance { operation, src: 4 }),
                 "{word:#010x}"
             );
         }
@@ -1581,10 +1592,7 @@ mod tests {
 
     /// The four-instruction XP5 boot loop with `step` as its stride register.
     fn range_loop() -> Proof {
-        proof(
-            0x1000,
-            &[dc_civac(4), ADD_X4_X4_X3, CMP_X4_X1, b_ne(3)],
-        )
+        proof(0x1000, &[dc_civac(4), ADD_X4_X4_X3, CMP_X4_X1, b_ne(3)])
     }
 
     #[test]
@@ -1600,20 +1608,18 @@ mod tests {
         assert!(p.advance_range(state, 100, 4, Some(64)).is_none());
         // The same loop at a line-width step is proven.
         state.registers[3] = 64;
-        let advanced = p.advance_range(state, 100, 4, Some(64)).expect("a line step proves");
+        let advanced = p
+            .advance_range(state, 100, 4, Some(64))
+            .expect("a line step proves");
         assert_eq!(advanced.iterations, 16);
         assert_eq!(advanced.first, 0x2000);
-        assert!(!advanced.stepped_first);
     }
 
     #[test]
     fn a_range_that_steps_before_its_operation_names_the_stepped_address() {
         // `add x4,x4,x3 ; dc civac,x4 ; cmp x4,x1 ; b.ne`: the operation reads
         // the new value, so the first round names start + step.
-        let p = proof(
-            0x1000,
-            &[ADD_X4_X4_X3, dc_civac(4), CMP_X4_X1, b_ne(3)],
-        );
+        let p = proof(0x1000, &[ADD_X4_X4_X3, dc_civac(4), CMP_X4_X1, b_ne(3)]);
         let mut state = State::default();
         state.registers[4] = 0x2000;
         state.registers[3] = 64;
@@ -1621,13 +1627,13 @@ mod tests {
         state.flags = 1 << 29;
         let advanced = p.advance_range(state, 100, 4, Some(64)).expect("proves");
         assert_eq!(advanced.iterations, 16);
-        assert!(advanced.stepped_first);
         assert_eq!(advanced.first, 0x2040);
         // The other order names the entry value.
         let other = range_loop();
-        let advanced = other.advance_range(state, 100, 4, Some(64)).expect("proves");
+        let advanced = other
+            .advance_range(state, 100, 4, Some(64))
+            .expect("proves");
         assert_eq!(advanced.first, 0x2000);
-        assert!(!advanced.stepped_first);
     }
 
     #[test]
@@ -1653,13 +1659,7 @@ mod tests {
         // double the real advance and misplace every round's address.
         let p = proof(
             0x1000,
-            &[
-                dc_civac(4),
-                ADD_X4_X4_X3,
-                ADD_X4_X4_X3,
-                CMP_X4_X1,
-                b_ne(4),
-            ],
+            &[dc_civac(4), ADD_X4_X4_X3, ADD_X4_X4_X3, CMP_X4_X1, b_ne(4)],
         );
         assert!(p.maintenance().is_none());
         let mut state = State::default();
@@ -1685,7 +1685,11 @@ mod tests {
                 .unwrap_or_else(|failure| panic!("{word:#010x}: {failure:?}"));
             assert_eq!(advanced.state.registers[0], 0, "{word:#010x}");
             // One round is the body and its branch.
-            assert_eq!(advanced.iterations * p.length, (start / stride(word)) * 2, "{word:#010x}");
+            assert_eq!(
+                advanced.iterations * p.length,
+                (start / stride(word)) * 2,
+                "{word:#010x}"
+            );
         }
     }
 
@@ -1699,7 +1703,10 @@ mod tests {
         // in effect and the window retires its whole budget exactly.
         let advanced = p.advance(state, 100, |_, _| None).unwrap();
         assert_eq!(advanced.iterations, 100);
-        assert_eq!(advanced.state.registers[0], 5u64.wrapping_sub(200) & u64::from(u32::MAX));
+        assert_eq!(
+            advanced.state.registers[0],
+            5u64.wrapping_sub(200) & u64::from(u32::MAX)
+        );
         // A stride that does divide retires exactly to the bound.
         state.registers[0] = 6;
         let advanced = p.advance(state, 100, |_, _| None).unwrap();
@@ -1721,8 +1728,10 @@ mod tests {
     fn a_value_at_the_bound_leaves_at_once() {
         // `b.ne` with Z set is not taken.
         let p = pair(0x1000, 0x7100_0400);
-        let mut state = State::default();
-        state.flags = 1 << 30;
+        let mut state = State {
+            flags: 1 << 30,
+            ..State::default()
+        };
         assert_eq!(
             p.advance(state, 10, |_, _| None).err(),
             Some(Failure::Leaving)
@@ -1740,7 +1749,10 @@ mod tests {
         let p = proof(0x1000, &[0x7100_0400, 0x1100_0442, b_ne(2)]);
         let mut state = State::default();
         state.registers[0] = 9;
-        assert_eq!(p.advance(state, 10, |_, _| None).err(), Some(Failure::Model));
+        assert_eq!(
+            p.advance(state, 10, |_, _| None).err(),
+            Some(Failure::Model)
+        );
     }
 
     #[test]
