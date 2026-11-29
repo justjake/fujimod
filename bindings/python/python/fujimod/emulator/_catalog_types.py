@@ -5556,6 +5556,11 @@ class RequestConversion(TypedDict, total=False):
     target: Required[int]
 
 
+class RequestToken(TypedDict, total=False):
+    offset: Required[int]
+    value: Required[int]
+
+
 type RequestTransport = RequestTransportVariant0 | RequestTransportVariant1
 
 
@@ -6194,6 +6199,7 @@ class RestartMechanism(TypedDict, total=False):
     request: NotRequired[int | None]
     request_conversion: NotRequired[RequestConversion | None]
     request_offset: NotRequired[int | None]
+    request_token: NotRequired[RequestToken | None]
     runtime_qualified: NotRequired[bool | None]
     sender: NotRequired[int | None]
     transport: NotRequired[RequestTransport | None]
