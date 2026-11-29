@@ -14,7 +14,6 @@ pub mod arm;
 pub mod arm64;
 pub mod armv7a;
 pub mod code;
-pub mod cohort;
 pub mod exclusive;
 pub mod loop_proof;
 pub mod loops;
@@ -1166,10 +1165,6 @@ pub trait Cpu {
     fn runs_beside_peers(&self) -> bool {
         true
     }
-    /// Seat the next asynchronous run in a cohort, or none. A seated run
-    /// that spends its budget raises its own limit as far as the cohort
-    /// allows before it returns. Backends without in-run bounds ignore it.
-    fn seat_next_run(&self, _seat: Option<cohort::Seat>) {}
     /// Reject one callback parked by [`Cpu::poll_run`] without invoking its
     /// owner callback. This lets a failed cluster barrier drain worker threads
     /// without permitting additional device or memory effects.

@@ -994,14 +994,6 @@ impl Cpu for Core {
         }) && self.machine.code_watches_current(&self.code_tracker)
     }
 
-    fn seat_next_run(&self, seat: Option<fujimod_emulator_cpu::cohort::Seat>) {
-        *self
-            .shared
-            .seat
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = seat;
-    }
-
     fn runs_beside_peers(&self) -> bool {
         self.machine.code_watches_current(&self.code_tracker)
     }
@@ -1042,7 +1034,6 @@ impl Cpu for Core {
             let previous = self.shared.limit.fetch_min(total_entries, Ordering::AcqRel);
             let changed = total_entries < previous;
             if changed {
-                self.shared.tightened.store(true, Ordering::Release);
                 self.shared.budget_generation.fetch_add(1, Ordering::AcqRel);
             }
             changed
