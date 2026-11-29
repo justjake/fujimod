@@ -510,5 +510,69 @@
         "kind": "touch"
       }
     }
-  }
+  },
+  "ladders": [
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 13
+      },
+      "levels": 4096,
+      "basis": "The firmware's scanner rows EXE_M and DISP_B read ADC channel 13 at 12-bit resolution. Bands come from the factory configuration window of the update (halfwords at the rows' configuration tags). The released level is the run's ADC sample, which is unmeasured on this body.",
+      "rungs": [
+        {
+          "control_id": "menu_ok_button",
+          "band_low": 0,
+          "band_high": 961,
+          "sample": 480,
+          "basis": "EXE_M row, configuration tags 14407 and 14405. The sample is the band midpoint."
+        },
+        {
+          "control_id": "disp_back_button",
+          "band_low": 962,
+          "band_high": 2393,
+          "sample": 1677,
+          "basis": "DISP_B row, configuration tags 14403 and 14401. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 14
+      },
+      "levels": 4096,
+      "basis": "The firmware's 8DIR scanner rows read ADC channel 14 at 12-bit resolution, with bands from the same factory configuration window. Diagonals and the stick push are not declared.",
+      "rungs": [
+        {
+          "control_id": "focus_stick.up",
+          "band_low": 1450,
+          "band_high": 1689,
+          "sample": 1569,
+          "basis": "8DIR_U, configuration tags 14495 and 14493. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.right",
+          "band_low": 1931,
+          "band_high": 2220,
+          "sample": 2075,
+          "basis": "8DIR_R, configuration tags 14487 and 14485. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.left",
+          "band_low": 2606,
+          "band_high": 3040,
+          "sample": 2823,
+          "basis": "8DIR_L, configuration tags 14479 and 14477. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.down",
+          "band_low": 3041,
+          "band_high": 3685,
+          "sample": 3363,
+          "basis": "8DIR_D, configuration tags 14475 and 14473. The sample is the band midpoint."
+        }
+      ]
+    }
+  ]
 }
