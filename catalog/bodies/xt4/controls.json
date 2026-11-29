@@ -76,8 +76,15 @@
       "default_function": "AE LOCK ONLY",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "scanner_row",
+          "row": "row-8"
+        }
+      },
+      "connection_ids": [
+        "controls-gpio-9-4"
+      ]
     },
     "af_on_button": {
       "name": "AFON button",
@@ -89,8 +96,15 @@
       "default_function": "AF-ON",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
-      }
+        "kind": "button",
+        "press": {
+          "kind": "scanner_row",
+          "row": "row-24"
+        }
+      },
+      "connection_ids": [
+        "controls-gpio-7-13"
+      ]
     },
     "battery_chamber_cover_latch": {
       "name": "Battery-chamber cover latch",
@@ -801,10 +815,28 @@
       "behavior": {
         "kind": "shutter",
         "stages": {
-          "full_press": null,
-          "half_press": null
+          "full_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            },
+            {
+              "kind": "debug_key",
+              "name": "S2"
+            }
+          ],
+          "half_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            }
+          ]
         }
-      }
+      },
+      "connection_ids": [
+        "xt4-shutter-s1",
+        "xt4-shutter-s2"
+      ]
     },
     "shutter_speed_dial": {
       "name": "Shutter speed dial",
