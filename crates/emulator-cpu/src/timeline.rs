@@ -94,6 +94,8 @@ pub enum Target {
     DeviceEvent(usize),
     DeviceDeadline(usize),
     ProcessorDeadline(usize),
+    /// One proxy target for the next event in a device domain's own queue.
+    DomainEvent,
 }
 impl Target {
     fn fields(self) -> (&'static str, usize) {
@@ -101,6 +103,7 @@ impl Target {
             Self::DeviceEvent(id) => ("device-event", id),
             Self::DeviceDeadline(id) => ("device-deadline", id),
             Self::ProcessorDeadline(id) => ("processor-deadline", id),
+            Self::DomainEvent => ("domain-event", 0),
         }
     }
 }
@@ -150,6 +153,18 @@ impl Timeline {
     }
     pub fn ratio(&self) -> Ratio {
         self.ratio
+    }
+    /// Move a domain queue to the board's current position. Due events are
+    /// serviced by the caller before it reads the new position.
+    pub fn move_to(&mut self, now: u64, phase: u64) -> Result<(), String> {
+        if now < self.now {
+            return Err("domain timeline moved backward".into());
+        }
+        self.ratio.advance_phase(phase, 0)?;
+        self.now = now;
+        self.phase = phase;
+        self.lags.fill(0);
+        Ok(())
     }
     /// Entries each processor is behind the frontier.
     pub fn lags(&self) -> &[u64] {
@@ -212,6 +227,7 @@ impl Timeline {
             let valid = match event.0.target {
                 Target::DeviceEvent(id) | Target::DeviceDeadline(id) => id < devices,
                 Target::ProcessorDeadline(id) => id < processors,
+                Target::DomainEvent => true,
             };
             if !valid {
                 return Err("timeline snapshot targets an absent device/processor".into());
@@ -403,6 +419,7 @@ impl Timeline {
                 Some("device-event") => Target::DeviceEvent(id),
                 Some("device-deadline") => Target::DeviceDeadline(id),
                 Some("processor-deadline") => Target::ProcessorDeadline(id),
+                Some("domain-event") => Target::DomainEvent,
                 _ => return Err("invalid event target kind".into()),
             };
             let token = row[4].as_u64().ok_or("invalid event token")?;

@@ -116,9 +116,20 @@ impl Board {
         id: usize,
         observe: impl FnOnce(&T) -> Result<R, String>,
     ) -> Result<R, String> {
+        let slot = self.device_slot(id)?;
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
         self.track_device_read(id);
-        observe(state.bus.device::<T>(id)?)
+        match slot.domain {
+            None => observe(state.bus.device::<T>(slot.device)?),
+            Some(_) => observe(
+                state
+                    .domain
+                    .as_ref()
+                    .ok_or("device belongs to an absent domain")?
+                    .bus()
+                    .device::<T>(slot.device)?,
+            ),
+        }
     }
 
     /// A device capability while processors are stopped.
@@ -127,9 +138,18 @@ impl Board {
         id: usize,
         observe: impl FnOnce(&C) -> Result<R, String>,
     ) -> Result<R, String> {
+        let slot = self.device_slot(id)?;
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
         self.track_device_read(id);
-        let device = state.bus.device_dyn(id)?;
+        let device = match slot.domain {
+            None => state.bus.device_dyn(slot.device)?,
+            Some(_) => state
+                .domain
+                .as_ref()
+                .ok_or("device belongs to an absent domain")?
+                .bus()
+                .device_dyn(slot.device)?,
+        };
         observe(C::of(device).ok_or_else(|| missing_capability::<C>(device))?)
     }
 
@@ -138,12 +158,21 @@ impl Board {
         id: usize,
         edit: impl FnOnce(&mut C) -> Result<R, String>,
     ) -> Result<R, String> {
+        let slot = self.device_slot(id)?;
         let result = {
             let mut state = self
                 .state
                 .try_borrow_mut()
                 .map_err(|_| "board is executing")?;
-            let device = state.bus.device_dyn_mut(id)?;
+            let device = match slot.domain {
+                None => state.bus.device_dyn_mut(slot.device)?,
+                Some(_) => state
+                    .domain
+                    .as_mut()
+                    .ok_or("device belongs to an absent domain")?
+                    .bus_mut()
+                    .device_dyn_mut(slot.device)?,
+            };
             let message = missing_capability::<C>(device);
             edit(C::of_mut(device).ok_or(message)?)
         };

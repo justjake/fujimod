@@ -153,6 +153,9 @@ pub struct Bus {
     // values instead of asking every touched model again.
     pass_deadlines: Vec<(u64, Option<u64>)>,
     pass: Option<(u64, u64)>,
+    /// Devices whose change also wakes a dependent on another bus.
+    external_sources: BTreeSet<usize>,
+    external_wakes: BTreeSet<usize>,
 }
 
 /// The shared bus and the buses of the device domains the graph selects.
@@ -163,6 +166,23 @@ pub struct Bus {
 pub struct GraphBuses {
     pub shared: Bus,
     pub domains: BTreeMap<String, Bus>,
+    /// Global device id to the bus and local id that owns it.
+    pub slots: Vec<DeviceSlot>,
+    /// Native dependencies whose source and dependent live on different buses.
+    pub links: Vec<BusLink>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceSlot {
+    /// `None` selects the shared bus; a name selects that domain bus.
+    pub domain: Option<String>,
+    pub device: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BusLink {
+    pub source: DeviceSlot,
+    pub dependent: DeviceSlot,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -444,8 +464,8 @@ impl Bus {
     }
     /// Build one bus from every node, ignoring the graph's domain declarations.
     ///
-    /// Exact runs and the XP5 board keep one domain until a domain service
-    /// preserves their device order and cross-domain links.
+    /// Boards that keep their declared domains call from_graph and hand the
+    /// split buses to a domain service.
     pub fn from_graph_one_bus(
         mode: Mode,
         graph: fujimod_emulator_devices::graph::DeviceGraph,
@@ -457,8 +477,14 @@ impl Bus {
         graph: fujimod_emulator_devices::graph::DeviceGraph,
         split: bool,
     ) -> Result<GraphBuses, String> {
+        let native_dependencies = graph
+            .nodes
+            .iter()
+            .map(|node| node.native_dependencies.clone())
+            .collect::<Vec<_>>();
         let mut nodes = graph.nodes.into_iter().map(Some).collect::<Vec<_>>();
         let mut groups = BTreeMap::<Option<String>, Vec<usize>>::new();
+        let mut slots = vec![None; nodes.len()];
         for (index, node) in nodes.iter().enumerate() {
             let domain = node.as_ref().expect("graph node").domain.clone();
             groups
@@ -466,29 +492,70 @@ impl Bus {
                 .or_default()
                 .push(index);
         }
+        let node_domains = nodes
+            .iter()
+            .map(|node| {
+                node.as_ref()
+                    .expect("graph node")
+                    .domain
+                    .clone()
+                    .filter(|_| split)
+            })
+            .collect::<Vec<_>>();
         let mut names = Vec::new();
         let shared = Self::from_nodes(
             mode,
             &mut nodes,
             groups.remove(&None).unwrap_or_default(),
             &mut names,
+            None,
+            &mut slots,
         )?;
         let mut domains = BTreeMap::new();
         for (domain, indices) in groups {
             let domain = domain.ok_or("graph node without a domain")?;
             domains.insert(
-                domain,
-                Self::from_nodes(mode, &mut nodes, indices, &mut names)?,
+                domain.clone(),
+                Self::from_nodes(
+                    mode,
+                    &mut nodes,
+                    indices,
+                    &mut names,
+                    Some(domain),
+                    &mut slots,
+                )?,
             );
         }
+        let slots = slots
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or("graph node belongs to no bus")?;
+        let mut links = Vec::new();
+        for (index, dependencies) in native_dependencies.into_iter().enumerate() {
+            for source in dependencies {
+                if node_domains[source] != node_domains[index] {
+                    links.push(BusLink {
+                        source: slots[source].clone(),
+                        dependent: slots[index].clone(),
+                    });
+                }
+            }
+        }
         fujimod_perf::register_devices(&names);
-        Ok(GraphBuses { shared, domains })
+        Ok(GraphBuses {
+            shared,
+            domains,
+            slots,
+            links,
+        })
     }
     fn from_nodes(
         mode: Mode,
         nodes: &mut [Option<Node>],
         indices: Vec<usize>,
         names: &mut Vec<&'static str>,
+        domain: Option<String>,
+        slots: &mut [Option<DeviceSlot>],
     ) -> Result<Self, String> {
         let mut dependencies = vec![Vec::new(); nodes.len()];
         let mut bus = Self::new(mode);
@@ -497,7 +564,12 @@ impl Bus {
             let node = nodes[index].take().expect("graph node belongs to one bus");
             names.push(node.device.name());
             dependencies[index] = node.native_dependencies;
-            local[index] = Some(bus.register_windows(node.mappings, node.device)?);
+            let device = bus.register_windows(node.mappings, node.device)?;
+            local[index] = Some(device);
+            slots[index] = Some(DeviceSlot {
+                domain: domain.clone(),
+                device,
+            });
         }
         for &index in &indices {
             let sources = dependencies[index]
@@ -528,6 +600,8 @@ impl Bus {
             wake_generation: 0,
             pass_deadlines: vec![],
             pass: None,
+            external_sources: BTreeSet::new(),
+            external_wakes: BTreeSet::new(),
         }
     }
     pub fn inputs_changed(&mut self, device: usize) -> Result<(), String> {
@@ -537,8 +611,38 @@ impl Bus {
         self.touch(device);
         Ok(())
     }
+    /// Mark devices whose changes must wake an explicit dependent in another bus.
+    pub fn external_sources(&mut self, sources: impl IntoIterator<Item = usize>) {
+        self.external_sources.extend(sources);
+    }
+    /// Sources changed since the last drain, for cross-domain relaying.
+    pub fn take_external_wakes(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.external_wakes)
+            .into_iter()
+            .collect()
+    }
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+    /// Whether device `id` owns the whole access.
+    pub fn window_contains(&self, id: usize, address: u64, size: u8) -> bool {
+        self.windows.get(id).is_some_and(|window| {
+            window.mappings.iter().any(|mapping| {
+                address >= mapping.base
+                    && address
+                        .checked_add(u64::from(size))
+                        .is_some_and(|end| end <= mapping.base + mapping.size)
+            })
+        })
+    }
+    /// Whether any device owns this whole access.
+    pub fn contains(&self, address: u64, size: u8) -> bool {
+        self.pages.get(&(address >> 20)).is_some_and(|pages| {
+            pages[((address >> 12) & 255) as usize]
+                .iter()
+                .copied()
+                .any(|id| self.window_contains(id, address, size))
+        })
     }
     pub fn continue_refusals(&mut self, enabled: bool) -> Result<(), String> {
         if enabled && self.mode != Mode::Discovery {
@@ -721,6 +825,9 @@ impl Bus {
         self.mark(id);
     }
     fn mark(&mut self, id: usize) {
+        if self.external_sources.contains(&id) {
+            self.external_wakes.insert(id);
+        }
         if !self.dirty[id] {
             self.dirty[id] = true;
             self.touched.push(id);
@@ -1302,6 +1409,61 @@ impl Bus {
         }
         self.wake_dependents(host, device)
     }
+    /// A dependent on this bus was woken by a device on another bus.
+    pub(super) fn wake_external_dependent(
+        &mut self,
+        host: &mut dyn Host,
+        device: usize,
+    ) -> Result<(), String> {
+        if device >= self.len() {
+            return Err("external dependency targets absent device".into());
+        }
+        self.touch(device);
+        if self
+            .deadline(device, host.now())
+            .is_some_and(|at| at <= host.now())
+        {
+            self.advance_dependency(host, device)?;
+        }
+        self.wake_dependents(host, device)
+    }
+    fn advance_dependency(&mut self, host: &mut dyn Host, id: usize) -> Result<bool, String> {
+        let mut cx = Cx::new(host, usize::MAX, 0, id);
+        let started = fujimod_perf::device(
+            u16::try_from(id).unwrap_or(u16::MAX),
+            self.windows[id].device.name(),
+            fujimod_perf::DevicePhase::Dependency,
+        );
+        self.windows[id].device.advance(&mut cx);
+        if !cx.take_posted_writes().is_empty() {
+            cx.fail("a dependency wakeup cannot issue bus-master MMIO writes");
+        }
+        let outcome = Self::outcome(&mut cx);
+        drop(cx);
+        drop(started);
+        if outcome != Ok(true) {
+            self.skip_refusal(
+                host.now(),
+                Site {
+                    kind: "".into(),
+                    device: Some(id),
+                    phase: "dependency".into(),
+                    cpu: None,
+                    pc: 0,
+                    address: None,
+                    size: None,
+                    write: None,
+                    value: None,
+                    message: String::new(),
+                },
+                outcome
+                    .err()
+                    .unwrap_or_else(|| "dependent device effect is unmodeled".into()),
+            )?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
     fn wake_dependents(&mut self, host: &mut dyn Host, source: usize) -> Result<(), String> {
         if self.dependents[source].is_empty() {
             return Ok(());
@@ -1331,38 +1493,7 @@ impl Bus {
                     self.pass_deadlines[id] = (self.wake_generation, deadline);
                 } else {
                     quiet = false;
-                    let mut cx = Cx::new(host, usize::MAX, 0, id);
-                    let started = fujimod_perf::device(
-                        u16::try_from(id).unwrap_or(u16::MAX),
-                        self.windows[id].device.name(),
-                        fujimod_perf::DevicePhase::Dependency,
-                    );
-                    self.windows[id].device.advance(&mut cx);
-                    if !cx.take_posted_writes().is_empty() {
-                        cx.fail("a dependency wakeup cannot issue bus-master MMIO writes");
-                    }
-                    let outcome = Self::outcome(&mut cx);
-                    drop(cx);
-                    drop(started);
-                    if outcome != Ok(true) {
-                        self.skip_refusal(
-                            host.now(),
-                            Site {
-                                kind: "".into(),
-                                device: Some(id),
-                                phase: "dependency".into(),
-                                cpu: None,
-                                pc: 0,
-                                address: None,
-                                size: None,
-                                write: None,
-                                value: None,
-                                message: String::new(),
-                            },
-                            outcome
-                                .err()
-                                .unwrap_or_else(|| "dependent device effect is unmodeled".into()),
-                        )?;
+                    if !self.advance_dependency(host, id)? {
                         continue;
                     }
                     self.wake_queue.push(id);
@@ -1685,6 +1816,69 @@ mod tests {
         }
         bus.register(0x2000, 4, Box::new(Incomplete)).unwrap();
         assert!(bus.state_capture().unwrap_err().contains("incomplete"));
+    }
+
+    #[test]
+    fn graph_domains_partition_devices_and_keep_cross_domain_dependencies() {
+        struct Sink;
+        impl Device for Sink {
+            fn name(&self) -> &'static str {
+                "sink"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+        }
+        let mut graph = fujimod_emulator_devices::graph::DeviceGraph::new();
+        let encoder = graph.attach(Box::new(Sink));
+        let gpio = graph.register(0x1000, 0x10, Box::new(Sink)).unwrap();
+        graph.register(0x2000, 0x10, Box::new(Register(7))).unwrap();
+        graph.assign_domain(0x1000, 0x10, "m4").unwrap();
+        graph.depend_on(gpio, vec![encoder]).unwrap();
+        let buses = Bus::from_graph(Mode::Strict, graph).unwrap();
+        assert_eq!(buses.shared.len(), 2);
+        assert_eq!(buses.domains["m4"].len(), 1);
+        assert_eq!(
+            buses.slots,
+            [
+                DeviceSlot {
+                    domain: None,
+                    device: 0,
+                },
+                DeviceSlot {
+                    domain: Some("m4".into()),
+                    device: 0,
+                },
+                DeviceSlot {
+                    domain: None,
+                    device: 1,
+                },
+            ]
+        );
+        // The encoder's wake of the domain GPIO is a link, not a dropped
+        // dependency, and the shared bus records that it owes the relay.
+        assert_eq!(
+            buses.links,
+            [BusLink {
+                source: DeviceSlot {
+                    domain: None,
+                    device: 0,
+                },
+                dependent: DeviceSlot {
+                    domain: Some("m4".into()),
+                    device: 0,
+                },
+            }]
+        );
+        let (mut shared, seed, slots) = crate::board::domain::seed("m4", buses).unwrap();
+        assert_eq!(slots.len(), 3);
+        let seed = seed.expect("the graph selects the m4 domain");
+        assert_eq!(seed.device_count(), 1);
+        shared.inputs_changed(0).unwrap();
+        assert_eq!(shared.take_external_wakes(), [0]);
+        assert!(shared.contains(0x2000, 4));
+        assert!(!shared.contains(0x1000, 4));
     }
 
     struct Register(u64);
