@@ -4,6 +4,8 @@ mod batches;
 mod cache_tests;
 #[cfg(test)]
 mod exclusive_tests;
+#[cfg(not(target_os = "emscripten"))]
+pub(super) mod window;
 use crate::architecture::mprofile;
 use crate::architecture::mprofile::nvic::Nvic;
 use fujimod_emulator_cpu::{Access, Cpu, Register, arm, exclusive};
@@ -33,6 +35,31 @@ pub struct Config {
     pub board_ticks_per_second: u64,
     pub vector_base: u32,
 }
+/// Retire event hints that need the fixed-window scheduler's event register.
+pub(super) fn window_hint(
+    cpu: &dyn Cpu,
+    pc: u64,
+    first: u16,
+) -> Result<Option<fujimod_emulator_cpu::Hint>, String> {
+    use fujimod_emulator_cpu::Hint;
+    let hint = match first {
+        0xbf20 => Hint::WaitForEvent,
+        0xbf40 => Hint::SendEvent,
+        _ => return Ok(None),
+    };
+    let cpsr = get(cpu, special(arm::Register::Cpsr))?;
+    if !arm::thumb::condition_passed(cpsr) {
+        return Ok(None);
+    }
+    set(
+        cpu,
+        special(arm::Register::Cpsr),
+        arm::thumb::advance_it(cpsr),
+    )?;
+    set(cpu, Register::Pc, (pc as u32).wrapping_add(2) | 1)?;
+    Ok(Some(hint))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryView {
@@ -107,6 +134,16 @@ fn set(cpu: &dyn Cpu, r: Register, v: u32) -> Result<(), String> {
     super::set(cpu, r, v as u64)
 }
 impl Profile {
+    pub(super) fn window_clock(&self, now: u64) -> Result<fujimod_emulator_cpu::Clock, String> {
+        Ok(fujimod_emulator_cpu::Clock {
+            now,
+            phase: 0,
+            ratio: fujimod_emulator_cpu::timeline::Ratio::new(
+                self.config.clock_hz,
+                self.config.board_ticks_per_second,
+            )?,
+        })
+    }
     pub(super) fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
         if saved.config != self.config
             || saved.views != self.views

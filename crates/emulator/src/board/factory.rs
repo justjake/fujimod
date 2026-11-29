@@ -83,6 +83,7 @@ pub struct Options {
     coherence: Option<CoherenceOptions>,
     unicorn_workers: Option<bool>,
     mprofile_domain_worker: bool,
+    parallel_window_ticks: Option<u64>,
 }
 
 impl Options {
@@ -95,6 +96,7 @@ impl Options {
             coherence: None,
             unicorn_workers: None,
             mprofile_domain_worker: false,
+            parallel_window_ticks: None,
         }
     }
 
@@ -120,6 +122,15 @@ impl Options {
     pub fn with_translation_cache_size_bytes(mut self, bytes: u32) -> Self {
         self.translation_cache_size_bytes = Some(bytes);
         self
+    }
+
+    /// Provision thread-owned processors for fixed Interactive windows.
+    pub fn with_parallel_windows(mut self, ticks: u64) -> Result<Self, String> {
+        if ticks == 0 {
+            return Err("parallel window width must be positive".into());
+        }
+        self.parallel_window_ticks = Some(ticks);
+        Ok(self)
     }
 
     /// Run a Unicorn XP5 board's cores on worker threads in concurrent
@@ -246,11 +257,31 @@ fn unicorn_workers(graph: &Graph, options: &Options) -> bool {
     }
 }
 impl Engines {
-    fn new(graph: &Graph, options: &Options, _ram: &super::memory::Memory) -> Result<Self, String> {
+    fn new(
+        graph: &Graph,
+        options: &Options,
+        _ram: &super::memory::Memory,
+        _shared_memory: &fujimod_emulator_cpu_unicorn::memory::SharedMemory,
+    ) -> Result<Self, String> {
         validate_engine(
             options.engine,
             graph.processors.iter().map(|processor| processor.model),
         )?;
+        if options.parallel_window_ticks.is_some()
+            && (cfg!(target_os = "emscripten")
+                || !cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
+                || !graph
+                    .processors
+                    .iter()
+                    .all(|p| matches!(p.model, Model::ArmV8A | Model::CortexM4))
+                || graph.processors.iter().any(|p| {
+                    p.model == Model::CortexM4 && p.cpu_backend != RunCpuBackend::Dynarmic
+                }))
+        {
+            return Err(
+                "fixed windows require native AArch64 or Dynarmic Cortex-M processors".into(),
+            );
+        }
         let need_uc = graph
             .processors
             .iter()
@@ -266,8 +297,9 @@ impl Engines {
         };
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let hypervisor = if need_hvf {
-            Some(fujimod_emulator_cpu_hvf::Vm::new_with_code_tracker(
+            Some(fujimod_emulator_cpu_hvf::Vm::with_shared_state(
                 _ram.code_tracker.clone(),
+                _shared_memory.exclusive_domain(),
             )?)
         } else {
             None
@@ -302,6 +334,19 @@ impl Engines {
                 any(target_os = "linux", target_os = "macos")
             ))]
             {
+                if options.parallel_window_ticks.is_some() {
+                    let tracker = ram.code_tracker.clone();
+                    let domain = memory.shared().exclusive_domain();
+                    return Ok(Box::new(
+                        fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
+                            let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
+                                model, tracker,
+                            )?;
+                            cpu.enable_parallel_ram(domain);
+                            Ok(Box::new(cpu))
+                        })?,
+                    ));
+                }
                 let tracker = ram.code_tracker.clone();
                 let unreported_writes = !ram.all_code_writers_report;
                 if _owns_domain
@@ -348,6 +393,16 @@ impl Engines {
             ));
             #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
             return Err("Hypervisor engine requires macOS ARM64".into());
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        if options.parallel_window_ticks.is_some() {
+            return Ok(Box::new(
+                fujimod_emulator_cpu_unicorn::worker::spawn_window_aprofile(
+                    translation_cache_size_bytes,
+                    memory.shared(),
+                    ram.code_tracker.clone(),
+                )?,
+            ));
         }
         #[cfg(not(target_os = "emscripten"))]
         if self.unicorn_workers {
@@ -679,15 +734,19 @@ impl Graph {
             Some(bytes) => bytes,
             None => translation_cache_size_bytes(unicorn_processors)?,
         };
-        let engines = Engines::new(&self, &options, &ram)?;
+        let shared_memory = fujimod_emulator_cpu_unicorn::memory::SharedMemory::default();
+        let engines = Engines::new(&self, &options, &ram, &shared_memory)?;
         ram.all_code_writers_report = true;
+        ram.window_dma_tracking =
+            options.parallel_window_ticks.is_some() && options.engine == RunEngine::Unicorn;
         #[cfg(not(target_os = "emscripten"))]
         {
             // Worker cohorts retain their existing code coherence. They
             // cannot share a thread-affine tracker with the M4.
-            ram.all_code_writers_report &= !engines.unicorn_workers;
+            ram.all_code_writers_report &=
+                !engines.unicorn_workers || options.parallel_window_ticks.is_some();
         }
-        let memory = fujimod_emulator_cpu_unicorn::memory::Memory::default();
+        let memory = shared_memory.processor();
         let domain_core = domain
             .as_ref()
             .filter(|_| {
@@ -743,6 +802,28 @@ impl Graph {
             Some((tick, counts)) => (tick, Some(counts)),
             None => (0, None),
         };
+        #[cfg(not(target_os = "emscripten"))]
+        let (interrupts, shared_gic) = match (options.parallel_window_ticks, interrupts) {
+            (Some(_), Some(map)) => {
+                let pins = cpus
+                    .iter()
+                    .take(map.cores)
+                    .map(|cpu| {
+                        cpu.interrupt_pins()
+                            .ok_or("windowed GIC needs atomic processor pins")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let gic = super::interrupts::shared::SharedGic::new(map.gic, pins, map.registers);
+                (
+                    Some(InterruptMap {
+                        gic: Box::new(gic.clone()),
+                        ..map
+                    }),
+                    Some(gic),
+                )
+            }
+            (_, interrupts) => (interrupts, None),
+        };
         let mut board = Board::new_at(
             cpus,
             bus,
@@ -764,6 +845,24 @@ impl Graph {
         }
         if let Some(attachment) = domain {
             board.attach_domain(attachment.seed, attachment.slots, attachment.core)?;
+        }
+        board.parallel_window_ticks = options.parallel_window_ticks;
+        #[cfg(not(target_os = "emscripten"))]
+        if board.parallel_window_ticks.is_some() {
+            board
+                .window_services
+                .install_processor_memory(shared_memory);
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(gic) = shared_gic {
+            for (core, cpu) in board.cpus.iter().enumerate() {
+                if cpu.model() == Model::ArmV8A
+                    && let Some(port) = gic.register_port(core)
+                {
+                    cpu.set_interrupt_register_port(port)?;
+                }
+            }
+            board.window_services.install_gic(gic);
         }
         board.translation_cache_size_bytes = translation_cache_size_bytes;
         board.state.borrow_mut().decoders = super::decoder::Decoders::new(self.decoders);

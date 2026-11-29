@@ -238,6 +238,21 @@ impl Timeline {
     pub fn next_event(&self) -> Option<Event> {
         self.queue.peek().map(|e| e.0)
     }
+    /// Explicit model events available to a worker for an access within this window.
+    pub fn device_events_through(&self, end: u64) -> Vec<Event> {
+        let mut events: Vec<_> = self
+            .queue
+            .iter()
+            .map(|entry| entry.0)
+            .filter(|event| event.at <= end && matches!(event.target, Target::DeviceEvent(_)))
+            .collect();
+        events.sort_unstable();
+        events
+    }
+
+    pub fn cancel_event(&mut self, sequence: u64) {
+        self.queue.retain(|entry| entry.0.sequence != sequence);
+    }
     /// Replaceable native deadlines use a distinct queue target from explicit
     /// model tokens, so replacing one never cancels a model's other events.
     pub fn cancel_target(&mut self, target: Target) {

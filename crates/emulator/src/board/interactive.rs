@@ -21,9 +21,12 @@ pub(super) struct Epoch {
     pub(super) inline: Option<usize>,
     /// The domain worker may service local deadlines while its core waits.
     pub(super) wait_domain: Option<usize>,
+    pub(super) fixed_end: Option<u64>,
+    fixed_clocks: Option<Vec<(Clock, u64)>>,
+    pub(super) dma: Vec<(u64, u64, Vec<u8>)>,
 }
 impl Epoch {
-    fn new(
+    pub(super) fn new(
         cores: usize,
         clock: Clock,
         limit: u64,
@@ -37,7 +40,28 @@ impl Epoch {
             advanced: 0,
             inline: None,
             wait_domain: None,
+            fixed_end: None,
+            fixed_clocks: None,
+            dma: Vec::new(),
         }
+    }
+    pub(super) fn set_fixed_clocks(
+        &mut self,
+        end: u64,
+        cap: u64,
+        clocks: impl IntoIterator<Item = Clock>,
+    ) -> Result<(), String> {
+        self.fixed_clocks = Some(
+            clocks
+                .into_iter()
+                .map(|clock| {
+                    let budget = clock.ratio.budget(clock.now, clock.phase, end)?;
+                    Ok((clock, budget.min(cap)))
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+        );
+        self.fixed_end = Some(end);
+        Ok(())
     }
     pub(super) fn constrain(
         &mut self,
@@ -77,7 +101,10 @@ impl Epoch {
         Ok(())
     }
     pub(super) fn room(&self, core: usize) -> u64 {
-        self.limit.saturating_sub(self.progress[core])
+        self.fixed_clocks
+            .as_ref()
+            .map_or(self.limit, |clocks| clocks[core].1.min(self.limit))
+            .saturating_sub(self.progress[core])
     }
     /// This segment's turn for `core`: at most `quantum` beyond the cohort's
     /// slowest core and within the epoch. A core already that far ahead sits
@@ -108,9 +135,23 @@ impl Epoch {
     pub(super) fn open(&self, cores: &[usize]) -> bool {
         cores.iter().all(|&core| self.room(core) > 0)
     }
-    fn clock(&self, core: usize) -> Result<Clock, String> {
-        self.clock.after(self.progress[core])
+    pub(super) fn clock(&self, core: usize) -> Result<Clock, String> {
+        self.fixed_clocks
+            .as_ref()
+            .map_or(self.clock, |clocks| clocks[core].0)
+            .after(self.progress[core])
     }
+    pub(super) fn frontier(&self) -> Result<u64, String> {
+        if self.fixed_clocks.is_some() {
+            let mut now = self.clock.now;
+            for core in 0..self.progress.len() {
+                now = now.max(self.clock(core)?.now);
+            }
+            return Ok(now);
+        }
+        Ok(self.clock.after(self.advanced)?.now)
+    }
+
     pub(super) fn advance(&mut self, core: usize, delta: u64) -> Result<u64, String> {
         self.progress[core] = self.progress[core]
             .checked_add(delta)
@@ -166,6 +207,9 @@ impl State {
             .as_mut()
             .ok_or("no concurrent execution epoch")?;
         let elapsed = epoch.advance(core, delta)?;
+        if epoch.fixed_end.is_some() {
+            return Ok(());
+        }
         let boundary = self.timeline.ratio().budget(
             self.timeline.now(),
             self.timeline.phase(),

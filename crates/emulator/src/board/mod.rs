@@ -38,6 +38,8 @@ pub mod observation;
 #[cfg(test)]
 mod observation_tests;
 mod observe;
+#[cfg(not(target_os = "emscripten"))]
+mod parallel_bus;
 mod poll_loops;
 pub mod preservation;
 #[cfg(test)]
@@ -63,6 +65,7 @@ mod translation_execution_tests;
 mod translation_matrix_tests;
 #[cfg(test)]
 mod translation_tests;
+mod windows;
 #[cfg(test)]
 mod workers_tests;
 pub mod write_watch;
@@ -445,6 +448,7 @@ struct Binding {
     // This backend's clock is owned by the ordered board. Its descriptors
     // are evaluated after the access reaches the bus timeline.
     published_reads: Vec<fujimod_emulator_cpu::FastMmioRead>,
+    shared_mmio: Option<std::sync::Arc<dyn fujimod_emulator_cpu::SharedMmio>>,
     published_hits: Cell<u64>,
     /// The store hook is installed only so a store clears a reservation a
     /// concurrently running peer may hold. While no reservation is live, a
@@ -498,6 +502,10 @@ fn fast_path_plan(
             fujimod_emulator_devices::bus::FastReadValue::AtomicU32(value) => (
                 fujimod_emulator_cpu::FastMmioRead::atomic_u32(offset, value),
                 true,
+            ),
+            fujimod_emulator_devices::bus::FastReadValue::ClockedU16(read) => (
+                fujimod_emulator_cpu::FastMmioRead::clocked_u16(offset, read),
+                false,
             ),
             fujimod_emulator_devices::bus::FastReadValue::ClockedU32(read) => (
                 fujimod_emulator_cpu::FastMmioRead::clocked_u32(offset, read),
@@ -631,6 +639,9 @@ pub struct Board {
     /// Atomic fast-read descriptors installed directly on Cortex-M4 MMIO maps.
     m4_engine_reads: Vec<fujimod_emulator_cpu::FastMmioRead>,
     mmio_callback_counts: Rc<RefCell<Vec<u64>>>,
+    parallel_window_ticks: Option<u64>,
+    #[cfg(not(target_os = "emscripten"))]
+    window_services: std::sync::Arc<parallel_bus::WindowServices>,
     interactive_windows: Cell<u64>,
     interactive_host_duration_ns: Cell<u128>,
     /// Per processor: ordered slices outside interactive windows and the
@@ -1122,6 +1133,9 @@ impl Board {
             mmio: vec![],
             m4_engine_reads: vec![],
             mmio_callback_counts,
+            parallel_window_ticks: None,
+            #[cfg(not(target_os = "emscripten"))]
+            window_services: Default::default(),
             interactive_windows: Cell::new(0),
             ordered_slices: RefCell::new(vec![(0, 0); n]),
             interactive_host_duration_ns: Cell::new(0),
@@ -1144,6 +1158,7 @@ impl Board {
                 core,
                 base: 0,
                 published_reads: vec![],
+                shared_mmio: None,
                 published_hits: Cell::new(0),
                 stores_clear_reservations_only: Cell::new(false),
             });
@@ -1754,7 +1769,11 @@ impl Board {
         if state.interrupts.as_ref().is_none_or(|g| core >= g.cores) {
             return Err("A-profile timers require this core's interrupt controller".into());
         }
-        state.aprofile[core] = Some(aprofile::Profile::new(config)?);
+        let profile = aprofile::Profile::new(config)?;
+        if self.parallel_window_ticks.is_some() {
+            self.cpus[core].set_fast_counters(Some(profile.fast_counters()))?;
+        }
+        state.aprofile[core] = Some(profile);
         state.refresh_processors()
     }
     pub fn map_mmio(
@@ -1772,8 +1791,12 @@ impl Board {
             published: mut published_reads,
         } = {
             let s = self.state.borrow();
-            let reads = bus_fast_reads(&s.bus, s.domain.as_ref(), physical, bytes);
-            fast_path_plan(reads, is_m4)
+            let reads = if self.parallel_window_ticks.is_some() {
+                s.bus.fast_reads_for(physical, bytes, true)
+            } else {
+                bus_fast_reads(&s.bus, s.domain.as_ref(), physical, bytes)
+            };
+            fast_path_plan(reads, is_m4 && self.parallel_window_ticks.is_none())
         };
         self.state
             .borrow_mut()
@@ -1790,6 +1813,27 @@ impl Board {
             self.m4_engine_reads.extend(engine_reads.iter().cloned());
         }
         published_reads.sort_by_key(|read| read.register_offset);
+        #[cfg(not(target_os = "emscripten"))]
+        let shared: Option<std::sync::Arc<dyn fujimod_emulator_cpu::SharedMmio>> =
+            self.parallel_window_ticks.and_then(|_| {
+                let routes = self.state.borrow().bus.worker_routes(physical, bytes);
+                let local = is_m4
+                    && physical < mprofile::window::END
+                    && physical.saturating_add(bytes as u64) > mprofile::window::BASE;
+                let interrupts = cpu.model() == fujimod_emulator_cpu::Model::ArmV8A
+                    && self.window_services.maps_gic(core, physical, bytes);
+                (local || interrupts || !routes.is_empty()).then(|| {
+                    std::sync::Arc::new(parallel_bus::Port {
+                        routes,
+                        core,
+                        base: physical,
+                        interrupts,
+                        services: self.window_services.clone(),
+                    }) as std::sync::Arc<dyn fujimod_emulator_cpu::SharedMmio>
+                })
+            });
+        #[cfg(target_os = "emscripten")]
+        let shared: Option<std::sync::Arc<dyn fujimod_emulator_cpu::SharedMmio>> = None;
         let binding = Box::new(Binding {
             state: self.state.clone(),
             callback_service_time: self.state.borrow().callback_service_time.clone(),
@@ -1798,18 +1842,24 @@ impl Board {
             core,
             base: physical,
             published_reads,
+            shared_mmio: shared.clone(),
             published_hits: Cell::new(0),
             stores_clear_reservations_only: Cell::new(false),
         });
         let data = (&*binding as *const Binding).cast_mut().cast();
+        let callbacks = Mmio { read, write, data };
         unsafe {
-            cpu.map_mmio_projected(
-                address,
-                bytes,
-                Mmio { read, write, data },
-                engine_reads,
-                project_device_read,
-            )?;
+            if let Some(shared) = shared {
+                cpu.map_mmio_shared(address, bytes, callbacks, engine_reads, shared)?;
+            } else {
+                cpu.map_mmio_projected(
+                    address,
+                    bytes,
+                    callbacks,
+                    engine_reads,
+                    project_device_read,
+                )?;
+            }
         }
         self.bindings.push(binding);
         self.mmio.push((core, address, bytes, physical));
@@ -2062,6 +2112,24 @@ impl Board {
                         .is_some_and(|core| (core + 1..n).all(|c| !s.released[c] || s.waiting[c])))
             {
                 return Ok(());
+            }
+            if s.execution_policy == ExecutionPolicy::Interactive
+                && let Some(width) = self.parallel_window_ticks
+                && self.isolated_core.get().is_none()
+                && (until.is_some()
+                    || s.timeline.next_event().is_some()
+                    || (0..n).any(|core| s.released[core] && !s.waiting[core]))
+            {
+                let entered = s.total_instructions()?;
+                let room = remaining.min(pause_after.unwrap_or(u64::MAX).saturating_sub(entered));
+                let end = s
+                    .timeline
+                    .now()
+                    .saturating_add(width)
+                    .min(until.unwrap_or(u64::MAX));
+                drop(s);
+                self.run_fixed_window(end, room)?;
+                continue;
             }
             if s.execution_policy == ExecutionPolicy::Interactive {
                 let mut cores: Vec<_> = (0..n)
@@ -2547,7 +2615,9 @@ impl Board {
                     .map_err(|_| "exclusive monitors poisoned")?
                     .observes_writes();
             let need = StoreHookNeed {
-                concurrent_reservations: concurrent_windows && concurrent_monitor,
+                concurrent_reservations: self.parallel_window_ticks.is_none()
+                    && concurrent_windows
+                    && concurrent_monitor,
                 watching,
                 reserved,
             };
@@ -3594,8 +3664,12 @@ impl State {
             .any(|(c, &released)| c != core && released && !self.waiting[c])
     }
     fn scheduler_room(&self, core: usize) -> u64 {
-        if self.parallel.is_some() {
-            return u64::MAX;
+        if let Some(epoch) = self.parallel.as_ref() {
+            return if epoch.fixed_end.is_some() {
+                epoch.room(core)
+            } else {
+                u64::MAX
+            };
         }
         if !self.runnable_peer(core) {
             return u64::MAX;
@@ -3838,6 +3912,14 @@ impl State {
         cpus: &[Rc<dyn Cpu>],
         f: impl FnOnce(&mut Bus, &mut Services<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
+        self.with_host_at(cpus, None, f)
+    }
+    fn with_host_at<T>(
+        &mut self,
+        cpus: &[Rc<dyn Cpu>],
+        accessor: Option<(usize, u64)>,
+        f: impl FnOnce(&mut Bus, &mut Services<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
         let Self {
             execution_policy,
             device_workers,
@@ -3865,6 +3947,7 @@ impl State {
             code_write_deferred,
             decoders,
             active_slice,
+            parallel,
             memory_access,
             settled,
             device_guard,
@@ -3898,7 +3981,11 @@ impl State {
             cpus,
             decoders,
             device_guard,
-            active_core: active_slice.map(|s| s.core),
+            active_core: accessor
+                .map(|(core, _)| core)
+                .or_else(|| active_slice.map(|s| s.core)),
+            accessor_tick: accessor.map(|(_, tick)| tick),
+            pending_dma: accessor.and_then(|_| parallel.as_mut().map(|epoch| &mut epoch.dma)),
             memory_access: *memory_access,
         };
         let result = f(bus, &mut host);
@@ -3907,7 +3994,7 @@ impl State {
         {
             continuation::finish_instruction(&*cpus[core])?;
         }
-        if bus.needs_frontier_pcs() {
+        if accessor.is_none() && bus.needs_frontier_pcs() {
             let pcs = cpus
                 .iter()
                 .map(|cpu| scalar(&**cpu, Register::Pc))
@@ -4477,6 +4564,9 @@ impl State {
         let poll64 = self.polls.last[core].take();
         self.sync(&*cpus[core], core)?;
         self.sync_threaded_domain(cpus, core)?;
+        if let Some(tick) = self.window_tick(core)? {
+            return self.window_access(cpus, binding, address, size, value, tick);
+        }
         self.due(cpus)?;
         let pc = scalar(&*cpus[core], Register::Pc)?;
         if self
@@ -4827,15 +4917,9 @@ impl State {
             Some(scalar(cpu, Register::X(rt))?)
         };
         let write = if read { None } else { Some(value.unwrap_or(0)) };
-        let value = if r == 0xc230
-            || r == 0xe64d
-            || r == 0xf665
-            || r == 0xf667
-            || (r >> 14 == 3
-                && (r >> 11) & 7 == 0
-                && (r >> 7) & 15 == 12
-                && (8..=15).contains(&((r >> 3) & 15)))
-        {
+        let window_tick = self.window_tick(core)?;
+        let tick = window_tick.unwrap_or(self.timeline.now());
+        let value = if fujimod_emulator_cpu::arm64::interrupt_controller_register(r) {
             self.deliver_processor_security(cpu, core)?;
             Some(
                 self.interrupts
@@ -4845,8 +4929,27 @@ impl State {
                     .system(core, r, write)?,
             )
         } else if let Some(p) = self.aprofile[core].as_mut() {
-            p.access(r, self.timeline.now(), write)?
-                .or(p.implementation_access(&mut self.implementation_cluster, r, write)?)
+            let result = p.access(r, tick, write)?.or(p.implementation_access(
+                &mut self.implementation_cluster,
+                r,
+                write,
+            )?);
+            if window_tick.is_some() && write.is_some() {
+                match r {
+                    0xdce0..=0xdce8 | 0xdcf0 => cpu.set_fast_counters(Some(p.fast_counters()))?,
+                    0xdf10..=0xdf12 | 0xdf18..=0xdf1a => {
+                        let interrupts = self
+                            .interrupts
+                            .as_mut()
+                            .ok_or("architectural timer has no interrupt controller")?;
+                        for (line, level) in p.outputs(tick)? {
+                            interrupts.gic.set_ppi(core, line as usize, level)?;
+                        }
+                    }
+                    _ => (),
+                }
+            }
+            result
         } else {
             None
         };
@@ -4866,6 +4969,13 @@ impl State {
                 0
             }
         };
+        if window_tick.is_some() {
+            if read && rt != 31 {
+                cpu.write_register(Register::X(rt), &value.to_le_bytes())?;
+            }
+            let next = scalar(cpu, Register::Pc)?.wrapping_add(4);
+            return cpu.write_register(Register::Pc, &next.to_le_bytes());
+        }
         self.refresh_processors()?;
         if read && rt != 31 {
             set(cpu, Register::X(rt), value)?;
@@ -4908,6 +5018,8 @@ struct Services<'a> {
     decoders: &'a mut decoder::Decoders,
     device_guard: &'a mut Option<harness::DeviceGuard>,
     active_core: Option<usize>,
+    accessor_tick: Option<u64>,
+    pending_dma: Option<&'a mut Vec<(u64, u64, Vec<u8>)>>,
     memory_access: bool,
 }
 impl Services<'_> {
@@ -4949,7 +5061,7 @@ impl Host for Services<'_> {
         }
     }
     fn now(&self) -> u64 {
-        self.timeline.now()
+        self.accessor_tick.unwrap_or_else(|| self.timeline.now())
     }
     fn request_pause(&mut self) -> Result<(), String> {
         let core = self
@@ -5074,7 +5186,23 @@ impl Host for Services<'_> {
         if let Some(guard) = self.device_guard.as_ref() {
             guard.model_read(address, out.len() as u64)?;
         }
-        self.memory.read_dma(address, out)
+        if let Some(dma) = self.pending_dma.as_ref() {
+            self.memory.read_dma_concurrent(address, out)?;
+            let end = address.saturating_add(out.len() as u64);
+            for (_, target, bytes) in dma.iter() {
+                let start = address.max(*target);
+                let stop = end.min(target.saturating_add(bytes.len() as u64));
+                if start < stop {
+                    let offset = (start - address) as usize;
+                    let source = (start - target) as usize;
+                    let count = (stop - start) as usize;
+                    out[offset..offset + count].copy_from_slice(&bytes[source..source + count]);
+                }
+            }
+            Ok(())
+        } else {
+            self.memory.read_dma(address, out)
+        }
     }
     fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
         if self.decoders.pending() {
@@ -5083,12 +5211,13 @@ impl Host for Services<'_> {
         if let Some(guard) = self.device_guard.as_mut() {
             guard.model_write(address, bytes.len() as u64)?;
         }
-        self.memory.watch_transfer(
-            write_watch::WriteSource::Dma,
-            address,
-            bytes,
-            self.timeline.now(),
-        );
+        let tick = self.now();
+        if let Some(dma) = self.pending_dma.as_mut() {
+            dma.push((tick, address, bytes.to_vec()));
+            return Ok(());
+        }
+        self.memory
+            .watch_transfer(write_watch::WriteSource::Dma, address, bytes, tick);
         let owner = self
             .active_core
             .filter(|&core| self.code_run.keeps_shadow(core) && self.mprofile[core].is_some());
@@ -5100,18 +5229,21 @@ impl Host for Services<'_> {
             })
             .and_then(|core| self.mprofile[core].as_ref());
         let mut can_finish_slice = profile.is_some();
-        let result = self.memory.write_dma(
-            self.cpus,
-            self.exclusive,
-            address,
-            bytes,
-            |physical, size| {
-                if can_finish_slice {
-                    can_finish_slice =
-                        profile.is_some_and(|p| !p.lock().maps_physical(physical, size));
-                }
-            },
-        );
+        let notify = if self.execution_policy == ExecutionPolicy::Interactive
+            && self.memory.window_dma_tracking
+        {
+            &[]
+        } else {
+            self.cpus
+        };
+        let result =
+            self.memory
+                .write_dma(notify, self.exclusive, address, bytes, |physical, size| {
+                    if can_finish_slice {
+                        can_finish_slice =
+                            profile.is_some_and(|p| !p.lock().maps_physical(physical, size));
+                    }
+                });
         if let Err(error) = result {
             *self.code_run = RunCode::Unknown;
             return Err(error);

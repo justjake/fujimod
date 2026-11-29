@@ -2561,8 +2561,18 @@ pub struct Dials {
 pub fn assemble_devices(
     windows: Vec<DeviceWindow>,
     dials: Dials,
+    resources: xp5_board::Resources,
+    mode: Mode,
+) -> Result<DeviceAssembly, String> {
+    assemble_devices_with_domains(windows, dials, resources, mode, true)
+}
+
+fn assemble_devices_with_domains(
+    windows: Vec<DeviceWindow>,
+    dials: Dials,
     mut resources: xp5_board::Resources,
     mode: Mode,
+    domains: bool,
 ) -> Result<DeviceAssembly, String> {
     let contacts = resources
         .sd
@@ -2577,7 +2587,9 @@ pub fn assemble_devices(
         ))
     };
     xp5_board::register_all(&mut graph, &windows, &mut resources, &mut unknown)?;
-    assign_window_domains(&mut graph, &windows)?;
+    if domains {
+        assign_window_domains(&mut graph, &windows)?;
+    }
     xp5_board::sd::require_hosts(&resources.sd)?;
     if !resources.displays.is_empty() {
         return Err("XP5 profile has unused display configurations".into());
@@ -2769,13 +2781,29 @@ fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(),
 pub fn open(
     options: OpenOptions,
 ) -> Result<(fujimod_emulator_session::Session, crate::session::Inputs), String> {
+    let policy = options.execution_policy;
+    let mut factory_options = factory::Options::new(options.engine);
+    let parallel_windows = options.mode == Mode::Strict
+        && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
+        && std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS").as_deref() == Ok("1");
+    if parallel_windows {
+        let ticks_per_second = options
+            .aprofile
+            .first()
+            .ok_or("fixed XP5 windows require an A-profile timer clock")?
+            .1
+            .clock
+            .ticks_per_second;
+        factory_options = factory_options.with_parallel_windows(ticks_per_second / 10_000)?;
+    }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;
-    let assembly = assemble_devices(
+    let assembly = assemble_devices_with_domains(
         options.windows,
         options.dials,
         options.resources,
         options.mode,
+        !parallel_windows,
     )?;
     let DeviceAssembly {
         contacts,
@@ -2799,14 +2827,18 @@ pub fn open(
         None => None,
     };
     let mut board = options.processors.build_with_domain(
-        factory::Options::new(options.engine).with_mprofile_domain_worker(
-            options.mode == Mode::Strict
-                && options.execution_policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+        factory_options.with_mprofile_domain_worker(
+            !parallel_windows
+                && options.mode == Mode::Strict
+                && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
         ),
         bus,
         options.interrupts,
         attachment,
     )?;
+    if parallel_windows {
+        board.set_execution_policy(policy)?;
+    }
     for (core, profile) in options.aprofile {
         board.configure_aprofile(core, profile)?;
     }

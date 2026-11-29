@@ -2,6 +2,7 @@
 //! physical phase interrupts and DMA scanout; host publication is separate.
 //! Register behavior and sampling limits are explicit in the scanout model.
 
+use arc_swap::ArcSwap;
 use fujimod_emulator_devices::bus::FastReadWord;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::xp5::panel_clocks::Clocks;
@@ -9,7 +10,7 @@ use fujimod_emulator_devices::{Cx, Device};
 use fujimod_framebuffer::raster::{self, PixelOrder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct State {
@@ -46,7 +47,7 @@ struct DisplayFastView {
 pub struct Display {
     bank: usize,
     state: State,
-    fast_view: Arc<RwLock<DisplayFastView>>,
+    fast_view: Arc<ArcSwap<DisplayFastView>>,
     period_ns: Option<u64>,
     clocks: Clocks,
     formats: [Option<PixelOrder>; 4],
@@ -68,7 +69,7 @@ impl Display {
             return Err("display period must be 1ms..1s".into());
         }
         let regs = vec![0; 0x7d4 / 4];
-        let fast_view = Arc::new(RwLock::new(DisplayFastView {
+        let fast_view = Arc::new(ArcSwap::from_pointee(DisplayFastView {
             regs: regs.clone(),
             deadline: None,
         }));
@@ -93,15 +94,10 @@ impl Display {
         })
     }
     fn publish_fast_view(&self) {
-        let mut view = self.fast_view.write().unwrap();
-        view.regs.copy_from_slice(&self.state.regs);
-        view.deadline = self.state.deadline;
-    }
-    fn publish_fast_reg(&self, index: usize, value: u32) {
-        self.fast_view.write().unwrap().regs[index] = value;
-    }
-    fn publish_fast_deadline(&self) {
-        self.fast_view.write().unwrap().deadline = self.state.deadline;
+        self.fast_view.store(Arc::new(DisplayFastView {
+            regs: self.state.regs.clone(),
+            deadline: self.state.deadline,
+        }));
     }
     fn base(&self) -> u64 {
         0xff990000 + self.bank as u64 * 0x10000
@@ -305,7 +301,7 @@ impl Device for Display {
             words.push(FastReadWord::clocked_u32(
                 address - window_base,
                 Arc::new(move |now| {
-                    let view = view.read().ok()?;
+                    let view = view.load();
                     if view.deadline.is_some_and(|d| now >= d) {
                         return None;
                     }
@@ -373,7 +369,7 @@ impl Device for Display {
             return;
         }
         self.state.regs[o as usize / 4] = v;
-        self.publish_fast_reg(o as usize / 4, v);
+        self.publish_fast_view();
         if matches!(o, 8 | 0x14 | 0x18 | 0x20 | 0x24 | 0x28) {
             self.status(cx);
         }
@@ -387,7 +383,7 @@ impl Device for Display {
         while let Some(at) = self.state.deadline.filter(|at| *at <= cx.now()) {
             if !self.state.enabled {
                 self.state.deadline = None;
-                self.publish_fast_deadline();
+                self.publish_fast_view();
                 return;
             }
             // Category2 invokes the native commit. Scanout at the following
@@ -470,7 +466,7 @@ impl Display {
     fn schedule(&mut self, cx: &mut Cx<'_>, from: u64, delay: f64) {
         if let Some(at) = from.checked_add(delay.ceil().max(1.0) as u64) {
             self.state.deadline = Some(at);
-            self.publish_fast_deadline();
+            self.publish_fast_view();
             cx.schedule(at, self.state.generation);
         } else {
             cx.fail("display phase deadline overflow");

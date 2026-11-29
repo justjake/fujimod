@@ -154,6 +154,7 @@ publish = false
 license = "GPL-2.0-only"
 
 [workspace.dependencies]
+arc-swap = "1.9.5"
 fujimod-framebuffer-xp5 = { path = "crates/framebuffer-xp5", version = "0.1.0" }
 fujimod-framebuffer-xp4 = { path = "crates/framebuffer-xp4", version = "0.1.0" }
 fujimod-framebuffer-xpp = { path = "crates/framebuffer-xpp", version = "0.1.0" }

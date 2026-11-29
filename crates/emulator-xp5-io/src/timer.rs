@@ -1,12 +1,13 @@
 //! X100VI 48 MHz general/PWM and reload timers (ff908000), plus six
 //! extended general channels (ff909000). Finder logical17 uses general6/IRQ42.
 //! External capture inputs are not synthesized.
+use arc_swap::ArcSwap;
 use fujimod_emulator_devices::bus::FastReadWord;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 const HZ: u128 = 48_000_000;
@@ -163,7 +164,7 @@ pub struct Timer {
     #[serde(skip)]
     pwm: Option<PwmOutputs>,
     #[serde(skip)]
-    fast_view: Arc<RwLock<TimerFastView>>,
+    fast_view: Arc<ArcSwap<TimerFastView>>,
 }
 impl Timer {
     pub fn new(base: u64) -> Self {
@@ -184,13 +185,14 @@ impl Timer {
         timer
     }
     fn publish_fast_view(&self) {
-        let mut view = self.fast_view.write().unwrap();
-        view.counters = self.counters;
-        view.general = self.general;
-        view.routing = self.routing;
-        view.group = self.group;
-        view.extended = self.extended;
-        view.has_focus_capture = self.focus_capture.is_some();
+        self.fast_view.store(Arc::new(TimerFastView {
+            counters: self.counters,
+            general: self.general,
+            routing: self.routing,
+            group: self.group,
+            extended: self.extended,
+            has_focus_capture: self.focus_capture.is_some(),
+        }));
     }
     fn general_len(&self) -> usize {
         if self.extended { 6 } else { 16 }
@@ -338,7 +340,7 @@ impl Device for Timer {
             words.push(FastReadWord::clocked_u32(
                 address - window_base,
                 Arc::new(move |now| {
-                    let value = view.read().ok()?.read_offset(reg_offset, now)?;
+                    let value = view.load().read_offset(reg_offset, now)?;
                     Some((value, now + 1))
                 }),
             ));

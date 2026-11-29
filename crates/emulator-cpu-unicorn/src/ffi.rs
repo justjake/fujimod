@@ -329,6 +329,8 @@ mod linked {
             permissions: u32,
             backing: *mut c_void,
         ) -> Error;
+        pub(crate) fn uc_embedder_watch_all_stores(engine: Engine, enabled: bool) -> Error;
+        pub(crate) fn uc_embedder_retire_a64_replacement(engine: Engine, address: u64) -> Error;
         fn uc_embedder_set_write_hook_pc_sync(engine: Engine, enabled: bool) -> Error;
         fn uc_embedder_set_page_hooks(engine: Engine, enabled: bool) -> Error;
         fn uc_embedder_observe_backings(
@@ -357,6 +359,11 @@ mod linked {
             hook: *mut usize,
             begin: u64,
             end: u64,
+        ) -> Error;
+        pub(crate) fn uc_embedder_set_a64_exclusive(
+            engine: Engine,
+            callback: Option<unsafe extern "C" fn(*mut c_void, u64, usize, u32) -> bool>,
+            data: *mut c_void,
         ) -> Error;
         pub(crate) fn uc_embedder_set_code_tracking(
             engine: Engine,
@@ -417,5 +424,7 @@ mod linked {
 }
 
 pub(super) use linked::{
-    uc_embedder_invalidate_backing, uc_embedder_set_code_tracking, uc_embedder_sync_code_tracking,
+    uc_embedder_invalidate_backing, uc_embedder_retire_a64_replacement,
+    uc_embedder_set_a64_exclusive, uc_embedder_set_code_tracking, uc_embedder_sync_code_tracking,
+    uc_embedder_watch_all_stores,
 };
