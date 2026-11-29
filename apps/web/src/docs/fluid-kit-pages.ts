@@ -422,7 +422,8 @@ The default settling spring starts at the release velocity and has a 0.4-second 
 | \`has_follow\`, \`follow\` | Let the sheet trail the pointer on a follow spring. |
 | \`disabled\` | Prevent dragging. If a drag is underway and has snaps, settle to the nearest one. |
 | \`width\`, \`height\`, \`radius\`, \`title\` | Sheet size, corner radius, and label. Set \`sheet\`, \`text\`, and \`grabber\` for colors. |
-| \`handle_height\`, \`scroll_style\`, \`scroll_inset\` | Grabber height, built-in list style, and horizontal list inset. |
+| \`handle_height\` | Grabber height for a standalone sheet. Zero allows dragging from anywhere on the sheet. |
+| \`scroll_id\` | ID of a Focal scroll view inside the moving layer. The sheet and the scroll view share one pan along their axis. |
 | \`on_start\`, \`on_move\` | Report a drag starting or a moving sheet being caught, and report offset (pixels) and velocity (pixels per second) as the sheet moves. |
 | \`on_end\`, \`on_snap\`, \`on_rest\` | Report the release target (−1 without snaps), a change in that target, and the end of settling. All callbacks receive \`context\`. |
 `,
@@ -440,7 +441,7 @@ Pass updated points and bounds during layout. Idle subjects follow their current
         id: 'parts',
         title: 'Parts',
         content: `
-\`FOCAL_FLUID_DRAG\` draws a clipped track and a moving sheet. With \`handle_height = 0\` the whole sheet is the handle. Set a height to draw a grabber strip. With \`scroll_style\`, the whole sheet participates in gesture routing so touches on the built-in list can also move the sheet.
+\`FOCAL_FLUID_DRAG\` draws a clipped track and a moving sheet. With \`handle_height = 0\` the whole sheet is the handle. Set a height to draw a grabber strip. For a sheet with its own content and scrolling behavior, attach Drag to the composed subject layer.
 `,
       },
       {
@@ -468,9 +469,9 @@ A pan starts after 4 pixels of mouse or pen movement or 8 pixels on touch. A dra
         id: 'scroll',
         title: 'A list inside',
         content: `
-Set \`scroll_style\` on a vertical sheet to enable its built-in list, and \`scroll_inset\` to set the list's horizontal padding. A push up in the list opens a partly open sheet first. When the sheet is fully open, an upward pan scrolls the list. A downward pan scrolls the list toward its top, or moves the sheet if the list is already at the top.
+Declare a \`FOCAL_SCROLL_VIEW\` inside the sheet and pass its ID as \`scroll_id\` to \`Focal_FluidDrag_attach\`. Set the scroll view and Drag to the same axis.
 
-Focal chooses the recipient when the pan starts. Start another pan to switch between the list and sheet. Try the [sheet with a list](#examples).
+Start in the list and push up. The sheet opens to its first snap point, then the remaining movement scrolls the list. Pull back down. The list reaches its top first, then the sheet follows the same finger downward. The part moving at release gets the momentum. Drag the grabber to move the sheet directly. Try the [Nearby sheet](#drag-sheet).
 `,
       },
       {
@@ -491,7 +492,7 @@ The live previews run the Focal C component in WebAssembly using the same gestur
         id: 'limitations',
         title: 'Limitations',
         content: `
-Release targeting checks up to eight snap points. The built-in sheet and list choose which gets the pan at its start. Begin a new pan to switch between them.
+Release targeting checks up to eight snap points. Pair a scroll view with a horizontal or vertical drag for continuous handoff.
 `,
       },
     ],
