@@ -85,19 +85,30 @@ impl Dma {
         {
             return Err("invalid DMA row geometry".into());
         }
-        let mut bytes = Vec::with_capacity(total);
-        for row in 0..sc {
-            let a = src
-                .checked_add(row as u64 * ss)
-                .ok_or("DMA source overflow")?;
-            let b = if (flash_storage::BASE..flash_storage::BASE + flash_storage::SIZE).contains(&a)
-            {
-                self.medium.read_device(a - flash_storage::BASE, sr)?
+        // Rows a stride apart are one span when the stride is the row length;
+        // a zero stride repeats one row (a fill). Either is one source read.
+        let read = |cx: &mut Cx<'_>, a: u64, len: usize| -> Result<Vec<u8>, String> {
+            if (flash_storage::BASE..flash_storage::BASE + flash_storage::SIZE).contains(&a) {
+                self.medium.read_device(a - flash_storage::BASE, len)
             } else {
-                cx.ram_bytes(a, sr)?
-            };
-            bytes.extend_from_slice(&b);
-        }
+                cx.ram_bytes(a, len)
+            }
+        };
+        let bytes = if ss == sr as u64 {
+            src.checked_add(total as u64).ok_or("DMA source overflow")?;
+            read(cx, src, total)?
+        } else if ss == 0 {
+            read(cx, src, sr)?.repeat(sc)
+        } else {
+            let mut bytes = Vec::with_capacity(total);
+            for row in 0..sc {
+                let a = src
+                    .checked_add(row as u64 * ss)
+                    .ok_or("DMA source overflow")?;
+                bytes.extend_from_slice(&read(cx, a, sr)?);
+            }
+            bytes
+        };
         if (flash_storage::BASE..flash_storage::BASE + flash_storage::SIZE).contains(&dst) {
             let mut s = match &self.medium {
                 crate::flash_storage::Medium::Nor(s) => s.lock().unwrap(),
@@ -126,6 +137,10 @@ impl Dma {
                 return Err("DMA to flash storage without controller program mode".into());
             }
             s.program(dst - flash_storage::BASE, &bytes)?;
+        } else if ds == dr as u64 {
+            dst.checked_add(total as u64)
+                .ok_or("DMA destination overflow")?;
+            cx.ram_write(dst, &bytes)?;
         } else {
             for row in 0..dc {
                 let a = dst
@@ -371,6 +386,50 @@ mod tests {
         assert_eq!(rd(&mut bus, &mut h, 8), 1);
         bus.event(&mut Cx::new(&mut h, 0, 0, 0), d, t).unwrap();
         assert!(h.irq);
+    }
+    #[test]
+    fn zero_stride_source_fills_contiguous_rows() {
+        let storage = std::sync::Arc::new(std::sync::Mutex::new(
+            flash_storage::Storage::new((0..32).collect()).unwrap(),
+        ));
+        let mut bus = TestBus::default();
+        bus.register(
+            0xff939000,
+            0x1000,
+            Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage))),
+        )
+        .unwrap();
+        let mut h = RecordingHost {
+            ram: vec![0xff; 64],
+            events: vec![],
+            irq: false,
+            ..RecordingHost::default()
+        };
+        h.ram[0..3].copy_from_slice(&[1, 2, 3]);
+        // One 3-byte RAM row repeated five times into 15 contiguous bytes.
+        for (o, v) in [
+            (0x108, 0),
+            (0x10c, 0),
+            (0x110, 3),
+            (0x114, 5),
+            (0x11c, 16),
+            (0x120, 3),
+            (0x124, 3),
+            (0x128, 5),
+            (0x12c, 3),
+            (0x130, 2),
+            (0x10, 3),
+            (0x20, 0x10001),
+            (4, 1),
+        ] {
+            wr(&mut bus, &mut h, o, v);
+        }
+        let (d, at, t) = h.events[0];
+        h.now = at;
+        bus.event(&mut Cx::new(&mut h, 0, 0, 0), d, t).unwrap();
+        assert_eq!(&h.ram[16..31], &[1, 2, 3].repeat(5)[..]);
+        assert_eq!(h.ram[31], 0xff);
+        assert_eq!(rd(&mut bus, &mut h, 0x18), 1);
     }
     fn setup_two_channels(bus: &mut TestBus, h: &mut RecordingHost) {
         for c in 0..2 {
