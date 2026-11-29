@@ -3310,6 +3310,21 @@ mod gpio_feedback_tests {
     }
 
     #[test]
+    fn xh2s_companion_ready_can_rise_again_after_power_off() {
+        let wires = feedback(&resolved("xh2s-730")).unwrap();
+        let wire = wires
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|wire| wire["port"] == 1 && wire["bit"] == 14)
+            .expect("companion supply drives its ready feedback");
+        assert_eq!(wire["input_port"], 0);
+        assert_eq!(wire["input_pin"], 4);
+        assert_eq!(wire["rise_delay"], 30_000_000);
+        assert_ne!(wire["latch_high"], true);
+    }
+
+    #[test]
     fn a_body_without_feedback_leaves_the_gpio_window_unchanged() {
         let mut resolved = resolved("xt5-431");
         resolved
