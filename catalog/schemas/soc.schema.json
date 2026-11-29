@@ -2894,6 +2894,10 @@
               ],
               "description": "Interrupt-enable word, when declared."
             },
+            "irq_pulse": {
+              "description": "The interrupt is pulsed at each completion instead of held until an acknowledge:\nthe driver has no acknowledge word.",
+              "type": "boolean"
+            },
             "model": {
               "const": "completion",
               "type": "string"

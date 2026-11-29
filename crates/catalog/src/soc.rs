@@ -811,6 +811,10 @@ pub enum BlockDevice {
         /// Interrupt-enable word, when declared.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         irq_mask: Option<CompletionIrqMask>,
+        /// The interrupt is pulsed at each completion instead of held until an acknowledge:
+        /// the driver has no acknowledge word.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        irq_pulse: bool,
         /// Ticks from start to completion.
         delay_ticks: u64,
         /// Declared basis.

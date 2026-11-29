@@ -599,9 +599,12 @@ pub fn windows_from_blocks(
         ApplicationBlockInput::Adc { samples, .. } => Some(samples.clone()),
         _ => None,
     });
-    let levels = inputs
-        .iter()
-        .find(|input| matches!(input, ApplicationBlockInput::Gpio { .. }));
+    // Each GPIO block takes the run input that names it.
+    let levels = |block_id: &str| {
+        inputs.iter().find(
+            |input| matches!(input, ApplicationBlockInput::Gpio { block_id: id, .. } if id == block_id),
+        )
+    };
     let profile = resolved
         .configuration
         .preset
@@ -641,7 +644,7 @@ pub fn windows_from_blocks(
             flash_input,
             flash_image,
             samples.as_deref(),
-            levels,
+            levels(&block.id),
             &resolved.configuration,
             ticks_per_second,
             presented_jedec,
@@ -1362,6 +1365,53 @@ fn serial_endpoints(
     Ok(endpoints)
 }
 
+/// The extended timer's `focus_drive` option of a body's focus servo: the PWM channel, the
+/// motor part's plant values, the home pad and the pads the PWM leaves on.
+fn focus_drive(
+    selection: &ResolvedSelection,
+    servo: &fujimod_catalog::assembly::FocusServo,
+) -> Result<toml::Value, String> {
+    let part = selection
+        .parts
+        .iter()
+        .find(|part| part.id == servo.part_id)
+        .ok_or_else(|| format!("no focus motor part {}", servo.part_id))?;
+    let fujimod_catalog::reference::PartModel::Peripheral {
+        interface:
+            fujimod_catalog::assembly::PeripheralPart::FocusMotor {
+                gain, home_above, ..
+            },
+    } = &part.model
+    else {
+        return Err(format!("part {} is not a focus motor", part.id));
+    };
+    let home = gpio_line(selection, &servo.home_connection_id)?;
+    let mut drive = toml::Table::new();
+    drive.insert(
+        "channel".into(),
+        toml::Value::Integer(i64::from(servo.drive_channel)),
+    );
+    drive.insert("gain".into(), toml::Value::Integer(*gain));
+    drive.insert("home_above".into(), toml::Value::Integer(*home_above));
+    drive.insert("home_port".into(), home["port"].clone());
+    drive.insert("home_pin".into(), home["pin"].clone());
+    let pins = servo
+        .drive_connection_ids
+        .iter()
+        .map(|id| {
+            let line = gpio_line(selection, id)?;
+            Ok(toml::Value::Array(vec![
+                line["port"].clone(),
+                line["pin"].clone(),
+            ]))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if !pins.is_empty() {
+        drive.insert("pwm_pins".into(), toml::Value::Array(pins));
+    }
+    Ok(toml::Value::Table(drive))
+}
+
 /// The `{port, pin, active_high}` table of a body connection that is exactly one GPIO line.
 fn gpio_line(selection: &ResolvedSelection, id: &str) -> Result<toml::Value, String> {
     let connection = selection
@@ -1412,13 +1462,43 @@ fn block_window(
     };
     let kind = match device {
         BlockDevice::Xp5Timer { focus_capture, .. } => {
+            let hardware = body_hardware(selection);
+            if let Some(dials) = hardware.and_then(|hardware| hardware.dial_counters.as_ref()) {
+                options.insert(
+                    "external_count_channels".into(),
+                    toml::Value::Array(
+                        dials
+                            .channels
+                            .iter()
+                            .map(|channel| integer(u64::from(*channel)))
+                            .collect(),
+                    ),
+                );
+            }
+            if let Some(servo) = hardware.and_then(|hardware| hardware.focus_servo.as_ref()) {
+                options.insert(
+                    "focus_position_channel".into(),
+                    integer(u64::from(servo.position_channel)),
+                );
+                options.insert(
+                    "focus_position_inverted".into(),
+                    toml::Value::Boolean(servo.position_inverted),
+                );
+            }
             if *focus_capture {
                 "timer-focus-capture"
             } else {
                 "timer"
             }
         }
-        BlockDevice::Xp5TimerExtended { .. } => "timer-extended",
+        BlockDevice::Xp5TimerExtended { .. } => {
+            if let Some(servo) =
+                body_hardware(selection).and_then(|hardware| hardware.focus_servo.as_ref())
+            {
+                options.insert("focus_drive".into(), focus_drive(selection, servo)?);
+            }
+            "timer-extended"
+        }
         BlockDevice::SerialFlashAperture { .. } => {
             options.insert(
                 "dat_origin".into(),
@@ -1662,7 +1742,28 @@ fn block_window(
             }
             "gpio"
         }
-        BlockDevice::Xp5Gpio { port: Some(3), .. } => "gpio-port3",
+        BlockDevice::Xp5Gpio { port: Some(3), .. } => {
+            use fujimod_catalog_configuration::application::ApplicationBlockInput;
+            if let Some(ApplicationBlockInput::Gpio { pins, .. }) = gpio_input
+                && !pins.is_empty()
+            {
+                options.insert(
+                    "initial_inputs".into(),
+                    toml::Value::Array(
+                        pins.iter()
+                            .map(|level| {
+                                let mut row = toml::Table::new();
+                                row.insert("port".into(), integer(u64::from(level.port)));
+                                row.insert("pin".into(), integer(u64::from(level.pin)));
+                                row.insert("high".into(), toml::Value::Boolean(level.high));
+                                toml::Value::Table(row)
+                            })
+                            .collect(),
+                    ),
+                );
+            }
+            "gpio-port3"
+        }
         BlockDevice::Xp5Gpio {
             port: Some(port), ..
         } => {
@@ -1835,7 +1936,12 @@ fn block_window(
             options.insert("completion_us".into(), integer(1000));
             "imaging-resize"
         }
-        BlockDevice::ImagingPaf { .. } => "imaging-paf",
+        BlockDevice::ImagingPaf { .. } => {
+            if let Some(line) = irq("completion") {
+                options.insert("completion_irq".into(), integer(u64::from(line)));
+            }
+            "imaging-paf"
+        }
         BlockDevice::ImagingPreview {
             focus_statistics, ..
         } => {
@@ -1962,10 +2068,14 @@ fn block_window(
             "input-capture"
         }
         BlockDevice::Pl011 { .. } => {
-            options.insert("irq".into(), integer(u64::from(irq("irq").unwrap_or(0))));
-            let mut rl78 = toml::Table::new();
-            rl78.insert("flash_bytes".into(), integer(49152));
-            options.insert("rl78".into(), toml::Value::Table(rl78));
+            // The RL78 programming peer answers on the port whose interrupt is located; a port
+            // without one has nothing attached and raises no line.
+            if let Some(line) = irq("irq") {
+                options.insert("irq".into(), integer(u64::from(line)));
+                let mut rl78 = toml::Table::new();
+                rl78.insert("flash_bytes".into(), integer(49152));
+                options.insert("rl78".into(), toml::Value::Table(rl78));
+            }
             "pl011"
         }
         BlockDevice::Pl022 { source_hz, .. } if panel_select(selection, block)?.is_some() => {
@@ -1976,7 +2086,19 @@ fn block_window(
             "panel-spi"
         }
         BlockDevice::Pl022 { .. } if port_device(selection, block)?.is_some() => {
-            port_device(selection, block)?.expect("checked above")
+            let kind = port_device(selection, block)?.expect("checked above");
+            // The serial focus actuator senses home on the lens's home pad.
+            if kind == "focus-actuator"
+                && let Some(servo) =
+                    body_hardware(selection).and_then(|hardware| hardware.focus_servo.as_ref())
+            {
+                let line = gpio_line(selection, &servo.home_connection_id)?;
+                let mut home = toml::Table::new();
+                home.insert("port".into(), line["port"].clone());
+                home.insert("pin".into(), line["pin"].clone());
+                options.insert("home_input".into(), toml::Value::Table(home));
+            }
+            kind
         }
         BlockDevice::Pl022 { source_hz, .. }
             if body_hardware(selection)
@@ -2047,9 +2169,13 @@ fn block_window(
             completion,
             ack,
             irq_mask,
+            irq_pulse,
             delay_ticks,
             ..
         } => {
+            if *irq_pulse {
+                options.insert("irq_pulse".into(), toml::Value::Boolean(true));
+            }
             if !fixed_words.is_empty() {
                 options.insert(
                     "registers".into(),

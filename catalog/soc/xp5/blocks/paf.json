@@ -5,14 +5,21 @@
   "base": 4288110592,
   "size": 4096,
   "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "completion",
+      "line": 195
+    }
+  ],
   "device": {
     "model": "imaging_paf",
-    "basis": "phase-detection page"
+    "basis": "phase-detection page A started run ends with interrupt 195: GFX100RF 1.13 driver 0x2f2f3b0 registers logical source 0x83 with handler 0x2f2f270, and TSK_PHASE_AF (0x89) waits for it on every AF-C cycle (request 0x1835 -> 0x31b4430). The run produces no phase data."
   },
   "evidence": [
     {
       "kind": "located",
       "firmware_ids": [
+        "gfx100rf-113",
         "x100vi-131",
         "xe5-112",
         "xh2s-730",

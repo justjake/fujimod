@@ -79,6 +79,13 @@ pub struct BodyHardware {
     /// The sensor-shift stage, its position sensor's capture channel and its coil drive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stabilizer: Option<StabilizerMount>,
+    /// A fixed lens's focus motor that the companion core servos: its drive, encoder and
+    /// home pad.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus_servo: Option<FocusServo>,
+    /// General-timer channels the command dials clock with their detent pulses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial_counters: Option<DialCounters>,
     /// Addresses the firmware reads to drain the bus past this body's DRAM map.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bus_drain: Vec<BusDrain>,
@@ -232,6 +239,52 @@ pub struct StabilizerMount {
     pub drive_channels: [u8; 3],
 }
 
+/// A fixed lens's focus motor: the companion core drives it with one extended-timer PWM
+/// channel, counts its encoder on a general-timer channel and finds home on a GPIO pad.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct FocusServo {
+    /// Installed focus-motor part.
+    pub part_id: String,
+    /// Extended-timer general channel whose PWM drives the motor bridge.
+    pub drive_channel: u8,
+    /// Connections whose GPIO pads carry the PWM to the bridge.
+    pub drive_connection_ids: Vec<String>,
+    /// General-timer channel counting the motor's encoder.
+    pub position_channel: u8,
+    /// The counter falls while the motor turns in the direction its drive calls forward.
+    pub position_inverted: bool,
+    /// Connection whose one GPIO pad is the lens's home sensor.
+    pub home_connection_id: String,
+    /// How the wiring was established.
+    pub basis: String,
+}
+
+/// General-timer channels clocked by the command dials' detent pulses instead of the timer
+/// clock.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct DialCounters {
+    /// General-timer channels, 0 to 15.
+    pub channels: Vec<u8>,
+    /// How the channels were established.
+    pub basis: String,
+}
+
 /// A declared electrical feedback connection between GPIO pads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -370,6 +423,36 @@ impl BodyHardware {
                 "body {} wires an uninstalled stabilizer {}",
                 body.id, stage.part_id
             ));
+        }
+        if let Some(servo) = &self.focus_servo {
+            if !body.parts.contains(&servo.part_id) {
+                return Err(format!(
+                    "body {} wires an uninstalled focus motor {}",
+                    body.id, servo.part_id
+                ));
+            }
+            if servo.drive_channel > 5 || servo.position_channel > 15 || servo.basis.is_empty() {
+                return Err(format!("body {} has an invalid focus servo", body.id));
+            }
+            for id in servo
+                .drive_connection_ids
+                .iter()
+                .chain([&servo.home_connection_id])
+            {
+                connection(id)?;
+            }
+        }
+        if let Some(dials) = &self.dial_counters {
+            let mut seen = std::collections::BTreeSet::new();
+            if dials.channels.is_empty()
+                || dials.basis.is_empty()
+                || dials
+                    .channels
+                    .iter()
+                    .any(|channel| *channel > 15 || !seen.insert(*channel))
+            {
+                return Err(format!("body {} has invalid dial counters", body.id));
+            }
         }
         for feedback in &self.gpio_feedback {
             connection(&feedback.output_connection_id)?;
@@ -521,6 +604,19 @@ pub enum PeripheralPart {
     Tmd2772Proximity,
     /// Control-bus device of unknown function whose registers read back their last write.
     RetainedRegisters,
+    /// Touch panel controller on a control bus, answering what a touch task reads, with no
+    /// finger on it.
+    TouchPanel,
+    /// DC focus motor of a fixed lens, run as a velocity plant: its position follows the PWM
+    /// drive it receives.
+    FocusMotor {
+        /// Encoder counts per second for each PWM count of drive.
+        gain: i64,
+        /// Position above which the home sensor reads high.
+        home_above: i64,
+        /// How these values were established.
+        basis: String,
+    },
     /// Lens image-stabilizer command and status protocol.
     Stabilizer {
         /// Supported command encodings.

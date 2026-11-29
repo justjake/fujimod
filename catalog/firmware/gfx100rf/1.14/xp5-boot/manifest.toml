@@ -1,5 +1,5 @@
 # GFX100RF 1.14. Copied from the 1.12 configuration: device windows are the same hardware. Firmware
-# addresses quoted in the comments of this folder are 1.13 addresses unless a line says 1.12.
+# addresses quoted in the comments of this file are 1.13 addresses unless a line says 1.12.
 # Cold OS boot (GFX100RF): EL3->EL1t handoff at 0x991ec. Adapted from x100vi-131;
 # loader is byte-identical shifted -0x20. CONFIRMED: pc 0x991ec, VBAR_EL1 0x9a800.
 # The entry state and preloads live in this firmware's catalog record (firmware.json).
@@ -9,8 +9,6 @@ load_firmware = true
 # Host execution only, as on the X-T5 4.31: the M-core runs in block execution. The guest state
 # is the same either way; FUJIMOD_MPROFILE_INSTRUCTIONS in the environment turns it off.
 mprofile_block_execution = true
-
-# Device windows: gfx100rf-113.d/*.toml, merged in filename order.
 
 [[ram]]
 base = 0
@@ -106,8 +104,10 @@ base = 0x180000000
 size = 0x80000000
 dram = true
 
-# The bus-drain words 0xa8000000, 0x100000000 and 0x180000000 are device windows
-# (manifest.d/20-storage.toml), not RAM.
+# The bus-drain helper 0x15b0d14 (mask in w0, the X100VI and X-T5 shape) calls the word reader
+# 0x9eda0 on 0xa8000000 (bit 1), 0x100000000 (bit 2) and 0x180000000 (bit 3) and discards the
+# value; bit 0 reads 0x1d46b88. All three lie in the DRAM declared above, so their drain reads
+# are memory reads (the body record names the three ports).
 
 [[sd]]
 base = 0xff9b0000
@@ -147,3 +147,39 @@ label = "NO NAME"
 # 0x9c888) call 0x15b0d7c(operation, flags): operation, core number (0x9ca30), flags[core] = 1
 # at 0x15b0da8, then the wait loop 0x15b0dac..0x15b0dc4 over the four words with the array in
 # x19, then 0x149de08 and the bus drain 0x15b0d14 from 0x15b0dc8. Both arrays share the lock.
+
+# Device windows come from the catalog: the XP5 processor blocks, the GFX100RF body record
+# (catalog/bodies/gfx100rf) and this firmware's run configuration. The options below are the
+# emulator's own choices for this firmware's run, not hardware facts, so they stay here.
+
+# GPIO pads: a read of +0 also answers the pad level of a pin that is not an output. The card
+# detect reader 0x1496f80 reads 11.12 and 9.3 through +0 (their +8 bits are never set, measured
+# in a run) and takes nonzero as "no card". With +0 answering the latch both SD slots read a
+# card, the media task (0xce/0xcf, message 0x13aa) started a mount that never ended, the
+# firmware trace showed Md1Mon_S/Md2Mon_S with no end, and REC init waited on its media bit
+# 0x2000 without end. The other XP5 bodies keep the processor's data-latch reading.
+[[window_options]]
+base = 0xff907000
+set = { pad_model = "data-latch-pins" }
+
+# Host speed, not hardware: the companion core's 16 kHz loop interrupt (reload channel 11) is
+# thinned to one in eight while the focus driver's bridge is off. See
+# Timer::companion_idle_divide.
+[[window_options]]
+base = 0xff908000
+set = { companion_idle_divide = 8 }
+
+# Memory fills end in no guest time in this model. The boot clears a region with four fills at
+# once (0x157ca70) and each completion callback ORs its bit into [0x212b288] without a lock
+# (0x157c5f4..0x157c64c); with all four interrupts at one instant on different cores a bit was
+# lost and the boot waited for 0xf without end. Each channel's interrupt is held back by a
+# different few tens of microseconds. The value is functional, not a measured copy time.
+[[window_options]]
+base = 0xff930000
+set = { completion_skew_us = 20 }
+
+# The input buffer also writes the optical-black sums of a still frame (+0x448..+0x480 into the
+# SRAM at 0xff800000), which 0x318a060 / 0x318a5b0 / 0x318a860 read.
+[[window_options]]
+base = 0xff974000
+set = { still_black = true }
