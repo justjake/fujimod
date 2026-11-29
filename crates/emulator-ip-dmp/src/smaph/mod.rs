@@ -1311,9 +1311,15 @@ fn written_ranges(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn gpu_mode() -> (bool, bool) {
-    let enabled = |name| std::env::var(name).is_ok_and(|value| value == "1");
-    let verify = enabled("FUJIMOD_SMAPH_VERIFY_GPU");
-    (verify || !enabled("FUJIMOD_SMAPH_CPU"), verify)
+    let verify = std::env::var("FUJIMOD_SMAPH_VERIFY_GPU").is_ok_and(|value| value == "1");
+    let cpu = match std::env::var("FUJIMOD_SMAPH_CPU").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        // These batches publish their pixels back to guest RAM. On Apple
+        // Silicon, CPU paint can finish sooner than GPU upload and readback.
+        _ => cfg!(all(target_os = "macos", target_arch = "aarch64")),
+    };
+    (verify || !cpu, verify)
 }
 
 fn paint_cpu_draws(
