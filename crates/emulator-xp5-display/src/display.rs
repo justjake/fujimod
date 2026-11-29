@@ -215,7 +215,7 @@ impl Display {
         }
         let captured = planes
             .into_iter()
-            .map(|p| raster::capture(|a, n| cx.ram_bytes(a, n), p, width, height))
+            .map(|p| raster::capture_into(|a, row| cx.ram_read(a, row), p, width, height))
             .collect::<Result<Vec<_>, _>>()?;
         if self
             .input
