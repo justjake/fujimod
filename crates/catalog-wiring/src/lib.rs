@@ -1301,7 +1301,7 @@ mod tests {
     }
 
     #[test]
-    fn xt4_shutter_stages_are_keys_and_the_focus_selector_is_located() {
+    fn xt4_shutter_stages_are_keys_and_the_focus_selector_and_stick_are_located() {
         let selection = ReferenceCatalog::bundled()
             .unwrap()
             .resolve_firmware("xt4-212")
@@ -1327,6 +1327,27 @@ mod tests {
                 .iter()
                 .any(|row| row.id == "focus_mode_selector")
         );
+        // Rows 9 to 12 read the four focus stick contacts (pads 7.3 to 7.6)
+        // through one callback; row 17 is its press.
+        let stick = located
+            .controls
+            .iter()
+            .find(|row| row.id == "focus_stick")
+            .unwrap();
+        for (action, key) in [
+            ("up", "8DIR_U"),
+            ("down", "8DIR_D"),
+            ("left", "8DIR_L"),
+            ("right", "8DIR_R"),
+            ("press", "8DIR_PUSH"),
+        ] {
+            assert_eq!(
+                stick.action(action),
+                Some(&[key.to_owned()][..]),
+                "{action}"
+            );
+            assert_eq!(stick.input[key].len(), 1, "{key}");
+        }
     }
 
     #[test]
