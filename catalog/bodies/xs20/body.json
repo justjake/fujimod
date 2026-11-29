@@ -120,6 +120,18 @@
         "controller_id": "serial",
         "connection_id": "lsm6ds-serial-bus",
         "select_connection_id": "lsm6ds-serial-select"
+      },
+      {
+        "part_id": "serial-command-8-mode3",
+        "controller_id": "spi7",
+        "connection_id": "serial-command-8-mode3-spi7-bus",
+        "select_connection_id": "serial-command-8-mode3-spi7-select"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi7",
+        "connection_id": "unidentified-serial-device-spi7-bus",
+        "select_connection_id": "unidentified-serial-device-spi7-select"
       }
     ],
     "gpio_feedback": [
@@ -232,6 +244,38 @@
           "channel": 0
         }
       ]
+    },
+    {
+      "id": "serial-command-8-mode3-spi7-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-8-mode3-spi7-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "unidentified-serial-device-spi7-bus",
+      "kind": "control"
+    },
+    {
+      "id": "unidentified-serial-device-spi7-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 12,
+          "active_level": false
+        }
+      ]
     }
   ],
   "parts": [
@@ -239,7 +283,9 @@
     "xs20-serial-nor",
     "bis-configuration",
     "lsm6ds",
-    "xs20-image-sensor"
+    "xs20-image-sensor",
+    "serial-command-8-mode3",
+    "unidentified-serial-device"
   ],
   "wiring": [
     {
