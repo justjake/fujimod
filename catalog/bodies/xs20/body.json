@@ -16,7 +16,23 @@
         {
           "kind": "adc",
           "block_id": "adc",
-          "samples": [2713, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095]
+          "samples": [
+            2713,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
         },
         {
           "kind": "flash",
@@ -33,6 +49,42 @@
           "part_id": "power-controller",
           "seconds": 845151906,
           "valid": true
+        },
+        {
+          "kind": "bis_revision",
+          "part_id": "bis-configuration",
+          "revision": [
+            0,
+            0
+          ],
+          "samples": [
+            0,
+            0
+          ],
+          "block": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "idle_high": false
+        },
+        {
+          "kind": "motion",
+          "part_id": "lsm6ds",
+          "temperature": 0,
+          "angular_rate": [
+            0,
+            0,
+            0
+          ],
+          "acceleration": [
+            0,
+            0,
+            0
+          ]
         }
       ],
       "timings": []
@@ -56,6 +108,18 @@
         "controller_id": "spi8",
         "connection_id": "power-controller-bus",
         "select_connection_id": "power-controller-select"
+      },
+      {
+        "part_id": "bis-configuration",
+        "controller_id": "serial",
+        "connection_id": "bis-configuration-serial-bus",
+        "select_connection_id": "bis-configuration-serial-select"
+      },
+      {
+        "part_id": "lsm6ds",
+        "controller_id": "serial",
+        "connection_id": "lsm6ds-serial-bus",
+        "select_connection_id": "lsm6ds-serial-select"
       }
     ],
     "gpio_feedback": [
@@ -128,6 +192,38 @@
       ]
     },
     {
+      "id": "bis-configuration-serial-bus",
+      "kind": "control"
+    },
+    {
+      "id": "bis-configuration-serial-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 5,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lsm6ds-serial-bus",
+      "kind": "control"
+    },
+    {
+      "id": "lsm6ds-serial-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 3,
+          "active_level": false
+        }
+      ]
+    },
+    {
       "id": "thermal-0",
       "kind": "control",
       "signals": [
@@ -141,6 +237,8 @@
   "parts": [
     "power-controller",
     "xs20-serial-nor",
+    "bis-configuration",
+    "lsm6ds",
     "xs20-image-sensor"
   ],
   "wiring": [

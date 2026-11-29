@@ -8,6 +8,11 @@ mprofile_block_execution = true
 
 # Device windows: xs20-330.d/*.toml, merged in filename order.
 
+# Stage one leaves the MT35XU flash reading with 20 dummy cycles (JEDEC 0x2c5b1b, measured on the
+# camera): the loader's first aperture read comes before any volatile configuration write.
+[flash]
+volatile_dummy_cycles = 20
+
 [[ram]]
 base = 0
 size = 0x40000000
