@@ -3,10 +3,10 @@ import type { JSX } from '@solidjs/web';
 
 import { reveal } from './column';
 import { Chevron } from './controls';
-import { ACCENT } from './materials';
+import { ACCENT, VALUE } from './materials';
 
-/** A fly-out row's height, scaled to match menu row text. */
-const FLY_ROW = 44;
+/** A fly-out row's height, a step tighter than the column's rows. */
+const FLY_ROW = 38;
 
 /** One choice in a picker: its name, and artwork drawn in the given ink. */
 export interface PickerOption {
@@ -57,7 +57,7 @@ export function PickerList(props: {
             class={
               props.columns
                 ? 'relative flex aspect-square items-center justify-center rounded-[10px]'
-                : `flex w-full items-center gap-[8px] pr-[14px] pl-[10px] text-left text-[22px] leading-none font-medium whitespace-nowrap`
+                : `flex w-full items-center gap-[8px] pr-[16px] pl-[10px] text-left tracking-[0.01em] whitespace-nowrap ${VALUE}`
             }
             style={
               props.columns
@@ -84,7 +84,7 @@ export function PickerList(props: {
           >
             <Show when={!props.columns}>
               <span
-                class="-mr-[6px] w-[24px] shrink-0 text-[18px]"
+                class="-mr-[4px] w-[22px] shrink-0 text-[16px]"
                 style={{ color: 'var(--m-check)' }}
               >
                 {props.current === i() ? '✓' : ''}
@@ -142,7 +142,7 @@ export function FlyOut(props: {
   return (
     <div
       ref={(panel: HTMLDivElement) => requestAnimationFrame(() => setWidth(panel.offsetWidth))}
-      class="absolute flex w-max min-w-[220px] flex-col overflow-hidden p-[1px]"
+      class="absolute flex w-max min-w-[200px] flex-col overflow-hidden p-[1px]"
       style={{
         left: `${left()}px`,
         top: `${top()}px`,

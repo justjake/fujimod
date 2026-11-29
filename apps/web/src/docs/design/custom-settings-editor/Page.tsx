@@ -26,6 +26,15 @@ const REVIEW_STATES: { id: string; title: string; state: UnifiedState }[] = [
     }),
   },
   {
+    id: 'recipe-open',
+    title: 'Recipe opened: its name and file actions',
+    state: createInitialState({
+      collapsed: { ...ALL_OPEN, film: true },
+      recipe: { ...createInitialState().recipe, shadow: 4 },
+      focus: { kind: 'recipe', item: 'save' },
+    }),
+  },
+  {
     id: 'film-expanded',
     title: 'Expanded film simulation well (Tone Curve ALL/R/G/B + LEICA X actions)',
     state: createInitialState({
