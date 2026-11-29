@@ -7,7 +7,6 @@ import { Chevron, Choice, Dial, Slider, signed, type ChoiceItem } from '../../..
 import { designLook } from '../../../design/looks';
 import {
   CHOSEN,
-  COLUMN,
   EDITED,
   FINE,
   FOCUS_RING,
@@ -42,9 +41,10 @@ import {
   AUTO_UPDATE,
   PLACES,
   PROTECT,
-  controlledSettings,
+  SETTING_CONTROL,
+  SETTING_CONTROL_CHOICES,
+  setControl,
   moveTo,
-  toggleControl,
   BAND_NAMES,
   BASES,
   CARD_RECIPES,
@@ -558,117 +558,84 @@ function ShareCode(props: { name: string; close: () => void }) {
   );
 }
 
-/* ---- SETTING CONTROL: every setting, checked while these custom settings carry it ---- */
+/* ---- SETTING CONTROL: the camera's menu of that name, as a sheet over the editor ---- */
 
-function SettingControl(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
-  const rows = controlledSettings();
+function SettingControlSheet(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
   const at = () => props.s.control?.at ?? 0;
   let list: HTMLDivElement | undefined;
-  /* The list follows its cursor. */
+  /* The menu follows its cursor. */
   createEffect(at, () => {
     requestAnimationFrame(() => {
       const row = list?.querySelector<HTMLElement>('[data-focused]');
-      if (list && row) reveal(list, row.offsetTop, row.offsetTop + row.offsetHeight, 40, true);
+      if (list && row) reveal(list, row.offsetTop, row.offsetTop + row.offsetHeight, 44, true);
     });
   });
   return (
     <div
-      class="absolute inset-y-0 z-20 flex flex-col"
-      style={{ ...COLUMN, left: `${RAIL}px`, width: `${SCROLLER}px` }}
+      class="absolute inset-0 flex justify-center px-[44px] pt-[26px]"
+      style={{ background: 'rgb(0 0 0 / 0.55)' }}
+      onClick={() => props.update({ ...props.s, control: null, picker: null })}
     >
-      <button
-        type="button"
-        class="flex h-[38px] shrink-0 items-center gap-[10px] pl-[10px] text-left"
-        onClick={() => props.update({ ...props.s, control: null })}
-      >
-        <Chevron dir="left" size={13} color="rgb(255 255 255 / 0.7)" />
-        <span class={`font-semibold tracking-[0.09em] whitespace-nowrap ${HEAD}`}>
-          SETTING CONTROL
-        </span>
-      </button>
-      {/* The sheet is the column's surface already; the list adds none of its own. */}
-      <Scroller
-        ref={(element) => (list = element)}
-        class="relative min-h-0 grow px-[6px]"
+      <div
+        class="flex min-h-0 w-full flex-col overflow-hidden rounded-t-[14px]"
         style={{
-          background: 'transparent',
-          'box-shadow': 'none',
-          'backdrop-filter': 'none',
-          '-webkit-backdrop-filter': 'none',
+          background: 'var(--m-popup)',
+          'box-shadow': 'var(--m-popup-edge), 0 -6px 30px rgb(0 0 0 / 0.6)',
         }}
+        onClick={(e) => e.stopPropagation()}
       >
-        <For each={SETTING_GROUPS}>
-          {(group) => (
-            <>
-              <div class="flex h-[30px] items-center" style={{ 'margin-inline': BLEED }}>
-                <span
-                  class="flex shrink-0 items-center justify-center"
-                  style={{ width: `${ICON_COL}px` }}
-                >
-                  <RailIcon id={group} color="rgb(255 255 255 / 0.5)" size={17} />
+        <div
+          class="flex h-[46px] shrink-0 items-center gap-[12px] px-[14px]"
+          style={{ background: 'var(--m-title)' }}
+        >
+          <button
+            type="button"
+            class="flex size-[32px] items-center justify-center text-white/70"
+            onClick={() => props.update({ ...props.s, control: null, picker: null })}
+          >
+            <Chevron dir="left" size={20} />
+          </button>
+          <span class={`font-semibold tracking-[0.1em] text-white ${SMALL}`}>SETTING CONTROL</span>
+        </div>
+        <Scroller
+          ref={(element) => (list = element)}
+          class="relative flex min-h-0 grow flex-col"
+          style={{
+            background: 'transparent',
+            'box-shadow': 'none',
+            'backdrop-filter': 'none',
+            '-webkit-backdrop-filter': 'none',
+            gap: 'var(--m-group-gap)',
+            padding: 'var(--m-group-gap)',
+          }}
+        >
+          <For each={SETTING_CONTROL}>
+            {(name, row) => (
+              <button
+                type="button"
+                data-anchor={`control-${row()}`}
+                data-focused={at() === row() ? '' : undefined}
+                class="flex h-[46px] shrink-0 items-center gap-[10px] pr-[12px] pl-[16px] text-left whitespace-nowrap"
+                style={CELL(at() === row())}
+                onClick={() =>
+                  props.update({
+                    ...props.s,
+                    control: { at: row() },
+                    picker: { kind: 'control', row: row(), at: props.s.settingControl[row()] },
+                  })
+                }
+              >
+                <span class={`grow tracking-[0.02em] ${VALUE}`}>{name}</span>
+                <span class={`${VALUE}`} style={{ color: 'rgb(255 255 255 / 0.62)' }}>
+                  {SETTING_CONTROL_CHOICES[props.s.settingControl[row()]]}
                 </span>
-                <span
-                  class={`font-semibold tracking-[0.09em] whitespace-nowrap ${HEAD}`}
-                  style={{ color: 'rgb(255 255 255 / 0.6)' }}
-                >
-                  {SETTING_GROUP_TITLES[group]}
-                </span>
-              </div>
-              <div class="flex flex-col" style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}>
-                <For each={rows.filter((r) => r.group === group)}>
-                  {(setting) => {
-                    const index = rows.indexOf(setting);
-                    const on = () => Boolean(props.s.carried[setting.id]);
-                    return (
-                      <button
-                        type="button"
-                        data-focused={at() === index ? '' : undefined}
-                        class="flex h-[40px] items-center gap-[10px] pr-[12px] pl-[14px] text-left whitespace-nowrap"
-                        style={CELL(at() === index)}
-                        onClick={() =>
-                          props.update(
-                            toggleControl({ ...props.s, control: { at: index } }, setting.id),
-                          )
-                        }
-                      >
-                        <span
-                          class={`grow tracking-[0.02em] ${NOTE}`}
-                          style={{ color: `rgb(255 255 255 / ${on() ? 0.92 : 0.45})` }}
-                        >
-                          {setting.name}
-                        </span>
-                        {/* The camera's check box: its lists of things to include use one. */}
-                        <svg width="20" height="20" viewBox="0 0 20 20" class="shrink-0">
-                          <rect
-                            x="1.5"
-                            y="1.5"
-                            width="17"
-                            height="17"
-                            fill="none"
-                            stroke={`rgb(255 255 255 / ${on() ? 0.9 : 0.4})`}
-                            stroke-width="1.5"
-                          />
-                          <Show when={on()}>
-                            <path
-                              d="M5 10.5l3.4 3.4L15 6.6"
-                              fill="none"
-                              stroke="#fff"
-                              stroke-width="2.2"
-                              stroke-linecap="round"
-                              stroke-linejoin="round"
-                            />
-                          </Show>
-                        </svg>
-                      </button>
-                    );
-                  }}
-                </For>
-              </div>
-            </>
-          )}
-        </For>
-        <div class="h-[60px]" />
-      </Scroller>
+                <Chevron dir="right" size={12} color="rgb(255 255 255 / 0.5)" />
+              </button>
+            )}
+          </For>
+          <div class="h-[24px] shrink-0" />
+        </Scroller>
+      </div>
     </div>
   );
 }
@@ -1052,12 +1019,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
   };
 
   /* The caption names the control the focus is on. */
-  const controlRow = () => {
-    const c = s().control;
-    return c ? controlledSettings()[c.at] : undefined;
-  };
   const hudTitle = (): string | undefined => {
-    if (s().control) return 'SETTING CONTROL';
     const f = s().focus;
     switch (f.kind) {
       case 'setting':
@@ -1087,7 +1049,6 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
   /* The caption spells out a value only where the row does not: artwork (a film, a white
      balance), the tape among its neighbors, or what a tool's control acts on. */
   const hudValue = (): string | undefined => {
-    if (s().control) return controlRow()?.name;
     const f = s().focus;
     switch (f.kind) {
       case 'setting': {
@@ -1118,7 +1079,6 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
     }
   };
   const hudEdited = () => {
-    if (s().control) return false;
     const f = s().focus;
     if (f.kind === 'recipe') return dirtyRecipe();
     return (f.kind === 'film-tiles' || f.kind === 'film-action') && dirtyFilm();
@@ -1126,8 +1086,6 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
 
   /* What OK does where the focus is, for the legend at the picture's bottom right. */
   const okLabel = (): string | undefined => {
-    const row = controlRow();
-    if (row) return s().carried[row.id] ? 'REMOVE' : 'ADD';
     const f = s().focus;
     switch (f.kind) {
       case 'rail':
@@ -1414,11 +1372,6 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           <NumbersSheet s={s()} update={update} />
         </Show>
 
-        {/* SETTING CONTROL over the scroller */}
-        <Show when={s().control}>
-          <SettingControl s={s()} update={update} />
-        </Show>
-
         {/* 308px Scroller (50% total column with 52px rail) */}
         <Scroller
           ref={(element) => (scroller = element)}
@@ -1426,7 +1379,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           style={{
             left: `${RAIL}px`,
             width: `${SCROLLER}px`,
-            visibility: s().numbers || s().control ? 'hidden' : undefined,
+            visibility: s().numbers ? 'hidden' : undefined,
           }}
         >
           {/* 1. [if mode === 'raw'] RAW CONVERSION (flush Focal Group in Fujimod, spaced single-stroke tiles in High Contrast / Glass) */}
@@ -2099,6 +2052,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           !s().reflectModal &&
           !s().picker &&
           !s().qr &&
+          !s().control &&
           hudTitle()
         }
       >
@@ -2138,14 +2092,15 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           !s().pad &&
           !s().switchModal &&
           !s().reflectModal &&
-          !s().qr
+          !s().qr &&
+          !s().control
         }
       >
         <div class="absolute right-[10px] bottom-[10px] flex flex-col items-end gap-[6px]">
           <Show when={okLabel()}>
             {(label) => <KeyHint glyph="OK" label={label()} tap={() => update(press(s(), 'ok'))} />}
           </Show>
-          <Show when={!s().fullCurve && !s().control}>
+          <Show when={!s().fullCurve}>
             <div class="flex gap-[6px]">
               <Show when={focusedSetting()?.id === 'wb' && !s().compare}>
                 <KeyHint
@@ -2264,6 +2219,11 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
         }}
       </Show>
 
+      {/* SETTING CONTROL: the camera's menu as a sheet over the editor */}
+      <Show when={s().control}>
+        <SettingControlSheet s={s()} update={update} />
+      </Show>
+
       {/* Pickers (copy-source, open recipe, compare B, RAW option, setting list) */}
       <Show when={s().picker}>
         {(picker) => {
@@ -2277,6 +2237,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
             if (q.kind === 'auto-update') return `${q.of}-auto`;
             if (q.kind === 'protect') return 'recipe-protect';
             if (q.kind === 'move') return 'recipe-move';
+            if (q.kind === 'control') return `control-${q.row}`;
             return `setting-${q.settingId}`;
           };
           /* The list's rows are built when the list changes, not as its cursor moves. */
@@ -2311,6 +2272,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
             if (q.kind === 'auto-update') return AUTO_UPDATE.map((label) => ({ label }));
             if (q.kind === 'protect') return PROTECT.map((label) => ({ label }));
             if (q.kind === 'move') return PLACES.map((label) => ({ label }));
+            if (q.kind === 'control') return SETTING_CONTROL_CHOICES.map((label) => ({ label }));
             const setting = RECIPE_SETTINGS.find((r) => r.id === q.settingId) as
               | ChoiceSetting
               | undefined;
@@ -2355,12 +2317,13 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
               return (q.of === 'recipe' ? s().recipeAutoUpdate : s().filmAutoUpdate) ? 1 : 0;
             if (q.kind === 'protect') return s().recipeProtected ? 1 : 0;
             if (q.kind === 'move') return Math.max(0, PLACES.indexOf(s().slot || 'LIBRARY'));
+            if (q.kind === 'control') return s().settingControl[q.row];
             return undefined;
           };
           return (
             <AnchoredFlyOut
               anchor={anchor()}
-              left={PICTURE_LEFT}
+              left={p().kind === 'control' ? 380 : PICTURE_LEFT}
               height={flyOutListHeight(options().length)}
             >
               <div class="flex min-h-0 grow flex-col">
@@ -2403,6 +2366,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                       update({ ...s(), picker: null, raw });
                     } else if (q.kind === 'protect') {
                       update({ ...s(), picker: null, recipeProtected: idx === 1 });
+                    } else if (q.kind === 'control') {
+                      update(setControl({ ...s(), picker: null }, q.row, idx));
                     } else if (q.kind === 'move') {
                       update(moveTo({ ...s(), picker: null }, idx));
                     } else if (q.kind === 'auto-update') {
