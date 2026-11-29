@@ -88,14 +88,19 @@ try {
         assert.equal(await header.count(), 1);
         if (route === '/docs/fluid-kit/blur/' && sdk) {
           const groups = page.locator('#groups');
-          for (const [title, preview, upstream] of [
-            ['Group: split and dock', 'when-blobs-join', 'blur-dock'],
-            ['Group: drops', 'drag-a-drop-into-the-pill', 'blur-drops'],
+          for (const [title, component, preview, upstream] of [
+            [
+              'Group: split and dock',
+              'fluid-glass',
+              'two-children-sharing-one-surface',
+              'blur-dock',
+            ],
+            ['Group: drops', 'fluid-blob', 'drag-a-drop-into-the-pill', 'blur-drops'],
           ]) {
             const example = groups.locator('#' + upstream);
             assert.equal(
               await example.locator('iframe').getAttribute('src'),
-              `/docs/sdk/focal/fluid-blob/${preview}/preview.html`,
+              `/docs/sdk/focal/${component}/${preview}/preview.html`,
             );
             assert.equal(await example.getByRole('heading', { name: title }).count(), 1);
             assert.equal(

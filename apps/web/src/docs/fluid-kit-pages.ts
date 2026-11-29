@@ -93,16 +93,16 @@ FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
         id: 'groups',
         title: 'Glass groups',
         content:
-          'The Blob examples show the merged outline. The Glass Group component draws a bridge between children. Rendering that same outline in Glass Group remains open.',
+          'Glass Group shares one translucent fill and rim across the merged outline. The Blob examples show the shape geometry and let you change the merge distance.',
         examples: [
-          example('blur-dock', 'Group: split and dock', 'fluid-blob', 'when-blobs-join'),
-          example('blur-drops', 'Group: drops', 'fluid-blob', 'drag-a-drop-into-the-pill'),
           example(
-            undefined,
-            'Glass Group in Focal',
+            'blur-dock',
+            'Group: split and dock',
             'fluid-glass',
             'two-children-sharing-one-surface',
           ),
+          example('blur-drops', 'Group: drops', 'fluid-blob', 'drag-a-drop-into-the-pill'),
+          example(undefined, 'Blob merge distance', 'fluid-blob', 'when-blobs-join'),
         ],
       },
     ],
@@ -136,6 +136,25 @@ FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
     title: 'Drag',
     sections: [
       {
+        id: 'start',
+        title: 'Get started',
+        content: `
+Include \`Drag.h\` and declare \`FOCAL_FLUID_DRAG\` inside the track where the sheet or card should move. Snap offsets are pixels along the selected axis; \`initial\` is the starting index.
+
+\`\`\`c
+static const int snaps[] = {0, 120, 260};
+
+FOCAL_FLUID_DRAG("sheet", .snaps = snaps, .snap_count = 3, .initial = 1,
+    .axis = FOCAL_FLUID_DRAG_VERTICAL,
+    .width = 300, .height = 280, .radius = 26,
+    .title = "Nearby", .sheet = {236, 238, 244, 255},
+    .text = {22, 24, 28, 255});
+\`\`\`
+
+See the [sheet preview](#examples) and the [Drag.h API](/docs/sdk/focal/components/fluid-drag/#api).
+`,
+      },
+      {
         id: 'examples',
         title: 'Examples',
         examples: [
@@ -148,6 +167,37 @@ FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
           example('drag-sheet', 'Sheet with a list', 'fluid-drag', 'a-sheet-with-a-list-inside'),
           example(undefined, 'Drag by the handle', 'fluid-drag', 'a-card-dragged-by-its-grabber'),
         ],
+      },
+      {
+        id: 'snapping',
+        title: 'Snapping',
+        content: `
+On release, Drag estimates where the offset will coast under scroll deceleration and chooses the nearest snap point. A slow drag tends to settle nearby; a flick can skip intermediate points. Use \`snaps\` with \`snap_count\` for offsets on the selected axis, or \`points\` for two-axis positions. \`Focal_FluidDragSnap\` exposes the same target calculation.
+
+The settling spring carries the release velocity. \`FOCAL_FLUID_DRAG_RUBBERBAND\` and \`FOCAL_FLUID_DRAG_DECELERATION\` define the defaults. Set \`no_rubber = 1\` to stop at the bounds. Use \`Focal_FluidDrag_to\` to settle at a snap index, or \`Focal_FluidDrag_at\` to settle at an offset.
+
+See [snap points in the preview](#examples) and the [Drag.h API](/docs/sdk/focal/components/fluid-drag/#api).
+`,
+      },
+      {
+        id: 'gesture',
+        title: 'The gesture',
+        content: `
+A drag starts after the pointer moves \`FOCAL_FLUID_DRAG_SLOP\` (4 pixels) along its axis. With a horizontal or vertical axis, movement across that axis remains available to the surrounding gesture. \`handle_height\` makes a strip at the top of the sheet the handle; zero makes the whole sheet draggable.
+
+Use \`disabled\` to prevent dragging and \`has_follow\` with \`follow\` to make the sheet chase the pointer. The \`on_start\`, \`on_move\`, \`on_end\`, \`on_snap\`, and \`on_rest\` callbacks report the gesture and settling lifecycle.
+
+See [drag by the handle](#examples) and the [Drag.h API](/docs/sdk/focal/components/fluid-drag/#api).
+`,
+      },
+      {
+        id: 'scroll',
+        title: 'A list inside',
+        content: `
+Give a vertical sheet a \`scroll_style\` to hand a gesture between the sheet and its list. The sheet moves first while the list is at its start or while the sheet is not fully open; otherwise the list scrolls. Set \`scroll_inset\` and, when needed, \`scroll_top\` to position the scroll area inside the sheet.
+
+See the [sheet with a list preview](#examples) and the [scroll handoff fields in Drag.h](/docs/sdk/focal/components/fluid-drag/#api).
+`,
       },
     ],
     api: [{ name: 'Drag', component: 'fluid-drag' }],
