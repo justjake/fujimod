@@ -4119,7 +4119,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
 
-        let mut gate = group.turn(4, 1);
+        let gate = group.turn(4, 1);
         gate.join();
         assert_eq!(gate.credit(0, 1), 1);
         let tokens = cpus
