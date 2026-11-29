@@ -112,6 +112,7 @@ impl State {
             interrupt_changed,
             released,
             release_state_changed: _,
+            pins_dirty: _,
             waiting,
             waiting_event,
             events,
