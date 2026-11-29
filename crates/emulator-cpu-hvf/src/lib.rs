@@ -1,11 +1,12 @@
 //! Hypervisor.framework execution for AArch64 exact and native interactive runs.
 //!
-//! A Vm is one physical address space. Its Core values remain thread-affine;
-//! callbacks execute on their owner, never on a native vCPU worker. Exact mode
-//! uses host time only to cancel execution. Interactive progress charges
-//! native execution time in guest nanoseconds, optionally scaled by
-//! `FUJIMOD_HVF_TIME_SCALE`. The native virtual counter is anchored to the
-//! declared guest clock at interactive segment entry.
+//! A Vm is one physical address space. Its Core values remain thread-affine.
+//! Shared MMIO ports can serve device accesses on the native vCPU worker.
+//! Exact mode uses host time to cancel execution. Interactive progress uses
+//! the vCPU execution clock, or the worker's CPU clock when the worker serves
+//! device accesses. `FUJIMOD_HVF_TIME_SCALE` scales this progress into guest
+//! nanoseconds. The native virtual counter is anchored to the guest clock
+//! at each interactive segment entry.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 mod ffi;

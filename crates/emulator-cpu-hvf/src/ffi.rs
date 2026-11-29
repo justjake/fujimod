@@ -61,9 +61,11 @@ pub const EV_CLEAR: u16 = 0x0020;
 pub const NOTE_TRIGGER: u32 = 0x0100_0000;
 pub const NOTE_ABSOLUTE: u32 = 0x0000_0008;
 pub const NOTE_MACHTIME: u32 = 0x0000_0100;
+pub const CLOCK_THREAD_CPUTIME_ID: u32 = 16;
 #[link(name = "System")]
 unsafe extern "C" {
     pub fn mach_absolute_time() -> u64;
+    pub fn clock_gettime_nsec_np(clock_id: u32) -> u64;
     pub fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
     pub fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
     pub fn kqueue() -> c_int;
