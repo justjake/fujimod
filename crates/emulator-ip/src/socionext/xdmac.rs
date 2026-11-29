@@ -593,27 +593,34 @@ impl Device for Pair {
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         for lane in 0..2 {
-            // One hardware beat per service call. A still-ready channel has
-            // another immediate deadline; serial clocks supply future ones.
-            match self.ready(lane, &self.state.channels[lane]) {
-                Ok(true) => {
-                    if let Err(e) = self.beat(cx, lane) {
-                        // Retire the failed channel without a normal completion.
-                        self.state.channels[lane].control &= !(ENABLE | SOFTWARE);
-                        self.state.channels[lane].started = false;
-                        self.routing.lock().unwrap().enabled[lane] = false;
-                        // Name the failed transfer: a bare bus error does not say which copy it was.
-                        let c = &self.state.channels[lane];
-                        let request = self.routing.lock().unwrap().requests[lane];
-                        let e = format!(
-                            "{e}; lane={lane} request={request} control={:#x} source={:#x} destination={:#x} remaining={:#x}",
-                            c.control, c.source, c.destination, c.remaining
-                        );
+            // Every beat the channel is ready for at this instant. A
+            // peripheral port updates its request inside each transfer, so
+            // the loop stops where separate service calls would; serial
+            // clocks supply later beats.
+            loop {
+                match self.ready(lane, &self.state.channels[lane]) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(e) => {
                         cx.unsupported(e);
+                        break;
                     }
                 }
-                Ok(false) => {}
-                Err(e) => cx.unsupported(e),
+                if let Err(e) = self.beat(cx, lane) {
+                    // Retire the failed channel without a normal completion.
+                    self.state.channels[lane].control &= !(ENABLE | SOFTWARE);
+                    self.state.channels[lane].started = false;
+                    self.routing.lock().unwrap().enabled[lane] = false;
+                    // Name the failed transfer: a bare bus error does not say which copy it was.
+                    let c = &self.state.channels[lane];
+                    let request = self.routing.lock().unwrap().requests[lane];
+                    let e = format!(
+                        "{e}; lane={lane} request={request} control={:#x} source={:#x} destination={:#x} remaining={:#x}",
+                        c.control, c.source, c.destination, c.remaining
+                    );
+                    cx.unsupported(e);
+                    break;
+                }
             }
             self.publish(cx, lane);
         }
