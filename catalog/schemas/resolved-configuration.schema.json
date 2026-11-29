@@ -2993,11 +2993,18 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "update_offset": {
+              "description": "Offset of the vendor update port before the SDHCI bank.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "model",
             "register_offset",
+            "update_offset",
             "reset_channel",
             "transfer_ticks",
             "clock_ticks",
@@ -4039,11 +4046,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "Input-capture channel.",
+          "description": "Input-capture bank.",
           "properties": {
             "basis": {
               "description": "Declared basis.",
               "type": "string"
+            },
+            "channels": {
+              "description": "Number of 0x20-byte channels in this bank.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
             },
             "model": {
               "const": "input_capture",
@@ -4059,6 +4073,7 @@
           },
           "required": [
             "model",
+            "channels",
             "basis"
           ],
           "type": "object"
@@ -19096,17 +19111,6 @@
             }
           ],
           "description": "Declared processed frame input."
-        },
-        "sd_card": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetSdCardInput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared SD card in the slot at power-on."
         },
         "sd_cards": {
           "description": "Declared SD cards in the slots of the SD hosts at power-on.",

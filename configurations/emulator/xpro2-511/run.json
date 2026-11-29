@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fujimod.com/schemas/emulator-run-configuration.schema.json",
+  "schema": 1,
+  "id": "xpro2-511",
+  "purpose": "rom_boot",
+  "body_id": "xpro2",
+  "firmware_id": "xpro2-511",
+  "execution": null,
+  "scene": null,
+  "overlays": [],
+  "preset": {
+    "usb_connected": false,
+    "factory_options": {}
+  }
+}

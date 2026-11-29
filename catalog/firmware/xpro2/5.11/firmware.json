@@ -1,0 +1,25 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "xpro2-511",
+  "body_id": "xpro2",
+  "version": "5.11",
+  "start": {
+    "kind": "loader"
+  },
+  "dram_address_space": {
+    "limit_bytes": 1073741824,
+    "basis": "The X-Pro2 5.11 translation table at 0x108000 maps 0x10000000 through 0x3fffffff as normal memory, and the imaging pools include buffers above 0x10000000. This is an application address-space limit. Installed DRAM capacity and physical alias behavior are unqualified."
+  },
+  "update": {
+    "size": 53543908,
+    "sha256": "6f9792e53a776ee116732a6df4425b0f5393ad2f53655f573924afe9c61dc54d"
+  },
+  "boot_rom": {
+    "content": {
+      "size": 65536,
+      "sha256": "781bd91b2fd60f659016f9070bc03dec5e0325064d649d00f8016f38ead9c1e6"
+    },
+    "address": 4293918720
+  }
+}

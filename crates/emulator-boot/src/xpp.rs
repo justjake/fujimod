@@ -8,7 +8,7 @@
 
 use crate::graph::{self, ProcessorStart};
 use fujimod_catalog::{
-    profiles::{BlockOverride, BodyBoard, RegisterIdleBits, RegisterLayouts},
+    profiles::{BlockOverride, BodyBoard, RegisterIdleBits, RegisterLayouts, XppSdHost},
     reference::{
         AProfileState, Body, ConnectionSignal, MemoryKind, MemoryRegion, RegionSize, Soc, SocBlock,
     },
@@ -16,11 +16,11 @@ use fujimod_catalog::{
 };
 use fujimod_catalog_configuration::RunInstructionRate;
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_catalog_run_inputs::HardwareReset;
+use fujimod_catalog_run_inputs::hardware_inputs::{HardwareReset, SdCardInput, SdSlotCard};
 use fujimod_emulator::board::factory;
 use fujimod_emulator_cpu::Register;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Performance-counter cycles per board tick of each application core.
 const CYCLES_PER_TICK: u64 = 64;
@@ -593,23 +593,45 @@ fn block_register_layouts(
             )),
             BlockDevice::XppSd {
                 register_offset,
+                update_offset,
                 reset_channel,
                 transfer_ticks,
                 clock_ticks,
                 reset_ticks,
                 basis,
             } => {
-                maps.xpp_sd = Some(XppSdHost {
+                maps.xpp_sd_hosts.push(XppSdHost {
                     base: block.base,
                     basis: basis.clone(),
                     clock_ticks: *clock_ticks,
-                    irq_route: first_irq(block).unwrap_or_default() as u32,
+                    irq_route: first_irq(block)
+                        .filter(|irq| (32..512).contains(irq))
+                        .ok_or("X-Processor Pro SD host requires a shared interrupt")?
+                        as u32,
                     register_offset: *register_offset,
                     reset_channel: *reset_channel,
                     reset_ticks: *reset_ticks,
                     size: block.size,
                     transfer_ticks: *transfer_ticks,
+                    update_offset: *update_offset,
                 });
+            }
+            BlockDevice::InputCapture {
+                channels,
+                transmit_requests,
+                ..
+            } => {
+                if !block.base.is_multiple_of(0x1000)
+                    || block.size != 0x1000
+                    || !(1..=5).contains(channels)
+                    || !transmit_requests.is_empty()
+                {
+                    return Err(
+                        "invalid X-Processor Pro input-capture bank or unsupported DMA wiring"
+                            .into(),
+                    );
+                }
+                maps.input_capture_banks.push((block.base, *channels));
             }
             BlockDevice::H264Encoder { run_ticks, basis } => {
                 maps.h264_encoder = Some(H264Encoder {
@@ -731,7 +753,6 @@ fn block_register_layouts(
             | BlockDevice::ImagingFilterScaler { .. }
             | BlockDevice::ImagingRzl2 { .. }
             | BlockDevice::ImagingResz { .. }
-            | BlockDevice::InputCapture { .. }
             | BlockDevice::Pl011 { .. }
             | BlockDevice::Pl022 { .. }
             | BlockDevice::Completion { .. }
@@ -1047,8 +1068,69 @@ fn serial_nodes(
     Ok(nodes)
 }
 
+fn selected_sd_hosts<'a>(
+    hosts: &'a [XppSdHost],
+    slots: &'a [SdSlotCard],
+) -> Result<Vec<(&'a XppSdHost, &'a SdCardInput)>, String> {
+    let mut hosts_by_base = BTreeMap::new();
+    let mut reset_channels = BTreeSet::new();
+    for host in hosts {
+        let channel = host.reset_channel;
+        if hosts_by_base.insert(host.base, host).is_some() {
+            return Err(format!(
+                "Duplicate X-Processor Pro SD host at {:#x}",
+                host.base
+            ));
+        }
+        if !reset_channels.insert(channel) {
+            return Err(format!(
+                "Duplicate X-Processor Pro SD reset channel {channel}"
+            ));
+        }
+        if channel > 2
+            || host.base != 0xfff92000 + 0x1000 * channel
+            || host.size != 0x1000
+            || host.register_offset != if channel == 0 { 0x200 } else { 0x100 }
+            || !fujimod_emulator_xpp::sd::valid_update_offset(
+                host.register_offset,
+                host.update_offset,
+            )
+            || [host.transfer_ticks, host.clock_ticks, host.reset_ticks]
+                .iter()
+                .any(|ticks| !(1..=1 << 32).contains(ticks))
+        {
+            return Err(format!(
+                "Unsupported X-Processor Pro SD host at {:#x}",
+                host.base
+            ));
+        }
+    }
+    let mut selected = BTreeMap::new();
+    for slot in slots {
+        let host = hosts_by_base.get(&slot.host_base).ok_or_else(|| {
+            format!(
+                "SD card input references undeclared host at {:#x}",
+                slot.host_base
+            )
+        })?;
+        if selected
+            .insert(host.reset_channel, (*host, &slot.card))
+            .is_some()
+        {
+            return Err(format!(
+                "Duplicate SD card input for host at {:#x}",
+                slot.host_base
+            ));
+        }
+    }
+    if reset_channels.contains(&0) && !selected.contains_key(&0) {
+        return Err("Missing SD card input for the primary X-Processor Pro SD host".into());
+    }
+    Ok(selected.into_values().collect())
+}
+
 /// Graph nodes for the declared X-Processor Pro register maps and body inputs,
-/// in construction order: GPIO and reset gates precede the SD slot, lens,
+/// in construction order: GPIO and reset gates precede the SD slots, lens,
 /// shutter and key lines that take their lines.
 fn nodes(
     maps: &RegisterLayouts,
@@ -1067,7 +1149,10 @@ fn nodes(
     };
     paired(maps.gpio.is_some(), reset.gpio_input.is_some(), "GPIO")?;
     paired(maps.adc.is_some(), reset.adc_input.is_some(), "ADC")?;
-    paired(maps.xpp_sd.is_some(), reset.sd_card.is_some(), "SD")?;
+    let sd_hosts = selected_sd_hosts(&maps.xpp_sd_hosts, &reset.sd_cards)?;
+    if !sd_hosts.is_empty() && maps.reset_gates.is_none() {
+        return Err("X-Processor Pro SD hosts require reset gates".into());
+    }
     paired(maps.xpp_usb.is_some(), reset.usb_cable.is_some(), "USB")?;
     paired(
         maps.dram_controller.is_some(),
@@ -1095,6 +1180,12 @@ fn nodes(
     let mut out = Vec::new();
     let mut node = |name: String, model: Value| out.push(json!({ "name": name, "model": model }));
 
+    for (n, (base, channels)) in maps.input_capture_banks.iter().enumerate() {
+        node(
+            format!("capture{n}"),
+            json!({ "kind": "input-capture", "base": base, "channels": channels }),
+        );
+    }
     if let Some(timer) = &maps.interval_timer {
         node(
             "timers".into(),
@@ -1537,16 +1628,21 @@ fn nodes(
             }),
         );
     }
-    if let (Some(sd), Some(card)) = (&maps.xpp_sd, &reset.sd_card) {
+    for (sd, card) in sd_hosts {
         if card.format.filesystem != "fat32" {
             return Err("the SD card input must be a FAT32 card".into());
         }
+        let name = if sd.reset_channel == 0 {
+            "sd".into()
+        } else {
+            format!("sd{}", sd.reset_channel)
+        };
         node(
-            "sd".into(),
+            name,
             json!({
                 "kind": "sd",
                 "options": {
-                    "base": sd.base, "register_offset": sd.register_offset,
+                    "base": sd.base, "register_offset": sd.register_offset, "update_offset": sd.update_offset,
                     "transfer_ticks": sd.transfer_ticks, "clock_ticks": sd.clock_ticks,
                     "reset_ticks": sd.reset_ticks, "rca": card.rca, "ram_bytes": ram_bytes,
                     "high_speed": card.high_speed, "ram_banks": ram_banks,
@@ -1817,6 +1913,160 @@ mod tests {
     }
 
     #[test]
+    fn xpro2_declares_independent_sd_hosts() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &BTreeMap::new(),
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        for (name, base, offset, update, irq, reset) in [
+            ("sd", 0xfff92000_u64, 0x200, 0x10, 83, 0),
+            ("sd1", 0xfff93000, 0x100, 0xb0, 84, 1),
+        ] {
+            let sd = node(&assembly.devices, name);
+            assert_eq!(sd["options"]["base"], base);
+            assert_eq!(sd["options"]["register_offset"], offset);
+            assert_eq!(sd["options"]["update_offset"], update);
+            assert_eq!(sd["irq"], irq);
+            assert_eq!(sd["reset_channel"], reset);
+        }
+        let spec: Spec = serde_json::from_value(assembly.devices).unwrap();
+        let flash = BTreeMap::from([(assembly.flash_asset.to_string(), vec![0xff; 0x1000])]);
+        let built = build(
+            assembly.execution,
+            spec,
+            &flash,
+            Mode::Strict,
+            fujimod_catalog_configuration::RunEngine::Unicorn,
+        )
+        .unwrap();
+        assert_ne!(built.nodes["sd"], built.nodes["sd1"]);
+        assert!(built.contacts["sd"].present() && built.contacts["sd1"].present());
+        built.contacts["sd1"].set(false, false);
+        assert!(built.contacts["sd"].present());
+        assert!(!built.contacts["sd1"].present());
+    }
+
+    #[test]
+    fn xpp_sd_hosts_require_a_unique_matching_input() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
+        let mut hosts = maps.xpp_sd_hosts;
+        let mut slots = resolved.hardware_inputs().unwrap().sd_cards.clone();
+        assert_eq!(selected_sd_hosts(&hosts, &slots).unwrap().len(), 2);
+        let primary = slots.remove(0);
+        assert!(
+            selected_sd_hosts(&hosts, &slots)
+                .unwrap_err()
+                .contains("Missing")
+        );
+        slots.push(primary);
+        let mut slot = slots[0].clone();
+        slots.push(slot.clone());
+        assert!(
+            selected_sd_hosts(&hosts, &slots)
+                .unwrap_err()
+                .contains("Duplicate SD card")
+        );
+        slots.pop();
+        slot.host_base += 0x10000;
+        slots.push(slot);
+        assert!(
+            selected_sd_hosts(&hosts, &slots)
+                .unwrap_err()
+                .contains("undeclared host")
+        );
+        slots.pop();
+        hosts.push(hosts[0].clone());
+        assert!(
+            selected_sd_hosts(&hosts, &slots)
+                .unwrap_err()
+                .contains("Duplicate X-Processor Pro SD host")
+        );
+    }
+
+    #[test]
+    fn only_xpro2_selects_the_first_input_capture_bank() {
+        for (configuration, expected) in [
+            ("xpro2-511", &[(0xfff2f000, 5)][..]),
+            ("xt20-211", &[]),
+            ("xt2-441", &[]),
+            ("gfx50r-311", &[]),
+        ] {
+            let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
+            let maps = block_register_layouts(
+                &resolved.reference.soc,
+                &body_board(&resolved).unwrap().block_overrides,
+            )
+            .unwrap();
+            assert_eq!(
+                maps.input_capture_banks.as_slice(),
+                expected,
+                "{configuration}"
+            );
+        }
+    }
+
+    #[test]
+    fn xpp_input_capture_refuses_invalid_windows_and_dma_wiring() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let validate = |base, size, channel_count, dma| {
+            let mut soc = resolved.reference.soc.clone();
+            let window = soc
+                .blocks
+                .iter_mut()
+                .find(|block| block.id == "capture0")
+                .unwrap();
+            window.base = base;
+            window.size = size;
+            let mut overrides = body_board(&resolved).unwrap().block_overrides.clone();
+            let input_capture = overrides
+                .iter_mut()
+                .find(|row| row.block_id == "capture0")
+                .unwrap();
+            let BlockDevice::InputCapture {
+                channels,
+                transmit_requests,
+                ..
+            } = &mut input_capture.device
+            else {
+                panic!("X-Pro2 capture0 has no input-capture declaration");
+            };
+            *channels = channel_count;
+            if dma {
+                transmit_requests.push(fujimod_catalog::soc::CaptureTransmit {
+                    channel: 2,
+                    request: 32,
+                });
+            }
+            block_register_layouts(&soc, &overrides)
+        };
+        for (base, size, channels, dma) in [
+            (0xfff2f000, 0x1000, 0, false),
+            (0xfff2f000, 0x1000, 6, false),
+            (0xfff2f004, 0x1000, 5, false),
+            (0xfff2f000, 0x0100, 5, false),
+            (0xfff2f000, 0x1000, 5, true),
+        ] {
+            assert!(
+                validate(base, size, channels, dma)
+                    .unwrap_err()
+                    .contains("input-capture bank")
+            );
+        }
+    }
+
+    #[test]
     fn only_the_xt20_body_adds_the_h264_and_playback_registers() {
         for (configuration, expected) in [
             ("gfx50r-311", false),
@@ -2042,6 +2292,7 @@ mod tests {
         ] {
             assert!(built.nodes.contains_key(name), "missing node {name}");
         }
+        assert!(!built.contacts.contains_key("sd1"));
     }
 
     #[test]
