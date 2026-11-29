@@ -204,6 +204,18 @@ enum GuardedTransfer {
 }
 
 const NATIVE_PAGES_PER_ACCESS: usize = 16;
+const NATIVE_SECTIONS_PER_ACCESS: usize = 8;
+const NATIVE_SECTION_SHIFT: u32 = 20;
+
+type TableDescriptors = [Option<(*const [u8; 4], u32)>; 2];
+
+#[derive(Clone, Copy)]
+struct NativeSection {
+    generation: u64,
+    section: u32,
+    physical_base: u64,
+    descriptor: (*const [u8; 4], u32),
+}
 
 #[derive(Clone, Copy)]
 struct NativePage {
@@ -212,7 +224,7 @@ struct NativePage {
     physical_page: u64,
     mapped_base: u64,
     mapping: Mapping,
-    descriptors: [Option<(*const [u8; 4], u32)>; 2],
+    descriptors: TableDescriptors,
 }
 
 #[derive(Clone, Copy)]
@@ -398,7 +410,7 @@ struct BoardExclusive {
 struct NativeReadWindow {
     address: u32,
     generation: u64,
-    descriptors: [Option<(*const [u8; 4], u32)>; 2],
+    descriptors: TableDescriptors,
     data: *mut c_void,
     entry_limit: u64,
     value: u64,
@@ -476,6 +488,7 @@ struct CoreShared {
     observed_backings: RefCell<Vec<BackingObserver>>,
 
     native_pages: [[Cell<Option<NativePage>>; NATIVE_PAGES_PER_ACCESS]; 3],
+    native_sections: [[Cell<Option<NativeSection>>; NATIVE_SECTIONS_PER_ACCESS]; 3],
     fault: RefCell<Option<ExecutionError>>,
     abort: Cell<Option<(u32, u32, Access)>>,
     inst: Cell<*mut ffi::DynarmicInstance>,
@@ -1279,15 +1292,8 @@ impl CoreShared {
         {
             return Some((cached, prepared));
         }
-        let mut descriptors = [None; 2];
-        let mut n = 0;
-        let physical = self
-            .walk_native_page(address, access, |ptr, value| {
-                descriptors[n] = Some((ptr, value));
-                n += 1;
-            })
-            .ok()?
-            .ok()?;
+        let (physical, descriptors) =
+            self.native_translation(address, access, group, generation)?;
         let (mapping, mapped_offset) = self.mapping(physical, len)?;
         let cached = NativePage {
             generation,
@@ -1300,6 +1306,54 @@ impl CoreShared {
         let prepared = cached.prepare(offset, len, access)?;
         slot.set(Some(cached));
         Some((cached, prepared))
+    }
+
+    fn native_translation(
+        &self,
+        address: u32,
+        access: Access,
+        group: usize,
+        generation: u64,
+    ) -> Option<(u64, TableDescriptors)> {
+        let section = address >> NATIVE_SECTION_SHIFT;
+        let offset = u64::from(address & ((1 << NATIVE_SECTION_SHIFT) - 1));
+        let slot = self.rprofile.is_none().then(|| {
+            let index = (section ^ (section >> 3)) as usize & (NATIVE_SECTIONS_PER_ACCESS - 1);
+            &self.native_sections[group][index]
+        });
+        if let Some(cached) = slot.and_then(Cell::get)
+            && cached.generation == generation
+            && cached.section == section
+            && u32::from_le_bytes(unsafe { cached.descriptor.0.read() }) == cached.descriptor.1
+        {
+            return Some((
+                cached.physical_base + offset,
+                [Some(cached.descriptor), None],
+            ));
+        }
+        let mut descriptors = [None; 2];
+        let mut count = 0;
+        let physical = self
+            .walk_native_page(address, access, |pointer, value| {
+                descriptors[count] = Some((pointer, value));
+                count += 1;
+            })
+            .ok()?
+            .ok()?;
+        // One first-level descriptor covers exactly 1 MiB of this walk.
+        // Neighboring descriptors still require independent checks.
+        if let Some(slot) = slot
+            && let [Some(descriptor), None] = descriptors
+            && descriptor.1 & 2 != 0
+        {
+            slot.set(Some(NativeSection {
+                generation,
+                section,
+                physical_base: physical.checked_sub(offset)?,
+                descriptor,
+            }));
+        }
+        Some((physical, descriptors))
     }
 
     fn fetch_with_cached_page(&self, address: u32) -> Result<Result<u32, u32>, String> {
@@ -1741,6 +1795,7 @@ impl Core {
             observed_backings: RefCell::new(Vec::new()),
 
             native_pages: Default::default(),
+            native_sections: Default::default(),
             fault: RefCell::new(None),
             abort: Cell::new(None),
             inst: Cell::new(std::ptr::null_mut()),
@@ -4556,6 +4611,50 @@ mod tests {
         }
         assert_eq!(core.shared.memory_flushes.get(), 1);
     }
+    #[test]
+    fn section_translation_reuses_one_descriptor_and_checks_rewrites() {
+        let core = Core::new(Model::CortexA7).unwrap();
+        core.map_zeroed(0, 0x20_3000, 7).unwrap();
+        let cp = |crn| arm::Coprocessor {
+            cp: 15,
+            crn,
+            crm: 0,
+            opc1: 0,
+            opc2: 0,
+            secure: 0,
+            wide: false,
+        };
+        core.coprocessor(cp(3), Some(1)).unwrap();
+        core.coprocessor(cp(1), Some(0x0080_0001)).unwrap();
+        core.coprocessor(cp(2), Some(0x4000)).unwrap();
+        let descriptor = |word: u32| core.write_memory(0x4800, &word.to_le_bytes()).unwrap();
+        let physical = |address, access| match core.shared.native_access(address, 4, access) {
+            Some(NativeAccess::Ram(_, physical)) => Some(physical),
+            _ => None,
+        };
+
+        descriptor(0x0010_0c02);
+        assert_eq!(physical(0x2000_0100, Access::Read), Some(0x0010_0100));
+        assert_eq!(physical(0x2000_1100, Access::Read), Some(0x0010_1100));
+        assert_eq!(physical(0x2010_0100, Access::Read), None);
+        assert_eq!(
+            core.shared.native_sections[0]
+                .iter()
+                .filter(|slot| slot.get().is_some())
+                .count(),
+            1,
+        );
+
+        // A live table write must invalidate existing pages and any new
+        // page lookup through the same section, even before the next run.
+        descriptor(0x0020_0c12);
+        assert_eq!(physical(0x2000_0100, Access::Read), Some(0x0020_0100));
+        assert_eq!(physical(0x2000_2100, Access::Read), Some(0x0020_2100));
+        assert_eq!(physical(0x2000_2100, Access::Fetch), None);
+        descriptor(0);
+        assert_eq!(physical(0x2000_0100, Access::Read), None);
+    }
+
     #[test]
     fn cached_loop_proof_checks_changed_instructions() {
         let cpu = Core::new(Model::CortexA7).unwrap();
