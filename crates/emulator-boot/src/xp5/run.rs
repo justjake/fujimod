@@ -665,6 +665,11 @@ impl RunHost {
         // are read by their devices.
         for (port, pin, high) in fujimod_emulator_xp5_io::live_input::gpio(now) {
             inputs.gpio(session, port, pin, high)?;
+            eprintln!(
+                "FUJIMOD XP5 live gpio: {port}:{pin}={} at {} ms",
+                u8::from(high),
+                now / 1_000_000
+            );
         }
         while let Some(&(at, at_ms, (address, value))) = timed_pokes.front() {
             if at > now {

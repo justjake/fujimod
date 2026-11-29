@@ -96,6 +96,11 @@ fn with<R>(now_ns: u64, f: impl FnOnce(&mut Live) -> R) -> Option<R> {
                     _ => None,
                 };
                 live.seen = seq;
+                eprintln!(
+                    "FUJIMOD XP5 live input: {} at {} ms",
+                    fields[1..].join(" "),
+                    now_ns / 1_000_000
+                );
                 if fields.get(1).copied() == Some("stick") {
                     let stick = number(2)
                         .zip(number(3))
