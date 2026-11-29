@@ -1193,9 +1193,7 @@ impl Processor {
     }
     fn paused(&mut self, commands: &mpsc::Receiver<Op>) -> Result<bool, String> {
         loop {
-            let op = commands
-                .recv()
-                .map_err(|_| "HVF owner disconnected in callback")?;
+            let op = handoff_recv(commands).map_err(|_| "HVF owner disconnected in callback")?;
             if let Op::Resume(handled) = op {
                 let _ = self.reply.send(Ok(Value::Empty));
                 return Ok(handled);
@@ -2145,7 +2143,7 @@ pub fn serve(
         }
     };
     let _ = ready.send(Ok(p.cpu));
-    while let Ok(op) = commands.recv() {
+    while let Ok(op) = handoff_recv(&commands) {
         match op {
             Op::Shutdown => {
                 let _ = p.reply.send(Ok(Value::Empty));
