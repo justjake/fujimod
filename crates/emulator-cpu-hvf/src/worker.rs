@@ -2135,6 +2135,14 @@ pub fn serve(
     events: mpsc::SyncSender<Event>,
     ready: mpsc::Sender<Result<u64, String>>,
 ) {
+    // A camera core is never descheduled. Firmware rendezvous assume a
+    // spinning peer keeps pace, so a vCPU must not yield to background host
+    // work while it runs guest code.
+    let qos = unsafe { ffi::pthread_set_qos_class_self_np(ffi::QOS_CLASS_USER_INTERACTIVE, 0) };
+    if qos != 0 {
+        let _ = ready.send(Err(format!("set HVF vCPU QoS: {qos}")));
+        return;
+    }
     let mut p = match Processor::create(vm, shared, reply) {
         Ok(p) => p,
         Err(e) => {

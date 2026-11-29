@@ -35,7 +35,13 @@ impl Vm {
     pub fn new() -> Result<Self, String> {
         Self::new_with_code_tracker(CodeTracker::default())
     }
+    /// The creating thread owns the VM's cores and serves their callbacks,
+    /// so it takes the vCPUs' user-interactive priority too.
     pub fn new_with_code_tracker(code_tracker: CodeTracker) -> Result<Self, String> {
+        let qos = unsafe { ffi::pthread_set_qos_class_self_np(ffi::QOS_CLASS_USER_INTERACTIVE, 0) };
+        if qos != 0 {
+            return Err(format!("set HVF owner QoS: {qos}"));
+        }
         Ok(Self {
             machine: Machine::create()?,
             code_tracker,
