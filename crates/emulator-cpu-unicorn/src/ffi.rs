@@ -287,6 +287,7 @@ api! {
     uc_reg_write: unsafe extern "C" fn(_: Engine, _: c_int, _: *const c_void) -> Error,
     uc_reg_read2: unsafe extern "C" fn(_: Engine, _: c_int, _: *mut c_void, _: *mut usize) -> Error,
     uc_reg_write2: unsafe extern "C" fn(_: Engine, _: c_int, _: *const c_void, _: *mut usize) -> Error,
+    uc_reg_read_batch2: unsafe extern "C" fn(_: Engine, _: *const c_int, _: *const *mut c_void, _: *mut usize, _: c_int) -> Error,
     uc_mem_read: unsafe extern "C" fn(_: Engine, _: u64, _: *mut c_void, _: u64) -> Error,
     uc_mem_write: unsafe extern "C" fn(_: Engine, _: u64, _: *const c_void, _: u64) -> Error,
     uc_vmem_translate: unsafe extern "C" fn(_: Engine, _: u64, _: u32, _: *mut u64) -> Error,

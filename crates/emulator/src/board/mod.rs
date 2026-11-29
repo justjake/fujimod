@@ -1932,24 +1932,24 @@ impl Board {
                     read.set_enabled(enable);
                 }
             }
-            let pc = scalar(&**cpu, Register::Pc)?;
+            // The start address carries the Thumb bit on cores with both
+            // instruction sets: read the PC and the status in one call.
+            let (pc, thumb) = match cpu.model() {
+                fujimod_emulator_cpu::Model::CortexM4 => (scalar(&**cpu, Register::Pc)?, true),
+                fujimod_emulator_cpu::Model::CortexR5F | fujimod_emulator_cpu::Model::CortexA7 => {
+                    let mut values = [0; 2];
+                    cpu.read_scalars(&[Register::Pc, Register::Pstate], &mut values)?;
+                    (values[0], values[1] & 0x20 != 0)
+                }
+                _ => (scalar(&**cpu, Register::Pc)?, false),
+            };
             let mut engine_guard =
                 fujimod_perf::engine_run(u8::try_from(core).unwrap_or(u8::MAX), false);
             // Block execution has no engine counter: the board debits entries.
             let mut limit = budget;
             self.state.borrow_mut().run_entries[core] = 0;
             let request = Run {
-                begin: if cpu.model() == fujimod_emulator_cpu::Model::CortexM4
-                    || matches!(
-                        cpu.model(),
-                        fujimod_emulator_cpu::Model::CortexR5F
-                            | fujimod_emulator_cpu::Model::CortexA7
-                    ) && scalar(&**cpu, Register::Pstate)? & 0x20 != 0
-                {
-                    pc | 1
-                } else {
-                    pc
-                },
+                begin: if thumb { pc | 1 } else { pc },
                 until: None,
                 watchdog_us: 0,
                 instructions: (!blocks).then_some(limit),
