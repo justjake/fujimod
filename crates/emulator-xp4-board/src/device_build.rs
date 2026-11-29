@@ -52,7 +52,7 @@ pub(crate) fn build(
         xpp_display_outputs,
         xpp_imaging_control,
         xpp_reset_gates,
-        xpp_sd,
+        mut xpp_sd_hosts,
         xpp_i2c,
         xpp_dram,
         xpp_power,
@@ -335,11 +335,29 @@ pub(crate) fn build(
             None => None,
         }
     };
-    // Card files go on the first host's card.
+    // SD card files go to the primary host.
     let mut card_files = Some(card_files);
-    if let Some(sd) = xpp_sd {
-        let card_files = card_files.take().unwrap_or_default();
+    let xpp_primary = 0xfff92000;
+    if !xpp_sd_hosts.is_empty()
+        && card_files.as_ref().is_some_and(|files| !files.is_empty())
+        && !xpp_sd_hosts
+            .iter()
+            .any(|host| host.options.base == xpp_primary)
+    {
+        return Err("SD card files require the primary X-Processor Pro SD host".into());
+    }
+    xpp_sd_hosts.sort_by_key(|host| host.options.base);
+    let mut sd_reset_channels = std::collections::BTreeSet::new();
+    for sd in xpp_sd_hosts {
+        let files = if sd.options.base == xpp_primary {
+            card_files.take().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let reset = match (sd.reset_channel, &reset_gates) {
+            (Some(channel), _) if !sd_reset_channels.insert(channel) => {
+                return Err("Duplicate X-Processor Pro SD reset channel".into());
+            }
             (Some(channel), Some(lines)) => Some(
                 lines
                     .get(channel)
@@ -353,7 +371,7 @@ pub(crate) fn build(
         };
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .xpp_sd(sd, reset, &card_files)?;
+            .xpp_sd(sd, reset, &files)?;
     }
     let mut card_media = card_media;
     if card_media.iter().any(|(index, _)| *index >= sd_hosts.len()) {

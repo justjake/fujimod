@@ -46,7 +46,7 @@ def options() -> dict[str, object]:
                 refresh_level=0,
             ),
         ),
-        xpp_sd=dict(
+        xpp_sd_hosts=[dict(
             options=dict(
                 base=0xFFF92000,
                 register_offset=0x200,
@@ -64,8 +64,18 @@ def options() -> dict[str, object]:
                 label="RECOVERY",
                 read_only_files=[],
             ),
-        ),
+        )],
     )
+
+
+def test_sd_card_files_require_the_primary_host() -> None:
+    definition = options()
+    hosts = definition["xpp_sd_hosts"]
+    assert isinstance(hosts, list)
+    host, = hosts
+    host["options"].update(base=0xFFF93000, register_offset=0x100)
+    with pytest.raises(RuntimeError, match="SD card files require the primary"):
+        native.Board.from_xp4(json.dumps(definition), card_files=[("example.txt", b"example")])
 
 
 @pytest.mark.skipif(

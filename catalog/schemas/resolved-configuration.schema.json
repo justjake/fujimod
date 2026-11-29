@@ -19074,17 +19074,6 @@
           ],
           "description": "Declared processed frame input."
         },
-        "sd_card": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetSdCardInput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared SD card in the slot at power-on."
-        },
         "sd_cards": {
           "description": "Declared SD cards in the slots of the SD hosts at power-on.",
           "items": {

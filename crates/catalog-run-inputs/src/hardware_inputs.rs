@@ -1383,9 +1383,6 @@ pub struct HardwareReset {
     /// Declared PLLs running at kernel entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pll_input: Option<PllInput>,
-    /// Declared SD card in the slot at power-on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sd_card: Option<SdCardInput>,
     /// Declared SD cards in the slots of the SD hosts at power-on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sd_cards: Vec<SdSlotCard>,

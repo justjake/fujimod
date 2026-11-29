@@ -2093,9 +2093,9 @@ pub struct RegisterLayouts {
     /// Declared HDMI transmitter without a sink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hdmi_tx: Option<HdmiTransmitter>,
-    /// Declared X-Processor Pro SD channel.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub xpp_sd: Option<XppSdHost>,
+    /// Declared X-Processor Pro SD hosts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub xpp_sd_hosts: Vec<XppSdHost>,
     /// Declared X-Processor 4 SD hosts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sd_hosts: Vec<SdHost>,

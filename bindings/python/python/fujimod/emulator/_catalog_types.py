@@ -4027,7 +4027,6 @@ class HardwareReset(TypedDict, total=False):
     loader_handoff: NotRequired[ResetLoaderHandoff | None]
     pll_input: NotRequired[ResetPllInput | None]
     processed_frame_input: NotRequired[ResetProcessedFrameInput | None]
-    sd_card: NotRequired[ResetSdCardInput | None]
     sd_cards: NotRequired[list[ResetSdSlotCard]]
     sensor_frame: NotRequired[ResetSensorFrame | None]
     sensor_input: NotRequired[ResetSensorInput | None]

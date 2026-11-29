@@ -72,18 +72,38 @@
           4
         ]
       },
-      "sd_card": {
-        "basis": "An empty virtual SD card in slot 1 using the capacity and FAT32 geometry of the X-Pro2 research profiles in FujiMod PR #429.",
-        "format": {
-          "filesystem": "fat32",
-          "label": "CAMERA",
-          "partition_start": 8192,
-          "sectors_per_cluster": 64
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "An empty virtual SD card in slot 1 using the capacity and FAT32 geometry of the X-Pro2 research profiles in FujiMod PR #429.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294516736
         },
-        "high_speed": true,
-        "rca": 1,
-        "sectors": 16777216
-      },
+        {
+          "card": {
+            "basis": "An empty virtual SD card in slot 2 using the capacity and FAT32 geometry of the X-Pro2 research profiles in FujiMod PR #429.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294520832
+        }
+      ],
       "dram_refresh": {
         "basis": "Declared level from the X-Pro2 research profiles in FujiMod PR #429. Physical refresh timing and training behavior are unmeasured.",
         "level": 2
