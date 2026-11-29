@@ -111,7 +111,17 @@ function Inline(props: { text: string; depth?: number }) {
 type Block =
   | { kind: 'heading' | 'paragraph'; text: string }
   | { kind: 'code'; text: string; lang: string }
-  | { kind: 'list'; ordered: boolean; items: string[] };
+  | { kind: 'list'; ordered: boolean; items: string[] }
+  | { kind: 'table'; headings: string[]; rows: string[][] };
+
+function tableCells(line = ''): string[] {
+  const row = line.trim();
+  if (!row.startsWith('|') || !row.endsWith('|')) return [];
+  return row
+    .slice(1, -1)
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replaceAll('\\|', '|'));
+}
 
 function blocks(text: string): Block[] {
   const result: Block[] = [];
@@ -124,6 +134,26 @@ function blocks(text: string): Block[] {
       const code: string[] = [];
       while (++i < lines.length && !lines[i].trim().startsWith('```')) code.push(lines[i]);
       result.push({ kind: 'code', text: code.join('\n'), lang });
+      continue;
+    }
+    const headings = tableCells(line);
+    const divider = headings.length > 1 ? tableCells(lines[i + 1]) : [];
+    if (
+      divider.length > 0 &&
+      divider.length === headings.length &&
+      divider.every((cell) => /^-{3,}$/.test(cell))
+    ) {
+      const rows: string[][] = [];
+      i++;
+      for (
+        let cells = tableCells(lines[i + 1]);
+        cells.length === headings.length;
+        cells = tableCells(lines[i + 1])
+      ) {
+        rows.push(cells);
+        i++;
+      }
+      result.push({ kind: 'table', headings, rows });
     } else if (/^#{1,6}\s/.test(line)) {
       result.push({ kind: 'heading', text: line.replace(/^#{1,6}\s+/, '') });
     } else {
@@ -174,6 +204,37 @@ export function Markdown(props: { text: string; inline?: boolean }) {
               );
             case 'code':
               return <Code text={block.text} lang={block.lang} />;
+            case 'table':
+              return (
+                <table>
+                  <thead>
+                    <tr>
+                      <For each={block.headings}>
+                        {(heading) => (
+                          <th scope="col">
+                            <Inline text={heading} />
+                          </th>
+                        )}
+                      </For>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={block.rows}>
+                      {(row) => (
+                        <tr>
+                          <For each={row}>
+                            {(cell) => (
+                              <td>
+                                <Inline text={cell} />
+                              </td>
+                            )}
+                          </For>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              );
             case 'list':
               return block.ordered ? (
                 <ol>

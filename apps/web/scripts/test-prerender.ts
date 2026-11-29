@@ -180,6 +180,8 @@ try {
             'limitations',
             'api',
           ]);
+          assert.equal(await page.locator('#springs table tbody tr').count(), 4);
+          assert.equal(await page.locator('#transitions table tbody tr').count(), 4);
         }
         if (route === '/docs/fluid-kit/text/' && sdk) {
           const sections = await page

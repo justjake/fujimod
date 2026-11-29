@@ -20,6 +20,26 @@
   padding-left: 1.4em;
 }
 
+.sdk-markdown table {
+  width: 100%;
+  margin: 0 0 1em;
+  border-collapse: collapse;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.sdk-markdown th,
+.sdk-markdown td {
+  padding: 0.5em 0.45em;
+  border-bottom: 1px solid #2c2c2e;
+  text-align: left;
+  vertical-align: top;
+}
+
+.sdk-markdown th {
+  color: #f5f5f7;
+}
+
 .sdk-inline-code {
   padding: 0.08em 0.28em;
   border-radius: 4px;
