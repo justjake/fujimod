@@ -19,4 +19,4 @@ archive keep the names the camera requires.
 
 The FJMODP01 interpreter verifies the source, patch program and every output
 before download. Command targets 0, 1 and 2 identify `ffboot`, `ffsys` and
-`fpupdate`. The original DAT is never substituted for a modified update.
+`fpupdate`; a rescue patch's targets 0 and 1 identify `ffinit` and `block0`. The original DAT is never substituted for a modified update.
