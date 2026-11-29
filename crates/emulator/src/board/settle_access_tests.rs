@@ -60,11 +60,12 @@ impl Device for Transfer {
             Arc::new(move |tick| {
                 let mut probe = probe.lock().unwrap();
                 // The first read of each new state belongs to the device.
-                if tick >= probe.due? || probe.reads.last()?.0 != probe.status {
+                let due = probe.due?;
+                if tick >= due || probe.reads.last()?.0 != probe.status {
                     return None;
                 }
                 probe.read_ticks.push(tick);
-                Some(probe.status as u32)
+                Some((probe.status as u32, due))
             }),
         )]
     }
@@ -813,12 +814,22 @@ fn m4_atomic_fast_reads_bypass_board_callbacks_in_interactive_mode_only() {
         board.set_execution_policy(policy).unwrap();
         board.set_block_execution(blocks);
         board.set_poll_loops(false);
-        let words = |words: &[u32]| words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>();
-        board.write_physical(0x10000, &words(&[0x17000, 0x10101])).unwrap();
+        let words = |words: &[u32]| {
+            words
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect::<Vec<_>>()
+        };
+        board
+            .write_physical(0x10000, &words(&[0x17000, 0x10101]))
+            .unwrap();
         board
             .write_physical(
                 0x10100,
-                &PROGRAM.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>(),
+                &PROGRAM
+                    .iter()
+                    .flat_map(|w| w.to_le_bytes())
+                    .collect::<Vec<_>>(),
             )
             .unwrap();
         for &window in &[300, 301, 625, 2111, 5000] {
@@ -839,7 +850,10 @@ fn m4_atomic_fast_reads_bypass_board_callbacks_in_interactive_mode_only() {
         let (interactive_regs, interactive_state, interactive_accesses, interactive_served) =
             run_atomic(blocks, ExecutionPolicy::Interactive);
         let rounds = exact_regs[4];
-        assert!((14..=17).contains(&rounds), "blocks={blocks} rounds={rounds}");
+        assert!(
+            (14..=17).contains(&rounds),
+            "blocks={blocks} rounds={rounds}"
+        );
         assert_eq!(interactive_regs, exact_regs, "blocks={blocks}");
         let exact_dev = &exact_state["bus"]["devices"][0]["state"];
         let inter_dev = &interactive_state["bus"]["devices"][0]["state"];

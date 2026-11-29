@@ -141,11 +141,7 @@ pub fn spawn_armv7a(
     translation_cache_size_bytes: u32,
     memory: SharedMemory,
 ) -> Result<CpuWorker, String> {
-    spawn_engine(
-        EngineConfig::Armv7a,
-        translation_cache_size_bytes,
-        memory,
-    )
+    spawn_engine(EngineConfig::Armv7a, translation_cache_size_bytes, memory)
 }
 
 pub fn spawn_aprofile(
@@ -188,7 +184,9 @@ enum EngineConfig {
     #[cfg(test)]
     Armv7a,
     Aprofile,
-    Mprofile { owner_accounting: bool },
+    Mprofile {
+        owner_accounting: bool,
+    },
 }
 
 enum Engine {
@@ -728,7 +726,8 @@ impl Operation {
             Self::WatchStores(_, _) => WorkerRpcCounter::WatchStores,
             Self::HookWatched(_, _) => WorkerRpcCounter::HookWatched,
             Self::PreciseStorePc(_) => WorkerRpcCounter::PreciseStorePc,
-            Self::BackingPointer(_, _) | Self::RevalidateCode
+            Self::BackingPointer(_, _)
+            | Self::RevalidateCode
             | Self::MemoryRestartBoundary(_)
             | Self::TranslationHooks(_)
             | Self::CodeStore(_)
@@ -1096,7 +1095,7 @@ fn serve(
         callback_error: RefCell::new(None),
         wakeup: RefCell::new(None),
         shutdown: Cell::new(false),
-            code_store: RefCell::new(None),
+        code_store: RefCell::new(None),
     });
     let engine = (|| -> Result<Engine, String> {
         let config = match config {
@@ -1181,7 +1180,11 @@ fn serve(
             Message::Request { operation, reply } => {
                 let _ = reply.send(dispatch(&context, &engine, operation));
             }
-            Message::Run { id, request, mprofile_batch } => {
+            Message::Run {
+                id,
+                request,
+                mprofile_batch,
+            } => {
                 context.callback_error.borrow_mut().take();
                 let mut result = if mprofile_batch {
                     cpu.run_mprofile_batch(request, &mut |observation| {
@@ -1754,7 +1757,11 @@ impl CpuWorker {
         result.unwrap_or(CallbackResult::Error)
     }
 
-    fn start(&self, request: Run, observer: Option<MProfileBatchCallback>) -> Result<RunToken, ExecutionError> {
+    fn start(
+        &self,
+        request: Run,
+        observer: Option<MProfileBatchCallback>,
+    ) -> Result<RunToken, ExecutionError> {
         if self.running.get() {
             return Err(ExecutionError::Backend(
                 "nested Unicorn worker execution is refused".into(),
@@ -1771,7 +1778,15 @@ impl CpuWorker {
         self.pending_callback.borrow_mut().take();
         self.run_result.borrow_mut().take();
         self.mprofile_batch.set(observer);
-        if self.commands.send(Message::Run { id, request, mprofile_batch: observer.is_some() }).is_err() {
+        if self
+            .commands
+            .send(Message::Run {
+                id,
+                request,
+                mprofile_batch: observer.is_some(),
+            })
+            .is_err()
+        {
             self.mprofile_batch.set(None);
             return Err(ExecutionError::Backend(
                 "Unicorn CPU worker disconnected".into(),
@@ -2178,7 +2193,10 @@ impl Cpu for CpuWorker {
         request: Run,
         observe: &mut MProfileObserver<'_>,
     ) -> Result<Exit, ExecutionError> {
-        unsafe fn observe_local(data: *mut c_void, event: MProfileObservation) -> Result<MProfileAction, ExecutionError> {
+        unsafe fn observe_local(
+            data: *mut c_void,
+            event: MProfileObservation,
+        ) -> Result<MProfileAction, ExecutionError> {
             let observe = unsafe { &mut *data.cast::<&mut MProfileObserver<'_>>() };
             observe(event)
         }
@@ -2541,9 +2559,9 @@ impl Cpu for CpuWorker {
         // boundary, so the worker sends them directly instead of holding a box
         // of this crate's own type; that box would be a different type on the
         // engine side and `crate::code_store` would read it wrongly.
-        self.unit(Operation::CodeStore(callback.map(|callback| {
-            CodeStoreContext { callback, data }
-        })))
+        self.unit(Operation::CodeStore(
+            callback.map(|callback| CodeStoreContext { callback, data }),
+        ))
     }
     fn retry_block(&self, instructions: u32) -> Result<(), String> {
         self.unit(Operation::RetryBlock(instructions))?;
@@ -2695,7 +2713,14 @@ mod architecture_tests {
         cpu.write_register(arm::CPSR, &0xd3u32.to_le_bytes())
             .unwrap();
         // 0x2000: ldr r1,[pc,#8]; ldr r2,[pc,#8]; str r1,[r2]; b .
-        let code: [u32; 6] = [0xe59f_1008, 0xe59f_2008, 0xe582_1000, 0xeaff_fffe, 0, 0x2004];
+        let code: [u32; 6] = [
+            0xe59f_1008,
+            0xe59f_2008,
+            0xe582_1000,
+            0xeaff_fffe,
+            0,
+            0x2004,
+        ];
         let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
         cpu.write_memory(0x2000, &bytes).unwrap();
 
@@ -2816,7 +2841,7 @@ mod architecture_tests {
                     Arc::new(move |now| {
                         let now = u32::try_from(now).ok()?;
                         observed_tick.store(now, Ordering::Release);
-                        Some(now)
+                        Some((now, u64::from(now) + 1))
                     }),
                 )],
             )
@@ -4561,14 +4586,8 @@ mod tests {
                     .unwrap();
                 let address = 0x1000 + core as u64 * 0x100;
                 unsafe {
-                    cpu.map_physical(
-                        0,
-                        0,
-                        0x4000,
-                        7,
-                        NonNull::new(backing.as_ptr()).unwrap(),
-                    )
-                    .unwrap();
+                    cpu.map_physical(0, 0, 0x4000, 7, NonNull::new(backing.as_ptr()).unwrap())
+                        .unwrap();
                 }
                 let code = [0x9100_0400u32, 0x9100_0400, 0x17ff_fffe];
                 let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();

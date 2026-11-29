@@ -734,7 +734,9 @@ impl Execution {
             ..
         } = maintenance;
         let proofs = &self.proofs;
-        let Some(advanced) = proof.advance_range(state, rounds_hint, source, self.coherence_line_bytes()) else {
+        let Some(advanced) =
+            proof.advance_range(state, rounds_hint, source, self.coherence_line_bytes())
+        else {
             proofs.count(&proofs.failed_model, 1);
             return Ok(false);
         };
@@ -767,9 +769,7 @@ impl Execution {
             proofs.count(&proofs.failed_model, 1);
             return Ok(false);
         };
-        if !self.maintenance_span_is_plain_ram(begin, end)?
-            || !self.coherence_covers(begin, end)
-        {
+        if !self.maintenance_span_is_plain_ram(begin, end)? || !self.coherence_covers(begin, end) {
             proofs.count(&proofs.failed_observer, 1);
             return Ok(false);
         }
@@ -781,7 +781,8 @@ impl Execution {
     /// registers and flags the loop would have left. Returns whether the
     /// window may continue, which it may not.
     fn retire_range(&self, after: &a64::State, before: &a64::State, skipped: u64) -> bool {
-        self.proofs.count(&self.proofs.counted_instructions, skipped);
+        self.proofs
+            .count(&self.proofs.counted_instructions, skipped);
         self.proofs
             .count(&self.proofs.accelerated_instructions, skipped);
         if let Err(error) = self.write_proven_state(after, before) {
@@ -808,7 +809,8 @@ impl Execution {
         if after.flags != before.flags {
             let pstate = self.scalar(Register::Pstate)?;
             let next = (pstate & !Self::NZCV) | u64::from(after.flags & Self::NZCV as u32);
-            self.cpu.write_register(Register::Pstate, &next.to_le_bytes())?;
+            self.cpu
+                .write_register(Register::Pstate, &next.to_le_bytes())?;
         }
         Ok(())
     }
@@ -821,7 +823,8 @@ impl Execution {
             return Ok(false);
         }
         if let Some((window_begin, window_end)) = self.cpu.mmio_window(begin)
-            && window_begin < end && begin < window_end
+            && window_begin < end
+            && begin < window_end
         {
             return Ok(false);
         }
@@ -834,9 +837,7 @@ impl Execution {
         let regions = self.cpu.memory_regions()?;
         let covers = |physical: u64| {
             regions.iter().any(|region| {
-                region.begin <= physical
-                    && physical <= region.end
-                    && region.permissions & 1 != 0
+                region.begin <= physical && physical <= region.end && region.permissions & 1 != 0
             })
         };
         if !covers(first) || !covers(last) {
@@ -1388,7 +1389,10 @@ mod interactive_tests {
             words.push(0x1400_0000);
             cpu.write_memory(
                 0x1000,
-                &words.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>(),
+                &words
+                    .iter()
+                    .flat_map(|word| word.to_le_bytes())
+                    .collect::<Vec<_>>(),
             )
             .unwrap();
             set_up(&cpu);
@@ -1433,12 +1437,7 @@ mod interactive_tests {
         // The flag word lives past the code in the same page.
         let poll = [0xb940_0080u32, 0x7100_041f, b_ne(2)];
         // mrs x5,cntfrq_el0 ; ldr w0,[x4] ; cmp w0,#1 ; b.ne back.
-        let clock = [
-            0xd50b_7e25u32,
-            0xb940_0080,
-            0x7100_041f,
-            b_ne(3),
-        ];
+        let clock = [0xd50b_7e25u32, 0xb940_0080, 0x7100_041f, b_ne(3)];
         let flag = |cpu: &Core| {
             cpu.write_memory(0x2000, &1u32.to_le_bytes()).unwrap();
             set_x(cpu, 4, 0x2000);
@@ -1525,7 +1524,10 @@ mod interactive_tests {
             words.push(0x1400_0000);
             cpu.write_memory(
                 0x1000,
-                &words.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>(),
+                &words
+                    .iter()
+                    .flat_map(|word| word.to_le_bytes())
+                    .collect::<Vec<_>>(),
             )
             .unwrap();
             set_up(&cpu);
@@ -1543,7 +1545,10 @@ mod interactive_tests {
         };
         let (accelerated_instructions, counted, progress) =
             accelerated(loops::LoopMode::Accelerate);
-        assert!(accelerated_instructions > 0, "the range loop retired no round");
+        assert!(
+            accelerated_instructions > 0,
+            "the range loop retired no round"
+        );
         assert_eq!(accelerated_instructions, counted);
         assert_eq!(
             accelerated(loops::LoopMode::Disabled),
@@ -1563,7 +1568,10 @@ mod interactive_tests {
         words.push(0x1400_0000);
         cpu.write_memory(
             0x1000,
-            &words.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>(),
+            &words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect::<Vec<_>>(),
         )
         .unwrap();
         set_x(&cpu, 4, 0x2400);
@@ -1596,7 +1604,10 @@ mod interactive_tests {
         words.push(0x1400_0000);
         cpu.write_memory(
             0x1000,
-            &words.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>(),
+            &words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect::<Vec<_>>(),
         )
         .unwrap();
         set_up(&cpu);
@@ -1627,7 +1638,10 @@ mod interactive_tests {
         words.push(0x1400_0000);
         cpu.write_memory(
             0x1000,
-            &words.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>(),
+            &words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect::<Vec<_>>(),
         )
         .unwrap();
         set_up(&cpu);
@@ -1659,7 +1673,10 @@ mod interactive_tests {
         words.push(0x1400_0000);
         cpu.write_memory(
             0x1000,
-            &words.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>(),
+            &words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect::<Vec<_>>(),
         )
         .unwrap();
         set_up(&cpu);
@@ -1691,7 +1708,10 @@ mod interactive_tests {
         words.push(0x1400_0000);
         cpu.write_memory(
             0x1000,
-            &words.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>(),
+            &words
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect::<Vec<_>>(),
         )
         .unwrap();
         set_up(&cpu);
@@ -1790,7 +1810,10 @@ mod interactive_tests {
                 },
                 vec![
                     FastMmioRead::atomic_u32(0, Arc::new(AtomicU32::new(123))),
-                    FastMmioRead::clocked_u32(4, Arc::new(|tick| u32::try_from(tick).ok())),
+                    FastMmioRead::clocked_u32(
+                        4,
+                        Arc::new(|tick| Some((u32::try_from(tick).ok()?, tick + 1))),
+                    ),
                 ],
             )
         }
