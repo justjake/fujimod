@@ -60,6 +60,7 @@ fn no_window() -> FirmwareFlash {
         alignment: 1,
         nand: None,
         scratch: None,
+        part: None,
     });
     flash.code_ranges = vec![FlashCodeRange {
         name: "flash_read".into(),

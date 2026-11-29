@@ -3610,7 +3610,20 @@ class FlashRange(TypedDict, total=False):
 class FlashReader(TypedDict, total=False):
     alignment: Required[int]
     nand: NotRequired[NandPageReader | None]
+    part: NotRequired[FlashReaderPart | None]
+    scratch: NotRequired[FlashReaderScratch | None]
     symbol: Required[str]
+
+
+class FlashReaderPart(TypedDict, total=False):
+    address: Required[int]
+    descriptors: Required[list[int]]
+
+
+class FlashReaderScratch(TypedDict, total=False):
+    pointer: Required[int]
+    size: Required[int]
+    state: Required[FlashRange]
 
 
 class FlashSeed(TypedDict, total=False):

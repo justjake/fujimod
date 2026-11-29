@@ -98,6 +98,7 @@ fn fixture() -> (FirmwareBulk, FirmwareFlash, Payload, Vec<u8>) {
             alignment: 64,
             nand: None,
             scratch: None,
+            part: None,
         }),
         transport: Some("xp5-cmd-callback".into()),
         code_ranges: vec![FlashCodeRange {

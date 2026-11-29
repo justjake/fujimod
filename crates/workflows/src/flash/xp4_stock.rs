@@ -7,9 +7,10 @@
 //! the borrowed buffer bytes are restored after the capture. The RAM debug
 //! gate is opened for the capture when it was closed, and closed afterwards.
 //!
-//! The borrowed buffer must not overlap the driver state or the staging
-//! buffer the reader copies through, which is located from the driver state
-//! on the camera.
+//! The driver must hold one of the part descriptors its identification
+//! stores. The borrowed buffer must not overlap the driver state or the
+//! staging buffer the reader copies through, which is located from the driver
+//! state on the camera.
 //!
 //! The stock reader refuses a request that ends at the end of the flash
 //! window, so the final `TAIL_BYTES` come from CPU reads of the mapped window,
@@ -128,6 +129,10 @@ impl Payload {
         require(
             reader.scratch.is_some(),
             "XP4 stock reader scratch is absent",
+        )?;
+        require(
+            reader.part.is_some(),
+            "XP4 stock reader part descriptor is absent",
         )?;
         let window = &flash.window;
         require(
@@ -315,11 +320,20 @@ async fn execute(
             format!("Flash driver state differs: {}", check.name),
         )?;
     }
-    let scratch = flash
+    let reader = flash
         .reader
         .as_ref()
-        .and_then(|reader| reader.scratch.as_ref())
-        .ok_or_else(|| BulkError::Check("XP4 stock reader scratch is absent".into()))?;
+        .ok_or_else(|| BulkError::Check("XP4 stock flash reader is absent".into()))?;
+    let (Some(scratch), Some(part)) = (&reader.scratch, &reader.part) else {
+        return Err(BulkError::Check(
+            "XP4 stock reader scratch or part descriptor is absent".into(),
+        ));
+    };
+    require(
+        part.descriptors
+            .contains(&word(&access.raw(part.address, 4).await?)),
+        "Flash driver state differs: flash part descriptor",
+    )?;
     let staging = BulkRange {
         address: word(&access.raw(scratch.pointer, 4).await?),
         size: word(&access.raw(scratch.size, 4).await?),
@@ -362,6 +376,7 @@ async fn execute(
                 .iter()
                 .any(|check| overlaps(check.address, u64::from(check.size)))
             && !overlaps(scratch.state.address, scratch.state.size)
+            && !overlaps(part.address, 4)
             && !overlaps(staging.address, staging.size),
         "The borrowed diagnostic buffer overlaps checked state or the reader scratch",
     )?;

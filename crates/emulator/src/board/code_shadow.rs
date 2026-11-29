@@ -122,6 +122,7 @@ impl Default for CodeShadow {
             rewrites: 0,
             changed_pages: HashMap::new(),
             scratch: None,
+            part: None,
         }
     }
 }

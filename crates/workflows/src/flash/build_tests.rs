@@ -2,7 +2,7 @@ use super::*;
 use fujimod_catalog::{
     capture::{
         FLASH_SCHEMA_URI, FlashCodeRange, FlashControl, FlashDevice, FlashRange, FlashReader,
-        FlashReaderScratch, FlashStateCheck, FlashUpdateImage,
+        FlashReaderPart, FlashReaderScratch, FlashStateCheck, FlashUpdateImage,
     },
     reference::ContentIdentity,
 };
@@ -195,6 +195,7 @@ fn fixture() -> Fixture {
             alignment: 32,
             nand: None,
             scratch: None,
+            part: None,
         }),
         transport: Some("xp4-camera-code".into()),
         code_ranges: vec![FlashCodeRange {
@@ -399,6 +400,10 @@ fn stock_fixture() -> Fixture {
             },
             pointer: BSS + 0x80 + 0x38,
             size: BSS + 0x80 + 0x14,
+        }),
+        part: Some(FlashReaderPart {
+            address: BSS + 0x80 + 0x58,
+            descriptors: vec![BSS],
         }),
     });
     flash.transport = Some(super::super::xp4_stock::TRANSPORT.into());

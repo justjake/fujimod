@@ -20,6 +20,8 @@ const TABLE_BASE: u32 = 0x2000;
 const SLOT: u32 = TABLE_BASE + 12;
 const STOCK_CALLBACK: u32 = 0x0020_6c00;
 const CALLBACK_CODE: [u8; 0x20] = [9; 0x20];
+const PART: u32 = DRIVER + 0x58;
+const DESCRIPTORS: [u32; 2] = [0x0040_0000, 0x0040_0200];
 const SCRATCH: u32 = 0x30000;
 const SCRATCH_SIZE: u32 = 0x1000;
 const BASE: u32 = 0x10000;
@@ -86,6 +88,10 @@ fn fixture() -> (FirmwareBulk, FirmwareFlash, Payload) {
                 },
                 pointer: u64::from(DRIVER + 0x38),
                 size: u64::from(DRIVER + 0x14),
+            }),
+            part: Some(FlashReaderPart {
+                address: u64::from(PART),
+                descriptors: DESCRIPTORS.map(u64::from).to_vec(),
             }),
         }),
         transport: Some(TRANSPORT.into()),
@@ -235,13 +241,20 @@ fn checked(scratch: u32, scratch_size: u32) -> Vec<E> {
 }
 
 /// Identity, the debug gate exchanges, code, driver state and the scratch.
-fn checked_after(gate: Vec<E>, scratch: u32, scratch_size: u32) -> Vec<E> {
+/// Identity, gate and code checks, then the driver state up to `part`.
+fn identified(gate: Vec<E>, part: u32) -> Vec<E> {
     let mut steps = info(4, "X-M5");
     steps.extend(info(8, "2.06"));
     steps.extend(gate);
     steps.extend(memory_read(STOCK_CALLBACK, &CALLBACK_CODE));
     steps.extend(memory_read(READER, &READER_CODE));
     steps.extend(memory_read(DRIVER, &word(1)));
+    steps.extend(memory_read(PART, &word(part)));
+    steps
+}
+
+fn checked_after(gate: Vec<E>, scratch: u32, scratch_size: u32) -> Vec<E> {
+    let mut steps = identified(gate, DESCRIPTORS[1]);
     steps.extend(memory_read(DRIVER + 0x38, &word(scratch)));
     steps.extend(memory_read(DRIVER + 0x14, &word(scratch_size)));
     steps
@@ -453,6 +466,19 @@ fn an_unbounded_reader_scratch_stops_before_the_buffer_is_read() {
 }
 
 #[test]
+fn a_part_descriptor_the_driver_does_not_select_stops_before_the_buffer_is_read() {
+    let (bulk, flash, payload) = fixture();
+    for part in [0, DESCRIPTORS[0] + 4] {
+        let (result, state, remaining, _) =
+            run(identified(gate(1, false), part), &payload, &flash, &bulk);
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("flash part descriptor"), "{error}");
+        assert_eq!(remaining, 0);
+        assert_eq!(state, SessionState::Ready);
+    }
+}
+
+#[test]
 fn validation_requires_the_stock_query_contract() {
     let (bulk, flash, payload) = fixture();
     payload.validate(&flash, &bulk, &[]).unwrap();
@@ -483,6 +509,9 @@ fn validation_requires_the_stock_query_contract() {
     let mut other = flash.clone();
     other.reader.as_mut().unwrap().scratch = None;
     assert!(refused(&other, &bulk, &payload, &[]).contains("scratch is absent"));
+    let mut other = flash.clone();
+    other.reader.as_mut().unwrap().part = None;
+    assert!(refused(&other, &bulk, &payload, &[]).contains("part descriptor is absent"));
     let mut other = payload.clone();
     other.callback.checks.clear();
     assert!(refused(&flash, &bulk, &other, &[]).contains("callback code"));

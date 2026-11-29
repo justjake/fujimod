@@ -58,6 +58,7 @@ fn fixture() -> (FirmwareBulk, FirmwareFlash, Payload, Vec<u8>) {
             alignment: 32,
             nand: None,
             scratch: None,
+            part: None,
         }),
         transport: Some("xp4-camera-code".into()),
         code_ranges: vec![FlashCodeRange {

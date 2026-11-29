@@ -144,6 +144,10 @@ pub struct FlashReader {
     /// absent when the contract does not establish it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scratch: Option<FlashReaderScratch>,
+    /// Driver word naming the flash part the driver identified, absent when
+    /// the contract does not establish it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<FlashReaderPart>,
 }
 
 /// Driver RAM a stock reader reads, writes and stages data in. The staging
@@ -163,6 +167,24 @@ pub struct FlashReaderScratch {
     pub pointer: u64,
     /// Word in `state` holding the staging buffer's size in bytes.
     pub size: u64,
+}
+
+/// The driver word holding the active flash part descriptor. The driver's
+/// identification stores one of `descriptors` there, chosen by the part it
+/// finds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct FlashReaderPart {
+    /// CPU address of the word.
+    pub address: u64,
+    /// CPU addresses of the part descriptors the identification stores, ascending.
+    pub descriptors: Vec<u64>,
 }
 
 /// Stock instruction range.
@@ -426,6 +448,17 @@ impl FirmwareFlash {
                 || state_end > 1 << 32
             {
                 return Err("invalid stock reader scratch".into());
+            }
+        }
+        if let Some(part) = self.reader.as_ref().and_then(|reader| reader.part.as_ref()) {
+            extent(part.address, 4)?;
+            if !part.address.is_multiple_of(4)
+                || part.address + 4 > 1 << 32
+                || part.descriptors.is_empty()
+                || !part.descriptors.is_sorted_by(|a, b| a < b)
+                || part.descriptors.iter().any(|&d| d == 0 || d >= 1 << 32)
+            {
+                return Err("invalid stock reader part descriptor".into());
             }
         }
         for check in &self.state_checks {
