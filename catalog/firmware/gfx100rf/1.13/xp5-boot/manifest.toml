@@ -210,3 +210,10 @@ set = { completion_skew_us = 20 }
 [[window_options]]
 base = 0xff974000
 set = { still_black = true }
+
+# The OSD converter writes the camera's OSD format: 5-byte run records (A, B, G, R, run - 1) per
+# line in 4096-byte slots, line lengths as u16 in the second plane (read from the 1.14 rear LCD
+# plane on the camera, 2026-11-27). Mods that splice the shown plane write this format.
+[[window_options]]
+base = 0xff980000
+set = { osd_transport = "run-length" }

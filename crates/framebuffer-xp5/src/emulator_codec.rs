@@ -2,7 +2,7 @@
 //! linear native-pixmap bytes (32-bit ARGB / little-endian BGRA); secondary
 //! contains this 32-byte header. No CPU-facing input format is changed.
 //! Display allocation and consumer behavior.
-const MAGIC: &[u8; 8] = b"X6OSD\0\x01\0";
+pub const MAGIC: &[u8; 8] = b"X6OSD\0\x01\0";
 pub const HEADER_BYTES: usize = 32;
 #[derive(Clone, Copy, Debug)]
 pub struct Header {

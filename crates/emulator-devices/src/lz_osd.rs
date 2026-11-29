@@ -14,6 +14,24 @@ pub trait OsdCodec: Send {
         height: u32,
         pixels: &[u8],
     ) -> Result<Vec<u8>, String>;
+    /// Bytes of the second plane for a conversion of this size.
+    fn secondary_bytes_for(&self, _width: u32, _height: u32) -> usize {
+        self.secondary_bytes()
+    }
+    /// The bytes the conversion writes to the primary and to the second plane. By default the
+    /// primary receives the source pixels unchanged and the second plane `encode`'s output.
+    fn planes(
+        &self,
+        primary: u64,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), String> {
+        Ok((
+            pixels.to_vec(),
+            self.encode(primary, width, height, pixels)?,
+        ))
+    }
 }
 use crate::{Cx, Device};
 use serde::{Deserialize, Serialize};
@@ -151,7 +169,7 @@ impl Decompressor {
             .as_ref()
             .ok_or("OSD output transport is not selected")?;
         let pixel_bytes = codec.pixel_bytes(width, height)?;
-        let secondary_bytes = codec.secondary_bytes();
+        let secondary_bytes = codec.secondary_bytes_for(width, height);
         let high = *self.high.lock().unwrap();
         let source = s.regs[19] as u64 | (high[0] as u64) << 32;
         let primary = s.regs[20] as u64 | (high[1] as u64) << 32;
@@ -168,12 +186,12 @@ impl Decompressor {
         if primary < secondary_end && secondary < primary_end {
             return Err("OSD output planes overlap".into());
         }
-        let pixels = cx.ram_bytes(source, pixel_bytes)?;
+        let source_pixels = cx.ram_bytes(source, pixel_bytes)?;
         // Check both destinations before scheduling, without touching bytes.
         cx.ram_bytes(primary, pixel_bytes)?;
         cx.ram_bytes(secondary, secondary_bytes)?;
-        let header = codec.encode(primary, width, height, &pixels)?;
-        if header.len() != secondary_bytes {
+        let (pixels, header) = codec.planes(primary, width, height, &source_pixels)?;
+        if header.len() != secondary_bytes || pixels.len() > pixel_bytes {
             return Err("OSD transport output extent mismatch".into());
         }
         let due = cx

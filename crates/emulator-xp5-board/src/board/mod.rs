@@ -560,7 +560,7 @@ fn register_with_resources(
             )?;
         }
         "clock-banks" => clocks::register(bus, window.base, window.size, &window.options)?,
-        "lz" => lz::register(bus, window.base, window.size)?,
+        "lz" => lz::register(bus, window.base, window.size, &window.options)?,
         "jpeg-encoder" => jpeg::register(bus, window)?,
         "jpeg-decoder" => jpeg::register_decoder(bus, window)?,
         "xp5-codec" => codec::register(bus, window)?,

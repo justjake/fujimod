@@ -25,6 +25,41 @@ impl fujimod_emulator_devices::lz_osd::OsdCodec for PlaneCodec {
     }
 }
 
+/// The camera's own transport (`fujimod_framebuffer_xp5::run_length`): run-length lines in the
+/// primary, line lengths in the second plane. Mods that edit the shown OSD plane write this
+/// format on the camera.
+pub struct RunLengthCodec;
+impl fujimod_emulator_devices::lz_osd::OsdCodec for RunLengthCodec {
+    fn pixel_bytes(&self, width: u32, height: u32) -> Result<usize, String> {
+        Ok(codec::Header::new(width, height)?.bytes)
+    }
+    fn secondary_bytes(&self) -> usize {
+        0
+    }
+    fn secondary_bytes_for(&self, _width: u32, height: u32) -> usize {
+        fujimod_framebuffer_xp5::run_length::secondary_bytes(height)
+    }
+    fn encode(&self, _: u64, _: u32, _: u32, _: &[u8]) -> Result<Vec<u8>, String> {
+        Err("the run-length transport writes both planes".into())
+    }
+    fn planes(
+        &self,
+        _primary: u64,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let (primary, secondary, shortened) =
+            fujimod_framebuffer_xp5::run_length::encode(width, height, pixels)?;
+        if shortened != 0 {
+            eprintln!(
+                "FUJIMOD XP5 OSD converter: {shortened} of {height} lines needed more records than their slot"
+            );
+        }
+        Ok((primary, secondary))
+    }
+}
+
 pub struct AddressHigh(pub Arc<Mutex<[u32; 2]>>);
 impl Device for AddressHigh {
     fn name(&self) -> &'static str {
