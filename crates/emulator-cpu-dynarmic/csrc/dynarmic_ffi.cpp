@@ -305,11 +305,19 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     if (entry) compiled_multiple_transfer = false;
     const auto word = thumb ? std::nullopt : ReadCheckedCode(pc);
 #if defined(__aarch64__)
-    if (entry && word && instance->loop_acceleration) {
-        if (auto division = MatchRestoringDivision(pc, *word)) {
-            ir.block.SetRestoringDivision(*division);
-        } else if (auto counted_shift = MatchCountedShift(pc, *word)) {
+    if (word && instance->loop_acceleration) {
+        if (auto counted_shift = MatchCountedShift(pc, *word)) {
+            if (!entry) {
+                // Give the loop its own entry even when ordinary execution
+                // reaches it by falling through an instruction prefix.
+                ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
+                return false;
+            }
             ir.block.SetCountedShift(*counted_shift);
+        } else if (entry) {
+            if (auto division = MatchRestoringDivision(pc, *word)) {
+                ir.block.SetRestoringDivision(*division);
+            }
         }
     }
 #endif

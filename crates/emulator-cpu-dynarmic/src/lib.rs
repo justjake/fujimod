@@ -3921,10 +3921,12 @@ mod tests {
         let cpu = Core::new(Model::CortexA7).unwrap();
         cpu.map_zeroed(0x1000, 4096, 7).unwrap();
         for (index, word) in [
-            0xe1a0_20a2u32, // mov r2, r2, lsr #1
+            0xe1a0_1001u32, // mov r1, r1
+            0xe1a0_6006,    // mov r6, r6
+            0xe1a0_20a2,    // mov r2, r2, lsr #1
             0xe284_4001,    // add r4, r4, #1
             0xe352_0001,    // cmp r2, #1
-            0x8aff_fffb,    // bhi 0x1000
+            0x8aff_fffb,    // bhi 0x1008
             0xe3a0_500c,    // mov r5, #12
             0xeaff_fffe,    // b .
         ]
@@ -3953,20 +3955,20 @@ mod tests {
             (regs, unsafe { ffi::dynarmic_get_cpsr(cpu.inst) })
         };
         for value in [0, 1, 2, 16, 0x8000_0021, u32::MAX] {
-            for budget in 1..=127 {
+            for budget in 1..=129 {
                 assert_eq!(run(true, value, budget), run(false, value, budget));
             }
         }
-        // The budget fits exactly the complete loop. It can finish in native
-        // code without the Rust loop handler or the following self-branch.
+        // After the prefix, the budget fits exactly the complete loop. It can
+        // finish in native code without the Rust loop handler or self-branch.
         let skipped = cpu.loops.skipped.get();
-        assert_eq!(run(true, u32::MAX, 124), run(false, u32::MAX, 124));
+        assert_eq!(run(true, u32::MAX, 126), run(false, u32::MAX, 126));
         assert_eq!(cpu.loops.skipped.get(), skipped);
 
         // Changing the watched comparison must invalidate the proof.
-        cpu.write_memory(0x1008, &0xe352_0003u32.to_le_bytes())
+        cpu.write_memory(0x1010, &0xe352_0003u32.to_le_bytes())
             .unwrap();
-        assert_eq!(run(true, u32::MAX, 124), run(false, u32::MAX, 124));
+        assert_eq!(run(true, u32::MAX, 126), run(false, u32::MAX, 126));
     }
 
     #[test]
