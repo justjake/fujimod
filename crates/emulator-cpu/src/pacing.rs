@@ -60,16 +60,11 @@ pub struct PacedTurn {
 }
 
 impl PacedTurn {
-    /// Publish the run's progress and return the run limit it may extend to,
-    /// at most one quantum beyond `progress`.
+    /// Publish the run's progress and return the run limit it may extend to.
     pub fn extend(&self, progress: u64) -> u64 {
-        let at = self.base.saturating_add(progress);
-        self.pacing.publish(self.member, at);
-        let bound = self
-            .pacing
-            .bound(self.member)
-            .min(at.saturating_add(self.pacing.quantum));
-        bound.saturating_sub(self.base)
+        self.pacing
+            .publish(self.member, self.base.saturating_add(progress));
+        self.pacing.bound(self.member).saturating_sub(self.base)
     }
     pub fn publish(&self, progress: u64) {
         self.pacing
@@ -93,10 +88,11 @@ mod tests {
         pacing.publish(1, 600);
         assert_eq!(fast.extend(1000), 1600);
         pacing.publish(1, 9_500);
-        // At most one quantum past its own progress per extension.
         assert_eq!(fast.extend(1600), 2600);
+        pacing.publish(0, 9_800);
+        assert_eq!(fast.extend(9_800), 10_000);
         pacing.restrict(2000);
-        assert_eq!(fast.extend(1600), 2000);
+        assert_eq!(fast.extend(9_800), 2000);
     }
 
     #[test]

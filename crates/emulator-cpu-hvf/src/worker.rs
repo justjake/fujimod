@@ -114,6 +114,8 @@ impl IsvMmio {
 /// Use the ISS only when the stage-2 data abort describes a scalar transfer
 /// and HVF supplied the faulting IPA. The instruction decoder handles the
 /// remaining cases, including writeback, pair, SIMD, and cache maintenance.
+/// Quanta between budget-timer exits of a paced interactive run.
+const PACED_TIMER_QUANTA: u64 = 8;
 fn decode_mmio_from_esr(trap: &Trap) -> Option<IsvMmio> {
     let syndrome = trap.syndrome;
     const ISV: u64 = 1 << 24;
@@ -1727,10 +1729,15 @@ impl Processor {
                 self.shared
                     .budget_start_ticks
                     .store(unsafe { ffi::mach_absolute_time() }, Ordering::Release);
-                self.shared.wake_limit_ns.store(
-                    guest_to_host_wait_ns(limit.saturating_sub(progress), scale),
-                    Ordering::Release,
+                // A paced core checks its bound at every exit; the timer only
+                // guarantees one every few quanta, since re-arming it is a
+                // system call.
+                let budget = limit.saturating_sub(progress).max(
+                    pacing.map_or(0, |turn| PACED_TIMER_QUANTA * turn.pacing.quantum()),
                 );
+                self.shared
+                    .wake_limit_ns
+                    .store(guest_to_host_wait_ns(budget, scale), Ordering::Release);
                 self.shared.budget_generation.fetch_add(1, Ordering::AcqRel);
             }
             self.shared
