@@ -660,6 +660,12 @@ impl RunHost {
                 u8::from(high)
             );
         }
+        // Research aid: GPIO levels typed into the running session (FUJIMOD_LIVE_INPUT, see
+        // fujimod_emulator_xp5_io::live_input); ADC samples, dial counts and the touch finger
+        // are read by their devices.
+        for (port, pin, high) in fujimod_emulator_xp5_io::live_input::gpio(now) {
+            inputs.gpio(session, port, pin, high)?;
+        }
         while let Some(&(at, at_ms, (address, value))) = timed_pokes.front() {
             if at > now {
                 break;

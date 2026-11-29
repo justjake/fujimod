@@ -117,6 +117,10 @@ impl TimerFastView {
             if w == 0 && self.focus_position == Some(n) {
                 return None;
             }
+            // Dial detents typed into a running session are added by the device read.
+            if w == 0 && self.external_count >> n & 1 != 0 && crate::live_input::active() {
+                return None;
+            }
             if w == 0 && g.count.enabled && self.external_count >> n & 1 == 0 {
                 return Some(g.count.current(Duration::from_nanos(now)));
             }
@@ -506,7 +510,9 @@ impl Device for Timer {
                 return self.general[n].words[0].wrapping_add(moved as u32) as u64;
             }
             if w == 0 && self.counts_externally(n) {
-                return self.general[n].words[0] as u64;
+                // Research aid: command-dial detents typed into a running session.
+                return self.general[n].words[0].wrapping_add(crate::live_input::dial(n, cx.now()))
+                    as u64;
             }
             return self.general[n].words[w] as u64;
         }
@@ -774,6 +780,7 @@ impl Timer {
             g.count.started_ns = Duration::from_nanos(cx.now()).as_nanos() as u64;
             g.words[w] = value;
             if w == 0 {
+                crate::live_input::dial_loaded(n);
                 g.count.value = value;
                 if n == 9
                     && let Some(pins) = &self.focus_capture

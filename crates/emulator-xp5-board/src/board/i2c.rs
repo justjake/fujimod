@@ -71,7 +71,8 @@ impl Registers for TouchPanel {
         Ok(())
     }
     fn read(&mut self, register: u8) -> Result<u8, String> {
-        let (touching, x, y) = (false, 0u16, 0u16);
+        // Research aid: the finger comes from the live input file (FUJIMOD_LIVE_INPUT).
+        let (touching, x, y) = fujimod_emulator_xp5_io::live_input::touch();
         let offset = register.wrapping_sub(self.start.get());
         Ok(match self.start.get() {
             0x10 => [1, 0].get(offset as usize).copied().unwrap_or(0),
