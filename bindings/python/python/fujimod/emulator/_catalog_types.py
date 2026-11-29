@@ -1014,6 +1014,7 @@ class BlockDeviceVariant91(TypedDict, total=False):
     delay_ticks: Required[int]
     fixed_words: NotRequired[list[HardwareRegisterFixedWord]]
     irq_mask: NotRequired[CompletionIrqMask | None]
+    irq_pulse: NotRequired[bool]
     model: Required[Literal["completion"]]
     starts: NotRequired[list[CompletionStart]]
 
