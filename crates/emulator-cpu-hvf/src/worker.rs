@@ -547,15 +547,11 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
             && fired_generation != Some(generation)
         {
             // The generation in ident makes an already-queued old expiry stale.
-            // A critical timer is not coalesced: a turn is about a
-            // microsecond, and a coalesced expiry let it run 10-30 times
-            // longer, so a core led its peers by more than a spin-wait
-            // rendezvous tolerates.
             let timer = ffi::Kevent {
                 ident: generation,
                 filter: ffi::EVFILT_TIMER,
                 flags: ffi::EV_ADD | ffi::EV_ENABLE | ffi::EV_ONESHOT,
-                fflags: ffi::NOTE_MACHTIME | ffi::NOTE_ABSOLUTE | ffi::NOTE_CRITICAL,
+                fflags: ffi::NOTE_MACHTIME | ffi::NOTE_ABSOLUTE,
                 data: mach_deadline(start_ticks, limit_ns, timebase).min(i64::MAX as u64) as i64,
                 udata: std::ptr::null_mut(),
             };
