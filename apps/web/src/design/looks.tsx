@@ -46,11 +46,10 @@ const LOOKS = {
     --m-cell: #161616; --m-cell-edge: inset 0 1px 0 #282828, inset 0 -2px 0 #000, inset -1px 0 0 #000;
     --m-chip: linear-gradient(#3a3a3a, #262626); --m-chip-edge: inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 -1px 0 rgb(0 0 0 / 0.7), 0 1px 2px rgb(0 0 0 / 0.6);
     --m-track: linear-gradient(#262626, #1a1a1a); --m-track-edge: inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 -1px 0 rgb(0 0 0 / 0.8), 0 1px 0 rgb(0 0 0 / 0.9);
-    --m-focus: #3a3a3c; --m-focus-edge: inset 4px 0 0 var(--m-accent), inset 0 1px 0 #282828, inset 0 -2px 0 #000; --m-focus-ring: inset 0 0 0 2px #fff;
-    --m-cursor-edge: inset 4px 0 0 var(--m-accent);
+    --m-focus: #3a3a3c; --m-focus-edge: inset 0 0 0 2px #fff;
     --m-divider: inset 0 1px 0 #000, inset 0 2px 0 rgb(255 255 255 / 0.09);
     --m-well: linear-gradient(#060606, #121212); --m-well-edge: inset 0 2px 3px rgb(0 0 0 / 0.9), inset 0 -1px 0 rgb(255 255 255 / 0.1);
-    --m-subpanel: #020202; --m-subpanel-edge: inset 0 3px 8px rgb(0 0 0 / 0.95), inset 0 1px 0 #000, inset 0 -1px 0 #282828; --m-rail-capsule-edge: inset 0 1px 3px rgb(0 0 0 / 0.9), inset 0 0 0 1px #282828;
+    --m-subpanel: #1c1d21; --m-subpanel-edge: inset 0 7px 8px -5px rgb(0 0 0 / 0.95), inset 0 1px 0 #000, inset 0 -1px 0 #34353a; --m-rail-capsule-edge: inset 0 4px 5px -3px rgb(0 0 0 / 0.9), inset 0 0 0 1px #34353a;
     --m-mark: #e5333a; --m-mark-plate: #e5333a; --m-mark-ink: #fff;
     --m-edit: #ffb224;
     --m-accent: #d4282f; --m-confirm: linear-gradient(#d83a40, #a91d23);
