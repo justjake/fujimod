@@ -1142,6 +1142,7 @@ fn xp4_lens_link(selection: &ResolvedSelection) -> Result<Option<lens_link::Conf
         lens: preset.clone(),
         mounted: mount.mounted,
         miso_high: mount.miso_high,
+        supply_data_only: mount.supply_data_only,
     }))
 }
 
