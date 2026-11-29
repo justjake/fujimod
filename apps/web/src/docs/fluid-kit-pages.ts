@@ -54,8 +54,19 @@ FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
 `,
       },
       {
+        id: 'entries',
+        title: 'Entries',
+        content: `
+The Focal port is a C library. Add \`focal/fluid-kit\` to the library's \`libs\` list and include \`Glass.h\`. Include \`FluidKit.h\` for the combined public API, or use the individual headers when a component only needs part of the library. The glass pane and group are declared with \`FOCAL_FLUID_GLASS\` and \`FOCAL_FLUID_GLASS_GROUP\`; neither needs a separate runtime installer.
+
+The upstream web package has optional press and group scripts. Focal handles those behaviors through its component, input, and render lifecycle, so the web package entries and install calls do not apply here.
+`,
+      },
+      {
         id: 'classes',
         title: 'Glass variants',
+        content:
+          'Set the pane options in `Focal_FluidGlassProps.variants`: `clear`, `tint`, `lens`, `interactive`, `highlight`, `swell`, `stretch`, `opaque`, `flat`, `transparency`, and `depth`. A zero numeric field uses its default; use `opaque` or `flat` for the meaningful zero endpoints. See the [`Glass.h` API](/docs/sdk/focal/components/fluid-glass/#api).',
         examples: [
           example(
             'blur-variants',
@@ -69,19 +80,37 @@ FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
         id: 'layers',
         title: 'Layers',
         content:
-          'The Fluid Kit Glass pane draws a translucent fill, top and bottom volume shading, rims, and an edge. The caller provides the backdrop and can wrap the pane in `FOCAL_DROP_SHADOW`. Backdrop blur remains open.',
+          'In the SDK preview, a Glass pane blurs and saturates the scene already drawn behind it, then paints the tint, volume shading, rims, and edge. The Backdrop toggle in the variants example changes only the filter. Wrap the pane in `FOCAL_DROP_SHADOW` to add a drop shadow.',
       },
       {
         id: 'customize',
         title: 'Customize',
         content:
-          "Pass a `Focal_FluidGlassVariants` value on the pane's props. `transparency` and `depth` default to 0.5. Set `opaque` for zero transparency or `flat` for zero depth. Set `radius` on the pane to control its corners. The default is a capsule.",
+          "Set `transparency` and `depth` in the pane's variants; each defaults to 0.5. Set `opaque` for zero transparency or `flat` for zero depth. Set `width` and `height` to size the pane, or leave either at zero to fit its content. Set `radius` for its corners; zero uses the capsule default. `padding`, `column`, and `gap` arrange the contents.",
       },
       {
         id: 'colors',
         title: 'Colors',
         content:
           'Set `dark` to choose the dark palette. Set `variants.tint` and `variants.tint_color` for a colored fill, and pass `label_color` to `FOCAL_FLUID_GLASS_LABEL` to override the label color.',
+      },
+      {
+        id: 'theming',
+        title: 'Theming',
+        content:
+          'Focal does not read a web `data-theme` attribute or system color scheme. The pane and group take an explicit `dark` value and resolve their material from it. Use `FOCAL_THEME(theme)` to scope the surrounding Focal component tree to the selected theme; keep the glass `dark` value consistent with that theme. Glass label text uses the material contrast color unless `label_color` is supplied.',
+      },
+      {
+        id: 'tailwind',
+        title: 'Tailwind & layers',
+        content:
+          'CSS cascade layers, Tailwind imports, and `@layer liquid-blur` are web setup. Focal draws glass through its native component and renderer APIs, so there is no stylesheet import or CSS layer order to configure.',
+      },
+      {
+        id: 'accessibility',
+        title: 'Accessibility',
+        content:
+          'Set `disabled_glass_effects` on the current theme’s material to disable translucency, glint, volume shading, or backdrop filtering. Set `reduced_motion` on the pane to retain the press highlight while disabling swell and stretch.',
       },
       {
         id: 'press',
@@ -104,6 +133,42 @@ FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
           example('blur-drops', 'Group: drops', 'fluid-blob', 'drag-a-drop-into-the-pill'),
           example(undefined, 'Blob merge distance', 'fluid-blob', 'when-blobs-join'),
         ],
+      },
+      {
+        id: 'edges',
+        title: 'Scroll edges',
+        content:
+          'Set `edge` on `Focal_ScrollViewStyle` to fade the contents at the scroll view boundaries; set `horizontal` for the x axis. `FOCAL_FLUID_EDGE_DEFAULT` supplies the default distances and strength. The fade belongs to the scrolling view and does not require a glass pane. See [Scroll Edge](/docs/fluid-kit/edge/).',
+      },
+      {
+        id: 'components',
+        title: 'Components',
+        content:
+          'Use `FOCAL_FLUID_GLASS(name, ...)` for a pane and put its content between the macro declaration and its closing brace. `FOCAL_FLUID_GLASS_LABEL` provides a centered text control. Wrap neighboring panes in `FOCAL_FLUID_GLASS_GROUP` to draw their merged fill and outline together; set `merge`, `transparency`, and `depth` on the group. These are Focal C declarations rather than web `Glass` components or hooks. See the [`Glass.h` API](/docs/sdk/focal/components/fluid-glass/#api).',
+      },
+      {
+        id: 'api',
+        title: 'API',
+        content:
+          'Use the pane and group declarations for layout and interaction. Use `Focal_FluidGlassVariants_resolve` for the calibrated material values, and `Focal_FluidBlobBuild` when you need the merged geometry by itself.',
+      },
+      {
+        id: 'support',
+        title: 'Support',
+        content:
+          'The SDK preview applies the filter in WebGL. The camera renderer draws the translucent material over its live-view plane. Camera frame timing remains unverified.',
+      },
+      {
+        id: 'limitations',
+        title: 'Limitations',
+        content:
+          'The merged group draws a shared fill, volume shade, and rim. Backdrop blur is currently available for individual panes in WebGL. Focal samples the previously drawn scene and has no CSS backdrop roots.',
+      },
+      {
+        id: 'faq',
+        title: 'FAQ',
+        content:
+          '#### How do I add Glass to a Focal component?\n\nAdd `focal/fluid-kit` to the library dependencies, include `Glass.h`, and declare `FOCAL_FLUID_GLASS`.\n\n#### Does it blur the artwork behind glass?\n\nIn the SDK preview, an individual pane filters any artwork already drawn behind it. Use `FOCAL_GLASS_BACKDROP` in the material’s disabled effects mask to turn off the filter and keep the tint.\n\n#### How do I enable the dark appearance?\n\nSet `dark` on the pane or group.\n\n#### What happens for reduced motion?\n\nSet `reduced_motion` on the pane. Its highlight remains active while swell and stretch are disabled.',
       },
     ],
     api: [
@@ -344,8 +409,7 @@ Focal's scroll view updates the fade from the same offset it uses for panning an
       {
         id: 'support',
         title: 'Focal support',
-        content:
-          'Scroll Edge uses the same Focal rendering path on camera and in the SDK preview.',
+        content: 'Scroll Edge uses the same Focal rendering path on camera and in the SDK preview.',
       },
       {
         id: 'limitations',

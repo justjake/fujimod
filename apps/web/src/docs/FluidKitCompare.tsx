@@ -24,6 +24,10 @@ const chapters = [
 
 function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
   const original = () => fluidKitUpstream + '/' + props.page.slug + '/';
+  const sections = (): typeof props.page.sections =>
+    props.page.sections.some((section) => section.id === 'api')
+      ? props.page.sections
+      : [...props.page.sections, { id: 'api', title: 'API reference' }];
   return (
     <article class="sdk-component fluid-kit-compare">
       <nav class="sdk-mobile-nav sdk-breadcrumbs" aria-label="Fluid Kit location">
@@ -36,12 +40,9 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
         <a href={original()}>Upstream Fluid Kit docs</a>
       </p>
       <nav class="fluid-kit-jumps" aria-label="On this page">
-        <For each={props.page.sections}>
-          {(section) => <a href={'#' + section.id}>{section.title}</a>}
-        </For>
-        <a href="#api">API reference</a>
+        <For each={sections()}>{(section) => <a href={'#' + section.id}>{section.title}</a>}</For>
       </nav>
-      <For each={props.page.sections}>
+      <For each={sections()}>
         {(section) => (
           <section class="fluid-kit-section" id={section.id}>
             <h2>{section.title}</h2>
@@ -69,23 +70,24 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
                 );
               }}
             </For>
+            <Show when={section.id === 'api'}>
+              <ul>
+                <For each={props.page.api}>
+                  {(item) => (
+                    <Show
+                      when={focalComponents.some((component) => component.slug === item.component)}
+                    >
+                      <li>
+                        <a href={sdkRoot + 'components/' + item.component + '/#api'}>{item.name}</a>
+                      </li>
+                    </Show>
+                  )}
+                </For>
+              </ul>
+            </Show>
           </section>
         )}
       </For>
-      <section class="fluid-kit-section" id="api">
-        <h2>API reference</h2>
-        <ul>
-          <For each={props.page.api}>
-            {(item) => (
-              <li>
-                <Show when={focalComponents.some((component) => component.slug === item.component)}>
-                  <a href={sdkRoot + 'components/' + item.component + '/#api'}>{item.name}</a>
-                </Show>
-              </li>
-            )}
-          </For>
-        </ul>
-      </section>
     </article>
   );
 }

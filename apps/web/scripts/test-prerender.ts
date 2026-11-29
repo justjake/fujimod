@@ -87,6 +87,30 @@ try {
         const header = page.locator('.site-header');
         assert.equal(await header.count(), 1);
         if (route === '/docs/fluid-kit/blur/' && sdk) {
+          assert.deepEqual(
+            await page
+              .locator('.fluid-kit-section[id]')
+              .evaluateAll((sections) => sections.map((s) => s.id)),
+            [
+              'start',
+              'entries',
+              'classes',
+              'layers',
+              'customize',
+              'colors',
+              'theming',
+              'tailwind',
+              'accessibility',
+              'press',
+              'groups',
+              'edges',
+              'components',
+              'api',
+              'support',
+              'limitations',
+              'faq',
+            ],
+          );
           const groups = page.locator('#groups');
           for (const [title, component, preview, upstream] of [
             [
