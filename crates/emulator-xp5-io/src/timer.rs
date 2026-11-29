@@ -169,7 +169,8 @@ pub struct Timer {
     #[serde(skip)]
     focus_capture: Option<fujimod_emulator_devices::xp5::pins::SharedPins>,
     /// General channel that is the focus position counter (an up/down count of the focus
-    /// motor), and the motor position when the guest last loaded it. Host wiring, not state.
+    /// motor), host wiring, and the motor position when the guest last loaded it, state that
+    /// a checkpoint carries.
     focus_position: Option<(usize, i64)>,
     /// The counter falls when the motor steps forward.
     focus_position_inverted: bool,
@@ -390,6 +391,8 @@ struct TimerSnapshotRef<'a> {
     general: &'a [General; 16],
     routing: &'a [u32; 2],
     group: &'a u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    focus_origin: Option<i64>,
 }
 #[derive(Deserialize)]
 struct TimerSnapshot {
@@ -397,6 +400,9 @@ struct TimerSnapshot {
     general: [General; 16],
     routing: [u32; 2],
     group: u32,
+    /// The motor position when the guest last loaded the focus position counter.
+    #[serde(default)]
+    focus_origin: Option<i64>,
 }
 impl Device for Timer {
     fn name(&self) -> &'static str {
@@ -636,6 +642,7 @@ impl Device for Timer {
                 general: &self.general,
                 routing: &self.routing,
                 group: &self.group,
+                focus_origin: self.focus_position.map(|(_, origin)| origin),
             },
         )
     }
@@ -653,11 +660,15 @@ impl Device for Timer {
             general,
             routing,
             group,
+            focus_origin,
         } = saved.decode(self.name())?;
         self.counters = counters;
         self.general = general;
         self.routing = routing;
         self.group = group;
+        if let (Some((_, origin)), Some(saved)) = (&mut self.focus_position, focus_origin) {
+            *origin = saved;
+        }
         self.publish_pwm();
         self.publish_fast_view();
         Ok(())
@@ -671,7 +682,12 @@ impl Device for Timer {
         saved.base = self.base;
         saved.companion_cpu = self.companion_cpu;
         saved.focus_capture = self.focus_capture.clone();
-        saved.focus_position = self.focus_position;
+        saved.focus_position = self.focus_position.map(|(channel, origin)| {
+            (
+                channel,
+                saved.focus_position.map_or(origin, |(_, saved)| saved),
+            )
+        });
         saved.focus_position_inverted = self.focus_position_inverted;
         saved.focus_drive = self.focus_drive;
         saved.companion_idle_divide = self.companion_idle_divide;
@@ -1030,6 +1046,35 @@ mod tests {
         assert_eq!(t.read(&mut Cx::new(&mut h, 0, 0, 0), 0x22c, 4), 6);
     }
 
+    #[test]
+    fn a_checkpoint_keeps_the_focus_position_origin() {
+        let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
+        let base = 0xff90_8000;
+        let make = || {
+            Timer::new(base)
+                .with_focus_capture(pins.clone())
+                .with_focus_position(8)
+        };
+        let mut timer = make();
+        let mut h = Host::default();
+        // The guest loads general channel 8 (word 0 at +0x180) while the motor is at 100.
+        pins.lock().unwrap().focus_position = 100;
+        timer.write(&mut Cx::new(&mut h, 0, 0, 0), base + 0x180, 4, 0x8000);
+        pins.lock().unwrap().focus_position = 130;
+        let before = timer.read(&mut Cx::new(&mut h, 0, 0, 0), base + 0x180, 4);
+        assert_eq!(before, 0x8000 + 30);
+        let checkpoint = timer.checkpoint().unwrap();
+        let mut restored = make();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        let after = restored.read(&mut Cx::new(&mut h, 0, 0, 0), base + 0x180, 4);
+        assert_eq!(after, before);
+        let mut from_json = make();
+        from_json.restore(&timer.save()).unwrap();
+        assert_eq!(
+            from_json.read(&mut Cx::new(&mut h, 0, 0, 0), base + 0x180, 4),
+            before
+        );
+    }
     #[test]
     fn fast_reads_hold_external_counts_and_decline_the_focus_position() {
         use fujimod_emulator_devices::bus::FastReadValue;
