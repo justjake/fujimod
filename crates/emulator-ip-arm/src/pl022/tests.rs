@@ -102,13 +102,13 @@ fn windowed_status_declines_at_the_serial_deadline() {
     };
     configure(&mut c, &mut h, true);
     write(&mut c, &mut h, 8, 0x61);
-    assert_eq!(word(999), Some(0x13));
+    assert_eq!(word(999), Some((0x13, 1000)));
     assert_eq!(halfword(999), Some(0x13));
     assert_eq!(word(1000), None);
     assert_eq!(halfword(1000), None);
     h.now = 1000;
     assert_eq!(read(&mut c, &mut h, 0xc), 7);
-    assert_eq!(word(1000), Some(7));
+    assert_eq!(word(1000), Some((7, 1001)));
     assert_eq!(halfword(1000), Some(7));
     assert_eq!(read(&mut c, &mut h, 8), 0x61);
 }

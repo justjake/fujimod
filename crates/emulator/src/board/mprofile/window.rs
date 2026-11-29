@@ -40,6 +40,7 @@ impl Inputs {
             .ok_or("NVIC input exceeds supported external lines")?;
         if let Some(high) = level {
             let high = if high { u64::from(mask) } else { 0 };
+            #[allow(deprecated)] // Use the operation available on the workspace MSRV.
             let _ = levels.fetch_update(Ordering::Release, Ordering::Relaxed, |current| {
                 Some((current & !u64::from(mask)) | high | (u64::from(mask) << 32))
             });

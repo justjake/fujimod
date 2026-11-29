@@ -138,28 +138,6 @@ impl Pending {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dma_reads_overlay_only_due_writes_in_guest_time_order() {
-        let mut pending = Pending::default();
-        let boundary = DMA_PAGE_BYTES;
-        pending.push(30, Effect::Write(boundary, vec![3, 4]));
-        pending.push(10, Effect::Log("not a DMA write".into()));
-        pending.push(20, Effect::Write(boundary - 1, vec![1, 2, 9]));
-        pending.push(20, Effect::Write(boundary - 1, vec![5]));
-        pending.effects[1].take();
-
-        let mut bytes = [0; 5];
-        pending.overlay(20, boundary - 2, boundary + 3, &mut bytes);
-        assert_eq!(bytes, [0, 5, 2, 9, 0]);
-        pending.overlay(30, boundary - 2, boundary + 3, &mut bytes);
-        assert_eq!(bytes, [0, 5, 3, 4, 0]);
-    }
-}
-
 fn overlay_write(address: u64, end: u64, out: &mut [u8], target: u64, bytes: &[u8]) {
     let start = address.max(target);
     let stop = end.min(target.saturating_add(bytes.len() as u64));
@@ -646,5 +624,27 @@ impl Host for AccessHost<'_> {
     }
     fn log(&mut self, line: &str) {
         self.effects.push(Effect::Log(line.into()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dma_reads_overlay_only_due_writes_in_guest_time_order() {
+        let mut pending = Pending::default();
+        let boundary = DMA_PAGE_BYTES;
+        pending.push(30, Effect::Write(boundary, vec![3, 4]));
+        pending.push(10, Effect::Log("not a DMA write".into()));
+        pending.push(20, Effect::Write(boundary - 1, vec![1, 2, 9]));
+        pending.push(20, Effect::Write(boundary - 1, vec![5]));
+        pending.effects[1].take();
+
+        let mut bytes = [0; 5];
+        pending.overlay(20, boundary - 2, boundary + 3, &mut bytes);
+        assert_eq!(bytes, [0, 5, 2, 9, 0]);
+        pending.overlay(30, boundary - 2, boundary + 3, &mut bytes);
+        assert_eq!(bytes, [0, 5, 3, 4, 0]);
     }
 }

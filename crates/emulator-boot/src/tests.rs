@@ -1201,6 +1201,7 @@ fn common_open_checks_generation_before_loading_startup_files() {
         output: None,
         mode: Mode::Strict,
         quantum: None,
+        execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
         camera_settings: Default::default(),
         flash_seeds: Vec::new(),
     });
