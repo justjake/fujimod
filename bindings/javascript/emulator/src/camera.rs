@@ -450,7 +450,7 @@ impl Session {
         };
         let identity = camera_identity(&g.firmware_id, &g.firmware.sha256, &storage)?;
         let built = g.devices.build(resources, 0, &mut RefuseAdapters)?;
-        let bus = Bus::from_graph(Mode::Strict, built.graph)?;
+        let bus = Bus::from_graph(Mode::Strict, built.graph)?.shared;
         let mut board = g
             .execution
             .build(factory::Options::new(RunEngine::Unicorn), bus, None)?;

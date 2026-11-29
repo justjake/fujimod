@@ -1,6 +1,6 @@
 //! Common device dispatch, discovery ledger and causal wakeups.
 use fujimod_emulator_devices::bus::{FastReadValue, FastReadWord, HostRequest};
-use fujimod_emulator_devices::graph::{Mapping, validate_mappings};
+use fujimod_emulator_devices::graph::{Mapping, Node, validate_mappings};
 use fujimod_emulator_devices::{Cx, Device, Host};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -153,6 +153,16 @@ pub struct Bus {
     // values instead of asking every touched model again.
     pass_deadlines: Vec<(u64, Option<u64>)>,
     pass: Option<(u64, u64)>,
+}
+
+/// The shared bus and the buses of the device domains the graph selects.
+///
+/// A domain bus owns only its own devices and keeps the local ids its devices
+/// use for native dependencies. Links to devices in another bus become
+/// cross-domain links at the domain service boundary.
+pub struct GraphBuses {
+    pub shared: Bus,
+    pub domains: BTreeMap<String, Bus>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -371,6 +381,19 @@ impl Bus {
             .collect()
     }
 
+    /// Each device's first mapping base and model name, in bus order.
+    pub fn device_inventory(&self) -> Vec<(Option<u64>, &'static str)> {
+        self.windows
+            .iter()
+            .map(|node| {
+                (
+                    node.mappings.first().map(|mapping| mapping.base),
+                    node.device.name(),
+                )
+            })
+            .collect()
+    }
+
     /// Complete device state values without diagnostic summary fallbacks.
     pub fn device_state_values(&self, kind: &str) -> Result<Vec<Value>, String> {
         self.windows
@@ -416,22 +439,73 @@ impl Bus {
     pub fn from_graph(
         mode: Mode,
         graph: fujimod_emulator_devices::graph::DeviceGraph,
+    ) -> Result<GraphBuses, String> {
+        Self::partition_graph(mode, graph, true)
+    }
+    /// Build one bus from every node, ignoring the graph's domain declarations.
+    ///
+    /// Exact runs and the XP5 board keep one domain until a domain service
+    /// preserves their device order and cross-domain links.
+    pub fn from_graph_one_bus(
+        mode: Mode,
+        graph: fujimod_emulator_devices::graph::DeviceGraph,
     ) -> Result<Self, String> {
-        let mut bus = Self::new(mode);
-        let mut dependencies = Vec::new();
-        for node in graph.nodes {
-            let id = bus.register_windows(node.mappings, node.device)?;
-            dependencies.push((id, node.native_dependencies));
+        Ok(Self::partition_graph(mode, graph, false)?.shared)
+    }
+    fn partition_graph(
+        mode: Mode,
+        graph: fujimod_emulator_devices::graph::DeviceGraph,
+        split: bool,
+    ) -> Result<GraphBuses, String> {
+        let mut nodes = graph.nodes.into_iter().map(Some).collect::<Vec<_>>();
+        let mut groups = BTreeMap::<Option<String>, Vec<usize>>::new();
+        for (index, node) in nodes.iter().enumerate() {
+            let domain = node.as_ref().expect("graph node").domain.clone();
+            groups
+                .entry(domain.filter(|_| split))
+                .or_default()
+                .push(index);
         }
-        for (device, sources) in dependencies {
-            bus.native_dependencies(device, sources)?;
+        let mut names = Vec::new();
+        let shared = Self::from_nodes(
+            mode,
+            &mut nodes,
+            groups.remove(&None).unwrap_or_default(),
+            &mut names,
+        )?;
+        let mut domains = BTreeMap::new();
+        for (domain, indices) in groups {
+            let domain = domain.ok_or("graph node without a domain")?;
+            domains.insert(
+                domain,
+                Self::from_nodes(mode, &mut nodes, indices, &mut names)?,
+            );
         }
-        let names = bus
-            .windows
-            .iter()
-            .map(|window| window.device.name())
-            .collect::<Vec<_>>();
         fujimod_perf::register_devices(&names);
+        Ok(GraphBuses { shared, domains })
+    }
+    fn from_nodes(
+        mode: Mode,
+        nodes: &mut [Option<Node>],
+        indices: Vec<usize>,
+        names: &mut Vec<&'static str>,
+    ) -> Result<Self, String> {
+        let mut dependencies = vec![Vec::new(); nodes.len()];
+        let mut bus = Self::new(mode);
+        let mut local = vec![None; nodes.len()];
+        for &index in &indices {
+            let node = nodes[index].take().expect("graph node belongs to one bus");
+            names.push(node.device.name());
+            dependencies[index] = node.native_dependencies;
+            local[index] = Some(bus.register_windows(node.mappings, node.device)?);
+        }
+        for &index in &indices {
+            let sources = dependencies[index]
+                .iter()
+                .filter_map(|&source| local.get(source).copied().flatten())
+                .collect::<Vec<_>>();
+            bus.native_dependencies(local[index].expect("registered graph node"), sources)?;
+        }
         Ok(bus)
     }
     pub fn new(mode: Mode) -> Self {
@@ -1954,7 +2028,7 @@ mod tests {
                 Box::new(Register(11)),
             )
             .unwrap();
-        let mut bus = Bus::from_graph(Mode::Strict, graph).unwrap();
+        let mut bus = Bus::from_graph(Mode::Strict, graph).unwrap().shared;
         assert_eq!(bus.len(), 1);
         assert_eq!(bus.pages[&0][1], vec![0]);
         bus.access(&mut Services, 0, 0, 0x1010, 4, Some(22))

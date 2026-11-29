@@ -306,7 +306,7 @@ impl Session {
         };
         let mut board = graph.build(
             factory::Options::new(RunEngine::Unicorn),
-            Bus::from_graph(Mode::Strict, devices)?,
+            Bus::from_graph(Mode::Strict, devices)?.shared,
             interrupts,
         )?;
         for image in images {

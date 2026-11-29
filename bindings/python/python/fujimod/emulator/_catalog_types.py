@@ -7527,6 +7527,7 @@ class SocBlock(TypedDict, total=False):
     base: Required[int]
     clock_id: NotRequired[str | None]
     device: NotRequired[BlockDevice | None]
+    domain: NotRequired[str | None]
     evidence: NotRequired[list[Evidence]]
     id: Required[str]
     interrupts: NotRequired[list[SocBlockInterrupt]]
