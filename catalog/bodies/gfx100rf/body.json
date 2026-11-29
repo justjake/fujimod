@@ -9,6 +9,65 @@
       "dram_basis": "The stock bus-drain selector (0x15b0a5c in firmware 1.12) ends the first memory region at 0xa8000000 and names two further bus ports at 0x100000000 and 0x180000000, so installed capacity is larger and unmeasured.",
       "limits": []
     },
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2713,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
+        },
+        {
+          "kind": "gpio",
+          "block_id": "gpio",
+          "levels": [],
+          "outputs": [
+            {
+              "port": 12,
+              "levels": 256
+            },
+            {
+              "port": 15,
+              "levels": 40960
+            }
+          ]
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "gfx100rf-serial-nor",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": []
+        }
+      ],
+      "parts": [
+        {
+          "kind": "clock",
+          "part_id": "power-controller",
+          "seconds": 845151906,
+          "valid": true
+        }
+      ],
+      "timings": []
+    },
     "bus_drain": [
       {
         "address": 2818572288,
@@ -49,9 +108,28 @@
     }
   ],
   "parts": [
-    "gfx100rf-serial-nor"
+    "gfx100rf-serial-nor",
+    "power-controller",
+    "bis-configuration",
+    "lsm6ds",
+    "gfx100rf-image-sensor"
   ],
   "wiring": [
+    {
+      "source_id": "spi2",
+      "target_id": "power-controller",
+      "signal": "serial_data"
+    },
+    {
+      "source_id": "serial",
+      "target_id": "bis-configuration",
+      "signal": "serial_data"
+    },
+    {
+      "source_id": "serial",
+      "target_id": "lsm6ds",
+      "signal": "serial_data"
+    },
     {
       "source_id": "flash",
       "target_id": "gfx100rf-serial-nor",

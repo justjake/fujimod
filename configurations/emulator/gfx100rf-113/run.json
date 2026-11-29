@@ -1,0 +1,28 @@
+{
+  "$schema": "https://fujimod.com/schemas/emulator-run-configuration.schema.json",
+  "schema": 1,
+  "id": "gfx100rf-113",
+  "purpose": "rom_boot",
+  "body_id": "gfx100rf",
+  "firmware_id": "gfx100rf-113",
+  "execution": {
+    "mode": "strict",
+    "engine": "hypervisor",
+    "quantum": 1000,
+    "instructions_per_tick": {
+      "numerator": 1,
+      "denominator": 1
+    }
+  },
+  "scene": {
+    "kind": "xp5",
+    "frames": [],
+    "statistics": [],
+    "command_images": []
+  },
+  "overlays": [],
+  "preset": {
+    "factory_options": {},
+    "firmware_profile_id": "gfx100rf-113"
+  }
+}
