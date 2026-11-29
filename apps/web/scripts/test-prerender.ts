@@ -178,6 +178,7 @@ try {
             'css',
             'support',
             'limitations',
+            'api',
           ]);
         }
         if (route === '/docs/fluid-kit/text/' && sdk) {

@@ -544,7 +544,14 @@ Include \`Motion.h\` for motion and transition values and \`Spring.h\` for sprin
         id: 'springs',
         title: 'Springs',
         content: `
-\`Focal_FluidSpring_named\` provides smooth, snappy, bouncy, and interactive presets. \`Focal_FluidSpring_tuned\` adjusts a preset's duration in seconds and its overshoot. The bounce range is 0 to 1. Settle controls the bounce after the spring first turns.
+\`Focal_FluidSpring_named\` provides these presets. \`Focal_FluidSpring_tuned\` adjusts the duration in seconds and adds to the preset's bounce, clamped to 0 through 0.99.
+
+| Preset | Duration | Bounce | Use |
+| --- | --- | --- | --- |
+| \`FOCAL_FLUID_SPRING_SMOOTH\` | 0.30 s | 0 | Fades and color changes |
+| \`FOCAL_FLUID_SPRING_SNAPPY\` | 0.26 s | 0.15 | List reordering and resizing |
+| \`FOCAL_FLUID_SPRING_BOUNCY\` | 0.36 s | 0.30 | Toggles and appearing elements |
+| \`FOCAL_FLUID_SPRING_INTERACTIVE\` | 0.15 s | 0.14 | Following a finger |
 
 \`Focal_FluidMotion\` animates one to eight values and carries velocity through changes of target. Supply a shared spring or a spring per channel in \`Focal_FluidSpringSet\`. Call \`Focal_FluidMotion_advance\` with each frame time while it returns nonzero.
 
@@ -564,7 +571,14 @@ Use \`to\` to start moving toward a target and \`retarget\` to update the target
         id: 'transitions',
         title: 'Transitions',
         content: `
-\`Focal_FluidTransition\` describes an element as it enters or leaves. It carries opacity, scale, blur, and x/y translation, with a flag for each supplied field. The constructors are \`opacity\`, \`scale\`, \`blurReplace\`, and \`move\`.
+\`Focal_FluidTransition\` describes an element as it enters or leaves. It carries opacity, scale, blur, and x/y translation, with a flag for each supplied field. Pass the values explicitly in C. Upstream's defaults are available as constants in \`Motion.h\`.
+
+| Constructor | Transition |
+| --- | --- |
+| \`Focal_FluidTransition_opacity()\` | Fade from or to zero opacity |
+| \`Focal_FluidTransition_scale(0.96f)\` | Fade and scale |
+| \`Focal_FluidTransition_blurReplace(8.0f, 0.9f)\` | Fade, blur, and scale |
+| \`Focal_FluidTransition_move(0, 12)\` | Fade and move by 12 pixels along y |
 `,
       },
       {
