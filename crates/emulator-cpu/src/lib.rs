@@ -148,7 +148,9 @@ pub fn handoff_spin() -> std::time::Duration {
     })
 }
 /// Receive a peer's message, spinning for `handoff_spin` before blocking.
-pub fn handoff_recv<T>(receiver: &std::sync::mpsc::Receiver<T>) -> Result<T, std::sync::mpsc::RecvError> {
+pub fn handoff_recv<T>(
+    receiver: &std::sync::mpsc::Receiver<T>,
+) -> Result<T, std::sync::mpsc::RecvError> {
     let spin = handoff_spin();
     if !spin.is_zero() {
         let started = std::time::Instant::now();
@@ -261,6 +263,18 @@ impl Clock {
         Ok(Self { now, phase, ..self })
     }
 }
+/// A device region a backend may serve inside translated code, on the
+/// thread that runs the processor. The handler answers an access at a
+/// region offset, or declines with None and the backend takes its ordinary
+/// device path, which must then see the same access as if the handler had
+/// not been called.
+#[derive(Clone)]
+pub struct InlineDevice {
+    pub base: u64,
+    pub bytes: u64,
+    pub access: std::rc::Rc<dyn Fn(u64, u8, Option<u64>) -> Option<u64>>,
+}
+
 /// Exact count-clock pair at an ordered board frontier with no processor lag.
 #[derive(Clone, Copy)]
 pub struct DeviceReadAnchor {
@@ -923,6 +937,11 @@ pub trait Cpu {
     fn features(&self) -> Features;
     fn set_guest_clock(&self, _clock: Clock) -> Result<(), String> {
         Err("backend does not consume a guest-clock anchor".into())
+    }
+    /// Serve `device` inside translated code. Returns whether the backend
+    /// installed it; one that does not keeps every access on its callbacks.
+    fn set_inline_device(&self, _device: InlineDevice) -> Result<bool, String> {
+        Ok(false)
     }
     fn supports_projected_device_reads(&self) -> bool {
         false
