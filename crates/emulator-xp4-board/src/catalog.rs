@@ -535,6 +535,22 @@ impl Catalog {
                 ]),
             );
         }
+        if let Some(channels) = board["xp4_storage_dma_linked"]["channels"].as_array() {
+            out.insert("storage_dma_linked".into(), json!(channels));
+        }
+        let audio = &board["xp4_storage_dma_audio"];
+        if audio.is_object() {
+            let hz = self.soc["clocks"]
+                .as_array()
+                .and_then(|clocks| clocks.iter().find(|c| c["id"] == "cpu-tick"))
+                .and_then(|c| c["frequency_hz"].as_u64())
+                .ok_or("XP4 storage DMA audio needs the processor's cpu-tick frequency")?;
+            out.insert(
+                "storage_dma_audio".into(),
+                json!({"channels": audio["channels"], "bytes_per_second": audio["bytes_per_second"],
+                "ticks_per_second": hz, "irq_at_end": audio["irq_at_end"]}),
+            );
+        }
         if let Some(dials) = board["countdown_dials"]["dials"].as_array() {
             out.insert("countdown_dials".into(), json!(dials.iter().map(|d| json!({"name": d["control"],
                 "channel": d["channel"], "phase_ticks": d["phase_ticks"], "rest_phase": d["rest_phase"]}))
@@ -1223,6 +1239,20 @@ mod tests {
         assert_eq!(fields["timer_routes"][0], json!([0, 57]));
         assert_eq!(fields["storage_irq"], 37);
         assert_eq!(fields["decompressor"], json!([0xfff79000u64, 128]));
+    }
+
+    #[test]
+    fn xp4_storage_dma_lists_and_audio_reach_the_board() {
+        let xt4 = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let fields = Catalog::new(&xt4).unwrap().body_fields().unwrap();
+        assert_eq!(
+            fields["storage_dma_audio"],
+            json!({"channels": [4, 7, 8], "bytes_per_second": 384000,
+                "ticks_per_second": 54000000, "irq_at_end": true})
+        );
+        let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
+        assert_eq!(fields["storage_dma_linked"], json!([1]));
     }
 
     #[test]
