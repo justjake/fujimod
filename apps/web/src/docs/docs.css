@@ -316,6 +316,72 @@
   text-decoration: underline;
 }
 
+.sdk-mobile-nav {
+  display: none;
+}
+
+@media (width <= 900px) {
+  .sdk-docs .docs-layout:has(.sdk-mobile-nav) > .docs-sidebar {
+    display: none;
+  }
+
+  .sdk-mobile-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    font-size: 13px;
+  }
+
+  .sdk-breadcrumbs {
+    gap: 8px;
+    margin-bottom: 8px;
+    color: var(--dim, #8e8e93);
+  }
+
+  .sdk-breadcrumbs a {
+    padding-block: 6px;
+  }
+
+  .sdk-breadcrumbs a + a::before {
+    content: '/';
+    display: inline-block;
+    margin-right: 8px;
+    color: var(--dim, #8e8e93);
+  }
+
+  .sdk-jumps {
+    gap: 8px;
+    margin: 12px 0 18px;
+  }
+
+  .sdk-jumps a {
+    padding: 8px 12px;
+    border: 1px solid #38383a;
+    border-radius: 8px;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .sdk-index-group {
+    margin-top: 26px;
+    padding-top: 18px;
+  }
+
+  .sdk-index-group ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sdk-index-group li a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .sdk-preview-toolbar button {
+    min-height: 40px;
+  }
+}
+
 @media (width <= 760px) {
   .sdk-member {
     grid-template-columns: 1fr;

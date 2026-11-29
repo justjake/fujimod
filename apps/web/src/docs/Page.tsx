@@ -122,32 +122,56 @@ function Members(props: { declaration: FocalApiDeclaration }) {
 }
 
 function ComponentPage(props: { component: FocalComponent }) {
+  const group = () => groups.find((item) => item.components.includes(props.component));
+  const path = () => componentHref(props.component);
   return (
     <article class="sdk-component">
+      <nav class="sdk-mobile-nav sdk-breadcrumbs" aria-label="SDK location">
+        <a href={sdkRoot}>Focal SDK</a>
+        <Show when={group()}>
+          {(section) => <a href={`${sdkRoot}#${section().id}`}>{section().title}</a>}
+        </Show>
+      </nav>
       <header class="sdk-component-header">
         <h1>{props.component.title}</h1>
         <p class="sdk-header-name">{props.component.header}</p>
       </header>
+      <Show when={props.component.previews.length && props.component.declarations.length}>
+        <nav class="sdk-mobile-nav sdk-jumps" aria-label="On this page">
+          <a href={`${path()}#examples`}>Examples</a>
+          <a href={`${path()}#api`}>API reference</a>
+        </nav>
+      </Show>
       <Show when={props.component.summary}>
         <div class="sdk-summary">
           <Markdown text={props.component.summary} />
         </div>
       </Show>
-      <For each={props.component.previews}>{(preview) => <FocalUIPreview preview={preview} />}</For>
-      <For each={props.component.declarations}>
-        {(declaration) => (
-          <section class="sdk-declaration" id={declaration.name}>
-            <h2>{declaration.name}</h2>
-            <pre>
-              <code>{highlightC(declarationSignature(declaration))}</code>
-            </pre>
-            <Show when={declaration.comment}>
-              <Markdown text={declaration.comment} />
-            </Show>
-            <Members declaration={declaration} />
-          </section>
-        )}
-      </For>
+      <Show when={props.component.previews.length}>
+        <div id="examples">
+          <For each={props.component.previews}>
+            {(preview) => <FocalUIPreview preview={preview} />}
+          </For>
+        </div>
+      </Show>
+      <Show when={props.component.declarations.length}>
+        <section id="api" aria-label="API reference">
+          <For each={props.component.declarations}>
+            {(declaration) => (
+              <section class="sdk-declaration" id={declaration.name}>
+                <h2>{declaration.name}</h2>
+                <pre>
+                  <code>{highlightC(declarationSignature(declaration))}</code>
+                </pre>
+                <Show when={declaration.comment}>
+                  <Markdown text={declaration.comment} />
+                </Show>
+                <Members declaration={declaration} />
+              </section>
+            )}
+          </For>
+        </section>
+      </Show>
     </article>
   );
 }
@@ -156,6 +180,9 @@ function Index() {
   return (
     <article class="sdk-index">
       <h1>FocalUI</h1>
+      <nav class="sdk-mobile-nav sdk-jumps" aria-label="SDK groups">
+        <For each={groups}>{(group) => <a href={`${sdkRoot}#${group.id}`}>{group.title}</a>}</For>
+      </nav>
       <For each={groups}>
         {(group) => (
           <section class="sdk-index-group" id={group.id} aria-labelledby={`${group.id}-title`}>
