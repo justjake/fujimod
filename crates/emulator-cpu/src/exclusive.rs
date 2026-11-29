@@ -49,7 +49,7 @@ pub struct Monitors {
 #[derive(Clone, Default)]
 struct WindowWrites {
     active: bool,
-    armed: BTreeSet<u64>,
+    armed: Arc<BTreeSet<u64>>,
     requested: BTreeSet<u64>,
 }
 
@@ -214,7 +214,9 @@ impl Monitors {
                 .requires_watch(reservation.address, reservation.size);
         }
         let requested = std::mem::take(&mut self.window_writes.requested);
-        self.window_writes.armed.extend(&requested);
+        if !requested.is_empty() {
+            Arc::make_mut(&mut self.window_writes.armed).extend(&requested);
+        }
         self.window_writes.active = true;
         requested
     }
@@ -222,6 +224,18 @@ impl Monitors {
     pub fn end_write_watch_window(&mut self) {
         self.window_writes.active = false;
     }
+
+    /// Return the active window's immutable watch set. A writer can skip
+    /// reporting stores outside it because reservations there fail until the
+    /// next barrier. Advance the epoch to invalidate CPU-only snapshots.
+    pub fn start_unwatched_stores(&mut self) -> Result<Option<Arc<BTreeSet<u64>>>, String> {
+        if !self.window_writes.active {
+            return Ok(None);
+        }
+        self.advance_epoch()?;
+        Ok(Some(self.window_writes.armed.clone()))
+    }
+
     fn bump_reservations(&mut self) {
         self.reservations = self.reservations.wrapping_add(1);
         self.observing_writes = self
@@ -290,10 +304,7 @@ impl Monitors {
                     .ok_or("exclusive write range overflow")
             })
             .transpose()?;
-        self.epoch = self
-            .epoch
-            .checked_add(1)
-            .ok_or("exclusive write epoch exhausted")?;
+        self.advance_epoch()?;
         if range.is_some() && !self.observing_writes {
             return Ok(());
         }
@@ -323,6 +334,13 @@ impl Monitors {
             }
             self.bump_reservations();
         }
+        Ok(())
+    }
+    fn advance_epoch(&mut self) -> Result<(), String> {
+        self.epoch = self
+            .epoch
+            .checked_add(1)
+            .ok_or("exclusive write epoch exhausted")?;
         Ok(())
     }
     pub fn save(&self, core: Owner) -> Saved {

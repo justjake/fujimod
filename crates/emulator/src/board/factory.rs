@@ -212,6 +212,8 @@ pub(super) struct Engines {
     unicorn: Option<Library>,
     #[cfg(not(target_os = "emscripten"))]
     unicorn_workers: bool,
+    #[cfg(feature = "dynarmic")]
+    sole_code_translator: bool,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     hypervisor: Option<fujimod_emulator_cpu_hvf::Vm>,
 }
@@ -312,6 +314,14 @@ impl Engines {
             unicorn,
             #[cfg(not(target_os = "emscripten"))]
             unicorn_workers: unicorn_workers(graph, options),
+            #[cfg(feature = "dynarmic")]
+            sole_code_translator: need_hvf
+                && graph
+                    .processors
+                    .iter()
+                    .filter(|p| p.model == Model::CortexM4)
+                    .count()
+                    == 1,
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             hypervisor,
         })
@@ -337,12 +347,13 @@ impl Engines {
                 if options.parallel_window_ticks.is_some() {
                     let tracker = ram.code_tracker.clone();
                     let domain = memory.shared().exclusive_domain();
+                    let sole_code_translator = self.sole_code_translator;
                     return Ok(Box::new(
                         fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
                             let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
                                 model, tracker,
                             )?;
-                            cpu.enable_parallel_ram(domain);
+                            cpu.enable_parallel_ram(domain, sole_code_translator);
                             Ok(Box::new(cpu))
                         })?,
                     ));

@@ -446,6 +446,7 @@ impl Core {
                 self.shared.clear_inline_pages();
             }
         }
+        self.shared.refresh_write_watches()?;
         self.shared.before_run(!single_entry);
         let mut recheck = false;
         while remaining() != 0 {
