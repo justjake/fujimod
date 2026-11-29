@@ -838,6 +838,9 @@ pub struct Block {
     pub address: u64,
     pub bytes: u32,
     pub thumb: Option<bool>,
+    /// The backend proved that the translated block can only change local
+    /// registers and control flow.
+    pub local_only: bool,
 }
 /// The externally selected input phase used by optional guest block profiles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

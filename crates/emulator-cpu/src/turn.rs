@@ -17,7 +17,7 @@ impl RunCohort {
             cohort: self.clone(),
             core: core as u32,
             entries,
-            joined: false,
+            joined: Cell::new(false),
             end: Cell::new(None),
         }
     }
@@ -40,21 +40,20 @@ pub struct RunTurn {
     cohort: Arc<RunCohort>,
     core: u32,
     entries: u64,
-    joined: bool,
+    joined: Cell<bool>,
     end: Cell<Option<u64>>,
 }
 
 impl RunTurn {
-    pub fn join(&mut self) {
-        assert!(!self.joined);
+    pub fn join(&self) {
+        assert!(!self.joined.replace(true));
         self.cohort
             .state
             .fetch_or(1 << self.core, Ordering::Release);
-        self.joined = true;
     }
 
     #[allow(deprecated)] // AtomicU64::fetch_update is available on the workspace MSRV.
-    pub fn credit(&self, retired: u64, block_entries: u64) -> u64 {
+    fn joined_credit(&self, retired: u64, block_entries: u64) -> u64 {
         let owner = (u64::from(self.core) + 1) << 32;
         if let Some(end) = self.end.get() {
             let remaining = end.saturating_sub(retired);
@@ -86,12 +85,32 @@ impl RunTurn {
         self.end.set(Some(retired.saturating_add(grant)));
         grant
     }
-}
 
-impl Drop for RunTurn {
-    #[allow(deprecated)]
-    fn drop(&mut self) {
-        if !self.joined {
+    pub fn credit(&self, retired: u64, block_entries: u64) -> u64 {
+        if !self.joined.get() {
+            self.join();
+        }
+        self.joined_credit(retired, block_entries)
+    }
+
+    /// Use an existing grant if possible. A worker that cannot get a grant
+    /// may take itself out of the ready set while running local-only blocks.
+    /// An unfinished grant remains exclusive across such a block so a
+    /// shared read and write on either side retain their original ordering.
+    pub fn local_credit(&self, retired: u64, block_entries: u64) -> u64 {
+        if !self.joined.get() {
+            return 0;
+        }
+        let credit = self.joined_credit(retired, block_entries);
+        if credit == 0 {
+            self.leave();
+        }
+        credit
+    }
+
+    #[allow(deprecated)] // AtomicU64::fetch_update is available on the workspace MSRV.
+    fn leave(&self) {
+        if !self.joined.replace(false) {
             return;
         }
         self.cohort
@@ -105,6 +124,13 @@ impl Drop for RunTurn {
                 })
             })
             .ok();
+        self.end.set(None);
+    }
+}
+
+impl Drop for RunTurn {
+    fn drop(&mut self) {
+        self.leave();
     }
 }
 
@@ -115,8 +141,8 @@ mod tests {
     #[test]
     fn a_grant_passes_before_shortening_a_block_and_on_worker_exit() {
         let group = Arc::new(RunCohort::default());
-        let mut first = group.turn(0, 8);
-        let mut second = group.turn(1, 8);
+        let first = group.turn(0, 8);
+        let second = group.turn(1, 8);
         first.join();
         second.join();
         assert_eq!(first.credit(0, 4), 8);
@@ -126,5 +152,21 @@ mod tests {
         assert_eq!(first.credit(4, 6), 0);
         drop(second);
         assert_eq!(first.credit(4, 6), 8);
+    }
+
+    #[test]
+    fn an_ungranted_local_run_keeps_the_peer_grant_and_can_rejoin() {
+        let group = Arc::new(RunCohort::default());
+        let first = group.turn(0, 8);
+        let second = group.turn(1, 8);
+        first.join();
+        second.join();
+        assert_eq!(first.credit(0, 4), 8);
+        assert_eq!(second.local_credit(0, 4), 0);
+        assert_eq!(first.local_credit(4, 4), 4);
+        assert_eq!(first.credit(8, 4), 8);
+        assert_eq!(second.credit(8, 4), 0);
+        assert_eq!(first.credit(16, 4), 0);
+        assert_eq!(second.credit(8, 4), 8);
     }
 }
