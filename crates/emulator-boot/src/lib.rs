@@ -982,6 +982,7 @@ pub struct Request {
     /// without an entry keeps the card the run declares.
     pub cards: BTreeMap<u8, media::CardInsert>,
     pub discovery: bool,
+    pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
     /// Guest ticks the modeled SD card host charges for each data transfer.
     /// Absence keeps the run's catalog value.
     pub sd_card_transfer_ticks: Option<u64>,
@@ -1070,6 +1071,7 @@ pub fn open_request(
             scene: request.scene,
             output: None,
             mode: discovery_mode(request.discovery),
+            execution_policy: request.execution_policy,
             quantum: None,
             camera_settings: request.camera_settings,
             flash_seeds: Vec::new(),

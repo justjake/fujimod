@@ -902,6 +902,45 @@ impl WorkerLoop {
             .map(|entries| self.domain_entries.get() + entries)
     }
 
+    /// Accept board requests at a boundary between native batches, including
+    /// while a longer processor turn is still active.
+    fn service_between_domain_batches(&self, engine: &Engine) -> Result<(), String> {
+        while let Ok(message) = self.commands.borrow().try_recv() {
+            match message {
+                Message::Request { operation, reply } => {
+                    let _ = reply.send(dispatch(self, engine, operation));
+                }
+                Message::Domain { request, reply } => {
+                    let result = self
+                        .domain
+                        .borrow_mut()
+                        .as_mut()
+                        .ok_or("device domain is missing")?
+                        .request(request);
+                    let _ = reply.send((result, self.domain_report()));
+                }
+                Message::DomainNotice(notice) => {
+                    self.domain
+                        .borrow_mut()
+                        .as_mut()
+                        .ok_or("device domain is missing")?
+                        .notice(notice)?;
+                }
+                Message::SetRunWakeup(wakeup) => *self.wakeup.borrow_mut() = Some(wakeup),
+                Message::ReleaseSnapshot(token) => {
+                    self.snapshots.borrow_mut().remove(&token);
+                }
+                Message::Shutdown => {
+                    self.shutdown.set(true);
+                    self.pause_requested.store(1, Ordering::Release);
+                    break;
+                }
+                _ => return Err("unexpected command during a device-domain turn".into()),
+            }
+        }
+        Ok(())
+    }
+
     fn run_domain_batch(
         &self,
         engine: &Engine,
@@ -913,13 +952,16 @@ impl WorkerLoop {
             .ok_or("device-domain run requires an instruction limit")? as u64;
         let mut entered = 0;
         let mut redirects = 0;
+        let mut result = Exit::Stopped;
         while entered < limit && self.pause_requested.load(Ordering::Acquire) == 0 {
+            let remaining = limit - entered;
             let at = self.domain_time(entered);
-            let (begin, budget) = self.domain.borrow_mut().as_mut().unwrap().prepare_batch(
-                cpu,
-                at,
-                limit - entered,
-            )?;
+            let (begin, budget) = self
+                .domain
+                .borrow_mut()
+                .as_mut()
+                .unwrap()
+                .prepare_batch(cpu, at, remaining)?;
             if budget == 0 {
                 break;
             }
@@ -953,15 +995,24 @@ impl WorkerLoop {
                 .as_mut()
                 .unwrap()
                 .finish_batch(cpu, exit)?;
+            self.service_between_domain_batches(engine)?;
             if !matches!(exit, Exit::Stopped) || self.callback_error.borrow().is_some() {
-                return Ok((exit, entered));
+                result = exit;
+                break;
             }
             redirects = if progress == 0 { redirects + 1 } else { 0 };
             if redirects == 16 {
                 break;
             }
         }
-        Ok((Exit::Stopped, entered))
+        if entered != 0 && self.callback_error.borrow().is_none() {
+            self.domain
+                .borrow_mut()
+                .as_mut()
+                .unwrap()
+                .advance(self.domain_time(entered))?;
+        }
+        Ok((result, entered))
     }
 
     /// Serve one access that the domain owns on this thread.
@@ -1022,6 +1073,15 @@ impl WorkerLoop {
     fn notify_wakeup(&self) {
         if let Some(wakeup) = self.wakeup.borrow().as_ref() {
             wakeup.notify();
+        }
+    }
+
+    fn receive_command(&self) -> Result<Message, mpsc::RecvError> {
+        let commands = self.commands.borrow();
+        if self.domain.borrow().is_some() {
+            handoff_recv(&commands)
+        } else {
+            commands.recv()
         }
     }
     fn callback_context(&self, callback: usize) -> *mut std::ffi::c_void {
@@ -1120,7 +1180,7 @@ impl WorkerLoop {
         }
         self.notify_wakeup();
         loop {
-            let message = match self.commands.borrow_mut().recv() {
+            let message = match self.receive_command() {
                 Ok(message) => message,
                 Err(_) => return CallbackResult::Error,
             };
@@ -1447,7 +1507,7 @@ fn serve(
         return;
     }
     loop {
-        let message = match context.commands.borrow_mut().recv() {
+        let message = match context.receive_command() {
             Ok(message) => message,
             Err(_) => break,
         };
@@ -1692,6 +1752,9 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
         }
         Operation::Progress => Value::OptionalU64(context.progress(engine)),
         Operation::Stop => {
+            if context.domain.borrow().is_some() {
+                context.pause_requested.store(1, Ordering::Release);
+            }
             cpu.stop()?;
             Value::Unit
         }
@@ -1909,6 +1972,14 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
 }
 
 impl CpuWorker {
+    fn receive_reply<T>(&self, response: &Receiver<T>) -> Result<T, mpsc::RecvError> {
+        if self.domain_adopted.get() {
+            handoff_recv(response)
+        } else {
+            response.recv()
+        }
+    }
+
     fn accounting_accessible(&self) -> bool {
         !self.running.get()
             || self.callback_depth.get() != 0
@@ -1926,8 +1997,7 @@ impl CpuWorker {
             let count = &self.rpc_counts[counter as usize];
             count.set(count.get().saturating_add(1));
         }
-        response
-            .recv()
+        self.receive_reply(&response)
             .map_err(|_| "Unicorn CPU worker reply disconnected")?
     }
     fn unit(&self, operation: Operation) -> Result<(), String> {
@@ -2234,7 +2304,7 @@ impl CpuWorker {
         }
         loop {
             let event = if wait {
-                self.events.borrow_mut().recv().map_err(|_| {
+                self.receive_reply(&self.events.borrow()).map_err(|_| {
                     ExecutionError::Backend("Unicorn CPU worker disconnected".into())
                 })?
             } else {
@@ -2389,8 +2459,8 @@ impl Cpu for CpuWorker {
         self.commands
             .send(Message::Domain { request, reply })
             .map_err(|_| "Unicorn CPU worker disconnected")?;
-        let (result, report) = response
-            .recv()
+        let (result, report) = self
+            .receive_reply(&response)
             .map_err(|_| "Unicorn CPU worker reply disconnected")?;
         self.record_domain(report);
         result

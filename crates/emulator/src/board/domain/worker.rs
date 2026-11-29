@@ -92,34 +92,46 @@ impl SharedRam {
             .checked_add(bytes as u64)
             .ok_or("DMA range overflow")?;
         while cursor < end {
-            let Some(map) = self
-                .mappings
-                .iter()
-                .find(|m| m.address <= cursor && cursor < m.address + m.size as u64)
-            else {
-                return Err(format!("no physical bus memory at {cursor:#x}"));
-            };
-            if map.permissions & permission != permission {
-                return Err(format!(
-                    "physical bus memory denies DMA access at {cursor:#x}"
-                ));
-            }
-            let physical = map.physical + (cursor - map.address);
-            let (base, backing) = self
-                .regions
-                .iter()
-                .find(|(base, b)| *base <= physical && physical < *base + b.len() as u64)
-                .ok_or("physical bus mapping has no backing")?;
-            let len = (end.min(map.address + map.size as u64) - cursor)
-                .min(*base + backing.len() as u64 - physical);
-            let pointer = unsafe { backing.as_ptr().add((physical - base) as usize) };
-            chunks.push((physical, pointer, len as usize));
-            cursor += len;
+            let (physical, pointer, len) = self.chunk(cursor, permission)?;
+            let len = len.min((end - cursor) as usize);
+            chunks.push((physical, pointer, len));
+            cursor += len as u64;
         }
         Ok(chunks)
     }
 
+    fn chunk(&self, address: u64, permission: u32) -> Result<(u64, *mut u8, usize), String> {
+        let map = self
+            .mappings
+            .iter()
+            .find(|map| map.address <= address && address < map.address + map.size as u64)
+            .ok_or_else(|| format!("no physical bus memory at {address:#x}"))?;
+        if map.permissions & permission != permission {
+            return Err(format!(
+                "physical bus memory denies DMA access at {address:#x}"
+            ));
+        }
+        let physical = map.physical + (address - map.address);
+        let (base, backing) = self
+            .regions
+            .iter()
+            .find(|(base, backing)| *base <= physical && physical < *base + backing.len() as u64)
+            .ok_or("physical bus mapping has no backing")?;
+        let len =
+            (map.address + map.size as u64 - address).min(*base + backing.len() as u64 - physical);
+        let pointer = unsafe { backing.as_ptr().add((physical - base) as usize) };
+        Ok((physical, pointer, len as usize))
+    }
+
     fn read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
+        if out.is_empty() {
+            return Ok(());
+        }
+        let (_, pointer, len) = self.chunk(address, 1)?;
+        if out.len() <= len {
+            unsafe { std::ptr::copy_nonoverlapping(pointer, out.as_mut_ptr(), out.len()) };
+            return Ok(());
+        }
         let mut offset = 0;
         for (_, pointer, len) in self.chunks(address, out.len(), 1)? {
             unsafe {
@@ -131,20 +143,33 @@ impl SharedRam {
     }
 
     fn write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let (physical, pointer, len) = self.chunk(address, 2)?;
+        if bytes.len() <= len {
+            return self.write_chunk(physical, pointer, bytes);
+        }
         let mut offset = 0;
         for (physical, pointer, len) in self.chunks(address, bytes.len(), 2)? {
-            unsafe {
-                std::ptr::copy_nonoverlapping(bytes.as_ptr().add(offset), pointer, len);
-                self.code_changed |= self.code.overlaps(pointer, len);
-                self.code.note_write(pointer, len);
-            }
-            self.exclusive
-                .lock()
-                .map_err(|_| "exclusive monitors poisoned")?
-                .written(Some((physical, len)))?;
-            self.written.push((physical, len));
+            self.write_chunk(physical, pointer, &bytes[offset..offset + len])?;
             offset += len;
         }
+        Ok(())
+    }
+
+    fn write_chunk(&mut self, physical: u64, pointer: *mut u8, bytes: &[u8]) -> Result<(), String> {
+        let len = bytes.len();
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, len);
+            self.code_changed |= self.code.overlaps(pointer, len);
+            self.code.note_write(pointer, len);
+        }
+        self.exclusive
+            .lock()
+            .map_err(|_| "exclusive monitors poisoned")?
+            .written(Some((physical, len)))?;
+        self.written.push((physical, len));
         Ok(())
     }
 
@@ -422,6 +447,12 @@ impl DomainService for WorkerDomain {
 
     fn advance(&mut self, at: Clock) -> Result<(), String> {
         self.set_clock(at);
+        if self
+            .device_deadline()
+            .is_none_or(|deadline| deadline > self.side.at.now)
+        {
+            return Ok(());
+        }
         let (domain, side) = self.parts()?;
         let result = domain.fire_due(side);
         self.take_failure()?;
@@ -658,6 +689,7 @@ impl DomainService for WorkerDomain {
                 let domain = domain
                     .downcast::<Domain>()
                     .map_err(|_| "unexpected device domain attachment")?;
+                self.side.at = domain.clock();
                 self.domain = Some(*domain);
                 Reply::Unit
             }

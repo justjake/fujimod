@@ -1,8 +1,7 @@
 use super::Entry;
 use crate::board::{Board, RunCode, State, scalar};
 use fujimod_emulator_cpu::{
-    Cpu, ExecutionError, ExecutionPolicy, Exit, MProfileAction, MProfileObservation, Register, Run,
-    arm::thumb,
+    Cpu, ExecutionError, Exit, MProfileAction, MProfileObservation, Register, Run, arm::thumb,
 };
 
 /// Check the board's scheduling and interrupt boundaries before admitting
@@ -15,7 +14,6 @@ fn admit(
     pc: u64,
     remaining: u64,
 ) -> Result<Admission, String> {
-    s.sync_threaded_domain(&board.cpus, core)?;
     if remaining == 0
         || s.scheduler_room(core) == 0
         || s.error.is_some()
@@ -25,15 +23,6 @@ fn admit(
         return Ok(Admission::Stop);
     }
     s.due(&board.cpus)?;
-    if matches!(s.domain, Some(crate::board::domain::Service::Thread(_))) {
-        let published = s.execution_policy == ExecutionPolicy::Interactive
-            && crate::board::board_loop_window(s);
-        cpu.set_domain_anchor(Some(fujimod_emulator_cpu::domain::DomainAnchor {
-            clock: s.timeline.processor_clock(core)?,
-            entries: cpu.instruction_progress().unwrap_or(0),
-            published,
-        }));
-    }
     if s.decoders.pending() || !s.released[core] || board.host_pause.get() {
         return Ok(Admission::Stop);
     }
@@ -169,7 +158,6 @@ impl Board {
             );
             let mut s = self.state.borrow_mut();
             s.sync(cpu, core)?;
-            s.sync_threaded_domain(&self.cpus, core)?;
             if s.error.is_some() {
                 break;
             }

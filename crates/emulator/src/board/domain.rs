@@ -58,9 +58,8 @@ pub(crate) struct Remote {
     wakes: Vec<usize>,
     /// Physical ranges the domain thread wrote, for the owner's next sync.
     written: Vec<(u64, usize)>,
-    /// The next domain event the owner still has to queue, as the thread
-    /// reported it.
-    next: Option<Option<u64>>,
+    /// The next domain event reported by the processor thread.
+    next: Option<u64>,
     /// Whether the domain bus allows instruction-loop windows.
     loop_window: bool,
 }
@@ -90,7 +89,7 @@ impl Remote {
             pending: Vec::new(),
             wakes: Vec::new(),
             written: Vec::new(),
-            next: None,
+            next: proxy_at,
             loop_window,
         }
     }
@@ -157,14 +156,12 @@ impl Remote {
         );
         self.wakes.extend(report.wakes);
         self.written.extend(report.written);
-        self.next = Some(report.next_event.map(|(at, _)| at));
+        self.next = report.next_event.map(|(at, _)| at);
     }
 
     /// Queue the domain's reported next event on the board timeline.
-    fn queue_proxy(&mut self, board: &mut Timeline) -> Result<(), String> {
-        let Some(at) = self.next.take() else {
-            return Ok(());
-        };
+    fn queue_proxy(&mut self, board: &mut Timeline, needed: bool) -> Result<(), String> {
+        let at = self.next.filter(|_| needed);
         if at == self.proxy_at {
             return Ok(());
         }
@@ -255,6 +252,9 @@ impl Service {
             Self::Thread(remote) => {
                 let mut domain = remote.detach()?;
                 let result = f(&mut domain, proxy);
+                remote.proxy = domain.proxy_token();
+                remote.proxy_at = domain.queued_proxy().map(|(at, _)| at);
+                remote.next = remote.proxy_at;
                 remote.attach(domain)?;
                 result
             }
@@ -440,14 +440,17 @@ impl Service {
 
     /// Merge the report a processor attached to its last run event. This is
     /// cheap: the worker already sent it with the callback.
-    pub(super) fn absorb_cpu(&mut self, cpu: &dyn fujimod_emulator_cpu::Cpu) -> bool {
+    pub(super) fn absorb_cpu(&mut self, cpu: &dyn fujimod_emulator_cpu::Cpu) -> Option<bool> {
         if let Self::Thread(remote) = self
             && let Some(report) = cpu.take_domain_report()
         {
+            let has_effects = !(report.effects.is_empty()
+                && report.wakes.is_empty()
+                && report.written.is_empty());
             remote.absorb_report(report);
-            return true;
+            return Some(has_effects);
         }
-        false
+        None
     }
 
     pub(super) fn take_external_wakes(&mut self) -> Vec<usize> {
@@ -616,12 +619,16 @@ impl Service {
 
     /// Queue a threaded domain's reported next event. An inline domain
     /// already keeps its own entry where it services the domain.
-    pub(super) fn refresh_proxy(&mut self, side: &mut Timeline) -> Result<(), String> {
+    pub(super) fn refresh_proxy(
+        &mut self,
+        side: &mut Timeline,
+        needed: bool,
+    ) -> Result<(), String> {
         match self {
             Self::Inline(_) => Ok(()),
             Self::Thread(remote) => {
                 remote.absorb();
-                remote.queue_proxy(side)
+                remote.queue_proxy(side, needed)
             }
         }
     }
@@ -979,6 +986,14 @@ impl Domain {
 
     pub(super) fn core(&self) -> usize {
         self.core
+    }
+
+    fn clock(&self) -> fujimod_emulator_cpu::Clock {
+        fujimod_emulator_cpu::Clock {
+            now: self.timeline.now(),
+            phase: self.timeline.phase(),
+            ratio: self.timeline.ratio(),
+        }
     }
 
     pub(super) fn name(&self) -> &str {

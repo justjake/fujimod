@@ -196,10 +196,11 @@ impl Board {
                 budget as u64,
                 boundary,
             );
-            epoch.inline = cores
-                .iter()
-                .copied()
-                .find(|&core| !self.cpus[core].features().asynchronous_runs);
+            epoch.inline = cores.iter().copied().find(|&core| {
+                let cpu = &*self.cpus[core];
+                !cpu.features().asynchronous_runs
+                    || mprofile_batches(cpu) && !state.domain_thread(core)
+            });
             state.parallel = Some(epoch);
             state.code_run = RunCode::Unknown;
         }
@@ -253,7 +254,7 @@ impl Board {
             }
             let threaded = mprofile.filter(|&core| self.state.borrow().domain_thread(core));
             if let Some(core) = inline.or(threaded) {
-                self.prepare_inline_mprofile(core)?;
+                self.prepare_batched_mprofile(core)?;
                 let result = self.paced_segment(cores, inline, threaded, quantum);
                 let mut state = self.state.borrow_mut();
                 state.end_code_slice(&*self.cpus[core], core);
@@ -343,11 +344,16 @@ impl Board {
     }
 
     /// Start one asynchronous core's turn.
-    fn start_turn(&self, state: &mut State, core: usize, room: u64) -> Result<Entry, String> {
+    fn start_turn(
+        &self,
+        state: &mut State,
+        core: usize,
+        room: u64,
+    ) -> Result<Option<Entry>, String> {
         let (pc, start_instructions, boundary, request) = self.prepare_turn(state, core, room)?;
         let engine_run = fujimod_perf::engine_run(u8::try_from(core).unwrap_or(u8::MAX), true);
-        match self.cpus[core].start_run(request) {
-            Ok(token) => Ok(Entry {
+        match self.cpus[core].try_start_run(request) {
+            Ok(Some(token)) => Ok(Some(Entry {
                 core,
                 pc,
                 token,
@@ -363,7 +369,11 @@ impl Board {
                 data_fault: false,
                 thumb_settled: false,
                 exit: None,
-            }),
+            })),
+            Ok(None) => {
+                engine_run.cancel();
+                Ok(None)
+            }
             Err(e) => {
                 engine_run.cancel();
                 Err(e.to_string())
@@ -443,12 +453,10 @@ impl Board {
         false
     }
 
-    /// One segment with an inline M-profile core. Its peers run turns of at
-    /// most one quantum past the slowest peer on their own threads; between
-    /// the owner's short batches of the inline core, the owner restarts
-    /// each peer whose turn ended. The inline core runs to the epoch limit,
-    /// as in an ordered slice. A peer callback pauses every peer and is
-    /// served between batches; a core that waits or stops ends the segment.
+    /// Run bounded turns beside a batched M-profile processor. The peers
+    /// pace each other, and the processor with a local domain reports its
+    /// effects at turn boundaries. Shared state changes that need a barrier
+    /// park the other processors before the owner applies them.
     fn paced_segment(
         &mut self,
         cores: &[usize],
@@ -456,15 +464,15 @@ impl Board {
         threaded: Option<usize>,
         quantum: usize,
     ) -> Result<(), String> {
-        let peers: Vec<usize> = cores
+        let paced_peers: Vec<usize> = cores
             .iter()
             .copied()
-            .filter(|&core| Some(core) != inline)
+            .filter(|&core| Some(core) != inline && Some(core) != threaded)
             .collect();
-        let paced_peers = peers
+        let peers = paced_peers
             .iter()
             .copied()
-            .filter(|&core| Some(core) != threaded)
+            .chain(threaded)
             .collect::<Vec<_>>();
         let mut entries: Vec<Entry> = Vec::with_capacity(peers.len());
         let mut error = None;
@@ -487,6 +495,7 @@ impl Board {
         let mut inline_failed = false;
         // A peer callback, failure or host stop: pause and serve; no new turns.
         let mut barrier = false;
+        let mut retry_at_barrier = false;
         // A core waits or left its release: finish the running turns.
         let mut ending = false;
         loop {
@@ -538,7 +547,12 @@ impl Board {
             let quiesce = entries
                 .iter()
                 .any(|entry| !self.cpus[entry.core].runs_beside_peers());
-            if !barrier && (quiesce || error.is_some() || entries.iter().any(Entry::stops_peers)) {
+            if !barrier
+                && (retry_at_barrier
+                    || quiesce
+                    || error.is_some()
+                    || entries.iter().any(Entry::stops_peers))
+            {
                 barrier = true;
                 for entry in entries.iter_mut().filter(|entry| !entry.done) {
                     entry.interrupted_by_scheduler = true;
@@ -621,9 +635,13 @@ impl Board {
                             continue;
                         }
                         match self.start_turn(&mut state, core, room) {
-                            Ok(entry) => {
+                            Ok(Some(entry)) => {
                                 entries.push(entry);
                                 running = true;
+                            }
+                            Ok(None) => {
+                                retry_at_barrier = true;
+                                break;
                             }
                             Err(e) => {
                                 error.get_or_insert(e);
@@ -632,6 +650,9 @@ impl Board {
                         }
                     }
                 }
+            }
+            if retry_at_barrier {
+                continue;
             }
             if let Some(inline) = inline
                 && !inline_done
@@ -724,9 +745,8 @@ impl Board {
         error.map_or(Ok(()), Err)
     }
 
-    /// Prepare the inline M-profile core as an ordered slice would: the
-    /// owner executes it between serving its peers' callbacks.
-    fn prepare_inline_mprofile(&mut self, core: usize) -> Result<(), String> {
+    /// Prepare the architectural controller and translations before a window.
+    fn prepare_batched_mprofile(&mut self, core: usize) -> Result<(), String> {
         self.sync_store_hook(core)?;
         let mut state = self.state.borrow_mut();
         let cpu = &*self.cpus[core];

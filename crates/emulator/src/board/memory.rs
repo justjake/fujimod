@@ -496,11 +496,20 @@ impl Memory {
         let pointer = NonNull::new(unsafe { backing.as_ptr().add((physical - base) as usize) })
             .ok_or("domain write has a null backing pointer")?;
         self.mark(pointer, bytes)?;
+        let mut notified_vm = false;
         unsafe {
             for (core, cpu) in cpus.iter().enumerate() {
-                if core != owner {
-                    cpu.backing_written(physical, pointer, bytes)?;
+                if core == owner {
+                    continue;
                 }
+                // The domain worker shares one HVF VM with its A-profile
+                // peers. Its backing notification invalidates the shared VM
+                // range once, regardless of the number of mapped vCPUs.
+                if cpu.features().shared_physical_maps && std::mem::replace(&mut notified_vm, true)
+                {
+                    continue;
+                }
+                cpu.backing_written(physical, pointer, bytes)?;
             }
         }
         Ok(())
@@ -696,6 +705,7 @@ impl Memory {
             let (physical, pointer, len) = chunk?;
             on_range(physical, len);
             self.mark(pointer, len)?;
+            let changes_code = self.code_tracker.overlaps(pointer.as_ptr(), len);
             unsafe {
                 if matches!(access, Access::Write)
                     && let Some(coherence) = &self.coherence
@@ -707,7 +717,9 @@ impl Memory {
                 std::ptr::copy_nonoverlapping(bytes.as_ptr().add(offset), pointer.as_ptr(), len);
                 self.code_tracker.note_write(pointer.as_ptr(), len);
                 for cpu in cpus {
-                    cpu.backing_written(physical, pointer, len)?;
+                    if changes_code || !cpu.owns_domain_thread() {
+                        cpu.backing_written(physical, pointer, len)?;
+                    }
                 }
             }
             domain

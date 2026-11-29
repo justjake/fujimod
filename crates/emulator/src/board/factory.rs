@@ -82,6 +82,7 @@ pub struct Options {
     ram_fill: Option<u8>,
     coherence: Option<CoherenceOptions>,
     unicorn_workers: Option<bool>,
+    mprofile_domain_worker: bool,
 }
 
 impl Options {
@@ -93,6 +94,7 @@ impl Options {
             ram_fill: None,
             coherence: None,
             unicorn_workers: None,
+            mprofile_domain_worker: false,
         }
     }
 
@@ -124,6 +126,12 @@ impl Options {
     /// windows, instead of `FUJIMOD_UNICORN_WORKERS` deciding.
     pub fn with_unicorn_workers(mut self, on: bool) -> Self {
         self.unicorn_workers = Some(on);
+        self
+    }
+
+    /// Construct the M-profile processor on a thread that can own its devices.
+    pub fn with_mprofile_domain_worker(mut self, on: bool) -> Self {
+        self.mprofile_domain_worker = on;
         self
     }
 }
@@ -680,7 +688,12 @@ impl Graph {
             ram.all_code_writers_report &= !engines.unicorn_workers;
         }
         let memory = fujimod_emulator_cpu_unicorn::memory::Memory::default();
-        let domain_core = domain.as_ref().map(|attachment| attachment.core);
+        let domain_core = domain
+            .as_ref()
+            .filter(|_| {
+                options.mprofile_domain_worker && self.decoders.is_empty() && coherence.is_none()
+            })
+            .map(|attachment| attachment.core);
         let cpus = self
             .processors
             .iter()

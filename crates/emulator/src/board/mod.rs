@@ -2004,6 +2004,14 @@ impl Board {
             s.park();
             s.due(&self.cpus)?;
             s.push_pins(&self.cpus)?;
+            s.refresh_domain_proxy()?;
+            if s.timeline
+                .next_event()
+                .is_some_and(|event| event.at <= s.timeline.now())
+            {
+                s.due(&self.cpus)?;
+                s.push_pins(&self.cpus)?;
+            }
             // Clock inputs advance with each processor's own execution and
             // idle time, including for parked peers. Host counter inspection
             // never drives an update.
@@ -3700,6 +3708,7 @@ impl State {
             let at = if self.released[core] {
                 self.mprofile[core]
                     .as_ref()
+                    .filter(|_| self.waiting[core] || !self.domain_thread(core))
                     .map(|p| p.lock().next_deadline())
                     .transpose()?
                     .flatten()
@@ -3726,7 +3735,7 @@ impl State {
             if let Some(at) = at {
                 self.timeline.schedule(
                     Target::ProcessorDeadline(core),
-                    at,
+                    at.max(self.timeline.now()),
                     self.processor_generations[core],
                 )?;
             }
@@ -3907,12 +3916,28 @@ impl State {
             matches!(service, domain::Service::Thread(_)) && service.core() == core
         })
     }
+    fn refresh_domain_proxy(&mut self) -> Result<(), String> {
+        if let Some(core) = self.domain.as_ref().map(domain::Service::core) {
+            // Local deadlines can stay on the worker during a solo turn.
+            // The board still needs a wakeup for a parked domain and a
+            // boundary when a peer can access the domain's devices.
+            let needs_proxy =
+                !self.released[core] || self.waiting[core] || self.runnable_peer(core);
+            let domain = self.domain.as_mut().unwrap();
+            domain.refresh_proxy(&mut self.timeline, needs_proxy)?;
+        }
+        Ok(())
+    }
     fn sync_threaded_domain(&mut self, cpus: &[Rc<dyn Cpu>], core: usize) -> Result<(), String> {
         if let Some(domain) = self.domain.as_mut()
             && domain.core() == core
-            && domain.absorb_cpu(&*cpus[core])
+            && let Some(has_effects) = domain.absorb_cpu(&*cpus[core])
         {
-            self.relay_domain_links(cpus)?;
+            if has_effects {
+                self.relay_domain_links(cpus)?;
+            } else {
+                self.refresh_domain_proxy()?;
+            }
         }
         Ok(())
     }
@@ -4007,9 +4032,7 @@ impl State {
             }
         }
         self.apply_domain_effects(cpus)?;
-        if let Some(domain) = self.domain.as_mut() {
-            domain.refresh_proxy(&mut self.timeline)?;
-        }
+        self.refresh_domain_proxy()?;
         self.refresh_deadlines()?;
         Ok(())
     }

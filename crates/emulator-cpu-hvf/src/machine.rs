@@ -176,9 +176,17 @@ impl Machine {
     /// Install stage-2 protections before entering a native run. Every guest
     /// mapping of a watched backing page must fault, including writable aliases.
     pub(super) fn sync_code_watches(&self, tracker: &CodeTracker) -> Result<(), String> {
+        if self.try_sync_code_watches(tracker)? {
+            Ok(())
+        } else {
+            Err("HVF code watches require parked vCPUs".into())
+        }
+    }
+
+    pub(super) fn try_sync_code_watches(&self, tracker: &CodeTracker) -> Result<bool, String> {
         let revision = tracker.watch_revision();
         if revision == 0 {
-            return Ok(());
+            return Ok(true);
         }
         let maps = self.maps.lock().map_err(|_| "HVF maps poisoned")?;
         let mut watches = self
@@ -186,12 +194,15 @@ impl Machine {
             .lock()
             .map_err(|_| "HVF code watches poisoned")?;
         if watches.revision == Some(revision) {
-            return Ok(());
+            return Ok(true);
         }
-        let _parked = self
-            .native_execution
-            .try_write()
-            .map_err(|_| "HVF code watches require parked vCPUs")?;
+        let _parked = match self.native_execution.try_write() {
+            Ok(parked) => parked,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err("HVF native execution poisoned".into());
+            }
+        };
         let mut backing_pages = BTreeSet::new();
         tracker.watched_pages(|page| {
             backing_pages.insert(page & !(PAGE - 1));
@@ -212,7 +223,7 @@ impl Machine {
             }
         }
         watches.revision = Some(revision);
-        Ok(())
+        Ok(true)
     }
 
     /// Whether the installed protections match the tracker, so a run can

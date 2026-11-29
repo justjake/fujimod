@@ -1182,6 +1182,7 @@ fn run_window(options: Boot) -> Result<Outcome, String> {
         application_plan: options.application_plan.clone(),
         cards: options.named_cards(),
         discovery: options.run.discovery,
+        execution_policy: ExecutionPolicy::Exact,
         sd_card_transfer_ticks: None,
         card_layout: None,
         card_initialization_fault: None,

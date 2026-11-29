@@ -367,6 +367,13 @@ impl CoreShared {
     }
 
     fn observe_memory(&self, access: Access, addr: u32, size: i32, value: i64) {
+        if self.thumb_only
+            && access == Access::Write
+            && self.store_gate.borrow().is_some()
+            && !self.stores_observed()
+        {
+            return;
+        }
         type Observer = (unsafe fn(Access, u64, i32, i64, *mut c_void), *mut c_void);
         // A callback may install or remove hooks, so collect the matching
         // observers before calling any. Every store takes this path: keep the
