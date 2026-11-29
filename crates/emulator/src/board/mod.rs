@@ -281,7 +281,9 @@ impl StoreObserverCounters {
 }
 
 struct State {
-    continuation: Rc<RefCell<continuation::Stops>>,
+    /// Shared with the bus that watches device publications, so it may move
+    /// with a domain to the processor thread that services it.
+    continuation: std::sync::Arc<std::sync::Mutex<continuation::Stops>>,
     host_pause: Rc<Cell<bool>>,
     execution_policy: ExecutionPolicy,
     // Host computation preference; absent from fingerprints and keyframes.
@@ -291,7 +293,7 @@ struct State {
     power_off: bool,
     memory: Rc<memory::Memory>,
     bus: Bus,
-    domain: Option<domain::Domain>,
+    domain: Option<domain::Service>,
     timeline: Timeline,
     interrupts: Option<InterruptMap>,
     core_interrupts: Vec<Option<CoreInterruptMap>>,
@@ -457,7 +459,7 @@ const DOMAIN_SOURCE: usize = 1 << (usize::BITS - 1);
 /// part of its physical page.
 fn bus_fast_reads(
     bus: &bus::Bus,
-    domain: Option<&domain::Domain>,
+    domain: Option<&domain::Service>,
     physical: u64,
     bytes: usize,
 ) -> Vec<(u64, fujimod_emulator_devices::bus::FastReadValue)> {
@@ -468,7 +470,7 @@ fn bus_fast_reads(
         reads.extend(bus.fast_reads(physical, bytes));
     }
     if let Some(domain) = domain.filter(|_| !in_shared) {
-        reads.extend(domain.bus().fast_reads(physical, bytes));
+        reads.extend(domain.fast_reads(physical, bytes));
     }
     reads.sort_by_key(|(offset, _)| *offset);
     reads
@@ -529,7 +531,7 @@ fn board_loop_window(state: &State) -> bool {
         && state
             .domain
             .as_ref()
-            .is_none_or(|domain| domain.bus().loop_window())
+            .is_none_or(|domain| domain.loop_window())
 }
 
 /// Why a core's on-demand store hook is installed.
@@ -744,9 +746,86 @@ impl Board {
         let ratio = state.timeline.ratio();
         let mut domain = domain::Domain::new(seed, core, start, ratio)?;
         domain.synchronize_proxy(&mut state.timeline)?;
-        state.domain = Some(domain);
+        state.domain = Some(domain::Service::inline(domain));
         self.devices = slots;
         Ok(())
+    }
+    /// Move the device domain onto its processor's execution thread when that
+    /// backend owns devices there. Boards whose processor cannot own a domain
+    /// keep serving it from this thread.
+    pub fn adopt_domain_thread(&mut self) -> Result<(), String> {
+        let Some(service) = self.state.borrow_mut().domain.take() else {
+            return Ok(());
+        };
+        let domain::Service::Inline(domain) = service else {
+            self.state.borrow_mut().domain = Some(service);
+            return Ok(());
+        };
+        let core = domain.core();
+        let windows = self.domain_windows(core, &domain);
+        // Per-access owner harnesses read every device access as it happens;
+        // a device list on another thread keeps those accesses away from them.
+        let adopt = self
+            .cpus
+            .get(core)
+            .is_some_and(|cpu| cpu.owns_domain_thread())
+            && !windows.is_empty()
+            && !domain.bus().has_host_requests()
+            && {
+                let state = self.state.borrow();
+                state.device_guard.is_none() && state.access_histogram.is_none()
+            };
+        if !adopt {
+            self.state.borrow_mut().domain = Some(domain::Service::inline(*domain));
+            return Ok(());
+        }
+        let at = self.state.borrow().timeline.processor_clock(core)?;
+        let entries = self.cpus[core].instruction_progress().unwrap_or(0);
+        let meta = domain::RemoteMeta::of(&domain);
+        let ram = domain::worker::SharedRam::view(&self.physical_memory);
+        let worker = domain::worker::WorkerDomain::new(*domain, ram, &windows, at);
+        self.cpus[core].set_domain_anchor(Some(fujimod_emulator_cpu::domain::DomainAnchor {
+            clock: at,
+            entries,
+            published: false,
+        }));
+        self.cpus[core].adopt_domain(Box::new(worker), windows, core)?;
+        let channel = Box::new(std::rc::Rc::downgrade(&self.cpus[core]));
+        self.state.borrow_mut().domain = Some(domain::Service::Thread(Box::new(
+            domain::Remote::new(meta, channel),
+        )));
+        Ok(())
+    }
+    /// The processor's mapped pages that physical domain windows own.
+    fn domain_windows(
+        &self,
+        core: usize,
+        domain: &domain::Domain,
+    ) -> Vec<fujimod_emulator_cpu::domain::DomainWindow> {
+        let ranges = domain.bus().declared_ranges();
+        self.mmio
+            .iter()
+            .filter(|&&(owner, _, bytes, physical)| {
+                owner == core
+                    && ranges
+                        .iter()
+                        .any(|&(lo, hi)| physical < hi && lo < physical + bytes as u64)
+            })
+            .map(|&(_, address, bytes, physical)| {
+                let published = self
+                    .bindings
+                    .iter()
+                    .find(|binding| binding.core == core && binding.base == physical)
+                    .map(|binding| binding.published_reads.clone())
+                    .unwrap_or_default();
+                fujimod_emulator_cpu::domain::DomainWindow {
+                    address,
+                    physical,
+                    bytes: bytes as u64,
+                    published,
+                }
+            })
+            .collect()
     }
     /// Take device work that paused guest execution for an external async host
     /// operation. Each request is paired with its owning device index.
@@ -774,7 +853,7 @@ impl Board {
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(domain) = &mut state.domain {
             let name = domain.name().to_owned();
-            for (device, request) in domain.bus_mut().take_host_requests() {
+            for (device, request) in domain.take_host_requests() {
                 requests.push((
                     self.global_device(Some(&name), device)
                         .ok_or("host request from an unmapped device")?,
@@ -936,7 +1015,8 @@ impl Board {
         let store_observer =
             execution_counters_enabled.then(|| vec![StoreObserverCounters::default(); n]);
         let callback_service_time = execution_counters_enabled.then(|| callback_timing::new(n));
-        let continuation = Rc::new(RefCell::new(continuation::Stops::default()));
+        let continuation =
+            std::sync::Arc::new(std::sync::Mutex::new(continuation::Stops::default()));
         let host_pause = Rc::new(Cell::new(false));
         let state = Rc::new(RefCell::new(State {
             continuation,
@@ -1544,14 +1624,11 @@ impl Board {
             let now = s.timeline.now();
             match slot.domain {
                 None => f(s.bus.device_mut::<T>(slot.device)?, now)?,
-                Some(_) => f(
-                    s.domain
-                        .as_mut()
-                        .ok_or("device belongs to an absent domain")?
-                        .bus_mut()
-                        .device_mut::<T>(slot.device)?,
-                    now,
-                )?,
+                Some(_) => s
+                    .domain
+                    .as_mut()
+                    .ok_or("device belongs to an absent domain")?
+                    .with_device_inputs::<T, R>(slot.device, |device, _| f(device, now))?,
             }
         };
         self.inputs_changed(id)?;
@@ -1567,12 +1644,11 @@ impl Board {
         let state = self.state.borrow();
         match slot.domain {
             None => Ok(f(state.bus.device::<T>(slot.device)?)),
-            Some(_) => Ok(f(state
+            Some(_) => state
                 .domain
                 .as_ref()
                 .ok_or("device belongs to an absent domain")?
-                .bus()
-                .device::<T>(slot.device)?)),
+                .with_device::<T, R>(slot.device, f),
         }
     }
     pub fn configure_core_interrupts(
@@ -1871,7 +1947,7 @@ impl Board {
                 .borrow()
                 .domain
                 .as_ref()
-                .is_none_or(|domain| !domain.bus().has_host_requests())
+                .is_none_or(|domain| !domain.has_host_requests())
         {
             self.host_pause.set(false);
         }
@@ -1933,7 +2009,7 @@ impl Board {
             if let Some(error) = s.error.take() {
                 return Err(error);
             }
-            if s.continuation.borrow().fired
+            if continuation::lock(&s.continuation).fired
                 || self.host_pause.get()
                 || self.isolated_core.get().is_some_and(|core| s.waiting[core])
             {
@@ -2361,7 +2437,7 @@ impl Board {
                 entered,
                 budget as u64,
                 boundary,
-                s.continuation.borrow().fired || self.host_pause.get(),
+                continuation::lock(&s.continuation).fired || self.host_pause.get(),
                 false,
                 false,
             );
@@ -3792,7 +3868,7 @@ impl State {
     fn with_domain_host<T>(
         &mut self,
         cpus: &[Rc<dyn Cpu>],
-        f: impl FnOnce(&mut Services<'_>, &mut domain::Domain) -> Result<T, String>,
+        f: impl FnOnce(&mut Services<'_>, &mut domain::Service) -> Result<T, String>,
     ) -> Result<T, String> {
         let mut domain = self.domain.take().ok_or("board has no device domain")?;
         let result = self.with_host(cpus, |_bus, host| f(host, &mut domain));
@@ -3803,10 +3879,19 @@ impl State {
         self.with_domain_host(cpus, |host, domain| domain.fire_due(host))
     }
     fn apply_domain_effects(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
+        let written = self
+            .domain
+            .as_mut()
+            .map(|domain| domain.take_written())
+            .unwrap_or_default();
+        for (physical, bytes) in written {
+            self.memory
+                .note_domain_write(cpus, &self.exclusive, physical, bytes)?;
+        }
         let effects = self
             .domain
             .as_mut()
-            .map(domain::Domain::take_pending)
+            .map(|domain| domain.take_pending())
             .unwrap_or_default();
         if effects.is_empty() {
             return Ok(());
@@ -3819,6 +3904,23 @@ impl State {
                     domain::PendingEffect::Reset { core, asserted } => {
                         host.reset_core(core, asserted)?;
                     }
+                    domain::PendingEffect::RaiseIrq { core, line } => {
+                        host.raise_irq(core, line)?;
+                    }
+                    domain::PendingEffect::CoreIrq { core, line, level } => {
+                        host.set_core_irq(core, line, level)?;
+                    }
+                    domain::PendingEffect::SelectMemory { decoder, choice } => {
+                        host.select_memory(decoder, choice)?;
+                    }
+                    domain::PendingEffect::Pause => host.request_pause()?,
+                    domain::PendingEffect::PowerOff => host.power_off()?,
+                    domain::PendingEffect::Scanout(frame) => host.scanout(frame)?,
+                    domain::PendingEffect::OutputStatus { output, state } => {
+                        host.output_status(output, state)?;
+                    }
+                    domain::PendingEffect::Record(record) => host.record(record),
+                    domain::PendingEffect::Log(line) => host.log(&line),
                 }
             }
             Ok(())
@@ -3848,7 +3950,7 @@ impl State {
             let domain_wakes = self
                 .domain
                 .as_mut()
-                .map(domain::Domain::take_external_wakes)
+                .map(|domain| domain.take_external_wakes())
                 .unwrap_or_default();
             if !domain_wakes.is_empty() {
                 let domain = self.domain.take().ok_or("board lost its device domain")?;
@@ -3869,6 +3971,9 @@ impl State {
             }
         }
         self.apply_domain_effects(cpus)?;
+        if let Some(domain) = self.domain.as_mut() {
+            domain.refresh_proxy(&mut self.timeline)?;
+        }
         self.refresh_deadlines()?;
         Ok(())
     }
@@ -4225,7 +4330,7 @@ impl State {
     /// bus owns it.
     fn poll_stable(&self, address: u64, size: u8) -> bool {
         match &self.domain {
-            Some(domain) if domain.owns(address, size) => domain.bus().poll_stable(address, size),
+            Some(domain) if domain.owns(address, size) => domain.poll_stable(address, size),
             _ => self.bus.poll_stable(address, size),
         }
     }
@@ -4237,7 +4342,7 @@ impl State {
             .is_some_and(|domain| domain.owns(address, size));
         if in_domain {
             if let Some(domain) = self.domain.as_mut() {
-                domain.bus_mut().left_out_reads(address, size, count);
+                domain.left_out_reads(address, size, count);
             }
             return;
         }
@@ -4262,7 +4367,7 @@ impl State {
             .domain
             .as_ref()
             .is_some_and(|domain| domain.owns(address, size))
-            && self.domain.as_ref().map(domain::Domain::core) == Some(binding.core)
+            && self.domain.as_ref().map(|domain| domain.core()) == Some(binding.core)
         {
             return self.access_domain_owner(cpus, binding, address, size, value);
         }

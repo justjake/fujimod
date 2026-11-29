@@ -74,8 +74,9 @@ enum Access {
 }
 #[derive(Default)]
 pub struct Memory {
-    pub(super) continuation: RefCell<Option<std::rc::Weak<RefCell<super::continuation::Stops>>>>,
-    regions: Vec<(u64, Backing)>,
+    pub(super) continuation:
+        RefCell<Option<std::sync::Weak<std::sync::Mutex<super::continuation::Stops>>>>,
+    regions: Vec<(u64, std::sync::Arc<Backing>)>,
     mappings: RefCell<Vec<BusMapping>>,
     trackers: Vec<fujimod_emulator_cpu::memory::pages::Tracker>,
     coherence: Option<CoherenceDomain>,
@@ -382,8 +383,19 @@ impl Memory {
         Err("dirty write has no physical backing".into())
     }
 
-    pub fn new(
-        mut regions: Vec<(u64, Backing)>,
+    pub fn new(regions: Vec<(u64, Backing)>, mappings: Vec<BusMapping>) -> Result<Self, String> {
+        Self::new_shared(
+            regions
+                .into_iter()
+                .map(|(base, backing)| (base, std::sync::Arc::new(backing)))
+                .collect(),
+            mappings,
+        )
+    }
+
+    /// The same memory, with regions the processor threads can share.
+    pub fn new_shared(
+        mut regions: Vec<(u64, std::sync::Arc<Backing>)>,
         mut mappings: Vec<BusMapping>,
     ) -> Result<Self, String> {
         regions.sort_by_key(|r| r.0);
@@ -453,8 +465,48 @@ impl Memory {
             *slot = None;
         }
     }
-    pub(super) fn regions(&self) -> &[(u64, Backing)] {
+    pub(super) fn regions(&self) -> &[(u64, std::sync::Arc<Backing>)] {
         &self.regions
+    }
+
+    /// The physical DMA windows, as a processor thread sees them.
+    pub(super) fn bus_mappings(&self) -> Vec<BusMapping> {
+        self.mappings.borrow().clone()
+    }
+
+    /// Apply page and cache notifications for RAM a domain thread wrote.
+    ///
+    /// The domain thread already copied the bytes; this brings the owner's
+    /// page trackers, processor backings and exclusive monitors to the same
+    /// view at the synchronization boundary.
+    pub(super) fn note_domain_write(
+        &self,
+        cpus: &[Rc<dyn Cpu>],
+        exclusive: &exclusive::Shared,
+        physical: u64,
+        bytes: usize,
+    ) -> Result<(), String> {
+        let (base, backing) = self
+            .regions
+            .iter()
+            .find(|(base, backing)| {
+                *base <= physical && physical + bytes as u64 <= *base + backing.len() as u64
+            })
+            .ok_or("domain write has no physical backing")?;
+        let pointer = NonNull::new(unsafe { backing.as_ptr().add((physical - base) as usize) })
+            .ok_or("domain write has a null backing pointer")?;
+        self.mark(pointer, bytes)?;
+        unsafe {
+            self.code_tracker.note_write(pointer.as_ptr(), bytes);
+            for cpu in cpus {
+                cpu.backing_written(physical, pointer, bytes)?;
+            }
+        }
+        exclusive
+            .lock()
+            .map_err(|_| "exclusive monitors poisoned")?
+            .written(Some((physical, bytes)))?;
+        Ok(())
     }
     pub(super) fn backing_chunks(
         &self,
@@ -705,13 +757,15 @@ impl Memory {
             .continuation
             .borrow()
             .as_ref()
-            .and_then(std::rc::Weak::upgrade)
+            .and_then(std::sync::Weak::upgrade)
         {
             let mut offset = 0;
             for (physical, _, len) in self.chunks(address, bytes.len(), Access::Host)?.flatten() {
-                stops
-                    .borrow_mut()
-                    .store(None, physical, &bytes[offset..offset + len]);
+                super::continuation::lock(&stops).store(
+                    None,
+                    physical,
+                    &bytes[offset..offset + len],
+                );
                 offset += len;
             }
         }

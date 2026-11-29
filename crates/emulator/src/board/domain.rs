@@ -1,20 +1,769 @@
 //! A device domain serviced beside the shared board bus.
+pub(super) mod worker;
+
 use super::Services;
 use super::bus::{Bus, BusLink, DeviceSlot, GraphBuses};
 use fujimod_emulator_cpu::FastMmioRead;
 use fujimod_emulator_cpu::timeline::{Ratio, Target, Timeline};
 use fujimod_emulator_devices::{Host, Record};
 use serde_json::Value;
+use std::any::Any;
 use std::collections::BTreeMap;
 
-/// A board effect a domain recorded for the next board synchronization.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PendingEffect {
-    Irq { line: u32, level: bool },
-    Pulse { line: u32 },
-    Reset { core: usize, asserted: bool },
+/// The board's side of a domain that may run on another thread.
+pub(crate) enum Service {
+    /// The domain is serviced on the board's own thread.
+    Inline(Box<Domain>),
+    /// The domain is serviced on its processor's thread.
+    Thread(Box<Remote>),
 }
 
+/// The owner's link to a domain on a processor thread.
+pub(super) trait Channel {
+    fn request(&self, request: Box<dyn Any + Send>) -> Result<Box<dyn Any + Send>, String>;
+    fn notice(&self, notice: Box<dyn Any + Send>) -> Result<(), String>;
+    fn report(&self) -> Option<fujimod_emulator_cpu::domain::DomainReport>;
+}
+
+impl Channel for std::rc::Weak<dyn fujimod_emulator_cpu::Cpu> {
+    fn request(&self, request: Box<dyn Any + Send>) -> Result<Box<dyn Any + Send>, String> {
+        self.upgrade()
+            .ok_or("device domain processor is gone")?
+            .domain_request(request)
+    }
+    fn notice(&self, notice: Box<dyn Any + Send>) -> Result<(), String> {
+        self.upgrade()
+            .ok_or("device domain processor is gone")?
+            .domain_notice(notice)
+    }
+    fn report(&self) -> Option<fujimod_emulator_cpu::domain::DomainReport> {
+        self.upgrade()?.take_domain_report()
+    }
+}
+
+/// A domain the board reaches only through its processor's thread.
+pub(crate) struct Remote {
+    channel: Box<dyn Channel>,
+    name: String,
+    core: usize,
+    /// Windows this domain owns on the physical bus, sorted.
+    ranges: Vec<(u64, u64)>,
+    /// Fast reads the domain bus declares, with absolute addresses.
+    fast: Vec<(u64, fujimod_emulator_devices::bus::FastReadValue)>,
+    /// Domain device to shared bus device it wakes.
+    outbound: BTreeMap<usize, Vec<usize>>,
+    proxy: u64,
+    proxy_at: Option<u64>,
+    pending: Vec<PendingEffect>,
+    wakes: Vec<usize>,
+    /// Physical ranges the domain thread wrote, for the owner's next sync.
+    written: Vec<(u64, usize)>,
+    /// The next domain event the owner still has to queue, as the thread
+    /// reported it.
+    next: Option<u64>,
+    /// Whether the domain bus allows instruction-loop windows.
+    loop_window: bool,
+}
+
+impl Remote {
+    /// Take over a domain built on the board's thread.
+    pub(super) fn new(meta: RemoteMeta, channel: Box<dyn Channel>) -> Self {
+        let RemoteMeta {
+            name,
+            core,
+            ranges,
+            fast,
+            loop_window,
+            outbound,
+            proxy,
+            proxy_at,
+        } = meta;
+        Self {
+            channel,
+            name,
+            core,
+            ranges,
+            fast,
+            outbound,
+            proxy,
+            proxy_at,
+            pending: Vec::new(),
+            wakes: Vec::new(),
+            written: Vec::new(),
+            next: None,
+            loop_window,
+        }
+    }
+
+    fn request(&mut self, request: worker::Request) -> Result<worker::Reply, String> {
+        let reply = self.channel.request(Box::new(request))?;
+        reply
+            .downcast::<worker::Reply>()
+            .map(|reply| *reply)
+            .map_err(|_| "unexpected device domain reply".into())
+    }
+
+    /// Ask the processor thread for the device list.
+    fn take(&self) -> Result<Domain, String> {
+        let reply = self.channel.request(Box::new(worker::Request::Detach))?;
+        match *reply
+            .downcast::<worker::Reply>()
+            .map_err(|_| "unexpected device domain reply")?
+        {
+            worker::Reply::Domain(domain) => domain
+                .downcast::<Domain>()
+                .map(|domain| *domain)
+                .map_err(|_| "unexpected device domain attachment".into()),
+            _ => Err("device domain did not hand over its devices".into()),
+        }
+    }
+
+    /// Hand the device list back.
+    fn give(&self, domain: Domain) -> Result<(), String> {
+        let reply = self.channel.request(Box::new(worker::Request::Attach(
+            Box::new(domain) as Box<dyn Any + Send>
+        )))?;
+        match *reply
+            .downcast::<worker::Reply>()
+            .map_err(|_| "unexpected device domain reply")?
+        {
+            worker::Reply::Unit => Ok(()),
+            _ => Err("device domain refused its devices".into()),
+        }
+    }
+
+    fn detach(&mut self) -> Result<Domain, String> {
+        self.take()
+    }
+
+    fn attach(&mut self, domain: Domain) -> Result<(), String> {
+        self.give(domain)
+    }
+
+    /// Absorb what the processor thread reported since the owner last looked.
+    fn absorb(&mut self) {
+        if let Some(report) = self.channel.report() {
+            self.absorb_report(report);
+        }
+    }
+
+    fn absorb_report(&mut self, report: fujimod_emulator_cpu::domain::DomainReport) {
+        self.pending.extend(
+            report
+                .effects
+                .into_iter()
+                .filter_map(|effect| effect.downcast::<PendingEffect>().ok())
+                .map(|effect| *effect),
+        );
+        self.wakes.extend(report.wakes);
+        self.written.extend(report.written);
+        if let Some((at, token)) = report.next_event {
+            self.proxy = token;
+            self.next = Some(at);
+        }
+    }
+
+    /// Queue the domain's reported next event on the board timeline.
+    fn queue_proxy(&mut self, board: &mut dyn Proxy) -> Result<(), String> {
+        let Some(at) = self.next.take() else {
+            return Ok(());
+        };
+        if Some(at) == self.proxy_at {
+            return Ok(());
+        }
+        if self.proxy_at.is_some_and(|live| at > live) {
+            board.cancel_proxy();
+        }
+        self.proxy_at = Some(at);
+        board.schedule_proxy(at, self.proxy)?;
+        Ok(())
+    }
+}
+
+/// What the owner keeps of a domain that moves to its processor thread.
+pub(super) struct RemoteMeta {
+    name: String,
+    core: usize,
+    ranges: Vec<(u64, u64)>,
+    fast: Vec<(u64, fujimod_emulator_devices::bus::FastReadValue)>,
+    loop_window: bool,
+    outbound: BTreeMap<usize, Vec<usize>>,
+    proxy: u64,
+    proxy_at: Option<u64>,
+}
+impl RemoteMeta {
+    /// Read everything the owner answers without the domain's thread.
+    pub(super) fn of(domain: &Domain) -> Self {
+        Self {
+            name: domain.name().to_owned(),
+            core: domain.core(),
+            ranges: domain.bus().declared_ranges(),
+            fast: domain.bus().declared_fast_reads(),
+            loop_window: domain.bus().loop_window(),
+            outbound: domain.outbound.clone(),
+            proxy: domain.proxy,
+            proxy_at: domain.proxy_at,
+        }
+    }
+}
+
+impl Service {
+    pub(super) fn inline(domain: Domain) -> Self {
+        Self::Inline(Box::new(domain))
+    }
+
+    /// Run one board-side device operation with the device list on this thread.
+    /// A threaded domain hands its list over for the call.
+    fn with_domain<T>(
+        &mut self,
+        f: impl FnOnce(&mut Domain) -> Result<T, String>,
+    ) -> Result<T, String> {
+        match self {
+            Self::Inline(domain) => f(domain),
+            Self::Thread(remote) => {
+                let mut domain = remote.detach()?;
+                let result = f(&mut domain);
+                remote.attach(domain)?;
+                result
+            }
+        }
+    }
+
+    fn with_side_domain<T>(
+        &mut self,
+        side: &mut dyn Side,
+        f: impl FnOnce(&mut Domain, &mut dyn Side) -> Result<T, String>,
+    ) -> Result<T, String> {
+        match self {
+            Self::Inline(domain) => f(domain, side),
+            Self::Thread(remote) => {
+                let mut domain = remote.detach()?;
+                let result = f(&mut domain, side);
+                remote.attach(domain)?;
+                result
+            }
+        }
+    }
+
+    fn with_proxy_domain<T>(
+        &mut self,
+        proxy: &mut dyn Proxy,
+        f: impl FnOnce(&mut Domain, &mut dyn Proxy) -> Result<T, String>,
+    ) -> Result<T, String> {
+        match self {
+            Self::Inline(domain) => f(domain, proxy),
+            Self::Thread(remote) => {
+                let mut domain = remote.detach()?;
+                let result = f(&mut domain, proxy);
+                remote.attach(domain)?;
+                result
+            }
+        }
+    }
+
+    /// Read the device list on this thread.
+    fn read_domain<T>(&self, f: impl FnOnce(&Domain) -> T) -> Result<T, String> {
+        match self {
+            Self::Inline(domain) => Ok(f(domain)),
+            Self::Thread(remote) => {
+                let domain = remote.take()?;
+                let value = f(&domain);
+                remote.give(domain)?;
+                Ok(value)
+            }
+        }
+    }
+
+    pub(super) fn core(&self) -> usize {
+        match self {
+            Self::Inline(domain) => domain.core(),
+            Self::Thread(remote) => remote.core,
+        }
+    }
+
+    pub(super) fn name(&self) -> &str {
+        match self {
+            Self::Inline(domain) => domain.name(),
+            Self::Thread(remote) => &remote.name,
+        }
+    }
+
+    pub(super) fn owns(&self, address: u64, size: u8) -> bool {
+        match self {
+            Self::Inline(domain) => domain.owns(address, size),
+            Self::Thread(remote) => range_contains(&remote.ranges, address, u64::from(size)),
+        }
+    }
+
+    pub(super) fn owns_range(&self, address: u64, bytes: usize) -> bool {
+        match self {
+            Self::Inline(domain) => domain.owns_range(address, bytes),
+            Self::Thread(remote) => range_contains(&remote.ranges, address, bytes as u64),
+        }
+    }
+
+    /// Published reads the domain declares inside one physical mapping.
+    pub(super) fn fast_reads(
+        &self,
+        physical: u64,
+        bytes: usize,
+    ) -> Vec<(u64, fujimod_emulator_devices::bus::FastReadValue)> {
+        match self {
+            Self::Inline(domain) => domain.bus().fast_reads(physical, bytes),
+            Self::Thread(remote) => {
+                let Some(end) = physical.checked_add(bytes as u64) else {
+                    return Vec::new();
+                };
+                let mut reads = remote
+                    .fast
+                    .iter()
+                    .filter(|(address, value)| {
+                        *address >= physical && address + value.width() <= end
+                    })
+                    .map(|(address, value)| (address - physical, value.clone()))
+                    .collect::<Vec<_>>();
+                reads.sort_by_key(|(offset, _)| *offset);
+                reads
+            }
+        }
+    }
+
+    /// Whether repeated reads of this register may be left out.
+    pub(super) fn poll_stable(&self, address: u64, size: u8) -> bool {
+        match self {
+            Self::Inline(domain) => domain.bus().poll_stable(address, size),
+            // A threaded domain keeps its device state on the processor
+            // thread; repeated reads are served rather than left out.
+            Self::Thread(_) => false,
+        }
+    }
+
+    pub(super) fn loop_window(&self) -> bool {
+        match self {
+            Self::Inline(domain) => domain.bus().loop_window(),
+            Self::Thread(remote) => remote.loop_window,
+        }
+    }
+
+    pub(super) fn has_host_requests(&self) -> bool {
+        match self {
+            Self::Inline(domain) => domain.bus().has_host_requests(),
+            Self::Thread(_) => false,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn access(
+        &mut self,
+        side: &mut dyn Side,
+        core: usize,
+        pc: u64,
+        address: u64,
+        size: u8,
+        value: Option<u64>,
+        published: &[FastMmioRead],
+        binding_base: u64,
+        published_enabled: bool,
+    ) -> Result<(u64, bool), String> {
+        match self {
+            Self::Inline(domain) => domain.access(
+                side,
+                core,
+                pc,
+                address,
+                size,
+                value,
+                published,
+                binding_base,
+                published_enabled,
+            ),
+            Self::Thread(remote) => {
+                let reply = remote.request(worker::Request::Access {
+                    at: side.board_clock(),
+                    core,
+                    pc,
+                    address,
+                    size,
+                    value,
+                    published: published_enabled,
+                })?;
+                match reply {
+                    worker::Reply::Access(word, hit) => Ok((word, hit)),
+                    _ => Err("device domain returned a non-access reply".into()),
+                }
+            }
+        }
+    }
+
+    pub(super) fn fire_due(&mut self, side: &mut dyn Side) -> Result<(), String> {
+        match self {
+            Self::Inline(domain) => domain.fire_due(side),
+            Self::Thread(remote) => {
+                remote.request(worker::Request::FireDue {
+                    at: side.board_clock(),
+                })?;
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn inputs_changed(
+        &mut self,
+        side: &mut dyn Side,
+        device: usize,
+    ) -> Result<(), String> {
+        self.with_side_domain(side, |domain, side| domain.inputs_changed(side, device))
+    }
+
+    pub(super) fn set_scene(&mut self, side: &mut dyn Side, scene: &Value) -> Result<(), String> {
+        self.with_side_domain(side, |domain, side| domain.set_scene(side, scene))
+    }
+
+    pub(super) fn finish(&mut self) -> Result<(), String> {
+        self.with_domain(Domain::finish)
+    }
+
+    pub(super) fn advance_unpowered(
+        &mut self,
+        side: &mut dyn Proxy,
+        at: u64,
+    ) -> Result<(), String> {
+        self.with_proxy_domain(side, |domain, side| domain.advance_unpowered(side, at))
+    }
+
+    pub(super) fn take_pending(&mut self) -> Vec<PendingEffect> {
+        match self {
+            Self::Inline(domain) => domain.take_pending(),
+            Self::Thread(remote) => std::mem::take(&mut remote.pending),
+        }
+    }
+
+    /// Merge the report a processor attached to its last run event. This is
+    /// cheap: the worker already sent it with the callback.
+    pub(super) fn absorb_cpu(&mut self, cpu: &dyn fujimod_emulator_cpu::Cpu) {
+        if let Self::Thread(remote) = self
+            && let Some(report) = cpu.take_domain_report()
+        {
+            remote.absorb_report(report);
+        }
+    }
+
+    pub(super) fn take_external_wakes(&mut self) -> Vec<usize> {
+        match self {
+            Self::Inline(domain) => domain.take_external_wakes(),
+            Self::Thread(remote) => {
+                remote.absorb();
+                std::mem::take(&mut remote.wakes)
+            }
+        }
+    }
+
+    /// Physical ranges the domain thread wrote, for the owner's next sync.
+    pub(super) fn take_written(&mut self) -> Vec<(u64, usize)> {
+        match self {
+            Self::Inline(_) => Vec::new(),
+            Self::Thread(remote) => std::mem::take(&mut remote.written),
+        }
+    }
+
+    pub(super) fn outbound_dependents(&self, source: usize) -> &[usize] {
+        match self {
+            Self::Inline(domain) => domain.outbound_dependents(source),
+            Self::Thread(remote) => remote.outbound.get(&source).map_or(&[], Vec::as_slice),
+        }
+    }
+
+    pub(super) fn wake_inbound(
+        &mut self,
+        side: &mut dyn Side,
+        source: usize,
+    ) -> Result<(), String> {
+        match self {
+            Self::Inline(domain) => domain.wake_inbound(side, source),
+            Self::Thread(remote) => {
+                remote.request(worker::Request::WakeInbound {
+                    at: side.board_clock(),
+                    source,
+                })?;
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn checkpoint(&self, previous: Option<&Checkpoint>) -> Result<Checkpoint, String> {
+        match self {
+            Self::Inline(domain) => domain.checkpoint(previous),
+            Self::Thread(remote) => {
+                let domain = remote.take()?;
+                let checkpoint = domain.checkpoint(previous);
+                remote.give(domain)?;
+                checkpoint
+            }
+        }
+    }
+
+    pub(super) fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
+        match self {
+            Self::Inline(domain) => domain.validate_checkpoint(saved),
+            Self::Thread(remote) => {
+                let domain = remote.take()?;
+                let result = domain.validate_checkpoint(saved);
+                remote.give(domain)?;
+                result
+            }
+        }
+    }
+
+    pub(super) fn restore_checkpoint(
+        &mut self,
+        saved: &Checkpoint,
+        side: &mut dyn Proxy,
+    ) -> Result<(), String> {
+        self.with_proxy_domain(side, |domain, side| domain.restore_checkpoint(saved, side))
+    }
+
+    pub(super) fn state_capture(&self) -> Result<super::bus::State, String> {
+        self.read_domain(Domain::state_capture)?
+    }
+
+    pub(super) fn runtime_state(&self) -> Value {
+        self.read_domain(Domain::runtime_state)
+            .unwrap_or_else(|error| serde_json::json!({"error": error}))
+    }
+
+    pub(super) fn state(&self) -> Value {
+        self.read_domain(Domain::state)
+            .unwrap_or_else(|error| serde_json::json!({"error": error}))
+    }
+
+    pub(super) fn complete_host_request(
+        &mut self,
+        side: &mut dyn Side,
+        device: usize,
+        id: u64,
+        result: &[u8],
+    ) -> Result<(), String> {
+        self.with_side_domain(side, |domain, side| {
+            domain.complete_host_request(side, device, id, result)
+        })
+    }
+
+    pub(super) fn take_host_requests(
+        &mut self,
+    ) -> Vec<(usize, fujimod_emulator_devices::bus::HostRequest)> {
+        match self {
+            Self::Inline(domain) => domain.bus_mut().take_host_requests(),
+            Self::Thread(remote) => remote
+                .take()
+                .map(|mut domain| {
+                    let requests = domain.bus_mut().take_host_requests();
+                    let _ = remote.give(domain);
+                    requests
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(super) fn project_read(
+        &mut self,
+        address: u64,
+        size: u8,
+        at: u64,
+    ) -> Option<super::bus::ProjectedRead> {
+        match self {
+            Self::Inline(domain) => domain.project_read(address, size, at),
+            // Projected reads are evaluated by the owner; a threaded domain
+            // serves the read itself instead.
+            Self::Thread(_) => None,
+        }
+    }
+
+    pub(super) fn remember_quiet_reads(&mut self, source: usize, reads: u64) {
+        if let Self::Inline(domain) = self {
+            domain.remember_quiet_reads(source, reads);
+        }
+    }
+
+    /// Account reads a poll fast-forward left out on the owning bus.
+    pub(super) fn left_out_reads(&mut self, address: u64, size: u8, count: u64) {
+        match self {
+            Self::Inline(domain) => domain.bus_mut().left_out_reads(address, size, count),
+            Self::Thread(remote) => {
+                let _ = remote.channel.notice(Box::new(worker::Notice::QuietReads {
+                    address,
+                    size,
+                    count,
+                }));
+            }
+        }
+    }
+
+    pub(super) fn proxy_token(&self) -> u64 {
+        match self {
+            Self::Inline(domain) => domain.proxy_token(),
+            Self::Thread(remote) => remote.proxy,
+        }
+    }
+
+    pub(super) fn proxy_fired(&mut self) {
+        match self {
+            Self::Inline(domain) => domain.proxy_fired(),
+            Self::Thread(remote) => remote.proxy_at = None,
+        }
+    }
+
+    /// Queue a threaded domain's reported next event. An inline domain
+    /// already keeps its own entry where it services the domain.
+    pub(super) fn refresh_proxy(&mut self, side: &mut dyn Proxy) -> Result<(), String> {
+        match self {
+            Self::Inline(_) => Ok(()),
+            Self::Thread(remote) => {
+                remote.absorb();
+                remote.queue_proxy(side)
+            }
+        }
+    }
+
+    pub(super) fn with_device_inputs<T: fujimod_emulator_devices::Device, R>(
+        &mut self,
+        device: usize,
+        f: impl FnOnce(&mut T, u64) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.with_domain(|domain| domain.with_device_inputs::<T, R>(device, f))
+    }
+
+    pub(super) fn with_device<T: fujimod_emulator_devices::Device, R>(
+        &self,
+        device: usize,
+        f: impl FnOnce(&T) -> R,
+    ) -> Result<R, String> {
+        match self {
+            Self::Inline(domain) => domain.with_device::<T, R>(device, f),
+            Self::Thread(remote) => {
+                let domain = remote.take()?;
+                let value = domain.with_device::<T, R>(device, f);
+                remote.give(domain)?;
+                value
+            }
+        }
+    }
+}
+
+/// Whether a sorted range list owns the whole access.
+fn range_contains(ranges: &[(u64, u64)], address: u64, bytes: u64) -> bool {
+    let Some(end) = address.checked_add(bytes) else {
+        return false;
+    };
+    let first = ranges.partition_point(|&(_, hi)| hi <= address);
+    ranges[first..]
+        .iter()
+        .take_while(|(lo, _)| *lo < end)
+        .any(|&(lo, hi)| lo <= address && end <= hi)
+}
+
+/// A board effect a domain recorded for the next board synchronization.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PendingEffect {
+    Irq {
+        line: u32,
+        level: bool,
+    },
+    Pulse {
+        line: u32,
+    },
+    Reset {
+        core: usize,
+        asserted: bool,
+    },
+    /// A per-core interrupt request the servicing thread cannot apply.
+    RaiseIrq {
+        core: usize,
+        line: u32,
+    },
+    CoreIrq {
+        core: usize,
+        line: u32,
+        level: bool,
+    },
+    SelectMemory {
+        decoder: usize,
+        choice: usize,
+    },
+    Pause,
+    PowerOff,
+    Scanout(fujimod_emulator_devices::graphics::scanout::Frame),
+    OutputStatus {
+        output: usize,
+        state: Value,
+    },
+    Record(Record),
+    Log(String),
+}
+
+/// The board entry a domain advances.
+pub(super) trait Proxy {
+    fn cancel_proxy(&mut self);
+    fn schedule_proxy(&mut self, at: u64, token: u64) -> Result<(), String>;
+}
+
+impl Proxy for Timeline {
+    fn cancel_proxy(&mut self) {
+        self.cancel_target(Target::DomainEvent);
+    }
+    fn schedule_proxy(&mut self, at: u64, token: u64) -> Result<(), String> {
+        self.schedule(Target::DomainEvent, at, token)
+    }
+}
+
+/// One side that services a domain: its device host and its guest time.
+pub(super) trait Side: Proxy {
+    fn host(&mut self) -> &mut dyn Host;
+    fn compute_workers(&self) -> usize;
+    fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String>;
+    /// The guest clock the domain must reach before this service.
+    fn board_clock(&self) -> fujimod_emulator_cpu::Clock;
+    /// A per-core interrupt request. The owner applies it immediately; a
+    /// thread that owns only the domain records it for the owner's next
+    /// synchronization.
+    fn raise_irq(&mut self, core: usize, line: u32) -> Result<(), String>;
+    fn set_core_irq(&mut self, core: usize, line: u32, level: bool) -> Result<(), String>;
+}
+
+impl Proxy for Services<'_> {
+    fn cancel_proxy(&mut self) {
+        self.timeline.cancel_target(Target::DomainEvent);
+    }
+    fn schedule_proxy(&mut self, at: u64, token: u64) -> Result<(), String> {
+        self.timeline.schedule(Target::DomainEvent, at, token)
+    }
+}
+
+impl Side for Services<'_> {
+    fn host(&mut self) -> &mut dyn Host {
+        self
+    }
+    fn compute_workers(&self) -> usize {
+        Host::compute_workers(self)
+    }
+    fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
+        Host::ram_read(self, address, out)
+    }
+    fn board_clock(&self) -> fujimod_emulator_cpu::Clock {
+        fujimod_emulator_cpu::Clock {
+            now: self.timeline.now(),
+            phase: self.timeline.phase(),
+            ratio: self.timeline.ratio(),
+        }
+    }
+    fn raise_irq(&mut self, core: usize, line: u32) -> Result<(), String> {
+        Host::raise_irq(self, core, line)
+    }
+    fn set_core_irq(&mut self, core: usize, line: u32, level: bool) -> Result<(), String> {
+        Host::set_core_irq(self, core, line, level)
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct Checkpoint {
     bus: super::bus::Checkpoint,
     timeline: Value,
@@ -179,10 +928,10 @@ impl Domain {
 
     pub(super) fn inputs_changed(
         &mut self,
-        board: &mut Services<'_>,
+        side: &mut dyn Side,
         device: usize,
     ) -> Result<(), String> {
-        self.with_services(board, |services, bus| {
+        self.with_services(side, |services, bus| {
             services.sync_time()?;
             services.fire_due(bus)?;
             bus.inputs_changed(device)?;
@@ -192,12 +941,8 @@ impl Domain {
         })
     }
 
-    pub(super) fn set_scene(
-        &mut self,
-        board: &mut Services<'_>,
-        scene: &Value,
-    ) -> Result<(), String> {
-        self.with_services(board, |services, bus| {
+    pub(super) fn set_scene(&mut self, side: &mut dyn Side, scene: &Value) -> Result<(), String> {
+        self.with_services(side, |services, bus| {
             services.sync_time()?;
             services.fire_due(bus)?;
             bus.set_scene(scene)?;
@@ -208,14 +953,14 @@ impl Domain {
     }
 
     /// Re-queue the domain's changed deadlines and proxy them to the board.
-    pub(super) fn reschedule(&mut self, board: &mut Timeline) -> Result<(), String> {
+    pub(super) fn reschedule(&mut self, side: &mut dyn Proxy) -> Result<(), String> {
         schedule_deadlines(
             &mut self.timeline,
             &mut self.deadlines,
             &mut self.generations,
             &mut self.bus,
         )?;
-        self.synchronize_proxy(board)
+        self.synchronize_proxy(side)
     }
 
     pub(super) fn finish(&mut self) -> Result<(), String> {
@@ -225,14 +970,14 @@ impl Domain {
     /// Skip the unpowered interval: its events cannot run.
     pub(super) fn advance_unpowered(
         &mut self,
-        board: &mut Timeline,
+        side: &mut dyn Proxy,
         at: u64,
     ) -> Result<(), String> {
         self.timeline.advance_unpowered(at)?;
         self.deadlines.fill(None);
         self.pending.clear();
         self.bus.take_external_wakes();
-        self.synchronize_proxy(board)
+        self.synchronize_proxy(side)
     }
 
     pub(super) fn owns(&self, address: u64, size: u8) -> bool {
@@ -286,7 +1031,7 @@ impl Domain {
     pub(super) fn restore_checkpoint(
         &mut self,
         saved: &Checkpoint,
-        board: &mut Timeline,
+        side: &mut dyn Proxy,
     ) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
         self.bus.restore_checkpoint(&saved.bus)?;
@@ -296,9 +1041,9 @@ impl Domain {
         self.pending.clone_from(&saved.pending);
         self.proxy = saved.proxy;
         self.proxy_at = None;
-        board.cancel_target(Target::DomainEvent);
+        side.cancel_proxy();
         if let Some(event) = self.timeline.next_event() {
-            board.schedule(Target::DomainEvent, event.at, self.proxy)?;
+            side.schedule_proxy(event.at, self.proxy)?;
             self.proxy_at = Some(event.at);
         }
         Ok(())
@@ -327,11 +1072,11 @@ impl Domain {
 
     pub(super) fn wake_inbound(
         &mut self,
-        board: &mut Services<'_>,
+        side: &mut dyn Side,
         source: usize,
     ) -> Result<(), String> {
         let dependents = self.inbound_dependents(source).to_vec();
-        self.with_services(board, |services, bus| {
+        self.with_services(side, |services, bus| {
             services.sync_time()?;
             services.fire_due(bus)?;
             for device in dependents {
@@ -345,12 +1090,12 @@ impl Domain {
 
     pub(super) fn complete_host_request(
         &mut self,
-        board: &mut Services<'_>,
+        side: &mut dyn Side,
         device: usize,
         id: u64,
         result: &[u8],
     ) -> Result<(), String> {
-        self.with_services(board, |services, bus| {
+        self.with_services(side, |services, bus| {
             services.sync_time()?;
             services.fire_due(bus)?;
             bus.complete_host_request(services, device, id, result)?;
@@ -362,7 +1107,7 @@ impl Domain {
 
     pub(super) fn access(
         &mut self,
-        board: &mut Services<'_>,
+        side: &mut dyn Side,
         core: usize,
         pc: u64,
         address: u64,
@@ -372,7 +1117,7 @@ impl Domain {
         binding_base: u64,
         published_enabled: bool,
     ) -> Result<(u64, bool), String> {
-        self.with_services(board, |services, bus| {
+        self.with_services(side, |services, bus| {
             services.sync_time()?;
             services.fire_due(bus)?;
             if published_enabled && value.is_none() && !published.is_empty() && bus.loop_window() {
@@ -391,8 +1136,8 @@ impl Domain {
         })
     }
 
-    pub(super) fn fire_due(&mut self, board: &mut Services<'_>) -> Result<(), String> {
-        self.with_services(board, |services, bus| {
+    pub(super) fn fire_due(&mut self, side: &mut dyn Side) -> Result<(), String> {
+        self.with_services(side, |services, bus| {
             services.sync_time()?;
             services.fire_due(bus)?;
             services.refresh_deadlines(bus)?;
@@ -403,6 +1148,30 @@ impl Domain {
 
     pub(super) fn proxy_token(&self) -> u64 {
         self.proxy
+    }
+
+    /// The board entry this domain wants queued next, as a time and token.
+    pub(super) fn queued_proxy(&self) -> Option<(u64, u64)> {
+        self.proxy_at.map(|at| (at, self.proxy))
+    }
+
+    /// Edit one device's concrete model at the domain's current time.
+    pub(super) fn with_device_inputs<T: fujimod_emulator_devices::Device, R>(
+        &mut self,
+        device: usize,
+        f: impl FnOnce(&mut T, u64) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let now = self.timeline.now();
+        f(self.bus.device_mut::<T>(device)?, now)
+    }
+
+    /// Observe one device's concrete model.
+    pub(super) fn with_device<T: fujimod_emulator_devices::Device, R>(
+        &self,
+        device: usize,
+        f: impl FnOnce(&T) -> R,
+    ) -> Result<R, String> {
+        Ok(f(self.bus.device::<T>(device)?))
     }
 
     pub(super) fn project_read(
@@ -419,10 +1188,10 @@ impl Domain {
     }
 
     /// Requeue the board's proxy entry unconditionally.
-    pub(super) fn synchronize_proxy(&mut self, board: &mut Timeline) -> Result<(), String> {
-        board.cancel_target(Target::DomainEvent);
+    pub(super) fn synchronize_proxy(&mut self, side: &mut dyn Proxy) -> Result<(), String> {
+        side.cancel_proxy();
         self.proxy_at = None;
-        synchronize_proxy(board, &self.timeline, &mut self.proxy, &mut self.proxy_at)
+        synchronize_proxy(side, &self.timeline, &mut self.proxy, &mut self.proxy_at)
     }
 
     /// The board popped the live proxy entry.
@@ -432,7 +1201,7 @@ impl Domain {
 
     fn with_services<T>(
         &mut self,
-        board: &mut Services<'_>,
+        side: &mut dyn Side,
         f: impl FnOnce(&mut DomainServices<'_, '_>, &mut Bus) -> Result<T, String>,
     ) -> Result<T, String> {
         let Self {
@@ -446,15 +1215,20 @@ impl Domain {
             ..
         } = self;
         let mut services = DomainServices {
-            board,
+            side,
             timeline,
             deadlines,
             generations,
             pending,
             proxy,
             proxy_at,
+            failure: None,
         };
-        f(&mut services, bus)
+        let failure = f(&mut services, bus)?;
+        match services.failure.take() {
+            Some(error) => Err(error),
+            None => Ok(failure),
+        }
     }
 }
 
@@ -464,7 +1238,7 @@ impl Domain {
 /// entry left behind by an earlier one is skipped by its stale token; an
 /// earlier one is removed so it cannot end a run before anything is due.
 fn synchronize_proxy(
-    board: &mut Timeline,
+    side: &mut dyn Proxy,
     domain: &Timeline,
     proxy: &mut u64,
     proxy_at: &mut Option<u64>,
@@ -474,7 +1248,7 @@ fn synchronize_proxy(
         return Ok(());
     }
     if proxy_at.is_some_and(|live| at.is_none_or(|at| at > live)) {
-        board.cancel_target(Target::DomainEvent);
+        side.cancel_proxy();
     }
     *proxy = proxy.wrapping_add(1);
     if *proxy == 0 {
@@ -482,7 +1256,7 @@ fn synchronize_proxy(
     }
     *proxy_at = at;
     if let Some(at) = at {
-        board.schedule(Target::DomainEvent, at, *proxy)?;
+        side.schedule_proxy(at, *proxy)?;
     }
     Ok(())
 }
@@ -531,19 +1305,21 @@ fn schedule_deadlines(
 }
 
 struct DomainServices<'a, 'b> {
-    board: &'a mut Services<'b>,
-    timeline: &'a mut Timeline,
-    deadlines: &'a mut [Option<u64>],
-    generations: &'a mut [u64],
-    pending: &'a mut Vec<PendingEffect>,
-    proxy: &'a mut u64,
-    proxy_at: &'a mut Option<u64>,
+    side: &'a mut dyn Side,
+    timeline: &'b mut Timeline,
+    deadlines: &'b mut [Option<u64>],
+    generations: &'b mut [u64],
+    pending: &'b mut Vec<PendingEffect>,
+    proxy: &'b mut u64,
+    proxy_at: &'b mut Option<u64>,
+    /// A host operation that cannot return an error to its device callback.
+    failure: Option<String>,
 }
 
 impl DomainServices<'_, '_> {
     fn sync_time(&mut self) -> Result<(), String> {
-        self.timeline
-            .move_to(self.board.timeline.now(), self.board.timeline.phase())
+        let clock = self.side.board_clock();
+        self.timeline.move_to(clock.now, clock.phase)
     }
 
     fn fire_due(&mut self, bus: &mut Bus) -> Result<(), String> {
@@ -575,12 +1351,7 @@ impl DomainServices<'_, '_> {
     }
 
     fn sync_proxy(&mut self, _bus: &mut Bus) -> Result<(), String> {
-        synchronize_proxy(
-            self.board.timeline,
-            self.timeline,
-            self.proxy,
-            self.proxy_at,
-        )
+        synchronize_proxy(self.side, self.timeline, self.proxy, self.proxy_at)
     }
 }
 
@@ -590,15 +1361,15 @@ impl Host for DomainServices<'_, '_> {
     }
 
     fn request_pause(&mut self) -> Result<(), String> {
-        self.board.request_pause()
+        self.side.host().request_pause()
     }
 
     fn power_off(&mut self) -> Result<(), String> {
-        self.board.power_off()
+        self.side.host().power_off()
     }
 
     fn compute_workers(&self) -> usize {
-        self.board.compute_workers()
+        self.side.compute_workers()
     }
 
     fn schedule(&mut self, device: usize, at: u64, token: u64) {
@@ -606,7 +1377,7 @@ impl Host for DomainServices<'_, '_> {
             .timeline
             .schedule(Target::DeviceEvent(device), at, token)
         {
-            self.board.remember(Err(error));
+            self.failure = Some(error);
         }
     }
 
@@ -619,11 +1390,11 @@ impl Host for DomainServices<'_, '_> {
     }
 
     fn raise_irq(&mut self, cpu: usize, line: u32) -> Result<(), String> {
-        self.board.raise_irq(cpu, line)
+        self.side.raise_irq(cpu, line)
     }
 
     fn set_core_irq(&mut self, cpu: usize, line: u32, level: bool) -> Result<(), String> {
-        self.board.set_core_irq(cpu, line, level)
+        self.side.set_core_irq(cpu, line, level)
     }
 
     fn reset_core(&mut self, cpu: usize, asserted: bool) -> Result<(), String> {
@@ -635,38 +1406,38 @@ impl Host for DomainServices<'_, '_> {
     }
 
     fn select_memory(&mut self, decoder: usize, choice: usize) -> Result<(), String> {
-        self.board.select_memory(decoder, choice)
+        self.side.host().select_memory(decoder, choice)
     }
 
     fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
-        self.board.ram_read(address, out)
+        self.side.ram_read(address, out)
     }
 
     fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
-        self.board.ram_write(address, bytes)
+        self.side.host().ram_write(address, bytes)
     }
 
     fn scanout(
         &mut self,
         frame: fujimod_emulator_devices::graphics::scanout::Frame,
     ) -> Result<(), String> {
-        self.board.scanout(frame)
+        self.side.host().scanout(frame)
     }
 
     fn output_status(&mut self, output: usize, state: Value) -> Result<(), String> {
-        self.board.output_status(output, state)
+        self.side.host().output_status(output, state)
     }
 
     fn record(&mut self, record: Record) {
-        self.board.record(record)
+        self.side.host().record(record)
     }
 
     fn log(&mut self, line: &str) {
-        self.board.log(line)
+        self.side.host().log(line)
     }
 
     fn console(&mut self, line: &str) {
-        self.board.console(line)
+        self.side.host().console(line)
     }
 }
 
@@ -674,6 +1445,7 @@ impl Host for DomainServices<'_, '_> {
 mod tests {
     use super::*;
     use crate::board::bus::Mode;
+    use fujimod_emulator_cpu::domain::DomainService;
     use fujimod_emulator_devices::bus::FastReadWord;
     use fujimod_emulator_devices::graph::DeviceGraph;
     use fujimod_emulator_devices::{Cx, Device};
@@ -859,8 +1631,9 @@ mod tests {
         assert_eq!(shared_empty.len(), 0);
 
         let shared_reads = super::super::bus_fast_reads(&shared, None, 0x1000, 0x1000);
+        let service = Service::inline(domain);
         let domain_reads =
-            super::super::bus_fast_reads(&shared_empty, Some(&domain), 0x1000, 0x1000);
+            super::super::bus_fast_reads(&shared_empty, Some(&service), 0x1000, 0x1000);
         assert_eq!(shared_reads.len(), 2);
         assert_eq!(domain_reads.len(), 2);
         let shared_plan = super::super::fast_path_plan(shared_reads, true);
@@ -881,6 +1654,227 @@ mod tests {
             assert_eq!(domain.published_at(0x10, 4, Some(3)), Some(9));
         }
         assert_eq!(domain_plan.all.len(), 2);
-        assert!(domain.owns_range(0x1000, 0x1000));
+        assert!(service.owns_range(0x1000, 0x1000));
+    }
+
+    #[test]
+    fn the_domain_and_its_bus_move_to_the_processor_thread() {
+        fn assert_send<T: Send>() {}
+        assert_send::<Bus>();
+        assert_send::<Domain>();
+        assert_send::<Checkpoint>();
+    }
+
+    /// A board side that records what the domain asks of it.
+    struct ProbeSide {
+        host: fujimod_emulator_devices::test_host::TestHost,
+        clock: fujimod_emulator_cpu::Clock,
+    }
+    impl Proxy for ProbeSide {
+        fn cancel_proxy(&mut self) {}
+        fn schedule_proxy(&mut self, _at: u64, _token: u64) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    impl Side for ProbeSide {
+        fn host(&mut self) -> &mut dyn Host {
+            &mut self.host
+        }
+        fn compute_workers(&self) -> usize {
+            0
+        }
+        fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
+            Host::ram_read(&self.host, address, out)
+        }
+        fn board_clock(&self) -> fujimod_emulator_cpu::Clock {
+            self.clock
+        }
+        fn raise_irq(&mut self, core: usize, line: u32) -> Result<(), String> {
+            Host::raise_irq(&mut self.host, core, line)
+        }
+        fn set_core_irq(&mut self, core: usize, line: u32, level: bool) -> Result<(), String> {
+            Host::set_core_irq(&mut self.host, core, line, level)
+        }
+    }
+
+    /// A device that records the thread that serviced it.
+    struct Marker {
+        seen: Arc<std::sync::Mutex<Option<std::thread::ThreadId>>>,
+        irq: u32,
+        value: u64,
+    }
+    impl Device for Marker {
+        fn name(&self) -> &'static str {
+            "marker"
+        }
+        fn read(&mut self, cx: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            *self.seen.lock().unwrap() = Some(std::thread::current().id());
+            cx.set_irq(self.irq, true);
+            self.value
+        }
+        fn write(&mut self, cx: &mut Cx<'_>, _: u64, _: u8, _: u64) {
+            *self.seen.lock().unwrap() = Some(std::thread::current().id());
+            cx.set_irq(self.irq, false);
+        }
+    }
+
+    enum Call {
+        Request(
+            worker::Request,
+            std::sync::mpsc::Sender<Result<Box<dyn Any + Send>, String>>,
+        ),
+        Notice(worker::Notice),
+        Report(std::sync::mpsc::Sender<fujimod_emulator_cpu::domain::DomainReport>),
+    }
+
+    /// The owner's channel to a domain serviced by another thread.
+    struct Threaded(std::sync::mpsc::Sender<Call>);
+    impl Channel for Threaded {
+        fn request(&self, request: Box<dyn Any + Send>) -> Result<Box<dyn Any + Send>, String> {
+            let request = *request
+                .downcast::<worker::Request>()
+                .map_err(|_| "unexpected device domain request")?;
+            let (reply, response) = std::sync::mpsc::channel();
+            self.0
+                .send(Call::Request(request, reply))
+                .map_err(|_| "device domain thread is gone")?;
+            let reply = response
+                .recv()
+                .map_err(|_| "device domain thread is gone")??;
+            Ok(reply)
+        }
+        fn notice(&self, notice: Box<dyn Any + Send>) -> Result<(), String> {
+            let notice = *notice
+                .downcast::<worker::Notice>()
+                .map_err(|_| "unexpected device domain notice")?;
+            self.0
+                .send(Call::Notice(notice))
+                .map_err(|_| "device domain thread is gone".into())
+        }
+        fn report(&self) -> Option<fujimod_emulator_cpu::domain::DomainReport> {
+            let (report, response) = std::sync::mpsc::channel();
+            self.0.send(Call::Report(report)).ok()?;
+            response.recv().ok()
+        }
+    }
+
+    fn marker_domain(seen: Arc<std::sync::Mutex<Option<std::thread::ThreadId>>>) -> Domain {
+        let mut graph = DeviceGraph::new();
+        graph
+            .register(
+                0x1000,
+                0x10,
+                Box::new(Marker {
+                    seen,
+                    irq: 7,
+                    value: 0x1234,
+                }),
+            )
+            .unwrap();
+        graph.assign_domain(0x1000, 0x10, "m4").unwrap();
+        let buses = Bus::from_graph(Mode::Strict, graph).unwrap();
+        let (_shared, seed, _slots) = seed("m4", buses).unwrap();
+        Domain::new(seed.unwrap(), 1, 0, Ratio::new(1, 1).unwrap()).unwrap()
+    }
+
+    fn probe_side(now: u64) -> ProbeSide {
+        ProbeSide {
+            host: fujimod_emulator_devices::test_host::TestHost::new(),
+            clock: fujimod_emulator_cpu::Clock {
+                now,
+                phase: 0,
+                ratio: Ratio::new(1, 1).unwrap(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_domain_on_its_processor_thread_serves_accesses_and_reports_effects() {
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let domain = marker_domain(seen.clone());
+        let memory = crate::board::memory::Memory::new(
+            vec![(
+                0,
+                fujimod_emulator_cpu::memory::Backing::aligned_zeros(0x4000, 0x4000).unwrap(),
+            )],
+            vec![crate::board::memory::BusMapping::ram(0, 0x4000)],
+        )
+        .unwrap();
+        let ram = worker::SharedRam::view(&memory);
+        let meta = RemoteMeta::of(&domain);
+        let clock = fujimod_emulator_cpu::Clock {
+            now: 10,
+            phase: 0,
+            ratio: Ratio::new(1, 1).unwrap(),
+        };
+        let (calls, requests) = std::sync::mpsc::channel();
+        let worker_thread = std::thread::spawn(move || {
+            let mut service = worker::WorkerDomain::new(domain, ram, &[], clock);
+            while let Ok(call) = requests.recv() {
+                match call {
+                    Call::Request(request, reply) => {
+                        let _ = reply.send(service.request(Box::new(request)));
+                    }
+                    Call::Notice(notice) => {
+                        let _ = service.notice(Box::new(notice));
+                    }
+                    Call::Report(report) => {
+                        let _ = reply_send(&report, service.report());
+                    }
+                }
+            }
+        });
+        let id = worker_thread.thread().id();
+        let mut service = Service::Thread(Box::new(Remote::new(meta, Box::new(Threaded(calls)))));
+        let mut side = probe_side(10);
+        let (value, published) = service
+            .access(&mut side, 1, 0x1000, 0x1000, 4, None, &[], 0x1000, false)
+            .unwrap();
+        assert_eq!((value, published), (0x1234, false));
+        // The device ran on the domain's thread, not on this one.
+        assert_eq!(*seen.lock().unwrap(), Some(id));
+        assert_ne!(id, std::thread::current().id());
+        // The line it raised crosses as one pending board effect. The board's
+        // relay absorbs the thread's report, then applies its effects.
+        assert!(service.take_external_wakes().is_empty());
+        assert_eq!(
+            service.take_pending(),
+            vec![PendingEffect::Irq {
+                line: 7,
+                level: true
+            }]
+        );
+        service
+            .access(&mut side, 1, 0x1000, 0x1000, 4, Some(0), &[], 0x1000, false)
+            .unwrap();
+        assert!(service.take_external_wakes().is_empty());
+        assert_eq!(
+            service.take_pending(),
+            vec![PendingEffect::Irq {
+                line: 7,
+                level: false
+            }]
+        );
+        assert!(service.owns(0x1000, 4));
+        assert!(!service.owns(0x2000, 4));
+        // Board-side input edits run where the devices are.
+        let edited = service
+            .with_device_inputs::<Marker, u64>(0, |marker, now| {
+                marker.value = 0x5678;
+                Ok(now + marker.value)
+            })
+            .unwrap();
+        assert_eq!(edited, 10 + 0x5678);
+        assert_eq!(
+            service.with_device::<Marker, u64>(0, |marker| marker.value),
+            Ok(0x5678)
+        );
+    }
+
+    fn reply_send(
+        reply: &std::sync::mpsc::Sender<fujimod_emulator_cpu::domain::DomainReport>,
+        report: fujimod_emulator_cpu::domain::DomainReport,
+    ) -> Result<(), std::sync::mpsc::SendError<fujimod_emulator_cpu::domain::DomainReport>> {
+        reply.send(report)
     }
 }

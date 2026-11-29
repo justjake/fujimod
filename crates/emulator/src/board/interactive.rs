@@ -240,7 +240,7 @@ impl Board {
                     return Err(error);
                 }
                 if self.host_pause.get()
-                    || state.continuation.borrow().fired
+                    || super::continuation::lock(&state.continuation).fired
                     || cores
                         .iter()
                         .any(|&core| !state.released[core] || state.waiting[core])
@@ -397,8 +397,8 @@ impl Board {
             entry
                 .engine_run
                 .set_instructions(self.cpus[entry.core].instruction_progress().unwrap_or(0));
-            entry.watch_or_observer_stop =
-                self.host_pause.get() || self.state.borrow().continuation.borrow().fired;
+            entry.watch_or_observer_stop = self.host_pause.get()
+                || super::continuation::lock(&self.state.borrow().continuation).fired;
         };
         match self.cpus[entry.core].poll_run(entry.token) {
             Ok(RunStatus::Running) => {
@@ -587,7 +587,7 @@ impl Board {
                 ending |= error.is_some()
                     || state.error.is_some()
                     || self.host_pause.get()
-                    || state.continuation.borrow().fired
+                    || super::continuation::lock(&state.continuation).fired
                     || cores
                         .iter()
                         .any(|&core| !state.released[core] || state.waiting[core]);
@@ -679,7 +679,7 @@ impl Board {
             instructions,
             inline_limit,
             inline_boundary,
-            self.host_pause.get() || state.continuation.borrow().fired,
+            self.host_pause.get() || super::continuation::lock(&state.continuation).fired,
             inline_failed,
             false,
         );
@@ -875,7 +875,7 @@ impl Board {
                             self.cpus[entry.core].instruction_progress().unwrap_or(0),
                         );
                         entry.watch_or_observer_stop = self.host_pause.get()
-                            || self.state.borrow().continuation.borrow().fired;
+                            || super::continuation::lock(&self.state.borrow().continuation).fired;
                         match result {
                             Ok(exit) => entry.exit = Some(exit),
                             Err(e) => {
@@ -902,7 +902,7 @@ impl Board {
                             self.cpus[entry.core].instruction_progress().unwrap_or(0),
                         );
                         entry.watch_or_observer_stop = self.host_pause.get()
-                            || self.state.borrow().continuation.borrow().fired;
+                            || super::continuation::lock(&self.state.borrow().continuation).fired;
                         entry.failed = true;
                         error.get_or_insert_with(|| e.to_string());
                     }

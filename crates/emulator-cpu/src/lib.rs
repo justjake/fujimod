@@ -14,6 +14,7 @@ pub mod arm;
 pub mod arm64;
 pub mod armv7a;
 pub mod code;
+pub mod domain;
 pub mod exclusive;
 pub mod loop_proof;
 pub mod loops;
@@ -947,6 +948,35 @@ pub trait Cpu {
         false
     }
     fn set_device_read_anchor(&self, _anchor: Option<DeviceReadAnchor>) {}
+
+    /// Move a device domain onto this processor's execution thread. Domain
+    /// windows are then served there; the owner reaches the domain through
+    /// requests and reads its accumulated report at synchronization points.
+    fn owns_domain_thread(&self) -> bool {
+        false
+    }
+    fn adopt_domain(
+        &self,
+        _service: Box<dyn domain::DomainService>,
+        _windows: Vec<domain::DomainWindow>,
+        _core: usize,
+    ) -> Result<(), String> {
+        Err("this processor backend cannot own a device domain".into())
+    }
+    /// Effects, wakes and position the adopted domain accumulated.
+    fn take_domain_report(&self) -> Option<domain::DomainReport> {
+        None
+    }
+    /// Place the adopted domain's clock at this processor position.
+    fn set_domain_anchor(&self, _anchor: Option<domain::DomainAnchor>) {}
+    /// Run one domain request on the processor thread.
+    fn domain_request(&self, _request: Box<dyn Any + Send>) -> Result<Box<dyn Any + Send>, String> {
+        Err("this processor backend owns no device domain".into())
+    }
+    /// Post a domain notice whose reply the owner does not read.
+    fn domain_notice(&self, _notice: Box<dyn Any + Send>) -> Result<(), String> {
+        Err("this processor backend owns no device domain".into())
+    }
 
     fn set_fast_counters(&self, _counters: Option<FastCounters>) -> Result<(), String> {
         Ok(())

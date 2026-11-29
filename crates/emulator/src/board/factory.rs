@@ -754,6 +754,7 @@ impl Graph {
                 })?;
         }
         board.map_interrupts()?;
+        board.adopt_domain_thread()?;
         board.retained_engines = Some(engines);
         board
             .state

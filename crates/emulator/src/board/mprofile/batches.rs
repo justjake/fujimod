@@ -1,7 +1,8 @@
 use super::Entry;
 use crate::board::{Board, RunCode, State, scalar};
 use fujimod_emulator_cpu::{
-    Cpu, ExecutionError, Exit, MProfileAction, MProfileObservation, Register, Run, arm::thumb,
+    Cpu, ExecutionError, ExecutionPolicy, Exit, MProfileAction, MProfileObservation, Register, Run,
+    arm::thumb,
 };
 
 /// Check the board's scheduling and interrupt boundaries before admitting
@@ -17,12 +18,31 @@ fn admit(
     if remaining == 0
         || s.scheduler_room(core) == 0
         || s.error.is_some()
-        || s.continuation.borrow().fired
+        || crate::board::continuation::lock(&s.continuation).fired
         || board.host_pause.get()
     {
         return Ok(Admission::Stop);
     }
     s.due(&board.cpus)?;
+    // A domain on this processor's thread reports its effects and position at
+    // every observation; the owner applies them before admitting further
+    // instructions.
+    if s.domain
+        .as_ref()
+        .is_some_and(|domain| domain.core() == core)
+    {
+        if let Some(domain) = s.domain.as_mut() {
+            domain.absorb_cpu(cpu);
+        }
+        s.apply_domain_effects(&board.cpus)?;
+        let published = s.execution_policy == ExecutionPolicy::Interactive
+            && crate::board::board_loop_window(s);
+        cpu.set_domain_anchor(Some(fujimod_emulator_cpu::domain::DomainAnchor {
+            clock: s.timeline.processor_clock(core)?,
+            entries: cpu.instruction_progress().unwrap_or(0),
+            published,
+        }));
+    }
     if s.decoders.pending() || !s.released[core] || board.host_pause.get() {
         return Ok(Admission::Stop);
     }

@@ -25,6 +25,11 @@ enum Storage {
 pub struct Backing {
     storage: Storage,
 }
+// Board RAM is shared by the owner thread and the processor threads that
+// service its device domain. The board, not the allocator, decides when these
+// bytes are reachable; access is the board's own ordering rule.
+unsafe impl Send for Backing {}
+unsafe impl Sync for Backing {}
 impl Backing {
     /// Sparse, zero-filled backing with explicit alignment for physical maps
     /// shared by different CPU backends. Allocation failure never falls back
