@@ -13,6 +13,7 @@ pub mod a64_round;
 pub mod arm;
 pub mod arm64;
 pub mod armv7a;
+pub mod armv7r;
 pub mod code;
 pub mod domain;
 pub mod events;
@@ -378,7 +379,7 @@ impl ExecutionPolicy {
 }
 /// Guest-clock anchor for architectural registers implemented by a backend.
 /// Its phase and ratio are supplied by the execution owner, never host time.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Clock {
     pub now: u64,
     pub phase: u64,
@@ -1184,6 +1185,17 @@ pub trait Cpu {
     /// as one becomes live. `None` restores ordinary hooks.
     fn gate_store_hooks(&self, _domain: Option<exclusive::Shared>) -> Result<bool, String> {
         Ok(false)
+    }
+
+    /// Reservation identity of a mapped address, shared by all bus aliases.
+    /// Private RAM must use a domain that no bus alias can name.
+    fn exclusive_address(
+        &self,
+        mapped: u64,
+        _bytes: usize,
+        _access: Access,
+    ) -> Result<u64, String> {
+        Ok(mapped)
     }
     fn model(&self) -> Model;
     fn features(&self) -> Features;

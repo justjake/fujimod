@@ -1127,7 +1127,7 @@ impl Block {
             sequence,
             width: width as u32,
             height: lines as u32,
-            rgba,
+            rgba: rgba.into(),
         })
     }
 }

@@ -919,16 +919,7 @@ pub(crate) fn open_from(
         ));
     }
     let reference = &resolved.reference;
-    let backend = xp5_boot::companion_backend(
-        resolved
-            .configuration
-            .preset
-            .as_ref()
-            .and_then(|preset| preset.factory_options.cpu_backend),
-        run.engine,
-        execution_policy,
-        mode,
-    );
+    let backend = crate::cpu_backend(resolved);
     let mut execution = graph::assemble_with_starts(
         reference,
         dram_limit,

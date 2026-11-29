@@ -153,6 +153,16 @@ pub trait Host {
     }
     /// Guest RAM by physical address (DMA).
     fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String>;
+    /// Read the same DMA span, returning owned bytes only when they differ.
+    fn ram_bytes_if_changed(
+        &self,
+        address: u64,
+        previous: &[u8],
+    ) -> Result<Option<Vec<u8>>, String> {
+        let mut bytes = vec![0; previous.len()];
+        self.ram_read(address, &mut bytes)?;
+        Ok((bytes != previous).then_some(bytes))
+    }
     fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String>;
     /// Deliver captured pixels to host output transport. This cannot change
     /// guest time, device state or the model's image sequence.
@@ -261,6 +271,13 @@ impl<'a> Cx<'a> {
         let mut bytes = vec![0; size];
         self.host.ram_read(address, &mut bytes)?;
         Ok(bytes)
+    }
+    pub fn ram_bytes_if_changed(
+        &self,
+        address: u64,
+        previous: &[u8],
+    ) -> Result<Option<Vec<u8>>, String> {
+        self.host.ram_bytes_if_changed(address, previous)
     }
     pub fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
         self.host.ram_write(address, bytes)

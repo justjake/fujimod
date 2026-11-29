@@ -7,7 +7,7 @@ use fujimod_emulator_imaging::scene::noise::SensorNoise;
 use fujimod_emulator_imaging::scene::{
     Frame, FramePixels, SensorFramesHandle, frames::SensorExposure,
 };
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 pub(super) type NoiseResponse = Option<(SensorNoise, f64)>;
 #[inline(always)]
@@ -18,14 +18,20 @@ pub(super) fn adc(signal: f64, noise: NoiseResponse, x: usize, y: usize, color: 
     }
 }
 
-#[inline]
-fn srgb_linear(byte: u8) -> f64 {
-    let s = f64::from(byte) / 255.;
-    if s <= 0.04045 {
-        s / 12.92
-    } else {
-        libm::pow((s + 0.055) / 1.055, 2.4)
-    }
+static SRGB_LINEAR: LazyLock<[f64; 256]> = LazyLock::new(|| {
+    std::array::from_fn(|byte| {
+        let s = byte as f64 / 255.;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            libm::pow((s + 0.055) / 1.055, 2.4)
+        }
+    })
+});
+
+fn signal_table(response_scale: [f64; 3]) -> [[f64; 256]; 3] {
+    let linear = &*SRGB_LINEAR;
+    response_scale.map(|scale| std::array::from_fn(|byte| linear[byte] * scale))
 }
 
 /// Derived optical pixels retain their full-scene law even when a readout
@@ -250,14 +256,9 @@ impl ExposedFrame {
         if response_scale.iter().any(|v| !v.is_finite() || *v < 0.) {
             return Err("physical radiance exceeds finite sensor response".into());
         }
-        let response = std::array::from_fn(|c| {
-            std::array::from_fn(|v| {
-                libm::rint(srgb_linear(v as u8) * response_scale[c]).clamp(0., 16383.) as u16
-            })
-        });
-        let signal = std::array::from_fn(|c| {
-            std::array::from_fn(|v| srgb_linear(v as u8) * response_scale[c])
-        });
+        let signal = signal_table(response_scale);
+        let response =
+            signal.map(|channel| channel.map(|value| libm::rint(value).clamp(0., 16383.) as u16));
         Ok(Self {
             frame,
             exposure,
@@ -361,9 +362,7 @@ impl ExposedFrame {
             aperture_squared,
             color_sample_weights,
             response: std::array::from_fn(|c| std::array::from_fn(|i| response[c * 256 + i])),
-            signal: std::array::from_fn(|c| {
-                std::array::from_fn(|i| srgb_linear(i as u8) * response_scale[c])
-            }),
+            signal: signal_table(response_scale),
             response_scale,
             focus_shift_mm,
             view,

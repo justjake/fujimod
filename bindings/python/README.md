@@ -19,6 +19,19 @@ It compiles `fujimod._native` with Cargo's release profile, checks that it
 loads, replaces `python/fujimod/_native.abi3.so` and puts `python/` on the
 environment's path. Rerun it after Rust changes.
 
+On ARM64 and x86-64 macOS and Linux, the native build includes Dynarmic.
+Initialize the recursive submodules and install CMake, Ninja, and Boost headers
+before building. `Board.open_camera` and `Board.from_inputs` use Dynarmic for
+exact EXR II, XP4, and X-Processor Pro runs and for the XP5 Cortex-M4.
+`Board.open_camera(snapshot=...)` uses the saved CPU backend. In
+`Board.from_inputs`, pass `cpu_backend="unicorn"` to select Unicorn or
+`cpu_backend="dynarmic"` to select Dynarmic for supported cores. Use `python_extension.py --no-dynarmic` to build with Unicorn.
+
+Strict XP4 and X-Processor Pro sessions built from `Xp4Definition` also choose
+Dynarmic when available. Discovery and definitions that declare Unicorn
+coherence ranges choose Unicorn. Set `cpu_backend` in the definition options
+to select a backend explicitly.
+
 ## Native execution
 
 The native extension also exposes `fujimod.emulator`. For a resolved graph, build a

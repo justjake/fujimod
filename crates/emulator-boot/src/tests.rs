@@ -11,6 +11,13 @@ fn reference_camera() -> PathBuf {
 }
 
 #[test]
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+fn xp4_camera_requests_use_application_startup() {
+    let resolved = ResolvedConfiguration::bundled("xt3-511").unwrap();
+    assert_eq!(startup_path(&resolved).unwrap(), StartupPath::Application);
+}
+
+#[test]
 fn clock_override_updates_the_device_clock_and_requires_one_rtc() {
     let mut plan = json!({"nodes":[{"endpoint":{"clock":{
         "initial_seconds": 0, "maximum_seconds": u32::MAX,

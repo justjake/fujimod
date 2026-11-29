@@ -20,7 +20,7 @@ struct State {
     phase: usize,
     deadline: Option<u64>,
     frames: u64,
-    last_rgba: Vec<u8>,
+    last_rgba: Arc<[u8]>,
 }
 #[derive(Debug)]
 struct Timing {
@@ -82,7 +82,7 @@ impl Display {
                 phase: 0,
                 deadline: None,
                 frames: 0,
-                last_rgba: Vec::new(),
+                last_rgba: Arc::default(),
             },
             fast_view,
             period_ns: config.period_ns,
@@ -228,14 +228,14 @@ impl Display {
             raster::composite_snapshot(p, width, height, &mut rgba)?;
         }
         self.input = Some((width, height, captured));
-        let changed = rgba != self.state.last_rgba;
+        let changed = rgba.as_slice() != self.state.last_rgba.as_ref();
         if changed {
             self.state.frames = self
                 .state
                 .frames
                 .checked_add(1)
                 .ok_or("scanout sequence overflow")?;
-            self.state.last_rgba = rgba.clone();
+            self.state.last_rgba = rgba.into();
         } else if !self.needs_publication {
             if blank {
                 self.blank = Some((width, height));
@@ -247,7 +247,7 @@ impl Display {
             sequence: self.state.frames,
             width,
             height,
-            rgba,
+            rgba: self.state.last_rgba.clone(),
         })?;
         self.needs_publication = false;
         if changed {
@@ -790,8 +790,8 @@ mod tests {
             assert_eq!(h.frames.len(), 1);
             assert_eq!(h.logs, [format!("display bank{bank} frame1 2x2")]);
             assert_eq!(
-                h.frames[0].rgba,
-                [
+                h.frames[0].rgba.as_ref(),
+                &[
                     255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255
                 ]
             );
@@ -856,7 +856,10 @@ mod tests {
             (h.frames[0].output, h.frames[0].width, h.frames[0].height),
             (1, 2, 2)
         );
-        assert_eq!(h.frames[0].rgba, [0, 0, 0, 255].repeat(4));
+        assert_eq!(
+            h.frames[0].rgba.as_ref(),
+            [0, 0, 0, 255].repeat(4).as_slice()
+        );
         let blank_sequence = h.frames[0].sequence;
 
         // The preconfigured 2x2 OSD uses synthetic pixels from the host's RAM.
@@ -869,8 +872,8 @@ mod tests {
         assert_eq!(h.frames[1].sequence, blank_sequence + 1);
         assert_eq!(h.frames[1].output, 1);
         assert_eq!(
-            h.frames[1].rgba,
-            [
+            h.frames[1].rgba.as_ref(),
+            &[
                 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
             ]
         );
@@ -910,8 +913,8 @@ mod tests {
         due(&mut d, &mut h);
         due(&mut d, &mut h);
         assert_eq!(
-            h.frames[0].rgba,
-            [
+            h.frames[0].rgba.as_ref(),
+            &[
                 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255
             ]
         );
@@ -978,7 +981,7 @@ mod tests {
         h.ram[80..112].copy_from_slice(&header);
         d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
         assert_eq!(h.frames.len(), 2);
-        assert_eq!(h.frames[1].rgba, [255; 16]);
+        assert_eq!(h.frames[1].rgba.as_ref(), &[255; 16]);
         assert_eq!(h.frames[1].sequence, 2);
         h.ram[108] = 1;
         assert!(d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).is_err());

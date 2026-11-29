@@ -88,7 +88,7 @@ pub struct RunConfiguration {
 }
 
 impl RunConfiguration {
-    /// Backend selected for Cortex-A7 and Cortex-M4 processors in this run.
+    /// Backend selected for Cortex-A7, Cortex-R5F, and Cortex-M4 processors in this run.
     pub fn cpu_backend(&self) -> RunCpuBackend {
         self.preset
             .as_ref()
@@ -464,7 +464,7 @@ pub enum RunOverlayChange {
 }
 
 /// Startup policy and synthetic external inputs selected together.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]

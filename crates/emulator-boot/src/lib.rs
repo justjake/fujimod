@@ -32,7 +32,7 @@ pub use firmware_file::FirmwareFile;
 use fujimod_catalog::reference::PartModel;
 use fujimod_catalog_assets::Content;
 use fujimod_catalog_configuration::{
-    Exr2RunInputs, RunExecution, RunInputs, RunPurpose, RunScene, RunStart,
+    Exr2RunInputs, RunCpuBackend, RunExecution, RunInputs, RunPurpose, RunScene, RunStart,
 };
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::{
@@ -51,6 +51,37 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+
+/// Select the exact native JIT for strict EXR II, XP4, and X-Processor Pro startup.
+/// The caller applies this preference only when the run can use exact scheduling.
+pub fn prefer_dynarmic(resolved: &mut ResolvedConfiguration) -> Result<(), String> {
+    if factory::dynarmic_available()
+        && matches!(resolved.reference.soc.id.as_str(), "exr2" | "xp4" | "xpp")
+        && resolved
+            .configuration
+            .preset
+            .as_ref()
+            .is_none_or(|preset| preset.factory_options.cpu_backend.is_none())
+    {
+        resolved.override_cpu_backend(RunCpuBackend::Dynarmic)?;
+    }
+    Ok(())
+}
+
+/// The CPU backend selected by the run configuration and host capabilities.
+pub fn cpu_backend(resolved: &ResolvedConfiguration) -> RunCpuBackend {
+    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    if resolved.reference.soc.id == "xp5" {
+        return fujimod_emulator_xp5_board::boot::companion_backend(
+            resolved
+                .configuration
+                .preset
+                .as_ref()
+                .and_then(|preset| preset.factory_options.cpu_backend),
+        );
+    }
+    resolved.configuration.cpu_backend()
+}
 
 /// Every binary input location is supplied by the embedding program.
 #[derive(Clone, Debug)]
@@ -1200,12 +1231,51 @@ impl TraceOutput {
 
 /// Restore a portable snapshot into a session built from the same inputs.
 pub fn load_snapshot(session: &mut Session, path: &Path) -> Result<(), String> {
-    let mut restore = || -> Result<(), String> {
-        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-        let point = session.import_snapshot(&bytes)?;
-        session.restore(&point)
-    };
-    restore().map_err(|error| format!("{}: {error}", path.display()))
+    SnapshotFile::read(path)?.restore(session)
+}
+
+/// A portable snapshot opened once so a caller can choose the CPU backend
+/// before constructing the session that will restore it.
+pub struct SnapshotFile {
+    path: PathBuf,
+    state: fujimod_emulator_devices::checkpoint::Checkpoint,
+}
+
+impl SnapshotFile {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let state = fujimod_emulator_devices::checkpoint::Checkpoint::from_bytes(&bytes)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(Self {
+            path: path.into(),
+            state,
+        })
+    }
+
+    pub fn cpu_backend(&self) -> Result<RunCpuBackend, String> {
+        let definition = fujimod_emulator_session::checkpoint::Snapshot::definition(&self.state)
+            .map_err(|error| format!("{}: {error}", self.path.display()))?;
+        let dynarmic = definition
+            .pointer("/execution/processors")
+            .and_then(Value::as_array)
+            .is_some_and(|processors| {
+                processors
+                    .iter()
+                    .any(|processor| processor["cpu_backend"] == "dynarmic")
+            });
+        Ok(if dynarmic {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::Unicorn
+        })
+    }
+
+    pub fn restore(self, session: &mut Session) -> Result<(), String> {
+        session
+            .import_checkpoint(&self.state)
+            .and_then(|point| session.restore(&point))
+            .map_err(|error| format!("{}: {error}", self.path.display()))
+    }
 }
 
 /// Write a portable snapshot of the current session boundary.
@@ -2318,7 +2388,7 @@ pub fn lcd_frames(
             .height
             .try_into()
             .map_err(|_| "frame height exceeds u32")?,
-        rgba,
+        rgba: rgba.into(),
     }])
 }
 
