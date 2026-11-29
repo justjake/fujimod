@@ -108,14 +108,14 @@
         ]
       },
       "processed_frame_input": {
-        "basis": "Declared catalog input.",
-        "frame_period_ticks": 900900,
+        "basis": "The MOVDC outputs keep the sensor's frame period, as the X-S10, X-T30 and X-T4 records do. The firmware does not program this period.",
+        "frame_period_ticks": 1801800,
         "luma": 128
       },
       "sensor_input": {
-        "basis": "Declared catalog input.",
+        "basis": "X-T3 5.11 movie recording (cadence 0x422) sets its V_TIMING delay for one 1001/30000 s frame, 29.97 fps: 0x20a234c takes X = 33367 us from 0x20cea80 (1 x 1001 x 10^6 / 30000) and arms its timer 1330 us short of X. 1801800 ticks is that frame at 54 MHz. Other movie and live-view rates are not measured. The active time is not measured.",
         "frame_active_ticks": 450450,
-        "frame_period_ticks": 900900,
+        "frame_period_ticks": 1801800,
         "statistics_scene": {
           "black_level": 1024,
           "luma": 2048,
