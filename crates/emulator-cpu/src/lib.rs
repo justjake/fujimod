@@ -613,8 +613,8 @@ pub struct Features {
     /// Architectural counters consume an explicit guest-clock anchor per run.
     pub guest_clock: bool,
     pub instruction_limit: bool,
-    /// RAM map/unmap/protect operations affect every CPU in the owning VM.
-    /// MMIO callback installation remains per processor.
+    /// RAM map/unmap/protect and backing-write notifications affect every
+    /// CPU in the owning VM. MMIO callbacks remain per processor.
     pub shared_physical_maps: bool,
     /// Bounded runs expose their entered-instruction count through
     /// `instruction_progress`, including while stopped in a callback.
