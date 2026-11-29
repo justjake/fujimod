@@ -2,7 +2,7 @@ diff --git a/src/dynarmic/ir/basic_block.h b/src/dynarmic/ir/basic_block.h
 --- a/src/dynarmic/ir/basic_block.h
 +++ b/src/dynarmic/ir/basic_block.h
 @@ -26,6 +26,14 @@
- 
+
  enum class Cond;
  enum class Opcode;
 +
@@ -13,13 +13,13 @@ diff --git a/src/dynarmic/ir/basic_block.h b/src/dynarmic/ir/basic_block.h
 +    u8 place;
 +    u8 quotient;
 +};
- 
+
  /**
   * A basic block. It consists of zero or more instructions followed by exactly one terminal.
 @@ -139,6 +147,9 @@
      /// Gets an immutable reference to the cycle count for this basic block.
      const size_t& CycleCount() const;
- 
+
 +    void SetRestoringDivision(A32RestoringDivision division) { restoring_division = division; }
 +    std::optional<A32RestoringDivision> RestoringDivision() const { return restoring_division; }
 +
@@ -27,12 +27,12 @@ diff --git a/src/dynarmic/ir/basic_block.h b/src/dynarmic/ir/basic_block.h
      /// Description of the starting location of this block
      LocationDescriptor location;
 @@ -160,6 +171,7 @@
- 
+
      /// Number of cycles this block takes to execute.
      size_t cycle_count = 0;
 +    std::optional<A32RestoringDivision> restoring_division;
  };
- 
+
  /// Returns a string representation of the contents of block. Intended for debugging.
 diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
 --- a/src/dynarmic/backend/arm64/a32_address_space.cpp
@@ -40,10 +40,10 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
 @@ -3,6 +3,7 @@
   * SPDX-License-Identifier: 0BSD
   */
- 
+
 +#include <algorithm>
  #include <array>
- 
+
  #include "dynarmic/backend/arm64/a32_address_space.h"
 @@ -612,7 +613,12 @@
  void A32AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo&) {
@@ -58,13 +58,13 @@ diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/bac
 +    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_pc - 1);
      block_ranges.AddRange(range, descriptor);
  }
- 
+
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.h b/src/dynarmic/backend/arm64/emit_arm64.h
 --- a/src/dynarmic/backend/arm64/emit_arm64.h
 +++ b/src/dynarmic/backend/arm64/emit_arm64.h
 @@ -28,6 +28,7 @@
  }  // namespace Dynarmic::FP
- 
+
  namespace Dynarmic::IR {
 +struct A32RestoringDivision;
  class Block;
@@ -82,9 +82,9 @@ diff --git a/src/dynarmic/backend/arm64/emit_arm64.cpp b/src/dynarmic/backend/ar
 --- a/src/dynarmic/backend/arm64/emit_arm64.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64.cpp
 @@ -303,6 +303,10 @@
- 
+
      ebi.entry_point = code.xptr<CodePtr>();
- 
+
 +    if (const auto division = block.RestoringDivision()) {
 +        EmitA32RestoringDivision(code, ctx, *division);
 +    }
@@ -96,7 +96,7 @@ diff --git a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp b/src/dynarmic/backen
 --- a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
 @@ -10,6 +10,8 @@
- 
+
  #include "dynarmic/backend/arm64/a32_jitstate.h"
  #include "dynarmic/backend/arm64/abi.h"
 +#include <bit>
@@ -107,7 +107,7 @@ diff --git a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp b/src/dynarmic/backen
 @@ -97,6 +99,84 @@
      EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
  }
- 
+
 +static u64 TryRestoringDivision(A32JitState& state, s64 budget, u32 operands) {
 +    constexpr u32 cost = IR::A32RestoringDivision::instruction_count;
 +    if (budget < cost) {
