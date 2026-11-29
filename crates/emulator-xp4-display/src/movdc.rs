@@ -84,7 +84,10 @@ impl Movdc {
         // whose source window (+0c) shrinks to 544x368 for the same 640x426
         // output. As on XP5 (51d955d01), the nibble follows the source scale
         // and does not change the output pixel layout, so 2 and 3 write the
-        // same rows; other nibbles are still refused.
+        // same rows. X-T4 2.12 writes 4 on its second output while the
+        // shutter button is half pressed in AF-S, with the source window (+0c)
+        // moved to 0x10b0c39 for the same 928x600 output; it is accepted on
+        // the same reading. Other nibbles are still refused.
         // +08[1:0] is the output format written by 01055d74 (0x100 | format).
         // 011117ac's divisor base is 01111770's per-format factor
         // [8, 6, 16, 4] beside 01111818's row units [0x100, 0xc0, 0x200,
@@ -100,7 +103,7 @@ impl Movdc {
         let factor = if packed10 { 6 } else { 8 };
         if !(self.r(8) == 0x100 || packed10)
             || selector.is_none_or(|selector| d8 & !0xf != 0x10000000 | selector << 16)
-            || !matches!(d8 & 0xf, 2 | 3)
+            || !matches!(d8 & 0xf, 2..=4)
             || self.r(0xd4) & !0x10070000 != 0
             || !width.is_multiple_of(factor << exponent)
             || self.r(0x18) & !0x07ff07ff != 0
@@ -530,10 +533,11 @@ mod tests {
             assert!(h.ram.iter().all(|v| *v == 0xaa));
         }
     }
-    /// The magnified view's `+d8` nibble 3 writes the same rows, interrupt and
-    /// frame count as live view's nibble 2; other nibbles are still refused.
+    /// The magnified view's `+d8` nibble 3 and the X-T4 half-press view's
+    /// nibble 4 write the same rows, interrupt and frame count as live view's
+    /// nibble 2; other nibbles are still refused.
     #[test]
-    fn d8_scale_nibbles_two_and_three_write_the_same_rows_and_others_are_refused() {
+    fn d8_scale_nibbles_two_to_four_write_the_same_rows_and_others_are_refused() {
         let run = |mode: u64| {
             let (mut d, mut h) = setup(0, mode);
             h.now = 33;
@@ -546,7 +550,8 @@ mod tests {
         assert_eq!((live.0, live.1, live.2), (false, 1, true));
         assert!(live.4.contains(&(33, 108, true)));
         assert_eq!(run(0x10030003), live);
-        for mode in [0x10030000, 0x10030001, 0x10030004, 0x1003000b, 0x10020003] {
+        assert_eq!(run(0x10030004), live);
+        for mode in [0x10030000, 0x10030001, 0x10030005, 0x1003000b, 0x10020003] {
             let (refused, frames, pending, ram, _) = run(mode);
             assert!(refused, "{mode:#x}");
             assert_eq!((frames, pending), (0, false), "{mode:#x}");
