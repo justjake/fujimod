@@ -597,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn the_x_e4_document_publishes_its_wake_alarm_power_off() {
+    fn the_x_e4_document_publishes_its_power_off_and_record_staging() {
         let restart: FirmwareRestart = serde_json::from_str(include_str!(
             "../../../catalog/firmware/xe4/2.01/restart.generated.json"
         ))
@@ -626,13 +626,13 @@ mod tests {
                 "{routine:#x} is not checked"
             );
         }
-        let (mut session, script) = opened(vec![fujimod_usb::testing::Exchange::Read {
-            maximum: 8,
-            data: vec![0; 8],
-        }]);
-        let result = block_on(request(&mut session, &restart, limits(), false));
-        assert!(result.is_err(), "{result:?}");
-        assert_eq!(script.remaining(), 1, "no camera I/O before the refusal");
+        // The record goes whole into the FF80 data-window state with the stock token.
+        assert_eq!(staging(&restart).unwrap(), (0x0322_f724, 12));
+        let expected: Vec<u8> = [0x86, WAKE_DEADLINE, 0x0102_0001]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        assert_eq!(parameters(&restart).unwrap(), expected);
     }
 
     #[test]
