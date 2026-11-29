@@ -367,7 +367,7 @@ mod tests {
             ("xe5-112", 0x8000_0000),
             ("xh2-530", 0xf000_0000),
             ("xh2s-730", 0x8000_0000),
-            ("xm5-130", 0x6800_0000),
+            ("xm5-130", 0xc000_0000),
             ("xt5-431", 0xc000_0000),
         ] {
             let memory = BootState::for_firmware(firmware, None)
