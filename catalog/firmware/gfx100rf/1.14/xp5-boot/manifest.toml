@@ -168,6 +168,23 @@ patched_hex = "617a60b8 c1000034 610240f9 620640f9 2100028a 2180418b 41ff0f36"
 at_ms = 1
 reason = "4-core rendezvous 0x15b0d84: a waiting core also leaves when the next round's starter cleared its own flag"
 
+# Memory-fill completions: the boot starts four fills at once and waits for [0x212b288] to read
+# 0xf; each fill's completion callback ORs its bit into that word with a plain load, OR and
+# store (four 6-word callbacks from 0x157c5fc, bits 8, 4, 2 and 1). On the camera two callbacks
+# never interleave; an emulated core can be paused by the host between its load and its store
+# while another core's callback runs, and one bit is lost: a 1.14 boot waited for ever with
+# [0x212b288] = 0xd (seen on 1.14 with completion_skew_us below already in place). The patch
+# makes the OR an exclusive load/store loop shared by the four callbacks, at their own entry
+# addresses: mov w0, #bit; adrp x1 (the original word); add x1, x1, #0x288; ldxr w2, [x1];
+# orr w2, w2, w0; stxr w3, w2, [x1]; cbnz w3 back to the ldxr; dmb ish; ret. The other three
+# callbacks set w0 and branch to the adrp. w2 and w3 are scratch registers of the callee.
+[[patch]]
+address = 0x157c5fc
+original_hex = "615d00f0 208842b9 00001d32 208802b9 bf3b03d5 c0035fd6 615d00f0 208842b9 00001e32 208802b9 bf3b03d5 c0035fd6 615d00f0 208842b9 00001f32 208802b9 bf3b03d5 c0035fd6 615d00f0 208842b9"
+patched_hex = "00018052 615d00f0 21200a91 227c5f88 4200002a 03000014 80008052 faffff17 227c0388 43ffff35 bf3b03d5 c0035fd6 40008052 f4ffff17 00001f32 208802b9 bf3b03d5 c0035fd6 20008052 eeffff17"
+at_ms = 1
+reason = "memory-fill completion callbacks: the bit OR into [0x212b288] is an exclusive load/store loop"
+
 # Device windows come from the catalog: the XP5 processor blocks, the GFX100RF body record
 # (catalog/bodies/gfx100rf) and this firmware's run configuration. The options below are the
 # emulator's own choices for this firmware's run, not hardware facts, so they stay here.
