@@ -140,6 +140,9 @@ pub struct Run {
     pub stubs: Vec<String>,
     /// Guest-memory patch file.
     pub patch_file: Option<PathBuf>,
+    /// Mod builds' RAM overlays (`ram-overlay.json` with its region files), written at the first
+    /// boundary of the run: after a loaded snapshot, before any timed patch.
+    pub ram_overlays: Vec<PathBuf>,
     /// Built mod manifests.
     pub mods: Vec<String>,
     /// Scene file replacing the configuration's scene.
@@ -190,6 +193,7 @@ impl Run {
             discovery: false,
             stubs: Vec::new(),
             patch_file: None,
+            ram_overlays: Vec::new(),
             mods: Vec::new(),
             scene: None,
             quantum: None,
@@ -302,6 +306,7 @@ impl RunHost {
             discovery,
             stubs,
             patch_file,
+            ram_overlays,
             mods: mod_specs,
             scene,
             quantum: quantum_override,
@@ -337,10 +342,11 @@ impl RunHost {
         )?;
         let dumps = parse_dumps(dump.as_deref().unwrap_or_default())?;
         let hashes = parse_ranges("--hash", hash.as_deref().unwrap_or_default())?;
-        let patches = crate::patch::Schedule::from_path(
-            patch_file.as_deref(),
-            &[0..0x8000_0000, 0xfa20_0000..0xfa30_0000],
-        )?;
+        let patch_ranges = [0..0x8000_0000, 0xfa20_0000..0xfa30_0000];
+        let mut patches = crate::patch::Schedule::from_path(patch_file.as_deref(), &patch_ranges)?;
+        for overlay in &ram_overlays {
+            patches.add_ram_overlay(overlay, &patch_ranges)?;
+        }
         let keys = crate::host::parse_keys(key_script.as_deref(), press.as_deref())?
             .into_iter()
             .map(|edge| Ok((edge.delay, Key::parse(&edge.name)?, edge.pressed)))
@@ -425,6 +431,7 @@ impl RunHost {
             outputs,
             card_write_back,
         } = facts;
+        patches.add_configured(&state.patch, &patch_ranges)?;
         let inputs = inputs.ok_or("XP5 camera has no physical input handle")?;
         if let Some(path) = load_snapshot {
             // Restoring runs the processors to the snapshot boundary; an HVF

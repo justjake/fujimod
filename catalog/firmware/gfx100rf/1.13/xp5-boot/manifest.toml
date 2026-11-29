@@ -146,6 +146,18 @@ label = "NO NAME"
 # at 0x15b0da8, then the wait loop 0x15b0dac..0x15b0dc4 over the four words with the array in
 # x19, then 0x149de08 and the bus drain 0x15b0d14 from 0x15b0dc8. Both arrays share the lock.
 
+# The rendezvous wait loop above stalls about 1 boot in 4-8 when a core still waiting in round N
+# finds its own flag cleared by round N + 1's starter (dump: flags [0, 1, 1, 1], all four cores
+# waiting on flag 0). The patch makes the wait also end when the core's own flag was cleared:
+# the next round's starter clears it only after seeing all four flags of this round, under the
+# lock. See the 1.14 manifest for the rewritten instructions.
+[[patch]]
+address = 0x15b0dac
+original_hex = "00008052 017c4093 617a61b8 a1ffff34 00040011 1f100071 61ffff54"
+patched_hex = "617a60b8 c1000034 610240f9 620640f9 2100028a 2180418b 41ff0f36"
+at_ms = 1
+reason = "4-core rendezvous 0x15b0d7c: a waiting core also leaves when the next round's starter cleared its own flag"
+
 # Device windows come from the catalog: the XP5 processor blocks, the GFX100RF body record
 # (catalog/bodies/gfx100rf) and this firmware's run configuration. The options below are the
 # emulator's own choices for this firmware's run, not hardware facts, so they stay here.

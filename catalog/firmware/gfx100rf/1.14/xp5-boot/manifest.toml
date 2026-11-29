@@ -148,6 +148,26 @@ label = "NO NAME"
 # at 0x15b0da8, then the wait loop 0x15b0dac..0x15b0dc4 over the four words with the array in
 # x19, then 0x149de08 and the bus drain 0x15b0d14 from 0x15b0dc8. Both arrays share the lock.
 
+# In 1.14 the same routines sit 8 bytes later: starter 0x15b08c8, participant 0x15b0d84 (flags[core]
+# = 1 at 0x15b0db0), wait loop 0x15b0db4..0x15b0dcc, flags 0x2350648 / 0x2350658. A run stalled
+# in about 1 of 4-8 cold boots: a dump read flags [0, 1, 1, 1] with all four cores waiting on
+# flag 0. Core 0 was still in round N's wait loop when a core that had already left round N
+# started round N + 1 and cleared the flags; core 0 then waited for a flag only it could set.
+# On the camera a waiting core sees the full set within a few cycles; an emulated core can be
+# paused by the host scheduler for longer than another core takes to reach the next round.
+# The patch below makes the wait also end when the core's own flag has been cleared: the next
+# round's starter clears it only after it saw all four flags of this round, under the lock, so
+# this round is complete. The core then takes the pending SGI of the new round as usual.
+# Rewritten loop (7 words, same span): ldr w1,[x19,x0,lsl#2]; cbz w1,0x15b0dd0;
+# ldr x1,[x19]; ldr x2,[x19,#8]; and x1,x1,x2; add x1,x1,x1,lsr#32; tbz w1,#1,0x15b0db4
+# (x0 is the core number from 0x9ca30; the pairwise AND and add give 2 only when all four are 1).
+[[patch]]
+address = 0x15b0db4
+original_hex = "00008052 017c4093 617a61b8 a1ffff34 00040011 1f100071 61ffff54"
+patched_hex = "617a60b8 c1000034 610240f9 620640f9 2100028a 2180418b 41ff0f36"
+at_ms = 1
+reason = "4-core rendezvous 0x15b0d84: a waiting core also leaves when the next round's starter cleared its own flag"
+
 # Device windows come from the catalog: the XP5 processor blocks, the GFX100RF body record
 # (catalog/bodies/gfx100rf) and this firmware's run configuration. The options below are the
 # emulator's own choices for this firmware's run, not hardware facts, so they stay here.
