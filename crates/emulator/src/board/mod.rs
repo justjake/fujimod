@@ -793,6 +793,7 @@ impl Board {
             clock: at,
             entries,
             published: false,
+            wait: fujimod_emulator_cpu::domain::DomainWait::Yield,
         }));
         self.cpus[core].adopt_domain(Box::new(worker), windows, core)?;
         let channel = Box::new(std::rc::Rc::downgrade(&self.cpus[core]));
@@ -2063,10 +2064,37 @@ impl Board {
                 return Ok(());
             }
             if s.execution_policy == ExecutionPolicy::Interactive {
-                let cores: Vec<_> = (0..n)
+                let mut cores: Vec<_> = (0..n)
                     .map(|offset| (self.next_core.get() + offset) % n)
                     .filter(|&core| s.released[core] && !s.waiting[core])
                     .collect();
+                let wait_domain = s
+                    .domain
+                    .as_ref()
+                    .map(domain::Service::core)
+                    .filter(|&core| {
+                        !self.idle_stop.get()
+                            && self.isolated_core.get().is_none()
+                            && s.released[core]
+                            && !s.waiting_event[core]
+                            && s.domain_thread(core)
+                            && self.cpus[core].features().asynchronous_runs
+                            // The paced window can widen a sole peer's turn.
+                            // Multiple peers retain their existing turn bound
+                            // and WFI ends their cohort as before.
+                            && cores.len() == 1 + usize::from(!s.waiting[core])
+                            && cores
+                                .iter()
+                                .all(|&peer| self.cpus[peer].features().asynchronous_runs)
+                            && (!s.waiting[core]
+                                || s.timeline.next_event().is_some_and(|event| {
+                                    event.target == Target::DomainEvent
+                                        || event.target == Target::ProcessorDeadline(core)
+                                }))
+                    });
+                if let Some(core) = wait_domain.filter(|&core| s.waiting[core]) {
+                    cores.push(core);
+                }
                 // Every core runs on its own thread, except at most one
                 // batched M-profile core that the owner executes itself.
                 let inline = cores
@@ -2090,13 +2118,8 @@ impl Board {
                         until.unwrap_or(u64::MAX),
                     )?;
                     let instruction_limit = room.min(cap).min(usize::MAX as u64);
-                    let boundary = engine_run_boundary(&s.timeline, instruction_limit, until, 0)?;
-                    let budget = s.timeline.budget(instruction_limit)? as usize;
-                    if budget == 0 {
-                        return Err("scheduler made no progress at a device deadline".into());
-                    }
                     drop(s);
-                    self.interactive_window(&cores, budget, quantum, boundary)?;
+                    self.interactive_window(&cores, instruction_limit, quantum, wait_domain)?;
                     completed_slice = None;
                     continue;
                 }
@@ -2293,6 +2316,7 @@ impl Board {
                     entries: 0,
                     published: s.execution_policy == ExecutionPolicy::Interactive
                         && board_loop_window(&s),
+                    wait: fujimod_emulator_cpu::domain::DomainWait::Yield,
                 }));
             }
             let native_mprofile = mprofile_batches(&**cpu) && !threaded_mprofile;
@@ -3708,7 +3732,10 @@ impl State {
             let at = if self.released[core] {
                 self.mprofile[core]
                     .as_ref()
-                    .filter(|_| self.waiting[core] || !self.domain_thread(core))
+                    .filter(|_| {
+                        (self.waiting[core] && !self.window_services_wait(core))
+                            || !self.domain_thread(core)
+                    })
                     .map(|p| p.lock().next_deadline())
                     .transpose()?
                     .flatten()
@@ -3916,12 +3943,19 @@ impl State {
             matches!(service, domain::Service::Thread(_)) && service.core() == core
         })
     }
+    fn window_services_wait(&self, core: usize) -> bool {
+        self.parallel
+            .as_ref()
+            .is_some_and(|epoch| epoch.wait_domain == Some(core))
+    }
+
     fn refresh_domain_proxy(&mut self) -> Result<(), String> {
         if let Some(core) = self.domain.as_ref().map(domain::Service::core) {
             // The runnable worker services its own deadlines and publishes
             // effects at turn boundaries. Keep the proxy to wake a parked
             // domain when its processor cannot advance the local clock.
-            let needs_proxy = !self.released[core] || self.waiting[core];
+            let needs_proxy =
+                !self.released[core] || (self.waiting[core] && !self.window_services_wait(core));
             let domain = self.domain.as_mut().unwrap();
             domain.refresh_proxy(&mut self.timeline, needs_proxy)?;
         }
