@@ -1188,7 +1188,17 @@ impl Engine {
             sw * 2 * input.lines()
         };
         let oline = ow * 2 * layout_out.lines();
-        if sw % 2 != 0 || ow % 2 != 0 || sline > spitch || oline > opitch {
+        // An 8-bit 4:2:2 source line may run past its pitch into the next
+        // row's first bytes: X-T4 2.12 playback programs 644 pixels a line
+        // from rows 640 pixels apart (pitch 1280) for its 904x600 view, and
+        // the camera shows that view. The engine reads what is there.
+        let overlapping = !packed10 && matches!(input, YcLayout::Lines);
+        if sw % 2 != 0
+            || ow % 2 != 0
+            || spitch == 0
+            || (sline > spitch && !overlapping)
+            || oline > opitch
+        {
             return Err(format!(
                 "{name} {sw}x{sh} pitch {spitch} -> {ow}x{oh} pitch {opitch}"
             ));
@@ -1833,8 +1843,35 @@ mod tests {
         }
     }
 
+    /// An 8-bit 4:2:2 source line longer than its pitch reads on into the
+    /// next row, as X-T4 2.12 playback programs it (644 pixels from rows of
+    /// 640). At step 1 the output rows are the source bytes from each row
+    /// start.
+    #[test]
+    fn a_source_line_past_its_pitch_reads_into_the_next_row() {
+        let words = job(
+            (0x0001_0003, 0x0001_0003),
+            (0x1000, 0x1000),
+            (0, 6),
+            (0x100, 8),
+        );
+        let mut h = RecordingHost {
+            ram: (0..0x200).map(|i| (i * 7 + 1) as u8).collect(),
+            ..Default::default()
+        };
+        let mut e = Engine::new(Kind::Resz, RESZ, RESZ_IRQ, 20)
+            .unwrap()
+            .computing()
+            .unwrap();
+        assert_eq!(resize_job(&mut e, &mut h, &words), None);
+        let source: Vec<u8> = (0..14).map(|i| (i * 7 + 1) as u8).collect();
+        assert_eq!(h.ram[0x100..0x108], source[0..8]);
+        assert_eq!(h.ram[0x108..0x110], source[6..14]);
+    }
+
     /// Format 2 (+0x08 bits 1..0 or 5..4), a format 1 output, odd widths,
-    /// a pitch shorter than a line and a zero step refuse when the job ends.
+    /// an output pitch shorter than a line and a zero step refuse when the
+    /// job ends.
     #[test]
     fn a_job_outside_the_modeled_layout_refuses() {
         let base = job(
@@ -1854,7 +1891,7 @@ mod tests {
             (with(0x008, 0x110), "format 0x110 is not modeled"),
             (with(0x008, 0x120), "format 0x120 is not modeled"),
             (with(0x00c, 0x0001_0002), "3x2"),
-            (with(0x0d0, 6), "pitch 6"),
+            (with(0x0e4, 6), "pitch 6"),
             (with(0x01c, 0x1_0000), "no step"),
         ] {
             let mut h = RecordingHost {
