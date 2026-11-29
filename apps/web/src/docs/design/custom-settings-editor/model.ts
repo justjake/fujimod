@@ -514,16 +514,48 @@ export function groupSource(f: Film, tool: FilmTool): number | undefined {
 
 /** AUTO UPDATE's choices, as the camera's on and off settings read. */
 export const AUTO_UPDATE = ['OFF', 'ON'];
+/** PROTECT's choices. */
+export const PROTECT = ['OFF', 'ON'];
+/** Where MOVE TO puts custom settings: a favorite slot or the library. */
+export const PLACES = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'LIBRARY'];
+
+/** MOVE TO: the favorite slot the custom settings take, or none in the library. */
+export function moveTo(s: UnifiedState, place: number): UnifiedState {
+  return { ...s, slot: place < 7 ? PLACES[place] : '' };
+}
+
+/** SETTING CONTROL's rows: every setting custom settings can carry. */
+export function controlledSettings(): RecipeSetting[] {
+  return SETTING_GROUPS.flatMap((group) => RECIPE_SETTINGS.filter((r) => r.group === group));
+}
+
+/** SETTING CONTROL: add a setting to the ones these custom settings carry, or remove it. */
+export function toggleControl(s: UnifiedState, id: string): UnifiedState {
+  return { ...s, carried: { ...s.carried, [id]: !s.carried[id] } };
+}
+
+/** RESET: the saved values and film again. */
+export function resetRecipe(s: UnifiedState): UnifiedState {
+  const entry = s.films.find((f) => f.id === s.savedFilmId) ?? activeFilmEntry(s);
+  return {
+    ...s,
+    recipe: { ...s.savedRecipe },
+    filmId: entry.id,
+    film: cloneFilm(entry.film),
+    inside: false,
+    bend: false,
+  };
+}
 
 export function setAutoUpdate(s: UnifiedState, of: 'recipe' | 'film', on: boolean): UnifiedState {
   return of === 'recipe' ? { ...s, recipeAutoUpdate: on } : { ...s, filmAutoUpdate: on };
 }
 
-/** The names in a tool's list of sources: CURRENT first while the tool is edited (it keeps
+/** The names in a tool's list of sources: CUSTOM first while the tool is edited (it keeps
  * what is there), then each film. */
 export function copySources(f: Film, tool: FilmTool): string[] {
   const films = BASES.map((b) => b.name);
-  return groupSource(f, tool) === undefined ? ['CURRENT', ...films] : films;
+  return groupSource(f, tool) === undefined ? ['CUSTOM', ...films] : films;
 }
 
 /** The film after choosing row `at` of a tool's list of sources. */
@@ -1112,7 +1144,18 @@ export type TopSection = 'raw' | 'recipe' | 'film' | 'light' | 'color' | 'detail
 export type RailId = TopSection | FilmTool;
 
 /** A recipe's file rows. */
-export type RecipeItem = 'name' | 'author' | 'auto' | 'save' | 'saveas' | 'open' | 'share';
+export type RecipeItem =
+  | 'name'
+  | 'author'
+  | 'auto'
+  | 'move'
+  | 'protect'
+  | 'control'
+  | 'save'
+  | 'saveas'
+  | 'reset'
+  | 'open'
+  | 'share';
 /** A film's file rows. */
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
 type RawItem = 'strip' | 'reflect' | 'create' | number;
@@ -1122,8 +1165,11 @@ type RawItem = 'strip' | 'reflect' | 'create' | number;
 export const RECIPE_GRID: RecipeItem[][] = [
   ['name'],
   ['author', 'auto'],
+  ['move', 'protect'],
+  ['control'],
   ['save', 'saveas'],
-  ['open', 'share'],
+  ['reset', 'open'],
+  ['share'],
 ];
 export const FILM_GRID: FilmFileItem[][] = [
   ['name'],
@@ -1153,7 +1199,9 @@ export type PickerState =
   | { kind: 'compare'; at: number }
   | { kind: 'setting-list'; settingId: string; at: number }
   | { kind: 'raw-option'; index: number; at: number }
-  | { kind: 'auto-update'; of: 'recipe' | 'film'; at: number };
+  | { kind: 'auto-update'; of: 'recipe' | 'film'; at: number }
+  | { kind: 'protect'; at: number }
+  | { kind: 'move'; at: number };
 
 export type TypingTarget =
   | 'recipe-name'
@@ -1202,6 +1250,12 @@ export interface UnifiedState {
   /** Changes are saved to the file as they are made. */
   recipeAutoUpdate: boolean;
   filmAutoUpdate: boolean;
+  /** PROTECT: the file takes no name change and no save. */
+  recipeProtected: boolean;
+  /** The settings these custom settings carry, by id; the rest stay as the camera has them. */
+  carried: Record<string, boolean>;
+  /** SETTING CONTROL over the column, and the row its cursor is on. */
+  control: { at: number } | null;
   recipe: RecipeValues;
   savedRecipe: RecipeValues;
   savedFilmId: string;
@@ -1361,6 +1415,11 @@ export function createInitialState(over: Partial<UnifiedState> = {}): UnifiedSta
     recipeAuthor: 'FujiXWeekly',
     recipeAutoUpdate: false,
     filmAutoUpdate: false,
+    recipeProtected: false,
+    carried: Object.fromEntries(
+      RECIPE_SETTINGS.map((r) => [r.id, r.id !== 'borders' && r.id !== 'dateStamp']),
+    ),
+    control: null,
     recipe,
     savedRecipe: { ...BASE_RECIPE },
     savedFilmId: filmId,
@@ -1938,6 +1997,18 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   if (s.pad) return pressPad(s, s.pad, key);
   if (s.qr) return key === 'ok' || key === 'back' ? { ...s, qr: null } : s;
 
+  /* SETTING CONTROL: a list of every setting; OK adds or removes the one under the cursor. */
+  if (s.control && !s.picker) {
+    const rows = controlledSettings();
+    const at = s.control.at;
+    if (key === 'up' || key === 'dial-') return { ...s, control: { at: Math.max(0, at - 1) } };
+    if (key === 'down' || key === 'dial+')
+      return { ...s, control: { at: Math.min(rows.length - 1, at + 1) } };
+    if (key === 'ok') return toggleControl(s, rows[at].id);
+    if (key === 'back' || key === 'left') return { ...s, control: null };
+    return s;
+  }
+
   /* Switch film confirmation modal. */
   if (s.switchModal) {
     const opts = switchModalOptions(s);
@@ -1990,10 +2061,17 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
             ? BASES.length + 1
             : p.kind === 'auto-update'
               ? AUTO_UPDATE.length
-              : p.kind === 'raw-option'
-                ? (RAW_OPTIONS[p.index]?.values.length ?? 0)
-                : ((RECIPE_SETTINGS.find((r) => r.id === p.settingId) as ChoiceSetting | undefined)
-                    ?.choices.length ?? 0);
+              : p.kind === 'protect'
+                ? PROTECT.length
+                : p.kind === 'move'
+                  ? PLACES.length
+                  : p.kind === 'raw-option'
+                    ? (RAW_OPTIONS[p.index]?.values.length ?? 0)
+                    : ((
+                        RECIPE_SETTINGS.find((r) => r.id === p.settingId) as
+                          | ChoiceSetting
+                          | undefined
+                      )?.choices.length ?? 0);
     const at = pickerStep(p.at, count, key, 1);
     if (at !== undefined) return { ...s, picker: { ...p, at } };
     if (key === 'back') return { ...s, picker: null };
@@ -2029,6 +2107,8 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
         return { ...s, picker: null, raw };
       }
       if (p.kind === 'auto-update') return setAutoUpdate({ ...s, picker: null }, p.of, p.at === 1);
+      if (p.kind === 'protect') return { ...s, picker: null, recipeProtected: p.at === 1 };
+      if (p.kind === 'move') return moveTo({ ...s, picker: null }, p.at);
       if (p.kind === 'setting-list') {
         return {
           ...s,
@@ -2245,7 +2325,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     if (key !== 'ok') return s;
     switch (f.item) {
       case 'name':
-        return { ...s, keyboard: typing(s.recipeName, 'recipe-name') };
+        return s.recipeProtected ? s : { ...s, keyboard: typing(s.recipeName, 'recipe-name') };
       case 'author':
         return { ...s, keyboard: typing(s.recipeAuthor, 'recipe-author') };
       case 'auto':
@@ -2253,8 +2333,21 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
           ...s,
           picker: { kind: 'auto-update', of: 'recipe', at: s.recipeAutoUpdate ? 1 : 0 },
         };
+      case 'move':
+        return {
+          ...s,
+          picker: { kind: 'move', at: Math.max(0, PLACES.indexOf(s.slot || 'LIBRARY')) },
+        };
+      case 'protect':
+        return { ...s, picker: { kind: 'protect', at: s.recipeProtected ? 1 : 0 } };
+      case 'control':
+        return { ...s, control: { at: 0 } };
       case 'save':
-        return { ...s, savedRecipe: { ...s.recipe }, savedFilmId: s.filmId };
+        return s.recipeProtected
+          ? s
+          : { ...s, savedRecipe: { ...s.recipe }, savedFilmId: s.filmId };
+      case 'reset':
+        return resetRecipe(s);
       case 'saveas':
         return { ...s, keyboard: typing(nextName(s.recipeName), 'recipe-saveas') };
       case 'open':
