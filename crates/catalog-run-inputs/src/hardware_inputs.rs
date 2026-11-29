@@ -918,12 +918,35 @@ pub struct Rtc {
     pub stage_high: u64,
     /// Declared stage low.
     pub stage_low: u64,
+    /// Value a read of either staging register returns, when measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_readback: Option<u64>,
     /// Declared strobe.
     pub strobe: Strobe,
     /// Declared ticks per second.
     pub ticks_per_second: u64,
     /// Declared valid mask.
     pub valid_mask: u64,
+}
+
+/// Declared stock write-backs a checksum power peer accepts. None of them
+/// changes another register or supplies a power effect.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetPowerPeerRules"))]
+pub struct PowerPeerRules {
+    /// Declared basis.
+    pub basis: String,
+    /// Fixed inputs that accept a write of exactly their declared value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub echo_input_writes: Vec<u64>,
+    /// Accept the retained control value again while it is already latched.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub idempotent_retained_control: bool,
+    /// Plain words outside the retained commit: a write stores, a read returns it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stored_registers: Vec<u64>,
 }
 
 /// Declared power checksum registers facts.
@@ -948,6 +971,9 @@ pub struct PowerChecksumRegisters {
     /// Declared rtc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rtc: Option<Rtc>,
+    /// Declared stock write-back rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<PowerPeerRules>,
 }
 
 /// Declared spi inputs facts.

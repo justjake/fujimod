@@ -421,6 +421,13 @@ impl Catalog {
                         json!({"enable": alarm["enable"], "seconds": alarm["seconds"]}),
                     );
                 }
+                if let Some(rules) = power.get("rules") {
+                    let mut rules = rules.clone();
+                    if let Some(rules) = rules.as_object_mut() {
+                        rules.remove("basis");
+                    }
+                    out.insert("checksum_power_rules".into(), rules);
+                }
             } else {
                 plain.push(json!([block.base(), high]));
             }

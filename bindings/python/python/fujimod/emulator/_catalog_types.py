@@ -5903,6 +5903,14 @@ class ResetPowerChecksumRegisters(TypedDict, total=False):
     inputs: Required[dict[str, int]]
     retained_registers: Required[list[int]]
     rtc: NotRequired[ResetRtc | None]
+    rules: NotRequired[ResetPowerPeerRules | None]
+
+
+class ResetPowerPeerRules(TypedDict, total=False):
+    basis: Required[str]
+    echo_input_writes: NotRequired[list[int]]
+    idempotent_retained_control: NotRequired[bool]
+    stored_registers: NotRequired[list[int]]
 
 
 class ResetPowerRegisters(TypedDict, total=False):
@@ -5937,6 +5945,7 @@ class ResetRtc(TypedDict, total=False):
     retained_valid_mask: Required[int]
     stage_high: Required[int]
     stage_low: Required[int]
+    stage_readback: NotRequired[int | None]
     strobe: Required[ResetStrobe]
     ticks_per_second: Required[int]
     valid_mask: Required[int]

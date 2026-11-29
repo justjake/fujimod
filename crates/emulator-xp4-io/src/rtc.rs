@@ -62,6 +62,10 @@ pub struct StagedConfig {
     pub initial_control: u16,
     pub initial_seconds: u32,
     pub ticks_per_second: u64,
+    /// Value a read of either staging register returns, when declared. Without
+    /// it, staging readback refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_readback: Option<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +158,8 @@ impl StagedClock {
             Ok(self.counter.counter(tick)? as u16)
         } else if register == c.read_high {
             Ok((self.counter.counter(tick)? >> 16) as u16)
+        } else if let Some(value) = c.stage_readback {
+            Ok(value)
         } else {
             Err("Staged RTC staging-register readback is not modeled".into())
         }
@@ -183,6 +189,10 @@ impl StagedClock {
             ));
         }
         Ok(())
+    }
+    /// Whether a commit has latched exactly the retained control value.
+    pub fn retained_latched(&self) -> bool {
+        self.committed && self.control_written == self.retained_control_value()
     }
     pub fn retained_control_value(&self) -> u16 {
         self.config.valid_mask | self.config.retained_valid_mask
@@ -243,6 +253,7 @@ mod tests {
             initial_control: 0,
             initial_seconds: 0,
             ticks_per_second: 10,
+            stage_readback: None,
         }
     }
     #[test]

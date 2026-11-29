@@ -28313,6 +28313,17 @@
             }
           ],
           "description": "Declared rtc."
+        },
+        "rules": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPowerPeerRules"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared stock write-back rules."
         }
       },
       "required": [
@@ -28321,6 +28332,42 @@
         "disable_writes",
         "inputs",
         "retained_registers"
+      ],
+      "type": "object"
+    },
+    "ResetPowerPeerRules": {
+      "additionalProperties": false,
+      "description": "Declared stock write-backs a checksum power peer accepts. None of them\nchanges another register or supplies a power effect.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "echo_input_writes": {
+          "description": "Fixed inputs that accept a write of exactly their declared value.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "idempotent_retained_control": {
+          "description": "Accept the retained control value again while it is already latched.",
+          "type": "boolean"
+        },
+        "stored_registers": {
+          "description": "Plain words outside the retained commit: a write stores, a read returns it.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis"
       ],
       "type": "object"
     },
@@ -28494,6 +28541,15 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "stage_readback": {
+          "description": "Value a read of either staging register returns, when measured.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "strobe": {
           "$ref": "#/$defs/ResetStrobe",

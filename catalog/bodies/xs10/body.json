@@ -106,7 +106,7 @@
           "basis": "Declared catalog input.",
           "level": "low",
           "power_checksum_registers": {
-            "basis": "Four-byte checksum transport; synthetic status inputs and unset RTC. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to them refuse. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse.",
+            "basis": "Four-byte checksum transport; synthetic status inputs and unset RTC. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to register 2 refuse. One physical X-S10 3.11 SD startup with USB attached, read passively at the stock callers without added transactions, supplies these fixed inputs: register 25 reads 0x0018 at the initializer and the status waiter, registers 37 and 38 read zero, and the status poller reads register 3 as 0x01be and register 4 as 0x02c6. They are single samples, not laws. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -122,7 +122,12 @@
               "0": 0,
               "14": 17,
               "16": 0,
-              "2": 0
+              "2": 0,
+              "25": 24,
+              "3": 446,
+              "37": 0,
+              "38": 0,
+              "4": 710
             },
             "retained_registers": [
               42,
@@ -140,6 +145,7 @@
               "retained_valid_mask": 1,
               "stage_high": 30,
               "stage_low": 29,
+              "stage_readback": 65535,
               "strobe": {
                 "clear_from_ticks": 5940000,
                 "mask": 512,
@@ -147,6 +153,16 @@
               },
               "ticks_per_second": 54000000,
               "valid_mask": 2
+            },
+            "rules": {
+              "basis": "Stock writes back register 14's value after reading it, writes the retained control value again while the clock already holds it latched, and writes register 18 = 0x0097 before power-off (the X-E4 body stores the same loader write). The same startup read 0xffff from staging registers 29 and 30 at the initializer. None of these changes another register or supplies a power effect.",
+              "echo_input_writes": [
+                14
+              ],
+              "idempotent_retained_control": true,
+              "stored_registers": [
+                18
+              ]
             }
           }
         },
