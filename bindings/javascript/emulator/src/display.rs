@@ -58,7 +58,7 @@ impl Session {
                     .height
                     .try_into()
                     .map_err(|_| "scanout height overflow")?,
-                rgba,
+                rgba: rgba.into(),
             }),
         );
         Ok(())

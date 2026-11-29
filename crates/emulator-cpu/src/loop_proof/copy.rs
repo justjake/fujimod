@@ -43,7 +43,7 @@ impl DoublewordCopyLoop {
         if source == 15
             || destination == 15
             || loaded >= 14
-            || loaded % 2 != 0
+            || !loaded.is_multiple_of(2)
             || ((store >> 12) & 15) as usize != loaded
             || count != lhs
         {

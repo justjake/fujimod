@@ -67,8 +67,12 @@ def build(*, dynarmic: bool) -> Path:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build and install the native Python extension.")
-    parser.add_argument("--no-dynarmic", action="store_true", help="build with Unicorn only")
+    parser = argparse.ArgumentParser(
+        description="Build and install the native Python extension."
+    )
+    parser.add_argument(
+        "--no-dynarmic", action="store_true", help="build with Unicorn only"
+    )
     library = build(dynarmic=not parser.parse_args().no_dynarmic)
     candidate = PACKAGE / f"._native.new-{os.getpid()}.abi3.so"
     try:
