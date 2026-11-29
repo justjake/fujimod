@@ -7,6 +7,7 @@ import { Chevron, Choice, Dial, Slider, signed, type ChoiceItem } from '../../..
 import { designLook } from '../../../design/looks';
 import {
   CHOSEN,
+  COLUMN,
   EDITED,
   FINE,
   FOCUS_RING,
@@ -39,6 +40,11 @@ import {
 } from './film-tools';
 import {
   AUTO_UPDATE,
+  PLACES,
+  PROTECT,
+  controlledSettings,
+  moveTo,
+  toggleControl,
   BAND_NAMES,
   BASES,
   CARD_RECIPES,
@@ -73,7 +79,6 @@ import {
   isInFilmArea,
   isRecipeDirty,
   mixScales,
-  nextName,
   openSaveFilmKeyboard,
   padTarget,
   padText,
@@ -86,7 +91,6 @@ import {
   setAutoUpdate,
   sectionOfFocus,
   settingValueName,
-  typing,
   updateCardFilm,
   visibleTopSections,
   type ChoiceSetting,
@@ -124,19 +128,25 @@ const ROW_INSET = { top: 4, bottom: 4, right: 4 };
 /** The Fujimod look draws each row as one plate the full width of the column,
  * which takes the focus; the other looks leave the focus to the control's card. */
 const fujimod = () => designLook().look === 'fujimod';
+/** The column's edge lines at its right; full-width rows stop short of them, so a focus ring
+ * is never cut where the column ends. */
+const COLUMN_EDGE = 2;
 /** A row's width: the whole column in the Fujimod look, the column inside its margins otherwise. */
-const rowWidth = () => (fujimod() ? SCROLLER : CONTENT);
+const rowWidth = () => (fujimod() ? SCROLLER - COLUMN_EDGE : CONTENT);
 /** A strip or slider's width in its row, the same distance from the row's right edge as from
  * its top and bottom. */
 const controlWidth = () => rowWidth() - ICON_COL - ROW_INSET.right;
-const FULL_BLEED: JSX.CSSProperties = { 'margin-inline': 'var(--m-group-margin, 0px)' };
+const BLEED = 'var(--m-group-margin, 0px) var(--m-group-margin-end, var(--m-group-margin, 0px))';
+const BLEED_WIDTH =
+  'calc(100% - var(--m-group-margin, 0px) - var(--m-group-margin-end, var(--m-group-margin, 0px)))';
+const FULL_BLEED: JSX.CSSProperties = { 'margin-inline': BLEED };
 /** The white balance row's shift readout, at the row's right end. */
 const SHIFT_READOUT = 50;
 
 const GROUP_CARD_STYLE: JSX.CSSProperties = {
   background: 'var(--m-group)',
   'box-shadow': 'var(--m-group-edge)',
-  'margin-inline': 'var(--m-group-margin, 0px)',
+  'margin-inline': BLEED,
 };
 
 const CELL = (focused: boolean): JSX.CSSProperties => ({
@@ -304,8 +314,8 @@ function SectionHeading(props: {
       data-focused={props.focused ? '' : undefined}
       class="flex h-[26px] items-center text-left"
       style={{
-        width: 'calc(100% - 2 * var(--m-group-margin, 0px))',
-        'margin-inline': 'var(--m-group-margin, 0px)',
+        width: BLEED_WIDTH,
+        'margin-inline': BLEED,
         ...(props.focused
           ? { background: 'var(--m-focus)', 'box-shadow': 'var(--m-focus-edge)' }
           : {}),
@@ -379,6 +389,7 @@ function EditedDot() {
 function SlotBadge(props: { slot: string }) {
   return (
     <span
+      hidden={!props.slot}
       class="flex h-[19px] shrink-0 items-center rounded-[4px] px-[4px] text-[13px] leading-none font-semibold tracking-[0.03em]"
       style={{
         'box-shadow': 'inset 0 0 0 1.5px rgb(255 255 255 / 0.55)',
@@ -473,7 +484,11 @@ function MenuGrid(props: { children: JSX.Element }) {
 /* A stand-in code: the three corner marks of a QR code and a pattern drawn from the name.
    The prototype has no encoder, so this is not a code a camera can read. */
 function ShareCode(props: { name: string; close: () => void }) {
-  const N = 29;
+  /* As dense as a camera's code for a whole file of custom settings: 77 modules a side,
+     with the alignment marks a code that size has. */
+  const N = 77;
+  const QUIET = 4;
+  const ALIGN = [6, 26, 48, 70];
   const cells = () => {
     let seed = 7;
     for (const ch of props.name) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
@@ -488,10 +503,21 @@ function ShareCode(props: { name: string; close: () => void }) {
       if (dx < 0 || dy < 0 || dx > 6 || dy > 6) return false;
       return dx === 0 || dy === 0 || dx === 6 || dy === 6 || (dx > 1 && dx < 5 && dy > 1 && dy < 5);
     };
+    const align = (x: number, y: number) => {
+      for (const cy of ALIGN)
+        for (const cx of ALIGN) {
+          const corner =
+            (cx === 6 && cy === 6) || (cx === 6 && cy === 70) || (cx === 70 && cy === 6);
+          const d = Math.max(Math.abs(x - cx), Math.abs(y - cy));
+          if (!corner && d <= 2) return d !== 1;
+        }
+      return undefined;
+    };
     let d = '';
     for (let y = 0; y < N; y++)
       for (let x = 0; x < N; x++) {
-        const corner = mark(x, y, 0, 0) ?? mark(x, y, N - 7, 0) ?? mark(x, y, 0, N - 7);
+        const corner =
+          mark(x, y, 0, 0) ?? mark(x, y, N - 7, 0) ?? mark(x, y, 0, N - 7) ?? align(x, y);
         const on = corner ?? (x === 6 || y === 6 ? (x + y) % 2 === 0 : next() < 0.48);
         if (on) d += `M${x} ${y}h1v1h-1z`;
       }
@@ -522,12 +548,127 @@ function ShareCode(props: { name: string; close: () => void }) {
       <svg
         class="h-full shrink-0"
         style={{ 'aspect-ratio': '1' }}
-        viewBox={`-3 -3 ${N + 6} ${N + 6}`}
+        viewBox={`${-QUIET} ${-QUIET} ${N + 2 * QUIET} ${N + 2 * QUIET}`}
         shape-rendering="crispEdges"
       >
-        <rect x="-3" y="-3" width={N + 6} height={N + 6} fill="#fff" />
+        <rect x={-QUIET} y={-QUIET} width={N + 2 * QUIET} height={N + 2 * QUIET} fill="#fff" />
         <path d={cells()} fill="#000" />
       </svg>
+    </div>
+  );
+}
+
+/* ---- SETTING CONTROL: every setting, checked while these custom settings carry it ---- */
+
+function SettingControl(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
+  const rows = controlledSettings();
+  const at = () => props.s.control?.at ?? 0;
+  let list: HTMLDivElement | undefined;
+  /* The list follows its cursor. */
+  createEffect(at, () => {
+    requestAnimationFrame(() => {
+      const row = list?.querySelector<HTMLElement>('[data-focused]');
+      if (list && row) reveal(list, row.offsetTop, row.offsetTop + row.offsetHeight, 40, true);
+    });
+  });
+  return (
+    <div
+      class="absolute inset-y-0 z-20 flex flex-col"
+      style={{ ...COLUMN, left: `${RAIL}px`, width: `${SCROLLER}px` }}
+    >
+      <button
+        type="button"
+        class="flex h-[38px] shrink-0 items-center gap-[10px] pl-[10px] text-left"
+        onClick={() => props.update({ ...props.s, control: null })}
+      >
+        <Chevron dir="left" size={13} color="rgb(255 255 255 / 0.7)" />
+        <span class={`font-semibold tracking-[0.09em] whitespace-nowrap ${HEAD}`}>
+          SETTING CONTROL
+        </span>
+      </button>
+      {/* The sheet is the column's surface already; the list adds none of its own. */}
+      <Scroller
+        ref={(element) => (list = element)}
+        class="relative min-h-0 grow px-[6px]"
+        style={{
+          background: 'transparent',
+          'box-shadow': 'none',
+          'backdrop-filter': 'none',
+          '-webkit-backdrop-filter': 'none',
+        }}
+      >
+        <For each={SETTING_GROUPS}>
+          {(group) => (
+            <>
+              <div class="flex h-[30px] items-center" style={{ 'margin-inline': BLEED }}>
+                <span
+                  class="flex shrink-0 items-center justify-center"
+                  style={{ width: `${ICON_COL}px` }}
+                >
+                  <RailIcon id={group} color="rgb(255 255 255 / 0.5)" size={17} />
+                </span>
+                <span
+                  class={`font-semibold tracking-[0.09em] whitespace-nowrap ${HEAD}`}
+                  style={{ color: 'rgb(255 255 255 / 0.6)' }}
+                >
+                  {SETTING_GROUP_TITLES[group]}
+                </span>
+              </div>
+              <div class="flex flex-col" style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}>
+                <For each={rows.filter((r) => r.group === group)}>
+                  {(setting) => {
+                    const index = rows.indexOf(setting);
+                    const on = () => Boolean(props.s.carried[setting.id]);
+                    return (
+                      <button
+                        type="button"
+                        data-focused={at() === index ? '' : undefined}
+                        class="flex h-[40px] items-center gap-[10px] pr-[12px] pl-[14px] text-left whitespace-nowrap"
+                        style={CELL(at() === index)}
+                        onClick={() =>
+                          props.update(
+                            toggleControl({ ...props.s, control: { at: index } }, setting.id),
+                          )
+                        }
+                      >
+                        <span
+                          class={`grow tracking-[0.02em] ${NOTE}`}
+                          style={{ color: `rgb(255 255 255 / ${on() ? 0.92 : 0.45})` }}
+                        >
+                          {setting.name}
+                        </span>
+                        {/* The camera's check box: its lists of things to include use one. */}
+                        <svg width="20" height="20" viewBox="0 0 20 20" class="shrink-0">
+                          <rect
+                            x="1.5"
+                            y="1.5"
+                            width="17"
+                            height="17"
+                            fill="none"
+                            stroke={`rgb(255 255 255 / ${on() ? 0.9 : 0.4})`}
+                            stroke-width="1.5"
+                          />
+                          <Show when={on()}>
+                            <path
+                              d="M5 10.5l3.4 3.4L15 6.6"
+                              fill="none"
+                              stroke="#fff"
+                              stroke-width="2.2"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                            />
+                          </Show>
+                        </svg>
+                      </button>
+                    );
+                  }}
+                </For>
+              </div>
+            </>
+          )}
+        </For>
+        <div class="h-[60px]" />
+      </Scroller>
     </div>
   );
 }
@@ -541,8 +682,8 @@ function ToolRow(props: { name: string; value: string; focused: boolean; open: (
       data-focused={props.focused ? '' : undefined}
       class="flex h-[44px] items-center gap-[10px] pr-[10px] pl-[14px] text-left whitespace-nowrap"
       style={{
-        width: 'calc(100% - 2 * var(--m-group-margin, 0px))',
-        'margin-inline': 'var(--m-group-margin, 0px)',
+        width: BLEED_WIDTH,
+        'margin-inline': BLEED,
         background: props.focused ? 'var(--m-focus)' : 'var(--m-subcell, var(--m-cell))',
         'box-shadow': props.focused
           ? 'var(--m-focus-edge)'
@@ -570,10 +711,7 @@ function ToolHeading(props: {
 }) {
   const source = () => groupSource(props.s.film, props.tool);
   return (
-    <div
-      class="mb-[3px] flex h-[30px] items-center pr-[6px]"
-      style={{ 'margin-inline': 'var(--m-group-margin, 0px)' }}
-    >
+    <div class="mb-[3px] flex h-[30px] items-center pr-[6px]" style={{ 'margin-inline': BLEED }}>
       <span class="flex shrink-0 items-center justify-center" style={{ width: `${ICON_COL}px` }}>
         <RailIcon id={props.tool} color="rgb(255 255 255 / 0.5)" size={17} />
       </span>
@@ -604,7 +742,7 @@ function ToolHeading(props: {
         <Show when={source() === undefined}>
           <EditedDot />
         </Show>
-        {source() === undefined ? 'CURRENT' : BASES[source() as number].name}
+        {source() === undefined ? 'CUSTOM' : BASES[source() as number].name}
         {/* Up and down arrows: this opens a list, it does not expand. */}
         <svg width="8" height="13" viewBox="0 0 10 16" class="shrink-0 opacity-60">
           <path
@@ -914,13 +1052,18 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
   };
 
   /* The caption names the control the focus is on. */
+  const controlRow = () => {
+    const c = s().control;
+    return c ? controlledSettings()[c.at] : undefined;
+  };
   const hudTitle = (): string | undefined => {
+    if (s().control) return 'SETTING CONTROL';
     const f = s().focus;
     switch (f.kind) {
       case 'setting':
         return focusedSetting()?.name;
       case 'recipe':
-        return 'RECIPE';
+        return 'CUSTOM SETTINGS';
       case 'film-tiles':
       case 'film-action':
         return 'FILM SIMULATION';
@@ -944,6 +1087,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
   /* The caption spells out a value only where the row does not: artwork (a film, a white
      balance), the tape among its neighbors, or what a tool's control acts on. */
   const hudValue = (): string | undefined => {
+    if (s().control) return controlRow()?.name;
     const f = s().focus;
     switch (f.kind) {
       case 'setting': {
@@ -959,7 +1103,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
         return activeFilm().name;
       case 'film-tool-header': {
         const source = groupSource(s().film, f.tool);
-        return source === undefined ? 'CURRENT' : BASES[source].name;
+        return source === undefined ? 'CUSTOM' : BASES[source].name;
       }
       case 'film-curve':
         return { all: 'ALL CHANNELS', r: 'RED', g: 'GREEN', b: 'BLUE' }[s().curveChannel];
@@ -974,6 +1118,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
     }
   };
   const hudEdited = () => {
+    if (s().control) return false;
     const f = s().focus;
     if (f.kind === 'recipe') return dirtyRecipe();
     return (f.kind === 'film-tiles' || f.kind === 'film-action') && dirtyFilm();
@@ -981,6 +1126,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
 
   /* What OK does where the focus is, for the legend at the picture's bottom right. */
   const okLabel = (): string | undefined => {
+    const row = controlRow();
+    if (row) return s().carried[row.id] ? 'REMOVE' : 'ADD';
     const f = s().focus;
     switch (f.kind) {
       case 'rail':
@@ -999,11 +1146,15 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
         return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
       case 'recipe':
         return {
-          name: 'RENAME',
+          name: s().recipeProtected ? undefined : 'RENAME',
           author: 'EDIT',
           auto: 'LIST',
-          save: dirtyRecipe() ? 'SAVE' : undefined,
+          move: 'LIST',
+          protect: 'LIST',
+          control: 'OPEN',
+          save: dirtyRecipe() && !s().recipeProtected ? 'SAVE' : undefined,
           saveas: 'SAVE AS NEW',
+          reset: dirtyRecipe() ? 'RESET' : undefined,
           open: 'OPEN',
           share: 'SHOW',
         }[f.item];
@@ -1050,6 +1201,9 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
     const f = s().focus;
     return f.kind === 'recipe' && f.item === item;
   };
+  /* A tap on a file row does what OK does there. */
+  const runRecipe = (item: RecipeItem) =>
+    update(press({ ...s(), focus: { kind: 'recipe', item } }, 'ok'));
   const isFilmActionFocused = (action: FilmFileItem) => {
     const f = s().focus;
     return f.kind === 'film-action' && f.action === action;
@@ -1260,6 +1414,11 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           <NumbersSheet s={s()} update={update} />
         </Show>
 
+        {/* SETTING CONTROL over the scroller */}
+        <Show when={s().control}>
+          <SettingControl s={s()} update={update} />
+        </Show>
+
         {/* 308px Scroller (50% total column with 52px rail) */}
         <Scroller
           ref={(element) => (scroller = element)}
@@ -1267,7 +1426,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           style={{
             left: `${RAIL}px`,
             width: `${SCROLLER}px`,
-            visibility: s().numbers ? 'hidden' : undefined,
+            visibility: s().numbers || s().control ? 'hidden' : undefined,
           }}
         >
           {/* 1. [if mode === 'raw'] RAW CONVERSION (flush Focal Group in Fujimod, spaced single-stroke tiles in High Contrast / Glass) */}
@@ -1355,11 +1514,11 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
             </section>
           </Show>
 
-          {/* 2. RECIPE: one heading until it is opened; then its name and its file actions */}
+          {/* 2. CUSTOM SETTINGS: one heading until opened; then the file's menu rows */}
           <section ref={(el) => (sectionRefs.recipe = el)} class="pt-[4px] pb-[4px]">
             <SectionHeading
               icon="recipe"
-              title="RECIPE"
+              title="CUSTOM SETTINGS"
               collapsed={s().collapsed.recipe}
               focused={isHeadingFocused('recipe')}
               onToggle={() => toggleSection('recipe')}
@@ -1387,15 +1546,10 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     </>
                   }
                   edited={dirtyRecipe()}
+                  idle={s().recipeProtected}
                   focused={isRecipeFocused('name')}
-                  opens
-                  run={() =>
-                    update({
-                      ...s(),
-                      focus: { kind: 'recipe', item: 'name' },
-                      keyboard: typing(s().recipeName, 'recipe-name'),
-                    })
-                  }
+                  opens={!s().recipeProtected}
+                  run={() => runRecipe('name')}
                 />
                 <MenuTile
                   label="AUTHOR"
@@ -1403,13 +1557,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   value={s().recipeAuthor || '—'}
                   focused={isRecipeFocused('author')}
                   opens
-                  run={() =>
-                    update({
-                      ...s(),
-                      focus: { kind: 'recipe', item: 'author' },
-                      keyboard: typing(s().recipeAuthor, 'recipe-author'),
-                    })
-                  }
+                  run={() => runRecipe('author')}
                 />
                 <MenuTile
                   label="AUTO UPDATE"
@@ -1417,61 +1565,60 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   focused={isRecipeFocused('auto')}
                   anchor="recipe-auto"
                   opens
-                  run={() =>
-                    update({
-                      ...s(),
-                      focus: { kind: 'recipe', item: 'auto' },
-                      picker: {
-                        kind: 'auto-update',
-                        of: 'recipe',
-                        at: s().recipeAutoUpdate ? 1 : 0,
-                      },
-                    })
-                  }
+                  run={() => runRecipe('auto')}
+                />
+                <MenuTile
+                  label="MOVE TO"
+                  value={s().slot || 'LIBRARY'}
+                  focused={isRecipeFocused('move')}
+                  anchor="recipe-move"
+                  opens
+                  run={() => runRecipe('move')}
+                />
+                <MenuTile
+                  label="PROTECT"
+                  value={PROTECT[s().recipeProtected ? 1 : 0]}
+                  focused={isRecipeFocused('protect')}
+                  anchor="recipe-protect"
+                  opens
+                  run={() => runRecipe('protect')}
+                />
+                <MenuTile
+                  wide
+                  value="SETTING CONTROL"
+                  focused={isRecipeFocused('control')}
+                  opens
+                  run={() => runRecipe('control')}
                 />
                 <MenuTile
                   value="SAVE"
-                  idle={!dirtyRecipe()}
+                  idle={!dirtyRecipe() || s().recipeProtected}
                   focused={isRecipeFocused('save')}
-                  run={() =>
-                    update({
-                      ...s(),
-                      savedRecipe: { ...s().recipe },
-                      savedFilmId: s().filmId,
-                      focus: { kind: 'recipe', item: 'save' },
-                    })
-                  }
+                  run={() => runRecipe('save')}
                 />
                 <MenuTile
                   value="SAVE AS NEW"
                   focused={isRecipeFocused('saveas')}
-                  run={() =>
-                    update({
-                      ...s(),
-                      focus: { kind: 'recipe', item: 'saveas' },
-                      keyboard: typing(nextName(s().recipeName), 'recipe-saveas'),
-                    })
-                  }
+                  run={() => runRecipe('saveas')}
+                />
+                <MenuTile
+                  value="RESET"
+                  idle={!dirtyRecipe()}
+                  focused={isRecipeFocused('reset')}
+                  run={() => runRecipe('reset')}
                 />
                 <MenuTile
                   value="OPEN"
                   focused={isRecipeFocused('open')}
                   anchor="open-recipe"
                   opens
-                  run={() =>
-                    update({
-                      ...s(),
-                      focus: { kind: 'recipe', item: 'open' },
-                      picker: { kind: 'open-recipe', at: 0 },
-                    })
-                  }
+                  run={() => runRecipe('open')}
                 />
                 <MenuTile
+                  wide
                   value="SHOW QR CODE"
                   focused={isRecipeFocused('share')}
-                  run={() =>
-                    update({ ...s(), focus: { kind: 'recipe', item: 'share' }, qr: 'recipe' })
-                  }
+                  run={() => runRecipe('share')}
                 />
               </MenuGrid>
             </Reveal>
@@ -1998,7 +2145,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           <Show when={okLabel()}>
             {(label) => <KeyHint glyph="OK" label={label()} tap={() => update(press(s(), 'ok'))} />}
           </Show>
-          <Show when={!s().fullCurve}>
+          <Show when={!s().fullCurve && !s().control}>
             <div class="flex gap-[6px]">
               <Show when={focusedSetting()?.id === 'wb' && !s().compare}>
                 <KeyHint
@@ -2128,6 +2275,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
             if (q.kind === 'compare') return 'compare';
             if (q.kind === 'raw-option') return `raw-${q.index}`;
             if (q.kind === 'auto-update') return `${q.of}-auto`;
+            if (q.kind === 'protect') return 'recipe-protect';
+            if (q.kind === 'move') return 'recipe-move';
             return `setting-${q.settingId}`;
           };
           /* The list's rows are built when the list changes, not as its cursor moves. */
@@ -2160,6 +2309,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
             if (q.kind === 'raw-option')
               return (RAW_OPTIONS[q.index]?.values ?? []).map((v) => ({ label: v }));
             if (q.kind === 'auto-update') return AUTO_UPDATE.map((label) => ({ label }));
+            if (q.kind === 'protect') return PROTECT.map((label) => ({ label }));
+            if (q.kind === 'move') return PLACES.map((label) => ({ label }));
             const setting = RECIPE_SETTINGS.find((r) => r.id === q.settingId) as
               | ChoiceSetting
               | undefined;
@@ -2202,6 +2353,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
             if (q.kind === 'setting-list') return s().recipe[q.settingId];
             if (q.kind === 'auto-update')
               return (q.of === 'recipe' ? s().recipeAutoUpdate : s().filmAutoUpdate) ? 1 : 0;
+            if (q.kind === 'protect') return s().recipeProtected ? 1 : 0;
+            if (q.kind === 'move') return Math.max(0, PLACES.indexOf(s().slot || 'LIBRARY'));
             return undefined;
           };
           return (
@@ -2248,6 +2401,10 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                       const raw = [...s().raw];
                       raw[q.index] = idx;
                       update({ ...s(), picker: null, raw });
+                    } else if (q.kind === 'protect') {
+                      update({ ...s(), picker: null, recipeProtected: idx === 1 });
+                    } else if (q.kind === 'move') {
+                      update(moveTo({ ...s(), picker: null }, idx));
                     } else if (q.kind === 'auto-update') {
                       update(setAutoUpdate({ ...s(), picker: null }, q.of, idx === 1));
                     } else if (q.kind === 'setting-list') {
