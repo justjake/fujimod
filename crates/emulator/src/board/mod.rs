@@ -2488,11 +2488,11 @@ impl Board {
                 != fujimod_emulator_cpu::Model::CortexA7
                 || s.mprofile.iter().any(Option::is_some);
             let watching = s.memory.watching_writes();
-            let reserved = self.cpus[core].exclusive_domain().is_none()
+            let reserved = !self.cpus[core].reports_exclusive_writes()
                 && s.exclusive
                     .lock()
                     .map_err(|_| "exclusive monitors poisoned")?
-                    .active();
+                    .observes_writes();
             let need = StoreHookNeed {
                 concurrent_reservations: concurrent_windows && concurrent_monitor,
                 watching,
@@ -5544,7 +5544,7 @@ fn notify_memory(
     address: u64,
     size: usize,
 ) -> Result<(), String> {
-    if size == 0 || cpus[writer].exclusive_domain().is_some() {
+    if size == 0 || cpus[writer].reports_exclusive_writes() {
         return Ok(());
     }
     let physical = if let Some(p) = &profiles[writer] {

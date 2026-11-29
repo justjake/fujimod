@@ -61,6 +61,9 @@ pub struct Timer {
     deadline: std::cell::Cell<Option<(u64, u8, u64, Option<u64>)>>,
 }
 impl Timer {
+    pub const CLASS: fujimod_emulator_devices::bus::DeviceClass =
+        fujimod_emulator_devices::bus::DeviceClass::CoreLocal;
+
     fn condition(&self, count: u64) -> bool {
         (count.wrapping_sub(self.compare) as i64) >= 0
     }
