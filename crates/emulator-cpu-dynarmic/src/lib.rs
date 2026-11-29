@@ -2525,6 +2525,17 @@ impl Cpu for Core {
                 let mut entries = self.exception_entries.get();
                 entries.irq += 1;
                 self.exception_entries.set(entries);
+                if allow_batch
+                    && self.last_progress.get() == 0
+                    && !self.shared.device_accessed.get()
+                {
+                    // Exception entry spends no guest instructions. The
+                    // board's admitted window still owns the handler's first
+                    // instruction, now in the new privilege and register bank.
+                    self.shared.refresh_exclusive_stores()?;
+                    check_context = true;
+                    continue;
+                }
                 return Ok(Exit::Stopped);
             }
             let must_step = std::mem::take(&mut replay);
@@ -3944,6 +3955,44 @@ mod tests {
         cpu.write_memory(0x1010, &0xe352_0003u32.to_le_bytes())
             .unwrap();
         assert_eq!(run(true, u32::MAX, 126), run(false, u32::MAX, 126));
+    }
+
+    #[test]
+    fn native_irq_entry_keeps_the_admitted_budget_in_the_handler() {
+        for model in [Model::CortexA7, Model::CortexR5F] {
+            let cpu = Core::new(model).unwrap();
+            cpu.map_zeroed(0, 4096, 7).unwrap();
+            for (address, word) in [(0x18, 0xe3a0_0007u32), (0x1c, 0xe280_0001)] {
+                cpu.write_memory(address, &word.to_le_bytes()).unwrap();
+            }
+            let run = |begin, native| {
+                cpu.set_loop_window(native).unwrap();
+                cpu.run(Run {
+                    begin,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(2),
+                })
+                .unwrap()
+            };
+            for native in [false, true] {
+                cpu.set_cpsr(0x13).unwrap();
+                cpu.set_interrupt(Interrupt::Irq, true).unwrap();
+                let before = cpu.exception_entries().unwrap().irq;
+                assert_eq!(run(0x100, native), Exit::Stopped);
+                if !native {
+                    assert_eq!(cpu.instruction_progress(), Some(0));
+                    assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x18);
+                    assert_eq!(run(0x18, false), Exit::Stopped);
+                }
+                assert_eq!(cpu.exception_entries().unwrap().irq, before + 1);
+                assert_eq!(cpu.instruction_progress(), Some(2));
+                assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, 8);
+                assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 14) }, 0x104);
+                assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x20);
+                assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } & 0x9f, 0x92);
+            }
+        }
     }
 
     #[test]
