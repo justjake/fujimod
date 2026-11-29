@@ -17,7 +17,7 @@ use fujimod_emulator::board::aprofile::generic_timer;
 use fujimod_emulator::board::{
     InterruptMap, aprofile,
     bus::{Bus, DeviceSlot, Mode},
-    domain::DomainSeed,
+    domain::{DomainAttachment, DomainSeed},
     factory,
 };
 use fujimod_emulator_cpu::{Register, arm64};
@@ -2789,18 +2789,20 @@ pub fn open(
         .processors
         .iter()
         .position(|processor| processor.model == fujimod_emulator_cpu::Model::CortexM4);
-    let mut board = options.processors.build(
+    let attachment = match domain {
+        Some(seed) => Some(DomainAttachment {
+            seed,
+            slots,
+            core: domain_core.ok_or("XP5 domain has no M-profile processor")?,
+        }),
+        None => None,
+    };
+    let mut board = options.processors.build_with_domain(
         factory::Options::new(options.engine),
         bus,
         options.interrupts,
+        attachment,
     )?;
-    if let Some(domain) = domain {
-        board.attach_domain(
-            domain,
-            slots,
-            domain_core.ok_or("XP5 domain has no M-profile processor")?,
-        )?;
-    }
     for (core, profile) in options.aprofile {
         board.configure_aprofile(core, profile)?;
     }

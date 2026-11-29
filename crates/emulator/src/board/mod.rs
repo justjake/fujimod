@@ -450,6 +450,88 @@ struct Binding {
     stores_clear_reservations_only: Cell<bool>,
 }
 
+/// High bit marking a projected-read source that lives on the domain bus.
+const DOMAIN_SOURCE: usize = 1 << (usize::BITS - 1);
+
+/// Device-published reads a CPU mapping receives from every bus that owns
+/// part of its physical page.
+fn bus_fast_reads(
+    bus: &bus::Bus,
+    domain: Option<&domain::Domain>,
+    physical: u64,
+    bytes: usize,
+) -> Vec<(u64, fujimod_emulator_devices::bus::FastReadValue)> {
+    let in_shared = bus.contains_range(physical, bytes);
+    let in_domain = domain.is_some_and(|domain| domain.owns_range(physical, bytes));
+    let mut reads = Vec::new();
+    if !in_domain {
+        reads.extend(bus.fast_reads(physical, bytes));
+    }
+    if let Some(domain) = domain.filter(|_| !in_shared) {
+        reads.extend(domain.bus().fast_reads(physical, bytes));
+    }
+    reads.sort_by_key(|(offset, _)| *offset);
+    reads
+}
+
+/// The descriptors a processor receives for one page.
+struct FastPathPlan {
+    all: Vec<fujimod_emulator_cpu::FastMmioRead>,
+    engine: Vec<fujimod_emulator_cpu::FastMmioRead>,
+    published: Vec<fujimod_emulator_cpu::FastMmioRead>,
+}
+fn fast_path_plan(
+    reads: Vec<(u64, fujimod_emulator_devices::bus::FastReadValue)>,
+    is_m4: bool,
+) -> FastPathPlan {
+    let mut all = Vec::new();
+    let mut engine = Vec::new();
+    let mut published = Vec::new();
+    for (offset, value) in reads {
+        let (read, atomic) = match value {
+            fujimod_emulator_devices::bus::FastReadValue::AtomicU16(value) => (
+                fujimod_emulator_cpu::FastMmioRead::atomic_u16(offset, value),
+                true,
+            ),
+            fujimod_emulator_devices::bus::FastReadValue::AtomicU32(value) => (
+                fujimod_emulator_cpu::FastMmioRead::atomic_u32(offset, value),
+                true,
+            ),
+            fujimod_emulator_devices::bus::FastReadValue::ClockedU32(read) => (
+                fujimod_emulator_cpu::FastMmioRead::clocked_u32(offset, read),
+                false,
+            ),
+            fujimod_emulator_devices::bus::FastReadValue::ConsumingU32(read) => (
+                fujimod_emulator_cpu::FastMmioRead::consuming_u32(offset, read),
+                false,
+            ),
+        };
+        all.push(read.clone());
+        if is_m4 && !atomic {
+            // Clocked and consuming reads on an M-profile processor need
+            // the board's settled bus tick or side-effect ordering.
+            published.push(read);
+        } else {
+            engine.push(read);
+        }
+    }
+    FastPathPlan {
+        all,
+        engine,
+        published,
+    }
+}
+
+/// Whether neither bus is observing, so published and projected reads may
+/// bypass ordinary device callbacks.
+fn board_loop_window(state: &State) -> bool {
+    state.bus.loop_window()
+        && state
+            .domain
+            .as_ref()
+            .is_none_or(|domain| domain.bus().loop_window())
+}
+
 /// Why a core's on-demand store hook is installed.
 #[derive(Clone, Copy, Debug)]
 struct StoreHookNeed {
@@ -781,7 +863,7 @@ impl Board {
             return Err(error);
         }
         state.execution_policy = policy;
-        let enable_m4_reads = policy == ExecutionPolicy::Interactive && state.bus.loop_window();
+        let enable_m4_reads = policy == ExecutionPolicy::Interactive && board_loop_window(&state);
         for read in &self.m4_engine_reads {
             read.set_enabled(enable_m4_reads);
         }
@@ -1601,37 +1683,15 @@ impl Board {
     ) -> Result<(), String> {
         let cpu = self.cpus.get(core).ok_or("absent processor")?;
         let is_m4 = cpu.model() == fujimod_emulator_cpu::Model::CortexM4;
-        let mut all_reads = Vec::new();
-        let mut engine_reads = Vec::new();
-        let mut published_reads = Vec::new();
-        for (offset, value) in self.state.borrow().bus.fast_reads(physical, bytes) {
-            let (read, atomic) = match value {
-                fujimod_emulator_devices::bus::FastReadValue::AtomicU16(value) => (
-                    fujimod_emulator_cpu::FastMmioRead::atomic_u16(offset, value),
-                    true,
-                ),
-                fujimod_emulator_devices::bus::FastReadValue::AtomicU32(value) => (
-                    fujimod_emulator_cpu::FastMmioRead::atomic_u32(offset, value),
-                    true,
-                ),
-                fujimod_emulator_devices::bus::FastReadValue::ClockedU32(read) => (
-                    fujimod_emulator_cpu::FastMmioRead::clocked_u32(offset, read),
-                    false,
-                ),
-                fujimod_emulator_devices::bus::FastReadValue::ConsumingU32(read) => (
-                    fujimod_emulator_cpu::FastMmioRead::consuming_u32(offset, read),
-                    false,
-                ),
-            };
-            all_reads.push(read.clone());
-            if is_m4 && !atomic {
-                // Clocked and consuming reads on an M-profile processor need
-                // the board's settled bus tick or side-effect ordering.
-                published_reads.push(read);
-            } else {
-                engine_reads.push(read);
-            }
-        }
+        let FastPathPlan {
+            all: all_reads,
+            engine: engine_reads,
+            published: mut published_reads,
+        } = {
+            let s = self.state.borrow();
+            let reads = bus_fast_reads(&s.bus, s.domain.as_ref(), physical, bytes);
+            fast_path_plan(reads, is_m4)
+        };
         self.state
             .borrow_mut()
             .mprofile_loops
@@ -1639,7 +1699,7 @@ impl Board {
         if is_m4 && !engine_reads.is_empty() {
             let enable = {
                 let s = self.state.borrow();
-                s.execution_policy == ExecutionPolicy::Interactive && s.bus.loop_window()
+                s.execution_policy == ExecutionPolicy::Interactive && board_loop_window(&s)
             };
             for read in &engine_reads {
                 read.set_enabled(enable);
@@ -2104,7 +2164,7 @@ impl Board {
             {
                 let s = self.state.borrow();
                 let enable =
-                    s.execution_policy == ExecutionPolicy::Interactive && s.bus.loop_window();
+                    s.execution_policy == ExecutionPolicy::Interactive && board_loop_window(&s);
                 for read in &self.m4_engine_reads {
                     read.set_enabled(enable);
                 }
@@ -4011,7 +4071,7 @@ impl State {
             || self
                 .clock_limit
                 .is_some_and(|limit| limit <= self.timeline.now())
-            || !self.bus.loop_window()
+            || !board_loop_window(self)
         {
             return None;
         }
@@ -4047,11 +4107,26 @@ impl State {
             access_histogram::count(histogram, core, address, pc, value.is_some())
         });
         self.memory_access = value.is_some();
+        let published_enabled =
+            self.execution_policy == ExecutionPolicy::Interactive && board_loop_window(self);
         let result = self.with_domain_host(cpus, |host, domain| {
-            domain.access(host, core, pc, address, size, value)
+            domain.access(
+                host,
+                core,
+                pc,
+                address,
+                size,
+                value,
+                &binding.published_reads,
+                binding.base,
+                published_enabled,
+            )
         });
         self.memory_access = false;
-        let result = result?;
+        let (result, published) = result?;
+        if published {
+            binding.published_hits.set(binding.published_hits.get() + 1);
+        }
         if value.is_none() {
             self.poll_round(&*cpus[core], core, pc & !1, address, size, result, poll)?;
             self.poll_round_a64(&*cpus[core], core, pc, address, size, result, poll64)?;
@@ -4067,6 +4142,7 @@ impl State {
     fn access_domain_from_peer(
         &mut self,
         cpus: &[Rc<dyn Cpu>],
+        binding: &Binding,
         core: usize,
         pc: u64,
         address: u64,
@@ -4077,11 +4153,26 @@ impl State {
             access_histogram::count(histogram, core, address, pc, value.is_some())
         });
         self.memory_access = value.is_some();
+        let published_enabled =
+            self.execution_policy == ExecutionPolicy::Interactive && board_loop_window(self);
         let result = self.with_domain_host(cpus, |host, domain| {
-            domain.access(host, core, pc, address, size, value)
+            domain.access(
+                host,
+                core,
+                pc,
+                address,
+                size,
+                value,
+                &binding.published_reads,
+                binding.base,
+                published_enabled,
+            )
         });
         self.memory_access = false;
-        let result = result?;
+        let (result, published) = result?;
+        if published {
+            binding.published_hits.set(binding.published_hits.get() + 1);
+        }
         self.relay_domain_links(cpus)?;
         self.refresh_deadlines()?;
         self.refresh_processors()?;
@@ -4130,6 +4221,28 @@ impl State {
         }
         Some(result)
     }
+    /// Whether repeated reads of this register may be left out, on whichever
+    /// bus owns it.
+    fn poll_stable(&self, address: u64, size: u8) -> bool {
+        match &self.domain {
+            Some(domain) if domain.owns(address, size) => domain.bus().poll_stable(address, size),
+            _ => self.bus.poll_stable(address, size),
+        }
+    }
+    /// Account reads a poll-loop fast-forward left out on the owning bus.
+    fn left_out_reads(&mut self, address: u64, size: u8, count: u64) {
+        let in_domain = self
+            .domain
+            .as_ref()
+            .is_some_and(|domain| domain.owns(address, size));
+        if in_domain {
+            if let Some(domain) = self.domain.as_mut() {
+                domain.bus_mut().left_out_reads(address, size, count);
+            }
+            return;
+        }
+        self.bus.left_out_reads(address, size, count);
+    }
     fn access(
         &mut self,
         cpus: &[Rc<dyn Cpu>],
@@ -4172,7 +4285,7 @@ impl State {
             .as_ref()
             .is_some_and(|domain| domain.owns(address, size))
         {
-            return self.access_domain_from_peer(cpus, core, pc, address, size, value);
+            return self.access_domain_from_peer(cpus, binding, core, pc, address, size, value);
         }
         let _access_sample = self.access_histogram.as_ref().and_then(|histogram| {
             access_histogram::count(histogram, core, address, pc, value.is_some())
@@ -4201,7 +4314,7 @@ impl State {
         let use_publication = value.is_none()
             && !binding.published_reads.is_empty()
             && self.execution_policy == ExecutionPolicy::Interactive
-            && self.bus.loop_window();
+            && board_loop_window(self);
         let result = self.with_host(cpus, |bus, host| {
             if use_publication {
                 let tick = host.now();
@@ -4294,7 +4407,7 @@ impl State {
             size,
             stable: match last {
                 Some(last) => last.stable,
-                None => self.bus.poll_stable(address, size),
+                None => self.poll_stable(address, size),
             },
             value,
             instructions,
@@ -4360,7 +4473,7 @@ impl State {
                         .checked_add(entries)
                         .ok_or("instruction counter overflow")?;
                     poll.instructions = self.instructions[core];
-                    self.bus.left_out_reads(address, size, rounds);
+                    self.left_out_reads(address, size, rounds);
                     self.polls.skipped_reads += rounds;
                     self.polls.skips[core] += 1;
                     self.polls.reads[core] += rounds;
@@ -4397,7 +4510,7 @@ impl State {
         let last = last.filter(|p| p.pc == pc && p.address == address && p.size == size);
         let period = match last {
             Some(last) => last.period,
-            None if self.bus.poll_stable(address, size) => {
+            None if self.poll_stable(address, size) => {
                 let mut buffer = Vec::new();
                 self.block_code(cpu, core, pc, 34, &mut buffer)
                     .ok()
@@ -4463,12 +4576,12 @@ impl State {
                         .checked_add(entries)
                         .ok_or("instruction counter overflow")?;
                     poll.instructions = self.instructions[core];
+                    self.left_out_reads(address, size, rounds);
                     let blocks = self.blocks[core].as_mut().unwrap();
                     blocks.room -= entries;
                     blocks.admitted += entries;
                     blocks.skipped_reads += rounds;
                     blocks.poll_skips += 1;
-                    self.bus.left_out_reads(address, size, rounds);
                     blocks.poll_reads += rounds;
                 }
             }
@@ -5582,8 +5695,21 @@ unsafe fn project_device_read(
     {
         return None;
     }
-    let State { bus, deadlines, .. } = &mut *state;
-    let read = bus.project_read(address, u8::try_from(size).ok()?, at, deadlines)?;
+    if !board_loop_window(&state) {
+        return None;
+    }
+    let size = u8::try_from(size).ok()?;
+    let in_domain = state
+        .domain
+        .as_ref()
+        .is_some_and(|domain| domain.owns(address, size));
+    let (read, domain) = if in_domain {
+        let domain = state.domain.as_mut()?;
+        (domain.project_read(address, size, at)?, true)
+    } else {
+        let State { bus, deadlines, .. } = &mut *state;
+        (bus.project_read(address, size, at, deadlines)?, false)
+    };
     let before = read.valid_before.min(event.unwrap_or(u64::MAX));
     count_projected_reads(binding, 1);
     Some(fujimod_emulator_cpu::ProjectedDeviceRead {
@@ -5593,7 +5719,7 @@ unsafe fn project_device_read(
             countdown_expiry: read
                 .model_validity
                 .and_then(|validity| validity.countdown_expiry),
-            source: read.device,
+            source: read.device | if domain { DOMAIN_SOURCE } else { 0 },
             account: account_projected_reads,
         }),
     })
@@ -5609,11 +5735,15 @@ fn count_projected_reads(binding: &Binding, reads: u64) {
 }
 unsafe fn account_projected_reads(source: usize, reads: u64, data: *mut c_void) {
     let binding = unsafe { &*data.cast::<Binding>() };
-    binding
-        .state
-        .borrow_mut()
-        .bus
-        .remember_quiet_reads(source, reads);
+    let mut state = binding.state.borrow_mut();
+    if source & DOMAIN_SOURCE != 0 {
+        if let Some(domain) = state.domain.as_mut() {
+            domain.remember_quiet_reads(source & !DOMAIN_SOURCE, reads);
+        }
+    } else {
+        state.bus.remember_quiet_reads(source, reads);
+    }
+    drop(state);
     count_projected_reads(binding, reads);
 }
 unsafe fn read(offset: u64, size: u32, data: *mut c_void) -> u64 {
