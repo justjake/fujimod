@@ -235,8 +235,7 @@
       {
         "output_connection_id": "companion-peer-request",
         "input_connection_id": "companion-peer-ready",
-        "rise_ns": 30000000,
-        "latch_high": true
+        "rise_ns": 30000000
       },
       {
         "output_connection_id": "sensor-power-enable",
