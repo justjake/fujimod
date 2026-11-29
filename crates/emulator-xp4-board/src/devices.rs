@@ -799,6 +799,9 @@ impl Devices {
         if let Some(raw) = wiring.raw {
             model = model.developing(raw)?;
         }
+        if let Some(site) = wiring.file_raw_site {
+            model = model.file_raw(site)?;
+        }
         if wiring.firmware_color {
             model = model.firmware_color()?;
         }
@@ -810,6 +813,12 @@ impl Devices {
         }
         if wiring.firmware_chroma_matrix {
             model = model.firmware_chroma_matrix()?;
+        }
+        if wiring.firmware_brightness_gain {
+            model = model.firmware_brightness_gain()?;
+        }
+        if wiring.firmware_lut3d {
+            model = model.firmware_lut3d()?;
         }
         let windows = model.windows();
         for &(lo, hi) in &windows {

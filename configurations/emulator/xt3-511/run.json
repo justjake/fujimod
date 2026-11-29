@@ -11,13 +11,13 @@
     "frames": [
       {
         "block_ids": ["movdc0", "movdc1"],
-        "period_ticks": 900900,
+        "period_ticks": 1801800,
         "active_ticks": null,
         "luma": 128
       },
       {
         "block_ids": ["imaging-receiver"],
-        "period_ticks": 900900,
+        "period_ticks": 1801800,
         "active_ticks": 450450,
         "luma": null
       }

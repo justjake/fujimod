@@ -249,6 +249,25 @@ pub fn write_back(path: &Path, original: &Card, current: &Card) -> Result<usize,
     Ok(changed.len())
 }
 
+/// Write `card` into a new image file at `path`: the file has the card's size and holds every
+/// nonzero sector at its own offset, the rest left sparse. An existing file is replaced.
+/// Returns the number of sectors written.
+pub fn save(path: &Path, card: &Card) -> Result<usize, String> {
+    let error = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut file = File::create(path).map_err(error)?;
+    file.set_len(u64::from(card.sectors()) * SECTOR as u64)
+        .map_err(error)?;
+    let mut written = 0;
+    for (lba, sector) in card.nonzero_sectors() {
+        file.seek(SeekFrom::Start(u64::from(lba) * SECTOR as u64))
+            .map_err(error)?;
+        file.write_all(sector).map_err(error)?;
+        written += 1;
+    }
+    file.sync_all().map_err(error)?;
+    Ok(written)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +295,37 @@ mod tests {
         assert_eq!(error, "SD card files exceed 4 MiB total");
         // An X-Processor 5 update file (about 105 MiB) fits the shipped bound.
         const _: () = assert!(MAX_FILE_BYTES >= 128 << 20);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn save_replaces_the_file_with_the_card_size_and_its_nonzero_sectors() {
+        let directory = std::env::temp_dir().join(format!("media-save-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("card.img");
+        std::fs::write(&path, vec![0xeeu8; 16 * SECTOR]).unwrap();
+        let mut card = Card::new(Options {
+            sectors: 0x40_0000,
+            max_dirty_sectors: 8,
+        })
+        .unwrap();
+        card.write_bytes(3 * SECTOR as u64, &[0x33u8; SECTOR])
+            .unwrap();
+        card.write_bytes(7 * SECTOR as u64, &[0x77u8; SECTOR])
+            .unwrap();
+        card.write_bytes(7 * SECTOR as u64, &[0u8; SECTOR]).unwrap();
+        assert_eq!(save(&path, &card).unwrap(), 1);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 2 << 30);
+        let mut saved = vec![0u8; 16 * SECTOR];
+        File::open(&path).unwrap().read_exact(&mut saved).unwrap();
+        let mut expected = vec![0u8; 16 * SECTOR];
+        expected[3 * SECTOR..4 * SECTOR].fill(0x33);
+        assert_eq!(saved, expected);
+        // The saved image reads back as the same card.
+        assert_eq!(
+            read_image(&path).unwrap().sector(3).unwrap(),
+            card.sector(3).unwrap()
+        );
         std::fs::remove_dir_all(&directory).unwrap();
     }
 

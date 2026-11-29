@@ -514,6 +514,17 @@
           ],
           "description": "Declared USB PHY programming-port state."
         },
+        "xp4_storage_dma_linked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4StorageDmaLinked"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 storage DMA channels that follow a linked descriptor list."
+        },
         "zone_statistics": {
           "anyOf": [
             {
@@ -3658,6 +3669,30 @@
         "name",
         "offset",
         "value"
+      ],
+      "type": "object"
+    },
+    "ResetXp4StorageDmaLinked": {
+      "additionalProperties": false,
+      "description": "Storage DMA channels of the XP4 that follow a linked descriptor list\n(`+0x24` bit 0) the way an audio channel does, raising their interrupt at\nthe end of the list only. Read by the board option `storage_dma_linked`.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "channels": {
+          "description": "Storage DMA channels (0..15) that follow a linked descriptor list.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "channels"
       ],
       "type": "object"
     },

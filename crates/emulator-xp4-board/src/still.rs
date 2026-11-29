@@ -124,6 +124,16 @@
 //!   output start (+0x54) other than 0, or an output pitch (+0x80) other
 //!   than the source pitch (+0x14), refuses.
 //!   Selects 2 and 3 on a band refuse.
+//! - mode +0x08 = 0x621000: a band of RAW conversion from the playback menu,
+//!   programmed as a 0x620000 band but from a RAW read back from a RAF file
+//!   (recfCreateReccParam 0x1e89358: input format field +0x08 bits 13..12 =
+//!   1, from the file RAW's layout flag 0x200000; 0 and 1 are both 16-bit
+//!   samples at the same pitch). The model develops it as a 0x620000 band.
+//!   That RAW is not in the declared sensor RAW, so its X-Trans site comes
+//!   from [`Engine::file_raw`]: the site of the sample at +0x0c, line
+//!   +0x1c >> 16 adding to it as in the sensor RAW. Declared: that the two
+//!   layouts hold the same samples, and the site. Without a declared site, the
+//!   band refuses. Input formats 2 and 3 (packed 12 and 10 bits) refuse.
 //! - mode +0x08 = 2: channel 2 reads +0x3c (+0x40), pitch +0x4c, size +0x50
 //!   (lines << 16 | pixels, 4176 x 6256), and channel 4 writes it at the
 //!   start of the buffer.
@@ -140,6 +150,22 @@
 //!   descriptor's pitch (0x1e89358 doubles it for that code alone), written
 //!   as Y0L2 rows; 0 = 0x100402, packed 4:2:2 8-bit lines. Codes 1 and 2
 //!   refuse.
+//! - mode +0x08 = 0x642000, the 4K movie at 59.94p (CROP 1.18x on screen):
+//!   the same two bands a frame, from a source window that starts at a
+//!   column. Seen in an X-T3 5.11 run: +0x1c = 606 << 16 | 416, then
+//!   2094 << 16 | 416, +0x20 = 5440 samples a line, +0x50 >> 16 = 1116
+//!   lines of +0x58 = 4080 pixels (3/4 again), +0x54 >> 16 = 0, then 1116,
+//!   pitch +0x14 = 0x3600, code 3. Channel 1 reads from +0x0c (+0x10) +
+//!   (+0x1c >> 16) x +0x14 + 2 x (+0x1c bits 15..0). Read in 0x1e89358,
+//!   not probed: the column is a difference of two words of the readout
+//!   geometry table (0x1e6d350), a crop of the sensor readout; +0x08 bits
+//!   16..21 are [ctx+0x344] | [ctx+0x348] << 3, 4 | 4 << 3 here where the
+//!   still has 2 | 4 << 3. What that field changes in the engine is not
+//!   read: the model develops the band as a 0x422000 one. The frames
+//!   alternate between buffers (+0x0c 0x40000000, 0x80000000, 0x4370e000,
+//!   ...), 4176 lines of 0x3600 apart in a bank: [`Raw::frame_buffers`]
+//!   declares a set of such buffers, each starting with a frame's first
+//!   sample at the declared site.
 //!
 //! A band is developed by [`fujimod_emulator_xpp::development::develop`]
 //! (its declared X-Trans nearest-site sRGB law) from the site its source
@@ -151,9 +177,11 @@
 //! the firmware programs it 12-bit packed (source format 0x40101), which is
 //! not modeled. What the engine computes beyond that (noise reduction,
 //! sharpening, and the copy pass's own processing, lens distortion
-//! correction among it) is not modeled. A pass in another mode, with a
-//! column start (bits 15..0 of +0x1c / +0x54) or whose source is not in the
-//! declared RAW at its pitch refuses.
+//! correction among it) is not modeled. A pass in another mode, with an
+//! output column start (bits 15..0 of +0x54), with a source column start
+//! (bits 15..0 of +0x1c) outside a movie band, with a movie window that
+//! runs past its source pitch, or whose source is not in the declared RAW
+//! at its pitch refuses.
 //!
 //! # RECC color pages
 //!
@@ -173,14 +201,25 @@
 //! 0x422000): which color the firmware programs for the movie is not
 //! modeled. [`Engine::firmware_white_balance`] (opt-in, on top) first scales
 //! each channel by the tone page's channel gains (+0x088, +0x08c) relative
-//! to declared reference gains, [`Engine::firmware_chroma_matrix`] (opt-in,
+//! to declared reference gains, [`Engine::firmware_brightness_gain`]
+//! (opt-in, on top) then scales them by the tone page's brightness gain
+//! (+0x004, +0x008..+0x054), [`Engine::firmware_chroma_matrix`] (opt-in,
 //! on top) passes the chroma through the 2x2 chroma matrix the YCbCr page
-//! switches on (+0x200 bit 4, +0x238, +0x23c), and
+//! switches on (+0x200 bit 4, +0x238, +0x23c),
+//! [`Engine::firmware_lut3d`] (opt-in, on top) then passes the band through
+//! the LUT unit's 3D table between its two matrices, and
 //! [`Engine::firmware_luma_bands`] (opt-in, on top) scales the chroma by the
 //! YCbCr page's luma bands (+0x258..+0x26c), all read when the pass ends
 //! ([`FirmwareColor::with_white_balance`],
+//! [`FirmwareColor::with_brightness_gain`],
 //! [`FirmwareColor::with_chroma_matrix`],
+//! [`FirmwareColor::with_lut3d`],
 //! [`FirmwareColor::with_luma_bands`]).
+//!
+//! The LUT unit (X-T3 5.11: control page 0xfff98000, table 0xfff90000) is
+//! outside RECC's six pages. With [`Engine::firmware_lut3d`], RECC also owns
+//! its nine pages, RECC + 0xe000..+0x17000, which take any value and read it
+//! back like the parameter pages; without it they are not RECC's.
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_xpp::development::{
     FirmwareColor, YcLayout, develop, develop_firmware, scaled_line, size, step, y0l2_sample,
@@ -192,6 +231,10 @@ use std::collections::BTreeMap;
 
 /// One engine's register page.
 pub const WINDOW: u64 = 0x1000;
+/// The LUT unit's table and control page, as offsets from RECC (X-T3 5.11:
+/// 0xfff90000..0xfff98000 and 0xfff98000 with RECC at 0xfff82000).
+const LUT_TABLE: std::ops::Range<u64> = 0xe000..0x16000;
+const LUT_CONTROL: u64 = 0x16000;
 
 /// Which declared engine a wiring names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -234,6 +277,13 @@ pub struct Raw {
     /// X-Trans site (line, sample) of the first sample in
     /// [`fujimod_emulator_xpp::development::XTRANS`].
     pub site: (u8, u8),
+    /// Movie bands only (opt-in): the RAW is a set of frame buffers, each
+    /// starting with a frame's first sample at `site`. A band reads the
+    /// buffer its +0x0c (+0x10) names, at `address` or above, and takes its
+    /// site from its window in that buffer. Absent, a band's site is its
+    /// source's place in the one RAW at `address`.
+    #[serde(default)]
+    pub frame_buffers: bool,
 }
 
 /// The words a driver uses.
@@ -758,6 +808,9 @@ pub struct Engine {
     irq: u32,
     ticks: u64,
     contract: Contract,
+    /// The X-Trans site of the first sample of a RAW read back from a RAF
+    /// file (mode 0x621000).
+    file_site: Option<(u8, u8)>,
     /// RECC develops its still bands with the color its pages hold.
     firmware_color: bool,
     /// ... and with the tone page's white balance relative to these declared
@@ -767,6 +820,10 @@ pub struct Engine {
     firmware_luma_bands: bool,
     /// ... and with the YCbCr page's 2x2 chroma matrix.
     firmware_chroma_matrix: bool,
+    /// ... and with the tone page's brightness gain.
+    firmware_brightness_gain: bool,
+    /// ... and with the 3D lookup table of the LUT unit.
+    firmware_lut3d: bool,
     state: State,
 }
 
@@ -783,10 +840,13 @@ impl Engine {
             irq,
             ticks,
             contract,
+            file_site: None,
             firmware_color: false,
             firmware_white_balance: None,
             firmware_luma_bands: false,
             firmware_chroma_matrix: false,
+            firmware_brightness_gain: false,
+            firmware_lut3d: false,
             state: State::default(),
         })
     }
@@ -815,6 +875,20 @@ impl Engine {
             return Err(format!("Invalid {name} RAW"));
         }
         self.contract.output = Output::Develop(raw);
+        Ok(self)
+    }
+    /// A developing RECC also develops the bands of a RAW read back from a RAF
+    /// file (mode 0x621000), whose first sample at +0x0c is at the declared
+    /// X-Trans `site` (opt-in, see the module notes).
+    pub fn file_raw(mut self, site: (u8, u8)) -> Result<Self, String> {
+        let name = self.contract.name;
+        if !matches!(self.contract.output, Output::Develop(_)) {
+            return Err(format!("{name} file RAW needs a declared RAW"));
+        }
+        if site.0 > 5 || site.1 > 5 {
+            return Err(format!("Invalid {name} file RAW site"));
+        }
+        self.file_site = Some(site);
         Ok(self)
     }
     /// A developing RECC develops its still bands with the color of its two
@@ -869,6 +943,46 @@ impl Engine {
         self.firmware_chroma_matrix = true;
         Ok(self)
     }
+    /// A firmware-color RECC also scales the linear levels of its still bands
+    /// by the brightness gain of its tone page (opt-in, see the module
+    /// notes).
+    pub fn firmware_brightness_gain(mut self) -> Result<Self, String> {
+        if !self.firmware_color {
+            return Err(format!(
+                "{} brightness gain needs the firmware color",
+                self.contract.name
+            ));
+        }
+        self.firmware_brightness_gain = true;
+        Ok(self)
+    }
+    /// A firmware-color RECC also passes its still bands through the 3D
+    /// lookup table of the LUT unit (opt-in, see the module notes). RECC
+    /// then also owns the unit's pages: its table at RECC + 0xe000..+0x16000
+    /// (0xfff90000) and its control page at RECC + 0x16000 (0xfff98000).
+    pub fn firmware_lut3d(mut self) -> Result<Self, String> {
+        if !self.firmware_color {
+            return Err(format!(
+                "{} 3D lookup table needs the firmware color",
+                self.contract.name
+            ));
+        }
+        if !self.firmware_lut3d {
+            self.contract
+                .pages
+                .extend(LUT_TABLE.step_by(WINDOW as usize).chain([LUT_CONTROL]));
+        }
+        self.firmware_lut3d = true;
+        Ok(self)
+    }
+    /// The LUT unit's table words, by their offset in the table.
+    fn lut_table_words(&self) -> BTreeMap<u64, u32> {
+        self.state
+            .words
+            .range(LUT_TABLE)
+            .map(|(&o, &v)| (o - LUT_TABLE.start, v))
+            .collect()
+    }
     /// The words of the parameter page at `page`, by their offset in it.
     fn page_words(&self, page: u64) -> BTreeMap<u64, u32> {
         self.state
@@ -900,7 +1014,8 @@ impl Engine {
             (usize::from(raw.site.1) + (offset % pitch / 2) as usize) % 6,
         ))
     }
-    /// One band of the 4K movie (mode 0x422000, see the module notes).
+    /// One band of the 4K movie (mode 0x422000 or 0x642000, see the module
+    /// notes).
     fn movie_band(&self, cx: &mut Cx<'_>, raw: Raw) -> Result<(), String> {
         let name = self.contract.name;
         if self.firmware_color {
@@ -919,6 +1034,7 @@ impl Engine {
         let (spitch, pitch) = (word(0x14), word(0x80));
         let (window, width) = (word(0x20), word(0x58));
         let (lines, first) = (word(0x50) >> 16, word(0x54) >> 16);
+        let (line0, column) = (word(0x1c) >> 16, word(0x1c) & 0xffff);
         if window < 6
             || !window.is_multiple_of(2)
             || width < 2
@@ -928,13 +1044,28 @@ impl Engine {
             || !lines.is_multiple_of(per_row)
             || !first.is_multiple_of(per_row)
             || pitch < 2 * width * per_row
+            || 2 * (column + window) > spitch
         {
             return Err(format!(
-                "{name} band {window} -> {width} x {lines} from line {first}, pitch {pitch}"
+                "{name} band {window} -> {width} x {lines} from line {first}, pitch {pitch}, \
+                 source column {column} of pitch {spitch}"
             ));
         }
-        let source = address(0x10, 0x0c) + (word(0x1c) >> 16) * spitch;
-        let phase = self.site(raw, source, spitch)?;
+        let buffer = address(0x10, 0x0c);
+        let source = buffer + line0 * spitch + 2 * column;
+        let phase = if raw.frame_buffers {
+            if buffer < raw.address || spitch != raw.pitch {
+                return Err(format!(
+                    "{name} buffer {buffer:#x} is not a declared RAW frame buffer"
+                ));
+            }
+            (
+                (usize::from(raw.site.0) + line0 as usize) % 6,
+                (usize::from(raw.site.1) + column as usize) % 6,
+            )
+        } else {
+            self.site(raw, source, spitch)?
+        };
         // RAW line of band line j: the same step down as across.
         let raw_line = |j: u64| (j * window / width) as usize;
         let count = raw_line(lines - 1) as u64 + 1;
@@ -964,17 +1095,33 @@ impl Engine {
         let name = self.contract.name;
         let word = |o| u64::from(self.word(o));
         let address = |high, low| (word(high) & 3) << 32 | word(low);
-        if word(0x1c) & 0xffff != 0 || word(0x54) & 0xffff != 0 {
+        // A movie band may start its source window at a column (the 4K crop);
+        // every other pass, and every output, starts at column 0.
+        let movie = matches!(self.word(0x008), 0x0042_2000 | 0x0064_2000);
+        if (word(0x1c) & 0xffff != 0 && !movie) || word(0x54) & 0xffff != 0 {
             return Err(format!("{name} pass starts at a column"));
         }
         // The RAW region a select 1 pass rewrites, and what the copy clears.
         let mut corrected = self.state.corrected;
         let (first, rows) = match self.word(0x008) {
-            0x0062_0000 => {
+            mode @ (0x0062_0000 | 0x0062_1000) => {
                 let (pitch, band) = (word(0x14), word(0x18));
                 let (lines, width) = (band >> 16, band & 0xffff);
-                let source = address(0x10, 0x0c) + (word(0x1c) >> 16) * pitch;
-                let phase = self.site(raw, source, pitch)?;
+                let start = word(0x1c) >> 16;
+                let source = address(0x10, 0x0c) + start * pitch;
+                let phase = if mode == 0x0062_1000 {
+                    // A RAW read back from a file: its site from the first
+                    // sample at +0x0c, not from the sensor's RAW.
+                    let (line, sample) = self.file_site.ok_or_else(|| {
+                        format!("{name} band from a file RAW needs its declared site")
+                    })?;
+                    (
+                        (usize::from(line) + start as usize) % 6,
+                        usize::from(sample),
+                    )
+                } else {
+                    self.site(raw, source, pitch)?
+                };
                 let length = pitch * lines.saturating_sub(1) + 2 * width;
                 let bytes = cx.ram_bytes(source, length as usize)?;
                 let (pitch, lines, width) = (pitch as usize, lines as usize, width as usize);
@@ -987,11 +1134,18 @@ impl Engine {
                             .with_white_balance(&tone, reference)
                             .map_err(|e| format!("{name}: {e}"))?;
                     }
+                    if self.firmware_brightness_gain {
+                        color = color.with_brightness_gain(&tone);
+                    }
                     if self.firmware_chroma_matrix {
                         color = color.with_chroma_matrix(&ycbcr);
                     }
                     if self.firmware_luma_bands {
                         color = color.with_luma_bands(&ycbcr);
+                    }
+                    if self.firmware_lut3d {
+                        color = color
+                            .with_lut3d(&self.page_words(LUT_CONTROL), &self.lut_table_words());
                     }
                     develop_firmware(&bytes, pitch, lines, width, phase, &color)?
                 } else {
@@ -1055,7 +1209,7 @@ impl Engine {
                     .collect();
                 (0, rows)
             }
-            0x0042_2000 => return self.movie_band(cx, raw),
+            0x0042_2000 | 0x0064_2000 => return self.movie_band(cx, raw),
             mode => return Err(format!("{name} mode {mode:#x} is not modeled")),
         };
         let pitch = word(0x80);
@@ -1794,6 +1948,7 @@ mod tests {
         address: 0,
         pitch: 64,
         site: (5, 1),
+        frame_buffers: false,
     };
 
     fn raw_samples() -> Vec<u8> {
@@ -2027,6 +2182,63 @@ mod tests {
                 .developing(raw)
                 .err();
             assert!(error.is_some_and(|e| e.contains("Invalid")), "{raw:?}");
+        }
+    }
+
+    /// RAW conversion (mode 0x621000): bands of a RAW read back from a file,
+    /// outside the declared RAW, developed from the declared file site, the
+    /// band's first line adding to it.
+    #[test]
+    fn a_file_raw_band_develops_from_its_declared_site() {
+        let raw = raw_samples();
+        let file = |line: u32| {
+            let mut words = band(line);
+            words.retain(|&(o, _)| o != 0x08 && o != 0x0c);
+            words.extend([(0x08, 0x0062_1000), (0x0c, 0x1400 + 64 + 4)]);
+            words
+        };
+        let mut h = RecordingHost {
+            ram: vec![0; 0x2000],
+            ..Default::default()
+        };
+        h.ram[0x1400..0x1400 + 16 * 64].copy_from_slice(&raw);
+        let mut e = developing_recc().file_raw((5, 3)).unwrap();
+        assert_eq!(recc_pass(&mut e, &mut h, &file(1)), None);
+        // Site: line (5 + 1) % 6 = 0, sample 3, from file line 1 + 1.
+        let expected = develop(&raw[2 * 64 + 4..], 64, 6, 12, (0, 3), None).unwrap();
+        for (y, row) in expected.iter().enumerate() {
+            let at = 0x1000 + (3 + y) * 48 + 8;
+            assert_eq!(h.ram[at..at + 24], row[..], "band line {y}");
+        }
+        // No declared file site, or a packed input format: the band refuses.
+        let mut e = developing_recc();
+        let refusal = recc_pass(&mut e, &mut h, &file(0));
+        assert!(
+            refusal
+                .as_ref()
+                .is_some_and(|r| r.contains("needs its declared site")),
+            "{refusal:?}"
+        );
+        for mode in [0x0062_2000u32, 0x0062_3000] {
+            let mut words = file(0);
+            words.push((0x08, mode));
+            let mut e = developing_recc().file_raw((5, 3)).unwrap();
+            let refusal = recc_pass(&mut e, &mut h, &words);
+            assert!(
+                refusal
+                    .as_ref()
+                    .is_some_and(|r| r.contains(&format!("mode {mode:#x}"))),
+                "{refusal:?}"
+            );
+        }
+        let error = Engine::new(Kind::Recc, RECC, RECC_IRQ, 20)
+            .unwrap()
+            .file_raw((0, 0))
+            .err();
+        assert!(error.is_some_and(|e| e.contains("needs a declared RAW")));
+        for site in [(6, 0), (0, 6)] {
+            let error = developing_recc().file_raw(site).err();
+            assert!(error.is_some_and(|e| e.contains("Invalid")), "{site:?}");
         }
     }
 
@@ -2340,6 +2552,108 @@ mod tests {
             assert!(
                 refusal.as_deref().is_some_and(|r| r.contains(expected)),
                 "{expected}: {refusal:?}"
+            );
+        }
+    }
+
+    /// The 4K crop band (mode 0x642000): its source window starts 2 samples
+    /// in, so the band develops from RAW + 1 line + 4 samples, site (0, 5).
+    #[test]
+    fn a_movie_band_reads_its_source_window_from_a_column() {
+        let raw = raw_samples();
+        let developed = develop(&raw[64 + 8..], 64, 7, 8, (0, 5), None).unwrap();
+        let luma = |j: usize, x: usize| {
+            let s = x * 8 / 6;
+            developed[j * 8 / 6][s / 2 * 4 + s % 2]
+        };
+        let mut words = movie_band(3, 32);
+        words.retain(|&(o, _)| !matches!(o, 0x08 | 0x0c | 0x1c));
+        words.extend([
+            (0x08, 0x0064_2000),
+            (0x0c, 64 + 4 - 64),
+            (0x1c, 1 << 16 | 2),
+        ]);
+        let mut h = RecordingHost {
+            ram: vec![0; 0x2000],
+            ..Default::default()
+        };
+        h.ram[..16 * 64].copy_from_slice(&raw);
+        let mut e = developing_recc();
+        assert_eq!(recc_pass(&mut e, &mut h, &words), None);
+        for j in 0..6 {
+            for x in 0..6 {
+                let written = y0l2_sample(&h.ram[0x1000 + j / 2 * 32..], x, j % 2)[0] >> 2;
+                assert_eq!(written, u16::from(luma(j, x)), "line {j} pixel {x}");
+            }
+        }
+        // A window past the source pitch refuses; a still band at a column
+        // still does.
+        words.retain(|&(o, _)| o != 0x1c);
+        words.push((0x1c, 1 << 16 | 25));
+        let refusal = recc_pass(&mut developing_recc(), &mut h, &words);
+        assert!(
+            refusal
+                .as_deref()
+                .is_some_and(|r| r.contains("source column 25 of pitch 64")),
+            "{refusal:?}"
+        );
+        let mut still = band(0);
+        still.retain(|&(o, _)| o != 0x1c);
+        still.push((0x1c, 2));
+        let refusal = recc_pass(&mut developing_recc(), &mut h, &still);
+        assert!(
+            refusal
+                .as_deref()
+                .is_some_and(|r| r.contains("starts at a column")),
+            "{refusal:?}"
+        );
+    }
+
+    /// Frame buffers: a band takes its site from its window in the buffer
+    /// it reads, wherever that buffer is above the declared address.
+    #[test]
+    fn a_movie_band_in_a_frame_buffer_takes_its_site_from_its_window() {
+        let raw = raw_samples();
+        // Buffer at 0x400, window line 1, column 2: site (5 + 1, 1 + 2).
+        let developed = develop(&raw[64 + 4..], 64, 7, 8, (0, 3), None).unwrap();
+        let mut words = movie_band(3, 32);
+        words.retain(|&(o, _)| !matches!(o, 0x08 | 0x0c | 0x1c));
+        words.extend([(0x08, 0x0064_2000), (0x0c, 0x400), (0x1c, 1 << 16 | 2)]);
+        let frames = || {
+            Engine::new(Kind::Recc, RECC, RECC_IRQ, 20)
+                .unwrap()
+                .developing(Raw {
+                    address: 0x400,
+                    frame_buffers: true,
+                    ..RAW
+                })
+                .unwrap()
+        };
+        let mut h = RecordingHost {
+            ram: vec![0; 0x2000],
+            ..Default::default()
+        };
+        h.ram[0x400..0x400 + 16 * 64].copy_from_slice(&raw);
+        assert_eq!(recc_pass(&mut frames(), &mut h, &words), None);
+        for j in 0..6 {
+            for x in 0..6 {
+                let s = x * 8 / 6;
+                let expected = developed[j * 8 / 6][s / 2 * 4 + s % 2];
+                let written = y0l2_sample(&h.ram[0x1000 + j / 2 * 32..], x, j % 2)[0] >> 2;
+                assert_eq!(written, u16::from(expected), "line {j} pixel {x}");
+            }
+        }
+        // A buffer below the declared address, or at another pitch, refuses.
+        for (o, v) in [(0x0c, 0x3c0), (0x14, 66)] {
+            let mut words = words.clone();
+            words.retain(|&(w, _)| w != o);
+            words.push((o, v));
+            let refusal = recc_pass(&mut frames(), &mut h, &words);
+            assert!(
+                refusal
+                    .as_deref()
+                    .is_some_and(|r| r.contains("is not a declared RAW frame buffer")),
+                "+{o:#x}: {refusal:?}"
             );
         }
     }
@@ -2674,6 +2988,155 @@ mod tests {
         }
         // The option needs the firmware color.
         let error = developing_recc().firmware_chroma_matrix().err();
+        assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
+    }
+
+    /// With the 3D lookup table, RECC owns the LUT unit's pages and a band
+    /// develops with the control and table words they hold when the pass
+    /// ends.
+    #[test]
+    fn a_lut3d_recc_owns_the_lut_pages_and_develops_its_bands_through_the_table() {
+        let raw = raw_samples();
+        let (tone, ycbcr) = color_pages();
+        let half = |v: i32| v as u32 & 0x1fff;
+        // A and B the Q10 identity, one row per 8 bytes.
+        let mut control = vec![(0x00, 1)];
+        for base in [0x04, 0x1c] {
+            for row in 0..3u64 {
+                let r: [i32; 3] = std::array::from_fn(|c| if c as u64 == row { 1024 } else { 0 });
+                control.push((base + 8 * row, half(r[0]) | half(r[1]) << 16));
+                control.push((base + 8 * row + 4, half(r[2])));
+            }
+        }
+        control.retain(|&(_, v)| v != 0);
+        // A warm tint on the identity grid.
+        let table: Vec<(u64, u32)> = (0..4096u64)
+            .flat_map(|i| {
+                let level = |k: u64| (273 * k) as i64;
+                let (r, g, b) = (level(i % 16), level(i / 16 % 16), level(i / 256));
+                let v = [r + 300, g, b - 300].map(|v| v.clamp(0, 4095) as u32);
+                [(8 * i, v[0] | v[1] << 16), (8 * i + 4, v[2])]
+            })
+            .filter(|&(_, v)| v != 0)
+            .collect();
+        let color = FirmwareColor::from_words(
+            &tone.iter().copied().collect(),
+            &ycbcr.iter().copied().collect(),
+        )
+        .unwrap();
+        let plain = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        let tinted = color.with_lut3d(
+            &control.iter().copied().collect(),
+            &table.iter().copied().collect(),
+        );
+        let tinted = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &tinted).unwrap();
+        assert_ne!(tinted, plain);
+        let looking = || firmware_color_recc().firmware_lut3d().unwrap();
+        // The LUT unit's pages are RECC's: the table at +0xe000..+0x16000,
+        // the control page at +0x16000; nothing between them and the YCbCr
+        // page.
+        let windows = looking().windows();
+        assert!(windows.contains(&(RECC + 0xe000, RECC + 0xf000)));
+        assert!(windows.contains(&(RECC + 0x15000, RECC + 0x16000)));
+        assert!(windows.contains(&(RECC + 0x16000, RECC + 0x17000)));
+        assert!(
+            !windows
+                .iter()
+                .any(|&(lo, _)| (RECC + 0x6000..RECC + 0xe000).contains(&lo))
+        );
+        assert!(
+            !firmware_color_recc()
+                .windows()
+                .iter()
+                .any(|&(lo, _)| lo >= RECC + 0x6000)
+        );
+        let mut off = control.clone();
+        off[0] = (0x00, 0x100);
+        // Enabled: the tinted band; the enable bit clear or nothing
+        // programmed: the plain firmware color.
+        for (mut e, written, rows) in [
+            (looking(), (&control[..], &table[..]), &tinted),
+            (looking(), (&off[..], &table[..]), &plain),
+            (looking(), (&[][..], &[][..]), &plain),
+        ] {
+            let mut h = RecordingHost {
+                ram: vec![0; 0x2000],
+                ..Default::default()
+            };
+            h.ram[..16 * 64].copy_from_slice(&raw);
+            program_color_pages(&mut e, &mut h);
+            for (page, words) in [(0x16000, written.0), (0xe000, written.1)] {
+                for &(o, v) in words {
+                    let mut cx = Cx::new(&mut h, 0, 0, 0);
+                    e.write(&mut cx, RECC + page + o, 4, v.into());
+                }
+            }
+            assert_eq!(recc_pass(&mut e, &mut h, &band(0)), None);
+            for (y, row) in rows.iter().enumerate() {
+                let at = 0x1000 + (2 + y) * 48 + 8;
+                assert_eq!(h.ram[at..at + 24], row[..], "band line {y}");
+            }
+        }
+        // The option needs the firmware color.
+        let error = developing_recc().firmware_lut3d().err();
+        assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
+    }
+
+    /// With the brightness gain, a band develops with the brightness words
+    /// its tone page holds when the pass ends.
+    #[test]
+    fn a_brightness_gain_recc_develops_its_bands_with_its_programmed_table() {
+        let raw = raw_samples();
+        let (tone, ycbcr) = color_pages();
+        // The weights 6, 14, 12 and a table that lifts the shadows (0x366
+        // over the first 22 points, then down to 0x200).
+        let mut gains = vec![(0x004, 6 | 14 << 8 | 12 << 16)];
+        let point = |i: u32| match i {
+            0..22 => 0x366,
+            _ => 0x366 - (0x366 - 0x200) * (i - 21) / 18,
+        };
+        gains.extend((0..20).map(|i| {
+            (
+                0x008 + 4 * u64::from(i),
+                point(2 * i) | point(2 * i + 1) << 16,
+            )
+        }));
+        let mut programmed: BTreeMap<u64, u32> = tone.iter().copied().collect();
+        programmed.extend(gains.iter().copied());
+        let color =
+            FirmwareColor::from_words(&programmed, &ycbcr.iter().copied().collect()).unwrap();
+        let plain = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        let color = color.with_brightness_gain(&programmed);
+        let lifted = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        assert_ne!(lifted, plain);
+        let lifting = || firmware_color_recc().firmware_brightness_gain().unwrap();
+        // Table programmed: the lifted band. Table absent, or the option
+        // absent: the plain firmware color.
+        for (mut e, written, rows) in [
+            (lifting(), true, &lifted),
+            (lifting(), false, &plain),
+            (firmware_color_recc(), true, &plain),
+        ] {
+            let mut h = RecordingHost {
+                ram: vec![0; 0x2000],
+                ..Default::default()
+            };
+            h.ram[..16 * 64].copy_from_slice(&raw);
+            program_color_pages(&mut e, &mut h);
+            if written {
+                for &(o, v) in &gains {
+                    let mut cx = Cx::new(&mut h, 0, 0, 0);
+                    e.write(&mut cx, RECC + 0x4000 + o, 4, v.into());
+                }
+            }
+            assert_eq!(recc_pass(&mut e, &mut h, &band(0)), None);
+            for (y, row) in rows.iter().enumerate() {
+                let at = 0x1000 + (2 + y) * 48 + 8;
+                assert_eq!(h.ram[at..at + 24], row[..], "band line {y}");
+            }
+        }
+        // The option needs the firmware color.
+        let error = developing_recc().firmware_brightness_gain().err();
         assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
     }
 

@@ -402,6 +402,11 @@ pub struct StillEngine {
     /// `crate::still`). Absent, a pass writes nothing.
     #[serde(default)]
     pub raw: Option<crate::still::Raw>,
+    /// RECC with `raw` only: the X-Trans site (line, sample) of the first
+    /// sample of a RAW read back from a RAF file, which RAW conversion
+    /// develops (opt-in, see `crate::still`). Absent, such a band refuses.
+    #[serde(default)]
+    pub file_raw_site: Option<(u8, u8)>,
     /// RECC with `raw` only: its still bands develop with the color the
     /// firmware programs into its two color pages (opt-in, see
     /// `crate::still`). Absent, they develop with the declared sRGB law.
@@ -424,6 +429,17 @@ pub struct StillEngine {
     /// chroma matrix.
     #[serde(default)]
     pub firmware_chroma_matrix: bool,
+    /// RECC with `firmware_color` only: its still bands also scale their
+    /// linear levels by the brightness gain the firmware programs into the
+    /// tone page (opt-in, see `crate::still`). Absent, no brightness gain.
+    #[serde(default)]
+    pub firmware_brightness_gain: bool,
+    /// RECC with `firmware_color` only: its still bands also pass through the
+    /// 3D lookup table the firmware programs into the LUT unit, whose pages
+    /// RECC then owns (RECC + 0xe000..+0x17000; opt-in, see `crate::still`).
+    /// Absent, no lookup table.
+    #[serde(default)]
+    pub firmware_lut3d: bool,
 }
 
 /// The XP4 still DSP host interface: completion interrupt line and the

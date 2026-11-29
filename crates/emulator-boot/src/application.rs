@@ -399,6 +399,16 @@ impl Board {
             Self::Shared(session) => fujimod_emulator_xp4_board::shared::nor_medium(session),
         }
     }
+
+    /// The medium in the board's first SD card slot, as the run has left it.
+    pub fn card_medium(&self) -> Result<fujimod_emulator_devices::parts::sd_card::Card, String> {
+        match self {
+            Self::Shared(session) => match session.contacts.keys().next() {
+                Some(name) => session.card_medium(name),
+                None => fujimod_emulator_xp4_board::shared::card_medium(session, 0),
+            },
+        }
+    }
 }
 
 pub struct Started {
@@ -832,13 +842,7 @@ struct CardImage {
 
 impl CardImage {
     fn write_back(&self, board: &Board) -> Result<usize, String> {
-        let current = match board {
-            Board::Shared(session) => match session.contacts.keys().next() {
-                Some(name) => session.card_medium(name)?,
-                None => xp4::shared::card_medium(session, 0)?,
-            },
-        };
-        self.write_back_medium(&current)
+        self.write_back_medium(&board.card_medium()?)
     }
 
     fn write_back_medium(
