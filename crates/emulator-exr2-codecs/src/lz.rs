@@ -711,29 +711,25 @@ impl Decompressor {
         // Every admitted box-pyramid descriptor has packed-422 controls.
         // Register 80's transfer-group sizes shrink with the raster; they
         // do not switch its samples to scalar16 at the smaller levels.
-        let get = |x: usize, y: usize| -> u32 { self.source[y * sp + x / 2 * 4 + x % 2] as u32 };
-        for y in 0..h {
-            for x in 0..w {
-                let luma = (get(x * 2, y * 2)
-                    + get(x * 2 + 1, y * 2)
-                    + get(x * 2, y * 2 + 1)
-                    + get(x * 2 + 1, y * 2 + 1)
-                    + 2)
-                    / 4;
-                self.output[y * w * 2 + x / 2 * 4 + x % 2] = luma as u8;
-            }
-        }
-        for y in 0..h {
-            for x in 0..w / 2 {
-                for c in 2..4 {
-                    let at = y * 2 * sp + x * 8 + c;
-                    self.output[y * w * 2 + x * 4 + c] = ((self.source[at] as u16
-                        + self.source[at + 4] as u16
-                        + self.source[at + sp] as u16
-                        + self.source[at + sp + 4] as u16
-                        + 2)
-                        / 4) as u8;
-                }
+        let source = &self.source[..sp * sh];
+        let output = &mut self.output[..w * 2 * h];
+        let average = |a, b, c, d| {
+            ((u16::from(a) + u16::from(b) + u16::from(c) + u16::from(d) + 2) / 4) as u8
+        };
+        for (rows, output) in source
+            .chunks_exact(2 * sp)
+            .zip(output.chunks_exact_mut(w * 2))
+        {
+            let (top, bottom) = rows.split_at(sp);
+            let top = top[..w * 4].as_chunks::<8>().0;
+            let bottom = bottom[..w * 4].as_chunks::<8>().0;
+            for ((a, b), pair) in top.iter().zip(bottom).zip(output.as_chunks_mut::<4>().0) {
+                *pair = [
+                    average(a[0], a[1], b[0], b[1]),
+                    average(a[4], a[5], b[4], b[5]),
+                    average(a[2], a[6], b[2], b[6]),
+                    average(a[3], a[7], b[3], b[7]),
+                ];
             }
         }
         Ok((w * 2, h, pitch))
