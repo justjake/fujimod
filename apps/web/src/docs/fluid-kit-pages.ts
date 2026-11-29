@@ -362,7 +362,9 @@ The Focal component draws text labels and uses the standard spring settings. Thu
         id: 'start',
         title: 'Get started',
         content: `
-Include \`Drag.h\` and declare \`FOCAL_FLUID_DRAG\` inside the track where the sheet or card should move. Snap offsets are pixels along the selected axis; \`initial\` is the starting index.
+Drag moves a sheet along one or both axes. It follows the pointer, stretches past its bounds, and springs toward a snap point on release. Grabbing a moving sheet interrupts its spring.
+
+Include \`Drag.h\` and declare \`FOCAL_FLUID_DRAG\` in your Focal layout. Snap offsets are measured in pixels from the sheet's laid-out position. \`initial\` selects the starting index.
 
 \`\`\`c
 static const int snaps[] = {0, 120, 260};
@@ -373,13 +375,16 @@ FOCAL_FLUID_DRAG("sheet", .snaps = snaps, .snap_count = 3, .initial = 1,
     .title = "Nearby", .sheet = {236, 238, 244, 255},
     .text = {22, 24, 28, 255});
 \`\`\`
-
-See the [sheet preview](#examples) and the [Drag.h API](/docs/sdk/focal/components/fluid-drag/#api).
 `,
       },
       {
         id: 'examples',
         title: 'Examples',
+        content: `
+### A sheet
+
+The sideways sheet has three stops. The vertical sheet opens, rests halfway, or collapses, and its list can share the drag gesture. The grabber example shows how to restrict dragging to a strip at the top.
+`,
         examples: [
           example(
             'drag-snap',
@@ -395,31 +400,91 @@ See the [sheet preview](#examples) and the [Drag.h API](/docs/sdk/focal/componen
         id: 'snapping',
         title: 'Snapping',
         content: `
-On release, Drag estimates where the offset will coast under scroll deceleration and chooses the nearest snap point. A slow drag tends to settle nearby; a flick can skip intermediate points. Use \`snaps\` with \`snap_count\` for offsets on the selected axis, or \`points\` for two-axis positions. \`Focal_FluidDragSnap\` exposes the same target calculation.
+Drag projects the release position using scroll deceleration (\`0.998\` per millisecond), then picks the nearest snap. A slow drag settles nearby and a flick can skip stops. Without snaps, the sheet settles at its release offset clamped to its bounds.
 
-The settling spring carries the release velocity. \`FOCAL_FLUID_DRAG_RUBBERBAND\` and \`FOCAL_FLUID_DRAG_DECELERATION\` define the defaults. Set \`no_rubber = 1\` to stop at the bounds. Use \`Focal_FluidDrag_to\` to settle at a snap index, or \`Focal_FluidDrag_at\` to settle at an offset.
-
-See [snap points in the preview](#examples) and the [Drag.h API](/docs/sdk/focal/components/fluid-drag/#api).
+The settling spring starts at the release velocity and uses a 0.34-second duration with zero configured bounce. Rubber-band resistance during dragging defaults to \`0.55\`. \`no_rubber\` uses the raw pointer offset during dragging.
+`,
+      },
+      {
+        id: 'options',
+        title: 'Options',
+        content: `
+| Field | Description |
+| --- | --- |
+| \`axis\` | Horizontal, vertical, or both (the default). |
+| \`snaps\`, \`points\`, \`snap_count\`, \`initial\` | Pixel offsets on one axis or two-axis points, their count, and the starting index. \`points\` takes precedence. The starting index defaults to zero. |
+| \`bounds\` | Per-axis low and high offsets. Equal endpoints use the extent of the snap points on that axis. |
+| \`no_rubber\`, \`has_follow\`, \`follow\` | Turn off rubber-band resistance, or let the sheet trail the pointer on a follow spring. |
+| \`disabled\` | Prevent dragging. If a drag is underway and has snaps, settle to the nearest one. |
+| \`width\`, \`height\`, \`radius\`, \`title\` | Sheet size, corner radius, and label. Set \`sheet\`, \`text\`, and \`grabber\` for colors. |
+| \`handle_height\`, \`scroll_style\`, \`scroll_inset\` | Grabber height, built-in list style, and horizontal list inset. |
+| \`on_start\`, \`on_move\` | Report a drag starting or a moving sheet being caught, and report offset (pixels) and velocity (pixels per second) as the sheet moves. |
+| \`on_end\`, \`on_snap\`, \`on_rest\` | Report the release target (−1 without snaps), a change in that target, and the end of settling. All callbacks receive \`context\`. |
+`,
+      },
+      {
+        id: 'api',
+        title: 'API',
+        content: `
+\`Focal_FluidDragState\` holds \`offset\`, \`velocity\`, \`tracking\`, and the current or target \`snap\` (unsigned −1 for no snap). Given the state, call \`Focal_FluidDrag_to(state, index, instant)\` for a snap point or \`Focal_FluidDrag_at(state, point, instant)\` for an offset clamped to the bounds. A nonzero \`instant\` jumps to the target.
+`,
+      },
+      {
+        id: 'parts',
+        title: 'Parts',
+        content: `
+\`FOCAL_FLUID_DRAG\` draws a clipped track and a moving sheet. With \`handle_height = 0\` the whole sheet is the handle. Set a height to draw a grabber strip. With \`scroll_style\`, the whole sheet participates in gesture routing so touches on the built-in list can also move the sheet.
+`,
+      },
+      {
+        id: 'composition',
+        title: 'Composition',
+        content: `
+Declare the drag inside its surrounding Focal layout. Use \`on_move\` to synchronize another layer, such as a backdrop, and \`on_end\` to act on the chosen snap. The component draws its own title, grabber, and list rows. Custom sheet content and a separate external handle require a custom component.
+`,
+      },
+      {
+        id: 'hook',
+        title: 'The hook',
+        content: `
+For a custom Focal component, use a pan recognizer with \`Focal_FluidDragSnap\` for release targeting, \`Focal_FluidDragSpring\` for settling, and \`Focal_FluidDragBand\` and \`Focal_FluidDragUnband\` for rubber-band motion.
 `,
       },
       {
         id: 'gesture',
         title: 'The gesture',
         content: `
-A drag starts after the pointer moves \`FOCAL_FLUID_DRAG_SLOP\` (4 pixels) along its axis. With a horizontal or vertical axis, movement across that axis remains available to the surrounding gesture. \`handle_height\` makes a strip at the top of the sheet the handle; zero makes the whole sheet draggable.
-
-Use \`disabled\` to prevent dragging and \`has_follow\` with \`follow\` to make the sheet chase the pointer. The \`on_start\`, \`on_move\`, \`on_end\`, \`on_snap\`, and \`on_rest\` callbacks report the gesture and settling lifecycle.
-
-See [drag by the handle](#examples) and the [Drag.h API](/docs/sdk/focal/components/fluid-drag/#api).
+Drag checks for more than four pixels of movement along the selected axis, or in any direction for a two-axis drag. Taps on a resting sheet stay below that threshold. Drag handles pointer motion. Supply focus and key actions for any control you build around it.
 `,
       },
       {
         id: 'scroll',
         title: 'A list inside',
         content: `
-Give a vertical sheet a \`scroll_style\` to hand a gesture between the sheet and its list. The sheet moves first while the list is at its start or while the sheet is not fully open; otherwise the list scrolls. Set \`scroll_inset\` and, when needed, \`scroll_top\` to position the scroll area inside the sheet.
+Set \`scroll_style\` on a vertical sheet to enable its built-in list, and \`scroll_inset\` to set the list's horizontal padding. A push up in the list opens a partly open sheet first. When the sheet is fully open, an upward pan scrolls the list. A downward pan scrolls the list toward its top, or moves the sheet if the list is already at the top.
 
-See the [sheet with a list preview](#examples) and the [scroll handoff fields in Drag.h](/docs/sdk/focal/components/fluid-drag/#api).
+Focal chooses the recipient when the pan starts. Start another pan to switch between the list and sheet. Try the [sheet with a list](#examples).
+`,
+      },
+      {
+        id: 'glass',
+        title: 'With Liquid Blur',
+        content: `
+Drag moves the sheet's layer position. The built-in sheet takes a fill color. A moving glass surface requires custom composition with [Liquid Blur](/docs/fluid-kit/blur/).
+`,
+      },
+      {
+        id: 'support',
+        title: 'Focal support',
+        content: `
+The live previews run the Focal C component in WebAssembly using the same gesture and layer APIs as on camera.
+`,
+      },
+      {
+        id: 'limitations',
+        title: 'Limitations',
+        content: `
+Release targeting checks up to eight snap points. Supply snap offsets and bounds in props when layout changes. Changing those props does not automatically move the sheet to the updated offset for its current snap.
 `,
       },
     ],
@@ -442,16 +507,91 @@ See the [sheet with a list preview](#examples) and the [scroll handoff fields in
     title: 'Layout',
     sections: [
       {
+        id: 'start',
+        title: 'Get started',
+        content: `
+Include \`Layout.h\` and pass the current list of \`Focal_FluidLayoutItem\` records to \`FOCAL_FLUID_LAYOUT\`. Give every item a stable, nonzero key. Declare the item's content in the \`draw\` callback.
+
+\`\`\`c
+static const struct Focal_FluidLayoutItem reminders[] = {
+    {.key = 1}, {.key = 2}, {.key = 3},
+};
+
+FOCAL_FLUID_LAYOUT(.items = reminders, .count = 3,
+    .width = 320, .row_height = 44, .gap = 6,
+    .draw = draw_reminder, .context = reminders_state);
+\`\`\`
+
+When state changes, pass the new keys and heights in the next layout pass. Layout springs the surviving items from their current positions into the new arrangement.
+`,
+      },
+      {
         id: 'examples',
         title: 'Examples',
         examples: [
-          example(
-            'layout-list',
-            'List rows settling into place',
-            'fluid-layout',
-            'list-rows-settling-into-place',
-          ),
+          example('layout-list', 'Reminders', 'fluid-layout', 'list-rows-settling-into-place'),
+          example('layout-grid', 'Photos', 'fluid-layout', 'a-grid-filtered-by-color'),
+          example('layout-accordion', 'Settings', 'fluid-layout', 'sections-opening-in-place'),
         ],
+      },
+      {
+        id: 'moving',
+        title: 'How it moves',
+        content: `
+The layout matches old and new items by key. Reordered items carry their velocity into the new target. New keys enter with the configured transition. A departing key holds its last box while it fades, and can reenter from its current presentation if it returns before the exit finishes.
+
+Width and height change through real layout. In Settings, each section has a fixed-size header, and the growing content pushes the other sections and the battery label down.
+`,
+      },
+      {
+        id: 'morph',
+        title: 'Layout or Morph?',
+        content:
+          'Use Layout when a list or grid changes and surviving items keep their keys. Use [Morph](/docs/fluid-kit/morph/) to carry a surface between states with different content.',
+      },
+      {
+        id: 'performance',
+        title: 'Performance',
+        content:
+          'The engine keeps a bounded set of springs for active and departing items. Focal updates the items’ bounds while springs move and stops requesting motion frames when they settle. Keep each item’s draw callback small.',
+      },
+      {
+        id: 'options',
+        title: 'Options',
+        content: `
+| Field | Description |
+| --- | --- |
+| \`items\`, \`count\` | Up to 12 items in display order. Each can override the row height. |
+| \`width\`, \`row_height\`, \`columns\`, \`gap\` | Width in pixels, default row height, equal-width columns, and spacing. One column makes a list. |
+| \`spring\` | Movement spring. The default is the snappy preset. |
+| \`enter\`, \`exit\` | Transition values for opacity, scale, and x/y offsets. The default fades and scales to 0.96. Pass an empty transition to skip it. |
+| \`immediate\` | Apply positions and sizes in the current pass. |
+| \`draw\`, \`context\` | Callback for each key, its current dimensions, and whether it is departing. |
+`,
+      },
+      {
+        id: 'api',
+        title: 'API',
+        content:
+          'Call `Focal_FluidLayout` from a Focal layout pass. Update the ordered item data and call `Focal_relayout` on the owning component when a control changes it. Keep removed item data available through its exit if the draw callback uses it.',
+      },
+      {
+        id: 'parts',
+        title: 'Parts',
+        content:
+          '`FOCAL_FLUID_LAYOUT` declares the container and one positioned layer per live or departing key. The draw callback declares the child layers for each item.',
+      },
+      {
+        id: 'composition',
+        title: 'Composition',
+        content:
+          'Build item content from regular Focal components. Use the supplied width and height for its bounds and omit input controls when `departing` is set. Wrap the layout in Glass to use it inside a pane.',
+      },
+      {
+        id: 'hook',
+        title: 'The hook',
+        content:
+          'Focal owns the layout’s frame scheduling. Custom components can use the [Motion API](/docs/fluid-kit/motion/) to animate positions and bounds with their own layout.',
       },
     ],
     api: [{ name: 'Layout', component: 'fluid-layout' }],

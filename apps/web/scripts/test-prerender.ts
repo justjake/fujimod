@@ -202,6 +202,63 @@ try {
             ],
           );
         }
+        if (route === '/docs/fluid-kit/drag/' && sdk) {
+          assert.deepEqual(
+            await page
+              .locator('.fluid-kit-section[id]')
+              .evaluateAll((items) => items.map((item) => item.id)),
+            [
+              'start',
+              'examples',
+              'snapping',
+              'options',
+              'api',
+              'parts',
+              'composition',
+              'hook',
+              'gesture',
+              'scroll',
+              'glass',
+              'support',
+              'limitations',
+            ],
+          );
+        }
+        if (route === '/docs/fluid-kit/layout/' && sdk) {
+          assert.deepEqual(
+            await page
+              .locator('.fluid-kit-section[id]')
+              .evaluateAll((items) => items.map((item) => item.id)),
+            [
+              'start',
+              'examples',
+              'moving',
+              'morph',
+              'performance',
+              'options',
+              'api',
+              'parts',
+              'composition',
+              'hook',
+            ],
+          );
+          for (const [anchor, title, preview] of [
+            ['layout-list', 'Reminders', 'list-rows-settling-into-place'],
+            ['layout-grid', 'Photos', 'a-grid-filtered-by-color'],
+            ['layout-accordion', 'Settings', 'sections-opening-in-place'],
+          ]) {
+            const example = page.locator('#' + anchor);
+            assert.equal(await example.getByRole('heading', { name: title }).count(), 1);
+            assert.equal(
+              await example.locator('iframe').getAttribute('src'),
+              '/docs/sdk/focal/fluid-layout/' + preview + '/preview.html',
+            );
+            assert.equal(
+              new URL((await example.getByRole('link').getAttribute('href')) ?? '').hash,
+              '#' + anchor,
+            );
+          }
+        }
         const manual = manualPageAt(route);
         if (manual) {
           const anchors = await page
