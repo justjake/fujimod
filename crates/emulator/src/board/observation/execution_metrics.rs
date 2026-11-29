@@ -73,8 +73,19 @@ impl Board {
                 row
             })
             .collect::<Vec<_>>();
+        let ordered_by_core = self
+            .ordered_slices
+            .borrow()
+            .iter()
+            .enumerate()
+            .map(|(core, &(slices, ns))| {
+                json!({"core": core, "slices": slices, "host_duration_ns": ns})
+            })
+            .collect::<Vec<_>>();
         json!({
             "interactive_host_duration_ns": self.interactive_host_duration_ns.get(),
+            "interactive_windows": self.interactive_windows.get(),
+            "ordered_slices_by_core": ordered_by_core,
             "cortex_m4_by_core": cortex_m4_by_core,
         })
     }

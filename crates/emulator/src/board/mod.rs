@@ -534,6 +534,9 @@ pub struct Board {
     mmio_callback_counts: Rc<RefCell<Vec<u64>>>,
     interactive_windows: Cell<u64>,
     interactive_host_duration_ns: Cell<u128>,
+    /// Per processor: ordered slices outside interactive windows and the
+    /// host time from preparing each to its end.
+    ordered_slices: RefCell<Vec<(u64, u128)>>,
     next_core: Cell<usize>,
     slice_left: Cell<usize>,
     quantum: Cell<Option<usize>>,
@@ -844,6 +847,7 @@ impl Board {
             m4_engine_reads: vec![],
             mmio_callback_counts,
             interactive_windows: Cell::new(0),
+            ordered_slices: RefCell::new(vec![(0, 0); n]),
             interactive_host_duration_ns: Cell::new(0),
             next_core: Cell::new(0),
             slice_left: Cell::new(0),
@@ -1842,6 +1846,7 @@ impl Board {
             if budget == 0 {
                 return Err("scheduler made no progress at a device deadline".into());
             }
+            let slice_started = std::time::Instant::now();
             s.accounted[core] = 0;
             if self.cpus[core].model() == fujimod_emulator_cpu::Model::CortexM4
                 && s.mprofile[core].is_none()
@@ -2130,6 +2135,10 @@ impl Board {
             }
             self.slice_left
                 .set(slice.room(s.instructions[core]) as usize);
+            if let Some(row) = self.ordered_slices.borrow_mut().get_mut(core) {
+                row.0 += 1;
+                row.1 += slice_started.elapsed().as_nanos();
+            }
             completed_slice = None;
             if s.execution_policy == ExecutionPolicy::Interactive
                 || self.slice_left.get() == 0
