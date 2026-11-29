@@ -380,19 +380,23 @@ FOCAL_FLUID_DRAG("sheet", .snaps = snaps, .snap_count = 3, .initial = 1,
       {
         id: 'examples',
         title: 'Examples',
-        content: `
-### A sheet
-
-The sideways sheet has three stops. The vertical sheet opens, rests halfway, or collapses, and its list can share the drag gesture. The grabber example shows how to restrict dragging to a strip at the top.
-`,
         examples: [
+          example('drag-sheet', 'A sheet', 'fluid-drag', 'a-sheet-with-a-list-inside'),
+          example(undefined, 'Swipe actions', 'fluid-drag', 'mail-actions-revealed-by-a-swipe'),
+          example('drag-switch', 'A switch', 'fluid-drag', 'switches-that-follow-the-finger'),
+          example(undefined, 'A slider', 'fluid-drag', 'sliders-with-glass-thumbs'),
+          example(
+            undefined,
+            'Picture in picture',
+            'fluid-drag',
+            'picture-in-picture-that-snaps-to-corners',
+          ),
           example(
             'drag-snap',
             'Snap points',
             'fluid-drag',
             'a-sheet-dragged-between-its-snap-points',
           ),
-          example('drag-sheet', 'Sheet with a list', 'fluid-drag', 'a-sheet-with-a-list-inside'),
           example(undefined, 'Drag by the handle', 'fluid-drag', 'a-card-dragged-by-its-grabber'),
         ],
       },
@@ -400,9 +404,9 @@ The sideways sheet has three stops. The vertical sheet opens, rests halfway, or 
         id: 'snapping',
         title: 'Snapping',
         content: `
-Drag projects the release position using scroll deceleration (\`0.998\` per millisecond), then picks the nearest snap. A slow drag settles nearby and a flick can skip stops. Without snaps, the sheet settles at its release offset clamped to its bounds.
+Drag projects the release position using scroll deceleration (\`0.998\` per millisecond), then picks the nearest snap. A slow drag settles nearby and a flick can skip stops. With no snaps, the projected position is clamped to the bounds.
 
-The settling spring starts at the release velocity and uses a 0.34-second duration with zero configured bounce. Rubber-band resistance during dragging defaults to \`0.55\`. \`no_rubber\` uses the raw pointer offset during dragging.
+The default settling spring starts at the release velocity and has a 0.4-second duration with zero bounce. Rubber-band resistance defaults to \`0.55\`. Set \`physics.rubberband\` to zero to stop at the edges. Set \`physics.deceleration\` to zero to settle where the pointer releases, as the sliders do.
 `,
       },
       {
@@ -414,7 +418,8 @@ The settling spring starts at the release velocity and uses a 0.34-second durati
 | \`axis\` | Horizontal, vertical, or both (the default). |
 | \`snaps\`, \`points\`, \`snap_count\`, \`initial\` | Pixel offsets on one axis or two-axis points, their count, and the starting index. \`points\` takes precedence. The starting index defaults to zero. |
 | \`bounds\` | Per-axis low and high offsets. Equal endpoints use the extent of the snap points on that axis. |
-| \`no_rubber\`, \`has_follow\`, \`follow\` | Turn off rubber-band resistance, or let the sheet trail the pointer on a follow spring. |
+| \`physics\` | Override the settling spring, rubber band, and deceleration. Leave the pointer null to use the defaults. |
+| \`has_follow\`, \`follow\` | Let the sheet trail the pointer on a follow spring. |
 | \`disabled\` | Prevent dragging. If a drag is underway and has snaps, settle to the nearest one. |
 | \`width\`, \`height\`, \`radius\`, \`title\` | Sheet size, corner radius, and label. Set \`sheet\`, \`text\`, and \`grabber\` for colors. |
 | \`handle_height\`, \`scroll_style\`, \`scroll_inset\` | Grabber height, built-in list style, and horizontal list inset. |
@@ -426,7 +431,9 @@ The settling spring starts at the release velocity and uses a 0.34-second durati
         id: 'api',
         title: 'API',
         content: `
-\`Focal_FluidDragState\` holds \`offset\`, \`velocity\`, \`tracking\`, and the current or target \`snap\` (unsigned −1 for no snap). Given the state, call \`Focal_FluidDrag_to(state, index, instant)\` for a snap point or \`Focal_FluidDrag_at(state, point, instant)\` for an offset clamped to the bounds. A nonzero \`instant\` jumps to the target.
+\`Focal_FluidDrag_attach(subject, handle, props)\` returns the state for your moving layer. It holds \`offset\`, \`velocity\`, \`tracking\`, and the current or target \`snap\` (unsigned −1 for no snap). Call \`Focal_FluidDrag_to(state, index, instant)\` for a snap point or \`Focal_FluidDrag_at(state, point, instant)\` for an offset clamped to the bounds. A nonzero \`instant\` jumps to the target.
+
+Pass updated points and bounds during layout. Idle subjects follow their current snap immediately, and settling subjects update the spring's target.
 `,
       },
       {
@@ -440,21 +447,21 @@ The settling spring starts at the release velocity and uses a 0.34-second durati
         id: 'composition',
         title: 'Composition',
         content: `
-Declare the drag inside its surrounding Focal layout. Use \`on_move\` to synchronize another layer, such as a backdrop, and \`on_end\` to act on the chosen snap. The component draws its own title, grabber, and list rows. Custom sheet content and a separate external handle require a custom component.
+Use \`Focal_FluidDrag_attach\` to move an existing layer. The subject and handle can be the same layer, as in the mail rows and picture in picture, or separate layers, as in the switch and slider tracks. Use \`on_move\` to synchronize a fill with the offset and \`on_end\` to act on the chosen snap.
 `,
       },
       {
         id: 'hook',
         title: 'The hook',
         content: `
-For a custom Focal component, use a pan recognizer with \`Focal_FluidDragSnap\` for release targeting, \`Focal_FluidDragSpring\` for settling, and \`Focal_FluidDragBand\` and \`Focal_FluidDragUnband\` for rubber-band motion.
+Use the Drag attachment from your component's layout pass. The lower-level functions \`Focal_FluidDragSnap\`, \`Focal_FluidDragProject\`, and \`Focal_FluidDragBand\` expose the release and rubber-band calculations.
 `,
       },
       {
         id: 'gesture',
         title: 'The gesture',
         content: `
-Drag checks for more than four pixels of movement along the selected axis, or in any direction for a two-axis drag. Taps on a resting sheet stay below that threshold. Drag handles pointer motion. Supply focus and key actions for any control you build around it.
+A pan starts after 4 pixels of mouse or pen movement or 8 pixels on touch. A drag on one axis yields to a gesture that first moves farther along the other axis. Handle taps and keyboard actions in the enclosing control.
 `,
       },
       {
@@ -470,7 +477,7 @@ Focal chooses the recipient when the pan starts. Start another pan to switch bet
         id: 'glass',
         title: 'With Liquid Blur',
         content: `
-Drag moves the sheet's layer position. The built-in sheet takes a fill color. A moving glass surface requires custom composition with [Liquid Blur](/docs/fluid-kit/blur/).
+Place [Liquid Blur](/docs/fluid-kit/blur/) inside the subject layer. The sliders use a frosted thumb at rest and clear its blur into a lens during the drag.
 `,
       },
       {
@@ -484,7 +491,7 @@ The live previews run the Focal C component in WebAssembly using the same gestur
         id: 'limitations',
         title: 'Limitations',
         content: `
-Release targeting checks up to eight snap points. Supply snap offsets and bounds in props when layout changes. Changing those props does not automatically move the sheet to the updated offset for its current snap.
+Release targeting checks up to eight snap points. The built-in sheet and list choose which gets the pan at its start. Begin a new pan to switch between them.
 `,
       },
     ],

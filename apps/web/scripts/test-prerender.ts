@@ -223,6 +223,26 @@ try {
               'limitations',
             ],
           );
+          const demos = await page
+            .locator('#examples iframe')
+            .evaluateAll((frames) =>
+              frames.map((frame) => [frame.getAttribute('title'), frame.getAttribute('src')]),
+            );
+          assert.deepEqual(
+            demos,
+            [
+              ['A sheet', 'a-sheet-with-a-list-inside'],
+              ['Swipe actions', 'mail-actions-revealed-by-a-swipe'],
+              ['A switch', 'switches-that-follow-the-finger'],
+              ['A slider', 'sliders-with-glass-thumbs'],
+              ['Picture in picture', 'picture-in-picture-that-snaps-to-corners'],
+              ['Snap points', 'a-sheet-dragged-between-its-snap-points'],
+              ['Drag by the handle', 'a-card-dragged-by-its-grabber'],
+            ].map(([title, preview]) => [
+              title,
+              `/docs/sdk/focal/fluid-drag/${preview}/preview.html`,
+            ]),
+          );
         }
         if (route === '/docs/fluid-kit/layout/' && sdk) {
           assert.deepEqual(
