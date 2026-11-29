@@ -1601,6 +1601,23 @@ impl Board {
         self.physical_memory
             .write_host(&self.cpus, &state.exclusive, address, bytes)
     }
+    /// Select, while every processor is stopped, the memory decoding in which
+    /// `address` of `core` reaches `physical`. A decoding that already does is
+    /// kept; a board that declares none refuses.
+    pub fn decode_to(&self, core: usize, address: u64, physical: u64) -> Result<(), String> {
+        let mut state = self.state.borrow_mut();
+        if state.decoders.observed_physical(core, address, 1) == Some(physical) {
+            return Ok(());
+        }
+        let (decoder, choice) = state
+            .decoders
+            .choice_mapping(core, address, physical)
+            .ok_or_else(|| {
+                format!("no memory decoding maps core {core} address {address:#x} to {physical:#x}")
+            })?;
+        state.decoders.select(decoder, choice, true)?;
+        state.apply_memory(&self.cpus)
+    }
     pub fn write_memory(&self, core: usize, address: u64, bytes: &[u8]) -> Result<(), String> {
         self.cpu(core)?.write_memory(address, bytes)?;
         let mut state = self.state.borrow_mut();

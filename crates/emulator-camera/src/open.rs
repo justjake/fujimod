@@ -1059,6 +1059,12 @@ fn place_loader_image(session: &mut Session, image: LoaderImage) -> Result<(), O
             format!("RAM image sha256 is {digest}, not {}", image.sha256),
         ));
     }
+    // The boot ROM maps RAM at address zero before it enters the loader it
+    // copied there, so the image is placed and entered in that decoding.
+    session
+        .board
+        .decode_to(0, 0, 0)
+        .map_err(|error| OpenError::at(Stage::BootRom, format!("loader handoff: {error}")))?;
     session
         .board
         .write_physical(0, &image.bytes)
