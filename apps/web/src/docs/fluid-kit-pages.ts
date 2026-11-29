@@ -245,13 +245,14 @@ FOCAL_FLUID_INDICATOR("tabs", .items = items, .count = 2,
     .default_selected = 0);
 \`\`\`
 
-The thumb follows touch or keyboard focus. The items stay in place; position, size, and visibility move on springs.
+Set \`vertical\` for a menu. Each row fits the track width, and \`height\` sets the row height. Set \`separator_before\` on the row after a divider. Use \`FOCAL_FLUID_INDICATOR_REST\` as the initial selection for an action menu.
 `,
       },
       {
         id: 'examples',
         title: 'Examples',
         examples: [
+          example('indicator-menu', 'A menu', 'fluid-indicator', 'a-menu-with-a-moving-highlight'),
           example(
             'indicator-tabs',
             'Tabs',
@@ -264,11 +265,14 @@ The thumb follows touch or keyboard focus. The items stay in place; position, si
         id: 'triggers',
         title: 'Triggers',
         content: `
-\`trigger\` controls touch input. \`FOCAL_FLUID_INDICATOR_AUTO\`, \`FOCAL_FLUID_INDICATOR_PRESS\`, and \`FOCAL_FLUID_INDICATOR_HOVER\` currently all follow a press; hover events are not registered. \`FOCAL_FLUID_INDICATOR_MANUAL\` disables touch-driven movement. The default enum value is \`AUTO\`.
+- \`FOCAL_FLUID_INDICATOR_AUTO\` follows mouse and pen hover in the preview and follows a press across the items on touch screens.
+- \`FOCAL_FLUID_INDICATOR_PRESS\` follows a press. Releasing over a different enabled item selects it unless \`no_click\` is set.
+- \`FOCAL_FLUID_INDICATOR_HOVER\` follows a hovering pointer and accepts taps to select an item.
+- \`FOCAL_FLUID_INDICATOR_MANUAL\` lets the caller move the thumb with \`Focal_FluidIndicator_to\`.
 
-For press, the thumb follows the finger across items. Releasing on a different enabled item selects it unless \`no_click\` is set. Disabled items are skipped for selection and active tracking. The implementation does not delay touch display, and gaps do not preserve the last target: a point outside an item hides the thumb. There is no pointer-leave behavior.
+The highlight holds over a divider and fades out on the last item when the pointer reaches a disabled row. Leaving the menu takes it back to its resting item, if present.
 
-In automatic modes, the thumb follows toolkit focus. Arrow keys move between enabled items and wrap at either end. \`no_focus\` suppresses the selected item as the preferred focus target and keeps a touch selection from moving focus.
+The thumb also follows toolkit focus in automatic modes. Arrow keys move between enabled items and wrap at either end. Set \`no_focus\` to leave the thumb on its selected item when keyboard focus moves.
 `,
       },
       {
@@ -279,13 +283,13 @@ The \`Focal_FluidIndicatorProps\` struct configures the component:
 
 | Field | Behavior |
 | --- | --- |
-| \`items\`, \`count\` | Item values, labels, disabled state, and number of items. At most 16 items are laid out. |
+| \`items\`, \`count\` | Item values, labels, disabled state, optional menu dividers, and item count. Up to 16 items. |
 | \`selected\`, \`default_selected\`, \`controlled\` | Initial or caller-owned selection. In controlled mode the caller supplies \`selected\` on each pass. |
 | \`active\` | Caller-owned active item when controlled; use \`FOCAL_FLUID_INDICATOR_REST\` for none. |
 | \`trigger\` | One of the trigger enum values described above. |
 | \`no_click\`, \`no_focus\` | Disable selecting a different item on drag release, or suppress selection-driven focus changes. |
-| \`width\`, \`height\`, \`item_padding\`, \`radius\`, \`item_radius\`, \`text_size\` | Track dimensions, track inset, corner radii, and label size. Zero width fits the tabs. |
-| \`track\`, \`thumb\`, \`text\`, \`selected_text\` | Track, thumb, ordinary label, and active label colors. Transparent colors use defaults. |
+| \`vertical\`, \`width\`, \`height\`, \`item_padding\`, \`radius\`, \`item_radius\`, \`text_size\` | Layout direction, track width, track or menu row height, inset, corner radii, and label size. Zero width fits the items. |
+| \`track\`, \`thumb\`, \`pressed_thumb\`, \`text\`, \`selected_text\` | Track, resting thumb, pressed thumb, ordinary label, and active label colors. |
 | \`animate_labels\` | Uses Fluid Text label transitions and retargets the thumb as a label's fitted width changes. |
 | \`on_select\`, \`on_active\`, \`context\` | Selection callback, active-item callback (index \`-1\` means none), and their shared context. |
 
@@ -307,7 +311,7 @@ The position, width, height, and presence each have their own spring. Defaults a
         id: 'composition',
         title: 'Composition',
         content: `
-Items are generated from the \`items\` array in a horizontal row. The component owns their layout and rendering; callers cannot provide custom item children or nest a separately managed indicator inside an item.
+Items come from the \`items\` array. Tabs run horizontally and menus run vertically. In a menu, \`separator_before\` places a rule above a row while keeping the row selectable.
 `,
       },
       {
@@ -321,7 +325,7 @@ There is no separate hook or framework binding in this C component. Read its pla
         id: 'layout',
         title: 'How it works',
         content: `
-Labels are measured before layout. Each item width fits its label plus fixed horizontal padding; the container lays them out in a row with a fixed gap. Each layout pass recomputes item frames from the current labels, height, padding, and text size. A fixed container width does not stretch the items; zero width fits the row. With \`animate_labels\`, a label-width change resizes the resting thumb immediately or retargets the moving thumb. Changing other geometry props relays out the items; the thumb's current spring target is not automatically retargeted for those changes. The component requests animation frames until the motion settles.
+Labels are measured before layout, including while animated labels change width. Tabs fit their own labels. Menu rows share a width set by the track or the widest label. Each layout pass updates the item frames. A resting thumb follows its item directly, while a moving thumb keeps its spring aimed at the current frame.
 
 The default height is 44 pixels, the default text size is 15, and the container fits its contents unless \`width\` is set. Item count is capped at 16.
 `,
@@ -344,7 +348,7 @@ The live examples run the Focal component in WebAssembly. The component uses the
         id: 'limitations',
         title: 'Limitations',
         content: `
-The current component does not expose upstream's web API: there is no selector-based item discovery, pointer/pen hover tracking, pointer-leave handling, delayed touch appearance, click event dispatch, configurable spring prop, or dynamically replaceable settings API. It also does not provide upstream's React, Vue, or Svelte parts, composition helpers, or hook. The component owns its item layout and draws text labels rather than accepting arbitrary item content.
+The Focal component draws text labels and uses the standard spring settings. Thumb motion blur and caller-provided item content remain open.
 `,
       },
     ],
@@ -530,8 +534,22 @@ Focal's scroll view updates the fade from the same offset it uses for panning an
     title: 'Motion',
     sections: [
       {
+        id: 'start',
+        title: 'Get started',
+        content: `
+Include \`Motion.h\` for motion and transition values and \`Spring.h\` for spring configuration. The examples show how springs settle and how they compare with a sampled CSS easing.
+`,
+      },
+      {
         id: 'springs',
         title: 'Springs',
+        content: `
+\`Focal_FluidSpring_named\` provides smooth, snappy, bouncy, and interactive presets. \`Focal_FluidSpring_tuned\` adjusts a preset's duration in seconds and its overshoot. The bounce range is 0 to 1. Settle controls the bounce after the spring first turns.
+
+\`Focal_FluidMotion\` animates one to eight values and carries velocity through changes of target. Supply a shared spring or a spring per channel in \`Focal_FluidSpringSet\`. Call \`Focal_FluidMotion_advance\` with each frame time while it returns nonzero.
+
+Use \`to\` to start moving toward a target and \`retarget\` to update the target while moving. \`setVelocity\` sets a channel's velocity. \`jump\` applies a value immediately and \`stop\` cancels the motion. \`setPrecision\` sets each channel's threshold for coming to rest.
+`,
         examples: [
           example(undefined, 'Spring curves', 'fluid-motion', 'springs-settling-on-their-targets'),
           example(
@@ -541,6 +559,34 @@ Focal's scroll view updates the fade from the same offset it uses for panning an
             'spring-and-sampled-easing',
           ),
         ],
+      },
+      {
+        id: 'transitions',
+        title: 'Transitions',
+        content: `
+\`Focal_FluidTransition\` describes an element as it enters or leaves. It carries opacity, scale, blur, and x/y translation, with a flag for each supplied field. The constructors are \`opacity\`, \`scale\`, \`blurReplace\`, and \`move\`.
+`,
+      },
+      {
+        id: 'css',
+        title: 'CSS',
+        content: `
+The sampled easing in the comparison uses upstream's CSS curve. See the upstream guide for \`springCss()\`, easing variables, and \`fk-transition\` classes. [Upstream Motion guide](https://fluidkit.mogilnikov.dev/docs/motion/)
+`,
+      },
+      {
+        id: 'support',
+        title: 'Focal support',
+        content: `
+The spring solver, motion animator, and transition constructors run in both the SDK previews and the camera UI. Components advance animations in the toolkit's motion phase and apply values to their own layers.
+`,
+      },
+      {
+        id: 'limitations',
+        title: 'Limitations',
+        content: `
+The CSS helpers and browser enter/exit lifecycle belong to upstream's web API. Focal callers manage their own motion and transition state.
+`,
       },
     ],
     api: [{ name: 'Motion and springs', component: 'fluid-motion' }],

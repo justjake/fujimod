@@ -151,10 +151,34 @@ try {
             'support',
             'limitations',
           ]);
-          assert.equal(
-            await page.locator('#indicator-tabs iframe').getAttribute('src'),
-            '/docs/sdk/focal/fluid-indicator/segmented-tabs-with-a-moving-thumb/preview.html',
-          );
+          for (const [anchor, title, preview] of [
+            ['indicator-menu', 'A menu', 'a-menu-with-a-moving-highlight'],
+            ['indicator-tabs', 'Tabs', 'segmented-tabs-with-a-moving-thumb'],
+          ]) {
+            const example = page.locator('#' + anchor);
+            assert.equal(
+              await example.locator('iframe').getAttribute('src'),
+              `/docs/sdk/focal/fluid-indicator/${preview}/preview.html`,
+            );
+            assert.equal(await example.getByRole('heading', { name: title }).count(), 1);
+            assert.equal(
+              new URL((await example.getByRole('link').getAttribute('href')) ?? '').hash,
+              '#' + anchor,
+            );
+          }
+        }
+        if (route === '/docs/fluid-kit/motion/' && sdk) {
+          const sections = await page
+            .locator('.fluid-kit-section[id]')
+            .evaluateAll((items) => items.map((item) => item.id));
+          assert.deepEqual(sections, [
+            'start',
+            'springs',
+            'transitions',
+            'css',
+            'support',
+            'limitations',
+          ]);
         }
         if (route === '/docs/fluid-kit/text/' && sdk) {
           const sections = await page
