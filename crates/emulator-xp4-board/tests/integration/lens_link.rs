@@ -201,7 +201,7 @@ fn xt3_lens_startup_interrupt_and_aperture_ring_are_visible_over_spi() {
 
 #[test]
 fn a_body_without_a_lens_mount_has_no_lens_control_or_spi0_peer() {
-    let input = input("xt4-212");
+    let input = input("xe4-201-handoff");
     assert!(input.get("xp4_lens_link").is_none());
     let (camera, controls) = board(input);
     assert!(controls.set_lens_aperture_ring(1).is_err());
