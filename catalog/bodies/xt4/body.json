@@ -178,6 +178,23 @@
         "frame_period_ticks": 900900,
         "luma": 128
       },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, as on the X-T3 and X-E4. The camera's slot 1 held an SD card when the GPIO levels were read (card-detect 10.4 low); its identity, size and contents are not read.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
       "sensor_input": {
         "basis": "Declared catalog input.",
         "frame_active_ticks": 450450,
