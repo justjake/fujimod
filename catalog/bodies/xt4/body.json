@@ -238,7 +238,7 @@
         ]
       },
       "gpio_interrupts": {
-        "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link.",
+        "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link. Shutter button: key scanner rows 4 and 5 of X-T4 2.12 (table 0x0172c034) are interrupt-kind inputs on GPIO 0.0 (S1) and 0.1 (S2). The running firmware enables GIC lines 167 and 168, the X-T3 shutter lines; in a strict run each row reads pressed while its pad is held low with the pad routed to that line, and released again after. Each line is asserted while its pad is low.",
         "routes": [
           {
             "port": 0,
@@ -251,6 +251,18 @@
             "pin": 4,
             "line": 155,
             "active_high": true
+          },
+          {
+            "port": 0,
+            "pin": 0,
+            "line": 167,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 1,
+            "line": 168,
+            "active_high": false
           }
         ]
       },
@@ -907,6 +919,24 @@
       }
     },
     {
+      "id": "controls-gpio-7-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 13,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt4-212"
+        ]
+      }
+    },
+    {
       "id": "controls-gpio-7-14",
       "kind": "control",
       "signals": [
@@ -979,6 +1009,24 @@
       }
     },
     {
+      "id": "controls-gpio-9-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 9,
+          "pin": 4,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt4-212"
+        ]
+      }
+    },
+    {
       "id": "controls-gpio-9-5",
       "kind": "control",
       "signals": [
@@ -1031,6 +1079,40 @@
           "xt4-212"
         ]
       }
+    },
+    {
+      "id": "xt4-shutter-s1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 167
+        }
+      ]
+    },
+    {
+      "id": "xt4-shutter-s2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 168
+        }
+      ]
     }
   ],
   "parts": [
