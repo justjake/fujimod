@@ -16,7 +16,8 @@ use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::aprofile::generic_timer;
 use fujimod_emulator::board::{
     InterruptMap, aprofile,
-    bus::{Bus, Mode},
+    bus::{Bus, DeviceSlot, Mode},
+    domain::DomainSeed,
     factory,
 };
 use fujimod_emulator_cpu::{Register, arm64};
@@ -2513,6 +2514,8 @@ fn gpio_feedback(
 pub struct DeviceAssembly {
     pub contacts: BTreeMap<String, fujimod_emulator_devices::parts::card_contacts::Contacts>,
     pub bus: Bus,
+    pub domain: Option<DomainSeed>,
+    pub slots: Vec<DeviceSlot>,
     pub inputs: crate::session::Inputs,
     pub nodes: BTreeMap<String, usize>,
 }
@@ -2674,10 +2677,18 @@ pub fn assemble_devices(
         .find(|window| window.kind == "hdmi-transmitter")
         .map(|window| graph.at(window.base))
         .transpose()?;
-    let bus = Bus::from_graph_one_bus(mode, graph)?;
+    let buses = Bus::from_graph(mode, graph)?;
+    let (bus, domain, slots) = if buses.domains.contains_key("m4") {
+        let (bus, domain, slots) = fujimod_emulator::board::domain::seed("m4", buses)?;
+        (bus, domain, slots)
+    } else {
+        (buses.shared, None, Vec::new())
+    };
     Ok(DeviceAssembly {
         contacts,
         bus,
+        domain,
+        slots,
         inputs: crate::session::Inputs::new(resources.pins, gpio_devices, usb, hdmi),
         nodes,
     })
@@ -2765,11 +2776,31 @@ pub fn open(
         options.resources,
         options.mode,
     )?;
+    let DeviceAssembly {
+        contacts,
+        bus,
+        domain,
+        slots,
+        inputs,
+        nodes,
+    } = assembly;
+    let domain_core = options
+        .processors
+        .processors
+        .iter()
+        .position(|processor| processor.model == fujimod_emulator_cpu::Model::CortexM4);
     let mut board = options.processors.build(
         factory::Options::new(options.engine),
-        assembly.bus,
+        bus,
         options.interrupts,
     )?;
+    if let Some(domain) = domain {
+        board.attach_domain(
+            domain,
+            slots,
+            domain_core.ok_or("XP5 domain has no M-profile processor")?,
+        )?;
+    }
     for (core, profile) in options.aprofile {
         board.configure_aprofile(core, profile)?;
     }
@@ -2785,13 +2816,13 @@ pub fn open(
         controls: None,
         contact_driver: None,
         resources: Default::default(),
-        nodes: assembly.nodes,
-        contacts: assembly.contacts,
+        nodes,
+        contacts,
         power_cycle: None,
         window_action: None,
         recording_frames: Default::default(),
     };
-    Ok((session, assembly.inputs))
+    Ok((session, inputs))
 }
 
 #[cfg(test)]
@@ -2806,8 +2837,8 @@ mod domain_selection_tests {
         device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap()
     }
 
-    fn graph(windows: &[DeviceWindow]) -> DeviceGraph {
-        let mut resources = crate::board::Resources {
+    fn resources() -> crate::board::Resources {
+        crate::board::Resources {
             sd: Default::default(),
             counting_dial: None,
             adc_samples: None,
@@ -2827,7 +2858,11 @@ mod domain_selection_tests {
             storage: None,
             displays: Default::default(),
             pwm: Default::default(),
-        };
+        }
+    }
+
+    fn graph(windows: &[DeviceWindow]) -> DeviceGraph {
+        let mut resources = resources();
         let mut graph = DeviceGraph::new();
         let mut unknown =
             |window: &DeviceWindow| Err(format!("unknown {} at {:#x}", window.kind, window.base));
@@ -2897,6 +2932,58 @@ mod domain_selection_tests {
         assert_eq!(
             buses.shared.device_inventory(),
             [(Some(0xff90_e560), "general-dma-global")]
+        );
+        let devices = buses.domains["m4"].len();
+        let shared = buses.shared.len();
+        let (shared_bus, seed, slots) = fujimod_emulator::board::domain::seed("m4", buses).unwrap();
+        let seed = seed.expect("the windows select the m4 domain");
+        assert_eq!(seed.device_count(), devices);
+        assert_eq!(slots.len(), shared + devices);
+        assert_eq!(
+            slots
+                .iter()
+                .filter(|slot| slot.domain.as_deref() == Some("m4"))
+                .count(),
+            devices
+        );
+        assert_eq!(
+            slots.iter().filter(|slot| slot.domain.is_none()).count(),
+            shared
+        );
+        assert_eq!(shared_bus.len(), shared);
+    }
+
+    #[test]
+    fn xt5_431_device_assembly_attaches_the_m4_domain() {
+        let windows = xt5_windows()
+            .into_iter()
+            .filter(|window| window.domain.as_deref() == Some("m4"))
+            .collect::<Vec<_>>();
+        let assembly =
+            super::assemble_devices(windows, super::Dials::default(), resources(), Mode::Strict)
+                .unwrap();
+        let domain = assembly.domain.expect("the assembled xt5 board splits m4");
+        assert_eq!(domain.device_count(), 20);
+        assert_eq!(
+            assembly
+                .slots
+                .iter()
+                .filter(|slot| slot.domain.as_deref() == Some("m4"))
+                .count(),
+            domain.device_count()
+        );
+        assert_eq!(
+            assembly.slots.len(),
+            assembly.bus.len() + domain.device_count()
+        );
+        // Domain windows leave the shared bus; the retained DMA word stays.
+        assert!(!assembly.bus.contains(0xff90_7000, 4));
+        assert!(
+            assembly
+                .bus
+                .device_inventory()
+                .iter()
+                .any(|(base, kind)| *base == Some(0xff90_e560) && *kind == "general-dma-global")
         );
     }
 }

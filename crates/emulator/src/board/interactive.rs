@@ -61,7 +61,8 @@ impl Epoch {
             self.boundary = match event.map(|event| event.target) {
                 Some(
                     fujimod_emulator_cpu::timeline::Target::DeviceEvent(_)
-                    | fujimod_emulator_cpu::timeline::Target::DeviceDeadline(_),
+                    | fujimod_emulator_cpu::timeline::Target::DeviceDeadline(_)
+                    | fujimod_emulator_cpu::timeline::Target::DomainEvent,
                 ) => fujimod_perf::EngineEndReason::DeviceDeadline,
                 _ => fujimod_perf::EngineEndReason::OtherExit,
             };
@@ -519,10 +520,10 @@ impl Board {
             }
             // A served access can leave state that a new run needs every
             // peer parked to install.
-            let quiesce = entries.iter().any(|entry| !self.cpus[entry.core].runs_beside_peers());
-            if !barrier
-                && (quiesce || error.is_some() || entries.iter().any(Entry::stops_peers))
-            {
+            let quiesce = entries
+                .iter()
+                .any(|entry| !self.cpus[entry.core].runs_beside_peers());
+            if !barrier && (quiesce || error.is_some() || entries.iter().any(Entry::stops_peers)) {
                 barrier = true;
                 for entry in entries.iter_mut().filter(|entry| !entry.done) {
                     entry.interrupted_by_scheduler = true;

@@ -42,6 +42,9 @@ impl Keyframe {
         if let Some(reason) = &self.durable_blocker {
             return Err(reason.clone());
         }
+        if self.domain.is_some() {
+            return Err("portable snapshots do not yet carry a device domain".into());
+        }
         let header = Header {
             runtime: &self.saved,
             decoders: &self.decoders,
@@ -72,6 +75,9 @@ impl Board {
     pub fn import_keyframe(&self, encoded: &Encoded) -> Result<Keyframe, String> {
         if let Some(reason) = self.durable_blocker() {
             return Err(reason);
+        }
+        if self.state.borrow().domain.is_some() {
+            return Err("portable snapshots do not yet carry a device domain".into());
         }
         let state = self
             .state
@@ -175,6 +181,7 @@ impl Board {
             owner: Rc::downgrade(&self.state),
             processors,
             devices,
+            domain: None,
             memory,
             decoders: header.decoders,
             exclusive,

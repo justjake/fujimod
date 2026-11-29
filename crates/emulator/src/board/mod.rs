@@ -13,6 +13,7 @@ pub mod decoder;
 #[cfg(test)]
 mod decoder_tests;
 pub mod discovery;
+pub mod domain;
 mod execute_in_place;
 #[cfg(test)]
 mod execute_in_place_tests;
@@ -142,7 +143,7 @@ fn engine_run_boundary(
 
     if event_budget <= instruction_limit && event_budget <= until_budget {
         return Ok(match event.map(|event| event.target) {
-            Some(Target::DeviceEvent(_) | Target::DeviceDeadline(_)) => {
+            Some(Target::DeviceEvent(_) | Target::DeviceDeadline(_) | Target::DomainEvent) => {
                 EngineEndReason::DeviceDeadline
             }
             _ => EngineEndReason::OtherExit,
@@ -290,6 +291,7 @@ struct State {
     power_off: bool,
     memory: Rc<memory::Memory>,
     bus: Bus,
+    domain: Option<domain::Domain>,
     timeline: Timeline,
     interrupts: Option<InterruptMap>,
     core_interrupts: Vec<Option<CoreInterruptMap>>,
@@ -584,6 +586,8 @@ pub struct Board {
     /// Per (core, virtual page), the MMIO binding an execute-in-place page
     /// returns to once its copy is stale. Native maps hold raw pointers.
     xip_bindings: RefCell<std::collections::BTreeMap<(usize, u64), Box<Binding>>>,
+    /// Global device ids to the bus and local id that own each device.
+    devices: Vec<bus::DeviceSlot>,
 }
 /// A device page copied for execution, and where each processor maps it.
 struct XipPage {
@@ -605,6 +609,63 @@ impl Board {
     pub fn device_worker_count(&self) -> usize {
         device_workers(self.execution_policy(), self.device_worker_preference())
     }
+    fn device_slot(&self, id: usize) -> Result<bus::DeviceSlot, String> {
+        if self.devices.is_empty() {
+            return Ok(bus::DeviceSlot {
+                domain: None,
+                device: id,
+            });
+        }
+        self.devices
+            .get(id)
+            .cloned()
+            .ok_or_else(|| format!("device {id} is not on this board"))
+    }
+    /// The global device id a bus-local device is exposed under.
+    fn global_device(&self, domain: Option<&str>, device: usize) -> Option<usize> {
+        if self.devices.is_empty() {
+            return domain.is_none().then_some(device);
+        }
+        self.devices
+            .iter()
+            .position(|slot| slot.domain.as_deref() == domain && slot.device == device)
+    }
+    /// Attach the domain split from the graph and its global device map.
+    pub fn attach_domain(
+        &mut self,
+        seed: domain::DomainSeed,
+        slots: Vec<bus::DeviceSlot>,
+        core: usize,
+    ) -> Result<(), String> {
+        let shared = self.state.borrow().bus.len();
+        if slots.len() != shared + seed.device_count() {
+            return Err("domain device map does not cover the board".into());
+        }
+        if slots.iter().any(|slot| match &slot.domain {
+            None => slot.device >= shared,
+            Some(name) => name != seed.name() || slot.device >= seed.device_count(),
+        }) {
+            return Err("domain device map names a device outside its bus".into());
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        if slots
+            .iter()
+            .any(|slot| !seen.insert((slot.domain.clone(), slot.device)))
+        {
+            return Err("domain device map repeats a device".into());
+        }
+        let mut state = self.state.borrow_mut();
+        if state.domain.is_some() {
+            return Err("board already has a device domain".into());
+        }
+        let start = state.timeline.now();
+        let ratio = state.timeline.ratio();
+        let mut domain = domain::Domain::new(seed, core, start, ratio)?;
+        domain.synchronize_proxy(&mut state.timeline)?;
+        state.domain = Some(domain);
+        self.devices = slots;
+        Ok(())
+    }
     /// Take device work that paused guest execution for an external async host
     /// operation. Each request is paired with its owning device index.
     pub fn take_host_requests(
@@ -617,7 +678,29 @@ impl Board {
         if state.active_slice.is_some() || state.parallel.is_some() || state.memory_access {
             return Err("host requests require a stopped board".into());
         }
-        Ok(state.bus.take_host_requests())
+        let mut requests = state
+            .bus
+            .take_host_requests()
+            .into_iter()
+            .map(|(device, request)| -> Result<_, String> {
+                Ok((
+                    self.global_device(None, device)
+                        .ok_or("host request from an unmapped device")?,
+                    request,
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(domain) = &mut state.domain {
+            let name = domain.name().to_owned();
+            for (device, request) in domain.bus_mut().take_host_requests() {
+                requests.push((
+                    self.global_device(Some(&name), device)
+                        .ok_or("host request from an unmapped device")?,
+                    request,
+                ));
+            }
+        }
+        Ok(requests)
     }
     /// Deliver an async host result to the device that published its request.
     pub fn complete_host_request(
@@ -633,9 +716,18 @@ impl Board {
         if state.active_slice.is_some() || state.parallel.is_some() || state.memory_access {
             return Err("host result requires a stopped board".into());
         }
-        state.with_host(&self.cpus, |bus, host| {
-            bus.complete_host_request(host, device, id, result)
-        })?;
+        let slot = self.device_slot(device)?;
+        match slot.domain {
+            None => state.with_host(&self.cpus, |bus, host| {
+                bus.complete_host_request(host, slot.device, id, result)
+            })?,
+            Some(_) => {
+                state.with_domain_host(&self.cpus, |host, domain| {
+                    domain.complete_host_request(host, slot.device, id, result)
+                })?;
+                state.relay_domain_links(&self.cpus)?;
+            }
+        }
         self.host_pause.set(false);
         state.refresh_deadlines()?;
         state.refresh_processors()
@@ -773,6 +865,7 @@ impl Board {
             power_off: false,
             memory: memory.clone(),
             bus,
+            domain: None,
             timeline: Timeline::new_at(ratio, n, start_tick)?,
             interrupts,
             core_interrupts: (0..n).map(|_| None).collect(),
@@ -868,6 +961,7 @@ impl Board {
             quantum: Cell::new(None),
             retained_engines: None,
             physical_memory: memory,
+            devices: Vec::new(),
         };
         for core in 0..n {
             if board.cpus[core].features().asynchronous_runs {
@@ -1024,9 +1118,21 @@ impl Board {
         if !state.power_off || state.active_slice.is_some() || state.parallel.is_some() {
             return Err("unpowered advance requires a stopped, unpowered board".into());
         }
-        state.timeline.advance_unpowered(at)?;
-        state.deadlines.fill(None);
-        state.processor_deadlines.fill(None);
+        let State {
+            timeline,
+            deadlines,
+            processor_deadlines,
+            domain,
+            bus,
+            ..
+        } = &mut *state;
+        timeline.advance_unpowered(at)?;
+        deadlines.fill(None);
+        processor_deadlines.fill(None);
+        bus.take_external_wakes();
+        if let Some(domain) = domain {
+            domain.advance_unpowered(timeline, at)?;
+        }
         Ok(())
     }
     /// Begin block-level guest observations while all processors are stopped.
@@ -1321,9 +1427,21 @@ impl Board {
         )
     }
     pub fn inputs_changed(&mut self, source: usize) -> Result<(), String> {
+        let slot = self.device_slot(source)?;
         let mut state = self.state.borrow_mut();
-        state.bus.inputs_changed(source)?;
-        state.refresh_deadlines()
+        match slot.domain {
+            None => {
+                state.bus.inputs_changed(slot.device)?;
+                state.relay_domain_links(&self.cpus)?;
+                state.refresh_deadlines()
+            }
+            Some(_) => {
+                state.with_domain_host(&self.cpus, |host, domain| {
+                    domain.inputs_changed(host, slot.device)
+                })?;
+                state.relay_domain_links(&self.cpus)
+            }
+        }
     }
     /// Change a stopped device's external inputs through its concrete
     /// model at the current device time (`f`'s second argument), then
@@ -1335,8 +1453,24 @@ impl Board {
     ) -> Result<R, String> {
         let result = {
             let mut s = self.state.borrow_mut();
+            let slot = self.device_slot(id)?;
+            if slot.domain.is_some() {
+                // The model records deadlines against the device clock, so it
+                // must reach this host input's time before the edit.
+                s.with_domain_host(&self.cpus, |host, domain| domain.fire_due(host))?;
+            }
             let now = s.timeline.now();
-            f(s.bus.device_mut::<T>(id)?, now)?
+            match slot.domain {
+                None => f(s.bus.device_mut::<T>(slot.device)?, now)?,
+                Some(_) => f(
+                    s.domain
+                        .as_mut()
+                        .ok_or("device belongs to an absent domain")?
+                        .bus_mut()
+                        .device_mut::<T>(slot.device)?,
+                    now,
+                )?,
+            }
         };
         self.inputs_changed(id)?;
         Ok(result)
@@ -1347,7 +1481,17 @@ impl Board {
         id: usize,
         f: impl FnOnce(&T) -> R,
     ) -> Result<R, String> {
-        Ok(f(self.state.borrow().bus.device::<T>(id)?))
+        let slot = self.device_slot(id)?;
+        let state = self.state.borrow();
+        match slot.domain {
+            None => Ok(f(state.bus.device::<T>(slot.device)?)),
+            Some(_) => Ok(f(state
+                .domain
+                .as_ref()
+                .ok_or("device belongs to an absent domain")?
+                .bus()
+                .device::<T>(slot.device)?)),
+        }
     }
     pub fn configure_core_interrupts(
         &mut self,
@@ -1661,7 +1805,14 @@ impl Board {
             return Err("processor quantum is fixed for a board run".into());
         }
         self.quantum.set(Some(quantum));
-        if !self.state.borrow().bus.has_host_requests() {
+        if !self.state.borrow().bus.has_host_requests()
+            && self
+                .state
+                .borrow()
+                .domain
+                .as_ref()
+                .is_none_or(|domain| !domain.bus().has_host_requests())
+        {
             self.host_pause.set(false);
         }
         self.state.borrow_mut().code_run = RunCode::Unknown;
@@ -1706,6 +1857,7 @@ impl Board {
             self.refresh_execute_in_place()?;
             let mut s = self.state.borrow_mut();
             s.apply_memory(&self.cpus)?;
+            s.relay_domain_links(&self.cpus)?;
             s.refresh_processors()?;
             s.park();
             s.due(&self.cpus)?;
@@ -2535,6 +2687,9 @@ impl Board {
             "timeline":s.timeline.save(),"instructions":s.instructions,"epoch_instructions":s.epoch_instructions,"power_off":s.power_off,"released":s.released,"waiting":s.waiting,"waiting_event":s.waiting_event,"events":s.events,"next_core":self.next_core.get(),"slice_left":self.slice_left.get(),"quantum":self.quantum.get(),"failure":s.error,
             "memory_decoders":s.decoders.state(),"dma_mappings":s.memory.state(),"gic":s.interrupts.as_ref().map(|g|g.gic.save()),"core_interrupt_devices":s.core_interrupts.iter().map(|c|c.as_ref().map(|c|c.device)).collect::<Vec<_>>(),"outputs":s.outputs,"implementation_cluster":s.implementation_cluster,"unmodeled_system":s.unmodeled_system.iter().map(|(&(core,register,pc),&(reads,writes))|json!({"core":core,"register":register,"pc":pc,"reads":reads,"writes":writes})).collect::<Vec<_>>(),"armv7a":s.armv7a,"aprofile":s.aprofile.iter().map(|p|p.as_ref().map(|p|p.state(s.timeline.now()).unwrap_or_else(|e|json!({"error":e})))).collect::<Vec<_>>(),"mprofile":s.mprofile.iter().map(|p|p.as_ref().map(|p|p.state(s.timeline.now()))).collect::<Vec<_>>()});
         value["bus"] = bus;
+        if let Some(domain) = &s.domain {
+            value["domain"] = domain.state();
+        }
         value["discovery_callee_stubs"] = self.discovery_callee_stubs();
         value
     }
@@ -2586,11 +2741,20 @@ impl Board {
         std::mem::take(&mut self.state.borrow_mut().console)
     }
     pub fn finish(&mut self) -> Result<(), String> {
-        self.state.borrow_mut().bus.finish()
+        let mut state = self.state.borrow_mut();
+        state.bus.finish()?;
+        if let Some(domain) = &mut state.domain {
+            domain.finish()?;
+        }
+        Ok(())
     }
     pub fn set_scene(&mut self, scene: &Value) -> Result<(), String> {
         let mut s = self.state.borrow_mut();
         s.bus.set_scene(scene)?;
+        if s.domain.is_some() {
+            s.with_domain_host(&self.cpus, |host, domain| domain.set_scene(host, scene))?;
+        }
+        s.relay_domain_links(&self.cpus)?;
         s.refresh_deadlines()
     }
 }
@@ -3427,6 +3591,15 @@ impl State {
                 return Err("device events fail to advance time".into());
             }
             let (id, token) = match event.target {
+                Target::DomainEvent => {
+                    if self.domain.as_ref().map(domain::Domain::proxy_token) != Some(event.token) {
+                        continue;
+                    }
+                    self.fire_domain(cpus)?;
+                    self.relay_domain_links(cpus)?;
+                    self.refresh_processors()?;
+                    continue;
+                }
                 Target::DeviceEvent(id) => (id, Some(event.token)),
                 Target::DeviceDeadline(id) => {
                     if self.generations.get(id) != Some(&event.token) {
@@ -3452,6 +3625,7 @@ impl State {
                 }
             };
             self.with_host(cpus, |bus, host| bus.event(host, id, token))?;
+            self.relay_domain_links(cpus)?;
             self.refresh_deadlines()?;
             if self.release_state_changed {
                 self.refresh_processors()?;
@@ -3550,6 +3724,89 @@ impl State {
             }
         }
         Ok(result)
+    }
+    fn with_domain_host<T>(
+        &mut self,
+        cpus: &[Rc<dyn Cpu>],
+        f: impl FnOnce(&mut Services<'_>, &mut domain::Domain) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut domain = self.domain.take().ok_or("board has no device domain")?;
+        let result = self.with_host(cpus, |_bus, host| f(host, &mut domain));
+        self.domain = Some(domain);
+        result
+    }
+    fn fire_domain(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
+        self.with_domain_host(cpus, |host, domain| domain.fire_due(host))
+    }
+    fn apply_domain_effects(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
+        let effects = self
+            .domain
+            .as_mut()
+            .map(domain::Domain::take_pending)
+            .unwrap_or_default();
+        if effects.is_empty() {
+            return Ok(());
+        }
+        self.with_host(cpus, |_bus, host| {
+            for effect in effects {
+                match effect {
+                    domain::PendingEffect::Irq { line, level } => host.set_irq(line, level),
+                    domain::PendingEffect::Pulse { line } => host.pulse_irq(line),
+                    domain::PendingEffect::Reset { core, asserted } => {
+                        host.reset_core(core, asserted)?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+    /// Relay explicit cross-domain native dependencies until neither bus wakes
+    /// a device on the other.
+    fn relay_domain_links(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
+        if self.domain.is_none() {
+            return Ok(());
+        }
+        for _ in 0..10_000 {
+            let shared = self.bus.take_external_wakes();
+            let mut progressed = false;
+            if !shared.is_empty() {
+                let mut domain = self.domain.take().ok_or("board lost its device domain")?;
+                let result = self.with_host(cpus, |_bus, host| {
+                    for source in shared {
+                        domain.wake_inbound(host, source)?;
+                    }
+                    Ok(())
+                });
+                self.domain = Some(domain);
+                result?;
+                progressed = true;
+            }
+            let domain_wakes = self
+                .domain
+                .as_mut()
+                .map(domain::Domain::take_external_wakes)
+                .unwrap_or_default();
+            if !domain_wakes.is_empty() {
+                let domain = self.domain.take().ok_or("board lost its device domain")?;
+                let result = self.with_host(cpus, |bus, host| {
+                    for source in domain_wakes {
+                        for &dependent in domain.outbound_dependents(source) {
+                            bus.wake_external_dependent(host, dependent)?;
+                        }
+                    }
+                    Ok(())
+                });
+                self.domain = Some(domain);
+                result?;
+                progressed = true;
+            }
+            if !progressed {
+                break;
+            }
+        }
+        self.apply_domain_effects(cpus)?;
+        self.refresh_deadlines()?;
+        Ok(())
     }
     fn push_pins(&mut self, cpus: &[Rc<dyn Cpu>]) -> Result<bool, String> {
         self.pins_dirty = false;
@@ -3764,6 +4021,73 @@ impl State {
         })
     }
 
+    fn access_domain_owner(
+        &mut self,
+        cpus: &[Rc<dyn Cpu>],
+        binding: &Binding,
+        address: u64,
+        size: u8,
+        value: Option<u64>,
+    ) -> Result<u64, String> {
+        let core = binding.core;
+        self.settled.clear();
+        self.settle_block(core, None)?;
+        let poll = self.blocks[core]
+            .as_mut()
+            .and_then(|blocks| blocks.poll.take());
+        let poll64 = self.polls.last[core].take();
+        self.sync(&*cpus[core], core)?;
+        self.timeline.synchronize(core)?;
+        let pc = scalar(&*cpus[core], Register::Pc)?;
+        let _access_sample = self.access_histogram.as_ref().and_then(|histogram| {
+            access_histogram::count(histogram, core, address, pc, value.is_some())
+        });
+        self.memory_access = value.is_some();
+        let result = self.with_domain_host(cpus, |host, domain| {
+            domain.access(host, core, pc, address, size, value)
+        });
+        self.memory_access = false;
+        let result = result?;
+        if value.is_none() {
+            self.poll_round(&*cpus[core], core, pc & !1, address, size, result, poll)?;
+            self.poll_round_a64(&*cpus[core], core, pc, address, size, result, poll64)?;
+        }
+        self.tighten(&*cpus[core], core)?;
+        self.stop_for_exception(&*cpus[core], core)?;
+        if cpus[core].supports_projected_device_reads() {
+            cpus[core].set_device_read_anchor(self.device_read_anchor(core));
+        }
+        Ok(result)
+    }
+
+    fn access_domain_from_peer(
+        &mut self,
+        cpus: &[Rc<dyn Cpu>],
+        core: usize,
+        pc: u64,
+        address: u64,
+        size: u8,
+        value: Option<u64>,
+    ) -> Result<u64, String> {
+        let _access_sample = self.access_histogram.as_ref().and_then(|histogram| {
+            access_histogram::count(histogram, core, address, pc, value.is_some())
+        });
+        self.memory_access = value.is_some();
+        let result = self.with_domain_host(cpus, |host, domain| {
+            domain.access(host, core, pc, address, size, value)
+        });
+        self.memory_access = false;
+        let result = result?;
+        self.relay_domain_links(cpus)?;
+        self.refresh_deadlines()?;
+        self.refresh_processors()?;
+        self.due(cpus)?;
+        self.push_pins(cpus)?;
+        self.settle_after_pin_push(core)?;
+        self.tighten(&*cpus[core], core)?;
+        Ok(result)
+    }
+
     /// After an M-profile device access: an exception it made ready is taken
     /// before the next instruction, so the run ends after this one.
     fn stop_for_exception(&mut self, cpu: &dyn Cpu, core: usize) -> Result<(), String> {
@@ -3817,6 +4141,14 @@ impl State {
         if let Some(guard) = self.device_guard.as_mut() {
             guard.mmio(address, size, value.is_some())?;
         }
+        if self
+            .domain
+            .as_ref()
+            .is_some_and(|domain| domain.owns(address, size))
+            && self.domain.as_ref().map(domain::Domain::core) == Some(binding.core)
+        {
+            return self.access_domain_owner(cpus, binding, address, size, value);
+        }
         let settled = self.settled.record();
         self.settled.clear();
         // Block execution: a device access is the last instruction of its
@@ -3831,6 +4163,13 @@ impl State {
         self.sync(&*cpus[core], core)?;
         self.due(cpus)?;
         let pc = scalar(&*cpus[core], Register::Pc)?;
+        if self
+            .domain
+            .as_ref()
+            .is_some_and(|domain| domain.owns(address, size))
+        {
+            return self.access_domain_from_peer(cpus, core, pc, address, size, value);
+        }
         let _access_sample = self.access_histogram.as_ref().and_then(|histogram| {
             access_histogram::count(histogram, core, address, pc, value.is_some())
         });
@@ -3879,6 +4218,7 @@ impl State {
         });
         self.memory_access = false;
         let result = result?;
+        self.relay_domain_links(cpus)?;
         self.refresh_deadlines()?;
         // An M-profile core's device access changes pins and processor
         // deadlines only through an interrupt input, a reset or a fired
