@@ -633,6 +633,13 @@ impl Service {
         }
     }
 
+    pub(super) fn next_remote_deadline(&self) -> Option<u64> {
+        match self {
+            Self::Inline(_) => None,
+            Self::Thread(remote) => remote.next,
+        }
+    }
+
     pub(super) fn with_device_inputs<T: fujimod_emulator_devices::Device, R>(
         &mut self,
         device: usize,

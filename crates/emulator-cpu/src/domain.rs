@@ -16,6 +16,23 @@ pub struct DomainAnchor {
     pub entries: u64,
     /// Whether the owner allows published reads at the domain's current time.
     pub published: bool,
+    /// How this turn handles a processor waiting for an interrupt.
+    pub wait: DomainWait,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum DomainWait {
+    /// Return control to the board at WFI.
+    Yield,
+    /// Service local deadlines within the turn's budget, starting at `asleep`.
+    Advance { asleep: bool },
+}
+
+pub enum DomainWake {
+    Ready,
+    Deadline(Option<u64>),
+    /// Stop at this position so the owner can publish shared effects.
+    Publish,
 }
 
 /// One mapped peripheral page that a domain serves from the processor thread.
@@ -68,6 +85,9 @@ pub trait DomainService: Send {
     fn owns(&self, address: u64, size: u8) -> bool;
     /// Move the domain's clock to the given time and fire every due event.
     fn advance(&mut self, at: Clock) -> Result<(), String>;
+    /// Service local clocks at a waiting processor's position and report its
+    /// next possible wake or an effect that needs the board owner.
+    fn check_wait(&mut self, at: Clock) -> Result<DomainWake, String>;
     /// Serve one access. Reads return the device word; writes return zero.
     fn access(&mut self, cpu: &dyn Cpu, access: DomainAccess) -> Result<u64, String>;
     /// Settle the local architectural controller and bound the next native

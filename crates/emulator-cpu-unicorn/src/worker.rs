@@ -8,7 +8,9 @@
 use crate::Library;
 use crate::memory::SharedMemory;
 use crate::{aprofile, rprofile::core};
-use fujimod_emulator_cpu::domain::{DomainAnchor, DomainReport, DomainService, DomainWindow};
+use fujimod_emulator_cpu::domain::{
+    DomainAnchor, DomainReport, DomainService, DomainWait, DomainWake, DomainWindow,
+};
 use fujimod_emulator_cpu::*;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -76,6 +78,7 @@ pub struct CpuWorker {
     retried_block: Cell<bool>,
     active_run: Cell<Option<RunToken>>,
     stopped_progress: Cell<Option<u64>>,
+    stopped_idle: Cell<u64>,
     stopped_pc: Cell<Option<u64>>,
     stopped_pstate: Cell<Option<u64>>,
     loop_window: Cell<Option<bool>>,
@@ -353,6 +356,7 @@ fn spawn_engine(
                 retried_block: Cell::new(false),
                 active_run: Cell::new(None),
                 stopped_progress: Cell::new(None),
+                stopped_idle: Cell::new(0),
                 stopped_pc: Cell::new(None),
                 stopped_pstate: Cell::new(None),
                 loop_window: Cell::new(Some(false)),
@@ -410,6 +414,7 @@ enum Event {
         callback: usize,
         call: CallbackCall,
         progress: Option<u64>,
+        idle: u64,
         pc: Option<u64>,
         pstate: Option<u64>,
         domain: DomainReport,
@@ -418,6 +423,7 @@ enum Event {
         id: u64,
         result: Result<Exit, ExecutionError>,
         progress: Option<u64>,
+        idle: u64,
         pc: Option<u64>,
         pstate: Option<u64>,
         domain: DomainReport,
@@ -841,6 +847,7 @@ struct WorkerLoop {
     domain_core: Cell<usize>,
     domain_anchor: Cell<Option<DomainAnchor>>,
     domain_entries: Cell<u64>,
+    domain_idle: Cell<u64>,
     local_store_observer: Cell<bool>,
 }
 fn read_scalar(cpu: &dyn Cpu, register: Register) -> Option<u64> {
@@ -903,7 +910,7 @@ impl WorkerLoop {
         };
         anchor
             .clock
-            .after(entries.saturating_sub(anchor.entries))
+            .after(entries.saturating_sub(anchor.entries) + self.domain_idle.get())
             .unwrap_or(anchor.clock)
     }
 
@@ -956,9 +963,38 @@ impl WorkerLoop {
         let mut entered = 0;
         let mut redirects = 0;
         let mut result = Exit::Stopped;
-        while entered < limit && self.pause_requested.load(Ordering::Acquire) == 0 {
-            let remaining = limit - entered;
+        let wait = self
+            .domain_anchor
+            .get()
+            .map_or(DomainWait::Yield, |anchor| anchor.wait);
+        let mut asleep = matches!(wait, DomainWait::Advance { asleep: true });
+        while entered + self.domain_idle.get() < limit
+            && self.pause_requested.load(Ordering::Acquire) == 0
+        {
+            let remaining = limit - entered - self.domain_idle.get();
             let at = self.domain_time(entered);
+            if asleep {
+                self.service_between_domain_batches(engine)?;
+                let wake = self.domain.borrow_mut().as_mut().unwrap().check_wait(at)?;
+                match wake {
+                    DomainWake::Ready => asleep = false,
+                    DomainWake::Deadline(Some(deadline)) => {
+                        let idle = at.ratio.budget(at.now, at.phase, deadline)?;
+                        if idle > remaining {
+                            break;
+                        }
+                        if idle == 0 {
+                            return Err(
+                                "waiting device domain reported a deadline that did not advance"
+                                    .into(),
+                            );
+                        }
+                        self.domain_idle.set(self.domain_idle.get() + idle);
+                        continue;
+                    }
+                    DomainWake::Deadline(None) | DomainWake::Publish => break,
+                }
+            }
             let (begin, budget) = self
                 .domain
                 .borrow_mut()
@@ -999,7 +1035,18 @@ impl WorkerLoop {
                 .unwrap()
                 .finish_batch(cpu, exit)?;
             self.service_between_domain_batches(engine)?;
-            if !matches!(exit, Exit::Stopped) || self.callback_error.borrow().is_some() {
+            if self.callback_error.borrow().is_some() {
+                result = exit;
+                break;
+            }
+            if matches!(wait, DomainWait::Advance { .. })
+                && matches!(exit, Exit::Hint(Hint::WaitForInterrupt))
+            {
+                asleep = true;
+                redirects = 0;
+                continue;
+            }
+            if !matches!(exit, Exit::Stopped) {
                 result = exit;
                 break;
             }
@@ -1008,12 +1055,15 @@ impl WorkerLoop {
                 break;
             }
         }
-        if entered != 0 && self.callback_error.borrow().is_none() {
+        if entered + self.domain_idle.get() != 0 && self.callback_error.borrow().is_none() {
             self.domain
                 .borrow_mut()
                 .as_mut()
                 .unwrap()
                 .advance(self.domain_time(entered))?;
+        }
+        if asleep {
+            result = Exit::Hint(Hint::WaitForInterrupt);
         }
         Ok((result, entered))
     }
@@ -1173,6 +1223,7 @@ impl WorkerLoop {
                 callback,
                 call,
                 progress,
+                idle: self.domain_idle.get(),
                 pc,
                 pstate,
                 domain: self.domain_report(),
@@ -1255,6 +1306,7 @@ impl WorkerLoop {
                             "nested Unicorn worker execution is refused".into(),
                         )),
                         progress: engine.progress(),
+                        idle: 0,
                         pc: read_scalar(cpu, Register::Pc),
                         pstate: read_scalar(cpu, Register::Pstate),
                         domain: self.domain_report(),
@@ -1429,6 +1481,7 @@ fn serve(
         domain_core: Cell::new(usize::MAX),
         domain_anchor: Cell::new(None),
         domain_entries: Cell::new(0),
+        domain_idle: Cell::new(0),
         local_store_observer: Cell::new(false),
     });
     let engine = (|| -> Result<Engine, String> {
@@ -1523,6 +1576,7 @@ fn serve(
             } => {
                 context.domain_anchor.set(domain_anchor);
                 context.domain_entries.set(0);
+                context.domain_idle.set(0);
                 context.callback_error.borrow_mut().take();
                 let local_domain = !mprofile_batch && context.domain.borrow().is_some();
                 let mut local_progress = None;
@@ -1556,6 +1610,7 @@ fn serve(
                     id,
                     result,
                     progress,
+                    idle: context.domain_idle.get(),
                     pc,
                     pstate,
                     domain: context.domain_report(),
@@ -2173,6 +2228,7 @@ impl CpuWorker {
         let run = RunToken::new(self.identity, id);
         self.pause_requested.store(0, Ordering::Release);
         self.stopped_progress.set(None);
+        self.stopped_idle.set(0);
         self.stopped_pc.set(None);
         self.stopped_pstate.set(None);
         if !self.external_mprofile {
@@ -2236,6 +2292,7 @@ impl CpuWorker {
                 callback,
                 call,
                 progress,
+                idle,
                 pc,
                 pstate,
                 domain,
@@ -2253,6 +2310,7 @@ impl CpuWorker {
                 let count = &self.callback_counts[callback_counter as usize];
                 count.set(count.get().saturating_add(1));
                 self.stopped_progress.set(progress);
+                self.stopped_idle.set(idle);
                 self.stopped_pc.set(pc);
                 self.stopped_pstate.set(pstate);
                 *self.pending_callback.borrow_mut() =
@@ -2263,6 +2321,7 @@ impl CpuWorker {
                 id,
                 result,
                 progress,
+                idle,
                 pc,
                 pstate,
                 domain,
@@ -2271,6 +2330,7 @@ impl CpuWorker {
                 self.running.set(false);
                 self.mprofile_batch.set(None);
                 self.stopped_progress.set(progress);
+                self.stopped_idle.set(idle);
                 self.stopped_pc.set(pc);
                 self.stopped_pstate.set(pstate);
                 if !self.external_mprofile {
@@ -2855,6 +2915,9 @@ impl Cpu for CpuWorker {
             Value::OptionalU64(progress) => progress,
             _ => None,
         }
+    }
+    fn idle_progress(&self) -> u64 {
+        self.stopped_idle.get()
     }
     fn stop(&self) -> Result<(), String> {
         self.unit(Operation::Stop)

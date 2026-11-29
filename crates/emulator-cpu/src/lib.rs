@@ -1224,6 +1224,11 @@ pub trait Cpu {
     fn instruction_progress(&self) -> Option<u64> {
         None
     }
+    /// Virtual time the current run spent waiting, in entry-equivalent units.
+    /// A worker publishes this with its callbacks and completion.
+    fn idle_progress(&self) -> u64 {
+        0
+    }
     fn stop(&self) -> Result<(), String>;
     /// Explicit isolated-call interception: omit the current instruction entry.
     /// Valid only inside an instruction observer, before any guest effects.

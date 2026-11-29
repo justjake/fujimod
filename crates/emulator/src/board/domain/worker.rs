@@ -7,7 +7,9 @@
 use super::{Domain, PendingEffect, Proxy, Side};
 use crate::board::memory::{BusMapping, Memory};
 use crate::board::mprofile::{Entry, SharedProfile};
-use fujimod_emulator_cpu::domain::{DomainAccess, DomainReport, DomainService, DomainWindow};
+use fujimod_emulator_cpu::domain::{
+    DomainAccess, DomainReport, DomainService, DomainWake, DomainWindow,
+};
 use fujimod_emulator_cpu::{
     Clock, Cpu, Exit, FastMmioRead, Hint, MProfileAction, MProfileObservation, Register, arm::thumb,
 };
@@ -457,6 +459,37 @@ impl DomainService for WorkerDomain {
         let result = domain.fire_due(side);
         self.take_failure()?;
         result
+    }
+
+    fn check_wait(&mut self, at: Clock) -> Result<DomainWake, String> {
+        self.advance(at)?;
+        let domain = self
+            .domain
+            .as_ref()
+            .ok_or("the board holds this device domain")?;
+        if !domain.pending.is_empty()
+            || domain.bus.has_external_wakes()
+            || !self.side.pending.is_empty()
+            || !self.side.ram.written.is_empty()
+        {
+            return Ok(DomainWake::Publish);
+        }
+        let mut profile = self
+            .side
+            .profile
+            .as_ref()
+            .ok_or("missing M-profile controller")?
+            .lock();
+        profile.tick(self.side.at.now)?;
+        if profile.pending() {
+            return Ok(DomainWake::Ready);
+        }
+        let deadline = self
+            .device_deadline()
+            .into_iter()
+            .chain(profile.next_deadline()?)
+            .min();
+        Ok(DomainWake::Deadline(deadline))
     }
 
     fn access(&mut self, cpu: &dyn Cpu, access: DomainAccess) -> Result<u64, String> {

@@ -618,6 +618,9 @@ impl Bus {
     pub fn external_sources(&mut self, sources: impl IntoIterator<Item = usize>) {
         self.external_sources.extend(sources);
     }
+    pub(super) fn has_external_wakes(&self) -> bool {
+        !self.external_wakes.is_empty()
+    }
     /// Sources changed since the last drain, for cross-domain relaying.
     pub fn take_external_wakes(&mut self) -> Vec<usize> {
         std::mem::take(&mut self.external_wakes)
