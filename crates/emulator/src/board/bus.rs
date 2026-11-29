@@ -146,6 +146,13 @@ pub struct Bus {
     wake_queue: Vec<usize>,
     visited: Vec<u64>,
     wake_generation: u64,
+    // Host-only: the deadline each dependent had when the latest wake pass
+    // checked it, stamped with that pass's generation, and the pass and tick
+    // whose checks still hold. A pass holds while it advanced no device and
+    // no device changed after it, so the refresh that follows reuses these
+    // values instead of asking every touched model again.
+    pass_deadlines: Vec<(u64, Option<u64>)>,
+    pass: Option<(u64, u64)>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -248,6 +255,7 @@ impl Bus {
         self.shadow.clone_from(&saved.shadow);
         self.skipped_deadlines.clone_from(&saved.skipped_deadlines);
         self.pending_pcs.clear();
+        self.pass = None;
         self.touched.clone_from(&saved.touched);
         self.dirty.clone_from(&saved.dirty);
         self.wake_queue.clone_from(&saved.wake_queue);
@@ -395,9 +403,11 @@ impl Bus {
         Ok(&*self.windows.get(id).ok_or("no such device")?.device)
     }
     pub fn device_dyn_mut(&mut self, id: usize) -> Result<&mut dyn Device, String> {
+        self.pass = None;
         Ok(&mut *self.windows.get_mut(id).ok_or("no such device")?.device)
     }
     pub fn device_mut<T: Device>(&mut self, id: usize) -> Result<&mut T, String> {
+        self.pass = None;
         let node = self.windows.get_mut(id).ok_or("no such device")?;
         let any: &mut dyn std::any::Any = &mut *node.device;
         any.downcast_mut()
@@ -442,6 +452,8 @@ impl Bus {
             wake_queue: vec![],
             visited: vec![],
             wake_generation: 0,
+            pass_deadlines: vec![],
+            pass: None,
         }
     }
     pub fn inputs_changed(&mut self, device: usize) -> Result<(), String> {
@@ -619,6 +631,7 @@ impl Bus {
         self.dependents.push(vec![]);
         self.dirty.push(false);
         self.visited.push(0);
+        self.pass_deadlines.push((0, None));
         // Each node enters these buffers at most once per refresh/wakeup.
         // Reserve during construction, never in guest-driven device dispatch.
         self.touched
@@ -628,7 +641,12 @@ impl Bus {
         self.touch(id);
         id
     }
+    /// Mark a node whose model may have changed for the next refresh.
     fn touch(&mut self, id: usize) {
+        self.pass = None;
+        self.mark(id);
+    }
+    fn mark(&mut self, id: usize) {
         if !self.dirty[id] {
             self.dirty[id] = true;
             self.touched.push(id);
@@ -880,6 +898,7 @@ impl Bus {
         if wrapped || generation == 0 {
             // The pass that wraps clears every mark and starts again at one.
             self.visited.fill(0);
+            self.pass_deadlines.fill((0, None));
             self.wake_generation = generation.wrapping_add(1);
         }
         self.visited[source] = self.wake_generation;
@@ -1162,6 +1181,7 @@ impl Bus {
         Ok(())
     }
     pub fn take_host_requests(&mut self) -> Vec<(usize, HostRequest)> {
+        self.pass = None;
         self.windows
             .iter_mut()
             .enumerate()
@@ -1212,14 +1232,18 @@ impl Bus {
         if self.dependents[source].is_empty() {
             return Ok(());
         }
+        self.pass = None;
         self.wake_queue.clear();
         self.wake_generation = self.wake_generation.wrapping_add(1);
         if self.wake_generation == 0 {
             self.visited.fill(0);
+            self.pass_deadlines.fill((0, None));
             self.wake_generation = 1;
         }
         self.wake_queue.push(source);
         self.visited[source] = self.wake_generation;
+        let now = host.now();
+        let mut quiet = true;
         while let Some(source) = self.wake_queue.pop() {
             for index in 0..self.dependents[source].len() {
                 let id = self.dependents[source][index];
@@ -1227,11 +1251,12 @@ impl Bus {
                     continue;
                 }
                 self.visited[id] = self.wake_generation;
-                self.touch(id);
-                if self
-                    .deadline(id, host.now())
-                    .is_some_and(|t| t <= host.now())
-                {
+                self.mark(id);
+                let deadline = self.deadline(id, host.now());
+                if !deadline.is_some_and(|t| t <= host.now()) {
+                    self.pass_deadlines[id] = (self.wake_generation, deadline);
+                } else {
+                    quiet = false;
                     let mut cx = Cx::new(host, usize::MAX, 0, id);
                     let started = fujimod_perf::device(
                         u16::try_from(id).unwrap_or(u16::MAX),
@@ -1270,6 +1295,9 @@ impl Bus {
                 }
             }
         }
+        if quiet && host.now() == now {
+            self.pass = Some((self.wake_generation, now));
+        }
         Ok(())
     }
     pub fn changed_deadlines(
@@ -1278,25 +1306,56 @@ impl Bus {
     ) -> impl Iterator<Item = (usize, Option<u64>)> + '_ {
         // Stable node order retains deadline insertion order for simultaneous
         // changes, independent of which access first marked a node dirty.
-        self.touched.sort_unstable();
+        if self.touched.len() * 4 >= self.dirty.len() {
+            // A wake of many dependents (XP4 boards make every model depend on
+            // every other) marks most nodes: collect the marks in node order
+            // with one pass over the flags instead of sorting them.
+            self.touched.clear();
+            let dirty = &self.dirty;
+            self.touched
+                .extend((0..dirty.len()).filter(|&id| dirty[id]));
+        } else {
+            self.touched.sort_unstable();
+        }
+        let pass = self
+            .pass
+            .take()
+            .filter(|&(generation, at)| generation == self.wake_generation && at == now)
+            .map(|(generation, _)| generation);
         let Self {
             touched,
             dirty,
             windows,
             skipped_deadlines,
+            pass_deadlines,
             ..
         } = self;
         touched.drain(..).map(move |id| {
             dirty[id] = false;
-            let deadline = windows[id]
-                .device
-                .next_deadline(now)
-                .filter(|at| *at > now || skipped_deadlines.get(&id) != Some(at));
+            let current = || {
+                windows[id]
+                    .device
+                    .next_deadline(now)
+                    .filter(|at| *at > now || skipped_deadlines.get(&id) != Some(at))
+            };
+            let deadline = match pass {
+                Some(generation) if pass_deadlines[id].0 == generation => {
+                    let checked = pass_deadlines[id].1;
+                    debug_assert_eq!(
+                        checked,
+                        current(),
+                        "wake pass deadline of node {id} went stale"
+                    );
+                    checked
+                }
+                _ => current(),
+            };
             (id, deadline)
         })
     }
     pub fn set_scene(&mut self, input: &Value) -> Result<(), String> {
         let mut consumed = false;
+        self.pass = None;
         for (id, w) in self.windows.iter_mut().enumerate() {
             if w.device.set_scene(input)? {
                 consumed = true;
@@ -1340,6 +1399,7 @@ impl Bus {
         state
     }
     pub fn finish(&mut self) -> Result<(), String> {
+        self.pass = None;
         for w in &mut self.windows {
             w.device.finish()?;
         }
@@ -1392,6 +1452,63 @@ mod tests {
         fn record(&mut self, _: Record) {
             panic!("unexpected record")
         }
+    }
+    #[test]
+    fn refresh_after_a_wake_pass_reports_current_deadlines_in_node_order() {
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        // Dependents read their deadline from a port they share with the
+        // source, as XP4 models do; the source's writes move it.
+        struct Shared(Arc<AtomicU64>, u64);
+        impl Device for Shared {
+            fn name(&self) -> &'static str {
+                "shared-port"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+                self.0.store(value, Relaxed);
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                (self.1 != 0).then(|| self.0.load(Relaxed) + self.1)
+            }
+        }
+        let port = Arc::new(AtomicU64::new(100));
+        let mut bus = Bus::new(Mode::Strict);
+        let ids: Vec<usize> = (0..6u64)
+            .map(|n| {
+                bus.register(0x1000 * (n + 1), 4, Box::new(Shared(port.clone(), n)))
+                    .unwrap()
+            })
+            .collect();
+        for &device in &ids {
+            let sources = ids.iter().copied().filter(|&s| s != device).collect();
+            bus.native_dependencies(device, sources).unwrap();
+        }
+        let expect = |port: u64| -> Vec<(usize, Option<u64>)> {
+            ids.iter()
+                .map(|&id| (id, (id != 0).then_some(port + id as u64)))
+                .collect()
+        };
+        let _ = bus.changed_deadlines(7).count();
+        let mut host = Services;
+        // A read wakes every other model; the refresh reports what the pass
+        // found, in node order.
+        bus.access(&mut host, 0, 0, 0x3000, 4, None).unwrap();
+        assert_eq!(bus.changed_deadlines(7).collect::<Vec<_>>(), expect(100));
+        // A write through the source moves every dependent's deadline.
+        bus.access(&mut host, 0, 0, 0x1000, 4, Some(200)).unwrap();
+        assert_eq!(bus.changed_deadlines(7).collect::<Vec<_>>(), expect(200));
+        // A change after the pass (here an input to one model) makes the
+        // refresh ask every touched model again.
+        bus.access(&mut host, 0, 0, 0x2000, 4, None).unwrap();
+        port.store(300, Relaxed);
+        bus.inputs_changed(ids[1]).unwrap();
+        assert_eq!(bus.changed_deadlines(7).collect::<Vec<_>>(), expect(300));
+        // So does a pass at another tick.
+        bus.access(&mut host, 0, 0, 0x2000, 4, None).unwrap();
+        port.store(400, Relaxed);
+        assert_eq!(bus.changed_deadlines(8).collect::<Vec<_>>(), expect(400));
     }
     #[test]
     fn projected_read_declines_when_it_would_change_a_dependency_deadline() {
