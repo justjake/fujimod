@@ -1729,10 +1729,15 @@ impl Board {
                     .map(|offset| (self.next_core.get() + offset) % n)
                     .filter(|&core| s.released[core] && !s.waiting[core])
                     .collect();
+                // Every core runs on its own thread, except at most one
+                // batched M-profile core that the owner executes itself.
+                let inline = cores
+                    .iter()
+                    .filter(|&&core| !self.cpus[core].features().asynchronous_runs)
+                    .collect::<Vec<_>>();
                 if cores.len() > 1
-                    && cores
-                        .iter()
-                        .all(|&core| self.cpus[core].features().asynchronous_runs)
+                    && (inline.is_empty()
+                        || inline.len() == 1 && mprofile_batches(&*self.cpus[*inline[0]]))
                 {
                     let entered = s.total_instructions()?;
                     let pause_room =
@@ -3443,8 +3448,14 @@ impl State {
         let mut changed = false;
         // Whether this push left every value it touches as it found it. A
         // concurrent window changes these values from other threads, so only
-        // an ordered slice, under either execution policy, can be a fixed point.
-        let mut settled = self.parallel.is_none();
+        // an ordered slice, under either execution policy, can be a fixed
+        // point, or the inline core of a window: its peers' changes reach
+        // these values only through callbacks the owner serves between its
+        // batches.
+        let mut settled = self
+            .parallel
+            .as_ref()
+            .is_none_or(|epoch| epoch.inline.is_some());
         self.settled.pass = false;
         for (core, controller) in self.core_interrupts.iter().enumerate() {
             if let Some(controller) = controller {
