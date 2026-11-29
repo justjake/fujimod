@@ -1,5 +1,5 @@
 //! Checked construction and memory ownership for every execution backend.
-use super::{Board, InterruptMap, bus::Bus, set};
+use super::{Board, InterruptMap, bus::Bus, domain::DomainAttachment, set};
 use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_emulator_cpu::{Cpu, Model, Register, memory::Backing, timeline::Ratio};
 use fujimod_emulator_cpu_unicorn::Library;
@@ -610,6 +610,18 @@ impl Graph {
         bus: Bus,
         interrupts: Option<InterruptMap>,
     ) -> Result<Board, String> {
+        self.build_with_domain(options, bus, interrupts, None)
+    }
+    /// Build the board with its split device domain attached before any
+    /// MMIO page is mapped, so domain windows receive the same published and
+    /// engine fast reads as one shared bus would.
+    pub fn build_with_domain(
+        self,
+        options: Options,
+        bus: Bus,
+        interrupts: Option<InterruptMap>,
+        domain: Option<DomainAttachment>,
+    ) -> Result<Board, String> {
         self.validate()?;
         let peripheral_pages = self.peripheral_pages()?;
         let coherence = self.coherence_domain(&options)?;
@@ -712,6 +724,9 @@ impl Graph {
                     state.waiting[core] = true;
                 }
             }
+        }
+        if let Some(attachment) = domain {
+            board.attach_domain(attachment.seed, attachment.slots, attachment.core)?;
         }
         board.translation_cache_size_bytes = translation_cache_size_bytes;
         board.state.borrow_mut().decoders = super::decoder::Decoders::new(self.decoders);

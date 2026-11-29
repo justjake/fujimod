@@ -626,22 +626,32 @@ impl Bus {
     }
     /// Whether device `id` owns the whole access.
     pub fn window_contains(&self, id: usize, address: u64, size: u8) -> bool {
+        self.window_contains_range(id, address, u64::from(size))
+    }
+    fn window_contains_range(&self, id: usize, address: u64, bytes: u64) -> bool {
         self.windows.get(id).is_some_and(|window| {
             window.mappings.iter().any(|mapping| {
                 address >= mapping.base
                     && address
-                        .checked_add(u64::from(size))
+                        .checked_add(bytes)
                         .is_some_and(|end| end <= mapping.base + mapping.size)
             })
         })
     }
     /// Whether any device owns this whole access.
     pub fn contains(&self, address: u64, size: u8) -> bool {
+        self.contains_range(address, usize::from(size))
+    }
+    /// Whether any device owns the whole byte range.
+    pub fn contains_range(&self, address: u64, bytes: usize) -> bool {
+        let Ok(bytes) = u64::try_from(bytes) else {
+            return false;
+        };
         self.pages.get(&(address >> 20)).is_some_and(|pages| {
             pages[((address >> 12) & 255) as usize]
                 .iter()
                 .copied()
-                .any(|id| self.window_contains(id, address, size))
+                .any(|id| self.window_contains_range(id, address, bytes))
         })
     }
     pub fn continue_refusals(&mut self, enabled: bool) -> Result<(), String> {

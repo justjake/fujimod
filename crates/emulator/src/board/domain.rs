@@ -1,6 +1,7 @@
 //! A device domain serviced beside the shared board bus.
 use super::Services;
 use super::bus::{Bus, BusLink, DeviceSlot, GraphBuses};
+use fujimod_emulator_cpu::FastMmioRead;
 use fujimod_emulator_cpu::timeline::{Ratio, Target, Timeline};
 use fujimod_emulator_devices::{Host, Record};
 use serde_json::Value;
@@ -63,6 +64,13 @@ impl DomainSeed {
     pub fn device_count(&self) -> usize {
         self.bus.len()
     }
+}
+
+/// A split device domain handed to the factory that maps the board's windows.
+pub struct DomainAttachment {
+    pub seed: DomainSeed,
+    pub slots: Vec<DeviceSlot>,
+    pub core: usize,
 }
 
 /// Split one named domain out of a graph's buses.
@@ -231,6 +239,10 @@ impl Domain {
         self.bus.contains(address, size)
     }
 
+    pub(super) fn owns_range(&self, address: u64, bytes: usize) -> bool {
+        self.bus.contains_range(address, bytes)
+    }
+
     pub(super) fn inbound_dependents(&self, source: usize) -> &[usize] {
         self.inbound.get(&source).map_or(&[], Vec::as_slice)
     }
@@ -356,14 +368,26 @@ impl Domain {
         address: u64,
         size: u8,
         value: Option<u64>,
-    ) -> Result<u64, String> {
+        published: &[FastMmioRead],
+        binding_base: u64,
+        published_enabled: bool,
+    ) -> Result<(u64, bool), String> {
         self.with_services(board, |services, bus| {
             services.sync_time()?;
             services.fire_due(bus)?;
+            if published_enabled && value.is_none() && !published.is_empty() && bus.loop_window() {
+                let tick = services.now();
+                if let Some(word) = published_word(published, binding_base, address, size, tick) {
+                    bus.finish_published_read(services, address, size)?;
+                    services.refresh_deadlines(bus)?;
+                    services.sync_proxy(bus)?;
+                    return Ok((word, true));
+                }
+            }
             let result = bus.access(services, core, pc, address, size, value)?;
             services.refresh_deadlines(bus)?;
             services.sync_proxy(bus)?;
-            Ok(result)
+            Ok((result, false))
         })
     }
 
@@ -379,6 +403,19 @@ impl Domain {
 
     pub(super) fn proxy_token(&self) -> u64 {
         self.proxy
+    }
+
+    pub(super) fn project_read(
+        &mut self,
+        address: u64,
+        size: u8,
+        at: u64,
+    ) -> Option<super::bus::ProjectedRead> {
+        self.bus.project_read(address, size, at, &self.deadlines)
+    }
+
+    pub(super) fn remember_quiet_reads(&mut self, source: usize, reads: u64) {
+        self.bus.remember_quiet_reads(source, reads);
     }
 
     /// Requeue the board's proxy entry unconditionally.
@@ -448,6 +485,23 @@ fn synchronize_proxy(
         board.schedule(Target::DomainEvent, at, *proxy)?;
     }
     Ok(())
+}
+
+/// The published value for one access, from descriptors relative to the
+/// binding base.
+fn published_word(
+    reads: &[FastMmioRead],
+    binding_base: u64,
+    address: u64,
+    size: u8,
+    tick: u64,
+) -> Option<u64> {
+    let offset = address.checked_sub(binding_base)?;
+    let first = reads.partition_point(|read| read.register_offset < offset);
+    reads[first..]
+        .iter()
+        .take_while(|read| read.register_offset == offset)
+        .find_map(|read| read.published_at(offset, u32::from(size), Some(tick)))
 }
 
 /// Schedule each changed device deadline in the domain's own queue, replacing
@@ -521,7 +575,12 @@ impl DomainServices<'_, '_> {
     }
 
     fn sync_proxy(&mut self, _bus: &mut Bus) -> Result<(), String> {
-        synchronize_proxy(self.board.timeline, self.timeline, self.proxy, self.proxy_at)
+        synchronize_proxy(
+            self.board.timeline,
+            self.timeline,
+            self.proxy,
+            self.proxy_at,
+        )
     }
 }
 
@@ -615,8 +674,11 @@ impl Host for DomainServices<'_, '_> {
 mod tests {
     use super::*;
     use crate::board::bus::Mode;
+    use fujimod_emulator_devices::bus::FastReadWord;
     use fujimod_emulator_devices::graph::DeviceGraph;
     use fujimod_emulator_devices::{Cx, Device};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     struct Deadline(u64);
     impl Device for Deadline {
@@ -749,5 +811,76 @@ mod tests {
         );
         assert_eq!(restored_board.next_event().unwrap().at, 50);
         assert_eq!(domain.timeline.now(), 0);
+    }
+
+    struct FastDevice(Arc<AtomicU32>);
+    impl Device for FastDevice {
+        fn name(&self) -> &'static str {
+            "fast"
+        }
+        fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            u64::from(self.0.load(Ordering::Acquire))
+        }
+        fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+        fn fast_reads(&self, _: u64, _: u64) -> Vec<FastReadWord> {
+            vec![
+                FastReadWord::atomic_u32(0x08, self.0.clone()),
+                FastReadWord::clocked_u32(0x10, Arc::new(|_| Some((9, u64::MAX)))),
+            ]
+        }
+    }
+
+    fn fast_graph(domain: bool) -> DeviceGraph {
+        let mut graph = DeviceGraph::new();
+        graph
+            .register(
+                0x1000,
+                0x1000,
+                Box::new(FastDevice(Arc::new(AtomicU32::new(7)))),
+            )
+            .unwrap();
+        if domain {
+            graph.assign_domain(0x1000, 0x1000, "m4").unwrap();
+        }
+        graph
+    }
+
+    #[test]
+    fn a_domain_window_registers_the_same_fast_paths_as_a_shared_window() {
+        let shared = Bus::from_graph(Mode::Strict, fast_graph(false))
+            .unwrap()
+            .shared;
+        let (shared_empty, seed, _) = seed(
+            "m4",
+            Bus::from_graph(Mode::Strict, fast_graph(true)).unwrap(),
+        )
+        .unwrap();
+        let domain = Domain::new(seed.unwrap(), 1, 0, Ratio::new(1, 1).unwrap()).unwrap();
+        assert_eq!(shared_empty.len(), 0);
+
+        let shared_reads = super::super::bus_fast_reads(&shared, None, 0x1000, 0x1000);
+        let domain_reads =
+            super::super::bus_fast_reads(&shared_empty, Some(&domain), 0x1000, 0x1000);
+        assert_eq!(shared_reads.len(), 2);
+        assert_eq!(domain_reads.len(), 2);
+        let shared_plan = super::super::fast_path_plan(shared_reads, true);
+        let domain_plan = super::super::fast_path_plan(domain_reads, true);
+        assert_eq!(shared_plan.all.len(), domain_plan.all.len());
+        assert_eq!(shared_plan.engine.len(), 1);
+        assert_eq!(domain_plan.engine.len(), 1);
+        assert_eq!(shared_plan.published.len(), 1);
+        assert_eq!(domain_plan.published.len(), 1);
+        for (shared, domain) in shared_plan.engine.iter().zip(&domain_plan.engine) {
+            assert_eq!(shared.register_offset, domain.register_offset);
+            assert_eq!(shared.read(0x08, 4), Some(7));
+            assert_eq!(domain.read(0x08, 4), Some(7));
+        }
+        for (shared, domain) in shared_plan.published.iter().zip(&domain_plan.published) {
+            assert_eq!(shared.register_offset, domain.register_offset);
+            assert_eq!(shared.published_at(0x10, 4, Some(3)), Some(9));
+            assert_eq!(domain.published_at(0x10, 4, Some(3)), Some(9));
+        }
+        assert_eq!(domain_plan.all.len(), 2);
+        assert!(domain.owns_range(0x1000, 0x1000));
     }
 }
