@@ -128,7 +128,46 @@ pub enum RunStatus {
 #[derive(Default)]
 struct WakeupState {
     generation: Mutex<u64>,
+    /// The generation, for waiters that spin before blocking.
+    published: std::sync::atomic::AtomicU64,
     changed: Condvar,
+}
+/// How long a thread waiting for its peer's answer spins before it blocks.
+/// A blocked thread takes several microseconds to wake, as long as a whole
+/// turn of guest work; `FUJIMOD_HANDOFF_SPIN_US` sets the spin (0 blocks at
+/// once).
+pub fn handoff_spin() -> std::time::Duration {
+    static SPIN: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+    *SPIN.get_or_init(|| {
+        std::time::Duration::from_micros(
+            std::env::var("FUJIMOD_HANDOFF_SPIN_US")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(50),
+        )
+    })
+}
+/// Receive a peer's message, spinning for `handoff_spin` before blocking.
+pub fn handoff_recv<T>(receiver: &std::sync::mpsc::Receiver<T>) -> Result<T, std::sync::mpsc::RecvError> {
+    let spin = handoff_spin();
+    if !spin.is_zero() {
+        let started = std::time::Instant::now();
+        loop {
+            for _ in 0..64 {
+                match receiver.try_recv() {
+                    Ok(value) => return Ok(value),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        return Err(std::sync::mpsc::RecvError);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => std::hint::spin_loop(),
+                }
+            }
+            if started.elapsed() >= spin {
+                break;
+            }
+        }
+    }
+    receiver.recv()
 }
 /// Lossless event notification shared by the owner and asynchronous CPUs.
 #[derive(Clone, Default)]
@@ -148,9 +187,24 @@ impl RunWakeup {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *generation = generation.wrapping_add(1);
+        self.0
+            .published
+            .store(*generation, std::sync::atomic::Ordering::Release);
         self.0.changed.notify_all();
     }
     pub fn wait_for_change(&self, observed: u64) {
+        let spin = handoff_spin();
+        if !spin.is_zero() {
+            let started = std::time::Instant::now();
+            while started.elapsed() < spin {
+                for _ in 0..64 {
+                    if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
+                        return;
+                    }
+                    std::hint::spin_loop();
+                }
+            }
+        }
         let mut generation = self
             .0
             .generation
