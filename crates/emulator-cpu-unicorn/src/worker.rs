@@ -19,7 +19,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread::{self, JoinHandle};
 #[path = "rprofile/worker/durable.rs"]
 mod durable;
@@ -52,6 +52,7 @@ pub struct CpuWorker {
     external_store_gate: RefCell<Option<(Option<exclusive::Shared>, bool)>>,
     /// A device domain adopted onto this worker's thread.
     domain_adopted: Cell<bool>,
+    domain_response: Receiver<DomainResponse>,
     /// Effects and position the adopted domain reported, until the owner takes
     /// them.
     domain_report: RefCell<Option<DomainReport>>,
@@ -256,6 +257,7 @@ impl Engine {
 }
 
 struct Ready {
+    domain_response: Receiver<DomainResponse>,
     identity: Identity,
     features: Features,
     pause_requested: Arc<AtomicU32>,
@@ -330,6 +332,7 @@ fn spawn_engine(
                 external_mprofile,
                 external_store_gate: RefCell::new(None),
                 domain_adopted: Cell::new(false),
+                domain_response: ready.domain_response,
                 domain_report: RefCell::new(None),
                 domain_anchor: Cell::new(None),
                 execution_policy: Cell::new(ExecutionPolicy::Exact),
@@ -367,6 +370,8 @@ fn spawn_engine(
     }
 }
 
+type DomainResponse = (Result<Box<dyn Any + Send>, String>, DomainReport);
+
 enum Message {
     Request {
         operation: Operation,
@@ -392,10 +397,7 @@ enum Message {
         anchor: Option<DomainAnchor>,
         reply: Sender<Result<(), String>>,
     },
-    Domain {
-        request: Box<dyn Any + Send>,
-        reply: Sender<(Result<Box<dyn Any + Send>, String>, DomainReport)>,
-    },
+    Domain(Box<dyn Any + Send>),
     DomainNotice(Box<dyn Any + Send>),
     ReleaseSnapshot(u64),
     SetRunWakeup(RunWakeup),
@@ -831,6 +833,7 @@ struct WorkerLoop {
     shutdown: Cell<bool>,
     /// The device domain adopted onto this thread.
     domain: RefCell<Option<Box<dyn DomainService>>>,
+    domain_responses: SyncSender<DomainResponse>,
     /// Callback identity to the processor's mapping base and size.
     callback_addresses: RefCell<BTreeMap<usize, (u64, u64)>>,
     /// Callback identity to the physical base of a domain mapping.
@@ -848,6 +851,14 @@ fn read_scalar(cpu: &dyn Cpu, register: Register) -> Option<u64> {
     }
 }
 impl WorkerLoop {
+    fn reply_domain(&self, request: Box<dyn Any + Send>) {
+        let result = match self.domain.borrow_mut().as_mut() {
+            Some(service) => service.request(request),
+            None => Err("this processor thread owns no device domain".into()),
+        };
+        let _ = self.domain_responses.send((result, self.domain_report()));
+    }
+
     /// Take what the adopted device domain accumulated.
     fn domain_report(&self) -> DomainReport {
         match self.domain.borrow_mut().as_mut() {
@@ -910,15 +921,7 @@ impl WorkerLoop {
                 Message::Request { operation, reply } => {
                     let _ = reply.send(dispatch(self, engine, operation));
                 }
-                Message::Domain { request, reply } => {
-                    let result = self
-                        .domain
-                        .borrow_mut()
-                        .as_mut()
-                        .ok_or("device domain is missing")?
-                        .request(request);
-                    let _ = reply.send((result, self.domain_report()));
-                }
+                Message::Domain(request) => self.reply_domain(request),
                 Message::DomainNotice(notice) => {
                     self.domain
                         .borrow_mut()
@@ -1223,13 +1226,7 @@ impl WorkerLoop {
                     let result = dispatch(self, engine, operation);
                     let _ = reply.send(result);
                 }
-                Message::Domain { request, reply } => {
-                    let result = match self.domain.borrow_mut().as_mut() {
-                        Some(service) => service.request(request),
-                        None => Err("this processor thread owns no device domain".into()),
-                    };
-                    let _ = reply.send((result, self.domain_report()));
-                }
+                Message::Domain(request) => self.reply_domain(request),
                 Message::DomainNotice(notice) => {
                     if let Some(service) = self.domain.borrow_mut().as_mut() {
                         let _ = service.notice(notice);
@@ -1409,6 +1406,7 @@ fn serve(
     events: Sender<Event>,
     ready: Sender<Result<Ready, String>>,
 ) {
+    let (domain_responses, domain_response) = mpsc::sync_channel(1);
     let mut context = Box::new(WorkerLoop {
         commands: RefCell::new(commands),
         events: events.clone(),
@@ -1425,6 +1423,7 @@ fn serve(
         shutdown: Cell::new(false),
         code_store: RefCell::new(None),
         domain: RefCell::new(None),
+        domain_responses,
         callback_addresses: RefCell::new(BTreeMap::new()),
         domain_pages: RefCell::new(BTreeMap::new()),
         domain_core: Cell::new(usize::MAX),
@@ -1496,6 +1495,7 @@ fn serve(
     let cpu = engine.cpu();
     if ready
         .send(Ok(Ready {
+            domain_response,
             identity: cpu.identity(),
             features: cpu.features(),
             pause_requested: context.pause_requested.clone(),
@@ -1578,13 +1578,7 @@ fn serve(
                 let result = context.adopt_domain(service, windows, core, anchor);
                 let _ = reply.send(result);
             }
-            Message::Domain { request, reply } => {
-                let result = match context.domain.borrow_mut().as_mut() {
-                    Some(service) => service.request(request),
-                    None => Err("this processor thread owns no device domain".into()),
-                };
-                let _ = reply.send((result, context.domain_report()));
-            }
+            Message::Domain(request) => context.reply_domain(request),
             Message::DomainNotice(notice) => {
                 if let Some(service) = context.domain.borrow_mut().as_mut() {
                     let _ = service.notice(notice);
@@ -2455,12 +2449,13 @@ impl Cpu for CpuWorker {
         self.domain_report.borrow_mut().take()
     }
     fn domain_request(&self, request: Box<dyn Any + Send>) -> Result<Box<dyn Any + Send>, String> {
-        let (reply, response) = mpsc::channel();
+        // The board owns the proxy and waits for this reply before issuing
+        // another request. Reuse the same slot for every domain exchange.
         self.commands
-            .send(Message::Domain { request, reply })
+            .send(Message::Domain(request))
             .map_err(|_| "Unicorn CPU worker disconnected")?;
         let (result, report) = self
-            .receive_reply(&response)
+            .receive_reply(&self.domain_response)
             .map_err(|_| "Unicorn CPU worker reply disconnected")?;
         self.record_domain(report);
         result
