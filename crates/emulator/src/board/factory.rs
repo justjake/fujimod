@@ -353,7 +353,7 @@ impl Engines {
     }
     fn cpu(
         &self,
-        processor: &Processor,
+        (core_index, processor): (usize, &Processor),
         options: &Options,
         translation_cache_size_bytes: u32,
         memory: &fujimod_emulator_cpu_unicorn::memory::Memory,
@@ -369,6 +369,40 @@ impl Engines {
                 any(target_os = "linux", target_os = "macos")
             ))]
             {
+                use fujimod_emulator_cpu_dynarmic::{Core, RProfileConfig};
+                let code_tracker = ram.code_tracker.clone();
+                if let Some(config) = &processor.rprofile {
+                    if config
+                        .data_cache
+                        .as_ref()
+                        .is_some_and(|cache| !cache.checked.is_empty())
+                    {
+                        return Err(
+                            "Dynarmic cannot model declared Cortex-R data-cache coherence checks"
+                                .into(),
+                        );
+                    }
+                    let core = Core::new_rprofile(
+                        RProfileConfig {
+                            core_index,
+                            tcm: config.tcm,
+                            high_vectors: config.high_vectors,
+                            cp14_identity: config.cp14_identity,
+                        },
+                        code_tracker,
+                    )?;
+                    if let Some(cache) = &config.data_cache {
+                        core.set_cache_ids([cache.geometry().ccsidr(), 0, 0]);
+                    }
+                    let monitors = memory.shared().exclusive_domain();
+                    let owner = monitors
+                        .lock()
+                        .map_err(|_| "exclusive monitors poisoned")?
+                        .register(4)?;
+                    core.set_armv7a_exclusive_context(monitors, owner);
+                    core.set_armv7a_owner_exclusives(true)?;
+                    return Ok(Box::new(core));
+                }
                 if options.parallel_window_ticks.is_some() {
                     let tracker = ram.code_tracker.clone();
                     let domain = memory.shared().exclusive_domain();
@@ -417,7 +451,10 @@ impl Engines {
                 any(target_arch = "aarch64", target_arch = "x86_64"),
                 any(target_os = "linux", target_os = "macos")
             )))]
-            return Err(dynarmic_unavailable());
+            {
+                let _ = core_index;
+                return Err(dynarmic_unavailable());
+            }
         }
         if model == Model::ArmV8A && matches!(options.engine, RunEngine::Hypervisor) {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -502,18 +539,13 @@ fn dynarmic_unavailable() -> String {
         .into()
 }
 
-/// The companion backend that can join Apple Silicon HVF's fixed windows.
-pub fn fixed_window_companion_backend(engine: RunEngine) -> RunCpuBackend {
-    if cfg!(all(
+/// Whether this build can construct a native Dynarmic processor.
+pub const fn dynarmic_available() -> bool {
+    cfg!(all(
         feature = "dynarmic",
-        target_os = "macos",
-        target_arch = "aarch64"
-    )) && engine == RunEngine::Hypervisor
-    {
-        RunCpuBackend::Dynarmic
-    } else {
-        RunCpuBackend::default()
-    }
+        any(target_arch = "aarch64", target_arch = "x86_64"),
+        any(target_os = "linux", target_os = "macos")
+    ))
 }
 
 impl Graph {
@@ -606,9 +638,16 @@ impl Graph {
                 .iter()
                 .filter(|processor| processor.cpu_backend == RunCpuBackend::Dynarmic)
         };
-        if dynarmic().any(|processor| !matches!(processor.model, Model::CortexA7 | Model::CortexM4))
-        {
-            return Err("cpu_backend=dynarmic requires a Cortex-A7 or Cortex-M4 processor".into());
+        if dynarmic().any(|processor| {
+            !matches!(
+                processor.model,
+                Model::CortexA7 | Model::CortexR5F | Model::CortexM4
+            )
+        }) {
+            return Err(
+                "cpu_backend=dynarmic requires a Cortex-A7, Cortex-R5F, or Cortex-M4 processor"
+                    .into(),
+            );
         }
         #[cfg(not(all(
             feature = "dynarmic",
@@ -824,7 +863,7 @@ impl Graph {
             .enumerate()
             .map(|(core, p)| {
                 engines.cpu(
-                    p,
+                    (core, p),
                     &options,
                     translation_cache_size_bytes,
                     &memory,

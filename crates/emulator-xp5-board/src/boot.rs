@@ -20,7 +20,7 @@ use fujimod_emulator::board::{
     domain::{DomainAttachment, DomainSeed},
     factory,
 };
-use fujimod_emulator_cpu::{ExecutionPolicy, Register, arm64};
+use fujimod_emulator_cpu::{Register, arm64};
 use fujimod_emulator_devices::{
     gic::SecurityStates,
     graph::{DeviceGraph, DeviceWindow},
@@ -2777,17 +2777,12 @@ fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(),
 }
 
 /// Select the XP5 companion backend before assembling its processor graph.
-pub fn companion_backend(
-    configured: Option<RunCpuBackend>,
-    engine: RunEngine,
-    policy: ExecutionPolicy,
-    mode: Mode,
-) -> RunCpuBackend {
+pub fn companion_backend(configured: Option<RunCpuBackend>) -> RunCpuBackend {
     configured.unwrap_or_else(|| {
-        if policy == ExecutionPolicy::Interactive && mode == Mode::Strict {
-            factory::fixed_window_companion_backend(engine)
+        if factory::dynarmic_available() {
+            RunCpuBackend::Dynarmic
         } else {
-            RunCpuBackend::default()
+            RunCpuBackend::Unicorn
         }
     })
 }
@@ -3629,48 +3624,17 @@ mod completion_tests {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn companion_backend_defaults_only_for_interactive_hvf() {
-        use super::{ExecutionPolicy, Mode, RunCpuBackend, RunEngine, companion_backend};
+    fn companion_backend_uses_available_dynarmic_and_preserves_overrides() {
+        use super::{RunCpuBackend, companion_backend};
 
-        let expected = super::factory::fixed_window_companion_backend(RunEngine::Hypervisor);
-        for (configured, engine, policy, mode, backend) in [
-            (
-                None,
-                RunEngine::Hypervisor,
-                ExecutionPolicy::Interactive,
-                Mode::Strict,
-                expected,
-            ),
-            (
-                Some(RunCpuBackend::Unicorn),
-                RunEngine::Hypervisor,
-                ExecutionPolicy::Interactive,
-                Mode::Strict,
-                RunCpuBackend::Unicorn,
-            ),
-            (
-                None,
-                RunEngine::Hypervisor,
-                ExecutionPolicy::Exact,
-                Mode::Strict,
-                RunCpuBackend::Unicorn,
-            ),
-            (
-                None,
-                RunEngine::Hypervisor,
-                ExecutionPolicy::Interactive,
-                Mode::Discovery,
-                RunCpuBackend::Unicorn,
-            ),
-            (
-                None,
-                RunEngine::Unicorn,
-                ExecutionPolicy::Interactive,
-                Mode::Strict,
-                RunCpuBackend::Unicorn,
-            ),
-        ] {
-            assert_eq!(companion_backend(configured, engine, policy, mode), backend);
+        let expected = if super::factory::dynarmic_available() {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::Unicorn
+        };
+        assert_eq!(companion_backend(None), expected);
+        for backend in [RunCpuBackend::Unicorn, RunCpuBackend::Dynarmic] {
+            assert_eq!(companion_backend(Some(backend)), backend);
         }
     }
 }

@@ -95,6 +95,7 @@ impl Drop for Window<'_> {
     }
 }
 
+#[cfg(debug_assertions)]
 fn bytes_to_words(bytes: &[u8]) -> Vec<u32> {
     bytes
         .as_chunks::<4>()

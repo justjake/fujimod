@@ -3960,7 +3960,7 @@
       "type": "string"
     },
     "RunCpuBackend": {
-      "description": "Execution backend for Cortex-A7 and Cortex-M4 processors.",
+      "description": "Execution backend for Cortex-A7, Cortex-R5F, and Cortex-M4 processors.",
       "enum": [
         "unicorn",
         "dynarmic"
@@ -4194,7 +4194,7 @@
               "type": "null"
             }
           ],
-          "description": "CPU backend for Cortex-A7 and Cortex-M4 processors. Absence selects Unicorn."
+          "description": "CPU backend override for Cortex-A7, Cortex-R5F, and Cortex-M4 processors."
         },
         "display_frame_ticks": {
           "description": "Selected display frame ticks. Absence preserves the base selection.",

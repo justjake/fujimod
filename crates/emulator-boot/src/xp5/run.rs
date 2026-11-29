@@ -276,7 +276,7 @@ impl RunHost {
     pub fn open(run: Run) -> Result<Self, String> {
         let wall_start = Instant::now();
         let Run {
-            configuration,
+            mut configuration,
             load_snapshot,
             save_snapshot,
             update,
@@ -394,6 +394,19 @@ impl RunHost {
             camera_settings,
             flash_seeds: Vec::new(),
         };
+        let snapshot = load_snapshot
+            .as_deref()
+            .map(crate::SnapshotFile::read)
+            .transpose()?;
+        if let Some(snapshot) = &snapshot
+            && configuration
+                .configuration
+                .preset
+                .as_ref()
+                .is_none_or(|preset| preset.factory_options.cpu_backend.is_none())
+        {
+            configuration.override_cpu_backend(snapshot.cpu_backend()?)?;
+        }
         let crate::Camera {
             mut session,
             ticks_per_second,
@@ -412,11 +425,11 @@ impl RunHost {
             card_write_back,
         } = facts;
         let inputs = inputs.ok_or("XP5 camera has no physical input handle")?;
-        if let Some(path) = load_snapshot {
+        if let Some(snapshot) = snapshot {
             // Restoring runs the processors to the snapshot boundary; an HVF
             // processor starts asynchronous runs only under the interactive policy.
             session.board.set_execution_policy(policy)?;
-            crate::load_snapshot(&mut session, &path)?;
+            snapshot.restore(&mut session)?;
         }
         session
             .board
@@ -776,6 +789,7 @@ impl RunHost {
     /// `outcome` still leaves its records.
     pub fn finish(self, outcome: Result<(), String>) -> Result<Value, String> {
         let Self {
+            configuration,
             configuration_id,
             firmware,
             policy,
@@ -861,6 +875,7 @@ impl RunHost {
         }
         Ok(json!({
             "engine": session.definition["engine"],
+            "cpu_backend": crate::cpu_backend(&configuration),
             "configuration": configuration_id,
             "firmware": firmware,
             "instructions": session.board.instruction_counts(),

@@ -186,7 +186,7 @@ mod tests {
         std::fs::write(directory.join("bank0-000001.png"), b"preserved").unwrap();
         let outputs = Outputs::default();
         outputs.add(0, directory.clone()).unwrap();
-        let rgba = vec![127; 130 * 130 * 4];
+        let rgba: std::sync::Arc<[u8]> = vec![127; 130 * 130 * 4].into();
         let archive_sequences = (0..2)
             .map(|_| {
                 outputs

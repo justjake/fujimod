@@ -42,6 +42,7 @@ typedef struct DynarmicCallbacks {
     void* inline_read32;
     uint32_t (*batch_instruction)(uint32_t);
     ThumbBatchInstruction (*thumb_batch_instruction)(void*, uint32_t);
+    bool (*is_counted_loop)(uint32_t, uint32_t, uint32_t, uint32_t);
     void (*guard_transfer)(void*, uint32_t, uint32_t);
     void (*guard_thumb_transfer)(void*, uint32_t, uint32_t);
     DynarmicMProfileRegisters mprofile_registers;
@@ -59,14 +60,16 @@ typedef struct DynarmicMemoryControl {
     uint32_t dacr;
     uint32_t fcseidr;
     uint32_t cpsr;
+    uint32_t cpacr;
 } DynarmicMemoryControl;
 
 typedef struct DynarmicInstance DynarmicInstance;
 
-DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb_only);
+DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb_only, bool rprofile);
 void dynarmic_destroy(DynarmicInstance* inst);
 
-void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value);
+void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value, bool vfp_enabled);
+void dynarmic_set_native_loop_acceleration(DynarmicInstance* inst, bool enabled);
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled);
 /// Inside a memory callback: ticks remaining before the accessing instruction
 /// (its PC is R15), or ~0 when unknown.
@@ -75,6 +78,9 @@ uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst);
 void dynarmic_halt_after_access(DynarmicInstance* inst);
 void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard);
 void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values);
+void dynarmic_write_loop_state(DynarmicInstance* inst, const uint32_t* values, uint32_t cpsr, bool flags_changed);
+void dynarmic_read_snapshot(DynarmicInstance* inst, uint32_t* ext_regs, uint32_t* cp15, uint32_t* cache_ids);
+void dynarmic_write_snapshot(DynarmicInstance* inst, const uint32_t* ext_regs, const uint32_t* cp15, const uint32_t* cache_ids);
 uint8_t** dynarmic_data_pages(DynarmicInstance* inst);
 const uint64_t** dynarmic_code_watch_pages(DynarmicInstance* inst);
 DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_t* executed);

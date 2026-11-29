@@ -70,8 +70,8 @@ impl std::fmt::Display for Stage {
     }
 }
 
-/// The scheduler engine a request may override.
-pub use fujimod_catalog_configuration::RunEngine;
+/// The CPU backend and scheduler engine a request may override.
+pub use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 /// The external face detector results a request may select.
 pub use fujimod_catalog_run_inputs::RunFaceResultProfile;
 /// The camera a boot reaches.

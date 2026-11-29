@@ -5,6 +5,7 @@
 //! files, internal flash and a power-on combination.
 use super::*;
 use fujimod_camera::{Library, Preset, StateDir};
+use fujimod_emulator_boot::SnapshotFile;
 use fujimod_emulator_camera as emulator;
 
 /// A camera one of the two layers opened.
@@ -54,7 +55,7 @@ impl Board {
             fujimod_catalog_configuration::parse_json(camera, "camera")
                 .map_err(PyValueError::new_err)?;
         let base = std::env::current_dir().map_err(|failure| error(failure.to_string()))?;
-        let request = fujimod_camera::Request::from_description(&document, &base)
+        let mut request = fujimod_camera::Request::from_description(&document, &base)
             .map_err(|failure| PyValueError::new_err(failure.to_string()))?;
         let library = match &request.camera.files {
             emulator::FirmwareInput::Files { .. } => Library::without_directory(),
@@ -70,7 +71,12 @@ impl Board {
         let snapshot = document
             .snapshot
             .as_deref()
-            .map(|path| emulator::description::resolve(&base, path));
+            .map(|path| SnapshotFile::read(&emulator::description::resolve(&base, path)))
+            .transpose()
+            .map_err(error)?;
+        if let Some(snapshot) = &snapshot {
+            request.camera.cpu_backend = Some(snapshot.cpu_backend().map_err(error)?);
+        }
         let emulator_layer = !matches!(request.camera.start, emulator::Start::Rom)
             || !matches!(request.camera.flash, emulator::Flash::Stock);
         if emulator_layer {
@@ -84,8 +90,8 @@ impl Board {
                 None => emulator::open(&library, &state, request.camera),
             }
             .map_err(|failure| error(failure.to_string()))?;
-            if let Some(path) = &snapshot {
-                fujimod_emulator_boot::load_snapshot(opened.session_mut(), path).map_err(error)?;
+            if let Some(snapshot) = snapshot {
+                snapshot.restore(opened.session_mut()).map_err(error)?;
             }
             return Ok(Self::from_emulator(opened));
         }
@@ -94,8 +100,8 @@ impl Board {
             None => fujimod_camera::open(&library, &state, request),
         }
         .map_err(|failure| error(failure.to_string()))?;
-        if let Some(path) = &snapshot {
-            fujimod_emulator_boot::load_snapshot(opened.session_mut(), path).map_err(error)?;
+        if let Some(snapshot) = snapshot {
+            snapshot.restore(opened.session_mut()).map_err(error)?;
         }
         Ok(Self::from_fujimod(opened))
     }

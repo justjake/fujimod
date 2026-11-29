@@ -162,6 +162,7 @@ fn main() -> Result<(), String> {
                 .map(|core| Processor {
                     cpu_backend: Default::default(),
                     model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
                     released: true,
                     parked_until_sgi: false,
                     rprofile: None,
@@ -215,6 +216,7 @@ fn main() -> Result<(), String> {
                     let mut board = graph(vec![Processor {
                         cpu_backend: Default::default(),
                         model: Model::ArmV8A,
+                        cpu_backend: Default::default(),
                         released: true,
                         parked_until_sgi: false,
                         rprofile: None,
@@ -420,6 +422,7 @@ fn main() -> Result<(), String> {
                         .map(|core| Processor {
                             cpu_backend: Default::default(),
                             model: Model::ArmV8A,
+                            cpu_backend: Default::default(),
                             released: true,
                             parked_until_sgi: false,
                             rprofile: None,
@@ -1482,6 +1485,7 @@ fn main() -> Result<(), String> {
                 rprofile: None,
                 mprofile: None,
                 model: Model::ArmV8A,
+                cpu_backend: Default::default(),
                 released: true,
                 parked_until_sgi: false,
                 registers: vec![
@@ -1624,6 +1628,7 @@ fn main() -> Result<(), String> {
                 Processor {
                     cpu_backend: Default::default(),
                     model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: None,
                     released: true,
@@ -1639,6 +1644,7 @@ fn main() -> Result<(), String> {
                 Processor {
                     cpu_backend: Default::default(),
                     model: Model::CortexM4,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: Some(mprofile::Config {
                         clock_hz: 600_000_000,
@@ -1800,6 +1806,7 @@ fn main() -> Result<(), String> {
                 Processor {
                     cpu_backend: Default::default(),
                     model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: None,
                     released: true,
@@ -1817,6 +1824,7 @@ fn main() -> Result<(), String> {
                 Processor {
                     cpu_backend: Default::default(),
                     model: Model::CortexM4,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: Some(mprofile::Config {
                         clock_hz: 600_000_000,

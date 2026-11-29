@@ -131,7 +131,7 @@ impl Session {
                 height: frame.height,
                 sequence: frame.sequence,
             });
-            pixels.push(Arc::from(frame.rgba.as_slice()));
+            pixels.push(frame.rgba.clone());
         }
         let header = Header {
             policy: saved.execution_policy().name().into(),
@@ -205,7 +205,7 @@ impl Session {
                     width: image.width,
                     height: image.height,
                     sequence: image.sequence,
-                    rgba: rgba.to_vec(),
+                    rgba: rgba.clone(),
                 }),
             );
         }
