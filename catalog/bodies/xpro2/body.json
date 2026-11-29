@@ -5,6 +5,16 @@
   "soc_id": "xpp",
   "hardware": {
     "board": {
+      "block_overrides": [
+        {
+          "block_id": "capture0",
+          "device": {
+            "model": "input_capture",
+            "channels": 5,
+            "basis": "X-Pro2 5.11 0xb2a340 polls channel status at +0xc with 0x20-byte channel spacing. 0xb2a3a4 acknowledges status bits 0 and 16 at the same word. 0xb2a2c0 reads and rewrites individual bits of the bank control at +0xa0. This application profile declares the disabled bank with reset-zero status. Active transfers, input timing and capture samples remain unqualified."
+          }
+        }
+      ],
       "dram_basis": "The application profile uses the firmware's address space. Installed DRAM capacity is unknown."
     },
     "reset_inputs": {

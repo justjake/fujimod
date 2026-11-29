@@ -224,6 +224,11 @@ pub enum Model {
         base: u64,
         routes: Vec<(usize, usize)>,
     },
+    /// A disabled capture bank with no active transmit or capture engine.
+    InputCapture {
+        base: u64,
+        channels: u8,
+    },
     SerialConfiguration {
         base: u64,
     },
@@ -915,6 +920,10 @@ pub fn build(
                     scheduled: None,
                 }),
             )?,
+            Model::InputCapture { base, channels } => {
+                use fujimod_emulator_ip::socionext::input_capture::{Bank, WINDOW};
+                devices.register(base, WINDOW, Box::new(Bank::new(base, channels)?))?
+            }
             Model::SerialConfiguration { base } => devices.register(
                 base,
                 serial::REGISTERS,

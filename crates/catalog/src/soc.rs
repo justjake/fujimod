@@ -765,8 +765,10 @@ pub enum BlockDevice {
         /// Declared basis.
         basis: String,
     },
-    /// Input-capture channel.
+    /// Input-capture bank.
     InputCapture {
+        /// Number of 0x20-byte channels in this bank.
+        channels: u8,
         /// DMA request lines wired to capture channels' transmit registers.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         transmit_requests: Vec<CaptureTransmit>,

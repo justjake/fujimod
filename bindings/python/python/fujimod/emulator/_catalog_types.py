@@ -983,6 +983,7 @@ class BlockDeviceVariant87(TypedDict, total=False):
 
 class BlockDeviceVariant88(TypedDict, total=False):
     basis: Required[str]
+    channels: Required[int]
     model: Required[Literal["input_capture"]]
     transmit_requests: NotRequired[list[CaptureTransmit]]
 

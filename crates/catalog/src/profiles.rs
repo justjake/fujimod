@@ -2026,6 +2026,9 @@ pub struct UsbRegisters {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareRegisterLayouts"))]
 pub struct RegisterLayouts {
+    /// Declared input-capture banks as (base, channel count).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_capture_banks: Vec<(u64, u8)>,
     /// Declared adc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adc: Option<Adc>,

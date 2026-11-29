@@ -4046,11 +4046,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "Input-capture channel.",
+          "description": "Input-capture bank.",
           "properties": {
             "basis": {
               "description": "Declared basis.",
               "type": "string"
+            },
+            "channels": {
+              "description": "Number of 0x20-byte channels in this bank.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
             },
             "model": {
               "const": "input_capture",
@@ -4066,6 +4073,7 @@
           },
           "required": [
             "model",
+            "channels",
             "basis"
           ],
           "type": "object"

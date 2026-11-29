@@ -616,6 +616,23 @@ fn block_register_layouts(
                     update_offset: *update_offset,
                 });
             }
+            BlockDevice::InputCapture {
+                channels,
+                transmit_requests,
+                ..
+            } => {
+                if !block.base.is_multiple_of(0x1000)
+                    || block.size != 0x1000
+                    || !(1..=5).contains(channels)
+                    || !transmit_requests.is_empty()
+                {
+                    return Err(
+                        "invalid X-Processor Pro input-capture bank or unsupported DMA wiring"
+                            .into(),
+                    );
+                }
+                maps.input_capture_banks.push((block.base, *channels));
+            }
             BlockDevice::H264Encoder { run_ticks, basis } => {
                 maps.h264_encoder = Some(H264Encoder {
                     base: block.base,
@@ -736,7 +753,6 @@ fn block_register_layouts(
             | BlockDevice::ImagingFilterScaler { .. }
             | BlockDevice::ImagingRzl2 { .. }
             | BlockDevice::ImagingResz { .. }
-            | BlockDevice::InputCapture { .. }
             | BlockDevice::Pl011 { .. }
             | BlockDevice::Pl022 { .. }
             | BlockDevice::Completion { .. }
@@ -1163,6 +1179,12 @@ fn nodes(
     let mut out = Vec::new();
     let mut node = |name: String, model: Value| out.push(json!({ "name": name, "model": model }));
 
+    for (n, (base, channels)) in maps.input_capture_banks.iter().enumerate() {
+        node(
+            format!("capture{n}"),
+            json!({ "kind": "input-capture", "base": base, "channels": channels }),
+        );
+    }
     if let Some(timer) = &maps.interval_timer {
         node(
             "timers".into(),
@@ -1970,6 +1992,77 @@ mod tests {
                 .unwrap_err()
                 .contains("Duplicate X-Processor Pro SD host")
         );
+    }
+
+    #[test]
+    fn only_xpro2_selects_the_first_input_capture_bank() {
+        for (configuration, expected) in [
+            ("xpro2-511", &[(0xfff2f000, 5)][..]),
+            ("xt20-211", &[]),
+            ("xt2-441", &[]),
+            ("gfx50r-311", &[]),
+        ] {
+            let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
+            let maps = block_register_layouts(
+                &resolved.reference.soc,
+                &body_board(&resolved).unwrap().block_overrides,
+            )
+            .unwrap();
+            assert_eq!(
+                maps.input_capture_banks.as_slice(),
+                expected,
+                "{configuration}"
+            );
+        }
+    }
+
+    #[test]
+    fn xpp_input_capture_refuses_invalid_windows_and_dma_wiring() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let validate = |base, size, channel_count, dma| {
+            let mut soc = resolved.reference.soc.clone();
+            let window = soc
+                .blocks
+                .iter_mut()
+                .find(|block| block.id == "capture0")
+                .unwrap();
+            window.base = base;
+            window.size = size;
+            let mut overrides = body_board(&resolved).unwrap().block_overrides.clone();
+            let input_capture = overrides
+                .iter_mut()
+                .find(|row| row.block_id == "capture0")
+                .unwrap();
+            let BlockDevice::InputCapture {
+                channels,
+                transmit_requests,
+                ..
+            } = &mut input_capture.device
+            else {
+                panic!("X-Pro2 capture0 has no input-capture declaration");
+            };
+            *channels = channel_count;
+            if dma {
+                transmit_requests.push(fujimod_catalog::soc::CaptureTransmit {
+                    channel: 2,
+                    request: 32,
+                });
+            }
+            block_register_layouts(&soc, &overrides)
+        };
+        for (base, size, channels, dma) in [
+            (0xfff2f000, 0x1000, 0, false),
+            (0xfff2f000, 0x1000, 6, false),
+            (0xfff2f004, 0x1000, 5, false),
+            (0xfff2f000, 0x0100, 5, false),
+            (0xfff2f000, 0x1000, 5, true),
+        ] {
+            assert!(
+                validate(base, size, channels, dma)
+                    .unwrap_err()
+                    .contains("input-capture bank")
+            );
+        }
     }
 
     #[test]
