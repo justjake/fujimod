@@ -275,6 +275,30 @@ fn selecting_external_decode_preserves_peer_tcm_and_updates_its_hidden_underlay(
     assert_eq!(word(&b, 1, 0x100), 0xaabbccdd);
 }
 #[test]
+fn decode_to_selects_the_ram_choice_before_a_host_image_write() {
+    let (b, _) = board(false);
+    b.decode_to(0, 0, 0x10000).unwrap();
+    assert_eq!(b.state()["memory_decoders"]["choices"], json!([1]));
+    // The host write at bus address zero now reaches RAM, not the ROM.
+    b.write_physical(0, &0xa5a5a5a5u32.to_le_bytes()).unwrap();
+    for core in 0..2 {
+        assert_eq!(word(&b, core, 0), 0xa5a5a5a5);
+        assert_eq!(word(&b, core, 0x80000000), 0xe5810000);
+    }
+    b.decode_to(0, 0, 0x10000).unwrap();
+    assert_eq!(b.state()["memory_decoders"]["choices"], json!([1]));
+}
+#[test]
+fn decode_to_refuses_a_physical_target_no_choice_maps() {
+    let (b, _) = board(false);
+    assert!(
+        b.decode_to(0, 0, 0x20000)
+            .unwrap_err()
+            .contains("no memory decoding maps core 0 address 0x0 to 0x20000")
+    );
+    assert_eq!(b.state()["memory_decoders"]["choices"], json!([0]));
+}
+#[test]
 fn unsupported_register_choice_refuses_before_changing_any_decode() {
     let (mut b, reads) = board(false);
     b.write_register(0, arm::CORE[0], 2).unwrap();
