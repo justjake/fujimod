@@ -49,7 +49,11 @@ function useDialGesture(o: {
   onFocus?: () => void;
   /** A press without a drag, at a client x. */
   tap?: (x: number, box: DOMRect) => void;
+  /** What the finger moves: the scale under a fixed mark, coasting when let go (a dial), or
+   * the mark itself along a still scale, stopping where it is let go (a strip's highlight). */
+  moves?: 'scale' | 'mark';
 }) {
+  const sign = o.moves === 'mark' ? 1 : -1;
   const [pos, setPos] = createSignal<number | null>(null);
   const shown = () => pos() ?? o.index();
   const active = () => pos() !== null;
@@ -128,7 +132,7 @@ function useDialGesture(o: {
       }
       if (gesture.axis !== 'x') return;
       gesture.samples = [...gesture.samples.slice(-4), [performance.now(), e.clientX]];
-      const p = band(gesture.start - dx / o.spacing());
+      const p = band(gesture.start + (sign * dx) / o.spacing());
       setPos(p);
       commit(p);
     },
@@ -144,7 +148,7 @@ function useDialGesture(o: {
         const [t0, x0] = recent[0] ?? [now, e.clientX];
         const [t1, x1] = recent[recent.length - 1] ?? [now, e.clientX];
         const velocity = t1 > t0 ? (-(x1 - x0) * scaleOf(e.currentTarget)) / (t1 - t0) : 0;
-        if (Math.abs(velocity) > 0.3) coast(velocity);
+        if (o.moves !== 'mark' && Math.abs(velocity) > 0.3) coast(velocity);
         else settle();
       } else if (!g.axis) o.tap?.(e.clientX, e.currentTarget.getBoundingClientRect());
     },
@@ -311,6 +315,9 @@ export function Choice(props: {
     spacing,
     commit: (i) => props.pick(i),
     onFocus: () => props.onFocus?.(),
+    /* The finger moves the highlight: right is the next choice, left the one before. The
+       strip itself only scrolls to keep the highlight in view. */
+    moves: 'mark',
     /* A tap chooses the cell under the finger. */
     tap: (x, box) => {
       const local = (x - box.left) * (props.width / box.width) + offset();
@@ -471,15 +478,9 @@ export function Dial(props: {
     <RowCard
       name={props.name}
       trailing={
-        /* The value in a recessed pill at the right of the name, as Final Cut Camera's dials. */
         <span
-          class={`absolute top-[8px] right-[8px] flex h-[27px] min-w-[62px] items-center justify-end rounded-[8px] px-[10px] font-medium tabular-nums ${VALUE}`}
-          style={{
-            color: '#fff',
-            background: 'rgb(0 0 0 / 0.36)',
-            'box-shadow':
-              'inset 0 1px 2px rgb(0 0 0 / 0.6), inset 0 -1px 0 rgb(255 255 255 / 0.08)',
-          }}
+          class="absolute top-[9px] right-[12px] text-[22px] leading-none font-medium tabular-nums"
+          style={{ color: '#fff' }}
         >
           {label(props.value)}
         </span>

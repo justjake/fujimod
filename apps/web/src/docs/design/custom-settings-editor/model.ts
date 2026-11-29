@@ -511,6 +511,19 @@ export function groupSource(f: Film, tool: FilmTool): number | undefined {
   return k < 0 ? undefined : k;
 }
 
+/** The names in a tool's list of sources: CURRENT first while the tool is edited (it keeps
+ * what is there), then each film. */
+export function copySources(f: Film, tool: FilmTool): string[] {
+  const films = BASES.map((b) => b.name);
+  return groupSource(f, tool) === undefined ? ['CURRENT', ...films] : films;
+}
+
+/** The film after choosing row `at` of a tool's list of sources. */
+export function copyChoice(f: Film, tool: FilmTool, at: number): Film {
+  if (groupSource(f, tool) !== undefined) return copyGroup(f, tool, at);
+  return at === 0 ? f : copyGroup(f, tool, at - 1);
+}
+
 export function copyGroup(f: Film, tool: FilmTool, k: number): Film {
   const b = baseFilm(k);
   switch (tool) {
@@ -1886,7 +1899,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     const p = s.picker;
     const count =
       p.kind === 'copy'
-        ? BASES.length
+        ? copySources(s.film, p.tool).length
         : p.kind === 'open-recipe'
           ? CARD_RECIPES.length
           : p.kind === 'compare'
@@ -1899,7 +1912,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     if (at !== undefined) return { ...s, picker: { ...p, at } };
     if (key === 'back') return { ...s, picker: null };
     if (key === 'ok') {
-      if (p.kind === 'copy') return { ...s, picker: null, film: copyGroup(s.film, p.tool, p.at) };
+      if (p.kind === 'copy') return { ...s, picker: null, film: copyChoice(s.film, p.tool, p.at) };
       if (p.kind === 'open-recipe') {
         const chosen = CARD_RECIPES[p.at];
         if (!chosen) return { ...s, picker: null };
