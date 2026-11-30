@@ -2110,6 +2110,11 @@ impl CoreShared {
                 // A device operation can create a new deadline inside this slice.
                 self.device_accessed.set(true);
                 if let Some(value) = value {
+                    // A device store clears no RAM reservation, but it is a
+                    // write like any other for CPU-only snapshot restores.
+                    if self.parallel_domain.borrow().is_none() {
+                        self.note_guest_store(physical, size);
+                    }
                     unsafe { (callbacks.write)(offset as u64, size as u32, value, callbacks.data) };
                     0
                 } else {
@@ -2463,6 +2468,12 @@ impl Core {
         self.invalidate_code(Some((address, end)))
     }
 
+    fn reports_owned_exclusive_writes(&self) -> bool {
+        self.model == Model::CortexA7
+            && self.board_owns_instructions.get()
+            && self.shared.exclusive.borrow().is_some()
+    }
+
     pub fn set_cache_ids(&self, ids: [u32; 3]) {
         unsafe {
             ffi::dynarmic_set_cache_ids(self.inst, ids[0], ids[1], ids[2]);
@@ -2741,7 +2752,11 @@ impl Cpu for Core {
     }
 
     fn reports_exclusive_writes(&self) -> bool {
-        self.shared.parallel_ram.get()
+        // An A7 whose exclusives the board owns reports each of its stores
+        // to the domain itself while any reservation is live, in native
+        // blocks and single steps alike (`note_guest_store`), so its stores
+        // need no board observer and its runs keep native batches.
+        self.shared.parallel_ram.get() || self.reports_owned_exclusive_writes()
     }
 
     fn exclusive_address(&self, mapped: u64, bytes: usize, access: Access) -> Result<u64, String> {
@@ -5191,6 +5206,108 @@ mod tests {
         assert_eq!(cpu.shared.inlined_exclusives.get(), 2);
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 4) }, 1);
         assert_eq!(monitors.lock().unwrap().reservation(owner), None);
+    }
+
+    fn owned_exclusive_core(
+        instructions: &[u32],
+    ) -> (Core, exclusive::Shared, exclusive::Owner, exclusive::Owner) {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0, 0x8000, 7).unwrap();
+        for (index, instruction) in instructions.iter().enumerate() {
+            cpu.write_memory(0x1000 + 4 * index as u64, &instruction.to_le_bytes())
+                .unwrap();
+        }
+        let monitors = exclusive::Shared::default();
+        let (owner, peer) = {
+            let mut monitors = monitors.lock().unwrap();
+            (
+                monitors.register(64).unwrap(),
+                monitors.register(64).unwrap(),
+            )
+        };
+        assert!(!cpu.reports_exclusive_writes());
+        cpu.set_armv7a_owner_exclusives(true).unwrap();
+        cpu.set_armv7a_exclusive_context(monitors.clone(), owner);
+        assert!(cpu.reports_exclusive_writes());
+        (cpu, monitors, owner, peer)
+    }
+
+    #[test]
+    fn native_batches_clear_a_reservation_live_before_the_run() {
+        let (cpu, monitors, _, peer) = owned_exclusive_core(&[
+            0xe280_0001, // add r0, r0, #1
+            0xe280_0001, // add r0, r0, #1
+            0xe583_0000, // str r0, [r3] inside the peer's granule
+            0xe280_0001, // add r0, r0, #1
+            0xeaff_fffe, // b .
+        ]);
+        cpu.write_register(arm::CORE[3], &0x2000u32.to_le_bytes())
+            .unwrap();
+        monitors.lock().unwrap().load(peer, 0x2030, 4);
+        cpu.set_loop_window(true).unwrap();
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(8),
+        })
+        .unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(8));
+        assert_eq!(cpu.reg(0), 3);
+        let mut stored = [0; 4];
+        cpu.read_memory(0x2000, &mut stored).unwrap();
+        assert_eq!(u32::from_le_bytes(stored), 2);
+        assert_eq!(monitors.lock().unwrap().reservation(peer), None);
+    }
+
+    #[test]
+    fn device_stores_count_as_writes_while_a_reservation_is_live() {
+        unsafe fn read(_: u64, _: u32, _: *mut c_void) -> u64 {
+            0
+        }
+        unsafe fn write(_: u64, _: u32, _: u64, data: *mut c_void) {
+            let stores = unsafe { &*data.cast::<Cell<u32>>() };
+            stores.set(stores.get() + 1);
+        }
+        let (cpu, monitors, owner, _) = owned_exclusive_core(&[
+            0xe584_0000, // str r0, [r4] to the device
+            0xeaff_fffe, // b .
+        ]);
+        let stores = Cell::new(0u32);
+        unsafe {
+            cpu.map_mmio(
+                0x9000,
+                4096,
+                Mmio {
+                    read,
+                    write,
+                    data: (&stores as *const Cell<u32>).cast_mut().cast(),
+                },
+            )
+        }
+        .unwrap();
+        cpu.write_register(arm::CORE[4], &0x9000u32.to_le_bytes())
+            .unwrap();
+        let reservation = {
+            let mut monitors = monitors.lock().unwrap();
+            monitors.load(owner, 0x2000, 4);
+            monitors.save(owner)
+        };
+        cpu.set_loop_window(true).unwrap();
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(1),
+        })
+        .unwrap();
+        assert_eq!(stores.get(), 1);
+        let mut monitors = monitors.lock().unwrap();
+        // The device store leaves the RAM reservation, but a CPU-only
+        // restore from before it no longer keeps the reservation.
+        assert!(monitors.reservation(owner).is_some());
+        monitors.restore(owner, reservation);
+        assert_eq!(monitors.reservation(owner), None);
     }
 
     #[test]
