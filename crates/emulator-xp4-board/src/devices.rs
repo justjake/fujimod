@@ -1122,8 +1122,12 @@ impl Devices {
                 extra.push((sram, bank_size * 2, Box::new(statistics)));
             }
         }
+        // The command window runs to 0x400: after the command words (..0x240), X-T3 5.11 drives the
+        // trigger channels 0x280, 0x2c0, 0x300 and 0x340 (setters 0x104d5e0..0x104d8xx: FUN_01dcd514
+        // configures a channel, writing 0x40100 to +0x288; FUN_01dcd818 starts and stops it through
+        // +0x284 bit 0; FUN_01dcd9d4 reads it back). The sensor command model owns those channels.
         for (base, size, model) in [
-            (command_base, 0x244, Box::new(command) as Box<dyn Device>),
+            (command_base, 0x400, Box::new(command) as Box<dyn Device>),
             (receiver_base, 0x254, Box::new(receiver) as Box<dyn Device>),
         ]
         .into_iter()
