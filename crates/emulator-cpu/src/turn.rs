@@ -67,7 +67,6 @@ impl RunTurn {
         }
     }
 
-    #[allow(deprecated)] // AtomicU64::fetch_update is available on the workspace MSRV.
     fn joined_credit(&self, retired: u64, block_entries: u64) -> u64 {
         let owner = (u64::from(self.core) + 1) << 32;
         if let Some(end) = self.end.get() {
@@ -75,14 +74,7 @@ impl RunTurn {
             if remaining >= block_entries && remaining != 0 {
                 return remaining;
             }
-            self.end.set(None);
-            self.cohort
-                .state
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                    debug_assert_eq!(state >> 32, owner >> 32);
-                    Some(RunCohort::next(state as u32, self.core))
-                })
-                .ok();
+            self.finish_credit();
         }
 
         let state = self.cohort.state.load(Ordering::Acquire);
@@ -106,6 +98,21 @@ impl RunTurn {
             self.join();
         }
         self.joined_credit(retired, block_entries)
+    }
+
+    /// Hand off the current grant when the next block cannot fit.
+    #[allow(deprecated)] // AtomicU64::fetch_update is available on the workspace MSRV.
+    pub fn finish_credit(&self) {
+        if self.end.take().is_none() {
+            return;
+        }
+        self.cohort
+            .state
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                debug_assert_eq!(state >> 32, u64::from(self.core) + 1);
+                Some(RunCohort::next(state as u32, self.core))
+            })
+            .ok();
     }
 
     pub fn wait_for_credit(

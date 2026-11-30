@@ -1197,11 +1197,19 @@ impl Cpu for Core {
             // Asynchronous work wakes the native guard between blocks.
             // Instruction credit still bounds software-interrupt cohorts.
             let grant = (budget - base).min(credit).min(65_536);
-            unsafe { ffi::dynarmic_a64_run(self.state.jit(), grant, &mut result) };
+            let fill_budget = grant == budget - base || grant < credit;
+            unsafe { ffi::dynarmic_a64_run(self.state.jit(), grant, fill_budget, &mut result) };
             self.state.count.set(base + result.retired);
             match result.reason {
                 ffi::STOPPED if result.retired == grant => (),
                 ffi::ASYNC_BOUNDARY => (),
+                ffi::CREDIT_BOUNDARY => {
+                    self.turn
+                        .borrow()
+                        .as_ref()
+                        .ok_or("Dynarmic ended instruction credit without a cohort")?
+                        .finish_credit();
+                }
                 ffi::STOPPED => return Ok(Exit::Stopped),
                 ffi::RECHECK_INTERRUPTS => {
                     if result.instruction == 0xd69f03e0 {
