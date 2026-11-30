@@ -240,8 +240,24 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
       {
         id: 'match',
         title: 'Shared elements',
-        content:
-          'Supply one box per state for each shared element. The match index identifies the same element at both ends. The icon moves into the menu title, and the selected label moves into its row. Pick a sort order to send its label back into the pill.',
+        content: `
+Give the same match index to the element on each end. For a measured match, leave its \`boxes\` field empty and register the element’s dedicated layer with \`Focal_FluidMorph_markMatch\` in \`draw_state\`. Morph reads the placed layer in state coordinates and keeps the original in the layout while \`draw_match\` draws the moving copy.
+
+\`\`\`c
+static void draw_state(void *context, int state, struct Focal_FluidMorphSlots *slots)
+{
+    const Clay_ElementId icon = FOCAL_ID("icon");
+    FOCAL_LAYER(icon, .layout = {
+        .sizing = {CLAY_SIZING_FIXED(20), CLAY_SIZING_FIXED(20)},
+    }) {
+        draw_icon(context, state);
+    }
+    Focal_FluidMorph_markMatch(slots, 0, icon);
+}
+\`\`\`
+
+In the Sort menu, the icon moves into the heading and the selected label moves into its row. Pick another order to see its label travel back into the pill.
+`,
         examples: [
           example('morph-capsule', 'Sort menu', 'fluid-morph', 'a-sort-pill-moving-into-its-menu'),
         ],
@@ -284,14 +300,14 @@ Both directions use springs for center X, center Y, width, height, and progress.
 | \`Morph.Root\` | \`FOCAL_FLUID_MORPH\` |
 | \`Morph.State\` | \`Focal_FluidMorphState\` and \`draw_state\` |
 | \`Morph.Trigger\` | A state's \`next\` and \`on_request\`, or a control that updates the selected index |
-| \`Morph.Match\` | A \`Focal_FluidMorphMatch\` box array and \`draw_match\` |
+| \`Morph.Match\` | A \`Focal_FluidMorphMatch\` entry, \`Focal_FluidMorph_markMatch\`, and \`draw_match\` |
 `,
       },
       {
         id: 'composition',
         title: 'Composition',
         content:
-          'Use ordinary Focal layers and controls in `draw_state`. Content must participate in normal layout along an axis it sizes. Morph measures a fitted destination before it becomes visible. Put side effects in the lifecycle callbacks. Put an element in `draw_match` when it should travel between two boxes. Its callback draws in the part’s current animated box. Supply a zero-size match in a state that omits the part.',
+          'Use ordinary Focal layers and controls in `draw_state`. Content must participate in normal layout along an axis it sizes. Morph measures a fitted destination before it becomes visible. Put side effects in the lifecycle callbacks. The drawing context passed to `draw_state` accepts measured matches. For explicit placement, give the match one box per state and declare its content in `draw_match`. That callback receives the endpoint layout, which Morph scales as it travels. A zero-size explicit box omits the part.',
       },
       {
         id: 'hook',
@@ -334,7 +350,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'limitations',
         title: 'Limitations',
         content:
-          'State positions and shared-element boxes use local Focal coordinates. Each state uses a uniform circular radius. Measuring shared-element boxes, independent corner shapes, departure blur, and automatic glass group membership remain open.',
+          'State positions and explicit boxes use local Focal coordinates. Morph measures the first eight match indices when their boxes are omitted. Each state currently uses a uniform circular radius. Independent corner shapes, departure blur, and automatic glass group membership remain open.',
       },
     ],
     api: [{ name: 'Morph', component: 'fluid-morph' }],
