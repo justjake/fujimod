@@ -621,6 +621,8 @@ mod tests {
         // retained flags is set; the power-off pushes the mirror byte with the deadline.
         let flag = power_off.boot_flag.as_ref().unwrap();
         assert_eq!((flag.address, flag.mask), (0x01af_9c04, 0x20));
+        // A camera run of this document came back with the flag set.
+        assert_eq!(restart.mechanism.runtime_qualified, Some(true));
         // Power-off, power cut, the parameter writer and the alarm-boot decision.
         for routine in [
             power_off.entry,
