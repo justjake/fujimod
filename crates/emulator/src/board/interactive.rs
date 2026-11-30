@@ -1124,14 +1124,15 @@ impl Board {
                 // The M-profile owner must finish admitting a shortened
                 // block when its own observer opened the barrier. Its
                 // budget and subsequent owner callbacks remain bounded by
-                // this epoch. A peer callback still preempts it.
+                // this epoch. A peer's callback, fault or host stop may
+                // preempt admission, but a peer finishing its turn cannot.
                 let mprofile_admitting = error.is_none()
                     && entries
                         .iter()
                         .any(|entry| mprofile == Some(entry.core) && entry.pending)
                     && !entries
                         .iter()
-                        .any(|entry| mprofile != Some(entry.core) && (entry.pending || entry.done));
+                        .any(|entry| mprofile != Some(entry.core) && entry.stops_peers());
                 for entry in entries.iter_mut().filter(|e| !e.done) {
                     if mprofile_admitting && mprofile == Some(entry.core) {
                         continue;
