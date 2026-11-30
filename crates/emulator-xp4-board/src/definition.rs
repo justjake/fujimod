@@ -362,7 +362,7 @@ pub struct Definition {
 }
 
 /// See [`Definition::imaging_still_scene`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImagingStillScene {
     pub optical_black: (u32, u32),
@@ -374,6 +374,29 @@ pub struct ImagingStillScene {
     /// Samples each colour statistics cell sums, split over the X-Trans sites.
     #[serde(default)]
     pub statistics_cell_samples: Option<u32>,
+    /// Samples each colour statistics cell sums while the sensor reads out the still picture.
+    #[serde(default)]
+    pub still_statistics_cell_samples: Option<u32>,
+    /// How the sensor's registers set its exposure (the catalog's `sensor_exposure`).
+    #[serde(default)]
+    pub sensor_exposure: Option<SensorExposure>,
+    /// Level per sample of the input buffer's optical-black statistics blocks.
+    #[serde(default)]
+    pub optical_black_level: Option<u32>,
+}
+
+/// The still develop's sensor exposure law, as the catalog declares it
+/// ([`fujimod_emulator_sensor_input::sensor::ExposureLaw`]).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SensorExposure {
+    pub gain_register: u16,
+    pub shutter_register: u16,
+    pub readout_register: u16,
+    pub readout_lines: Vec<(u8, u32)>,
+    pub reference_lines: u32,
+    pub programmed_register: u16,
+    pub still_permille: u32,
 }
 
 /// A command dial whose quadrature phases drive a countdown timer channel's

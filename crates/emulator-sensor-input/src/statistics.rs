@@ -587,6 +587,9 @@ pub struct Statistics {
     daylight: Option<[u16; 3]>,
     /// Samples one statistics cell sums ([`Statistics::with_sensor_response`]).
     cell_samples: Option<u32>,
+    /// The sensor whose still read-out frames sum cells of another size, and that size
+    /// ([`Statistics::with_still_cells`]).
+    still_cells: Option<(crate::sensor::Sensor, u32)>,
 }
 impl Statistics {
     /// Statistics whose SRAM is plain guest memory rather than a device window.
@@ -624,6 +627,7 @@ impl Statistics {
             exposure: None,
             daylight: None,
             cell_samples: None,
+            still_cells: None,
         })
     }
 
@@ -652,6 +656,38 @@ impl Statistics {
         self.daylight = daylight;
         self.cell_samples = cell_samples;
         self
+    }
+
+    /// Let colour cells sum `samples` samples while `sensor` reads out a still picture
+    /// ([`crate::sensor::Sensor::still_readout`]) instead of the count of
+    /// [`Statistics::with_sensor_response`].
+    ///
+    /// X-T4 2.12 measures the still frame with cells twice as wide: at S2 it reprograms its
+    /// statistics bank configuration (0x2d602a0 and 0x2d603bc, 0x11c bytes each) from 63 x 96
+    /// cells (+0x10, +0x14) to 129 x 96, and its pedestal and level arithmetic then counts
+    /// 129 / 63 as many samples a cell. Cells of the live count leave the still statistics
+    /// at under half their level, and the capture's white balance misjudges the scene.
+    pub fn with_still_cells(mut self, sensor: crate::sensor::Sensor, samples: u32) -> Self {
+        self.still_cells = Some((sensor, samples));
+        self
+    }
+
+    /// Write `bytes` to a statistics destination: the banks this device serves, otherwise guest
+    /// memory.
+    pub fn write_raw(&self, cx: &mut Cx<'_>, destination: u64, bytes: &[u8]) -> Result<(), String> {
+        let mut s = self.state.lock().unwrap();
+        if !self.in_memory
+            && destination >= self.base
+            && destination
+                .checked_add(bytes.len() as u64)
+                .is_some_and(|end| end <= self.base + (self.bank_size * 2) as u64)
+        {
+            let at = (destination - self.base) as usize;
+            s.bytes[at..at + bytes.len()].copy_from_slice(bytes);
+            Ok(())
+        } else {
+            cx.ram_write(destination, bytes)
+        }
     }
 
     pub fn complete(
@@ -692,7 +728,10 @@ impl Statistics {
                 );
                 let mut scene = Scene::host(columns, rows, response)?;
                 if let Some(samples) = self.cell_samples {
-                    scene.ae_cell_area = samples;
+                    scene.ae_cell_area = match &self.still_cells {
+                        Some((sensor, still)) if sensor.still_readout() => *still,
+                        _ => samples,
+                    };
                 }
                 scene.planes(columns, rows, ae || self.cell_samples.is_some())
             }
@@ -925,6 +964,42 @@ mod tests {
         let clipped = Scene::sensor(16, 16, &white, xtrans::Response::xt5(8.));
         let samples = clipped.samples_per_cell;
         assert_eq!(word(&clipped.planes(1, 1, false), 1, 0, 0), 16383 * samples);
+    }
+    /// While the sensor reads out a still picture, colour cells sum the still cell count; live
+    /// frames keep the live count.
+    #[test]
+    fn still_readout_frames_sum_still_size_cells() {
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+        let sensor = crate::sensor::Sensor::new(None, crate::sensor::Gates::default());
+        let cells = |samples: u32| {
+            Statistics::in_memory(0x1000, 0x2000)
+                .unwrap()
+                .with_sensor_scene(ExposureHandle::default())
+                .with_sensor_response(Some([302, 617, 486]), Some(samples))
+        };
+        let switching = cells(756).with_still_cells(sensor.clone(), 1548);
+        let planes = |statistics: &Statistics| {
+            let mut host = RecordingHost {
+                ram: vec![0; 0xc00],
+                ram_base: 0x1000,
+                ..Default::default()
+            };
+            statistics
+                .complete(
+                    &mut Cx::new(&mut host, 0, 0, 0),
+                    0x1000,
+                    16,
+                    16,
+                    Planes::Rgb,
+                    None,
+                )
+                .unwrap();
+            host.ram
+        };
+        assert_eq!(planes(&switching), planes(&cells(756)));
+        sensor.0.lock().unwrap().still_readout = true;
+        assert_eq!(planes(&switching), planes(&cells(1548)));
+        assert_ne!(planes(&cells(1548)), planes(&cells(756)));
     }
     /// A sensor-scene statistics block measures the host scene at the exposure read at each
     /// completion; a run-definition scene replaces it.
