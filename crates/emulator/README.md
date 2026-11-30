@@ -63,8 +63,8 @@ the A53s. Pass
 `--training-engine unicorn` to select Unicorn A53s on Apple Silicon.
 
 The task merges the accepted Rust profiles with `llvm-profdata merge --sparse`
-and compresses the host bundle with Zstandard. Linux training with GCC also
-includes Unicorn's C counters, which are used by compatible GCC builds. The
+and compresses the host bundle with Zstandard. Linux training requires GCC
+to collect Unicorn's C counters, which are used by compatible GCC builds. The
 compilers can reuse counters from functions whose control flow still matches
 after source changes. Training replaces the candidate only after the entire
 fleet passes.

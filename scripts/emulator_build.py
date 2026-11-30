@@ -15,7 +15,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from emulator_profiles import PROFILE_HOSTS, Toolchain, load_profile, write_bundle
+from emulator_profiles import (
+    GCC_VERSION,
+    PROFILE_HOSTS,
+    Toolchain,
+    load_profile,
+    write_bundle,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = "release-emulator"
@@ -397,21 +403,23 @@ def train(
         prefix=".emulator-training-", dir=target
     ) as scratch:
         work = Path(scratch)
-        native = work / "unicorn-profile"
+        native = work / "unicorn-profile" if "-linux-" in host else None
         binary = compile_emulator(
             host,
             work / "instrumented",
             f"-Cprofile-generate={work}",
-            native if "-linux-" in host else None,
+            native,
             include_extension=True,
         )
+        if native is not None and not (native / GCC_VERSION).is_file():
+            raise ValueError("Linux profile training requires GCC for Unicorn")
         suffix = ".dylib" if sys.platform == "darwin" else ".so"
         library = binary.with_name(f"lib_native{suffix}")
         cli, native_profile = collect_profiles(
             workloads,
             cli_launcher(host, binary, work),
             work / "cli",
-            native if native.is_dir() else None,
+            native,
         )
         python, native_profile = collect_profiles(
             workloads,
