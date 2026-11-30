@@ -804,12 +804,21 @@ impl Board {
                 && !ending
                 && error.is_none()
             {
-                let room = self.state.borrow().parallel.as_ref().unwrap().room(inline);
+                // Bound the inline core too. A peer may still need a
+                // callback barrier before reaching the guest-time limit.
+                let (room, turn) = {
+                    let state = self.state.borrow();
+                    let epoch = state.parallel.as_ref().unwrap();
+                    (
+                        epoch.room(inline),
+                        epoch.turn(cores, inline, quantum as u64),
+                    )
+                };
                 if room == 0 {
                     inline_done = true;
-                } else {
+                } else if turn != 0 {
                     let before = self.state.borrow().instructions[inline];
-                    match self.run_mprofile_batches(inline, room.min(quantum as u64)) {
+                    match self.run_mprofile_batches(inline, turn) {
                         Ok(Exit::Stopped) => {
                             let state = self.state.borrow();
                             inline_done = state.instructions[inline] == before
@@ -835,7 +844,7 @@ impl Board {
             if entries.is_empty() {
                 break;
             }
-            if !running || inline.is_some() && inline_done || ending {
+            if !running || inline.is_some() || ending {
                 self.run_wakeup.wait_for_change(generation);
             }
         }
