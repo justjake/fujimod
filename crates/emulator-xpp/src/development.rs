@@ -297,6 +297,9 @@ pub struct FirmwareColor {
     /// The lens shading correction and the output line of the band's first
     /// line, when [`Self::with_lens_shading`] reads one that is switched on.
     shading: Option<(LensShading, usize)>,
+    /// The YCbCr page's hue window, when [`Self::with_hue_window`] reads one
+    /// that is switched on.
+    hue_window: Option<HueWindow>,
 }
 
 /// The RECC lens shading page's switch (+0x000 bit 7), centre (+0x090,
@@ -383,6 +386,102 @@ impl LensShading {
         let r2 = (dx * dx + dy * dy) as u64;
         let s = ((r2 * self.scale) << self.shift).saturating_sub(1 << 21);
         self.gains[((s >> 20) as usize).min(9 * 1024)]
+    }
+}
+
+/// The YCbCr page's hue window switch (+0x200 bit 14) and its first record
+/// (+0x300..+0x334); a second record of the same layout follows at +0x338.
+const HUE_WINDOW_SWITCH: u32 = 1 << 14;
+const HUE_WINDOW: u64 = 0x300;
+const HUE_WINDOW_SECOND: u64 = 0x338;
+
+/// A chroma boost limited to a hue window (X-T4 2.12, the YCbCr page's
+/// block of two 14-word records; among the stock films only Eterna Bleach
+/// Bypass switches it on).
+///
+/// Read, from the firmware's record-to-register function (`0x02086a84`) and
+/// the records it copies: the record fields and their widths, and their
+/// register places. Words of the first record, from +0x300:
+/// - 0, 1: a Q9 2x2 rotation of signed 11-bit halves, `u = (r0 Cr + r1 Cb)
+///   / 512` (word 0, r0 low) and `v = (r2 Cr + r3 Cb) / 512` (word 1);
+///   Bleach Bypass's turns its window centre, 131.4 deg on (Cb, Cr), onto
+///   +u;
+/// - 2: two widths, the low half for `v >= 0`, the high half for `v < 0`;
+/// - 3: the boost, signed 8-bit, Q8;
+/// - 4..8: a first knot/slope/intercept curve (slopes in words 4, 5,
+///   intercepts in words 6, 7, three knot bytes in word 8);
+/// - 9..13: the window curve: slopes in word 9 (two halves) and the low half
+///   of word 10, intercepts in word 11 (two halves) and the low half of
+///   word 12, knots in the low bytes of word 13's halves; the value at `t`
+///   is `(intercept + slope t / 256) / 256` of the segment `t` falls in
+///   (the luma bands' law). Slopes are signed 12-bit, intercepts too.
+///
+/// Measured, with two stock RAW CONVERSIONs of one Bleach Bypass scene
+/// against the camera's JPEG: the boost multiplies both chroma components
+/// by `1 + boost * curve(t) / 256`, `t = width * |v| / u` (the window's
+/// tangent, for `u > 0`; no boost for `u <= 0`). With Bleach Bypass's
+/// values (widths 108, boost 32, curve 1 to `t = 16` and down to 0 at 80)
+/// this needs no fitting. Declared: the place after the luma bands, the
+/// width halves' sides, and the rounding. The first curve's input is not
+/// read: a record whose first curve is not the identity (zero slopes, Q8
+/// intercepts of 256) refuses, as does a second record with a boost.
+#[derive(Clone, Debug, PartialEq)]
+struct HueWindow {
+    rotation: [[i32; 2]; 2],
+    widths: [i32; 2],
+    boost: i32,
+    knots: [i32; 2],
+    slopes: [i32; 3],
+    intercepts: [i32; 3],
+}
+
+impl HueWindow {
+    fn from_words(ycbcr: &BTreeMap<u64, u32>) -> Result<Option<Self>, String> {
+        let c = |o: u64| ycbcr.get(&o).copied().unwrap_or(0);
+        if c(YCBCR_SWITCHES) & HUE_WINDOW_SWITCH == 0 {
+            return Ok(None);
+        }
+        let w = |i: u64| c(HUE_WINDOW + 4 * i);
+        let signed = |v: u32, bits: u32| ((v << (32 - bits)) as i32) >> (32 - bits);
+        if w(4) != 0 || w(5) != 0 || w(6) != 0x0100_0100 || w(7) != 0x0100_0100 {
+            return Err("the hue window's first curve is not the identity".into());
+        }
+        if signed(c(HUE_WINDOW_SECOND + 12), 8) != 0 {
+            return Err("the hue window's second record boosts".into());
+        }
+        let rotation = [
+            [signed(w(0), 11), signed(w(0) >> 16, 11)],
+            [signed(w(1), 11), signed(w(1) >> 16, 11)],
+        ];
+        if rotation[0] == [0, 0] || rotation[1] == [0, 0] {
+            return Err("the hue window is switched on without its rotation".into());
+        }
+        Ok(Some(Self {
+            rotation,
+            widths: [(w(2) & 0xffff) as i32, (w(2) >> 16) as i32],
+            boost: signed(w(3), 8),
+            knots: [(w(13) & 0xff) as i32, (w(13) >> 16 & 0xff) as i32],
+            slopes: [signed(w(9), 12), signed(w(9) >> 16, 12), signed(w(10), 12)],
+            intercepts: [
+                signed(w(11), 12),
+                signed(w(11) >> 16, 12),
+                signed(w(12), 12),
+            ],
+        }))
+    }
+    /// The chroma factor for centred (Cb, Cr).
+    fn gain(&self, cb: f64, cr: f64) -> f64 {
+        let [u, v] = self
+            .rotation
+            .map(|[a, b]| (f64::from(a) * cr + f64::from(b) * cb) / 512.0);
+        if u <= 0.0 {
+            return 1.0;
+        }
+        let width = self.widths[usize::from(v < 0.0)];
+        let t = f64::from(width) * v.abs() / u;
+        let k = self.knots.iter().filter(|&&b| f64::from(b) <= t).count();
+        let curve = (f64::from(self.intercepts[k]) + f64::from(self.slopes[k]) * t / 256.0) / 256.0;
+        1.0 + f64::from(self.boost) * curve / 256.0
     }
 }
 
@@ -613,6 +712,7 @@ impl FirmwareColor {
             chroma: None,
             lut: None,
             shading: None,
+            hue_window: None,
         })
     }
     /// The same law with the 3D lookup table (opt-in), when bit 0 of its
@@ -850,6 +950,11 @@ impl FirmwareColor {
             cb *= f;
             cr *= f;
         }
+        if let Some(window) = &self.hue_window {
+            let f = window.gain(cb, cr);
+            cb *= f;
+            cr *= f;
+        }
         let mut ycc = [y, cb, cr];
         if let Some(lut) = &self.lut {
             let q10 = |m: [i32; 3], v: [f64; 3]| {
@@ -895,6 +1000,13 @@ impl FirmwareColor {
             (bounds, bands)
         });
         self
+    }
+    /// The same law with the YCbCr page's hue window (opt-in, see
+    /// [`HueWindow`]): after the luma bands, chroma inside the window is
+    /// boosted. A window that is switched off is left out.
+    pub fn with_hue_window(mut self, ycbcr: &BTreeMap<u64, u32>) -> Result<Self, String> {
+        self.hue_window = HueWindow::from_words(ycbcr)?;
+        Ok(self)
     }
     /// The chroma gain of the luma bands at luma `y` (0..255), when read.
     fn luma_gain_f(&self, y: f64) -> Option<f64> {
@@ -1752,6 +1864,122 @@ pub(crate) mod tests {
         let (p, q) = (plain.pixel(dark), provia.pixel(dark));
         assert!(p[0] < 64 && p[2] > 128, "{p:?}");
         assert!(q[2] < p[2] && q[0] == p[0], "{p:?} {q:?}");
+    }
+
+    /// Eterna Bleach Bypass's hue window, as X-T4 2.12 programs it (YCbCr
+    /// page +0x300.., both records), switched on.
+    fn bleach_bypass_window(ycbcr: &mut BTreeMap<u64, u32>) {
+        let words = [
+            0x06b0_0183,
+            0x0183_0150,
+            0x006c_006c,
+            0x20,
+            0,
+            0,
+            0x0100_0100,
+            0x0100_0100,
+            0x00c8_9664,
+            0x0c04_0000,
+            0,
+            0x013f_0100,
+            0,
+            0x0050_0010,
+            0x200,
+            0x0200_0000,
+        ];
+        for (i, w) in words.into_iter().enumerate() {
+            ycbcr.insert(0x300 + 4 * i as u64, w);
+        }
+        let switches = ycbcr.get(&0x200).copied().unwrap_or(0);
+        ycbcr.insert(0x200, switches | 1 << 14);
+    }
+
+    #[test]
+    fn the_hue_window_boosts_bleach_bypass_chroma_by_its_tangent() {
+        let mut ycbcr = BTreeMap::new();
+        assert_eq!(HueWindow::from_words(&ycbcr), Ok(None));
+        bleach_bypass_window(&mut ycbcr);
+        let window = HueWindow::from_words(&ycbcr).unwrap().unwrap();
+        let at = |hue: f64, chroma: f64| {
+            let h = hue.to_radians();
+            window.gain(chroma * h.cos(), chroma * h.sin())
+        };
+        // The centre, 131.4 deg on (Cb, Cr): the full Q8 boost of 32, at
+        // any chroma.
+        for chroma in [2.0, 20.0, 100.0] {
+            assert!((at(131.4, chroma) - 1.125).abs() < 1e-3, "{chroma}");
+        }
+        // The window curve: 1 to t = 16, down to 0 at t = 80, t = 108
+        // tan(off centre); symmetric (equal widths).
+        let curve = |off: f64| {
+            let t = 108.0 * off.to_radians().tan();
+            if t < 16.0 {
+                1.0
+            } else {
+                ((319.0 - 1020.0 * t / 256.0) / 256.0).max(0.0)
+            }
+        };
+        for off in [5.0, 10.0, 20.0, 30.0, 36.0] {
+            for side in [-1.0, 1.0] {
+                let want = 1.0 + 32.0 * curve(off) / 256.0;
+                let got = at(131.0 + side * off, 30.0);
+                assert!((got - want).abs() < 0.004, "{off} {side}: {got} {want}");
+            }
+        }
+        assert!(at(161.0, 30.0) > 1.0 && at(161.0, 30.0) < at(151.0, 30.0));
+        // Outside the window, the opposite hue included: unchanged.
+        for hue in [60.0, 200.0, 311.0, 0.0] {
+            assert_eq!(at(hue, 30.0), 1.0, "{hue}");
+        }
+        // A first curve that is not the identity, or a boosting second
+        // record, refuses.
+        let mut other = ycbcr.clone();
+        other.insert(0x304 + 0x14, 0x0100_0101);
+        assert!(HueWindow::from_words(&other).is_err());
+        let mut other = ycbcr.clone();
+        other.insert(0x338 + 12, 0x10);
+        assert!(HueWindow::from_words(&other).is_err());
+    }
+
+    #[test]
+    fn the_hue_window_keeps_luma_and_greys_and_follows_its_switch() {
+        let (tone, mut ycbcr) = firmware_units();
+        let plain = FirmwareColor::from_words(&tone, &ycbcr).unwrap();
+        assert_eq!(plain.clone().with_hue_window(&ycbcr).unwrap(), plain);
+        bleach_bypass_window(&mut ycbcr);
+        let bypass = plain.clone().with_hue_window(&ycbcr).unwrap();
+        assert!(bypass.hue_window.is_some());
+        assert_eq!(bypass.pixel([4096; 3]), plain.pixel([4096; 3]));
+        for x in [
+            [2048, 6000, 5000],
+            [9000, 5000, 1500],
+            [9000, 2000, 2000],
+            [2000, 2000, 9000],
+        ] {
+            let (p, q) = (plain.pixel(x), bypass.pixel(x));
+            assert_eq!(q[0], p[0], "{x:?}");
+            let chroma = |a: [i32; 3]| ((a[1] - 128).pow(2) + (a[2] - 128).pow(2)) as f64;
+            assert!(chroma(q) >= chroma(p), "{x:?}: {p:?} {q:?}");
+        }
+        // Colours near the window centre (131.4 deg on (Cb, Cr), the
+        // oranges) gain chroma; colours well outside it keep theirs.
+        let (mut inside, mut outside) = (0, 0);
+        for r in (1000..16000).step_by(1500) {
+            for g in (1000..16000).step_by(1500) {
+                let x = [r, g, 1500];
+                let (p, q) = (plain.pixel(x), bypass.pixel(x));
+                let (cb, cr) = (f64::from(p[1] - 128), f64::from(p[2] - 128));
+                let off = (cr.atan2(cb).to_degrees() - 131.4 + 540.0) % 360.0 - 180.0;
+                if cb.hypot(cr) > 20.0 && off.abs() < 15.0 {
+                    assert!(q[1] < p[1] && q[2] > p[2], "{x:?}: {p:?} {q:?}");
+                    inside += 1;
+                } else if off.abs() > 45.0 {
+                    assert_eq!(q, p, "{x:?}");
+                    outside += 1;
+                }
+            }
+        }
+        assert!(inside > 0 && outside > 0, "{inside} {outside}");
     }
 
     /// drm_fourcc.h's layout: Y0 1, Cb 5, Y1 2, Y2 3, Cr 6, Y3 4.

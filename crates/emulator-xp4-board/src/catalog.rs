@@ -884,6 +884,7 @@ impl Catalog {
                         "firmware_shared_stage",
                         "firmware_absolute_gains",
                         "firmware_lens_shading",
+                        "firmware_hue_window",
                     ] {
                         row[flag] = json!(true);
                     }

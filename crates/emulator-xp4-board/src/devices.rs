@@ -870,6 +870,9 @@ impl Devices {
         if wiring.firmware_lens_shading {
             model = model.firmware_lens_shading()?;
         }
+        if wiring.firmware_hue_window {
+            model = model.firmware_hue_window()?;
+        }
         if wiring.firmware_tone_gain {
             model = model.firmware_tone_gain()?;
         }
