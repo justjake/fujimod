@@ -3,7 +3,7 @@
   "schema": 1,
   "id": "sensor-command",
   "base": 4294361088,
-  "size": 580,
+  "size": 1024,
   "kind": "imaging-controller",
   "interrupts": [
     {
