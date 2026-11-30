@@ -6,6 +6,17 @@
   "dram_bytes": 1073741824,
   "hardware": {
     "board": {
+      "block_overrides": [
+        {
+          "block_id": "block-fff93000",
+          "device": {
+            "model": "register_block",
+            "idle_bits": [],
+            "basis": "Second SD host register page of X-Processor Pro on X-Pro2 5.11: a strict boot (configuration xpro2-511, overlay xpro2-511-rec, storage profile) refuses a 2-byte read of 0xfff93128 at 16,238,335 instructions, while X-T20 2.11 never touches this page at all. The firmware literal at guest 0x000b0884 holds 0xfff93000, and the routine entered at guest 0x00b99e48 - reached after emmc_wmmc_sd_init, which programs the declared host 0xfff38000 and its job structure at 0xfff38800 - reloads it through the descriptor table at 0x01a8c080, adds 0x128, reads that register and caches the pointer in the job structure at +4. No register bit, poll, interrupt or data move is located, so the page declares no idle bits, no fixed words, no job and no frames: reads return zero, the value the discovery profile already supplied, and the access is answered.",
+            "order": 1000
+          }
+        }
+      ],
       "dram_basis": "Synthetic 1 GiB backing for bounded kernel-entry discovery, the population of the sibling X-T20. Installed DRAM population and pin wiring are not asserted."
     }
   },
