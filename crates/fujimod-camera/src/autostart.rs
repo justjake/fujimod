@@ -40,10 +40,10 @@ const INSTALL_SECONDS: u64 = 180;
 /// Guest milliseconds a press settles before the next observation.
 const SETTLE_MILLIS: u64 = 250;
 
-/// Guest milliseconds the welcome sheet and the menu take to appear.
+/// Guest milliseconds the menu takes to appear.
 const MENU_MILLIS: u64 = 3_000;
 
-/// Presses the welcome sheet and the menu may take together.
+/// Presses the menu may take.
 const PRESS_LIMIT: usize = 4;
 
 /// The card's files with stock-style menus, which expose the mod's pages to
@@ -357,8 +357,7 @@ impl Driver<'_> {
         Ok(())
     }
 
-    /// Dismiss the welcome sheet if it is up and open the menus. The first
-    /// press after REC sometimes goes to the sheet the camera was showing, so
+    /// Open the menus. The first press after REC may not reach the menu, so
     /// every press is followed by a look.
     fn open_menus(&self, session: &mut Session, menus: &Menus<'_>) -> Result<(), OpenError> {
         for _ in 0..PRESS_LIMIT {
