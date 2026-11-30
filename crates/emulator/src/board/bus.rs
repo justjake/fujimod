@@ -807,13 +807,15 @@ impl Bus {
             .collect()
     }
 
+    /// Keep the whole bus on the board when a clock gate is registered.
+    /// Clock writes and gated accesses then share ordinary dispatch and its
+    /// fault ledger. Worker ports can only serve devices they have borrowed.
     #[cfg(not(target_os = "emscripten"))]
-    pub(super) fn has_clock_gates(&self) -> bool {
-        self.windows.iter().any(|node| !node.clock_gates.is_empty())
-    }
-
-    #[cfg(not(target_os = "emscripten"))]
-    pub(super) fn lend_worker_devices(&mut self) {
+    #[must_use]
+    pub(super) fn try_lend_worker_devices(&mut self) -> bool {
+        if self.windows.iter().any(|node| !node.clock_gates.is_empty()) {
+            return false;
+        }
         for node in self
             .windows
             .iter_mut()
@@ -821,6 +823,7 @@ impl Bus {
         {
             node.device.lend();
         }
+        true
     }
 
     #[cfg(not(target_os = "emscripten"))]
@@ -2111,6 +2114,37 @@ mod tests {
         fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
             self.0 = value;
         }
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    #[test]
+    fn worker_device_loan_keeps_clock_gated_buses_on_the_board() {
+        use fujimod_emulator_devices::graph::DeviceGraph;
+
+        let mut graph = DeviceGraph::new();
+        let gated = graph.register(0x1000, 4, Box::new(Register(7))).unwrap();
+        graph.register(0x2000, 4, Box::new(Register(0))).unwrap();
+        graph
+            .gate_mmio(
+                gated,
+                ClockGate {
+                    block: "test register".into(),
+                    mapping: Mapping {
+                        base: 0x1000,
+                        size: 4,
+                    },
+                    stall: true,
+                },
+            )
+            .unwrap();
+        let mut bus = Bus::from_graph_one_bus(Mode::Strict, graph).unwrap();
+
+        assert!(!bus.try_lend_worker_devices());
+        assert!(
+            bus.windows
+                .iter()
+                .all(|window| window.device.board.is_some())
+        );
     }
 
     /// A bus master that, on any write, queues two writes to another window.
