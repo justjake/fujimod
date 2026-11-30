@@ -3,6 +3,12 @@
   "schema": 1,
   "id": "xpro2",
   "soc_id": "xpp",
+  "dram_bytes": 1073741824,
+  "hardware": {
+    "board": {
+      "dram_basis": "Synthetic 1 GiB backing for bounded kernel-entry discovery, the population of the sibling X-T20. Installed DRAM population and pin wiring are not asserted."
+    }
+  },
   "storage_slots": [
     {
       "id": "sd_card",
@@ -13,6 +19,22 @@
       "id": "sd_card_2",
       "label": "2",
       "basis": "X-Pro2 specifications: two SD card slots, slot 1 UHS-II and slot 2 UHS-I."
+    }
+  ],
+  "connections": [
+    {
+      "id": "flash-storage",
+      "kind": "control"
+    }
+  ],
+  "parts": [
+    "xpro2-flash"
+  ],
+  "wiring": [
+    {
+      "source_id": "flash-controller",
+      "target_id": "xpro2-flash",
+      "signal": "storage"
     }
   ]
 }
