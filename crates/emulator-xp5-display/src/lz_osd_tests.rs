@@ -26,16 +26,28 @@ fn engine(base: u64, irq: u32, codec: bool) -> Decompressor {
 }
 #[test]
 fn streamed_literals_overlapping_matches_and_ack_use_selected_wiring() {
-    // The overlapping match expands abc to abc repeated six times;
-    // later literals cross page and history-ring boundaries.
+    // The overlapping match expands abc to abc repeated six times.
     let mut input = vec![3, b'a', b'b', b'c', 0x80, 0x3f];
     let mut expected = b"abcabcabcabcabcabc".to_vec();
     let tail: Vec<u8> = (0..20000).map(|n| (n * 37) as u8).collect();
-    for chunk in tail.chunks(127) {
+    let (before_match, after_match) = tail.split_at(127 * 127 + 100);
+    for chunk in before_match.chunks(127) {
         input.push(chunk.len() as u8);
         input.extend_from_slice(chunk);
     }
-    expected.extend_from_slice(&tail);
+    expected.extend_from_slice(before_match);
+    // Split the match token across two DMA pages. Its source starts four
+    // bytes before the end of the previous page's retained history ring.
+    assert_eq!(input.len() + 20 + 1, 0x4000);
+    let distance = expected.len() % 2048 + 4;
+    input.extend([0x80 | (distance >> 4) as u8, (distance as u8) << 4 | 15]);
+    let start = expected.len() - distance;
+    expected.extend_from_within(start..start + 15);
+    for chunk in after_match.chunks(127) {
+        input.push(chunk.len() as u8);
+        input.extend_from_slice(chunk);
+    }
+    expected.extend_from_slice(after_match);
     let total = input.len() + 20;
     let header = [
         expected.len() as u32,

@@ -32,33 +32,62 @@ struct Lz {
     history: Vec<u8>,
 }
 impl Lz {
-    fn emit(&mut self, byte: u8, out: &mut Vec<u8>) -> Result<(), String> {
-        if self.produced >= self.header.unwrap()[0] {
-            return Err("LZ output exceeds declared size".into());
+    const HISTORY_BYTES: usize = 2048;
+
+    fn copy_match(&self, out: &mut Vec<u8>, distance: usize, mut length: usize) {
+        // A reference may begin before this page's output. Once it reaches
+        // the page, the output itself holds the remaining source bytes.
+        let previous = distance.saturating_sub(out.len()).min(length);
+        if previous != 0 {
+            let start = (self.produced as usize + out.len() - distance) % Self::HISTORY_BYTES;
+            let first = previous.min(Self::HISTORY_BYTES - start);
+            out.extend_from_slice(&self.history[start..start + first]);
+            out.extend_from_slice(&self.history[..previous - first]);
+            length -= previous;
         }
-        if self.history.len() < 2048 {
-            self.history.resize(2048, 0);
+        if length == 0 {
+            return;
         }
-        self.history[self.produced as usize & 2047] = byte;
-        self.produced += 1;
-        out.push(byte);
-        Ok(())
+        if distance == 1 {
+            out.resize(out.len() + length, *out.last().unwrap());
+            return;
+        }
+        let start = out.len() - distance;
+        let mut available = distance;
+        while length != 0 {
+            let copied = length.min(available);
+            out.extend_from_within(start..start + copied);
+            available += copied;
+            length -= copied;
+        }
     }
-    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
-        let mut out = Vec::new();
-        for &byte in bytes {
+
+    fn decode(&mut self, mut input: &[u8], out: &mut Vec<u8>) -> Result<(), String> {
+        let [decoded, encoded, ..] = self.header.unwrap();
+        let limit = decoded.saturating_sub(self.produced) as usize;
+        while let Some((&byte, next)) = input.split_first() {
             if self.literal != 0 {
-                self.emit(byte, &mut out)?;
-                self.literal -= 1;
-            } else if let Some(first) = self.match_first.take() {
-                let distance = (((first & 127) as u32) << 4) | (byte as u32 >> 4);
-                let length = byte & 15;
-                if distance == 0 || distance > self.produced || length == 0 {
+                let length = input.len().min(usize::from(self.literal));
+                let copied = length.min(limit - out.len());
+                out.extend_from_slice(&input[..copied]);
+                self.literal -= copied as u8;
+                self.consumed += copied as u32;
+                if copied != length {
+                    return Err("LZ output exceeds declared size".into());
+                }
+                input = &input[length..];
+                continue;
+            }
+            if let Some(first) = self.match_first.take() {
+                let distance = usize::from(first & 127) << 4 | usize::from(byte >> 4);
+                let length = usize::from(byte & 15);
+                if distance == 0 || distance > self.produced as usize + out.len() || length == 0 {
                     return Err("invalid method-4 back reference".into());
                 }
-                for _ in 0..length {
-                    let b = self.history[(self.produced - distance) as usize & 2047];
-                    self.emit(b, &mut out)?;
+                let allowed = length.min(limit - out.len());
+                self.copy_match(out, distance, allowed);
+                if allowed != length {
+                    return Err("LZ output exceeds declared size".into());
                 }
             } else if byte == 0 {
                 return Err("zero method-4 literal run".into());
@@ -68,15 +97,33 @@ impl Lz {
                 self.match_first = Some(byte);
             }
             self.consumed += 1;
+            input = next;
         }
-        if self.consumed == self.header.unwrap()[1]
+        if self.consumed == encoded
             && (self.literal != 0
                 || self.match_first.is_some()
-                || self.produced != self.header.unwrap()[0])
+                || self.produced + out.len() as u32 != decoded)
         {
             return Err("truncated LZ token or wrong decoded size".into());
         }
-        Ok(out)
+        Ok(())
+    }
+
+    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(bytes.len());
+        let result = self.decode(bytes, &mut out);
+        self.produced += out.len() as u32;
+        if !out.is_empty() {
+            if self.history.len() < Self::HISTORY_BYTES {
+                self.history.resize(Self::HISTORY_BYTES, 0);
+            }
+            let keep = &out[out.len().saturating_sub(Self::HISTORY_BYTES)..];
+            let start = (self.produced as usize - keep.len()) % Self::HISTORY_BYTES;
+            let first = keep.len().min(Self::HISTORY_BYTES - start);
+            self.history[start..start + first].copy_from_slice(&keep[..first]);
+            self.history[..keep.len() - first].copy_from_slice(&keep[first..]);
+        }
+        result.map(|()| out)
     }
 }
 
