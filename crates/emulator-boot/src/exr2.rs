@@ -256,6 +256,7 @@ fn connect_sensor(
             "options": {
                 "pixel_clock_hz": radiometry.pixel_clock_hz,
                 "mode_change_frames": radiometry.mode_change_frames,
+                "synced_modes": radiometry.synced_modes,
                 "preview_field": preview_field,
                 "shutter": radiometry.shutter,
                 "curtains": radiometry.curtains,

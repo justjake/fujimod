@@ -161,13 +161,17 @@ impl ContactCam {
                 .drive
                 .is_some_and(|d| self.options.release_drives.contains(&d))
         {
-            if self.state.run < self.latch() || self.state.release_due.is_some() {
-                return Err("contact cam release input outside its latch".into());
+            if self.state.release_due.is_some() {
+                return Err("contact cam release input during its release".into());
             }
-            self.state.release_due = Some(
-                now.checked_add(self.options.release_ticks)
-                    .ok_or("contact cam deadline overflow")?,
-            );
+            // A cam away from its latch has nothing to release: X-E2S card 62
+            // fired the release with the cam charged and pin 6 stayed closed.
+            if self.state.run >= self.latch() {
+                self.state.release_due = Some(
+                    now.checked_add(self.options.release_ticks)
+                        .ok_or("contact cam deadline overflow")?,
+                );
+            }
         }
         self.state.release_level = level;
         let drive = self.drive()?;

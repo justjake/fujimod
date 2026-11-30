@@ -3991,6 +3991,7 @@ class HardwareRadiometry(TypedDict, total=False):
     saturation_lux_seconds: Required[int]
     shutter: NotRequired[HardwareShutter | None]
     shutter_output: Required[int]
+    synced_modes: NotRequired[list[int]]
     ticks_per_second: Required[int]
     white_luminance: Required[int]
 
@@ -4641,6 +4642,7 @@ type NativeImageCombinationInputsClockKind = Literal["throughput"]
 
 class NativeImageInputInputsClock(TypedDict, total=False):
     companion_secondary: Required[bool]
+    gate_start_edges: NotRequired[bool]
     mode: Required[NativeImageInputInputsClockMode]
     secondary: Required[bool]
     source: Required[NativeImageInputInputsClockSource]

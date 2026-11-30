@@ -42,6 +42,10 @@ pub trait Controls: Send {
     fn edge_at_raw_readout_end(&self) -> bool {
         false
     }
+    /// Whether frames are still withheld after a drive-mode change.
+    fn syncing(&self) -> bool {
+        false
+    }
     /// Guest ticks for a span of sensor pixel clocks, when the sensor drives
     /// a frame clock. Receiver comparators place their points with it.
     fn pixel_clock_ticks(&self, _clocks: u64) -> Option<u64> {
@@ -183,6 +187,9 @@ impl Sensor {
         projection: fujimod_emulator_image_formation::optics::Projection,
     ) {
         self.projection = Some(projection);
+    }
+    pub fn syncing(&self) -> bool {
+        self.controls.as_ref().is_some_and(|c| c.syncing())
     }
     pub fn edge_at_raw_readout_end(&self) -> bool {
         self.controls
@@ -688,6 +695,7 @@ mod tests {
                             shutter: None,
                             rolling_references: vec![],
                             mode_change_frames: 0,
+                            synced_modes: vec![],
                             preview_field: None,
                             curtains: None,
                         },

@@ -233,6 +233,7 @@ fn phase_clock_coalesces_irqs_but_preserves_physical_edges() {
         },
         secondary: true,
         companion_secondary: true,
+        gate_start_edges: false,
     });
     let w = input_wiring();
     let edges = w.edges.clone();
@@ -275,6 +276,7 @@ fn another_source_joins_the_scan_edge_and_command_dma_does_not_pause_it() {
         },
         secondary: true,
         companion_secondary: true,
+        gate_start_edges: false,
     });
     let w = input_wiring();
     let edges = w.edges.clone();
@@ -339,6 +341,7 @@ fn physical_sensor_latch_and_both_input_sources_share_one_edge() {
         source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
         secondary: true,
         companion_secondary: true,
+        gate_start_edges: false,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -357,8 +360,14 @@ fn physical_sensor_latch_and_both_input_sources_share_one_edge() {
     assert_eq!(*edges.lock().unwrap(), [frames.lock().unwrap().edge; 2]);
     assert!(frames.lock().unwrap().edge.unwrap().index > edge.index);
 }
-#[test]
-fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
+/// A one-pixel X-Trans sensor that withholds two frames after a drive-mode
+/// change, except on entering `synced_modes`.
+fn drive_mode_sensor(
+    synced_modes: Vec<u8>,
+) -> (
+    fujimod_emulator_parts_sensor::sensor::Sensor,
+    std::sync::Arc<std::sync::Mutex<fujimod_emulator_imaging::scene::SensorFrames>>,
+) {
     use fujimod_emulator_imaging::exposure::{Calibration, Exposure};
     use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
     use std::sync::{Arc, Mutex};
@@ -389,6 +398,7 @@ fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
                         shutter: None,
                         rolling_references: vec![],
                         mode_change_frames: 2,
+                        synced_modes,
                         preview_field: None,
                         curtains: None,
                     },
@@ -407,6 +417,12 @@ fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
             iris,
         )
         .unwrap();
+    (sensor, frames)
+}
+#[test]
+fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
+    use std::sync::{Arc, Mutex};
+    let (mut sensor, frames) = drive_mode_sensor(vec![]);
     sensor.command(&[0x81, 0, 0xec, 0, 0, 0, 0, 0]).unwrap();
     let mut w = input_wiring();
     w.frame_period = Some(Arc::new(Mutex::new(10)));
@@ -419,6 +435,7 @@ fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
         source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
         secondary: false,
         companion_secondary: false,
+        gate_start_edges: false,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -438,6 +455,51 @@ fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
     let edge = frames.lock().unwrap().edge.unwrap();
     assert_eq!(edges.lock().unwrap()[0], Some(edge));
     assert_eq!(h.irqs, [(0, 39), (0, 40)]);
+}
+#[test]
+fn a_gate_turning_on_starts_a_synced_sensor_frame() {
+    // X-E2S card 62 (camera, 1/15): after the still-prep switch (sensor
+    // register 0 = 0x2d, then 0x2c) irq 41 followed the source-1 selection
+    // (0xfff1038c = 0x10002) by 0.02 ms, and again 0.02 ms after the next
+    // selection at 38.96 ms, then every frame period from there. The
+    // live-view restart 109 ms before (0xed, 0xec) withheld its frames.
+    use std::sync::{Arc, Mutex};
+    let input = |synced_modes: Vec<u8>| {
+        let (mut sensor, _) = drive_mode_sensor(synced_modes);
+        for mode in [0xec, 0xed, 0xec, 0x2d, 0x2c] {
+            sensor.command(&[0x81, 0, mode, 0, 0, 0, 0, 0]).unwrap();
+        }
+        let mut w = input_wiring();
+        w.frame_period = Some(Arc::new(Mutex::new(10)));
+        w.sensor = Some(sensor);
+        let edges = w.edges.clone();
+        let mut o = input_options();
+        o.sensor_period_ticks = Some(100);
+        o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+            mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+            source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+            secondary: true,
+            companion_secondary: true,
+            gate_start_edges: true,
+        });
+        let mut d = ImageInput::new(o, w).unwrap();
+        let mut h = TestHost::new();
+        write(&mut d, &mut h, 0xfff10048, 1);
+        advance(&mut d, &mut h, 3);
+        write(&mut d, &mut h, 0xfff1038c, 0x10002);
+        (d, h, edges)
+    };
+    let (mut d, mut h, edges) = input(vec![0x2c]);
+    assert_eq!(h.irqs, [(1, 41)]);
+    assert_eq!(edges.lock().unwrap()[1].unwrap().tick, 3);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 12);
+    assert_eq!(h.irqs, [(1, 41)]);
+    advance(&mut d, &mut h, 13);
+    assert_eq!(h.irqs, [(1, 41), (1, 41), (0, 40)]);
+    // A mode that acquires sync starts no frame when the gate turns on.
+    let (_, h, _) = input(vec![]);
+    assert!(h.irqs.is_empty());
 }
 #[test]
 fn register_sources_can_explicitly_follow_a_synthetic_sensor_without_input_enable() {
@@ -470,6 +532,7 @@ fn register_sources_can_explicitly_follow_a_synthetic_sensor_without_input_enabl
         source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
         secondary: true,
         companion_secondary: false,
+        gate_start_edges: false,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -522,6 +585,7 @@ fn explicit_sensor_clock_refuses_missing_sources_and_unused_periodic_fields() {
         source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
         secondary: true,
         companion_secondary: false,
+        gate_start_edges: false,
     });
     assert!(ImageInput::new(options, input_wiring()).is_err());
     assert!(
@@ -1364,6 +1428,7 @@ fn source_mask_clock_keeps_line_geometry_out_of_the_frame_period() {
         },
         secondary: true,
         companion_secondary: true,
+        gate_start_edges: false,
     });
     let mut d = ImageInput::new(o, input_wiring()).unwrap();
     let mut h = TestHost::new();
@@ -1414,6 +1479,7 @@ fn physical_scan_period_changes_phase_edges_without_host_observation_effects() {
         },
         secondary: true,
         companion_secondary: true,
+        gate_start_edges: false,
     });
     let period = std::sync::Arc::new(std::sync::Mutex::new(10));
     let mut w = input_wiring();
@@ -1597,6 +1663,7 @@ fn record_phase_has_an_independent_register_gated_frame_edge() {
         },
         secondary: true,
         companion_secondary: true,
+        gate_start_edges: false,
     });
     let mut d = ImageInput::new(o, input_wiring()).unwrap();
     write(&mut d, &mut h, 0xfff10048, 1);
@@ -1656,6 +1723,7 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
             shutter: None,
             rolling_references: vec![],
             mode_change_frames: 0,
+            synced_modes: vec![],
             preview_field: None,
             curtains: Some(fujimod_emulator_parts_sensor::xtrans16::Curtains {
                 first_output: 0,
@@ -1696,6 +1764,7 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
         source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
         secondary: false,
         companion_secondary: false,
+        gate_start_edges: false,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
