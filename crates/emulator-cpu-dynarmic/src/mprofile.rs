@@ -95,13 +95,13 @@ pub(super) struct Registers {
 impl Registers {
     pub(super) fn native_fields(state: &Cell<Self>) -> ffi::DynarmicMProfileRegisters {
         let registers = state.as_ptr();
-        // The JIT reads these fields on the same thread. The register bank
+        // The JIT accesses these fields on the CPU thread. The register bank
         // is boxed and outlives the JIT, so the addresses stay valid.
         unsafe {
             ffi::DynarmicMProfileRegisters {
                 ipsr: std::ptr::addr_of!((*registers).ipsr),
                 control: std::ptr::addr_of!((*registers).control),
-                primask: std::ptr::addr_of!((*registers).primask),
+                primask: std::ptr::addr_of_mut!((*registers).primask),
             }
         }
     }
@@ -241,6 +241,12 @@ impl Core {
             && matches!(second as u8, 5 | 16)
         {
             return ffi::ThumbBatchInstruction::SystemRead;
+        }
+        if cfg!(target_arch = "aarch64")
+            && (matches!(first, 0xb662 | 0xb672)
+                || first & 0xfff0 == 0xf380 && second == 0x8810 && !matches!(first & 15, 13 | 15))
+        {
+            return ffi::ThumbBatchInstruction::PrimaskWrite;
         }
         let load = first & 0x0010 != 0;
         let base = first & 0xf;
@@ -590,6 +596,10 @@ impl Core {
                     if let Some(exit) = handle_exit(exit, &mut observe_exit)? {
                         return Ok(exit);
                     }
+                    recheck = true;
+                    continue;
+                }
+                if status == ffi::DynarmicExitReason::MProfileRecheck {
                     recheck = true;
                     continue;
                 }

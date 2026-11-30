@@ -15,6 +15,7 @@ pub enum DynarmicExitReason {
     Breakpoint = 8,
     Error = 9,
     Replay = 10,
+    MProfileRecheck = 11,
 }
 
 #[repr(C)]
@@ -24,6 +25,7 @@ pub enum ThumbBatchInstruction {
     SingleAccess,
     MultiAccess,
     SystemRead,
+    PrimaskWrite,
 }
 
 // Layout shared with Dynarmic's ARM64 TimedRead32Cache.
@@ -60,7 +62,7 @@ impl DynarmicDirectRead {
 pub struct DynarmicMProfileRegisters {
     pub ipsr: *const u32,
     pub control: *const u32,
-    pub primask: *const u32,
+    pub primask: *mut u32,
 }
 
 #[repr(C)]

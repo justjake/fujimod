@@ -19,6 +19,7 @@ typedef enum DynarmicExitReason {
     DYNARMIC_EXIT_REASON_BREAKPOINT = 8,
     DYNARMIC_EXIT_REASON_ERROR = 9,
     DYNARMIC_EXIT_REASON_REPLAY = 10,
+    DYNARMIC_EXIT_REASON_MPROFILE_RECHECK = 11,
 } DynarmicExitReason;
 
 typedef enum ThumbBatchInstruction {
@@ -27,12 +28,13 @@ typedef enum ThumbBatchInstruction {
     THUMB_BATCH_SINGLE_ACCESS,
     THUMB_BATCH_MULTI_ACCESS,
     THUMB_BATCH_SYSTEM_READ,
+    THUMB_BATCH_PRIMASK_WRITE,
 } ThumbBatchInstruction;
 
 typedef struct {
     const uint32_t* ipsr;
     const uint32_t* control;
-    const uint32_t* primask;
+    uint32_t* primask;
 } DynarmicMProfileRegisters;
 
 typedef struct DynarmicCallbacks {

@@ -1838,7 +1838,9 @@ impl Core {
                 message: "execution fault on unmapped code page".into(),
             }),
             ffi::DynarmicExitReason::Breakpoint => Ok(Exit::Stopped),
-            ffi::DynarmicExitReason::Error | ffi::DynarmicExitReason::Replay => {
+            ffi::DynarmicExitReason::Error
+            | ffi::DynarmicExitReason::Replay
+            | ffi::DynarmicExitReason::MProfileRecheck => {
                 Err(ExecutionError::Backend("dynarmic execution error".into()))
             }
         }
@@ -3248,6 +3250,59 @@ mod tests {
         run(true);
         assert_eq!(cpu.shared.inline_page(DATA), cached);
         monitors.lock().unwrap().end_write_watch_window();
+    }
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
+    fn thumb_primask_updates_recheck_on_the_next_instruction() {
+        for control in [0u32, 1] {
+            let cpu = Core::new(Model::CortexM4).unwrap();
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            cpu.write_register(
+                Register::Arm32(arm::Register::Control),
+                &control.to_le_bytes(),
+            )
+            .unwrap();
+            // CPSID i; CPSID i; MSR PRIMASK,r0; CPSIE i; MOVS r2,#7.
+            let code = [0xb672u16, 0xb672, 0xf380, 0x8810, 0xb662, 0x2207];
+            cpu.write_memory(
+                0x1000,
+                &code
+                    .into_iter()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            cpu.set_reg(0, 0);
+            let mut checks = Vec::new();
+            cpu.run_mprofile_batch(
+                Run {
+                    begin: 0x1001,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(5),
+                },
+                &mut |observation| {
+                    if let MProfileObservation::Recheck { pc } = observation {
+                        let mut mask = [0; 4];
+                        cpu.read_register(Register::Arm32(arm::Register::Primask), &mut mask)
+                            .unwrap();
+                        checks.push((pc, u32::from_le_bytes(mask)));
+                    }
+                    Ok(MProfileAction::Execute)
+                },
+            )
+            .unwrap();
+            let expected: &[(u32, u32)] = if control == 0 {
+                &[(0x1002, 1), (0x1008, 0)]
+            } else {
+                &[]
+            };
+            assert_eq!(checks, expected);
+            assert_eq!(cpu.instruction_progress(), Some(5));
+            assert_eq!(cpu.reg(15), 0x100c);
+            assert_eq!(cpu.reg(2), 7);
+        }
     }
 
     #[test]
