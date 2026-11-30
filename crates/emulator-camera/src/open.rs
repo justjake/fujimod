@@ -912,7 +912,7 @@ pub(crate) fn construct(
     let mut camera = boot::open_request(
         resolved.clone(),
         boot::Request {
-            update: boot::FirmwareFile::Bytes(files.update),
+            update: boot::FirmwareFile::Measured(files.update),
             boot_rom: files.boot_rom.map(boot::FirmwareFile::Bytes),
             nand: None,
             settings: None,

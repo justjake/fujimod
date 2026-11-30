@@ -131,9 +131,7 @@ pub struct LibraryFirmware {
 /// The catalog-named files of one firmware, decoded in memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirmwareFiles {
-    pub update: Vec<u8>,
-    /// SHA-256 of `update`.
-    pub update_sha256: String,
+    pub update: firmware_file::FirmwareBytes,
     /// The boot ROM, for a start that runs it.
     pub boot_rom: Option<Vec<u8>>,
     /// SHA-256 of `boot_rom`.
@@ -378,7 +376,7 @@ impl Library {
                 record.path.display()
             ))
         })?;
-        let (update, update_sha256) = self.update(record, source, update_identity, firmware_id)?;
+        let update = self.update(record, source, update_identity, firmware_id)?;
         let (boot_rom, boot_rom_sha256) = if boot_rom {
             let boot_identity = firmware.boot_rom.as_ref().ok_or_else(|| {
                 LibraryError::Missing(format!("firmware {firmware_id} has no boot ROM identity"))
@@ -390,7 +388,6 @@ impl Library {
         };
         Ok(FirmwareFiles {
             update,
-            update_sha256,
             boot_rom,
             boot_rom_sha256,
         })
@@ -408,14 +405,13 @@ impl Library {
         let update_identity = firmware.update.as_ref().ok_or_else(|| {
             LibraryError::Missing(format!("firmware {firmware_id} has no update identity"))
         })?;
-        let update_bytes = read_input(update)?;
-        let update_sha256 = digest(&update_bytes);
-        if update_bytes.len() as u64 != update_identity.size
-            || update_sha256 != update_identity.sha256
+        let update_bytes = firmware_file::FirmwareBytes::new(read_input(update)?);
+        if update_bytes.bytes().len() as u64 != update_identity.size
+            || update_bytes.sha256() != update_identity.sha256
         {
             return Err(LibraryError::Mismatch {
                 path: update.to_owned(),
-                sha256: update_sha256,
+                sha256: update_bytes.sha256().to_owned(),
                 kind: "stock update",
                 firmware: firmware_id.into(),
             });
@@ -443,7 +439,6 @@ impl Library {
         };
         Ok(FirmwareFiles {
             update: update_bytes,
-            update_sha256,
             boot_rom,
             boot_rom_sha256,
         })
@@ -521,18 +516,17 @@ impl Library {
         source: &Source,
         catalog: &ContentIdentity,
         firmware: &str,
-    ) -> Result<(Vec<u8>, String), LibraryError> {
+    ) -> Result<firmware_file::FirmwareBytes, LibraryError> {
         let (path, bytes) = self.read_source(record, source, "stock update", firmware)?;
-        let sha256 = digest(&bytes);
-        if bytes.len() as u64 != catalog.size || sha256 != catalog.sha256 {
+        if bytes.bytes().len() as u64 != catalog.size || bytes.sha256() != catalog.sha256 {
             return Err(LibraryError::Mismatch {
                 path,
-                sha256,
+                sha256: bytes.sha256().to_owned(),
                 kind: "stock update",
                 firmware: firmware.into(),
             });
         }
-        Ok((bytes, sha256))
+        Ok(bytes)
     }
 
     /// Read the boot ROM any record holds for the catalog's content hash.
@@ -551,7 +545,7 @@ impl Library {
         let rom = record.boot_rom.as_ref().expect("selected boot ROM record");
         let (path, captured) = self.read_source(record, &rom.source, "boot ROM", firmware)?;
         let bytes = capture(
-            &captured,
+            captured.bytes(),
             rom.content.size,
             &rom.content.sha256,
             &path,
@@ -576,7 +570,7 @@ impl Library {
         source: &Source,
         kind: &'static str,
         firmware: &str,
-    ) -> Result<(PathBuf, Vec<u8>), LibraryError> {
+    ) -> Result<(PathBuf, firmware_file::FirmwareBytes), LibraryError> {
         let path = self.source_path(record, source)?;
         let bytes = firmware_file::read_encoded(&path, source.size).map_err(|message| {
             LibraryError::Input {
@@ -584,28 +578,31 @@ impl Library {
                 message,
             }
         })?;
-        let stored = digest(&bytes);
-        if bytes.len() as u64 != source.size || stored != source.sha256 {
+        let stored = firmware_file::FirmwareBytes::new(bytes);
+        if stored.bytes().len() as u64 != source.size || stored.sha256() != source.sha256 {
             return Err(LibraryError::Mismatch {
                 path,
-                sha256: stored,
+                sha256: stored.sha256().to_owned(),
                 kind,
                 firmware: firmware.into(),
             });
         }
         match (&source.compression, &source.original) {
-            (None, None) => Ok((path, bytes)),
+            (None, None) => Ok((path, stored)),
             (Some(method), Some(original)) if method == "zstd" => {
-                let decoded =
-                    firmware_file::decode(bytes).map_err(|message| LibraryError::Input {
+                let decoded = firmware_file::decode(stored.into_bytes()).map_err(|message| {
+                    LibraryError::Input {
                         path: path.clone(),
                         message,
-                    })?;
-                let sha256 = digest(&decoded);
-                if decoded.len() as u64 != original.size || sha256 != original.sha256 {
+                    }
+                })?;
+                let decoded = firmware_file::FirmwareBytes::new(decoded);
+                if decoded.bytes().len() as u64 != original.size
+                    || decoded.sha256() != original.sha256
+                {
                     return Err(LibraryError::Mismatch {
                         path,
-                        sha256,
+                        sha256: decoded.sha256().to_owned(),
                         kind,
                         firmware: firmware.into(),
                     });
