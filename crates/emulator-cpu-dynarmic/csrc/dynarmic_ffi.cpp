@@ -775,9 +775,7 @@ void dynarmic_enable_thumb_access_fusion(DynarmicInstance* inst) {
 }
 
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled) {
-#if defined(__aarch64__)
     inst->jit->ObserveStores(enabled);
-#endif
 }
 
 uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst) {
@@ -790,12 +788,7 @@ uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst) {
 }
 
 void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard) {
-#if defined(__aarch64__)
     inst->jit->SetStoreGuard(guard);
-#else
-    (void)inst;
-    (void)guard;
-#endif
 }
 
 void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values) {
