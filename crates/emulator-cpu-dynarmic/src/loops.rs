@@ -1,7 +1,7 @@
 //! Run-limit bounded fast-forward of ARM loops.
 use super::{Core, NativeAccess, ffi};
 use fujimod_emulator_cpu::{
-    Access, Cpu, Hook, arm, armv7a,
+    Access, Cpu, Hook, HookRange, arm, armv7a,
     loop_proof::{
         self, DoublewordCopyLoop, Isa, Proof, RegisterLoop, ShiftCountLoop, State, WordFillLoop,
     },
@@ -81,13 +81,20 @@ impl Core {
         let Some(start) = loop_proof::loop_start(Isa::A32, address, word) else {
             return Ok(false);
         };
+        // The skipped entries are the loop's own instructions: an observer
+        // of other instructions sees none of them.
         let observer = self.scheduler_hook.get().map(|hook| hook.key);
+        let last = address + 3;
         if self.shared.observers.borrow().iter().any(|&(id, hook)| {
             Some(id) != observer
-                && matches!(
-                    hook,
-                    Hook::Instruction { .. } | Hook::Memory { read: true, .. }
-                )
+                && match hook {
+                    Hook::Instruction {
+                        range: HookRange::Inclusive { begin, end },
+                        ..
+                    } => begin <= last && start <= end,
+                    Hook::Instruction { .. } | Hook::Memory { read: true, .. } => true,
+                    _ => false,
+                }
         }) {
             return Ok(false);
         }
@@ -235,11 +242,10 @@ impl Core {
     ) -> Option<(State, u64)> {
         let (source, destination) = proof.addresses(&before);
         let width = DoublewordCopyLoop::WIDTH;
-        if (source | destination) as usize & (width - 1) != 0
-            || self.shared.observe_exclusive_stores.get()
-        {
+        if (source | destination) as usize & (width - 1) != 0 {
             return None;
         }
+        let destination_address = destination;
         let source_page = self.shared.inline_page(source);
         let destination_page = self.shared.inline_page(destination);
         if source_page.is_null() || destination_page.is_null() || destination_page.addr() & 1 != 0 {
@@ -265,9 +271,13 @@ impl Core {
                 source.add(last).cast::<[u8; 8]>().read()
             }))
         })?;
+        let reported = self.reported_span(destination_address, destination, advanced.bytes)?;
         // The approved inline pages cover the complete span. The writable
         // entry is already dirty and excludes code and page-table watches.
         unsafe { std::ptr::copy_nonoverlapping(source, destination, advanced.bytes) };
+        if let Some(canonical) = reported {
+            self.shared.note_guest_store(canonical, advanced.bytes);
+        }
         Some((advanced.state, advanced.entries))
     }
 
@@ -278,7 +288,7 @@ impl Core {
         remaining: u64,
     ) -> Option<(State, u64)> {
         let address = proof.address(&before);
-        if address & 3 != 0 || self.shared.observe_exclusive_stores.get() {
+        if address & 3 != 0 {
             return None;
         }
         let page = self.shared.inline_page(address);
@@ -292,10 +302,29 @@ impl Core {
         // marked it dirty, and excludes watched code and translation tables.
         // The owner's exact window ends before another core or device runs.
         let words = unsafe { page.add(offset).cast::<u32>() };
+        let reported = self.reported_span(address, words.cast(), advanced.words * 4)?;
         let value = advanced.value.to_le();
         for index in 0..advanced.words {
             unsafe { words.add(index).write(value) };
         }
+        if let Some(canonical) = reported {
+            self.shared.note_guest_store(canonical, advanced.words * 4);
+        }
         Some((advanced.state, advanced.entries))
+    }
+
+    /// While a reservation is live, each store of an accelerated loop reaches
+    /// the exclusive domain: one report of the whole span clears the same
+    /// reservations as the single stores. `Some(None)` when none is live.
+    fn reported_span(&self, address: u32, pointer: *mut u8, bytes: usize) -> Option<Option<u64>> {
+        if !self.shared.observe_exclusive_stores.get() {
+            return Some(None);
+        }
+        match self.shared.native_page(address, bytes, Access::Write) {
+            Some((_, NativeAccess::Ram(checked, canonical))) if checked == pointer => {
+                Some(Some(canonical))
+            }
+            _ => None,
+        }
     }
 }

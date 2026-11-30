@@ -7216,6 +7216,67 @@ mod tests {
     }
 
     #[test]
+    fn a_word_fill_outside_watched_entries_clears_live_reservations() {
+        let mut entries = Entries {
+            cpu: std::ptr::null(),
+            seen: vec![],
+            stop_at: None,
+        };
+        let (cpu, monitors, owner, peer) = owned_exclusive_core(&[
+            0xe480_1004, // str r1, [r0], #4
+            0xe252_2001, // subs r2, r2, #1
+            0x1aff_fffc, // bne 0x1000
+            0xeaff_fffe, // b .
+        ]);
+        entries.cpu = &cpu;
+        let watch = |entries: &mut Entries, pc| unsafe {
+            cpu.install_hook(Hook::Instruction {
+                callback: record_entry,
+                data: (entries as *mut Entries).cast(),
+                range: HookRange::Inclusive { begin: pc, end: pc },
+            })
+        };
+        let fill = || {
+            for (reg, value) in [0x2000u32, 0x5a5a_5a5a, 32].into_iter().enumerate() {
+                cpu.write_register(arm::CORE[reg], &value.to_le_bytes())
+                    .unwrap();
+            }
+            {
+                let mut monitors = monitors.lock().unwrap();
+                monitors.load(peer, 0x2040, 4);
+                monitors.load(owner, 0x3000, 4);
+            }
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(97),
+            })
+            .unwrap();
+            let mut filled = [0; 132];
+            cpu.read_memory(0x2000, &mut filled).unwrap();
+            assert!(filled[..128].iter().all(|&byte| byte == 0x5a));
+            assert_eq!(filled[128..], [0; 4]);
+            assert_eq!(cpu.reg(15), 0x100c);
+            let monitors = monitors.lock().unwrap();
+            assert_eq!(monitors.reservation(peer), None);
+            assert!(monitors.reservation(owner).is_some());
+        };
+        watch(&mut entries, 0x100c).unwrap();
+        fill();
+        let skipped = cpu.loops.skipped.get();
+        assert!(skipped > 0);
+        assert_eq!(entries.seen, [0x100c]);
+        // A watched entry inside the loop sees every iteration.
+        watch(&mut entries, 0x1004).unwrap();
+        entries.seen.clear();
+        fill();
+        assert_eq!(cpu.loops.skipped.get(), skipped);
+        assert_eq!(entries.seen.len(), 33);
+    }
+
+    #[test]
     fn stopping_before_a_watched_entry_leaves_it_to_the_next_run() {
         let mut entries = Entries {
             cpu: std::ptr::null(),
