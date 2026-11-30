@@ -298,6 +298,18 @@ pub struct SdSlotCard {
     pub card: SdCardInput,
     /// Base of the SD host whose slot holds the card.
     pub host_base: u64,
+    /// Whether the card is in the slot at power-on. Omitted, true. An empty
+    /// slot keeps its SD host, and a run's card for that slot fills it.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub present: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(value: &bool) -> bool {
+    *value
 }
 
 /// Refresh-rate level the DRAM device reports to its controller.

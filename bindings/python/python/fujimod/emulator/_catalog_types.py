@@ -5977,6 +5977,7 @@ class ResetSdCardInput(TypedDict, total=False):
 class ResetSdSlotCard(TypedDict, total=False):
     card: Required[ResetSdCardInput]
     host_base: Required[int]
+    present: NotRequired[bool]
 
 
 class ResetSelect(TypedDict, total=False):

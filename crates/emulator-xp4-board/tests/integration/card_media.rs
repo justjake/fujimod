@@ -70,3 +70,27 @@ fn undeclared_host_capacity_mismatch_and_double_source_refuse() {
             .is_err()
     );
 }
+
+#[test]
+fn a_host_declared_card_absent_reports_open_contacts_and_refuses_preloads() {
+    let absent = |card_absent: Option<bool>| {
+        let mut v = definition(0x800000);
+        if let Some(card_absent) = card_absent {
+            v["sd_hosts"][0]["card_absent"] = json!(card_absent);
+        }
+        v
+    };
+    let present = |v: Value| {
+        open(v, vec![], vec![]).unwrap().state("xp4-sd")["host"]["card"]["present"].clone()
+    };
+    // An omitted `card_absent` keeps the card in its slot, as before.
+    assert_eq!(present(absent(None)), json!(true));
+    assert_eq!(present(absent(Some(false))), json!(true));
+    assert_eq!(present(absent(Some(true))), json!(false));
+    let medium = open(absent(None), vec![], vec![])
+        .unwrap()
+        .card_medium(0)
+        .unwrap();
+    assert!(open(absent(Some(true)), vec![], vec![(0, medium)]).is_err());
+    assert!(open(absent(Some(true)), vec![("A".into(), vec![1])], vec![]).is_err());
+}

@@ -962,9 +962,6 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
         ],
     )?;
     options.actions.refuse("application-profile", false, true)?;
-    if options.cards.sd_card_2.is_some() {
-        return Err("an application-profile start has one SD card slot".into());
-    }
     let resolved = options.resolved.clone();
     let card = Boot::card(&options.cards.first());
     if !card.present || card.write_protected {
@@ -975,6 +972,7 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
         plan: options.application_plan.clone(),
         card_image: card.image,
         card_files: card.files,
+        second_card: options.cards.sd_card_2.as_ref().map(Boot::card),
         camera_settings: options.settings.clone(),
         discovery: run.discovery,
         quantum: run.quantum,

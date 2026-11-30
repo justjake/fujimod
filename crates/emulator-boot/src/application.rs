@@ -28,6 +28,9 @@ pub struct Startup {
     pub quantum: Option<usize>,
     pub card_image: Option<PathBuf>,
     pub card_files: Vec<(String, crate::media::CardFile)>,
+    /// The run's card for SD slot 2, which fills the body's second SD host
+    /// (XP4); `None` leaves that slot as the catalog declares it.
+    pub second_card: Option<crate::media::CardInsert>,
     /// Settings to place in the plan's NOR journal before boot (XP4); empty places nothing.
     pub camera_settings: BTreeMap<String, String>,
 }
@@ -658,6 +661,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                     flash,
                     card_files,
                     media,
+                    second_card: startup.second_card.as_ref(),
                     mode,
                     engine,
                     quantum,
@@ -672,6 +676,12 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 ..
             },
         ) => {
+            if startup.second_card.is_some() {
+                return Err(format!(
+                    "body {} has one SD card slot, not slot 2",
+                    body.body.id
+                ));
+            }
             if registers.len() != body.soc.processors.len() {
                 return Err(
                     "X-Processor Pro startup plan core count differs from the selected SoC".into(),
@@ -772,6 +782,7 @@ struct Xp4Inputs<'a> {
     flash: Option<Vec<u8>>,
     card_files: Vec<(String, Vec<u8>)>,
     media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
+    second_card: Option<&'a crate::media::CardInsert>,
     mode: Mode,
     engine: RunEngine,
     quantum: usize,
@@ -794,7 +805,10 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
             registers: registers.clone(),
         })
         .collect();
-    let definition = xp4::catalog::definition(resolved, inputs.registers, inputs.labels)?;
+    let mut definition = xp4::catalog::definition(resolved, inputs.registers, inputs.labels)?;
+    if let Some(card) = inputs.second_card {
+        second_slot(&mut definition, &resolved.reference.body.id, card)?;
+    }
     let rate: (u64, u64) = serde_json::from_value(definition["instructions_per_tick"].clone())
         .map_err(|error| format!("XP4 instruction rate: {error}"))?;
     let rate = fujimod_catalog_configuration::RunInstructionRate {
@@ -832,6 +846,26 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
         xp4::shared::DeviceSpace::Declared,
     )
     .map(|(session, _)| session)
+}
+
+/// The run's card for SD slot 2 fills the second SD host of an XP4 board
+/// definition, as on XP5; without one the slot stays as the catalog declares it.
+fn second_slot(
+    definition: &mut Value,
+    body: &str,
+    card: &crate::media::CardInsert,
+) -> Result<(), String> {
+    if card.image.is_some() || !card.files.is_empty() || card.write_protected {
+        return Err(
+            "a card in SD slot 2 is an empty writable card on XP4; images and files go in slot 1"
+                .into(),
+        );
+    }
+    let host = definition["sd_hosts"]
+        .get_mut(1)
+        .ok_or_else(|| format!("body {body} has one SD card slot, not slot 2"))?;
+    host["card_absent"] = json!(!card.present);
+    Ok(())
 }
 
 /// A `--card-image` file and the medium read from it, before the caller's files were merged.
@@ -893,6 +927,29 @@ mod tests {
         fs::File,
         io::{Read, Seek, SeekFrom, Write},
     };
+
+    #[test]
+    fn a_run_card_for_slot_two_fills_the_second_sd_host_only() {
+        let hosts = || json!({"sd_hosts": [{"card_absent": false}, {"card_absent": true}]});
+        let mut filled = hosts();
+        let card = crate::media::CardInsert::default();
+        second_slot(&mut filled, "xt3", &card).unwrap();
+        assert_eq!(filled["sd_hosts"][0], hosts()["sd_hosts"][0]);
+        assert_eq!(filled["sd_hosts"][1], json!({"card_absent": false}));
+        let mut one = json!({"sd_hosts": [{"card_absent": false}]});
+        let error = second_slot(&mut one, "xe3", &card).unwrap_err();
+        assert_eq!(error, "body xe3 has one SD card slot, not slot 2");
+        let image = crate::media::CardInsert {
+            image: Some("card.img".into()),
+            ..Default::default()
+        };
+        assert!(second_slot(&mut hosts(), "xt3", &image).is_err());
+        let protected = crate::media::CardInsert {
+            write_protected: true,
+            ..Default::default()
+        };
+        assert!(second_slot(&mut hosts(), "xt3", &protected).is_err());
+    }
 
     fn sector_of(file: &mut File, lba: u64) -> Vec<u8> {
         let mut sector = vec![0; SECTOR];
@@ -1054,6 +1111,7 @@ mod shared_board_tests {
                 flash,
                 card_files: Vec::new(),
                 media: Vec::new(),
+                second_card: None,
                 mode: Mode::Strict,
                 engine: RunEngine::Unicorn,
                 quantum: 1000,
