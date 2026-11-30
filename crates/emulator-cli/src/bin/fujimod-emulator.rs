@@ -38,6 +38,8 @@ JSON (an argument starting with { or [). Relative paths inside resolve from that
 or the current directory for inline or standard-input JSON.\n\n\
 Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction-limit COUNT,\n\
 --status-every N (guest time), --output DIR, --screenshot PNG, --trace FILE [--trace-limit N],\n\
+--bus-trace FILE --bus-range ADDR:LEN[,ADDR:LEN...] [--bus-trace-limit N] (application startup),\n\
+--firmware-images DIR (application startup),\n\
 --load-snapshot FILE, --save-snapshot FILE, --save-nor FILE (XP4), --save-card FILE, --quantum N,\n\
 --mod MANIFEST...,\n\
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic, and for XP5\n\
@@ -118,6 +120,33 @@ struct TraceFlags {
     limit: Option<usize>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BusTraceFlags {
+    path: PathBuf,
+    ranges: Vec<(u64, u64)>,
+    limit: usize,
+}
+
+fn parse_bus_ranges(text: &str) -> Result<Vec<(u64, u64)>, String> {
+    text.split(',')
+        .map(|item| {
+            let invalid = || format!("--bus-range expects a nonempty ADDR:LEN range, got {item:?}");
+            let (address, length) = item.split_once(':').ok_or_else(invalid)?;
+            let number = |text: &str| match text.trim().strip_prefix("0x") {
+                Some(hex) => u64::from_str_radix(hex, 16),
+                None => text.trim().parse(),
+            };
+            let address = number(address).map_err(|_| invalid())?;
+            let length = number(length).map_err(|_| invalid())?;
+            let end = address
+                .checked_add(length)
+                .filter(|&end| end > address)
+                .ok_or_else(invalid)?;
+            Ok((address, end))
+        })
+        .collect()
+}
+
 /// The host-local flags of one run: its limits, outputs and debugging aids.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct RunFlags {
@@ -128,6 +157,8 @@ struct RunFlags {
     output: Option<String>,
     screenshot: Option<String>,
     trace: Option<TraceFlags>,
+    bus_trace: Option<BusTraceFlags>,
+    firmware_images: Option<String>,
     load_snapshot: Option<String>,
     save_snapshot: Option<String>,
     save_nor: Option<String>,
@@ -160,7 +191,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 24] = [
+const VALUED: [&str; 28] = [
     "--camera",
     "--actions",
     "--seconds",
@@ -171,6 +202,10 @@ const VALUED: [&str; 24] = [
     "--screenshot",
     "--trace",
     "--trace-limit",
+    "--bus-trace",
+    "--bus-range",
+    "--bus-trace-limit",
+    "--firmware-images",
     "--load-snapshot",
     "--save-snapshot",
     "--save-nor",
@@ -307,6 +342,20 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
         (None, Some(_)) => return Err("--trace-limit requires --trace".into()),
         (None, None) => None,
     };
+    let bus_limit = size(
+        "--bus-trace-limit",
+        number("--bus-trace-limit", take("--bus-trace-limit"))?,
+    )?;
+    run.bus_trace = match (take("--bus-trace"), take("--bus-range"), bus_limit) {
+        (Some(path), Some(ranges), limit) => Some(BusTraceFlags {
+            path: PathBuf::from(path),
+            ranges: parse_bus_ranges(&ranges)?,
+            limit: limit.unwrap_or(65_536),
+        }),
+        (None, None, None) => None,
+        _ => return Err("--bus-trace and --bus-range must be used together".into()),
+    };
+    run.firmware_images = take("--firmware-images");
     run.output = take("--output");
     run.screenshot = take("--screenshot");
     run.load_snapshot = take("--load-snapshot");
@@ -1006,8 +1055,9 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     });
     let trace_output = options.pc_trace();
     let cpu_backend = resolved.configuration.cpu_backend();
-    let policy =
-        options.execution_policy(trace_output.is_some() || cpu_backend == RunCpuBackend::Dynarmic);
+    let policy = options.execution_policy(
+        trace_output.is_some() || run.bus_trace.is_some() || cpu_backend == RunCpuBackend::Dynarmic,
+    );
     let mut patches = boot::patch::Schedule::from_path(options.path(&run.patch).as_deref(), &[])?;
     let scene = options
         .scene
@@ -1034,7 +1084,12 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             "power_input actions and --save-nor need an XP4 application-profile board".into(),
         );
     }
-    let mut started = boot::application::open(&resolved, request)?;
+    let firmware_images = options.path(&run.firmware_images);
+    let mut started = boot::application::open_with_firmware_images(
+        &resolved,
+        request,
+        firmware_images.as_deref(),
+    )?;
     let stubs = run
         .stubs
         .iter()
@@ -1070,7 +1125,18 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     let mut next_status = status_period.map(|_| start);
     let mut next_frame = output.as_ref().map(|_| start);
     let mut sequences = BTreeMap::new();
-    let mut state = started.run_with(instructions, duration, |board| {
+    let trace_file = if let Some(trace) = &run.bus_trace {
+        let boot::application::Board::Shared(session) = &started.board;
+        let file = std::fs::File::create_new(&trace.path)
+            .map_err(|error| format!("{}: {error}", trace.path.display()))?;
+        session
+            .board
+            .transaction_watch_begin(trace.ranges.clone(), trace.limit)?;
+        Some((io::BufWriter::new(file), &trace.ranges))
+    } else {
+        None
+    };
+    let result = started.run_with(instructions, duration, |board| {
         let (counts, now) = board.progress();
         let deadline =
             |delay| start.saturating_add(boot::host::duration_ticks(delay, board.ticks_per_second));
@@ -1127,7 +1193,25 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             .chain(next_key)
             .chain(next_power)
             .min())
-    })?;
+    });
+    if let Some((mut file, ranges)) = trace_file {
+        let boot::application::Board::Shared(session) = &started.board;
+        let batch = session.board.transaction_watch_end()?;
+        serde_json::to_writer(
+            &mut file,
+            &serde_json::json!({
+                "firmware": resolved.reference.firmware.id,
+                "ranges": ranges,
+                "error": result.as_ref().err(),
+                "omitted": batch.omitted,
+                "transactions": batch.transactions,
+            }),
+        )
+        .map_err(|error| format!("write bus trace: {error}"))?;
+        file.flush()
+            .map_err(|error| format!("write bus trace: {error}"))?;
+    }
+    let mut state = result?;
     if let Some(directory) = &output {
         frames.capture(directory, started.display_frames(), &mut sequences)?;
         frames.finish()?;
@@ -1301,6 +1385,12 @@ fn run() -> Result<Outcome, String> {
 fn run_boot(arguments: &Arguments) -> Result<Outcome, String> {
     let boot = resolve_boot(arguments)?;
     let path = boot::startup_path(&boot.resolved)?;
+    if boot.run.bus_trace.is_some() && (boot.gui || path != StartupPath::Application) {
+        return Err("--bus-trace requires a headless application startup".into());
+    }
+    if boot.run.firmware_images.is_some() && (boot.gui || path != StartupPath::Application) {
+        return Err("--firmware-images requires a headless application startup".into());
+    }
     if boot.gui && path != StartupPath::Xp5 {
         return run_window(boot);
     }
@@ -1374,6 +1464,45 @@ mod tests {
         );
         assert!(parse_command(args(&["boot", "--camera", "a", "--camera", "b"])).is_err());
         assert!(parse_command(args(&["boot", "--camera", "a", "--gui", "--gui"])).is_err());
+    }
+
+    #[test]
+    fn bus_trace_requires_explicit_nonempty_ranges() {
+        let parsed = arguments(
+            parse_command(args(&[
+                "boot",
+                "--camera",
+                "a.json",
+                "--bus-trace",
+                "bus.json",
+                "--bus-range",
+                "0xfff33008:4,16:0x4",
+                "--bus-trace-limit",
+                "12",
+            ]))
+            .unwrap(),
+        );
+        assert_eq!(
+            parsed.run.bus_trace,
+            Some(BusTraceFlags {
+                path: "bus.json".into(),
+                ranges: vec![(0xfff33008, 0xfff3300c), (16, 20)],
+                limit: 12,
+            })
+        );
+        for invalid in ["", "17:0", "0xffffffffffffffff:1", "1:4,"] {
+            assert!(parse_bus_ranges(invalid).is_err(), "{invalid:?}");
+        }
+        assert!(
+            parse_command(args(&[
+                "boot",
+                "--camera",
+                "a.json",
+                "--bus-trace",
+                "bus.json"
+            ]))
+            .is_err()
+        );
     }
 
     #[test]

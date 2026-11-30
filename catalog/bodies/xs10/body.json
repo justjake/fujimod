@@ -123,7 +123,7 @@
           "basis": "Declared catalog input.",
           "level": "low",
           "power_checksum_registers": {
-            "basis": "Four-byte checksum transport; synthetic status inputs and unset RTC. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to them refuse. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse.",
+            "basis": "Four-byte checksum transport; synthetic status inputs and unset RTC. Registers 2 and 14 read 0x0000 and 0x0011 at reset, from physical service-mode samples (register 14 with the headphone field clear); register 14 stores writes. Cold-boot reads of 3, 4, 25, 37 and 38 use the X-E4 virtual values as stand-ins, pending X-S10 measurements. The stock X-S10 startup reads back the two RTC staging words and caches the two alarm words at registers 37 and 38. Stored words with no declared reset value initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. The declared validity update requires each retained word to have a reset value or a prior write. Repeated commits latch validity without a clock reload or persistence effect. Independent control operations and alarm enables refuse.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -137,11 +137,17 @@
             ],
             "inputs": {
               "0": 0,
+              "2": 0,
+              "3": 520,
+              "4": 640,
               "14": 17,
               "16": 0,
-              "2": 0
+              "25": 16,
+              "37": 0,
+              "38": 0
             },
             "retained_registers": [
+              14,
               42,
               43,
               44,

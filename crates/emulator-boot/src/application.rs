@@ -65,7 +65,11 @@ type StartParts = (
 /// The start the firmware's catalog application startup declares, built from
 /// the update: the images the stock loader places, its boot-information
 /// block, the NOR contents and the statistics buffers the processor reads.
-fn catalog_start(resolved: &ResolvedConfiguration, update: &[u8]) -> Result<StartParts, String> {
+fn catalog_start(
+    resolved: &ResolvedConfiguration,
+    update: &[u8],
+    firmware_images: Option<&Path>,
+) -> Result<StartParts, String> {
     use fujimod_catalog::application_startup::{ApplicationKind, ImageEncoding};
     let firmware = &resolved.reference.firmware.id;
     let startup = resolved
@@ -112,6 +116,14 @@ fn catalog_start(resolved: &ResolvedConfiguration, update: &[u8]) -> Result<Star
             ));
         }
         images.push((image.address, data));
+    }
+    if let Some(directory) = firmware_images {
+        std::fs::create_dir(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        for (base, bytes) in &images {
+            let path = directory.join(format!("{base:08x}.bin"));
+            std::fs::write(&path, bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
     }
     let handoff = startup.handoff_block();
     if digest(&handoff) != startup.loader_handoff.sha256 {
@@ -538,6 +550,18 @@ fn named(
 }
 
 pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Started, String> {
+    open_with_firmware_images(resolved, startup, None)
+}
+
+/// Open and optionally export the verified DAT images, named by load address.
+pub fn open_with_firmware_images(
+    resolved: &ResolvedConfiguration,
+    startup: Startup,
+    firmware_images: Option<&Path>,
+) -> Result<Started, String> {
+    if firmware_images.is_some() && startup.plan.is_some() {
+        return Err("Firmware image export requires the catalog application startup".into());
+    }
     let update = startup.update.read(crate::firmware_file::MAX_BYTES)?;
     let identity = resolved
         .reference
@@ -592,7 +616,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 assets,
             )
         }
-        None => catalog_start(resolved, &update)?,
+        None => catalog_start(resolved, &update, firmware_images)?,
     };
     let camera_settings = if startup.camera_settings.is_empty() {
         Value::Null
