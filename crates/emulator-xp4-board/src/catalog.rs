@@ -1246,7 +1246,9 @@ mod tests {
         let storage = catalog.register_storage().unwrap();
         for (base, _) in hosts {
             assert!(
-                !storage.iter().any(|&(lo, hi)| lo < base + 0x1000 && hi > base),
+                !storage
+                    .iter()
+                    .any(|&(lo, hi)| lo < base + 0x1000 && hi > base),
                 "{base:#x} is plain register storage"
             );
         }
