@@ -765,7 +765,9 @@ impl CoreShared {
 
     fn watch_code_backing(&self, pointer: *const u8) {
         let bytes = self.load_ram_word(pointer.cast());
-        let Some(revision) = self.code_tracker.watch_bytes(pointer, &bytes) else {
+        let revision = self.code_tracker.watch_bytes(pointer, &bytes);
+        self.code_tracker.synchronize_native_watches();
+        let Some(revision) = revision else {
             return;
         };
         // Leave a peer's unseen registration pending for the next entry even

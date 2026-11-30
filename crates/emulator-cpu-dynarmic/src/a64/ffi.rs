@@ -6,9 +6,12 @@ pub enum Raw {}
 pub struct Callbacks {
     pub data: *mut c_void,
     pub read_pages: *mut *mut c_void,
+    pub write_revision: *const u64,
+    pub watch_revision: *const std::sync::atomic::AtomicU64,
     pub fetch: unsafe extern "C" fn(*mut c_void, u64, *mut u32) -> bool,
     pub read: unsafe extern "C" fn(*mut c_void, u64, u32, u64, u64, *mut [u64; 2]) -> bool,
     pub write: unsafe extern "C" fn(*mut c_void, u64, u32, u64, u64, *const [u64; 2]) -> bool,
+    pub observe_write: unsafe extern "C" fn(*mut c_void, u64, u32),
 }
 
 pub const STOPPED: u32 = 0;

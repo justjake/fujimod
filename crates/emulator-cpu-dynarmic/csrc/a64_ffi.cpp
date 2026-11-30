@@ -40,6 +40,8 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         config.silently_mirror_page_table = false;
         // Bit 0 tags pages whose stores must use the checked callback.
         config.page_table_pointer_mask_bits = 1;
+        config.page_table_write_revision = callbacks.write_revision;
+        config.page_table_watch_revision = callbacks.watch_revision;
         config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
         config.only_detect_misalignment_via_page_table_on_page_boundary = true;
         return config;
@@ -86,6 +88,9 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
     void MemoryWrite32(uint64_t address, uint32_t value) override { Access(address, 4, Vector{value, 0}); }
     void MemoryWrite64(uint64_t address, uint64_t value) override { Access(address, 8, Vector{value, 0}); }
     void MemoryWrite128(uint64_t address, Vector value) override { Access(address, 16, value); }
+    void MemoryWriteObserved(uint64_t address, uint32_t bytes) override {
+        callbacks.observe_write(callbacks.user_data, address, bytes);
+    }
 
     void InterpreterFallback(uint64_t pc, size_t) override {
         unretired_callback = true;
