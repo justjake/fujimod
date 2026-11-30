@@ -640,11 +640,20 @@ impl FastMmioRead {
         if !self.enabled.load(Ordering::Acquire) {
             return None;
         }
-        self.published_held_at(offset, size, tick)
+        self.published_held_at(offset, size, || tick)
     }
     /// Evaluate the publication after an execution owner has checked its
     /// interactive policy, access observation and guest clock.
     pub fn published_at(&self, offset: u64, size: u32, tick: Option<u64>) -> Option<u64> {
+        self.published_at_with_clock(offset, size, || tick)
+    }
+    /// Ask for a guest tick only when this access matches a clocked publication.
+    pub fn published_at_with_clock(
+        &self,
+        offset: u64,
+        size: u32,
+        tick: impl FnOnce() -> Option<u64>,
+    ) -> Option<u64> {
         self.published_held_at(offset, size, tick)
             .map(|(value, _)| value)
     }
@@ -652,7 +661,7 @@ impl FastMmioRead {
         &self,
         offset: u64,
         size: u32,
-        tick: Option<u64>,
+        tick: impl FnOnce() -> Option<u64>,
     ) -> Option<(u64, Option<u64>)> {
         if offset != self.register_offset || size != self.width() {
             return None;
@@ -664,9 +673,11 @@ impl FastMmioRead {
             FastMmioReadKind::AtomicU32(value) => {
                 Some((u64::from(value.load(Ordering::Acquire)), None))
             }
-            FastMmioReadKind::ClockedU16(read) => read(tick?).map(|value| (u64::from(value), None)),
+            FastMmioReadKind::ClockedU16(read) => {
+                read(tick()?).map(|value| (u64::from(value), None))
+            }
             FastMmioReadKind::ClockedU32(read) => {
-                read(tick?).map(|(value, until)| (u64::from(value), Some(until)))
+                read(tick()?).map(|(value, until)| (u64::from(value), Some(until)))
             }
             FastMmioReadKind::ConsumingU32(read) => read().map(|value| (u64::from(value), None)),
         }
@@ -1708,5 +1719,9 @@ mod fast_mmio_read_tests {
         assert_eq!(read.read_at(0x30, 4, None), None);
         read.set_enabled(true);
         assert_eq!(read.read_at(0x30, 4, None), Some(7));
+        assert_eq!(
+            read.published_at_with_clock(0x30, 4, || panic!("an atomic read needs no clock")),
+            Some(7)
+        );
     }
 }

@@ -358,6 +358,14 @@ impl Cpu for Core {
                 .instructions
                 .map_or(i64::MAX as u64 / 2, |n| n as u64),
         );
+        // Windowed workers already compute the clock at each MMIO access.
+        // Keep block checks for runs whose clock could overflow before the cap.
+        let clock_at_access = e.pending_interrupts.is_some()
+            && e.policy.get() == ExecutionPolicy::Interactive
+            && e.clock
+                .get()
+                .is_some_and(|clock| clock.after(e.cap.get()).is_ok());
+        e.publish_clock_at_block.set(!clock_at_access);
         e.stopped.set(false);
         e.exit.set(None);
         e.exception.set(None);

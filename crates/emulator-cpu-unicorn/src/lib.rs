@@ -206,6 +206,7 @@ impl Library {
             memory_region_queries: Cell::new(0),
             mmio: RefCell::new(BTreeMap::new()),
             mmio_contexts: RefCell::new(Vec::new()),
+            fast_mmio_clock: RefCell::new(None),
             unmapped: Box::new(Cell::new(None)),
         };
         frozen::register_engine(core.identity, raw as usize);
@@ -297,6 +298,7 @@ pub struct Core {
     #[allow(clippy::vec_box)]
     mmio_contexts: RefCell<Vec<Box<MmioData>>>,
     mmio: RefCell<BTreeMap<u64, MmioMapping>>,
+    fast_mmio_clock: RefCell<Option<MmioClock>>,
     // The address of the latest unmapped access, which failure messages name.
     unmapped: Box<Cell<Option<u64>>>,
 }
@@ -458,10 +460,13 @@ impl Drop for GuestClockTickScope {
     }
 }
 
+type MmioClock = Rc<dyn Fn() -> Option<u64>>;
+
 struct MmioData {
     callbacks: Mmio,
     fast_reads: Vec<FastMmioRead>,
     inspection: Rc<Inspection>,
+    clock: Option<MmioClock>,
     offset: u64,
 }
 fn protection(access: Access) -> u32 {
@@ -489,11 +494,15 @@ unsafe extern "C" fn mmio_read(_: ffi::Engine, offset: u64, size: u32, data: *mu
         .is_some_and(|read| read.register_offset == offset)
     {
         let policy = FAST_MMIO_READS.get();
-        let tick = approximate_guest_tick();
         if let Some(value) = candidates.find_map(|read| match policy {
-            Some(true) => read.published_at(offset, size, tick),
+            Some(true) => read.published_at_with_clock(offset, size, || {
+                context
+                    .clock
+                    .as_ref()
+                    .map_or_else(approximate_guest_tick, |clock| clock())
+            }),
             Some(false) => None,
-            None => read.read_at(offset, size, tick),
+            None => read.read_at(offset, size, approximate_guest_tick()),
         }) {
             return value;
         }
@@ -775,6 +784,7 @@ impl Core {
             callbacks,
             fast_reads: by_register,
             inspection: self.inspection.clone(),
+            clock: self.fast_mmio_clock.borrow().clone(),
             offset,
         });
         let pointer = (&mut *context as *mut MmioData).cast();
@@ -801,6 +811,9 @@ impl Core {
             },
         );
         Ok(())
+    }
+    fn set_fast_mmio_clock(&self, clock: MmioClock) {
+        *self.fast_mmio_clock.borrow_mut() = Some(clock);
     }
     /// The mapped device window `[begin, end)` holding `address`, if any.
     ///
