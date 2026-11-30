@@ -688,36 +688,38 @@ impl CoreShared {
     }
 
     fn observe_instruction(&self, pc: u32, bytes: u32) {
-        let single = {
-            let hooks = self.observers.borrow();
-            match hooks.as_slice() {
-                [] => return,
-                [(_, hook)] => Some(*hook),
+        type Observer = (unsafe fn(u64, u32, *mut c_void), *mut c_void);
+        // A callback may install or remove hooks, so collect the observers of
+        // this entry before calling any. Every single step takes this path,
+        // next to a store hook while a reservation is live: keep the usual
+        // few on the stack.
+        let mut inline: [Option<Observer>; 4] = [None; 4];
+        let mut more = Vec::new();
+        for (index, observer) in self
+            .observers
+            .borrow()
+            .iter()
+            .filter_map(|&(_, hook)| match hook {
+                Hook::Instruction {
+                    callback,
+                    data,
+                    range,
+                } if contains(range, pc.into()) => Some((callback, data)),
                 _ => None,
+            })
+            .enumerate()
+        {
+            match inline.get_mut(index) {
+                Some(slot) => *slot = Some(observer),
+                None => more.push(observer),
             }
-        };
-        let invoke = |hook| {
-            if let Hook::Instruction {
-                callback,
-                data,
-                range,
-            } = hook
-                && contains(range, pc.into())
-            {
-                self.observing_entry.set(true);
-                unsafe { callback(pc.into(), bytes, data) };
-                self.observing_entry.set(false);
-            }
-        };
-        if let Some(hook) = single {
-            invoke(hook);
-        } else {
-            let hooks = self.observers.borrow().clone();
-            for (_, hook) in hooks {
-                invoke(hook);
-                if self.stopped.get() {
-                    break;
-                }
+        }
+        for (callback, data) in inline.into_iter().flatten().chain(more) {
+            self.observing_entry.set(true);
+            unsafe { callback(pc.into(), bytes, data) };
+            self.observing_entry.set(false);
+            if self.stopped.get() {
+                break;
             }
         }
     }
@@ -6210,6 +6212,57 @@ mod tests {
         }
         .unwrap();
         assert!(cpu.shared.watched_pcs().is_none());
+    }
+
+    #[test]
+    fn every_observer_of_an_entry_runs_until_one_stops() {
+        for stopper in [None, Some(1)] {
+            let mut first = Entries {
+                cpu: std::ptr::null(),
+                seen: vec![],
+                stop_at: None,
+            };
+            let cpu = watched_adds(&mut first);
+            // More observers of the same entry than the inline slots hold.
+            let mut more: Vec<Box<Entries>> = (0..5)
+                .map(|index| {
+                    Box::new(Entries {
+                        cpu: &*cpu,
+                        seen: vec![],
+                        stop_at: (stopper == Some(index)).then_some(0x1010),
+                    })
+                })
+                .collect();
+            for entries in &mut more {
+                unsafe {
+                    cpu.install_hook(Hook::Instruction {
+                        callback: record_entry,
+                        data: (&mut **entries as *mut Entries).cast(),
+                        range: HookRange::Inclusive {
+                            begin: 0x1000,
+                            end: 0x1010,
+                        },
+                    })
+                }
+                .unwrap();
+            }
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(8),
+            })
+            .unwrap();
+            assert_eq!(first.seen, [0x1010]);
+            for (index, entries) in more.iter().enumerate() {
+                let observed = stopper.is_none_or(|stopper| index <= stopper);
+                assert_eq!(
+                    entries.seen.last() == Some(&0x1010),
+                    observed,
+                    "observer {index}"
+                );
+            }
+        }
     }
 
     #[test]

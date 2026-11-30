@@ -440,7 +440,10 @@ impl Board {
         self.quantum.set(saved.quantum);
         self.host_pause.set(saved.host_pause);
         self.isolated_core.set(saved.isolated_core);
-        Ok(())
+        drop(state);
+        // Watch the addresses the restored entries have not recorded yet.
+        self.watch_prune.set((0, self.watch_prune.get().1));
+        self.sync_watch_hooks()
     }
 }
 

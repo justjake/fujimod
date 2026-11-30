@@ -674,6 +674,13 @@ pub struct Board {
     // Native hooks hold raw pointers into each box; boxing keeps them stable as the Vec grows.
     #[allow(clippy::vec_box)]
     watches: Vec<Box<observe::Watch>>,
+    /// The CPU hooks of `watches`, in installation order.
+    watch_hooks: Vec<observe::WatchHook>,
+    /// A watch recorded a first entry since the hooks were last fitted.
+    watch_recorded: Rc<Cell<bool>>,
+    /// The board instruction count before which recorded watches keep their
+    /// hooks, and the interval to the next such count.
+    watch_prune: Cell<(u64, u64)>,
     entries: Rc<RefCell<observe::Entries>>,
     // Native hooks hold raw pointers into each box; boxing keeps them stable as the Vec grows.
     #[allow(clippy::vec_box)]
@@ -1119,6 +1126,9 @@ impl Board {
             mappings: vec![],
             read_set: RefCell::new(None),
             watches: vec![],
+            watch_hooks: vec![],
+            watch_recorded: Default::default(),
+            watch_prune: Cell::new((0, 1 << 20)),
             entries: Default::default(),
             discovery_stub_contexts: vec![],
             translation_cache_size_bytes: 0,
@@ -2075,6 +2085,16 @@ impl Board {
         let mut completed_slice = None;
         let mut next_progress = 0;
         loop {
+            if self.watch_recorded.get() {
+                // Watch hooks change only while no processor is inside a slice.
+                let stopped = {
+                    let s = self.state.borrow();
+                    s.active_slice.is_none() && s.parallel.is_none()
+                };
+                if stopped {
+                    self.prune_watch_hooks()?;
+                }
+            }
             if let Some(observer) = &mut self.progress_observer {
                 let (instructions, now) = {
                     let s = self.state.borrow();
@@ -2715,10 +2735,29 @@ impl Board {
     }
     /// The hook wiring a snapshot or keyframe binds to: the execution core's
     /// own hooks by owner, as constructed, then every hook another owner
-    /// installed (PC witnesses, write watches, discovery stubs) by identity.
+    /// installed (PC witnesses, write watches, discovery stubs) in
+    /// installation order, by identity. A PC witness hook is listed by owner,
+    /// since it is removed once it has recorded everything it covers.
     /// It does not change when the execution core installs or removes its own
     /// hooks between runs.
     pub(super) fn hook_wiring(&self) -> Vec<(usize, Option<HookId>)> {
+        let mut witnesses = self.watch_hooks.iter().peekable();
+        let mut wiring: Vec<_> = self
+            .execution_hooks
+            .iter()
+            .map(|&core| (core, None))
+            .collect();
+        for (index, (core, hook)) in self.other_owners_hooks().enumerate() {
+            while let Some(witness) = witnesses.next_if(|w| w.position <= index) {
+                wiring.push((witness.core(&self.watches), None));
+            }
+            wiring.push((core, Some(hook)));
+        }
+        wiring.extend(witnesses.map(|w| (w.core(&self.watches), None)));
+        wiring
+    }
+    /// The hooks in `hooks` that the execution core does not own.
+    fn other_owners_hooks(&self) -> impl Iterator<Item = (usize, HookId)> + '_ {
         let own = |core: usize, hook: HookId| {
             self.barrier_hooks[core] == Some(hook)
                 || self.observer_hooks[core] == Some(hook)
@@ -2726,16 +2765,10 @@ impl Board {
                 || self.store_hooks_on_demand[core] == Some(Some(hook))
                 || self.block_hooks[core].contains(&hook)
         };
-        self.execution_hooks
+        self.hooks
             .iter()
-            .map(|&core| (core, None))
-            .chain(
-                self.hooks
-                    .iter()
-                    .filter(|&&(core, hook)| !own(core, hook))
-                    .map(|&(core, hook)| (core, Some(hook))),
-            )
-            .collect()
+            .copied()
+            .filter(move |&(core, hook)| !own(core, hook))
     }
     /// Allow or forbid block execution of M-profile processors. Both ways run
     /// the same guest instructions and reach the same state. Block execution
@@ -3155,6 +3188,11 @@ impl Drop for Board {
         let _ = self.release_store_watch();
         // The board exclusively owns processors; bindings hold only Weak
         // handles. CPUs drop before their still-valid callback contexts.
+        for witness in std::mem::take(&mut self.watch_hooks) {
+            if let Some(hook) = witness.hook {
+                let _ = self.cpus[witness.core(&self.watches)].remove_hook(hook);
+            }
+        }
         for (core, hook) in self.hooks.drain(..) {
             let _ = self.cpus[core].remove_hook(hook);
         }
