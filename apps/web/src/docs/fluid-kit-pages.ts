@@ -444,6 +444,14 @@ Set \`vertical\` for a menu. Each row fits the track width, and \`height\` sets 
             'fluid-indicator',
             'segmented-tabs-with-a-moving-thumb',
           ),
+          example('indicator-grow', 'A tab that grows', 'fluid-indicator', 'a-tab-that-grows'),
+          example(
+            'indicator-scaled',
+            'In a scaled container',
+            'fluid-indicator',
+            'in-a-scaled-container',
+          ),
+          example('indicator-sweep', 'Swept past', 'fluid-indicator', 'swept-past'),
         ],
       },
       {
@@ -474,6 +482,7 @@ The \`Focal_FluidIndicatorProps\` struct configures the component:
 | \`trigger\` | One of the trigger enum values described above. |
 | \`no_click\`, \`no_focus\` | Disable selecting a different item on drag release, or suppress selection-driven focus changes. |
 | \`vertical\`, \`width\`, \`height\`, \`item_padding\`, \`radius\`, \`item_radius\`, \`text_size\` | Layout direction, track width, track or menu row height, inset, corner radii, and label size. Zero width fits the items. |
+| \`draw_item\`, \`contiguous_items\` | Draw custom content in each cell's label layer, or remove the default gap. For custom horizontal cells set each item's \`width\`. |
 | \`track\`, \`thumb\`, \`pressed_thumb\`, \`text\`, \`selected_text\` | Track, resting thumb, pressed thumb, ordinary label, and active label colors. |
 | \`animate_labels\` | Uses Fluid Text label transitions and retargets the thumb as a label's fitted width changes. |
 | \`on_select\`, \`on_active\`, \`context\` | Selection callback, active-item callback (index \`-1\` means none), and their shared context. |
@@ -526,14 +535,14 @@ Wrap the Indicator in a [Glass pane](/docs/fluid-kit/blur/) and pass translucent
         id: 'support',
         title: 'Browser support',
         content: `
-The live examples run the Focal component in WebAssembly. The component uses the same Focal gesture and focus APIs on camera.
+The live examples run the Focal component in WebAssembly. The component uses the same Focal gesture and focus APIs on camera. In the SDK, the thumb blurs with its speed as it moves between rows. Reduced motion places it directly on the target.
 `,
       },
       {
         id: 'limitations',
         title: 'Limitations',
         content: `
-The Focal component draws text labels and uses the standard spring settings. Thumb motion blur and caller-provided item content remain open.
+The camera renderer draws the moving thumb without foreground blur. Use the standard spring settings for the position, size, and presence.
 `,
       },
     ],
@@ -566,9 +575,13 @@ FOCAL_FLUID_DRAG("sheet", .snaps = snaps, .snap_count = 3, .initial = 1,
         id: 'examples',
         title: 'Examples',
         examples: [
-          example('drag-sheet', 'A sheet', 'fluid-drag', 'a-sheet-with-a-list-inside'),
+          example('drag-snap', 'Snap points', 'fluid-drag', 'card-on-a-three-stop-rail'),
+          example('drag-bounds', 'Bounds and rubber', 'fluid-drag', 'ball-in-a-frame'),
+          example('drag-switch', 'Switch', 'fluid-drag', 'wi-fi-switch'),
+          example('drag-sheet', 'Sheet with a list', 'fluid-drag', 'a-sheet-with-a-list-inside'),
+          example('drag-nested', 'Nested handles', 'fluid-drag', 'slider-inside-a-draggable-card'),
           example(undefined, 'Swipe actions', 'fluid-drag', 'mail-actions-revealed-by-a-swipe'),
-          example('drag-switch', 'A switch', 'fluid-drag', 'switches-that-follow-the-finger'),
+          example(undefined, 'Switches', 'fluid-drag', 'switches-that-follow-the-finger'),
           example(undefined, 'A slider', 'fluid-drag', 'sliders-with-glass-thumbs'),
           example(
             undefined,
@@ -577,8 +590,8 @@ FOCAL_FLUID_DRAG("sheet", .snaps = snaps, .snap_count = 3, .initial = 1,
             'picture-in-picture-that-snaps-to-corners',
           ),
           example(
-            'drag-snap',
-            'Snap points',
+            undefined,
+            'A sheet between snap points',
             'fluid-drag',
             'a-sheet-dragged-between-its-snap-points',
           ),
