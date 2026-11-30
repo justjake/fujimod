@@ -862,8 +862,20 @@ impl Devices {
         if wiring.firmware_chroma_matrix {
             model = model.firmware_chroma_matrix()?;
         }
+        if wiring.firmware_absolute_gains {
+            model = model.firmware_absolute_gains()?;
+        }
+        if wiring.firmware_lens_shading {
+            model = model.firmware_lens_shading()?;
+        }
+        if wiring.firmware_tone_gain {
+            model = model.firmware_tone_gain()?;
+        }
         if wiring.firmware_lut {
             model = model.firmware_lut()?;
+        }
+        if wiring.firmware_shared_stage {
+            model = model.firmware_shared_stage()?;
         }
         let windows = model.windows();
         for &(lo, hi) in &windows {

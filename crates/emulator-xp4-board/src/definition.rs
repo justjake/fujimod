@@ -474,6 +474,24 @@ pub struct StillEngine {
     /// Absent, the table is not applied.
     #[serde(default)]
     pub firmware_lut: bool,
+    /// RECC with `firmware_color` only: it also applies the tone page's gain
+    /// by brightness (tone40) before the matrix (opt-in, see `crate::still`).
+    #[serde(default)]
+    pub firmware_tone_gain: bool,
+    /// RECC with `firmware_color` only: the tone page's channel gains apply
+    /// as absolute Q12 factors (opt-in, see `crate::still`).
+    #[serde(default)]
+    pub firmware_absolute_gains: bool,
+    /// RECC with `firmware_color` only: it also owns the shared stage's page
+    /// (0xfff8a000..0xfff8b000) and passes its still bands through that stage
+    /// last (opt-in, see `crate::still`).
+    #[serde(default)]
+    pub firmware_shared_stage: bool,
+    /// RECC with `firmware_color` only: it also corrects its still bands'
+    /// lens shading with its shading page's radial gain (0xfff85000; opt-in,
+    /// see `crate::still`).
+    #[serde(default)]
+    pub firmware_lens_shading: bool,
 }
 
 /// The XP4 still DSP host interface: completion interrupt line and the

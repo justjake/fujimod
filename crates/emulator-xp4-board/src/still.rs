@@ -227,6 +227,10 @@ pub const WINDOW: u64 = 0x1000;
 /// pages) and its control page at RECC + 0x16000 (0xfff98000).
 const LUT_NODES: u64 = 0xe000;
 const LUT_CONTROL: u64 = 0x16000;
+/// The shared stage's page, RECC + 0x8000 (0xfff8a000).
+const SHARED_PAGE: u64 = 0x8000;
+/// RECC's lens shading page (0xfff85000), one of its own pages.
+const SHADING_PAGE: u64 = 0x3000;
 
 /// Which declared engine a wiring names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -814,6 +818,11 @@ pub struct Engine {
     firmware_chroma_matrix: bool,
     /// ... and with the 3D lookup table of its table pages.
     firmware_lut: bool,
+    firmware_tone_gain: bool,
+    firmware_shared_stage: bool,
+    firmware_absolute_gains: bool,
+    /// ... and with the lens shading correction of its 0x3000 page.
+    firmware_lens_shading: bool,
     /// RECC develops from the picture this sensor recorded instead of a
     /// declared RAW ([`Engine::developing_from_sensor`]).
     sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
@@ -839,6 +848,10 @@ impl Engine {
             firmware_luma_bands: false,
             firmware_chroma_matrix: false,
             firmware_lut: false,
+            firmware_tone_gain: false,
+            firmware_shared_stage: false,
+            firmware_absolute_gains: false,
+            firmware_lens_shading: false,
             sensor: None,
             state: State::default(),
         })
@@ -970,6 +983,60 @@ impl Engine {
             .pages
             .extend((LUT_NODES..=LUT_CONTROL).step_by(WINDOW as usize));
         self.firmware_lut = true;
+        Ok(self)
+    }
+    /// A firmware-color RECC applies the tone page's channel gains as the
+    /// absolute factors they are instead of relative to a reference (opt-in).
+    pub fn firmware_absolute_gains(mut self) -> Result<Self, String> {
+        if !self.firmware_color {
+            return Err(format!(
+                "{} absolute gains need the firmware color",
+                self.contract.name
+            ));
+        }
+        self.firmware_absolute_gains = true;
+        Ok(self)
+    }
+    /// A firmware-color RECC also corrects its still bands' lens shading with
+    /// the radial gain of its shading page, RECC + 0x3000 (0xfff85000), at
+    /// each pixel's output position (opt-in, see
+    /// [`fujimod_emulator_xpp::development::LensShading`]).
+    pub fn firmware_lens_shading(mut self) -> Result<Self, String> {
+        if !self.firmware_color {
+            return Err(format!(
+                "{} lens shading needs the firmware color",
+                self.contract.name
+            ));
+        }
+        self.firmware_lens_shading = true;
+        Ok(self)
+    }
+    /// A firmware-color RECC also applies the tone page's gain by brightness
+    /// (tone40) before the matrix (opt-in, see the module notes).
+    pub fn firmware_tone_gain(mut self) -> Result<Self, String> {
+        if !self.firmware_color {
+            return Err(format!(
+                "{} gain by brightness needs the firmware color",
+                self.contract.name
+            ));
+        }
+        self.firmware_tone_gain = true;
+        Ok(self)
+    }
+    /// A firmware-color RECC also owns the shared stage's page, RECC + 0x8000
+    /// (0xfff8a000), and passes its still bands through that stage last
+    /// (opt-in, see the module notes).
+    pub fn firmware_shared_stage(mut self) -> Result<Self, String> {
+        if !self.firmware_color {
+            return Err(format!(
+                "{} shared stage needs the firmware color",
+                self.contract.name
+            ));
+        }
+        self.contract.pages.push(SHARED_PAGE);
+        self.contract.pages.sort_unstable();
+        self.contract.pages.dedup();
+        self.firmware_shared_stage = true;
         Ok(self)
     }
     /// The words of the parameter page at `page`, by their offset in it.
@@ -1146,11 +1213,25 @@ impl Engine {
                             .with_white_balance(&tone, reference)
                             .map_err(|e| format!("{name}: {e}"))?;
                     }
+                    if self.firmware_absolute_gains {
+                        color = color.with_absolute_white_balance(&tone);
+                    }
+                    if self.firmware_lens_shading {
+                        color = color
+                            .with_lens_shading(
+                                &self.page_words(SHADING_PAGE),
+                                (word(0x54) >> 16) as usize,
+                            )
+                            .map_err(|e| format!("{name}: {e}"))?;
+                    }
                     if self.firmware_chroma_matrix {
                         color = color.with_chroma_matrix(&ycbcr);
                     }
                     if self.firmware_luma_bands {
                         color = color.with_luma_bands(&ycbcr);
+                    }
+                    if self.firmware_tone_gain {
+                        color = color.with_tone_gain(&tone);
                     }
                     if self.firmware_lut {
                         let nodes = self
@@ -1162,6 +1243,9 @@ impl Engine {
                         color = color
                             .with_lut(&nodes, &self.page_words(LUT_CONTROL))
                             .map_err(|e| format!("{name}: {e}"))?;
+                    }
+                    if self.firmware_shared_stage {
+                        color = color.with_shared_stage(&self.page_words(SHARED_PAGE));
                     }
                     develop_firmware(&bytes, pitch, lines, width, phase, &color)?
                 } else {
@@ -3180,6 +3264,65 @@ mod tests {
         }
         // The option needs the firmware color.
         let error = developing_recc().firmware_chroma_matrix().err();
+        assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
+    }
+
+    /// The shading page's radial gain, at each pixel's output line: a band
+    /// starting at output line 3 develops as the law with that first line.
+    #[test]
+    fn a_lens_shading_recc_brightens_its_bands_by_output_position() {
+        let raw = raw_samples();
+        let (tone, ycbcr) = color_pages();
+        let color = FirmwareColor::from_words(
+            &tone.iter().copied().collect(),
+            &ycbcr.iter().copied().collect(),
+        )
+        .unwrap();
+        let mut page = vec![(0x000u64, 0xc0u32), (0x090, 0), (0x094, 0x0202_1fff)];
+        page.extend((0..14).map(|i| {
+            (
+                0x098 + 4 * i,
+                if i == 0 {
+                    0x800 << 16 | 0x3000
+                } else {
+                    0x3000_3000
+                },
+            )
+        }));
+        let shaded = color
+            .clone()
+            .with_lens_shading(&page.iter().copied().collect(), 3)
+            .unwrap();
+        let plain = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        let expected = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &shaded).unwrap();
+        assert_ne!(expected, plain);
+        let mut band = band(0);
+        band.retain(|&(o, _)| o != 0x54);
+        band.push((0x54, 3 << 16));
+        for (mut e, rows) in [
+            (
+                firmware_color_recc().firmware_lens_shading().unwrap(),
+                &expected,
+            ),
+            (firmware_color_recc(), &plain),
+        ] {
+            let mut h = RecordingHost {
+                ram: vec![0; 0x2000],
+                ..Default::default()
+            };
+            h.ram[..16 * 64].copy_from_slice(&raw);
+            program_color_pages(&mut e, &mut h);
+            for &(o, v) in &page {
+                let mut cx = Cx::new(&mut h, 0, 0, 0);
+                e.write(&mut cx, RECC + 0x3000 + o, 4, v.into());
+            }
+            assert_eq!(recc_pass(&mut e, &mut h, &band), None);
+            for (y, row) in rows.iter().enumerate() {
+                let at = 0x1000 + (2 + 3 + y) * 48 + 8;
+                assert_eq!(h.ram[at..at + 24], row[..], "band line {y}");
+            }
+        }
+        let error = developing_recc().firmware_lens_shading().err();
         assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
     }
 

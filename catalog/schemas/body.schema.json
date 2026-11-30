@@ -16718,6 +16718,21 @@
           "description": "Declared basis.",
           "type": "string"
         },
+        "file_site": {
+          "description": "X-Trans site (line, sample) of the first sample of a RAW the firmware\nreads back from a RAF file (RAW CONVERSION); absent, such bands refuse.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "min_lines": {
           "description": "Fewest lines a sensor RAW DMA frame has to be a still picture;\nshorter frames (live-view strips) keep the plain read-out.",
           "format": "uint32",
