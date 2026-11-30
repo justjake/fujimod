@@ -155,6 +155,8 @@ impl State {
             active_slice: _,
             code_write_deferred: _,
             parallel: _,
+            #[cfg(not(target_os = "emscripten"))]
+                overlap: _,
             decoders: _,
             device_guard: _,
             memory_access: _,

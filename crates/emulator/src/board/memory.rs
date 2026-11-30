@@ -713,6 +713,13 @@ impl Memory {
         self.observe_transfer("model-bus-read", address, bytes.len());
         Ok(())
     }
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn check_dma_write(&self, address: u64, bytes: usize) -> Result<(), String> {
+        for chunk in self.chunks(address, bytes, Access::Write)? {
+            chunk?;
+        }
+        Ok(())
+    }
     fn write(
         &self,
         cpus: &[Rc<dyn Cpu>],

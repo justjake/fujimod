@@ -37,6 +37,10 @@ pub(super) struct Checkpoint {
     failure: Option<String>,
 }
 impl Decoders {
+    pub(super) fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
     pub(super) fn observed_mapping(&self, core: usize, address: u64) -> Option<&MemoryMap> {
         self.slots
             .iter()

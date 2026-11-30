@@ -360,6 +360,8 @@ struct State {
     settled: Settled,
     active_slice: Option<schedule::Slice>,
     parallel: Option<interactive::Epoch>,
+    #[cfg(not(target_os = "emscripten"))]
+    overlap: Option<windows::OverlapEffects>,
     decoders: decoder::Decoders,
     /// The isolated caller's device policy, while a harness session holds one.
     device_guard: Option<harness::DeviceGuard>,
@@ -1094,6 +1096,8 @@ impl Board {
             settled: Settled::new(),
             active_slice: None,
             parallel: None,
+            #[cfg(not(target_os = "emscripten"))]
+            overlap: None,
             decoders: decoder::Decoders::default(),
             device_guard: None,
             memory_access: false,
@@ -2168,7 +2172,17 @@ impl Board {
                     std::num::NonZeroU64::MIN
                 };
                 drop(s);
-                self.run_fixed_window(end, room, native_time_scale)?;
+                #[cfg(not(target_os = "emscripten"))]
+                let allow_overlap = windows::overlap_enabled()
+                    && instruction_limit.is_none_or(|limit| limit == u64::MAX)
+                    && pause_after.is_none();
+                self.run_fixed_window(
+                    end,
+                    room,
+                    native_time_scale,
+                    #[cfg(not(target_os = "emscripten"))]
+                    allow_overlap,
+                )?;
                 continue;
             }
             if s.execution_policy == ExecutionPolicy::Interactive {
@@ -4001,12 +4015,20 @@ impl State {
             decoders,
             active_slice,
             parallel,
+            #[cfg(not(target_os = "emscripten"))]
+            overlap,
             memory_access,
             settled,
             device_guard,
             ..
         } = self;
         settled.clear();
+        #[cfg(not(target_os = "emscripten"))]
+        let (overlap_dma, deferred_signals) = overlap.as_mut().map_or((None, None), |effects| {
+            (Some(&mut effects.dma), Some(&mut effects.signals))
+        });
+        #[cfg(target_os = "emscripten")]
+        let overlap_dma = None;
         let mut host = Services {
             execution_policy: *execution_policy,
             device_workers: *device_workers,
@@ -4038,7 +4060,10 @@ impl State {
                 .map(|(core, _)| core)
                 .or_else(|| active_slice.map(|s| s.core)),
             accessor_tick: accessor.map(|(_, tick)| tick),
-            pending_dma: accessor.and_then(|_| parallel.as_mut().map(|epoch| &mut epoch.dma)),
+            pending_dma: overlap_dma
+                .or_else(|| accessor.and_then(|_| parallel.as_mut().map(|epoch| &mut epoch.dma))),
+            #[cfg(not(target_os = "emscripten"))]
+            deferred_signals,
             memory_access: *memory_access,
         };
         let result = f(bus, &mut host);
@@ -4118,6 +4143,11 @@ impl State {
         if let Some(domain) = self.domain.as_mut() {
             let owner = domain.core();
             for (physical, bytes) in domain.take_written() {
+                #[cfg(not(target_os = "emscripten"))]
+                if let Some(effects) = self.overlap.as_mut() {
+                    effects.domain_writes.push((owner, physical, bytes));
+                    continue;
+                }
                 self.memory
                     .note_domain_write(cpus, owner, physical, bytes)?;
             }
@@ -4293,17 +4323,22 @@ impl State {
                 }
             }
         }
-        for (core, p) in self.mprofile.iter_mut().enumerate() {
+        settled &= !self.wake_pending_mprofile();
+        self.settled.pass = settled && !changed;
+        Ok(changed)
+    }
+
+    fn wake_pending_mprofile(&mut self) -> bool {
+        let mut woke = false;
+        for (core, p) in self.mprofile.iter().enumerate() {
             if let Some(p) = p
                 && self.released[core]
                 && p.lock().pending()
             {
-                settled &= !self.waiting[core];
-                self.waiting[core] = false;
+                woke |= std::mem::replace(&mut self.waiting[core], false);
             }
         }
-        self.settled.pass = settled && !changed;
-        Ok(changed)
+        woke
     }
     /// Whether the instruction observer may skip its pin push and deadline
     /// refresh: both are a fixed point and guest time is before the next
@@ -5076,6 +5111,8 @@ struct Services<'a> {
     active_core: Option<usize>,
     accessor_tick: Option<u64>,
     pending_dma: Option<&'a mut Vec<(u64, u64, Vec<u8>)>>,
+    #[cfg(not(target_os = "emscripten"))]
+    deferred_signals: Option<&'a mut Vec<parallel_bus::Effect>>,
     memory_access: bool,
 }
 impl Services<'_> {
@@ -5086,12 +5123,32 @@ impl Services<'_> {
             *self.error = Some(e);
         }
     }
+
+    #[cfg(not(target_os = "emscripten"))]
+    fn defer_core_signal(&mut self, cpu: usize, effect: parallel_bus::Effect) -> bool {
+        if let Some(signals) = self.deferred_signals.as_mut()
+            && (self.mprofile.get(cpu).is_none_or(Option::is_none)
+                || self
+                    .pending_dma
+                    .as_ref()
+                    .is_some_and(|writes| !writes.is_empty()))
+        {
+            signals.push(effect);
+            true
+        } else {
+            false
+        }
+    }
 }
 impl Host for Services<'_> {
     fn compute_workers(&self) -> usize {
         device_workers(self.execution_policy, self.device_workers)
     }
     fn select_memory(&mut self, decoder: usize, choice: usize) -> Result<(), String> {
+        #[cfg(not(target_os = "emscripten"))]
+        if self.deferred_signals.is_some() {
+            return self.decoders.select(decoder, choice, false);
+        }
         self.decoders.select(
             decoder,
             choice,
@@ -5146,6 +5203,11 @@ impl Host for Services<'_> {
         self.remember(r);
     }
     fn set_irq(&mut self, line: u32, level: bool) {
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(signals) = self.deferred_signals.as_mut() {
+            signals.push(parallel_bus::Effect::SpiLevel(line, level));
+            return;
+        }
         *self.pins_dirty = true;
         let r = self
             .interrupts
@@ -5155,6 +5217,11 @@ impl Host for Services<'_> {
         self.remember(r);
     }
     fn pulse_irq(&mut self, line: u32) {
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(signals) = self.deferred_signals.as_mut() {
+            signals.push(parallel_bus::Effect::SpiPulse(line));
+            return;
+        }
         *self.pins_dirty = true;
         let r = self
             .interrupts
@@ -5164,6 +5231,10 @@ impl Host for Services<'_> {
         self.remember(r);
     }
     fn raise_irq(&mut self, cpu: usize, line: u32) -> Result<(), String> {
+        #[cfg(not(target_os = "emscripten"))]
+        if self.defer_core_signal(cpu, parallel_bus::Effect::CorePulse(cpu, line)) {
+            return Ok(());
+        }
         *self.pins_dirty = true;
         if let Some(Some(controller)) = self.core_interrupts.get(cpu) {
             controller.inputs.pulse(line)?;
@@ -5188,6 +5259,10 @@ impl Host for Services<'_> {
         self.set_core_irq(cpu, line, true)
     }
     fn set_core_irq(&mut self, cpu: usize, line: u32, level: bool) -> Result<(), String> {
+        #[cfg(not(target_os = "emscripten"))]
+        if self.defer_core_signal(cpu, parallel_bus::Effect::CoreLevel(cpu, line, level)) {
+            return Ok(());
+        }
         *self.pins_dirty = true;
         if let Some(Some(controller)) = self.core_interrupts.get(cpu) {
             controller.inputs.level(line, level)?;
@@ -5209,6 +5284,10 @@ impl Host for Services<'_> {
             .set_ppi(cpu, line as usize, level)
     }
     fn reset_core(&mut self, cpu: usize, asserted: bool) -> Result<(), String> {
+        #[cfg(not(target_os = "emscripten"))]
+        if self.defer_core_signal(cpu, parallel_bus::Effect::Reset(cpu, asserted)) {
+            return Ok(());
+        }
         *self.pins_dirty = true;
         let r = self
             .released
@@ -5269,6 +5348,10 @@ impl Host for Services<'_> {
         }
         let tick = self.now();
         if let Some(dma) = self.pending_dma.as_mut() {
+            #[cfg(not(target_os = "emscripten"))]
+            if self.deferred_signals.is_some() {
+                self.memory.check_dma_write(address, bytes.len())?;
+            }
             dma.push((tick, address, bytes.to_vec()));
             return Ok(());
         }

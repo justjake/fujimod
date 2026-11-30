@@ -19,6 +19,7 @@ use std::sync::{
 };
 
 type Model = Option<Box<dyn Device>>;
+pub(super) type DmaWrite = (u64, u64, Vec<u8>);
 
 /// CPU callbacks only see the worker slot. The board transfers the model
 /// while every CPU is stopped and recovers it before observing the bus.
@@ -78,10 +79,12 @@ pub(super) struct WindowServices {
     gic: OnceLock<SharedGic>,
     processor_memory: OnceLock<SharedMemory>,
 }
+
 struct Window {
     dma: DmaView,
     workers: usize,
     pending: Mutex<Pending>,
+    previous_writes: usize,
     earliest: Vec<AtomicU64>,
     dma_pending: Vec<AtomicBool>,
     gic: Option<SharedGic>,
@@ -187,13 +190,20 @@ impl WindowServices {
         devices: usize,
         events: Vec<Event>,
         processors: &[Option<ProfileSlot>],
+        previous_writes: Vec<DmaWrite>,
     ) {
         let mut window = self.current.write().unwrap();
         assert!(window.is_none());
+        let count = previous_writes.len();
+        let mut pending = Pending::default();
+        for (tick, address, bytes) in previous_writes {
+            pending.push(tick, Effect::Write(address, bytes));
+        }
         let next = Window {
             dma,
             workers,
-            pending: Mutex::new(Pending::default()),
+            pending: Mutex::new(pending),
+            previous_writes: count,
             earliest: (0..devices).map(|_| AtomicU64::new(u64::MAX)).collect(),
             dma_pending: (0..devices).map(|_| AtomicBool::new(false)).collect(),
             gic: self.gic.get().cloned(),
@@ -224,23 +234,28 @@ impl WindowServices {
             .clone()
     }
 
-    pub(super) fn finish(&self, processors: &mut [Option<ProfileSlot>]) -> Vec<(u64, Effect)> {
+    pub(super) fn finish(
+        &self,
+        processors: &mut [Option<ProfileSlot>],
+    ) -> (Vec<DmaWrite>, Vec<(u64, Effect)>) {
         let Some(window) = self.current.write().unwrap().take() else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         for (inputs, profile) in window.mprofile.into_iter().zip(processors) {
             if let (Some(inputs), Some(profile)) = (inputs, profile) {
                 inputs.apply(&mut profile.lock());
             }
         }
-        window
-            .pending
-            .into_inner()
-            .unwrap()
-            .effects
-            .into_iter()
-            .flatten()
-            .collect()
+        let mut effects = window.pending.into_inner().unwrap().effects.into_iter();
+        let previous_writes = effects
+            .by_ref()
+            .take(window.previous_writes)
+            .map(|effect| match effect {
+                Some((tick, Effect::Write(address, bytes))) => (tick, address, bytes),
+                _ => unreachable!("previous window's DMA slot changed"),
+            })
+            .collect();
+        (previous_writes, effects.flatten().collect())
     }
 }
 
@@ -635,6 +650,34 @@ impl Host for AccessHost<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previous_window_dma_is_visible_to_device_reads_before_publication() {
+        let services = WindowServices::default();
+        let memory = super::super::memory::Memory::default();
+        services.begin(
+            memory.dma_view(),
+            0,
+            0,
+            Vec::new(),
+            &[],
+            vec![(10, 0, vec![7])],
+        );
+        {
+            let current = services.current.read().unwrap();
+            let window = current.as_ref().unwrap();
+            let mut pending = window.pending.lock().unwrap();
+            pending.push(20, Effect::Write(0, vec![9]));
+            let mut bytes = [0];
+            pending.overlay(10, 0, 1, &mut bytes);
+            assert_eq!(bytes, [7]);
+            pending.overlay(20, 0, 1, &mut bytes);
+            assert_eq!(bytes, [9]);
+        }
+        let (previous, current) = services.finish(&mut []);
+        assert_eq!(previous, [(10, 0, vec![7])]);
+        assert!(matches!(&current[..], [(20, Effect::Write(0, bytes))] if bytes == &[9]));
+    }
 
     #[test]
     fn dma_reads_overlay_only_due_writes_in_guest_time_order() {
