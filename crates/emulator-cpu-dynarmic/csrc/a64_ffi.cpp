@@ -157,20 +157,18 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         outcome = {};
         unretired_callback = false;
         budget = ticks;
-        while (GetTicksRemaining() != 0) {
+        invocation_start = 0;
+        invocation_budget = ticks;
+        auto halt = jit.Run();
+        // With no halt reason, a short run stopped because the next block
+        // would exceed the remaining budget. Step its prefix without looking
+        // up a full block at each successive PC.
+        while (!halt && outcome.reason == DYNARMIC_A64_STOPPED && GetTicksRemaining() != 0) {
             invocation_start = outcome.retired;
-            invocation_budget = GetTicksRemaining();
-            const auto halt = jit.Run();
-            if (!!halt || outcome.reason != DYNARMIC_A64_STOPPED || outcome.retired == budget) {
-                break;
-            }
+            invocation_budget = 1;
+            halt = jit.Step() & ~HaltReason::Step;
             if (outcome.retired == invocation_start) {
-                // A whole translated block did not fit the remaining grant.
-                invocation_budget = 1;
-                const auto step = jit.Step();
-                if (!!(step & ~HaltReason::Step) || outcome.retired == invocation_start) {
-                    break;
-                }
+                break;
             }
         }
         if (unretired_callback) {

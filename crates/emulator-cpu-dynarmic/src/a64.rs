@@ -1500,6 +1500,18 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_linked_block_resumes_at_the_precise_budget() {
+        let core = mapped_el1();
+        // Two ADDs and a backward branch. Each 512-instruction grant must
+        // retire a prefix of a linked block to reach the exact boundary.
+        code(&core, 0x20_0400, &[0x11000400, 0x11000400, 0x17fffffe]);
+        assert!(matches!(run(&core, 0x400, 1025), Exit::Stopped));
+        assert_eq!(core.instruction_progress(), Some(1025));
+        assert_eq!(read(&core, Register::X(0)), 684);
+        assert_eq!(read(&core, Register::Pc), 0x408);
+    }
+
+    #[test]
     fn published_mmio_uses_the_accessing_instruction_clock() {
         unsafe fn read_unused(_: u64, _: u32, _: *mut c_void) -> u64 {
             0
