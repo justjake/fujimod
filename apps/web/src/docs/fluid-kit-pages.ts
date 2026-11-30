@@ -259,6 +259,7 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
           example(undefined, 'Share from a glass toolbar', 'fluid-morph', 'share-from-a-glass-toolbar'),
           example('morph-corner', 'Corner menu', 'fluid-morph', 'corner-menu'),
           example('morph-upward', 'Upward', 'fluid-morph', 'upward'),
+          example('morph-field', 'Into a field', 'fluid-morph', 'into-a-field'),
           example(
             'morph-group',
             'In a group',
@@ -374,7 +375,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'top-layer',
         title: 'Dialogs and popovers',
         content:
-          'Place the footprint in the overlay that owns the dialog or popover. Keep the overlay mounted while the shape returns to its trigger. Use `on_rest` to dismiss it when the morph reaches the trigger, and restore focus through the overlay’s normal focus handling.',
+          'Place the footprint in the overlay that owns the dialog or popover. Keep the overlay mounted while the shape returns to its trigger. Use `on_rest` to dismiss it when the morph reaches the trigger, and restore focus through the overlay’s normal focus handling. In Into a field, `on_rest` gives focus to the browser’s Search field after it expands. Enter or Escape closes it.',
       },
       {
         id: 'glass',
