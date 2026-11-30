@@ -111,13 +111,15 @@ impl Camera {
         let state = StateDir::from_env();
         let started = std::time::Instant::now();
         let mut camera_request = request.camera_request()?;
-        let policy = camera_request.camera.policy;
+        let mut policy = camera_request.camera.policy;
         let preset = camera_request.preset;
         let snapshot = request.snapshot();
         let opened = match &snapshot {
             Some(path) => {
                 let snapshot = boot::SnapshotFile::read(path)?;
                 camera_request.camera.cpu_backend = Some(snapshot.cpu_backend()?);
+                policy = snapshot.execution_policy()?;
+                camera_request.camera.policy = policy;
                 let mut opened = open_unbooted(&library, &state, camera_request)
                     .map_err(|error| error.to_string())?;
                 snapshot.restore(&mut opened.camera.camera.session)?;

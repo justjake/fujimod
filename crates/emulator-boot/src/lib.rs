@@ -1255,6 +1255,16 @@ impl SnapshotFile {
     pub fn cpu_backend(&self) -> Result<RunCpuBackend, String> {
         let definition = fujimod_emulator_session::checkpoint::Snapshot::definition(&self.state)
             .map_err(|error| format!("{}: {error}", self.path.display()))?;
+        // XP5 definitions describe the SoC wiring. The companion snapshot
+        // identifies its actual backend independently of the A53 backend.
+        let dynarmic_m4 = definition
+            .pointer("/execution/kind")
+            .and_then(Value::as_str)
+            == Some("xp5")
+            && self.state.children()[0]
+                .blobs()
+                .iter()
+                .any(|blob| blob.starts_with(b"dynarmic-m4-"));
         let dynarmic = definition
             .pointer("/execution/processors")
             .and_then(Value::as_array)
@@ -1263,11 +1273,21 @@ impl SnapshotFile {
                     .iter()
                     .any(|processor| processor["cpu_backend"] == "dynarmic")
             });
-        Ok(if dynarmic {
+        Ok(if dynarmic || dynarmic_m4 {
             RunCpuBackend::Dynarmic
         } else {
             RunCpuBackend::Unicorn
         })
+    }
+
+    pub fn execution_policy(&self) -> Result<fujimod_emulator_cpu::ExecutionPolicy, String> {
+        fujimod_emulator_session::checkpoint::Snapshot::definition(&self.state)
+            .and_then(|_| {
+                fujimod_emulator::board::keyframe::Keyframe::portable_policy(
+                    &self.state.children()[0],
+                )
+            })
+            .map_err(|error| format!("{}: {error}", self.path.display()))
     }
 
     pub fn restore(self, session: &mut Session) -> Result<(), String> {

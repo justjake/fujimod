@@ -76,6 +76,7 @@ impl Board {
             .map_err(error)?;
         if let Some(snapshot) = &snapshot {
             request.camera.cpu_backend = Some(snapshot.cpu_backend().map_err(error)?);
+            request.camera.policy = snapshot.execution_policy().map_err(error)?;
         }
         let emulator_layer = !matches!(request.camera.start, emulator::Start::Rom)
             || !matches!(request.camera.flash, emulator::Flash::Stock);
