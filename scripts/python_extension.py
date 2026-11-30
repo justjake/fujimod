@@ -3,9 +3,9 @@
 Writing the extension in place would let a failed, partial or reduced-feature
 build break every process that shares the checkout. This builds the optimized
 extension, loads it in a fresh interpreter, checks the default-feature modules,
-and then renames it over the installed file. A build that fails any step leaves the installed
-extension untouched. The running environment gets the same `fujimod.pth`
-source-path file an editable install writes.
+and then renames it over the installed file. A build that fails any step leaves
+the installed extension untouched. The running environment gets the same
+`fujimod.pth` source-path file an editable install writes.
 
     uv run --locked python scripts/python_extension.py
 """
