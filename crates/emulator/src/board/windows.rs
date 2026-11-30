@@ -390,8 +390,7 @@ impl Board {
             .zip(&completed)
             .filter(|(cpu, done)| !**done && cpu.model() == Model::ArmV8A)
             .count();
-        let coordinated =
-            bounded == SoftwareInterruptWork::Multicast && turns.is_none() && native_peers > 1;
+        let coordinated = bounded == SoftwareInterruptWork::Multicast && native_peers > 1;
         let mut start = coordinated.then(|| Arc::new(RunStart::new(native_peers)));
         // A runnable peer whose allowance is spent cannot rejoin this window.
         if bounded == SoftwareInterruptWork::Multicast
@@ -551,7 +550,14 @@ impl Board {
                 let admission = if cpu.model() != Model::ArmV8A {
                     WindowRun::Independent
                 } else if let Some(turns) = &turns {
-                    WindowRun::Counted(turns.turn(core, SOFTWARE_INTERRUPT_GRANT))
+                    let turn = turns.turn(core, SOFTWARE_INTERRUPT_GRANT);
+                    WindowRun::Counted(
+                        if let Some(start) = start.as_ref().filter(|_| first_dispatch) {
+                            turn.with_start(start.clone())
+                        } else {
+                            turn
+                        },
+                    )
                 } else if let Some(start) = start.as_ref().filter(|_| first_dispatch) {
                     WindowRun::Coordinated(start.clone())
                 } else {
