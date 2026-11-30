@@ -1558,14 +1558,22 @@ mod tests {
         board.write_physical(0x210, &handler).unwrap();
         let code: Vec<u8> = [
             0x2101u16, // movs r1, #1
-            0x4803,    // ldr r0, [pc, #12]
+            0x4806,    // ldr r0, =NVIC_ISER0
             0x6001,    // str r1, [r0]
             0x6802,    // ldr r2, [r0]
             0xdf00,    // svc #0
+            0x4805,    // ldr r0, =NVIC_ISPR0
+            0x6001,    // str r1, [r0], pending IRQ0 before the next instruction
+            0x4805,    // ldr r0, =0x240
+            0x6805,    // ldr r5, [r0], must see the handler's write
+            0x2600,    // movs r6, #0
+            0x6006,    // str r6, [r0], clear the marker for the external IRQ
             0xbf30,    // wfi
             0xbf30,    // wfi after the external interrupt returns
             0xe7fd,    // b back to the second wfi if woken again
             0xe100, 0xe000, // NVIC_ISER0
+            0xe200, 0xe000, // NVIC_ISPR0
+            0x0240, 0x0000, // handler's marker
         ]
         .into_iter()
         .flat_map(u16::to_le_bytes)
@@ -1574,19 +1582,23 @@ mod tests {
         board
             .set_execution_policy(ExecutionPolicy::Interactive)
             .unwrap();
-        board.run_until(100, 8).unwrap();
+        board.run_until(200, 8).unwrap();
         assert_eq!(
             board.read_register(0, Register::Arm32(Arm::R(2))).unwrap(),
             1
         );
-        assert_eq!(board.instruction_counts(), [7]);
+        assert_eq!(
+            board.read_register(0, Register::Arm32(Arm::R(5))).unwrap(),
+            0x55
+        );
+        assert_eq!(board.instruction_counts(), [17]);
         assert_eq!(*board.mmio_callback_counts.borrow(), [0]);
         assert!(board.state.borrow().waiting[0]);
         let write_requests =
             |board: &Board| board.exit_counters().remove(0).unwrap()["worker_rpc_write_memory"];
         let before = write_requests(&board);
         board.raise_irq(0, 0).unwrap();
-        board.run_until(200, 8).unwrap();
+        board.run_until(300, 8).unwrap();
         let mut stored = [0; 4];
         board.read_physical(0x240, &mut stored).unwrap();
         assert_eq!(u32::from_le_bytes(stored), 0x55);
