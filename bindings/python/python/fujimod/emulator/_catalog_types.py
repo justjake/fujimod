@@ -1785,6 +1785,7 @@ class ConstructionModelVariant15(TypedDict, total=False):
 
 class ConstructionModelVariant16(TypedDict, total=False):
     kind: Required[Literal["face-detector"]]
+    routes: NotRequired[str | None]
 
 
 class ConstructionModelVariant17(TypedDict, total=False):

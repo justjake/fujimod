@@ -606,7 +606,11 @@ pub enum ConstructionModel {
     },
     /// face-detector hardware.
     #[serde(rename = "face-detector")]
-    FaceDetector,
+    FaceDetector {
+        /// IRQ routes that carry declared external results' completions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        routes: Option<String>,
+    },
     /// fe80-processing hardware.
     #[serde(rename = "fe80-processing")]
     Fe80Processing {
