@@ -1604,6 +1604,16 @@ impl Board {
     /// Select, while every processor is stopped, the memory decoding in which
     /// `address` of `core` reaches `physical`. A decoding that already does is
     /// kept; a board that declares none refuses.
+    /// Whether a declared memory decoding maps `address` on `core` to
+    /// `physical`, or already does.
+    pub fn can_decode_to(&self, core: usize, address: u64, physical: u64) -> bool {
+        let state = self.state.borrow();
+        state.decoders.observed_physical(core, address, 1) == Some(physical)
+            || state
+                .decoders
+                .choice_mapping(core, address, physical)
+                .is_some()
+    }
     pub fn decode_to(&self, core: usize, address: u64, physical: u64) -> Result<(), String> {
         let mut state = self.state.borrow_mut();
         if state.decoders.observed_physical(core, address, 1) == Some(physical) {
