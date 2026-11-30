@@ -225,6 +225,7 @@ pub fn register_all(
                             error_irqs,
                             output_channels,
                             timing_output,
+                            timing_without_link: false,
                             control: slvs::Control {
                                 run_mask: 0x11,
                                 run_value: 0x11,
