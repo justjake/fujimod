@@ -1,6 +1,6 @@
 import { createSignal, For, onSettled, Show } from 'solid-js';
 import { PlaybackEngine } from './engine';
-import { hintSlotKey, TOUR_STEPS, type TourStepId } from './tour';
+import { followTour, hintSlotKey, TOUR_STEPS, type TourStepId } from './tour';
 import {
   HINT_SLOTS,
   type GridHeadsMode,
@@ -111,6 +111,7 @@ export function PlaybackDemo() {
   let pulseTimer: ReturnType<typeof setTimeout> | undefined;
   let tourSeqTimers: ReturnType<typeof setTimeout>[] = [];
   let tourCleanup: (() => void) | null = null;
+  let tourActive: TourStepId | null = null;
 
   const [tourOpen, setTourOpen] = createSignal(true);
   const [tourIdx, setTourIdx] = createSignal(0);
@@ -131,7 +132,7 @@ export function PlaybackDemo() {
     setTourCaption(null);
   };
 
-  const syncTourProgress = (next: UiSnapshot) => {
+  const syncTourProgress = (prevSnap: UiSnapshot, next: UiSnapshot) => {
     const prev = doneIds();
     const newlyDone: TourStepId[] = [];
     for (const step of TOUR_STEPS) {
@@ -139,13 +140,19 @@ export function PlaybackDemo() {
         newlyDone.push(step.id);
       }
     }
-    if (!newlyDone.length) return;
-    setDoneIds([...prev, ...newlyDone]);
+    const done = newlyDone.length ? [...prev, ...newlyDone] : prev;
+    if (newlyDone.length) setDoneIds(done);
+    // A "Show me" run drives the keys itself; the bar stays on its step.
+    if (tourPlaying()) return;
+    const followed = followTour(prevSnap, next, { idx: tourIdx(), active: tourActive }, done);
+    tourActive = followed.active;
+    if (followed.idx !== tourIdx()) setTourIdx(followed.idx);
   };
 
   const engine = new PlaybackEngine(96, (next) => {
+    const prevSnap = snap();
     setSnap(next);
-    syncTourProgress(next);
+    syncTourProgress(prevSnap, next);
   });
   const [snap, setSnap] = createSignal<UiSnapshot>(engine.snapshot());
   const [scale, setScale] = createSignal(1);
@@ -258,7 +265,10 @@ export function PlaybackDemo() {
 
   const stepTour = (delta: number) => {
     stopTourPlayback();
-    setTourIdx((i) => (i + delta + TOUR_STEPS.length) % TOUR_STEPS.length);
+    const idx = (tourIdx() + delta + TOUR_STEPS.length) % TOUR_STEPS.length;
+    const step = TOUR_STEPS[idx];
+    tourActive = step && step.done(snap()) ? step.id : null;
+    setTourIdx(idx);
   };
 
   const runTourDemo = (id: TourStepId) => {
@@ -1163,55 +1173,54 @@ export function PlaybackDemo() {
       <div class="pb-notes">
         <section>
           <h2>Things to try</h2>
+          <p class="pb-notes-lead">
+            The guided tour walks through the same {TOUR_STEPS.length} steps.
+          </p>
           <ol>
             <li>
-              <strong>Grouped bursts, brackets &amp; intervals:</strong> Press <kbd>▶</kbd> to step
-              onto a burst, bracket, or interval stack, then press <kbd>▲</kbd> to step through
-              frames in the bottom strip (<kbd>▼</kbd> closes it) or <kbd>OK</kbd> for the full
-              group grid.
+              <strong>Grouped bursts:</strong> Press <kbd>▶</kbd> to step onto a burst, bracket, or
+              interval stack, then press <kbd>▲</kbd> to step through frames in the bottom strip (
+              <kbd>▼</kbd> closes it) or <kbd>OK</kbd> for the full group grid. <kbd>AE-L</kbd>{' '}
+              picks keepers; inside a group, <kbd>Fn</kbd> sets the current frame as the cover key
+              frame. Outside a group, <kbd>Fn</kbd> (or tapping <em>STACKED</em>) expands all 56
+              frames flat or collapses sequences back into stacks.
             </li>
             <li>
-              <strong>Fast, safe culling:</strong> Press <kbd>AE-L</kbd> to pick keepers and{' '}
-              <kbd>ERASE</kbd> to soft-reject misses — nothing is deleted yet, and pressing again
-              undoes. On a collapsed stack, the first press opens the stack so you never cull a
-              hidden frame by mistake.
+              <strong>Side-by-side compare:</strong> Press <kbd>AF-L</kbd> to compare frames
+              side-by-side. Turn the rear dial (<kbd>[</kbd> / <kbd>]</kbd>) to zoom both frames up
+              to 8×, drag or use arrows to pan in sync, turn the front dial (<kbd>,</kbd> /{' '}
+              <kbd>.</kbd>) to swap frames, or press <kbd>AF-L</kbd> again to unlink.
             </li>
             <li>
-              <strong>Side-by-side compare &amp; linked zoom:</strong> Press <kbd>AF-L</kbd> to
-              compare frames side-by-side. Turn the rear dial (<kbd>[</kbd> / <kbd>]</kbd>) to zoom
-              both frames up to 8×, drag or use arrows to pan in sync, turn the front dial (
-              <kbd>,</kbd> / <kbd>.</kbd>) to swap frames, or press <kbd>AF-L</kbd> again to unlink.
+              <strong>Q quick actions:</strong> Press <kbd>Q</kbd> for actions. Inside a burst, turn
+              the front dial (<kbd>,</kbd> / <kbd>.</kbd>) or tap <em>FRAME / GROUP</em> to switch
+              scopes — batch-rate, reject all unpicked frames in one step, or save a photo&apos;s
+              recipe straight into any <kbd>C1–C7</kbd> custom slot.
             </li>
             <li>
-              <strong>Group &amp; frame Q quick actions:</strong> Press <kbd>Q</kbd> for actions.
-              Inside a burst, turn the front dial (<kbd>,</kbd> / <kbd>.</kbd>) or tap{' '}
-              <em>FRAME / GROUP</em> to switch scopes — batch-rate, reject all unpicked frames in
-              one step, or save a photo&apos;s recipe straight into any <kbd>C1–C7</kbd> custom
-              slot.
+              <strong>Histogram &amp; recipe:</strong> Press <kbd>DISP/BACK</kbd> to cycle Standard
+              → Clean → Histogram/Info. In Histogram view, press <kbd>OK</kbd> (or tap the tabs) to
+              inspect full <em>RECIPE</em>, <em>CAMERA</em>, and <em>FILE</em> details while{' '}
+              <kbd>▲</kbd> / <kbd>▼</kbd> still opens the group strip.
             </li>
             <li>
-              <strong>Histogram, focus point &amp; recipe sheet:</strong> Press <kbd>DISP/BACK</kbd>{' '}
-              to cycle Standard → Clean → Histogram/Info. In Histogram view, press <kbd>OK</kbd> (or
-              tap the tabs) to inspect full <em>RECIPE</em>, <em>CAMERA</em>, and <em>FILE</em>{' '}
-              details while <kbd>▲</kbd> / <kbd>▼</kbd> still opens the group strip.
+              <strong>Library &amp; Calendar:</strong> Turn the rear dial left (<kbd>[</kbd>) for
+              the Library across 4 grid sizes (3 · 4 · 6 · 9 per row), or turn the front dial in
+              single view to jump between sessions. In the Library, the front dial switches{' '}
+              <em>All</em>, <em>Picks</em>, <em>Calendar</em>, and <em>Playback Menu</em>.
             </li>
             <li>
-              <strong>Stacked vs. flat view &amp; cover frames:</strong> Press <kbd>Fn</kbd> outside
-              a group (or tap <em>STACKED</em>) to expand all 56 frames flat or collapse sequences
-              back into stacks. Inside a group, <kbd>Fn</kbd> sets the current frame as the cover
-              key frame.
+              <strong>Safe soft-rejects:</strong> Press <kbd>ERASE</kbd> to soft-reject a miss —
+              nothing is deleted yet, and pressing again undoes. On a collapsed stack, the first
+              press opens the stack so you never cull a hidden frame by mistake. Hold{' '}
+              <kbd>ERASE</kbd> (or long-press a photo) for the erase menu, then choose{' '}
+              <em>ERASE REJECTS</em> → <em>REVIEW REJECTS</em> to inspect every rejected frame and
+              rescue any keepers before clearing them.
             </li>
             <li>
-              <strong>Library, grid zoom, sessions &amp; Calendar:</strong> Turn the rear dial left
-              (<kbd>[</kbd>) for the Library across 4 grid sizes (3 · 4 · 6 · 9 per row), or turn
-              the front dial in single view to jump between sessions. In the Library, the front dial
-              switches <em>All</em>, <em>Picks</em>, <em>Calendar</em>, and <em>Playback Menu</em>.
-            </li>
-            <li>
-              <strong>Reject review before deleting:</strong> Hold <kbd>ERASE</kbd> (or long-press a
-              photo) for the erase menu, then choose <em>ERASE REJECTS</em> →{' '}
-              <em>REVIEW REJECTS</em> to inspect every rejected frame in a dedicated grid and rescue
-              any keepers before clearing them.
+              <strong>Themes &amp; HUD:</strong> Switch between the <em>Fuji dark</em>,{' '}
+              <em>Focal</em>, and <em>Glass</em> themes and try the <em>Photo HUD</em> styles under
+              Display.
             </li>
           </ol>
         </section>
