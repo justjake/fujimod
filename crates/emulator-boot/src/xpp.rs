@@ -643,6 +643,7 @@ fn block_register_layouts(
                 handshake_ticks,
                 scanout,
                 order,
+                ..
             } => {
                 if let Some(pixel_clock_ticks) = pixel_clock_ticks {
                     lcdc.push(Lcdc {

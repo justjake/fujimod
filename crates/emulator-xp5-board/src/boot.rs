@@ -668,7 +668,17 @@ pub fn windows_from_blocks(
     }
     let mut devices = Vec::new();
     for block in &selection.soc.blocks {
-        let Some(device) = &block.device else {
+        let device = body_hardware(selection)
+            .and_then(|hardware| hardware.board.as_ref())
+            .and_then(|board| {
+                board
+                    .block_overrides
+                    .iter()
+                    .find(|row| row.block_id == block.id)
+            })
+            .map(|row| &row.device)
+            .or(block.device.as_ref());
+        let Some(device) = device else {
             continue;
         };
         if let Some((kind, options)) = block_window(
@@ -1875,7 +1885,18 @@ fn block_window(
             "sdhci-uhs2"
         }
         BlockDevice::DisplayOutputLink { .. } => "display-output-link",
-        BlockDevice::Renderer { .. } => "renderer",
+        BlockDevice::Renderer {
+            preserve_rgba8_pixmap_words,
+            ..
+        } => {
+            if let Some(preserve) = preserve_rgba8_pixmap_words {
+                options.insert(
+                    "preserve_rgba8_pixmap_words".into(),
+                    toml::Value::Boolean(*preserve),
+                );
+            }
+            "renderer"
+        }
         BlockDevice::ImagingPhy { .. } => "imaging-phy",
         BlockDevice::ImagingInput { .. } => {
             if body_hardware(selection)
@@ -2328,7 +2349,15 @@ fn block_window(
             "imaging-sensor"
         }
         BlockDevice::ImagingReceiver { .. } => "imaging-receiver",
-        BlockDevice::Display { .. } => "display",
+        BlockDevice::Display { converted_osd, .. } => {
+            if let Some(format) = converted_osd {
+                options.insert(
+                    "converted_osd".into(),
+                    toml::Value::try_from(format).map_err(|error| error.to_string())?,
+                );
+            }
+            "display"
+        }
         BlockDevice::IoGroups { .. } => "pin-control",
         BlockDevice::Usb { .. } => {
             options.insert(
@@ -3158,6 +3187,35 @@ mod dram_tests {
                 ])
             })
             .collect()
+    }
+
+    #[test]
+    fn catalog_selects_premultiplied_osd_for_the_shared_panel_bank() {
+        for (id, panel_format) in [
+            ("xh2s-730", Some("abgr8888_premultiplied")),
+            ("xt5-431", None),
+        ] {
+            let resolved = ResolvedConfiguration::bundled(id).unwrap();
+            let windows = device_windows(&resolved, &catalog_dram(&resolved)).unwrap();
+            for (base, expected) in [(0xff99_0000, None), (0xff9a_0000, panel_format)] {
+                let window = windows.iter().find(|window| window.base == base).unwrap();
+                assert_eq!(window.kind, "display");
+                let format = window
+                    .options
+                    .get("converted_osd")
+                    .and_then(toml::Value::as_str);
+                assert_eq!(format, expected, "{id}, bank {base:#x}");
+            }
+            let renderer = windows
+                .iter()
+                .find(|window| window.kind == "renderer")
+                .unwrap();
+            let preserve = renderer
+                .options
+                .get("preserve_rgba8_pixmap_words")
+                .and_then(toml::Value::as_bool);
+            assert_eq!(preserve, panel_format.map(|_| true), "{id}");
+        }
     }
 
     #[test]

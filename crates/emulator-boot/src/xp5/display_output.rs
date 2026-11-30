@@ -10,6 +10,7 @@ pub(crate) fn configure(
     options: &toml::Table,
 ) -> Result<Config, String> {
     let valid = [
+        "converted_osd",
         "frame_dir",
         "frame_period_ns",
         "raw_format0",
@@ -37,6 +38,15 @@ pub(crate) fn configure(
     };
     let mut config = Config {
         period_ns: number("frame_period_ns")?,
+        converted_osd: options
+            .get("converted_osd")
+            .cloned()
+            .map(|v| {
+                v.try_into()
+                    .map_err(|e| format!("invalid converted_osd: {e}"))
+            })
+            .transpose()?
+            .unwrap_or_default(),
         ..Default::default()
     };
     for (n, format) in config.raw_formats.iter_mut().enumerate() {

@@ -565,7 +565,7 @@ fn register_with_resources(
                 Box::new(serial_sink::Sink::new(window.base)),
             )?;
         }
-        "renderer" => renderer::register(bus, window.base, window.size)?,
+        "renderer" => renderer::register(bus, window)?,
         "display" => {
             if window.size != 0x1000 || !window.options.is_empty() {
                 return Err("invalid display window or options".into());
