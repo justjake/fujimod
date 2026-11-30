@@ -20,11 +20,11 @@ every native startup family. Each entry's `camera` field names a camera JSON
 file relative to the fleet manifest. Name the firmware inputs in each camera
 file. Its input paths resolve from that camera file's directory.
 
-| Startup family | Additional entry fields | Pass check |
-| --- | --- | --- |
-| EXR II | None | A fresh catalog camera open reaches REC. |
+| Startup family          | Additional entry fields              | Pass check                                                                                |
+| ----------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------- |
+| EXR II                  | None                                 | A fresh catalog camera open reaches REC.                                                  |
 | X-Processor Pro and XP4 | `instructions` and `shooting_frames` | The application run reaches its instruction limit and produces a verified shooting frame. |
-| XP5 | `seconds` and `shooting_frames` | The run reaches its guest-time limit and produces a verified shooting frame. |
+| XP5                     | `seconds` and `shooting_frames`      | The run reaches its guest-time limit and produces a verified shooting frame.              |
 
 Use a positive integer for each budget. Where a shooting-frame check is
 required, `shooting_frames` is an array of SHA-256 hashes of the decoded RGBA
