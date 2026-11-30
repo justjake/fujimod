@@ -314,6 +314,22 @@ impl Core {
         };
         let access = if write { Access::Write } else { Access::Read };
         let room = 4096 - (start & 4095);
+        // Native stores are disabled while peer translators can add watches.
+        // Keep a preflighted RAM transfer in its translated block and let
+        // its callbacks report every store. Replaying after any of those
+        // stores would repeat part of the instruction.
+        if write
+            && len <= room
+            && start.is_multiple_of(4)
+            && shared.thumb_native_store_guard.get()
+            && !shared.stores_observed()
+            && shared.store_gate.borrow().is_none()
+            && shared.window_write_pages.borrow().is_some()
+            && let Some(span) = shared.tracked_thumb_store_span(start, len as usize)
+        {
+            shared.transfer.set(Some(span));
+            return;
+        }
         // A multi-store cannot replay if a peer starts observing it after
         // the first word. The fixed window owns its write watches.
         let safe_access = !write
@@ -550,6 +566,7 @@ impl Core {
             self.shared.flush_changed_code(false);
             if !single_entry {
                 self.shared.thumb_transfer_rejected.set(false);
+                self.shared.transfer.set(None);
                 self.shared.batching.set(true);
                 let mut executed = 0;
                 self.shared.batch_entries.set(self.last_progress.get());

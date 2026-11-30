@@ -1047,6 +1047,36 @@ impl CoreShared {
             .map(|(_, prepared)| prepared)
     }
 
+    fn tracked_thumb_store_span(&self, start: u32, len: usize) -> Option<GuardedTransfer> {
+        let (page, NativeAccess::Ram(pointer, canonical)) =
+            self.native_page(start, len, Access::Write)?
+        else {
+            return None;
+        };
+        let end = page.physical_page + u64::from(start & 4095) + len as u64;
+        // A later mapping can shadow part of a RAM page. The entire
+        // transfer must use this backing, even if its first word does.
+        if self
+            .mappings
+            .borrow()
+            .range((
+                std::ops::Bound::Excluded(page.mapped_base),
+                std::ops::Bound::Excluded(end),
+            ))
+            .next()
+            .is_some()
+            || self.code_tracker.overlaps(pointer, len)
+        {
+            return None;
+        }
+        Some(GuardedTransfer::Span {
+            next: start,
+            remaining: len,
+            pointer,
+            canonical,
+        })
+    }
+
     #[inline]
     fn native_page(
         &self,
@@ -1317,6 +1347,40 @@ impl CoreShared {
         elapsed: Option<u64>,
     ) -> u64 {
         if self.thumb_only && self.batching.get() {
+            if let Some(value) = output
+                && let Some(GuardedTransfer::Span {
+                    next,
+                    remaining,
+                    pointer,
+                    canonical,
+                }) = self.transfer.take()
+            {
+                if address != next || size > remaining {
+                    self.fail(
+                        Fault::WriteProtected,
+                        "Dynarmic Thumb store left its checked span".into(),
+                    );
+                    return 0;
+                }
+                #[cfg(test)]
+                self.thumb_ram_store_callbacks
+                    .set(self.thumb_ram_store_callbacks.get() + 1);
+                unsafe { self.store_ram(pointer, &value.to_le_bytes()[..size], false) };
+                self.note_guest_store(canonical, size);
+                if size < remaining {
+                    self.transfer.set(Some(GuardedTransfer::Span {
+                        next: next.wrapping_add(size as u32),
+                        remaining: remaining - size,
+                        pointer: unsafe { pointer.add(size) },
+                        canonical: canonical + size as u64,
+                    }));
+                } else if self.invalidations.borrow().pending() {
+                    // Each Thumb memory instruction is its own block. A
+                    // peer may have registered a watch after preflight.
+                    unsafe { ffi::dynarmic_halt_after_access(self.inst.get()) };
+                }
+                return 0;
+            }
             let access = if output.is_some() {
                 Access::Write
             } else {
@@ -2902,6 +2966,61 @@ impl Cpu for Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumb_push_tracks_every_word_in_a_batch_with_shared_ram() {
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        let monitors = exclusive::Shared::default();
+        let owner = monitors.lock().unwrap().register(64).unwrap();
+        cpu.enable_parallel_ram(monitors.clone(), false);
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        cpu.map_zeroed(0x4000, 0x1000, 3).unwrap();
+        cpu.write_memory(0x1000, &[0x03, 0xb4]).unwrap(); // PUSH {R0,R1}
+        cpu.set_reg(0, 19);
+        cpu.set_reg(1, 29);
+        cpu.set_reg(13, 0x4100);
+        {
+            let mut monitors = monitors.lock().unwrap();
+            monitors.load(owner, 0x40fc, 4);
+            monitors.begin_write_watch_window();
+        }
+        cpu.run_mprofile_batch(
+            Run {
+                begin: 0x1001,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1),
+            },
+            &mut |_| Ok(MProfileAction::Execute),
+        )
+        .unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(1));
+        assert_eq!(cpu.shared.thumb_ram_store_callbacks.get(), 2);
+        assert_eq!(cpu.reg(13), 0x40f8);
+        let mut bytes = [0; 8];
+        cpu.read_memory(0x40f8, &mut bytes).unwrap();
+        assert_eq!(bytes, [19, 0, 0, 0, 29, 0, 0, 0]);
+        assert_eq!(monitors.lock().unwrap().reservation(owner), None);
+        monitors.lock().unwrap().end_write_watch_window();
+
+        unsafe fn device_read(_: u64, _: u32, _: *mut c_void) -> u64 {
+            0
+        }
+        unsafe fn device_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+        unsafe {
+            cpu.map_mmio(
+                0x40fc,
+                4,
+                Mmio {
+                    read: device_read,
+                    write: device_write,
+                    data: std::ptr::null_mut(),
+                },
+            )
+            .unwrap();
+        }
+        assert!(cpu.shared.tracked_thumb_store_span(0x40f8, 8).is_none());
+    }
 
     #[test]
     fn thumb_wide_transfers_match_stepping_within_and_across_pages() {
