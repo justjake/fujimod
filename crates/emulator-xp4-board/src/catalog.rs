@@ -891,6 +891,7 @@ impl Catalog {
                 }
                 if develop && engine.as_str() == Some("resz") {
                     row["compute"] = json!(true);
+                    row["lens_distortion"] = json!(true);
                 }
                 Ok(row)
             })

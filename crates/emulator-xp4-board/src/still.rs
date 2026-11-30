@@ -69,12 +69,31 @@
 //! program no interpolation kernel, so the engine's filter is fixed and
 //! unknown. Not modeled: +0x10 (written 0), +0x14 (the size after the
 //! pre-decimation the step's upper bits select), the second address pair
-//! of each side (+0xc8 / +0xcc, +0xdc / +0xe0, written 0), +0x2c / +0x30
-//! (not decoded) and the lens distortion correction at +0x24, +0x28,
-//! +0x34..+0x3c and +0x40..+0xb8 (a 31-point radial table written by
-//! 0x11131d4), which the firmware leaves at the identity in every job
-//! measured so far.
-//! The format word +0x08 holds 0x100 in all of them.
+//! of each side (+0xc8 / +0xcc, +0xdc / +0xe0, written 0), +0x24 (0x1000
+//! in its low 13 bits) and +0x3c (1 | 1 << 16).
+//!
+//! The placement (opt-in, [`Engine::lens_distortion`], [`Distortion`]) is
+//! the record 0x11131d4 writes: +0x28 Q12 scales (x, y << 16), +0x2c /
+//! +0x30 the source position of the output centre in 1/8 pixel of the
+//! source after the step's pre-decimation, +0x34 the last source pixel and
+//! line, +0x38 the radius of each axis and +0x40..+0xb8 31 Q16 radial
+//! factors. Every X-T4 2.12 job measured programs the centre of its
+//! source (playback of 6268 x 4160 at step 4 x 1.733: 783, 519.5), so a job
+//! maps around it: output pixel (x, y) reads the source at centre + d x step
+//! x scale x T(i), d its offset from the output centre ((w - 1) / 2,
+//! (h - 1) / 2). The full-size store of a RAW conversion (6256 x 4176 to
+//! 6240 x 4160) thereby crops 6 pixels and 8 lines from the top left, as
+//! the camera's JPEG does. X-T4 2.12 programs a table that is not the
+//! identity only for that store, and only for a lens that needs it (XF50mm
+//! F2: up to 0.93%; XF56mm F1.2: the identity); preview and playback jobs,
+//! and every X-T3 job measured, keep the identity. T is interpolated
+//! linearly at i = (dx / rx)^2 + (dy / ry)^2, with rx and ry 1.25 x the
+//! +0x38 halves: the index law and that factor are fitted to RAW
+//! conversions against the camera's own JPEGs, not decoded. A job without
+//! a centre (+0x2c and +0x30 both 0) scales from the top left. The sample
+//! is nearest, as above.
+//!
+//! The format word +0x08 holds 0x100 in every job above.
 //!
 //! The 4K movie programs +0x08 = 0x133: source (bits 1..0) and output
 //! (bits 5..4) format 3, two picture lines per pitch row. 0x1dad1e0 accepts
@@ -825,10 +844,128 @@ pub struct Engine {
     firmware_lens_shading: bool,
     /// ... and with the YCbCr page's hue window.
     firmware_hue_window: bool,
+    /// RESZ maps around its centre and corrects the lens distortion its
+    /// radial table holds.
+    lens_distortion: bool,
     /// RECC develops from the picture this sensor recorded instead of a
     /// declared RAW ([`Engine::developing_from_sensor`]).
     sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
     state: State,
+}
+
+/// The placement a computing RESZ job reads its source with when it maps
+/// around its programmed centre: the camera's crop and, when its radial
+/// table is not the identity, the lens distortion correction (see the
+/// module notes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Distortion {
+    /// Q12 scales (+0x28: x, y << 16).
+    scale: (f64, f64),
+    /// The source position of the output centre (+0x2c, +0x30: 1/8 pixel
+    /// of the source after the step's pre-decimation).
+    centre: (f64, f64),
+    /// The last source pixel and line it reads (+0x34: x, y << 16; 0 for
+    /// the source's own).
+    limit: (usize, usize),
+    /// The output radius of each axis at which the table index reaches 1
+    /// (+0x38: x, y << 16, times [`Distortion::RADIUS`]).
+    radius: (f64, f64),
+    /// The 31 radial factors, Q16 (+0x40..+0xb8).
+    table: [f64; 31],
+}
+
+impl Distortion {
+    /// Output pixels per unit of +0x38: fitted to RAW conversions with one
+    /// lens (XF50mm F2), not decoded.
+    pub const RADIUS: f64 = 1.25;
+
+    /// The placement the words hold, `None` when the job programs no centre
+    /// (+0x2c and +0x30 are 0).
+    pub fn from_words(word: impl Fn(u64) -> u32) -> Option<Self> {
+        let (cx, cy) = (word(0x2c), word(0x30));
+        if cx == 0 && cy == 0 {
+            return None;
+        }
+        let q16 = |v: u32| {
+            if v == 0 {
+                1.
+            } else {
+                f64::from(v & 0x1_ffff) / 65536.
+            }
+        };
+        let table: [f64; 31] = std::array::from_fn(|i| q16(word(0x40 + 4 * i as u64)));
+        let halves = |w: u32| (w & 0xffff, w >> 16);
+        let scales = word(0x28);
+        let (sx, sy) = halves(if scales == 0 { 0x1000_1000 } else { scales });
+        let (rx, ry) = halves(word(0x38) & 0x7fff_7fff);
+        let (lx, ly) = halves(word(0x34) & 0x7fff_7fff);
+        // The centre is in the pre-decimated source: 2^(step bits 31..16).
+        let decimation = |w: u32| f64::from(1u32 << (w >> 16).min(8));
+        Some(Self {
+            scale: (f64::from(sx) / 4096., f64::from(sy) / 4096.),
+            centre: (
+                f64::from(cx) / 8. * decimation(word(0x1c)),
+                f64::from(cy) / 8. * decimation(word(0x20)),
+            ),
+            limit: (lx as usize, ly as usize),
+            radius: (
+                f64::from(rx.max(1)) * Self::RADIUS,
+                f64::from(ry.max(1)) * Self::RADIUS,
+            ),
+            table,
+        })
+    }
+
+    /// The radial factor at table index `i` (linear between entries, the
+    /// last entry beyond the table).
+    fn factor(&self, i: f64) -> f64 {
+        if self.table.iter().all(|&t| t == 1.) {
+            return 1.;
+        }
+        let i = i.clamp(0., 30.);
+        let k = (i as usize).min(29);
+        let f = i - k as f64;
+        self.table[k] * (1. - f) + self.table[k + 1] * f
+    }
+
+    /// The source pixel output pixel `at` reads in an `out` picture: its
+    /// offset from the output centre, scaled by the step, the Q12 scale and
+    /// the radial factor at index (dx / rx)^2 + (dy / ry)^2, from the source
+    /// centre; nearest, clamped to the limit and the source.
+    pub fn source(
+        &self,
+        at: (usize, usize),
+        out: (usize, usize),
+        step: (f64, f64),
+        source: (usize, usize),
+    ) -> (usize, usize) {
+        let dx = at.0 as f64 - (out.0 as f64 - 1.) / 2.;
+        let dy = at.1 as f64 - (out.1 as f64 - 1.) / 2.;
+        let g = self.factor((dx / self.radius.0).powi(2) + (dy / self.radius.1).powi(2));
+        let place = |c: f64, d: f64, step: f64, scale: f64, limit: usize, size: usize| {
+            let v = (c + d * step * scale * g + 0.5).floor().max(0.) as usize;
+            let limit = if limit == 0 { size - 1 } else { limit };
+            v.min(limit).min(size - 1)
+        };
+        (
+            place(
+                self.centre.0,
+                dx,
+                step.0,
+                self.scale.0,
+                self.limit.0,
+                source.0,
+            ),
+            place(
+                self.centre.1,
+                dy,
+                step.1,
+                self.scale.1,
+                self.limit.1,
+                source.1,
+            ),
+        )
+    }
 }
 
 impl Engine {
@@ -855,6 +992,7 @@ impl Engine {
             firmware_absolute_gains: false,
             firmware_lens_shading: false,
             firmware_hue_window: false,
+            lens_distortion: false,
             sensor: None,
             state: State::default(),
         })
@@ -1011,6 +1149,20 @@ impl Engine {
             ));
         }
         self.firmware_hue_window = true;
+        Ok(self)
+    }
+    /// A computing RESZ maps each job around the centre the firmware
+    /// programs and corrects the lens distortion of its radial table
+    /// (opt-in, see the module notes, [`Distortion`]). Jobs without a
+    /// centre scale from the top left as before.
+    pub fn lens_distortion(mut self) -> Result<Self, String> {
+        if !matches!(self.contract.output, Output::Resize) {
+            return Err(format!(
+                "{} lens distortion needs a computing RESZ",
+                self.contract.name
+            ));
+        }
+        self.lens_distortion = true;
         Ok(self)
     }
     /// A firmware-color RECC also corrects its still bands' lens shading with
@@ -1406,9 +1558,24 @@ impl Engine {
         };
         // The steps are dyadic, so the products are exact.
         let at = |i: usize, step: f64, limit: usize| ((i as f64 * step) as usize).min(limit - 1);
+        let distortion = self
+            .lens_distortion
+            .then(|| Distortion::from_words(|o| self.word(o)))
+            .flatten();
         let line = |y: usize| -> Vec<[u16; 3]> {
-            let sy = at(y.min(oh - 1), hy, sh);
-            (0..ow).map(|x| sample(at(x, hx, sw), sy)).collect()
+            let y = y.min(oh - 1);
+            match &distortion {
+                Some(d) => (0..ow)
+                    .map(|x| {
+                        let (sx, sy) = d.source((x, y), (ow, oh), (hx, hy), (sw, sh));
+                        sample(sx, sy)
+                    })
+                    .collect(),
+                None => {
+                    let sy = at(y, hy, sh);
+                    (0..ow).map(|x| sample(at(x, hx, sw), sy)).collect()
+                }
+            }
         };
         for row in 0..oh.div_ceil(layout_out.lines()) {
             let y = row * layout_out.lines();
@@ -1959,6 +2126,108 @@ mod tests {
         }
         // Step 4.333 from the last output pixel stays inside the source.
         assert!(source_index(ow - 1, hx) < sw && source_index(oh - 1, hy) < sh);
+    }
+
+    /// With the lens distortion on, a job with a radial table reads each
+    /// output pixel from its centre offset scaled by the table's factor, and
+    /// a job with the identity table copies as before.
+    #[test]
+    fn a_radial_table_resize_corrects_the_lens_distortion() {
+        let (w, h, pitch) = (32, 16, 64);
+        let run = |table: bool| {
+            let mut host = RecordingHost {
+                ram: vec![0; 0x4000],
+                ..Default::default()
+            };
+            host.ram[..pitch * h].copy_from_slice(&picture(w, h, pitch));
+            let mut e = Engine::new(Kind::Resz, RESZ, RESZ_IRQ, 20)
+                .unwrap()
+                .computing()
+                .unwrap()
+                .lens_distortion()
+                .unwrap();
+            let size = ((h as u32 - 1) << 16) | (w as u32 - 1);
+            let mut words = job((size, size), (0x1000, 0x1000), (0, 64), (0x2000, 64));
+            // The source centre (15.5, 7.5) in 1/8 pixel, the last pixel and
+            // line, radius 8 (10 pixels) on both axes.
+            words.extend([(0x028, 0x1000_1000), (0x02c, 124), (0x030, 60)]);
+            words.extend([(0x034, 15 << 16 | 31), (0x038, 8 << 16 | 8)]);
+            // Factor 1 + i / 32 at index i.
+            words.extend((0..31u32).map(|i| {
+                let factor = if table { 0x10000 + i * 0x800 } else { 0x10000 };
+                (0x40 + 4 * u64::from(i), factor)
+            }));
+            assert_eq!(resize_job(&mut e, &mut host, &words), None);
+            let luma = |x: usize, y: usize| host.ram[0x2000 + y * pitch + x / 2 * 4 + x % 2];
+            (0..h)
+                .map(|y| (0..w).map(|x| luma(x, y)).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        let plain = run(false);
+        for (y, line) in plain.iter().enumerate() {
+            for (x, &v) in line.iter().enumerate() {
+                assert_eq!(usize::from(v), x + 3 * y);
+            }
+        }
+        let corrected = run(true);
+        // (4, 2): offset (-11.5, -5.5), index 1.625, factor 1.0508: source
+        // (3.42, 1.72) rounds to (3, 2).
+        assert_eq!(corrected[2][4], 3 + 3 * 2);
+        // The centre reads itself and the corner clamps to the source.
+        assert_eq!(corrected[8][16], 16 + 3 * 8);
+        assert_eq!(corrected[0][0], 0);
+        assert_eq!(corrected[15][31], 31 + 3 * 15);
+        assert_ne!(corrected, plain);
+    }
+
+    /// With the placement on, a job maps around its programmed centre: a
+    /// copy into a smaller output crops around it, and a halving step's
+    /// centre is in the halved source.
+    #[test]
+    fn a_centred_resize_crops_around_its_programmed_centre() {
+        let (w, h, pitch) = (32, 16, 64);
+        let run = |out: (usize, usize), step: u32, centre: (u32, u32)| {
+            let mut host = RecordingHost {
+                ram: vec![0; 0x4000],
+                ..Default::default()
+            };
+            host.ram[..pitch * h].copy_from_slice(&picture(w, h, pitch));
+            let mut e = Engine::new(Kind::Resz, RESZ, RESZ_IRQ, 20)
+                .unwrap()
+                .computing()
+                .unwrap()
+                .lens_distortion()
+                .unwrap();
+            let size = |w: usize, h: usize| ((h as u32 - 1) << 16) | (w as u32 - 1);
+            let mut words = job(
+                (size(w, h), size(out.0, out.1)),
+                (step, step),
+                (0, 64),
+                (0x2000, 64),
+            );
+            words.extend([(0x02c, centre.0), (0x030, centre.1)]);
+            assert_eq!(resize_job(&mut e, &mut host, &words), None);
+            let luma = |x: usize, y: usize| host.ram[0x2000 + y * pitch + x / 2 * 4 + x % 2];
+            (0..out.1)
+                .map(|y| (0..out.0).map(|x| luma(x, y)).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        // 32 x 16 to 26 x 10 around the source centre (15.5, 7.5): the
+        // output starts at source pixel 3, line 3.
+        let crop = run((26, 10), 0x1000, (124, 60));
+        for (y, line) in crop.iter().enumerate() {
+            for (x, &v) in line.iter().enumerate() {
+                assert_eq!(usize::from(v), (x + 3) + 3 * (y + 3), "{x} {y}");
+            }
+        }
+        // Halving to 16 x 8 around the centre (7.5, 3.5) of the halved
+        // source, (15, 7) in the source: output pixel (x, y) reads (2x, 2y).
+        let half = run((16, 8), 0x11000, (60, 28));
+        for (y, line) in half.iter().enumerate() {
+            for (x, &v) in line.iter().enumerate() {
+                assert_eq!(usize::from(v), 2 * x + 3 * 2 * y, "{x} {y}");
+            }
+        }
     }
 
     /// A still capture's halving step (0x11000) and a playback copy (0x1000)

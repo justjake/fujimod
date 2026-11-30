@@ -503,6 +503,11 @@ pub struct StillEngine {
     /// `crate::still`).
     #[serde(default)]
     pub firmware_hue_window: bool,
+    /// RESZ with `compute` only: it also corrects the lens distortion the
+    /// firmware programs into its radial table (opt-in, see
+    /// `crate::still::Distortion`). Absent, every job scales without it.
+    #[serde(default)]
+    pub lens_distortion: bool,
 }
 
 /// The XP4 still DSP host interface: completion interrupt line and the
