@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { join, posix } from 'node:path';
 import { cargoComponents } from './cargo.ts';
 import { mergeComponents, type Component } from './bom.ts';
@@ -33,16 +34,19 @@ function runtimeWasm(runtime: string) {
   }
   const wasm: Record<string, string> = {};
   for (const directory of directories) {
-    const manifest: { dmpCpuRenderer?: boolean } = JSON.parse(
+    const manifest: { dmpCpuRenderer?: boolean; wasmEncoding?: 'gzip' } = JSON.parse(
       readFileSync(join(runtime, directory, 'wasm.json'), 'utf8'),
     );
     const names =
       manifest.dmpCpuRenderer === false ? ['camera.wasm', 'dmp_webgpu_bg.wasm'] : ['camera.wasm'];
     for (const name of names) {
       const path = directory + name;
-      wasm[path] = createHash('sha256')
-        .update(readFileSync(join(runtime, path)))
-        .digest('hex');
+      // Staging stores the camera module gzip-compressed; the record names the module itself.
+      const compressed = name === 'camera.wasm' && manifest.wasmEncoding === 'gzip';
+      const bytes = compressed
+        ? gunzipSync(readFileSync(join(runtime, path + '.gz')))
+        : readFileSync(join(runtime, path));
+      wasm[path] = createHash('sha256').update(bytes).digest('hex');
     }
   }
   return wasm;
