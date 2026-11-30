@@ -88,6 +88,7 @@ pub(crate) fn build(
         checksum_power_alarm,
         imaging,
         imaging_frame_start_pulse,
+        sensor_single_read_descriptor,
         imaging_still_scene,
         movdc,
         movdc_packed10,
@@ -495,6 +496,9 @@ pub(crate) fn build(
     } else if !adc_dials.is_empty() {
         return Err("XP4 ADC dials require the ADC".into());
     }
+    if sensor_single_read_descriptor && imaging.is_none() {
+        return Err("Sensor single-read descriptor requires the imaging wiring".into());
+    }
     if imaging_frame_start_pulse.is_some() && imaging.is_none() {
         return Err("An imaging frame start pulse requires the imaging wiring".into());
     }
@@ -514,7 +518,7 @@ pub(crate) fn build(
         });
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .imaging(
+            .imaging_with_single_read(
                 map,
                 timing,
                 gates,
@@ -522,6 +526,7 @@ pub(crate) fn build(
                 statistics_in_memory,
                 imaging_frame_start_pulse,
                 imaging_still_scene,
+                sensor_single_read_descriptor,
             )?;
     }
     if !movdc.is_empty() {
