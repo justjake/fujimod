@@ -184,7 +184,7 @@ impl Device for Dma {
         }
         match o {
             0 => 1,
-            4 => self.started_by(cx.now()) as u64,
+            4 => self.state.start as u64,
             8 => self.state.busy as u64,
             0xc => self.state.mode as u64,
             0x10 => self.state.global as u64,
@@ -491,19 +491,21 @@ mod tests {
         bus.event(&mut Cx::new(&mut h, 0, 0, device), device, token)
             .unwrap();
 
+        h.now = 2_900;
+        let saved_start = rd(&mut bus, &mut h, 4);
+        assert_eq!(saved_start, 1);
         h.now = 3_000;
         bus.write(&mut Cx::new(&mut h, 1, 0, 0), BASE + 4, 4, 3)
             .unwrap();
-        h.now = 2_900;
-        let observed = rd(&mut bus, &mut h, 4);
-        wr(&mut bus, &mut h, 4, 1);
+        h.now = 2_901;
+        assert_eq!(rd(&mut bus, &mut h, 4), 3);
+        wr(&mut bus, &mut h, 4, saved_start);
 
         let (device, at, token) = h.events[1];
         h.now = at;
         bus.event(&mut Cx::new(&mut h, 0, 0, device), device, token)
             .unwrap();
         assert_eq!(&h.ram[24..28], &[4, 5, 6, 7]);
-        assert_eq!(observed, 1);
         assert_eq!(rd(&mut bus, &mut h, 0x18), 3);
     }
     #[test]
