@@ -1050,11 +1050,11 @@ pub fn build(
                 }
                 if let Some((unit, words, _, tone, tone_words)) = color.as_ref() {
                     if *unit == base {
-                        model = model.with_published(words.clone());
+                        model = model.with_read_only_publication(words.clone());
                         color_published = true;
                     }
                     if *tone == Some(base) {
-                        model = model.with_published(tone_words.clone());
+                        model = model.with_read_only_publication(tone_words.clone());
                         tone_published = true;
                     }
                 }

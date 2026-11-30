@@ -397,6 +397,7 @@ pub struct Block {
     commands: Vec<Command>,
     /// Where this block publishes its words.
     published: Option<Published>,
+    publish_word_changes: bool,
     /// The color unit's words, for the film law of a development job, and
     /// the declared reference white balance.
     color: Option<(Published, [u32; 3])>,
@@ -461,6 +462,7 @@ impl Block {
             fixed: Vec::new(),
             commands: Vec::new(),
             published: None,
+            publish_word_changes: false,
             color: None,
             tone: None,
             readout_port: None,
@@ -520,7 +522,14 @@ impl Block {
     pub fn with_published(mut self, words: Published) -> Self {
         *words.lock().unwrap() = self.state.words.clone();
         self.published = Some(words);
+        self.publish_word_changes = false;
         self
+    }
+    /// Publish register changes to peers that only read this register file.
+    pub(crate) fn with_read_only_publication(self, words: Published) -> Self {
+        let mut block = self.with_published(words);
+        block.publish_word_changes = true;
+        block
     }
     pub(crate) fn with_readout_port(mut self, port: crate::imaging::ReadoutPort) -> Self {
         self.readout_port = Some(port);
@@ -548,6 +557,28 @@ impl Block {
     fn publish(&self) {
         if let Some(words) = &self.published {
             *words.lock().unwrap() = self.state.words.clone();
+        }
+    }
+    fn publish_changes(&self, offset: u64, status: Option<u64>) {
+        if !self.publish_word_changes {
+            self.publish();
+            return;
+        }
+        if let Some(words) = &self.published {
+            let mut words = words.lock().unwrap();
+            for offset in std::iter::once(offset).chain(status) {
+                match self.state.words.get(&offset) {
+                    Some(&value) => words.insert(offset, value),
+                    None => words.remove(&offset),
+                };
+            }
+        }
+    }
+    fn store_word(&mut self, offset: u64, value: u32) {
+        if value == 0 {
+            self.state.words.remove(&offset);
+        } else {
+            self.state.words.insert(offset, value);
         }
     }
     /// One audio converter job: None for a table load, Some(true) once
@@ -1160,16 +1191,16 @@ impl Device for Block {
             let width = u32::from(size) * 8;
             let mask = ((1u32 << width) - 1) << shift;
             let merged = (self.read_word(base) & !mask) | (((value as u32) << shift) & mask);
-            if merged == 0 {
-                self.state.words.remove(&base);
-            } else {
-                self.state.words.insert(base, merged);
+            self.store_word(base, merged);
+            if self.publish_word_changes {
+                self.publish_changes(base, None);
             }
             return;
         }
-        if let (Some(job), Some(offset), Ok(value)) =
-            (self.job, self.offset(address, size), u32::try_from(value))
-        {
+        let (Some(offset), Ok(value)) = (self.offset(address, size), u32::try_from(value)) else {
+            return cx.unmodeled();
+        };
+        if let Some(job) = self.job {
             if job
                 .stop
                 .is_some_and(|(o, mask)| o == offset && value & mask == 0)
@@ -1192,28 +1223,19 @@ impl Device for Block {
                 }
             }
         }
-        match (self.offset(address, size), u32::try_from(value)) {
-            (Some(offset), Ok(0)) => {
-                self.state.words.remove(&offset);
-            }
-            (Some(offset), Ok(value)) => {
-                self.state.words.insert(offset, value);
-            }
-            _ => return cx.unmodeled(),
-        }
-        if let Some(c) = self
+        self.store_word(offset, value);
+        let status = if let Some(&c) = self
             .commands
             .iter()
-            .find(|c| Some(c.word) == self.offset(address, size) && u64::from(c.value) == value)
+            .find(|c| c.word == offset && c.value == value)
         {
             let word = self.state.words.get(&c.status).copied().unwrap_or(0) & !c.mask | c.state;
-            if word == 0 {
-                self.state.words.remove(&c.status);
-            } else {
-                self.state.words.insert(c.status, word);
-            }
-        }
-        self.publish();
+            self.store_word(c.status, word);
+            Some(c.status)
+        } else {
+            None
+        };
+        self.publish_changes(offset, status);
         if let Some(frames) = self.frames {
             self.state.due = match (self.started(&frames), self.state.due) {
                 (false, _) => None,
@@ -1317,12 +1339,8 @@ impl Device for Block {
 impl Block {
     fn clear_start(&mut self, (offset, mask): (u64, u32)) {
         let word = self.state.words.get(&offset).copied().unwrap_or(0) & !mask;
-        if word == 0 {
-            self.state.words.remove(&offset);
-        } else {
-            self.state.words.insert(offset, word);
-        }
-        self.publish();
+        self.store_word(offset, word);
+        self.publish_changes(offset, None);
     }
     fn check(&self, state: &State) -> Result<(), String> {
         let started = self.frames.is_some_and(|f| {
@@ -2193,6 +2211,40 @@ mod tests {
     }
 
     #[test]
+    fn read_only_publication_tracks_subwords_command_status_and_restore() {
+        let base = 0xfff4_7000;
+        let words = Published::default();
+        let mut block = Block::new(base, 0x1000, vec![], None)
+            .unwrap()
+            .with_commands(vec![Command {
+                word: 0x20,
+                value: 1,
+                status: 0x24,
+                mask: 0xf,
+                state: 5,
+            }])
+            .unwrap()
+            .with_read_only_publication(words.clone());
+        let mut host = TestHost::new();
+        write(&mut block, &mut host, base + 0x24, 0x100);
+        write(&mut block, &mut host, base + 0x20, 1);
+        assert_eq!(
+            *words.lock().unwrap(),
+            BTreeMap::from([(0x20, 1), (0x24, 0x105)])
+        );
+
+        let saved = block.checkpoint().unwrap();
+        block.write(&mut Cx::new(&mut host, 0, 0, 0), base + 0x25, 1, 0x20);
+        write(&mut block, &mut host, base + 0x20, 0);
+        assert_eq!(*words.lock().unwrap(), BTreeMap::from([(0x24, 0x2005)]));
+        block.restore_checkpoint(&saved).unwrap();
+        assert_eq!(
+            *words.lock().unwrap(),
+            BTreeMap::from([(0x20, 1), (0x24, 0x105)])
+        );
+    }
+
+    #[test]
     fn the_audio_window_reads_the_blocks_words_and_accepts_stores() {
         use fujimod_emulator_ip_arm::pl330::Source;
         let words = Published::default();
@@ -2221,6 +2273,11 @@ mod tests {
         // The DMA store updates the published window. The audio block's
         // private register state is not synchronized until a codec model
         // exists; the movie path only needs the store to complete.
+        write(&mut block, &mut h, 0xfff1b030, 1);
+        assert_eq!(
+            window.read(0xfff1b020, 4).unwrap(),
+            [0x44, 0x33, 0x22, 0x11]
+        );
     }
 
     #[test]
