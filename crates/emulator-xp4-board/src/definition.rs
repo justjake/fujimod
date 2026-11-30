@@ -282,6 +282,9 @@ pub struct Definition {
     /// V_TIMING timer.
     #[serde(default)]
     pub imaging_frame_start_pulse: Option<u32>,
+    /// Accept the sensor command's single-read DMA descriptor.
+    #[serde(default)]
+    pub sensor_single_read_descriptor: bool,
     /// The declared `imaging` sensor's still read-out carries the host scene
     /// (opt-in, see `fujimod_emulator_sensor_input::sensor::SceneReadout`):
     /// 16-bit frames of at least `min_lines` lines, with `optical_black`

@@ -33,3 +33,5 @@ mod still_develop;
 mod still_resize;
 mod support;
 mod write_ranges;
+
+mod sensor_single_read;
