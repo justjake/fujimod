@@ -631,6 +631,41 @@ pub fn windows_from_blocks(
             return Err(format!("XP5 processor emulation names unknown block {id}"));
         }
     }
+    let body_board = selection
+        .body
+        .hardware
+        .as_ref()
+        .and_then(|hardware| hardware.board.as_ref());
+    let clock_gates = body_board.map(|board| &board.peripheral_clock_gates);
+    for (id, gate) in clock_gates.into_iter().flatten() {
+        use fujimod_catalog::profiles::PeripheralClockStart;
+        if !matches!(
+            (gate.start, gate.register, gate.bit),
+            (PeripheralClockStart::HdmiSink, None, None)
+                | (PeripheralClockStart::LzClock, Some(_), Some(0..=31))
+        ) {
+            return Err(format!(
+                "XP5 clock gate {id} has invalid clock configuration"
+            ));
+        }
+        if !selection.soc.blocks.iter().any(|block| {
+            &block.id == id
+                && matches!(
+                    (gate.start, &block.device),
+                    (
+                        PeripheralClockStart::HdmiSink,
+                        Some(BlockDevice::HdmiTransmitter { .. })
+                    ) | (
+                        PeripheralClockStart::LzClock,
+                        Some(BlockDevice::Decompressor { .. })
+                    )
+                )
+        }) {
+            return Err(format!(
+                "XP5 clock gate {id} has no matching hardware input"
+            ));
+        }
+    }
     let mut devices = Vec::new();
     for block in &selection.soc.blocks {
         let Some(device) = &block.device else {
@@ -651,6 +686,21 @@ pub fn windows_from_blocks(
             memory,
         )? {
             let mut options = options;
+            if let Some(gate) = clock_gates.and_then(|gates| gates.get(&block.id)) {
+                options.insert("clock_block".into(), toml::Value::String(block.id.clone()));
+                options.insert("clock_stall".into(), toml::Value::Boolean(gate.stall));
+                if let (Some(register), Some(bit)) = (gate.register, gate.bit) {
+                    options.insert(
+                        "clock_register".into(),
+                        toml::Value::Integer(
+                            register
+                                .try_into()
+                                .map_err(|_| "clock register out of range")?,
+                        ),
+                    );
+                    options.insert("clock_bit".into(), toml::Value::Integer(bit.into()));
+                }
+            }
             if !options.contains_key("registers")
                 && block
                     .registers
