@@ -8,6 +8,36 @@ const PAGE_MASK: u64 = (1 << PAGE_BITS) - 1;
 const PAGE_COUNT: usize = 1 << (ADDRESS_BITS - PAGE_BITS);
 const CACHE_ENTRIES: usize = 64;
 
+#[derive(Default)]
+pub(super) struct InstructionPages {
+    recent: Cell<Option<usize>>,
+    pages: RefCell<BTreeSet<usize>>,
+}
+
+impl InstructionPages {
+    pub(super) fn record(&self, address: usize, bytes: usize) {
+        let first = address & !(PAGE_MASK as usize);
+        if self.recent.replace(Some(first)) != Some(first) {
+            self.pages.borrow_mut().insert(first);
+        }
+        let last = (address + bytes - 1) & !(PAGE_MASK as usize);
+        if last != first {
+            self.pages.borrow_mut().insert(last);
+        }
+    }
+
+    pub(super) fn contains(&self, address: usize) -> bool {
+        self.pages
+            .borrow()
+            .contains(&(address & !(PAGE_MASK as usize)))
+    }
+
+    pub(super) fn clear(&self) {
+        self.recent.set(None);
+        self.pages.borrow_mut().clear();
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Page {
     generation: u64,

@@ -64,6 +64,7 @@ struct State {
     pages: pages::Translations,
     permission_state: Cell<u64>,
     code_descriptors: RefCell<BTreeMap<usize, (NonNull<u8>, u64)>>,
+    instruction_pages: pages::InstructionPages,
     write_watches: RefCell<Option<Arc<BTreeSet<u64>>>>,
 }
 
@@ -226,6 +227,7 @@ impl State {
         let mut bytes = [0; 4];
         unsafe { memory::read_shared(pointer, &mut bytes) };
         self.tracker.watch_bytes(pointer, &bytes);
+        self.instruction_pages.record(pointer.addr(), bytes.len());
         self.tracker.synchronize_native_watches();
         unsafe { memory::read_shared(pointer, &mut bytes) };
         Ok(u32::from_le_bytes(bytes))
@@ -364,8 +366,6 @@ impl State {
             // A store to a descriptor can affect another data access in the
             // current block. Drop pointer translations before resuming it.
             self.pages.clear();
-            // Dynarmic services a code cache clear at its next block boundary.
-            unsafe { ffi::dynarmic_a64_clear_cache(self.jit()) };
         }
     }
 
@@ -487,6 +487,7 @@ impl Core {
             pages,
             permission_state: Cell::new(4),
             code_descriptors: RefCell::default(),
+            instruction_pages: pages::InstructionPages::default(),
             write_watches: RefCell::default(),
         });
         let callbacks = ffi::Callbacks {
@@ -647,15 +648,25 @@ impl Core {
     fn settle_invalidations(&self) -> Result<(), String> {
         let epoch = self.state.cluster.tlb_epoch.load(Ordering::Acquire);
         let tlb_changed = self.state.tlb_epoch.replace(epoch) != epoch;
-        if self
-            .state
-            .invalidations
-            .borrow_mut()
-            .drain(|_| {})
-            .is_some()
-        {
-            self.invalidate_translation()?;
-        } else if tlb_changed {
+        let mut code_changed = false;
+        let invalidation = self.state.invalidations.borrow_mut().drain(|word| {
+            code_changed = code_changed
+                || self.state.instruction_pages.contains(word)
+                || self
+                    .state
+                    .code_descriptors
+                    .borrow()
+                    .range(word.saturating_sub(7)..word.saturating_add(4))
+                    .next()
+                    .is_some();
+        });
+        if matches!(invalidation, Some(false)) || code_changed {
+            return self.invalidate_translation();
+        }
+        if invalidation.is_some() && !tlb_changed {
+            self.state.pages.clear();
+        }
+        if tlb_changed {
             self.invalidate_tlb()?;
         }
         Ok(())
@@ -1047,6 +1058,7 @@ impl Cpu for Core {
                 );
             } else {
                 self.state.code_descriptors.borrow_mut().clear();
+                self.state.instruction_pages.clear();
                 self.state.pages.clear();
                 ffi::dynarmic_a64_clear_cache(self.state.jit());
             }
@@ -1120,7 +1132,7 @@ impl Cpu for Core {
             let mut result = ffi::Run::default();
             // Asynchronous work wakes the native guard between blocks.
             // Instruction credit still bounds software-interrupt cohorts.
-            let grant = (budget - base).min(credit).min(4096);
+            let grant = (budget - base).min(credit).min(65_536);
             unsafe { ffi::dynarmic_a64_run(self.state.jit(), grant, &mut result) };
             self.state.count.set(base + result.retired);
             match result.reason {
@@ -1402,6 +1414,34 @@ mod tests {
     }
 
     #[test]
+    fn a_data_descriptor_update_retains_the_instruction_translations() {
+        let core = mapped_el1();
+        core.map_zeroed(0x40_0000, 0x1000, 3).unwrap();
+        core.map_zeroed(0x60_0000, 0x1000, 3).unwrap();
+        core.write_memory(0x9008, &0x40_0405_u64.to_le_bytes())
+            .unwrap();
+        core.write_memory(0x40_0000, &17_u32.to_le_bytes()).unwrap();
+        core.write_memory(0x60_0000, &29_u32.to_le_bytes()).unwrap();
+        // LDR W2, [X1]; WFI.
+        code(&core, 0x20_0400, &[0xb9400022, 0xd503207f]);
+        write(&core, Register::X(1), 0x20_0000);
+        run(&core, 0x400, 8);
+        assert_eq!(read(&core, Register::X(2)), 17);
+        let instruction_descriptors = core.state.code_descriptors.borrow().len();
+        assert!(instruction_descriptors > 0);
+
+        core.write_memory(0x9008, &0x60_0405_u64.to_le_bytes())
+            .unwrap();
+        core.settle_invalidations().unwrap();
+        assert_eq!(
+            core.state.code_descriptors.borrow().len(),
+            instruction_descriptors
+        );
+        run(&core, 0x400, 8);
+        assert_eq!(read(&core, Register::X(2)), 29);
+    }
+
+    #[test]
     fn native_store_reports_a_page_watched_after_the_slot_was_installed() {
         let core = mapped_el1();
         let mut observer = core.state.tracker.subscribe();
@@ -1561,9 +1601,9 @@ mod tests {
         let core = mapped_el1();
         // Two ADDs and a backward branch, with the budget ending inside a block.
         code(&core, 0x20_0400, &[0x11000400, 0x11000400, 0x17fffffe]);
-        assert!(matches!(run(&core, 0x400, 8195), Exit::Stopped));
-        assert_eq!(core.instruction_progress(), Some(8195));
-        assert_eq!(read(&core, Register::X(0)), 5464);
+        assert!(matches!(run(&core, 0x400, 131_075), Exit::Stopped));
+        assert_eq!(core.instruction_progress(), Some(131_075));
+        assert_eq!(read(&core, Register::X(0)), 87_384);
         assert_eq!(read(&core, Register::Pc), 0x408);
     }
 
