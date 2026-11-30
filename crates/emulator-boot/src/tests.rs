@@ -1220,47 +1220,49 @@ fn common_open_checks_generation_before_loading_startup_files() {
 
 #[test]
 fn exr2_construction_connects_the_declared_sensor_to_a_physical_scene() {
-    let prepared = prepare("xe2s-111", &[]).unwrap();
-    let sensor = exr2::SENSOR_FRAMES;
-    assert_eq!(prepared.scene["sensors"][sensor]["pixels"], "rgb24");
-    let rgb = prepared
-        .generated_assets
-        .iter()
-        .find(|asset| asset.name == sensor)
-        .unwrap();
-    assert_eq!(rgb.pattern, [128, 128, 128]);
-    let nodes = prepared.devices_value["nodes"].as_array().unwrap();
-    let kind = |kind: &str| {
-        nodes
+    for firmware in ["xe2-411", "xe2s-111"] {
+        let prepared = prepare(firmware, &[]).unwrap();
+        let sensor = exr2::SENSOR_FRAMES;
+        assert_eq!(prepared.scene["sensors"][sensor]["pixels"], "rgb24");
+        let rgb = prepared
+            .generated_assets
             .iter()
-            .find(|node| node["model"]["kind"] == kind)
-            .unwrap()
-    };
-    let input = &kind("image-input")["model"];
-    assert_eq!(input["options"]["clock"]["source"]["kind"], "sensor");
-    assert_eq!(input["options"]["sensor_period_ticks"], 1_200_000);
-    assert_eq!(input["sensor"]["frames"], sensor);
-    let controls = &input["sensor"]["controls"];
-    assert_eq!(controls["kind"], "xtrans16");
-    assert_eq!(controls["options"]["curtains"]["second_output"], 1);
-    assert_eq!(controls["options"]["preview_field"], json!([2496, 3344]));
-    assert!(controls["projection"].is_null());
-    let live = kind("external-frames");
-    assert_eq!(live["model"]["radiometric"]["frames"], sensor);
-    assert!(
-        live["dependencies"]
-            .as_array()
-            .unwrap()
-            .contains(&kind("image-input")["name"])
-    );
-    assert_eq!(
-        kind("statistics")["model"]["grid"],
-        "sensor_statistics_grid"
-    );
-    assert_eq!(
-        prepared.devices_value["wires"]["sensor_exposure"],
-        "exposure"
-    );
+            .find(|asset| asset.name == sensor)
+            .unwrap();
+        assert_eq!(rgb.pattern, [128, 128, 128]);
+        let nodes = prepared.devices_value["nodes"].as_array().unwrap();
+        let kind = |kind: &str| {
+            nodes
+                .iter()
+                .find(|node| node["model"]["kind"] == kind)
+                .unwrap()
+        };
+        let input = &kind("image-input")["model"];
+        assert_eq!(input["options"]["clock"]["source"]["kind"], "sensor");
+        assert_eq!(input["options"]["sensor_period_ticks"], 1_200_000);
+        assert_eq!(input["sensor"]["frames"], sensor);
+        let controls = &input["sensor"]["controls"];
+        assert_eq!(controls["kind"], "xtrans16");
+        assert_eq!(controls["options"]["curtains"]["second_output"], 1);
+        assert_eq!(controls["options"]["preview_field"], json!([2496, 3344]));
+        assert!(controls["projection"].is_null());
+        let live = kind("external-frames");
+        assert_eq!(live["model"]["radiometric"]["frames"], sensor);
+        assert!(
+            live["dependencies"]
+                .as_array()
+                .unwrap()
+                .contains(&kind("image-input")["name"])
+        );
+        assert_eq!(
+            kind("statistics")["model"]["grid"],
+            "sensor_statistics_grid"
+        );
+        assert_eq!(
+            prepared.devices_value["wires"]["sensor_exposure"],
+            "exposure"
+        );
+    }
 }
 
 #[test]
