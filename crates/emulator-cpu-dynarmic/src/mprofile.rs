@@ -265,12 +265,12 @@ impl Core {
         }
         let load = first & 0x0010 != 0;
         let base = first & 0xf;
-        // Thumb-2 LDM/STM includes PUSH.W and POP.W. Loads to PC retain
-        // the single-entry path so the controller sees the control transfer.
+        // Thumb-2 LDM/STM includes PUSH.W and POP.W.
         let multiple = matches!(first & 0xffc0, 0xe880 | 0xe900)
             && base != 15
             && second.count_ones() >= 2
-            && second & 0xa000 == 0
+            && second & 0x2000 == 0
+            && (second & 0x8000 == 0 || load && second & 0x4000 == 0)
             && (first & 0x0020 == 0 || second & (1 << base) == 0);
         // Offset LDRD/STRD with no writeback, excluding PC-relative literals.
         let first_target = second >> 12;
