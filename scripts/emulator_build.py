@@ -1,4 +1,4 @@
-"""Build a native emulator from profiles collected on each bootable processor family."""
+"""Build the native emulator or explicitly train its host's PGO profile."""
 
 import argparse
 import hashlib
@@ -15,10 +15,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from emulator_profiles import PROFILE_HOSTS, Toolchain, load_profile, write_bundle
+
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = "release-emulator"
 BINARY = "fujimod-emulator"
-FLEET_ENV = "FUJIMOD_PGO_TRAINING_FLEET"
 FAMILIES = frozenset({"exr2", "xpp", "xp4", "xp5"})
 
 
@@ -139,24 +140,6 @@ def load_fleet(
     return workloads
 
 
-def native_toolchain() -> tuple[str, Path]:
-    version = subprocess.check_output(["rustc", "-vV"], text=True, cwd=ROOT)
-    host = next(
-        line.removeprefix("host: ")
-        for line in version.splitlines()
-        if line.startswith("host: ")
-    )
-    libdir = subprocess.check_output(
-        ["rustc", "--print", "target-libdir", "--target", host], text=True, cwd=ROOT
-    ).strip()
-    profdata = Path(libdir).parent / "bin" / "llvm-profdata"
-    if not profdata.is_file():
-        raise ValueError(
-            f"Install the llvm-tools component for {host} with mise install"
-        )
-    return host, profdata
-
-
 def cargo_environment(
     profile_flag: str | None,
     *,
@@ -189,6 +172,8 @@ def compile_emulator(
     profile_flag: str | None,
     unicorn_profile_generate: Path | None = None,
     unicorn_profile_use: Path | None = None,
+    *,
+    include_extension: bool = False,
 ) -> Path:
     subprocess.run(
         [
@@ -205,6 +190,7 @@ def compile_emulator(
             "fujimod-emulator-cli",
             "--bin",
             BINARY,
+            *(["-p", "fujimod-python-module", "--lib"] if include_extension else []),
         ],
         cwd=ROOT,
         env=cargo_environment(
@@ -324,15 +310,15 @@ def cli_launcher(host: str, binary: Path, _work: Path) -> Launcher:
 
 
 type Launcher = Callable[[Workload, Path, dict[str, str]], None]
-type Compile = Callable[[str, Path, str | None, Path | None, Path | None], Path]
-type PrepareLauncher = Callable[[str, Path, Path], Launcher]
 
 
 def collect_profiles(
-    workloads: Sequence[Workload], launch: Launcher, work: Path, profdata: Path
-) -> tuple[Path, Path | None]:
-    native = work / "unicorn-profile"
-    unicorn_profile = native if native.is_dir() else None
+    workloads: Sequence[Workload],
+    launch: Launcher,
+    work: Path,
+    unicorn_profile: Path | None,
+) -> tuple[list[Path], Path | None]:
+    work.mkdir(exist_ok=True)
     profiles: list[Path] = []
     for index, workload in enumerate(workloads, 1):
         accepted = 0
@@ -392,64 +378,84 @@ def collect_profiles(
 
     if unicorn_profile is not None and not any(unicorn_profile.glob("*.gcda")):
         raise ValueError("the training fleet produced no Unicorn profiles")
-    merged = work / "merged.profdata"
-    subprocess.run([profdata, "merge", "-o", merged, *profiles], check=True)
-    return merged, unicorn_profile
+    return profiles, unicorn_profile
 
 
-def build_profiled(
-    host: str,
-    profdata: Path,
-    workloads: Sequence[Workload],
-    work: Path,
-    compile_artifact: Compile,
-    prepare_launcher: PrepareLauncher,
+def train(
+    manifest: Path, output: Path, target: Path, *, training_engine: str | None
 ) -> Path:
-    instrumented = work / "instrumented"
-    print(f"Building the instrumented artifact for {host}", flush=True)
-    binary = compile_artifact(
-        host,
-        instrumented,
-        f"-Cprofile-generate={work}",
-        work / "unicorn-profile" if "-linux-" in host else None,
-        None,
-    )
-    launch = prepare_launcher(host, binary, work)
-    merged, native = collect_profiles(workloads, launch, work, profdata)
-    # Free the instrumented build's artifacts before linking the final build.
-    shutil.rmtree(instrumented)
-    print(f"Building the fleet-trained artifact for {host}", flush=True)
-    return compile_artifact(
-        host, work / "optimized", f"-Cprofile-use={merged}", None, native
-    )
+    from python_extension import python_launcher
 
-
-def build(manifest: Path, target: Path, *, training_engine: str | None = None) -> Path:
-    host, profdata = native_toolchain()
+    toolchain = Toolchain.detect()
+    host = toolchain.host
+    if host not in PROFILE_HOSTS:
+        raise ValueError(f"Profile training is unavailable for {host}")
+    profdata = toolchain.profdata()
     workloads = load_fleet(manifest, host, xp5_engine=training_engine)
     target.mkdir(parents=True, exist_ok=True)
-    destination = target / PROFILE / BINARY
-    with tempfile.TemporaryDirectory(prefix=".emulator-pgo-", dir=target) as scratch:
-        optimized = build_profiled(
-            host, profdata, workloads, Path(scratch), compile_emulator, cli_launcher
+    with tempfile.TemporaryDirectory(
+        prefix=".emulator-training-", dir=target
+    ) as scratch:
+        work = Path(scratch)
+        native = work / "unicorn-profile"
+        binary = compile_emulator(
+            host,
+            work / "instrumented",
+            f"-Cprofile-generate={work}",
+            native if "-linux-" in host else None,
+            include_extension=True,
         )
-        if host == "aarch64-apple-darwin":
-            sign_for_hypervisor(optimized)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        optimized.replace(destination)
+        suffix = ".dylib" if sys.platform == "darwin" else ".so"
+        library = binary.with_name(f"lib_native{suffix}")
+        cli, native_profile = collect_profiles(
+            workloads,
+            cli_launcher(host, binary, work),
+            work / "cli",
+            native if native.is_dir() else None,
+        )
+        python, native_profile = collect_profiles(
+            workloads,
+            python_launcher(host, library, work),
+            work / "python-boots",
+            native_profile,
+        )
+        merged = work / "merged.profdata"
+        subprocess.run(
+            [profdata, "merge", "--sparse", "-o", merged, *cli, *python], check=True
+        )
+        return write_bundle(toolchain, output, merged, native_profile)
+
+
+def build(target: Path, *, use_pgo: bool = True) -> Path:
+    toolchain = Toolchain.detect()
+    profile = load_profile(toolchain, target) if use_pgo else None
+    binary = compile_emulator(
+        toolchain.host,
+        target,
+        profile.rust_flag if profile else None,
+        unicorn_profile_use=profile.unicorn if profile else None,
+    )
+    destination = target / PROFILE / BINARY
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
+        candidate = Path(scratch) / BINARY
+        shutil.copy2(binary, candidate)
+        if toolchain.host == "aarch64-apple-darwin":
+            sign_for_hypervisor(candidate)
+        candidate.replace(destination)
     return destination
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "training_fleet",
-        nargs="?",
-        type=Path,
-        default=os.environ.get(FLEET_ENV),
-        help=f"training fleet JSON (defaults to ${FLEET_ENV})",
+    parser.add_argument("--no-pgo", action="store_true", help="build without a profile")
+    commands = parser.add_subparsers(dest="command")
+    training = commands.add_parser("train", help="train a profile from local firmware")
+    training.add_argument("fleet", type=Path, help="training fleet JSON")
+    training.add_argument(
+        "output", type=Path, help="directory for the candidate bundle"
     )
-    parser.add_argument(
+    training.add_argument(
         "--training-engine",
         choices=("unicorn", "hypervisor"),
         help="XP5 host engine (defaults to Hypervisor on Apple Silicon and Unicorn elsewhere)",
@@ -457,16 +463,22 @@ def main() -> None:
     args = parser.parse_args()
     if sys.platform not in {"linux", "darwin"}:
         parser.error("Native PGO builds are supported on Linux and macOS")
-    if args.training_fleet is None:
-        parser.error(f"Supply a training fleet JSON file or set {FLEET_ENV}")
     target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     try:
-        binary = build(
-            args.training_fleet.resolve(), target, training_engine=args.training_engine
-        )
+        if args.command == "train":
+            bundle = train(
+                args.fleet.resolve(),
+                args.output.resolve(),
+                target,
+                training_engine=args.training_engine,
+            )
+            with bundle.open("rb") as data:
+                digest = hashlib.file_digest(data, "sha256").hexdigest()
+            print(f"{bundle}  {bundle.stat().st_size} bytes  SHA-256 {digest}")
+        else:
+            print(f"Built {build(target, use_pgo=not args.no_pgo)}")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"Emulator build failed: {error}") from error
-    print(f"Built {binary}")
 
 
 if __name__ == "__main__":

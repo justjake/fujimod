@@ -1,9 +1,8 @@
 import json
-import subprocess
-from collections.abc import Sequence
 from pathlib import Path
 
 import emulator_build
+import emulator_profiles
 import pytest
 
 
@@ -71,17 +70,15 @@ def test_receipt_ignores_emulator_messages_and_checks_the_shooting_frame(
 
 
 @pytest.mark.parametrize("last_family_fails", [False, True])
-def test_merge_contains_only_accepted_boots_from_the_complete_fleet(
+def test_collect_keeps_only_accepted_boots_from_the_complete_fleet(
     manifest: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     last_family_fails: bool,
 ) -> None:
     cases = emulator_build.load_fleet(manifest, "aarch64-unknown-linux-gnu")
-    compiler = tmp_path / "llvm-profdata"
     native = tmp_path / "unicorn-profile"
     native.mkdir()
-    merged: list[str] = []
     monkeypatch.setenv("FUJIMOD_XP5_PARALLEL_WINDOWS", "1")
     monkeypatch.setenv("GCOV_PREFIX", "/ignored")
 
@@ -100,23 +97,16 @@ def test_merge_contains_only_accepted_boots_from_the_complete_fleet(
         if case.family == "xp5" and last_family_fails:
             raise ValueError("bad screen")
 
-    def merge(command: Sequence[str | Path], *, check: bool) -> None:
-        assert check and command[:3] == [compiler, "merge", "-o"]
-        merged.extend(Path(raw).parent.name for raw in command[4:])
-        Path(command[3]).write_text("profile")
-
-    monkeypatch.setattr(subprocess, "run", merge)
     if last_family_fails:
         with pytest.raises(ValueError, match="xt5 passed 0 of 2"):
-            emulator_build.collect_profiles(cases, launch, tmp_path, compiler)
-        assert not merged
+            emulator_build.collect_profiles(cases, launch, tmp_path, native)
         return
-    profile, native_profile = emulator_build.collect_profiles(
-        cases, launch, tmp_path, compiler
+    raw, native_profile = emulator_build.collect_profiles(
+        cases, launch, tmp_path, native
     )
     assert native_profile is not None
-    assert profile.read_text() == "profile"
-    assert merged == [
+    accepted = [path.parent.name for path in raw]
+    assert accepted == [
         "1-x70-1",
         "1-x70-2",
         "2-xt20-2",
@@ -126,37 +116,40 @@ def test_merge_contains_only_accepted_boots_from_the_complete_fleet(
         "4-xt5-1",
         "4-xt5-2",
     ]
-    assert (native_profile / "counters.gcda").read_text().splitlines() == merged
+    assert (native_profile / "counters.gcda").read_text().splitlines() == accepted
 
 
-@pytest.mark.parametrize("training_passes", [False, True])
+@pytest.mark.parametrize(
+    ("has_profile", "build_passes"), [(False, True), (True, True), (True, False)]
+)
 def test_only_a_completed_build_replaces_the_installed_emulator(
-    manifest: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    training_passes: bool,
+    has_profile: bool,
+    build_passes: bool,
 ) -> None:
     target = tmp_path / "build"
     destination = target / emulator_build.PROFILE / emulator_build.BINARY
     destination.parent.mkdir(parents=True)
     destination.write_text("previous build")
-    tool = tmp_path / "profdata"
+    toolchain = emulator_profiles.Toolchain("aarch64-apple-darwin", "23.1.3")
+    profile = emulator_profiles.Profile(tmp_path / "profile") if has_profile else None
+    builds = 0
 
-    def native_toolchain() -> tuple[str, Path]:
-        return "aarch64-apple-darwin", tool
-
-    def build_profiled(
+    def compile_emulator(
         host: str,
-        profdata: Path,
-        workloads: Sequence[emulator_build.Workload],
         work: Path,
-        _compile_artifact: emulator_build.Compile,
-        _prepare_launcher: emulator_build.PrepareLauncher,
+        flag: str | None,
+        *,
+        unicorn_profile_use: Path | None,
     ) -> Path:
-        assert host == "aarch64-apple-darwin" and profdata == tool
-        assert {case.family for case in workloads} == emulator_build.FAMILIES
-        if not training_passes:
-            raise ValueError("missing profiles")
+        nonlocal builds
+        builds += 1
+        assert host == toolchain.host and work == target
+        assert flag == (profile.rust_flag if profile else None)
+        assert unicorn_profile_use is None
+        if not build_passes:
+            raise ValueError("compile failed")
         artifact = work / "emulator"
         artifact.write_text("optimized build")
         return artifact
@@ -165,13 +158,49 @@ def test_only_a_completed_build_replaces_the_installed_emulator(
         assert destination.read_text() == "previous build"
         binary.write_text(binary.read_text() + ", signed")
 
-    monkeypatch.setattr(emulator_build, "native_toolchain", native_toolchain)
-    monkeypatch.setattr(emulator_build, "build_profiled", build_profiled)
+    monkeypatch.setattr(emulator_profiles.Toolchain, "detect", lambda: toolchain)
+    monkeypatch.setattr(
+        emulator_build, "load_profile", lambda _toolchain, _target: profile
+    )
+    monkeypatch.setattr(emulator_build, "compile_emulator", compile_emulator)
     monkeypatch.setattr(emulator_build, "sign_for_hypervisor", sign)
-    if training_passes:
-        assert emulator_build.build(manifest, target) == destination
+    if build_passes:
+        assert emulator_build.build(target) == destination
         assert destination.read_text() == "optimized build, signed"
     else:
-        with pytest.raises(ValueError, match="missing profiles"):
-            emulator_build.build(manifest, target)
+        with pytest.raises(ValueError, match="compile failed"):
+            emulator_build.build(target)
         assert destination.read_text() == "previous build"
+    assert builds == 1
+
+
+def test_profile_loads_only_compatible_materialized_bundles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    toolchain = emulator_profiles.Toolchain("aarch64-unknown-linux-gnu", "23.1.3")
+    bundles = tmp_path / "bundles"
+    target = tmp_path / "target"
+    monkeypatch.setattr(emulator_profiles, "PROFILE_DIR", bundles)
+    assert emulator_profiles.load_profile(toolchain, target) is None
+    bundles.mkdir()
+    toolchain.bundle(bundles).write_text("version https://git-lfs.github.com/spec/v1\n")
+    assert emulator_profiles.load_profile(toolchain, target) is None
+
+    rust = tmp_path / "merged.profdata"
+    rust.write_bytes(b"llvm profile")
+    native = tmp_path / "gcc"
+    native.mkdir()
+    (native / "gcc-version").write_text("15")
+    (native / "unicorn.gcda").write_bytes(b"native profile")
+    bundle = emulator_profiles.write_bundle(toolchain, bundles, rust, native)
+    first = emulator_profiles.load_profile(toolchain, target)
+    assert first is not None and first.unicorn is not None
+    assert (first.unicorn / "unicorn.gcda").read_bytes() == b"native profile"
+    assert (first.directory / "rust.profdata").read_bytes() == b"llvm profile"
+    incompatible = emulator_profiles.Toolchain(toolchain.host, "24.0.0")
+    assert emulator_profiles.load_profile(incompatible, target) is None
+
+    rust.write_bytes(b"refreshed profile")
+    assert emulator_profiles.write_bundle(toolchain, bundles, rust, native) == bundle
+    second = emulator_profiles.load_profile(toolchain, target)
+    assert second is not None and second.rust_flag != first.rust_flag
