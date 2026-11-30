@@ -32,6 +32,7 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
     Dynarmic::A64::UserConfig config() {
         Dynarmic::A64::UserConfig config{this};
         config.global_monitor = &monitor;
+        config.external_exclusive_monitor = true;
         config.external_halt_word = callbacks.halt_word;
         config.hook_system_instructions = true;
         config.coherent_el1_data_cache = true;
@@ -62,7 +63,7 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         return invocation_start + invocation_budget - remaining;
     }
 
-    Vector Access(uint64_t address, uint32_t bytes, std::optional<Vector> store = std::nullopt) {
+    Vector Access(uint64_t address, uint32_t bytes, std::optional<Vector> store = std::nullopt, bool* exclusive = nullptr) {
         Vector value{};
         const auto at = jit.GetMemoryAccessPosition();
         if (!at || at->ticks_remaining > invocation_budget) {
@@ -71,8 +72,16 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
             return value;
         }
         const auto retired = Progress(at->ticks_remaining);
-        const auto ok = store ? callbacks.write(callbacks.user_data, address, bytes, at->pc, retired, store->data())
-                              : callbacks.read(callbacks.user_data, address, bytes, at->pc, retired, value.data());
+        bool ok;
+        if (exclusive) {
+            if (store) value = *store;
+            const auto result = callbacks.exclusive(callbacks.user_data, address, bytes, at->pc, retired, value.data(), store.has_value());
+            *exclusive = result == 0;
+            ok = result != DYNARMIC_A64_EXCLUSIVE_ABORT;
+        } else {
+            ok = store ? callbacks.write(callbacks.user_data, address, bytes, at->pc, retired, store->data())
+                       : callbacks.read(callbacks.user_data, address, bytes, at->pc, retired, value.data());
+        }
         if (!ok) {
             Stop(DYNARMIC_A64_DATA_ABORT, at->pc);
             jit.HaltExecution(HaltReason::MemoryAbort);
@@ -91,6 +100,15 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
     void MemoryWrite32(uint64_t address, uint32_t value) override { Access(address, 4, Vector{value, 0}); }
     void MemoryWrite64(uint64_t address, uint64_t value) override { Access(address, 8, Vector{value, 0}); }
     void MemoryWrite128(uint64_t address, Vector value) override { Access(address, 16, value); }
+    Vector MemoryReadExclusive(uint64_t address, uint32_t bytes) override {
+        bool success = false;
+        return Access(address, bytes, std::nullopt, &success);
+    }
+    bool MemoryWriteExclusive(uint64_t address, uint32_t bytes, Vector value) override {
+        bool success = false;
+        Access(address, bytes, value, &success);
+        return success;
+    }
     void MemoryWriteObserved(uint64_t address, uint32_t bytes) override {
         callbacks.observe_write(callbacks.user_data, address, bytes);
     }

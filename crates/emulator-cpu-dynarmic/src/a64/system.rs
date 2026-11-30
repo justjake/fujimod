@@ -1,5 +1,4 @@
 use super::*;
-use std::sync::atomic::fence;
 
 const CSSELR: u16 = 0xd000;
 const CCSIDR: u16 = 0xc800;
@@ -16,9 +15,7 @@ pub(super) enum Effect {
 
 impl Core {
     pub(super) fn execute_system(&self, pc: u64, word: u32) -> Result<Effect, String> {
-        if let Some(exclusive) = arm64::decode_exclusive(word)? {
-            self.execute_exclusive(exclusive)?;
-        } else if word & 0xfffff0ff == 0xd503305f {
+        if word & 0xfffff0ff == 0xd503305f {
             self.clear_reservation()?;
         } else {
             match word {
@@ -129,56 +126,6 @@ impl Core {
 
     pub(super) fn clear_reservation(&self) -> Result<(), String> {
         self.state.monitors()?.clear(self.state.reservation);
-        Ok(())
-    }
-
-    fn execute_exclusive(&self, op: arm64::Exclusive) -> Result<(), String> {
-        let address = unsafe { ffi::dynarmic_a64_get_reg(self.state.jit(), u32::from(op.base)) };
-        let width = usize::from(op.bytes);
-        let bytes = if op.pair { width * 2 } else { width };
-        if !address.is_multiple_of(bytes as u64) {
-            return Err(format!("unaligned A64 exclusive transfer at {address:#x}"));
-        }
-        let access = if op.load { Access::Read } else { Access::Write };
-        let physical = self.state.physical(address, access)?;
-        let (pointer, physical) = self.state.ram(physical, bytes, Some(access))?;
-        let mut monitors = self.state.monitors()?;
-        let mut value = [0; 16];
-        if op.load {
-            unsafe { memory::read_shared(pointer, &mut value[..width]) };
-            let mut first = [0; 8];
-            first[..width].copy_from_slice(&value[..width]);
-            self.set_x_or_zero(op.first, u64::from_le_bytes(first));
-            if op.pair {
-                let mut second = [0; 8];
-                unsafe { memory::read_shared(pointer.add(width), &mut second[..width]) };
-                self.set_x_or_zero(op.second, u64::from_le_bytes(second));
-            }
-            monitors.load(self.state.reservation, physical, bytes);
-            if op.acquire_release {
-                fence(Ordering::Acquire);
-            }
-        } else if monitors.store(self.state.reservation, physical, bytes) {
-            value[..width].copy_from_slice(&self.x_or_zero(op.first).to_le_bytes()[..width]);
-            if op.pair {
-                value[width..bytes]
-                    .copy_from_slice(&self.x_or_zero(op.second).to_le_bytes()[..width]);
-            }
-            if op.acquire_release {
-                fence(Ordering::Release);
-            }
-            monitors.written(Some((physical, bytes)))?;
-            // A monitor-protected pair must retain its two element widths.
-            unsafe {
-                self.state.store(pointer, &value[..width]);
-                if op.pair {
-                    self.state.store(pointer.add(width), &value[width..bytes]);
-                }
-            }
-            self.set_x_or_zero(op.status, 0);
-        } else {
-            self.set_x_or_zero(op.status, 1);
-        }
         Ok(())
     }
 }

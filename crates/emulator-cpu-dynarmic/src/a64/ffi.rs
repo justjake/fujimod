@@ -12,6 +12,8 @@ pub struct Callbacks {
     pub fetch: unsafe extern "C" fn(*mut c_void, u64, *mut u32) -> bool,
     pub read: unsafe extern "C" fn(*mut c_void, u64, u32, u64, u64, *mut [u64; 2]) -> bool,
     pub write: unsafe extern "C" fn(*mut c_void, u64, u32, u64, u64, *const [u64; 2]) -> bool,
+    pub exclusive:
+        unsafe extern "C" fn(*mut c_void, u64, u32, u64, u64, *mut [u64; 2], bool) -> u32,
     pub observe_write: unsafe extern "C" fn(*mut c_void, u64, u32),
 }
 
@@ -26,6 +28,8 @@ pub const DATA_ABORT: u32 = 7;
 pub const RECHECK_INTERRUPTS: u32 = 8;
 pub const ASYNC_BOUNDARY: u32 = 9;
 pub const ASYNC_HALT_MASK: u32 = 0x0200_0000;
+pub const EXCLUSIVE_FAILED: u32 = 1;
+pub const EXCLUSIVE_ABORT: u32 = 2;
 
 #[repr(C)]
 #[derive(Default)]
