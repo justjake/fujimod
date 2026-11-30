@@ -91,7 +91,7 @@ try {
             await page
               .locator('.fluid-kit-section[id]')
               .evaluateAll((sections) => sections.map((section) => section.id)),
-            ['packages', 'spring', 'box', 'clicks', 'react', 'vue', 'svelte', 'contract'],
+            ['packages', 'spring', 'box', 'clicks', 'react', 'vue', 'svelte', 'contract', 'api'],
           );
         }
         if (route === '/docs/fluid-kit/blur/' && sdk) {
