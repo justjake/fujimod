@@ -257,8 +257,14 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
             'a-solid-pill-opening-into-glass',
           ),
           example(
+            'morph-group',
+            'In a group',
+            'fluid-morph',
+            'a-menu-melting-out-of-the-dock',
+          ),
+          example(
             'morph-over-group',
-            'In a glass group',
+            'Over the group',
             'fluid-morph',
             'a-glass-toolbar-button-opening-its-menu',
           ),
@@ -366,7 +372,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'glass',
         title: 'With Liquid Blur',
         content:
-          'Set `glass` on a state to use a Liquid Blur surface. Its fill can act as a solid coat over the glass and fade as it grows. To open over a toolbar, place the morph above a Focal Glass Group so the moving surface draws over the neighboring panes.',
+          'Set `glass` on a state to use a Liquid Blur surface. Its fill can act as a solid coat over the glass and fade as it grows. For a menu that opens beside the dock, put the Morph and dock panes in the same Glass Group. The menu shares the dock’s backdrop as it melts out. For an overlapping menu, put the Morph above the group so it blurs the dock beneath it. The pane left behind scales away during the first 35% of the transition.',
       },
       {
         id: 'support',
@@ -378,7 +384,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'limitations',
         title: 'Limitations',
         content:
-          'State positions and explicit boxes use local Focal coordinates. Morph measures the first eight match indices when their boxes are omitted. The renderer limits each radius to half the shorter side. CSS corner shapes, departure blur, and automatic glass group membership remain open.',
+          'State positions and explicit boxes use local Focal coordinates. Morph measures the first eight match indices when their boxes are omitted. The renderer limits each radius to half the shorter side. CSS corner shapes, camera foreground blur, and automatic glass group placement remain open.',
       },
     ],
     api: [{ name: 'Morph', component: 'fluid-morph' }],
