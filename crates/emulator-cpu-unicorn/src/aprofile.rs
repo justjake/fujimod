@@ -395,6 +395,7 @@ impl Core {
         if e.policy.get() == ExecutionPolicy::Interactive
             && e.trace.borrow().is_some() != (capacity != 0)
         {
+            e.set_coarse_window_guard(capacity == 0)?;
             e.cpu.invalidate_code(None)?;
         }
         *e.trace.borrow_mut() = (capacity != 0).then(|| EntryTrace {
@@ -433,6 +434,14 @@ impl Execution {
         !self.a32
             && self.policy.get() == ExecutionPolicy::Interactive
             && self.trace.borrow().is_none()
+    }
+    fn set_coarse_window_guard(&self, enabled: bool) -> Result<(), String> {
+        if self.pending_interrupts.is_some() {
+            self.cpu.check(unsafe {
+                crate::ffi::uc_embedder_set_a64_coarse_guard(self.cpu.raw, enabled)
+            })?;
+        }
+        Ok(())
     }
     fn update_guest_tick(&self) -> Result<(), String> {
         crate::GuestClockTickScope::publish(
@@ -1623,6 +1632,58 @@ mod interactive_tests {
                 InstructionDisposition::Execute
             ));
         }
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    #[test]
+    fn a_window_restores_ring_accounting_when_tracing_starts() {
+        let raw = crate::test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        let cpu =
+            Core::new_parallel_worker(raw, Memory::default(), Arc::default(), Some(Arc::default()))
+                .unwrap();
+        set(&cpu, Register::Pstate, 0x3cd);
+        cpu.map_zeroed(0x1000, 0x4000, 7).unwrap();
+        let code = [0x9100_0400u32, 0x9100_0400, 0x17ff_fffe]; // add; add; b back
+        let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+        cpu.write_memory(0x1000, &bytes).unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+
+        let group = Arc::new(RunCohort::default());
+        let first = group.turn(0, 256);
+        assert_eq!(first.credit(0, 1), 256);
+        cpu.run_turn(
+            Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(9),
+            },
+            group.turn(1, 256),
+        )
+        .unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(9));
+        assert_eq!(cpu.execution.accounting().counters().1, 0);
+        assert_eq!(value(&cpu, Register::X(0)), 6);
+
+        cpu.set_entry_trace(9).unwrap();
+        run(&cpu, 0x1000, 9);
+        assert_eq!(
+            cpu.take_entries().unwrap(),
+            [0x1000, 0x1004, 0x1008].repeat(3)
+        );
+        assert_eq!(value(&cpu, Register::X(0)), 12);
+        cpu.set_entry_trace(0).unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Exact).unwrap();
+        cpu.set_entry_trace(9).unwrap();
+        run(&cpu, 0x1000, 9);
+        assert_eq!(
+            cpu.take_entries().unwrap(),
+            [0x1000, 0x1004, 0x1008].repeat(3)
+        );
+        assert_eq!(value(&cpu, Register::X(0)), 18);
     }
 
     #[test]

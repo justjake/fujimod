@@ -79,6 +79,9 @@ impl Cpu for Core {
                 }
                 e.cpu
                     .set_entry_exits(policy == ExecutionPolicy::Interactive)?;
+                e.set_coarse_window_guard(
+                    policy == ExecutionPolicy::Interactive && e.trace.borrow().is_none(),
+                )?;
             }
             e.cpu.invalidate_code(None)?;
             e.policy.set(policy);

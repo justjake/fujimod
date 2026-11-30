@@ -331,6 +331,7 @@ mod linked {
         ) -> Error;
         pub(crate) fn uc_embedder_watch_all_stores(engine: Engine, enabled: bool) -> Error;
         pub(crate) fn uc_embedder_retire_a64_replacement(engine: Engine, address: u64) -> Error;
+        pub(crate) fn uc_embedder_set_a64_coarse_guard(engine: Engine, enabled: bool) -> Error;
         fn uc_embedder_set_write_hook_pc_sync(engine: Engine, enabled: bool) -> Error;
         fn uc_embedder_set_page_hooks(engine: Engine, enabled: bool) -> Error;
         fn uc_embedder_observe_backings(
@@ -425,6 +426,6 @@ mod linked {
 
 pub(super) use linked::{
     uc_embedder_invalidate_backing, uc_embedder_retire_a64_replacement,
-    uc_embedder_set_a64_exclusive, uc_embedder_set_code_tracking, uc_embedder_sync_code_tracking,
-    uc_embedder_watch_all_stores,
+    uc_embedder_set_a64_coarse_guard, uc_embedder_set_a64_exclusive, uc_embedder_set_code_tracking,
+    uc_embedder_sync_code_tracking, uc_embedder_watch_all_stores,
 };
