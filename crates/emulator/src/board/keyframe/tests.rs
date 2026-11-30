@@ -216,6 +216,40 @@ fn both_execution_policies_restore_the_whole_board_and_pending_events() {
 }
 
 #[test]
+fn recorded_pc_witnesses_drop_their_hooks_and_a_keyframe_installs_them_again() {
+    let mut board = board();
+    let watched = |board: &Board| {
+        board
+            .watch_hooks
+            .iter()
+            .map(observe::WatchHook::watched)
+            .collect::<Vec<_>>()
+    };
+    let installed = watched(&board);
+    assert!(installed.iter().all(Option::is_some));
+    let wiring = board.hook_wiring();
+    let saved = board.checkpoint(None).unwrap();
+    board.run_until(120, 17).unwrap();
+    let entries = board.pc_entries();
+    assert_eq!(entries.len(), 2);
+    // Each core entered one of the two addresses: its hooks now watch only
+    // the other one, and the wiring keyframes bind to is unchanged.
+    assert_ne!(watched(&board), installed);
+    assert!(
+        watched(&board)
+            .iter()
+            .flatten()
+            .all(|(begin, end)| begin == end)
+    );
+    assert_eq!(board.hook_wiring(), wiring);
+    board.restore_keyframe(&saved).unwrap();
+    assert!(board.pc_entries().is_empty());
+    assert_eq!(watched(&board), installed);
+    board.run_until(120, 17).unwrap();
+    assert_eq!(board.pc_entries(), entries);
+}
+
+#[test]
 fn replay_restores_pending_dma_deadlines_aliases_private_ram_and_partial_scheduler_slices() {
     let mut board = board();
     board.run_until(13, 17).unwrap();
