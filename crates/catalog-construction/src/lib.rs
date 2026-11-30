@@ -556,6 +556,16 @@ pub enum ConstructionModel {
         /// GPIO output connection.
         gpio: String,
     },
+    /// A motor-driven contact cam; its travel is the body's attached
+    /// contact-cam part.
+    #[serde(rename = "contact-cam")]
+    ContactCam {
+        /// GPIO output connection.
+        gpio: String,
+        /// Logic-level wire whose rising edge releases the cam's latch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        release: Option<String>,
+    },
     /// exr2-interrupt-controller hardware.
     #[serde(rename = "exr2-interrupt-controller")]
     Exr2InterruptController {
@@ -687,6 +697,9 @@ pub enum ConstructionModel {
         /// The shutter output: its wire or its output index.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shutter_output: Option<ShutterOutput>,
+        /// Logic-level wires the six comparator outputs drive.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        comparator_outputs: Option<[Option<String>; 6]>,
         /// statistics grid.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         statistics_grid: Option<String>,

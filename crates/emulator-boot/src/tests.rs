@@ -1292,6 +1292,18 @@ fn exr2_construction_declares_the_xe2s_still_chain() {
         model(&prepared, "peripheral_28_still_processor")["options"]["cfa"],
         model(&prepared, "peripheral_13_image_input")["options"]["cfa"]
     );
+    // The shutter charge cam takes its travel from the attached part and is
+    // released by comparator 0 (X-E2S card 46: pin 6 opens after its edge).
+    let cam = model(&prepared, "acquisition_contacts");
+    assert_eq!(cam["kind"], "contact-cam");
+    assert_eq!(cam["options"]["initial_run_ticks"], 525_000);
+    assert_eq!(cam["options"]["release_ticks"], 75_000);
+    let release = cam["release"].as_str().unwrap();
+    assert_eq!(
+        model(&prepared, "peripheral_13_image_input")["comparator_outputs"][0],
+        release
+    );
+    assert_eq!(wires[release], json!({"logic-level": false}));
 }
 
 #[test]

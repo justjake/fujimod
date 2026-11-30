@@ -7561,6 +7561,32 @@
         },
         {
           "additionalProperties": false,
+          "description": "A motor-driven contact cam; its travel is the body's attached\ncontact-cam part.",
+          "properties": {
+            "gpio": {
+              "description": "GPIO output connection.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "contact-cam",
+              "type": "string"
+            },
+            "release": {
+              "description": "Logic-level wire whose rising edge releases the cam's latch.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "gpio"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "exr2-interrupt-controller hardware.",
           "properties": {
             "base": {
@@ -7899,6 +7925,21 @@
           "additionalProperties": false,
           "description": "image-input hardware.",
           "properties": {
+            "comparator_outputs": {
+              "description": "Logic-level wires the six comparator outputs drive.",
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "edges": {
               "description": "edges.",
               "type": "string"
