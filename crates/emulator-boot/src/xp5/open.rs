@@ -10,11 +10,11 @@ use super::{
     rom_start::{self, Entry, RomStart},
 };
 use fujimod_catalog::reference::{ProcessorModel, RegionSize, Soc};
-use fujimod_catalog_configuration::{RunInputs, RunScene};
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine, RunInputs, RunScene};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::{self, bus::Mode};
 use fujimod_emulator_board_graph as graph;
-use fujimod_emulator_cpu::{Register, arm64};
+use fujimod_emulator_cpu::{ExecutionPolicy, Register, arm64};
 use fujimod_emulator_devices::{graph::DeviceWindow, xp5::panel_clocks};
 use fujimod_emulator_session::Session;
 use fujimod_emulator_xp5_board::{
@@ -745,6 +745,28 @@ fn seed_flash(
     Ok(applied)
 }
 
+fn companion_backend(
+    configured: Option<RunCpuBackend>,
+    engine: RunEngine,
+    policy: ExecutionPolicy,
+    mode: Mode,
+) -> RunCpuBackend {
+    configured.unwrap_or_else(|| {
+        if cfg!(all(
+            feature = "dynarmic",
+            target_os = "macos",
+            target_arch = "aarch64"
+        )) && engine == RunEngine::Hypervisor
+            && policy == ExecutionPolicy::Interactive
+            && mode == Mode::Strict
+        {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::default()
+        }
+    })
+}
+
 /// Open a caller-described XP5 input set through FujiMod's shared XP5 board, optionally resetting
 /// the A53 cores into the boot ROM.
 pub(crate) fn open_from(
@@ -919,12 +941,22 @@ pub(crate) fn open_from(
         ));
     }
     let reference = &resolved.reference;
+    let backend = companion_backend(
+        resolved
+            .configuration
+            .preset
+            .as_ref()
+            .and_then(|preset| preset.factory_options.cpu_backend),
+        run.engine,
+        execution_policy,
+        mode,
+    );
     let mut execution = graph::assemble_with_starts(
         reference,
         dram_limit,
         run.instructions_per_tick,
         Some(ticks_per_second),
-        resolved.configuration.cpu_backend(),
+        backend,
         &startup.processors,
     )?;
     // The XP5 catalog currently declares the companion's translated views;
@@ -1438,6 +1470,60 @@ pub(crate) fn open_from(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn companion_backend_defaults_only_for_interactive_hvf() {
+        use super::{ExecutionPolicy, Mode, RunCpuBackend, RunEngine, companion_backend};
+
+        let expected = if cfg!(all(
+            feature = "dynarmic",
+            target_os = "macos",
+            target_arch = "aarch64"
+        )) {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::Unicorn
+        };
+        for (configured, engine, policy, mode, backend) in [
+            (
+                None,
+                RunEngine::Hypervisor,
+                ExecutionPolicy::Interactive,
+                Mode::Strict,
+                expected,
+            ),
+            (
+                Some(RunCpuBackend::Unicorn),
+                RunEngine::Hypervisor,
+                ExecutionPolicy::Interactive,
+                Mode::Strict,
+                RunCpuBackend::Unicorn,
+            ),
+            (
+                None,
+                RunEngine::Hypervisor,
+                ExecutionPolicy::Exact,
+                Mode::Strict,
+                RunCpuBackend::Unicorn,
+            ),
+            (
+                None,
+                RunEngine::Hypervisor,
+                ExecutionPolicy::Interactive,
+                Mode::Discovery,
+                RunCpuBackend::Unicorn,
+            ),
+            (
+                None,
+                RunEngine::Unicorn,
+                ExecutionPolicy::Interactive,
+                Mode::Strict,
+                RunCpuBackend::Unicorn,
+            ),
+        ] {
+            assert_eq!(companion_backend(configured, engine, policy, mode), backend);
+        }
+    }
+
     use super::*;
     use fujimod_emulator_devices::{Cx, Device, test_host::recording::RecordingHost};
 

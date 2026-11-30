@@ -153,8 +153,19 @@ impl Options {
             standard: ticks,
             parked,
             parked_native_time_scale,
+            #[cfg(not(target_os = "emscripten"))]
+            overlap_settlement: false,
         });
         Ok(self)
+    }
+
+    /// Permit eligible native workers to start before the previous window settles.
+    #[cfg(not(target_os = "emscripten"))]
+    pub fn with_overlapping_settlement(mut self, enabled: bool) -> Self {
+        if let Some(windows) = &mut self.parallel_window_ticks {
+            windows.overlap_settlement = enabled;
+        }
+        self
     }
 
     /// Run a Unicorn XP5 board's cores on worker threads in concurrent
@@ -293,17 +304,7 @@ impl Engines {
             options.engine,
             graph.processors.iter().map(|processor| processor.model),
         )?;
-        if options.parallel_window_ticks.is_some()
-            && (cfg!(target_os = "emscripten")
-                || !cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
-                || !graph
-                    .processors
-                    .iter()
-                    .all(|p| matches!(p.model, Model::ArmV8A | Model::CortexM4))
-                || graph.processors.iter().any(|p| {
-                    p.model == Model::CortexM4 && p.cpu_backend != RunCpuBackend::Dynarmic
-                }))
-        {
+        if options.parallel_window_ticks.is_some() && !graph.supports_parallel_windows() {
             return Err(
                 "fixed windows require native AArch64 or Dynarmic Cortex-M processors".into(),
             );
@@ -502,6 +503,21 @@ fn dynarmic_unavailable() -> String {
 }
 
 impl Graph {
+    /// Whether the declared processors can run in fixed windows on this host.
+    pub fn supports_parallel_windows(&self) -> bool {
+        cfg!(all(
+            not(target_os = "emscripten"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        )) && self
+            .processors
+            .iter()
+            .all(|processor| match processor.model {
+                Model::ArmV8A => true,
+                Model::CortexM4 => processor.cpu_backend == RunCpuBackend::Dynarmic,
+                _ => false,
+            })
+    }
+
     fn coherence_domain(&self, options: &Options) -> Result<Option<CoherenceDomain>, String> {
         let Some(config) = &options.coherence else {
             return Ok(None);
