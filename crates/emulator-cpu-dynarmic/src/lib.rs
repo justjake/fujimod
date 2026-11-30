@@ -1693,8 +1693,8 @@ impl CoreShared {
                         canonical: canonical + size as u64,
                     }));
                 } else if self.invalidations.borrow().pending() {
-                    // Each Thumb memory instruction is its own block. A
-                    // peer may have registered a watch after preflight.
+                    // The preflighted transfer ends its block. A peer may
+                    // have registered a watch after preflight.
                     unsafe { ffi::dynarmic_halt_after_access(self.inst.get()) };
                 }
                 return 0;
@@ -1987,6 +1987,9 @@ impl Core {
         self.shared.parallel_ram.set(true);
         self.shared.parallel_domain.replace(Some(domain));
         self.shared.sole_code_translator.set(sole_code_translator);
+        if cfg!(all(target_arch = "aarch64", target_os = "linux")) {
+            unsafe { ffi::dynarmic_enable_thumb_access_fusion(self.inst) };
+        }
     }
 
     pub fn new_with_code_tracker(model: Model, code_tracker: CodeTracker) -> Result<Self, String> {
@@ -3830,6 +3833,41 @@ mod tests {
 
     #[test]
     #[cfg(target_arch = "aarch64")]
+    fn fused_thumb_access_replays_after_retiring_the_mixed_width_prefix() {
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        // MOVS R0,#1; ADD.W R0,R0,#2; LDR R2,[R1]; WFI.
+        let code = [0x2001u16, 0xf100, 0x0002, 0x680a, 0xbf30];
+        cpu.write_memory(
+            0x1000,
+            &code
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        cpu.set_reg(0, 0);
+        cpu.set_reg(1, 0x3000); // Unmapped, so the checked access needs replay.
+        cpu.set_reg(2, 55);
+        cpu.set_reg(15, 0x1000);
+        cpu.shared.batching.set(true);
+        unsafe { ffi::dynarmic_enable_thumb_access_fusion(cpu.inst) };
+
+        let mut executed = 0;
+        unsafe { ffi::dynarmic_run(cpu.inst, 2, &mut executed) };
+        assert_eq!(executed, 0, "the fused block must respect its full budget");
+        assert_eq!(cpu.reg(15), 0x1000);
+
+        unsafe { ffi::dynarmic_run(cpu.inst, 3, &mut executed) };
+        assert_eq!(executed, 2);
+        assert_eq!(cpu.reg(0), 3);
+        assert_eq!(cpu.reg(2), 55);
+        assert_eq!(cpu.reg(15), 0x1006);
+        assert_eq!(cpu.shared.replay_memory.take(), Some(0x3000));
+    }
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
     fn thumb_halfword_reads_use_the_entry_tick_and_fall_back_at_the_deadline() {
         unsafe fn fallback(_: u64, _: u32, _: *mut c_void) -> u64 {
             0xabcd
@@ -3839,6 +3877,7 @@ mod tests {
         }
 
         let cpu = Core::new(Model::CortexM4).unwrap();
+        unsafe { ffi::dynarmic_enable_thumb_access_fusion(cpu.inst) };
         cpu.map_zeroed(0x1000, 4096, 7).unwrap();
         let ticks = Arc::new(std::sync::Mutex::new(Vec::new()));
         let observed = ticks.clone();

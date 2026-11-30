@@ -70,6 +70,7 @@ void dynarmic_destroy(DynarmicInstance* inst);
 
 void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value, bool vfp_enabled);
 void dynarmic_set_native_loop_acceleration(DynarmicInstance* inst, bool enabled);
+void dynarmic_enable_thumb_access_fusion(DynarmicInstance* inst);
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled);
 /// Inside a memory callback: ticks remaining before the accessing instruction
 /// (its PC is R15), or ~0 when unknown.

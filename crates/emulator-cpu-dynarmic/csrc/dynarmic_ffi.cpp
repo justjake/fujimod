@@ -217,6 +217,7 @@ private:
 struct DynarmicInstance {
     DynarmicCallbacks callbacks;
     bool thumb_only;
+    bool fuse_thumb_scalar_prefix = false;
     std::unique_ptr<UserCallbacksImpl> callbacks_impl;
     std::shared_ptr<CP15Impl> cp15_impl;
     ExclusiveMonitor monitor{1};
@@ -387,12 +388,19 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
                 return false;
             }
             const bool multiple = kind == THUMB_BATCH_MULTI_ACCESS;
-            const bool access = multiple || kind == THUMB_BATCH_SINGLE_ACCESS;
-            if (kind == THUMB_BATCH_OBSERVE || (access && !entry)
+            const bool scalar = kind == THUMB_BATCH_SINGLE_ACCESS;
+            const bool access = multiple || scalar;
+            const bool fuse = instance->fuse_thumb_scalar_prefix && scalar
+                           && !start.IT().IsInITBlock() && !ir.current_location.IT().IsInITBlock()
+                           && (!wide || instruction >> 28 != 15);
+            if (kind == THUMB_BATCH_OBSERVE || (access && !entry && !fuse)
                 || (multiple && ir.current_location.IT().IsInITBlock()))
                 return end_block();
-            // Give a replayable access its own block so the abort has no
-            // retired prefix. Check the whole span of a multiple transfer.
+            // A scalar tail can retire its prefix when it has to replay.
+            // Multiple transfers still preflight the whole span at entry.
+            if (access && !entry) {
+                ir.block.SetThumbAccessPrefix(ir.block.CycleCount());
+            }
             compiled_thumb_access = access;
             if (multiple) {
                 const auto base = wide ? static_cast<Reg>(first & 15) : Reg::SP;
@@ -622,7 +630,7 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.check_cycle_budget = true;
     conf.guard_native_writes = true;
 #if defined(__aarch64__)
-    // Thumb blocks start at each memory access, so its position is exact.
+    // The worker serves Thumb callbacks at the recorded instruction position.
     conf.record_access_position = thumb_only;
 #endif
     conf.hook_hint_instructions = true;
@@ -654,6 +662,17 @@ void dynarmic_set_native_loop_acceleration(DynarmicInstance* inst, bool enabled)
         inst->loop_acceleration = enabled;
         inst->jit->ClearCache();
     }
+}
+
+void dynarmic_enable_thumb_access_fusion(DynarmicInstance* inst) {
+#if defined(__aarch64__)
+    if (inst->thumb_only && !inst->fuse_thumb_scalar_prefix) {
+        inst->fuse_thumb_scalar_prefix = true;
+        inst->jit->ClearCache();
+    }
+#else
+    (void)inst;
+#endif
 }
 
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled) {
