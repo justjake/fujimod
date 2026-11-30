@@ -3285,6 +3285,17 @@ impl Cpu for Core {
         Ok(())
     }
 
+    fn recheck_mprofile_interrupts_after_access(&self) -> Result<(), String> {
+        // A stepped device access already rechecks before the next instruction.
+        // For native Thumb memory blocks, finish this access and recheck in
+        // the same run at its exact retired-entry count.
+        if self.shared.access_progress.get().is_some() {
+            self.shared.served_in_batch.set(true);
+            unsafe { ffi::dynarmic_halt_after_access(self.inst) };
+        }
+        Ok(())
+    }
+
     fn instruction_progress(&self) -> Option<u64> {
         Some(
             self.shared
@@ -3566,7 +3577,7 @@ mod tests {
     }
 
     #[test]
-    fn thumb_wide_pop_preserves_the_return_pc_on_the_stepped_path() {
+    fn thumb_wide_pop_preserves_the_return_pc() {
         for step in [false, true] {
             let cpu = Core::new(Model::CortexM4).unwrap();
             cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();

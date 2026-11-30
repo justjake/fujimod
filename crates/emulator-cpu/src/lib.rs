@@ -1566,6 +1566,13 @@ pub trait Cpu {
     fn stop_after_current_block(&self) -> Result<(), String> {
         Err("CPU does not support stopping after a window block".into())
     }
+    /// Recheck M-profile exceptions after the current MMIO instruction.
+    fn recheck_mprofile_interrupts_after_access(&self) -> Result<(), String> {
+        let progress = self
+            .instruction_progress()
+            .ok_or("M-profile MMIO progress is unavailable")?;
+        self.tighten_instruction_limit(progress)
+    }
     /// Explicit isolated-call interception: omit the current instruction entry.
     /// Valid only inside an instruction observer, before any guest effects.
     fn stop_before_instruction(&self) -> Result<(), String> {
