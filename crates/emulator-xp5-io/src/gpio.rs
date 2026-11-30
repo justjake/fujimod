@@ -373,6 +373,21 @@ impl Device for Gpio {
         };
         if self.special {
             for r in 0..=8 {
+                if r == 5 {
+                    // As the device read: the sampling word carries the external level of each
+                    // pin that has one set.
+                    push_reader(
+                        r as u64 * 4,
+                        |pins, port, reg| {
+                            let port = &pins.ports[port];
+                            (port.registers[reg] & !u32::from(port.driven))
+                                | u32::from(port.input & port.driven)
+                        },
+                        3,
+                        r,
+                    );
+                    continue;
+                }
                 push_reader(
                     r as u64 * 4,
                     |pins, port, reg| pins.ports[port].registers[reg],
@@ -1059,6 +1074,32 @@ mod wiring_tests {
         assert!(cx.is_unmodeled());
     }
 
+    #[test]
+    fn fast_port3_sampling_word_carries_external_levels() {
+        use fujimod_emulator_devices::bus::FastReadValue;
+
+        let pins = Pins::shared();
+        let base = 0xff90_b000;
+        let mut gpio = Gpio::new(base, pins.clone(), true, Vec::new()).unwrap();
+        let FastReadValue::ClockedU32(read) = gpio
+            .fast_reads(base, 0x1000)
+            .into_iter()
+            .find(|word| word.offset == 0x14)
+            .unwrap()
+            .value
+        else {
+            panic!("expected ClockedU32");
+        };
+        let fast = fujimod_emulator_devices::test_host::clocked_values(read);
+        let mut host = RecordingHost::default();
+        for high in [true, false] {
+            pins.lock().unwrap().set_input(3, 3, high);
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            let device = gpio.read(&mut cx, base + 0x14, 4) as u32;
+            assert_eq!(device >> 3 & 1, u32::from(high));
+            assert_eq!(fast(0), Some(device));
+        }
+    }
     #[test]
     fn fast_data_word_reads_input_pads_under_data_latch_pins() {
         use fujimod_emulator_devices::bus::FastReadValue;
