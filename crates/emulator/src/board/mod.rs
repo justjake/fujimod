@@ -1046,6 +1046,9 @@ impl Board {
             return Err("board processors have different physical exclusive domains".into());
         }
         let count = bus.len();
+        // `deadlines` keeps what the bus reports (`refresh_deadlines`).
+        let mut bus = bus;
+        bus.owner_keeps_deadlines();
         let memory = Rc::new(memory);
         let mmio_callback_counts = Rc::new(RefCell::new(vec![0; n]));
         let register_access_histogram = access_histogram::new();
@@ -1378,6 +1381,7 @@ impl Board {
         } = &mut *state;
         timeline.advance_unpowered(at)?;
         deadlines.fill(None);
+        bus.owner_cleared_deadlines();
         processor_deadlines.fill(None);
         bus.take_external_wakes();
         if let Some(domain) = domain {
