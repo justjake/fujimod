@@ -292,6 +292,13 @@ pub struct Devices {
     /// Models whose deadline only their own accesses and their own due work
     /// change (X-Processor Pro register blocks).
     private_deadlines: BTreeSet<usize>,
+    /// Models whose deadline reads only state that their own callbacks and
+    /// those of the listed models change (see `DeviceGraph::deadline_inputs`).
+    deadline_inputs: BTreeMap<usize, Vec<usize>>,
+    /// Declared SPI controllers, whose deadline the DMA engines holding
+    /// `serial_links` also change when they start or finish an exchange.
+    serial_controllers: Vec<usize>,
+    serial_drivers: Vec<usize>,
     /// The declared imaging sensor, for engines that develop its pictures.
     sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
 }
@@ -639,6 +646,8 @@ impl Devices {
         let id = self.models.len();
         self.models.push(Some(Box::new(model)));
         self.windows.push((base, base + 0x1000, id));
+        // The pending command's due tick and the host's own settling clocks.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn sd_clocks(&mut self, words: &[(u64, u64)]) -> Result<(), String> {
@@ -654,6 +663,8 @@ impl Devices {
         self.windows
             .extend(words.iter().map(|&(address, _)| (address, address + 2, id)));
         self.models.push(Some(Box::new(model)));
+        // Settling deadlines are recorded ticks in the model's own state.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn bank_control(&mut self, addresses: Vec<u64>) -> Result<(), String> {
@@ -712,6 +723,8 @@ impl Devices {
                 .map(|&(a, _)| (a - 0x80, a - 0x80 + 0x100, id)),
         );
         self.models.push(Some(Box::new(model)));
+        // Each word's due tick is the model's own state.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn register_banks(&mut self, windows: Vec<(u64, u64)>) -> Result<(), String> {
@@ -1035,6 +1048,8 @@ impl Devices {
             let id = self.models.len();
             self.models.push(Some(Box::new(model)));
             self.windows.push((base, base + 0x10c, id));
+            // Reset and frame deadlines are the model's own recorded ticks.
+            self.deadline_inputs.insert(id, Vec::new());
         }
         Ok(())
     }
@@ -1290,6 +1305,12 @@ impl Devices {
                 (0..count).filter(|&source| source != device).collect(),
             )?;
         }
+        for (device, sources) in self.deadline_inputs {
+            graph.deadline_inputs(device, sources)?;
+        }
+        for device in self.serial_controllers {
+            graph.deadline_inputs(device, self.serial_drivers.clone())?;
+        }
         Ok((graph, names))
     }
     pub fn empty() -> Self {
@@ -1305,6 +1326,9 @@ impl Devices {
             carved: Vec::new(),
             serial_links: SerialLinks::default(),
             private_deadlines: BTreeSet::new(),
+            deadline_inputs: BTreeMap::new(),
+            serial_controllers: Vec::new(),
+            serial_drivers: Vec::new(),
             sensor: None,
         }
     }
@@ -1403,6 +1427,9 @@ impl Devices {
         let id = self.models.len();
         self.models.push(Some(Box::new(Connected(spi))));
         self.windows.push((base, base + 0x28, id));
+        // Only its own accesses and events and the DMA exchanges set the
+        // pending word its deadline reads.
+        self.serial_controllers.push(id);
         Ok(())
     }
     pub fn standalone_dma(
@@ -1430,6 +1457,7 @@ impl Devices {
         self.windows
             .extend(windows.into_iter().map(|(a, b)| (a, b, id)));
         self.models.push(Some(Box::new(model)));
+        self.serial_drivers.push(id);
         Ok(())
     }
     pub fn storage(
@@ -1529,6 +1557,12 @@ impl Devices {
             carved: Vec::new(),
             serial_links,
             private_deadlines: BTreeSet::new(),
+            // The controller and the DMA share the flash port: its pending
+            // operation, accepted request and program data. Each one's
+            // deadline reads that port and its own recorded ticks.
+            deadline_inputs: BTreeMap::from([(0, vec![1]), (1, vec![0])]),
+            serial_controllers: Vec::new(),
+            serial_drivers: vec![1],
             sensor: None,
         };
         if let Some(pad) = pad {
