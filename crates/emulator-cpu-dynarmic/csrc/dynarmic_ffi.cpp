@@ -210,6 +210,7 @@ struct DynarmicInstance {
     std::shared_ptr<CP15Impl> cp15_impl;
     ExclusiveMonitor monitor{1};
     std::array<std::uint8_t*, UserConfig::NUM_PAGE_TABLE_ENTRIES> page_table{};
+    std::unique_ptr<const std::uint64_t*[]> code_watch_pages;
     std::unique_ptr<Jit> jit;
     DynarmicExitReason exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
     std::atomic<bool> stop_requested{false};
@@ -428,6 +429,13 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.page_table = &inst->page_table;
     conf.timed_read32_cache = static_cast<Dynarmic::A32::TimedRead32Cache*>(callbacks->inline_read32);
     conf.page_table_pointer_mask_bits = 1;
+#if defined(__aarch64__)
+    if (thumb_only) {
+        inst->code_watch_pages = std::make_unique<const std::uint64_t*[]>(UserConfig::NUM_PAGE_TABLE_ENTRIES);
+        conf.code_watch_pages = inst->code_watch_pages.get();
+        conf.page_table_pointer_mask_bits = 2;
+    }
+#endif
     conf.detect_misaligned_access_via_page_table = 16 | 32 | 64;
     conf.only_detect_misalignment_via_page_table_on_page_boundary = true;
     conf.check_halt_on_memory_access = true;
@@ -496,6 +504,10 @@ void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values) {
 
 uint8_t** dynarmic_data_pages(DynarmicInstance* inst) {
     return inst->page_table.data();
+}
+
+const uint64_t** dynarmic_code_watch_pages(DynarmicInstance* inst) {
+    return inst->code_watch_pages.get();
 }
 
 DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_t* executed) {
