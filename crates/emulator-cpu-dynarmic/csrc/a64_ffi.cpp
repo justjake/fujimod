@@ -217,6 +217,16 @@ void dynarmic_a64_destroy(DynarmicA64* instance) { delete instance; }
 void dynarmic_a64_run(DynarmicA64* instance, uint64_t budget, bool fill_budget, DynarmicA64Run* run) {
     *run = instance->Run(budget, fill_budget);
 }
+uint64_t dynarmic_a64_local_instructions(DynarmicA64* instance) {
+    return instance->jit.LocalBlockInstructions();
+}
+uint64_t dynarmic_a64_run_local(DynarmicA64* instance, uint64_t maximum) {
+    instance->outcome = {};
+    // Local blocks cannot invoke memory or other guest callbacks. The normal
+    // JIT prelude obtains the bounded budget via GetTicksRemaining.
+    if (!instance->jit.RunLocalBlocks(maximum, instance->budget)) return 0;
+    return instance->outcome.retired;
+}
 void dynarmic_a64_stop(DynarmicA64* instance) { instance->jit.HaltExecution(HaltReason::UserDefined1); }
 void dynarmic_a64_clear_cache(DynarmicA64* instance) { instance->jit.ClearCache(); }
 void dynarmic_a64_invalidate(DynarmicA64* instance, uint64_t address, size_t length) {

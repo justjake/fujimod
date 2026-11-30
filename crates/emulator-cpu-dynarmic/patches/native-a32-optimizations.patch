@@ -370,7 +370,7 @@ index 904971ba..7722ad90 100644
  }
  
  template<>
-@@ -280,16 +317,24 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+@@ -280,6 +317,12 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
  
      ebi.entry_point = code.xptr<CodePtr>();
  
@@ -383,13 +383,18 @@ index 904971ba..7722ad90 100644
      const auto location = block.Location();
      const bool single_step = conf.guest_a64 ? A64::LocationDescriptor{location}.SingleStepping()
                                              : A32::LocationDescriptor{location}.SingleStepping();
-     const auto check_entry = [&](u64 cost) {
+@@ -314,14 +320,16 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+     const bool check_local = supports_local && ebi.local_instructions == 0;
+     const auto check_entry = [&](u64 cost, bool local_guard) {
 -        const bool budget = conf.enable_cycle_counting && !single_step && cost != 0;
 +        const bool budget = conf.enable_cycle_counting && !single_step
 +                         && (conf.guest_a64 ? cost != 0 : conf.check_cycle_budget);
          const bool halt = conf.check_halt_at_block_entry && !single_step;
-         if (!budget && !halt) return;
+         if (!budget && !halt && !local_guard) return;
          oaknut::Label refused, fits;
+         if (local_guard) {
+             code.CBNZ(Xfastmem.toW(), refused);
+         }
          if (budget) {
 -            code.CMP(Xticks, cost);
 +            // A32 zero-cost replay entries still need a positive budget.

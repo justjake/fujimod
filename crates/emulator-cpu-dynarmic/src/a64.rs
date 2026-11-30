@@ -469,6 +469,7 @@ pub struct Core {
     pause: Arc<AtomicU32>,
     barrier: Cell<Option<(unsafe fn(*mut c_void), *mut c_void)>>,
     turn: RefCell<Option<RunTurn>>,
+    local_sgi_instructions: Cell<u64>,
 }
 
 impl Core {
@@ -543,6 +544,7 @@ impl Core {
             pause,
             barrier: Cell::new(None),
             turn: RefCell::default(),
+            local_sgi_instructions: Cell::new(0),
         };
         core.pins.set_exit_signal(core.state.run_exit.clone())?;
         core.state
@@ -1171,13 +1173,32 @@ impl Cpu for Core {
             .ok_or("missing Dynarmic A64 instruction budget")? as u64;
         self.state.refresh_write_watches()?;
         self.write_register(Register::Pc, &request.begin.to_le_bytes())?;
+        // Keep chains short in case the peer hands over its grant mid-chain.
+        const MAX_LOCAL_INSTRUCTIONS: u64 = 256;
+
+        let mut require_counted = false;
         while self.state.count.get() < budget {
             let base = self.state.count.get();
             let paused = || self.pause.load(Ordering::Acquire) != 0;
+            let mut local = false;
             let credit = if paused() {
                 0
             } else if let Some(turn) = self.turn.borrow().as_ref() {
-                turn.wait_for_credit(base, 1, paused)
+                let credit = turn.credit(base, 1);
+                if credit == 0 && !require_counted {
+                    let cost = unsafe { ffi::dynarmic_a64_local_instructions(self.state.jit()) };
+                    local = (1..=(budget - base).min(MAX_LOCAL_INSTRUCTIONS)).contains(&cost);
+                }
+                // Retain the ready bit so a local block cannot change the
+                // cohort's grant order.
+                require_counted = false;
+                if local {
+                    (budget - base).min(MAX_LOCAL_INSTRUCTIONS)
+                } else if credit != 0 {
+                    credit
+                } else {
+                    turn.wait_for_credit(base, 1, paused)
+                }
             } else {
                 budget - base
             };
@@ -1205,6 +1226,16 @@ impl Cpu for Core {
                 self.invalidate_translation()?;
             }
             self.state.run_base.set(base);
+            if local {
+                // Interrupt entry or an invalidation may have changed the
+                // next block after admission. The JIT checks its proof again.
+                let retired = unsafe { ffi::dynarmic_a64_run_local(self.state.jit(), credit) };
+                self.state.count.set(base + retired);
+                self.local_sgi_instructions
+                    .set(self.local_sgi_instructions.get().saturating_add(retired));
+                require_counted = retired == 0;
+                continue;
+            }
             let mut result = ffi::Run::default();
             // Asynchronous work wakes the native guard between blocks.
             // Instruction credit still bounds software-interrupt cohorts.
@@ -1382,7 +1413,10 @@ impl Cpu for Core {
     }
 
     fn exit_counters(&self) -> Result<BTreeMap<&'static str, u64>, String> {
-        Ok(BTreeMap::new())
+        Ok(BTreeMap::from([(
+            "local_sgi_instructions",
+            self.local_sgi_instructions.get(),
+        )]))
     }
 }
 
@@ -1497,6 +1531,50 @@ mod tests {
         assert_eq!(before.page(1).unwrap()[0x400], 42);
         assert_eq!(after.page(1).unwrap()[0x400], 57);
         core.state.monitors().unwrap().end_write_watch_window();
+    }
+
+    #[test]
+    fn a_local_grant_stops_before_a_linked_shared_memory_access() {
+        let core = mapped_el1();
+        // ADD X0, X0, #1; B next; ADD X0, X0, #1; B next; STR W0, [X1]; WFI.
+        code(
+            &core,
+            0x20_0400,
+            &[
+                0x9100_0400,
+                0x1400_0001,
+                0x9100_0400,
+                0x1400_0001,
+                0xb900_0020,
+                0xd503_207f,
+            ],
+        );
+        write(&core, Register::X(1), 0x1400);
+        run(&core, 0x400, 6);
+        write(&core, Register::Pc, 0x400);
+        write(&core, Register::X(0), 20);
+        let jit = core.state.jit();
+        assert_eq!(unsafe { ffi::dynarmic_a64_local_instructions(jit) }, 2);
+        assert_eq!(unsafe { ffi::dynarmic_a64_run_local(jit, 1) }, 0);
+        assert_eq!(read(&core, Register::Pc), 0x400);
+        core.state.run_exit.request();
+        assert_eq!(unsafe { ffi::dynarmic_a64_run_local(jit, 8) }, 0);
+        assert_eq!(read(&core, Register::Pc), 0x400);
+        assert_eq!(unsafe { ffi::dynarmic_a64_run_local(jit, 3) }, 2);
+        assert_eq!(read(&core, Register::X(0)), 21);
+        assert_eq!(read(&core, Register::Pc), 0x408);
+        write(&core, Register::Pc, 0x400);
+        assert_eq!(unsafe { ffi::dynarmic_a64_run_local(jit, 8) }, 4);
+        assert_eq!(read(&core, Register::X(0)), 23);
+        assert_eq!(read(&core, Register::Pc), 0x410);
+        assert_eq!(unsafe { ffi::dynarmic_a64_run_local(jit, 8) }, 0);
+        let mut bytes = [0; 4];
+        core.read_memory(0x20_1400, &mut bytes).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes), 2);
+
+        write(&core, Register::Pc, 0x400);
+        core.invalidate_code(None).unwrap();
+        assert_eq!(unsafe { ffi::dynarmic_a64_run_local(jit, 2) }, 0);
     }
 
     #[test]
