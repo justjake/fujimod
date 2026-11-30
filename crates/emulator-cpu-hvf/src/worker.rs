@@ -608,16 +608,8 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
     let mut armed_generation = None;
     let mut fired_generation = None;
     loop {
-        let (
-            active,
-            generation,
-            limit_ns,
-            start_ticks,
-            deadline_reached,
-            shutting_down,
-            coordinated,
-        ) = {
-            let cohort = shared
+        let (active, generation, limit_ns, start_ticks, deadline_reached, shutting_down) = {
+            let _guard = shared
                 .budget_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -628,7 +620,6 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 shared.budget_start_ticks.load(Ordering::Acquire),
                 shared.deadline.load(Ordering::Acquire),
                 shared.budget_shutdown.load(Ordering::Acquire),
-                cohort.is_some(),
             )
         };
         if shutting_down {
@@ -661,9 +652,10 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 ident: generation,
                 filter: ffi::EVFILT_TIMER,
                 flags: ffi::EV_ADD | ffi::EV_ENABLE | ffi::EV_ONESHOT,
-                fflags: ffi::NOTE_MACHTIME
-                    | ffi::NOTE_ABSOLUTE
-                    | if coordinated { ffi::NOTE_CRITICAL } else { 0 },
+                // A core can stay inside HVF through a whole budget without
+                // an exit. Timer coalescing lets it overrun and holds up the
+                // other workers at the window boundary.
+                fflags: ffi::NOTE_MACHTIME | ffi::NOTE_ABSOLUTE | ffi::NOTE_CRITICAL,
                 data: mach_deadline(start_ticks, limit_ns, timebase).min(i64::MAX as u64) as i64,
                 udata: std::ptr::null_mut(),
             };
