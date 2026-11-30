@@ -2903,7 +2903,7 @@ pub fn open(
         .iter()
         .position(|processor| processor.model == fujimod_emulator_cpu::Model::CortexM4);
     if parallel_windows
-        && policy == ExecutionPolicy::Interactive
+        && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
         && std::env::var_os("FUJIMOD_XP5_DYNARMIC_A64").as_deref()
             == Some(std::ffi::OsStr::new("1"))
     {
