@@ -1522,7 +1522,11 @@ mod tests {
         write(&core, sys(0xc600), 0x800);
         write(&core, Register::X(1), 0x20_0000);
         write(&core, Register::X(2), 29);
-        code(&core, 0x20_0400, &[0x52800540, 0xb9400022, 0xd503207f]);
+        code(
+            &core,
+            0x20_0400,
+            &[0x52800540, 0xb9400022, 0x52800560, 0xd503207f],
+        );
         assert!(matches!(run(&core, 0x400, 8), Exit::Stopped));
         assert_eq!(core.instruction_progress(), Some(1));
         assert_eq!(read(&core, Register::X(0)), 42);
@@ -1530,6 +1534,19 @@ mod tests {
         assert_eq!(read(&core, sys(0xc201)), 0x404);
         assert_eq!(read(&core, sys(0xc300)), 0x20_0000);
         assert_eq!(read(&core, sys(0xc290)), 0x96000006);
+        assert_eq!(read(&core, Register::Pc), 0x800);
+    }
+
+    #[test]
+    fn a_load_to_the_zero_register_still_raises_a_translation_fault() {
+        let core = mapped_el1();
+        write(&core, sys(0xc600), 0x800);
+        write(&core, Register::X(1), 0x20_0000);
+        // LDR WZR, [X1]; WFI. The value is discarded and the access still traps.
+        code(&core, 0x20_0400, &[0xb940003f, 0xd503207f]);
+        assert!(matches!(run(&core, 0x400, 8), Exit::Stopped));
+        assert_eq!(core.instruction_progress(), Some(0));
+        assert_eq!(read(&core, sys(0xc300)), 0x20_0000);
         assert_eq!(read(&core, Register::Pc), 0x800);
     }
 
