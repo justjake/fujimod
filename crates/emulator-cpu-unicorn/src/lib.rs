@@ -175,6 +175,7 @@ impl Library {
         }
         let (architecture, mode, id) = match model {
             Model::CortexR5F => (1, 0, 13i32),
+            Model::Arm926EjS => (1, 0, 0),
             Model::CortexA7 => (1, 0, 14),
             Model::CortexM4 => (1, (1 << 4) | (1 << 5), 9),
             Model::ArmV8A => (2, 0, 1),
@@ -217,7 +218,10 @@ impl Library {
         check(&core.api, unsafe {
             (core.api.uc_ctl)(raw, ffi::ctl(4, 1, 1), 1i32)
         })?;
-        if matches!(model, Model::CortexA7 | Model::CortexM4 | Model::ArmV8A) {
+        if matches!(
+            model,
+            Model::CortexA7 | Model::Arm926EjS | Model::CortexM4 | Model::ArmV8A
+        ) {
             // UC_CTL_TLB_TYPE = 12, UC_TLB_CPU = 0 (pinned unicorn.h).
             // System emulation must apply the processor's MMU/MPU view.
             check(&core.api, unsafe {
@@ -2378,6 +2382,28 @@ mod tests {
         assert_eq!(cpu.read_register(register, &mut bytes).unwrap(), 4);
         u32::from_le_bytes(bytes)
     }
+
+    #[test]
+    fn arm926_model_selects_the_arm926_cpu_id() {
+        let cpu = library().open(Model::Arm926EjS, 1024 * 1024).unwrap();
+        let midr = cpu
+            .coprocessor(
+                arm::Coprocessor {
+                    cp: 15,
+                    opc1: 0,
+                    crn: 0,
+                    crm: 0,
+                    opc2: 0,
+                    secure: 0,
+                    wide: false,
+                },
+                None,
+            )
+            .unwrap() as u32;
+        assert_eq!(cpu.model(), Model::Arm926EjS);
+        assert_eq!(midr, 0x4106_9265);
+    }
+
     #[test]
     fn absent_address_exit_allows_zero_and_changing_explicit_exits_retranslates_code() {
         let cpu = library().open(Model::CortexR5F, 1024 * 1024).unwrap();

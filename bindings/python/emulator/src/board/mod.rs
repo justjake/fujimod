@@ -978,6 +978,12 @@ impl Board {
     fn raise_irq(&mut self, core: usize, line: u32) -> PyResult<()> {
         self.board_mut()?.raise_irq(core, line).map_err(error)
     }
+    /// Set a physical interrupt input level; the controller/core owns acceptance.
+    fn set_core_irq(&mut self, core: usize, line: u32, high: bool) -> PyResult<()> {
+        self.board_mut()?
+            .set_core_irq(core, line, high)
+            .map_err(error)
+    }
     /// Apply an explicit external reset input to a processor core; releasing
     /// it starts the core from its declared reset state.
     fn reset_core(&mut self, core: usize, asserted: bool) -> PyResult<()> {

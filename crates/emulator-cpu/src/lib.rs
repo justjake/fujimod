@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex};
 pub mod a64_round;
 pub mod arm;
 pub mod arm64;
+pub mod armv5;
 pub mod armv7a;
 pub mod code;
 pub mod domain;
@@ -35,6 +36,8 @@ pub enum Architecture {
 pub enum Model {
     #[serde(rename = "cortex-r5f")]
     CortexR5F,
+    #[serde(rename = "arm926ej-s")]
+    Arm926EjS,
     #[serde(rename = "cortex-a7")]
     CortexA7,
     #[serde(rename = "cortex-m4")]

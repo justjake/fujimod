@@ -84,6 +84,7 @@
             "properties": {
               "model": {
                 "enum": [
+                  "arm926ej-s",
                   "cortex-r5f",
                   "cortex-m4",
                   "armv8a",
