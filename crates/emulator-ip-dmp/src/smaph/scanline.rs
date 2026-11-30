@@ -2,12 +2,15 @@
 //! Fill crossings and stroke distances use integer arithmetic so CPU and GPU
 //! paths classify shared and collinear sample points identically.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 pub(super) type Point = [f64; 2];
 type GridPoint = [i32; 2];
 pub(super) type Edge = [i32; 4];
 
 /// Quantized path edges and raster state shared by CPU and GPU coverage.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct CoverageInput {
     pub bounds: [usize; 4],
     pub samples: u32,
@@ -89,6 +92,35 @@ impl CoverageInput {
             .saturating_sub(self.bounds[0])
             .checked_mul(self.bounds[3].saturating_sub(self.bounds[2]))
             .ok_or_else(|| "SMAPH coverage extent overflow".into())
+    }
+}
+
+const COVERAGE_CACHE_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct CoverageCache {
+    images: HashMap<CoverageInput, Arc<[u32]>>,
+    bytes: usize,
+}
+
+impl CoverageCache {
+    pub(super) fn image(&mut self, input: &CoverageInput) -> Arc<[u32]> {
+        if let Some(image) = self.images.get(input) {
+            return image.clone();
+        }
+        let image: Arc<[u32]> = coverage_image(input).into();
+        let bytes = std::mem::size_of::<(CoverageInput, Arc<[u32]>)>()
+            + std::mem::size_of_val(input.edges.as_slice())
+            + std::mem::size_of_val(&*image);
+        if bytes <= COVERAGE_CACHE_BYTES {
+            if self.bytes + bytes > COVERAGE_CACHE_BYTES {
+                self.images.clear();
+                self.bytes = 0;
+            }
+            self.bytes += bytes;
+            self.images.insert(input.clone(), image.clone());
+        }
+        image
     }
 }
 
@@ -259,6 +291,20 @@ pub(super) fn coverage_row(input: &CoverageInput, y: usize) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coverage_cache_reuses_only_identical_geometry() {
+        let contours = [vec![[1.0, 1.0], [4.0, 1.0], [4.0, 4.0], [1.0, 4.0]]];
+        let mut cache = CoverageCache::default();
+        let input = CoverageInput::new(&contours, [0, 5, 0, 5], 4, None, true);
+        let cached = cache.image(&input);
+        assert_eq!(cached.as_ref(), coverage_image(&input));
+        assert!(Arc::ptr_eq(&cached, &cache.image(&input.clone())));
+        let shifted = CoverageInput::new(&contours, [1, 6, 0, 5], 4, None, true);
+        let shifted_image = cache.image(&shifted);
+        assert!(!Arc::ptr_eq(&cached, &shifted_image));
+        assert_eq!(shifted_image.as_ref(), coverage_image(&shifted));
+    }
 
     fn reference(
         contours: &[Vec<Point>],
