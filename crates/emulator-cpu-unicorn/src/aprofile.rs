@@ -21,6 +21,8 @@ use std::{
 };
 mod a64;
 mod backend;
+#[cfg(not(target_os = "emscripten"))]
+mod clocked_poll;
 pub mod coherence;
 mod coherent_cpu;
 #[cfg(test)]
@@ -56,6 +58,8 @@ struct Execution {
     loop_window: Cell<bool>,
     prove_loops: Cell<bool>,
     proofs: a64::Proofs,
+    #[cfg(not(target_os = "emscripten"))]
+    clocked_polls: Option<clocked_poll::Polls>,
     ring: UnsafeCell<Box<[u64; 64]>>,
     owned: RefCell<Vec<fujimod_emulator_cpu::memory::Backing>>,
     count: Cell<u64>,
@@ -197,6 +201,10 @@ impl Core {
             loop_window: Cell::new(false),
             prove_loops: Cell::new(false),
             proofs: a64::Proofs::default(),
+            #[cfg(not(target_os = "emscripten"))]
+            clocked_polls: (pending_interrupts.is_some()
+                && std::env::var_os("FUJIMOD_POLL_LOOPS").is_none_or(|value| value != "0"))
+            .then(clocked_poll::Polls::default),
             ring: UnsafeCell::new(Box::new([0; 64])),
             owned: RefCell::new(vec![]),
             count: Cell::new(0),
@@ -1415,7 +1423,7 @@ unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
     })
 }
 unsafe fn device(access: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
-    if access != Access::Read || data.is_null() {
+    if data.is_null() {
         return;
     }
     // The hook lives on this execution's engine and runs before its MMIO
@@ -1423,6 +1431,13 @@ unsafe fn device(access: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
     // so clocked reads need a fresh tick at the actual access.
     let execution = unsafe { &*data.cast::<Execution>() };
     if execution.policy.get() == ExecutionPolicy::Interactive {
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(polls) = &execution.clocked_polls {
+            polls.note_access();
+        }
+        if access != Access::Read {
+            return;
+        }
         let tick = execution
             .progress()
             .zip(execution.clock.get())

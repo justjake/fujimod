@@ -1989,7 +1989,7 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
                 .insert(callback, (address, bytes as u64));
             let data = context.callback_context(callback);
             // The mapping owns this distinct callback context until unmap.
-            unsafe { (*data.cast::<CallbackContext>()).shared_mmio = shared_mmio };
+            unsafe { (*data.cast::<CallbackContext>()).shared_mmio = shared_mmio.clone() };
             let callbacks = Mmio {
                 read: mmio_read,
                 write: mmio_write,
@@ -1997,7 +1997,11 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             };
             unsafe {
                 if !fast_reads.is_empty() {
-                    cpu.map_mmio_fast(address, bytes, callbacks, fast_reads)?;
+                    if let (Engine::Aprofile(cpu), Some(shared)) = (engine, shared_mmio) {
+                        cpu.map_window_mmio(address, bytes, callbacks, fast_reads, shared)?;
+                    } else {
+                        cpu.map_mmio_fast(address, bytes, callbacks, fast_reads)?;
+                    }
                 } else {
                     cpu.map_mmio(address, bytes, callbacks)?;
                 }
@@ -4084,6 +4088,136 @@ mod tests {
         let tick = read_scalar(&cpu, Register::X(2)).unwrap();
         assert!((1118..=1120).contains(&tick), "last MMIO tick was {tick}");
         assert_eq!(cpu.callback_events.get(), 0);
+    }
+
+    #[test]
+    fn window_clocked_poll_keeps_the_registers_store_and_guest_boundary() {
+        use std::sync::atomic::AtomicU64;
+
+        const DEADLINE: u64 = 811;
+        struct Ready {
+            isolated: bool,
+            first_ready: AtomicU64,
+        }
+        impl SharedMmio for Ready {
+            fn access(
+                &self,
+                tick: u64,
+                _: u64,
+                _: u32,
+                _: Option<u64>,
+            ) -> Option<Result<u64, String>> {
+                let ready = tick >= DEADLINE;
+                if ready {
+                    self.first_ready.fetch_min(tick, Ordering::Relaxed);
+                }
+                Some(Ok(u64::from(ready)))
+            }
+            fn clocked_polls_are_isolated(&self) -> bool {
+                self.isolated
+            }
+        }
+        unsafe fn unexpected_read(_: u64, _: u32, _: *mut c_void) -> u64 {
+            u64::MAX
+        }
+        unsafe fn unexpected_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+
+        let run = |isolated, ratio| {
+            let cpu = spawn_window_aprofile(
+                1 << 20,
+                SharedMemory::default(),
+                code::CodeTracker::default(),
+            )
+            .unwrap();
+            cpu.set_execution_policy(ExecutionPolicy::Interactive)
+                .unwrap();
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            let device = Arc::new(Ready {
+                isolated,
+                first_ready: AtomicU64::new(u64::MAX),
+            });
+            unsafe {
+                cpu.map_mmio_shared(
+                    0x8000,
+                    4096,
+                    Mmio {
+                        read: unexpected_read,
+                        write: unexpected_write,
+                        data: std::ptr::null_mut(),
+                    },
+                    vec![FastMmioRead::clocked_u32(
+                        0,
+                        Arc::new(|tick| (tick < DEADLINE).then_some((0, DEADLINE))),
+                    )],
+                    device.clone(),
+                )
+            }
+            .unwrap();
+            cpu.write_register(Register::X(19), &0x8000u64.to_le_bytes())
+                .unwrap();
+            cpu.write_register(Register::X(20), &0x1800u64.to_le_bytes())
+                .unwrap();
+            // mov x0,x19; bl read; tbz w0,#0,loop; nop; nop; str w0,[x20]; wfi
+            write_words(
+                &cpu,
+                0x1000,
+                &[
+                    0xaa13_03e0,
+                    0x9400_0007,
+                    0x3607_ffc0,
+                    0xd503_201f,
+                    0xd503_201f,
+                    0xb900_0280,
+                    0xd503_207f,
+                ],
+            );
+            // read: ldr w0,[x0]; ret
+            write_words(&cpu, 0x1020, &[0xb940_0000, 0xd65f_03c0]);
+            cpu.set_guest_clock(Clock {
+                now: 120,
+                phase: 0,
+                ratio,
+            })
+            .unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1000),
+            })
+            .unwrap();
+            let state = [
+                Register::Pc,
+                Register::X(0),
+                Register::X(30),
+                Register::Pstate,
+            ]
+            .map(|register| read_scalar(&cpu, register).unwrap());
+            let mut word = [0; 4];
+            cpu.read_memory(0x1800, &mut word).unwrap();
+            let skipped = cpu
+                .exit_counters()
+                .unwrap()
+                .get("window_clocked_poll_instructions")
+                .copied()
+                .unwrap_or(0);
+            let first_ready = device.first_ready.load(Ordering::Relaxed);
+            (
+                (state, word, cpu.instruction_progress(), first_ready),
+                skipped,
+            )
+        };
+
+        for (denominator, minimum_skipped) in [(1, 500), (3, 100)] {
+            let ratio = timeline::Ratio::new(1, denominator).unwrap();
+            let (ordinary, unproved) = run(false, ratio);
+            let (accelerated, proved) = run(true, ratio);
+            assert_eq!(ordinary, accelerated);
+            assert_eq!(ordinary.1, 1u32.to_le_bytes());
+            assert!((DEADLINE..DEADLINE + 5 * denominator).contains(&ordinary.3));
+            assert_eq!(unproved, 0);
+            assert!(proved > minimum_skipped, "skipped {proved} entries");
+        }
     }
 
     #[test]

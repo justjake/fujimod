@@ -71,6 +71,17 @@ impl Accounting {
         }
     }
 
+    /// Charge complete, proven rounds without spending the current block's
+    /// already reserved entries or permitting it to exceed its allowance.
+    #[cfg(not(target_os = "emscripten"))]
+    pub fn charge_poll_rounds(&mut self, steps: u64, limit: u64) -> u64 {
+        let record = unsafe { self.record.as_mut() };
+        let available = u64::try_from(record.budget).unwrap_or(0);
+        let entries = available.min(limit) / steps * steps;
+        record.budget -= entries as i64;
+        entries
+    }
+
     #[inline]
     pub fn settle(&mut self, synced: i64, tail: u64, give_back: bool) -> Result<Progress, String> {
         let tail = i64::try_from(tail).map_err(|_| "block tail exceeds accounting range")?;

@@ -549,6 +549,13 @@ pub trait SharedMmio: Send + Sync {
         value: Option<u64>,
     ) -> Option<Result<u64, String>>;
 
+    /// Until this worker returns, only it can execute guest instructions
+    /// or change a device publication. The owner grants this after joining
+    /// every other worker for the current window.
+    fn clocked_polls_are_isolated(&self) -> bool {
+        false
+    }
+
     /// Serve a native access and report whether admission changed.
     fn access_native(
         &self,
@@ -653,6 +660,9 @@ impl FastMmioRead {
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Release);
     }
+    pub fn has_clocked_deadline(&self) -> bool {
+        matches!(self.kind, FastMmioReadKind::ClockedU32(_))
+    }
     /// Return a constant snapshot only for the exact declared access width.
     /// Clocked and consuming reads are excluded from instruction-loop proofs.
     pub fn read(&self, offset: u64, size: u32) -> Option<u64> {
@@ -693,7 +703,7 @@ impl FastMmioRead {
         self.published_held_at(offset, size, tick)
             .map(|(value, _)| value)
     }
-    fn published_held_at(
+    pub fn published_held_at(
         &self,
         offset: u64,
         size: u32,
