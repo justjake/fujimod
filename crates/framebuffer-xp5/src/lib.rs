@@ -189,11 +189,10 @@ impl Decoder<'_> {
             // source origin. Its fraction is dropped by nearest sampling.
             let (crop_x, crop_y) = xy(self.r(a + 0x28), 0x7fff);
             let (phase_x, phase_y) = xy(self.r(a + 0x2c), 0x7fff);
-            if qx == 0 || qy == 0 || (crop_x | crop_y) & 1 != 0 {
+            if (crop_x | crop_y) & 1 != 0 {
                 return Err(format!(
-                    "picture sampling/crop origin invalid: bank{} group{n} ratio={:#x} crop={:#x}",
+                    "picture crop origin is not pixel-aligned: bank{} group{n} crop={:#x}",
                     self.bank,
-                    self.r(a + 0x24),
                     self.r(a + 0x28),
                 ));
             }
@@ -206,6 +205,8 @@ impl Decoder<'_> {
                     self.bank
                 ));
             }
+            // A zero step holds the source coordinate on that axis. An
+            // enabled layer can scan with this step before it is reprogrammed.
             let sw = ((ww - 1) * qx / 4096) + 1;
             let sh = ((wh - 1) * qy / 4096) + 1;
             if sx + sw > source_width || sy + sh > source_height {
@@ -527,6 +528,31 @@ mod tests {
         g.phase = 0x8000;
         let error = decode(1, &regs_with(1, 1, &g)).unwrap_err();
         assert!(error.contains("+0x2c=0x8000"), "{error}");
+    }
+    #[test]
+    fn picture_group_with_zero_step_repeats_one_source_sample() {
+        let mut group = playback_preview();
+        group.source = (2, 2);
+        group.work = (0, 0, 2, 2);
+        group.ratio = (0, 0);
+        group.stride = 4;
+        let plane = decode(1, &regs_with(1, 1, &group)).unwrap()[0];
+        assert_eq!((plane.source_width, plane.source_height), (1, 1));
+        let mut rgba = [0; 16];
+        fujimod_framebuffer::raster::composite(
+            |address, length| {
+                assert_eq!((address, length), (group.address, 4));
+                Ok(vec![16, 235, 128, 128])
+            },
+            plane,
+            2,
+            2,
+            &mut rgba,
+        )
+        .unwrap();
+        for pixel in rgba.as_chunks::<4>().0 {
+            assert_eq!(*pixel, [0, 0, 0, 255]);
+        }
     }
     #[test]
     fn refusals_name_the_group_and_its_words() {
