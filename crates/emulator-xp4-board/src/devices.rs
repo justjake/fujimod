@@ -328,6 +328,7 @@ impl Devices {
         base: u64,
         inputs: [u16; 16],
         interrupts: Vec<fujimod_emulator_devices::parts::gpio::InputIrq>,
+        pad_readback: Option<[u16; 16]>,
     ) -> Result<(), String> {
         let end = base + 0x400;
         let carved: Vec<(u64, u64)> = self
@@ -344,7 +345,8 @@ impl Devices {
         {
             return Err("Overlapping GPIO wiring".into());
         }
-        let pins = fujimod_emulator_ip::socionext::gpio::Pins::new(inputs);
+        let pins =
+            fujimod_emulator_ip::socionext::gpio::Pins::with_pad_readback(inputs, pad_readback);
         let id = self.models.len();
         self.models.push(Some(Box::new(
             fujimod_emulator_ip::socionext::gpio::Gpio::new(base, pins.clone())?

@@ -74,6 +74,7 @@ pub(crate) fn build(
         dmp,
         adc,
         gpio,
+        gpio_pad_readback,
         gpio_base,
         mut gpio_interrupts,
         temperature,
@@ -552,9 +553,10 @@ pub(crate) fn build(
             gpio_base.unwrap_or(0xfff41000),
             inputs,
             gpio_interrupts,
+            gpio_pad_readback,
         )?;
-    } else if !gpio_interrupts.is_empty() {
-        return Err("GPIO interrupts require GPIO wiring".into());
+    } else if !gpio_interrupts.is_empty() || gpio_pad_readback.is_some() {
+        return Err("GPIO interrupts or pad readback require GPIO wiring".into());
     }
     if let Some(keys) = xpp_key_lines {
         let lines = external_lines
