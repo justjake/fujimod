@@ -756,6 +756,8 @@ impl Board {
 /// executes that instruction once, even when it is itself a loop target.
 pub(super) struct EntryPoints {
     addresses: RefCell<Vec<u64>>,
+    /// The addresses requested with bit 0 set: Thumb entries, reported as requested.
+    thumb: RefCell<Vec<u64>>,
     pause: Rc<Cell<bool>>,
     event: RefCell<Option<u64>>,
     skip: Cell<Option<u64>>,
@@ -769,7 +771,8 @@ impl EntryPoints {
             self.skip.set(None);
             return false;
         }
-        self.event.replace(Some(pc));
+        let thumb = self.thumb.borrow().binary_search(&pc).is_ok();
+        self.event.replace(Some(pc | u64::from(thumb)));
         self.skip.set(Some(pc));
         self.pause.set(true);
         true
@@ -795,7 +798,9 @@ impl InstructionPoints {
     pub fn event(&self) -> Option<u64> {
         self.entry.event.borrow_mut().take()
     }
+    /// `observed_pc` is the reported event, with bit 0 set for a Thumb entry.
     pub fn resume(&self, current_pc: u64, observed_pc: u64) {
+        let observed_pc = observed_pc & !1;
         self.entry
             .skip
             .set((current_pc == observed_pc).then_some(observed_pc));
@@ -832,6 +837,7 @@ impl Board {
             cpu: Rc::downgrade(&self.cpus[core]),
             entry: Rc::new(EntryPoints {
                 addresses: RefCell::new(vec![]),
+                thumb: RefCell::new(vec![]),
                 pause: self.host_pause.clone(),
                 event: RefCell::new(None),
                 skip: Cell::new(None),
@@ -849,7 +855,10 @@ impl Board {
         }
         Ok(points)
     }
-    /// Replace the active addresses, installing hooks only for new ones.
+    /// Replace the active addresses, installing hooks only for new ones. An
+    /// address with bit 0 set is a Thumb entry in interworking form (a Thumb
+    /// function pointer): it observes the instruction at the even address and
+    /// its events keep bit 0.
     pub fn instruction_points_update(
         &self,
         core: usize,
@@ -857,11 +866,18 @@ impl Board {
         mut addresses: Vec<u64>,
     ) -> Result<(), String> {
         let cpu = self.cpu(core)?;
-        if addresses.len() > MAX_INSTRUCTION_POINTS || addresses.iter().any(|pc| pc & 1 != 0) {
-            return Err("Instruction points require bounded aligned addresses".into());
+        if addresses.len() > MAX_INSTRUCTION_POINTS {
+            return Err("Instruction points require a bounded address set".into());
+        }
+        let mut thumb: Vec<u64> = addresses.iter().filter(|pc| *pc & 1 != 0).map(|pc| pc & !1).collect();
+        thumb.sort_unstable();
+        thumb.dedup();
+        for pc in &mut addresses {
+            *pc &= !1;
         }
         addresses.sort_unstable();
         addresses.dedup();
+        *points.entry.thumb.borrow_mut() = thumb;
         // A skip belongs to the stop it resumes from. Once its address leaves
         // the active set, or the host has moved the core elsewhere, it would
         // otherwise swallow that address's next hit.

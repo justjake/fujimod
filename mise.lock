@@ -5576,24 +5576,31 @@ backend = "vfox:jdx/vfox-emsdk"
 specifiers = ["6.0.13"]
 
 [tools.emsdk."platforms.linux-arm64"]
+checksum = "sha256:a773107416487619332670883f76b8ecb00f4de770bc47f193bf073ba3682c07"
 url = "https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz"
 
 [tools.emsdk."platforms.linux-arm64-musl"]
+checksum = "sha256:a773107416487619332670883f76b8ecb00f4de770bc47f193bf073ba3682c07"
 url = "https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz"
 
 [tools.emsdk."platforms.linux-x64"]
+checksum = "sha256:a773107416487619332670883f76b8ecb00f4de770bc47f193bf073ba3682c07"
 url = "https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz"
 
 [tools.emsdk."platforms.linux-x64-musl"]
+checksum = "sha256:a773107416487619332670883f76b8ecb00f4de770bc47f193bf073ba3682c07"
 url = "https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz"
 
 [tools.emsdk."platforms.macos-arm64"]
+checksum = "sha256:a773107416487619332670883f76b8ecb00f4de770bc47f193bf073ba3682c07"
 url = "https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz"
 
 [tools.emsdk."platforms.macos-x64"]
+checksum = "sha256:a773107416487619332670883f76b8ecb00f4de770bc47f193bf073ba3682c07"
 url = "https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz"
 
 [tools.emsdk."platforms.windows-x64"]
+checksum = "sha256:a773107416487619332670883f76b8ecb00f4de770bc47f193bf073ba3682c07"
 url = "https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz"
 
 [[tools."github:nextest-rs/nextest"]]

@@ -204,13 +204,31 @@ fn instruction_points_observe_large_set_at_first_middle_and_last() {
 }
 
 #[test]
-fn instruction_points_reject_values_beyond_bound_and_odd_addresses() {
+fn instruction_points_reject_values_beyond_bound() {
     let board = a7_board();
     let too_many = (0..=observation::MAX_INSTRUCTION_POINTS)
         .map(|index| CODE + index as u64 * 4)
         .collect();
     assert!(board.instruction_points_begin(0, too_many).is_err());
-    assert!(board.instruction_points_begin(0, vec![CODE + 1]).is_err());
+}
+
+#[test]
+fn instruction_points_take_thumb_entries_in_interworking_form() {
+    let mut board = a7_board();
+    // Thumb: nop; nop; b .; nop at CODE.
+    words(&board, CODE, &[0xbf00_bf00, 0xbf00_e7fe]);
+    let mut points = board.instruction_points_begin(0, vec![CODE + 1, CODE + 2]).unwrap();
+    let cpsr = Register::Arm32(arm::Register::Cpsr);
+    let state = board.read_register(0, cpsr).unwrap();
+    board.write_register(0, cpsr, state | 0x20).unwrap();
+    board.write_register(0, Register::Pc, CODE).unwrap();
+    board.run_for_instructions(8, 1).unwrap();
+    assert_eq!(points.event(), Some(CODE + 1));
+    points.resume(CODE, CODE + 1);
+    board.run_for_instructions(8, 1).unwrap();
+    // A point requested without bit 0 reports its even address.
+    assert_eq!(points.event(), Some(CODE + 2));
+    board.instruction_points_end(0, &mut points).unwrap();
 }
 
 #[test]
