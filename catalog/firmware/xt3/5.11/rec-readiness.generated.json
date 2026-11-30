@@ -1,0 +1,38 @@
+{
+  "$schema": "https://fujimod.com/schemas/rec-readiness.generated.schema.json",
+  "schema": 1,
+  "id": "xt3-511-rec-readiness",
+  "firmware_id": "xt3-511",
+  "firmware_sha256": "9f2c75fd8a16a1d71b9218f6dbd3144b1f11820bcecd3a9608c8cda9f25f95a3",
+  "ui_mode": {
+    "address": 25985544,
+    "bytes": 1
+  },
+  "pending_mode": {
+    "address": 25985547,
+    "bytes": 1
+  },
+  "system_mode": {
+    "address": 25914656,
+    "bytes": 1
+  },
+  "menu_active": {
+    "address": 25048068,
+    "bytes": 4
+  },
+  "rec_ui_mode": 3,
+  "rec_system_mode": 1,
+  "settle_milliseconds": 0,
+  "identity_checks": [
+    {
+      "address": 17951284,
+      "size": 36,
+      "sha256": "61220b6784207de40ba542d8a0e86c432d148c5295c962ed7046c0e03f2b898a"
+    },
+    {
+      "address": 32621392,
+      "size": 180,
+      "sha256": "13973971ac87662514e8c68a943e88066c6806ea8852af2574e125caa7814a49"
+    }
+  ]
+}

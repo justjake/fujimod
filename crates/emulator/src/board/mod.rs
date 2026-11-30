@@ -599,11 +599,14 @@ fn memory_kind(mair: u64, attribute: Option<u8>) -> Result<MemoryKind, String> {
         _ => Ok(MemoryKind::Normal),
     }
 }
+type ShootingScreenObserver = Box<dyn Fn(&Board) -> bool>;
+
 /// Devices and callbacks have one owner. Interactive native processors run
 /// concurrently between barriers; exact execution uses ordered slices.
 pub struct Board {
     cpus: Rc<Vec<Rc<dyn Cpu>>>,
     state: Rc<RefCell<State>>,
+    shooting_screen_observer: Option<ShootingScreenObserver>,
     access_histogram: Option<access_histogram::SharedStatistics>,
     run_wakeup: fujimod_emulator_cpu::RunWakeup,
     // Native hooks hold raw pointers into each box; boxing keeps them stable as the Vec grows.
@@ -1116,6 +1119,7 @@ impl Board {
             run_wakeup: Default::default(),
             host_pause,
             progress_observer: None,
+            shooting_screen_observer: None,
             guest_profile_active: Cell::new(false),
             isolated_core: Cell::new(None),
             isolated_caller: Cell::new(false),
@@ -1317,6 +1321,10 @@ impl Board {
         let mut state = self.state.borrow_mut();
         let now = state.timeline.now();
         state.run_timing.shooting_screen(now);
+    }
+    /// Check for a shooting screen at existing stopped execution boundaries.
+    pub fn observe_shooting_screen(&mut self, observer: impl Fn(&Board) -> bool + 'static) {
+        self.shooting_screen_observer = Some(Box::new(observer));
     }
     /// Read host timing and device costs at a stopped board boundary.
     pub fn run_report(&self) -> Result<run_report::RunReport, String> {
@@ -2075,13 +2083,24 @@ impl Board {
             run_timing.begin(timeline.now(), instructions);
         }
         let result = self.execute(until, instruction_limit, pause_after, quantum);
-        let State {
-            run_timing,
-            timeline,
-            instructions,
-            ..
-        } = &mut *self.state.borrow_mut();
-        run_timing.end(timeline.now(), instructions);
+        {
+            let State {
+                run_timing,
+                timeline,
+                instructions,
+                ..
+            } = &mut *self.state.borrow_mut();
+            run_timing.end(timeline.now(), instructions);
+        }
+        if result.is_ok()
+            && self
+                .shooting_screen_observer
+                .as_ref()
+                .is_some_and(|observe| observe(self))
+        {
+            self.note_shooting_screen();
+            self.shooting_screen_observer = None;
+        }
         result
     }
     fn execute(
