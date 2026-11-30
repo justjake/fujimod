@@ -15,6 +15,7 @@ pub mod arm64;
 pub mod armv7a;
 pub mod code;
 pub mod domain;
+pub mod events;
 pub mod exclusive;
 pub mod loop_proof;
 pub mod loops;
@@ -1193,6 +1194,13 @@ pub trait Cpu {
         _port: Arc<dyn InterruptRegisterPort>,
     ) -> Result<(), String> {
         Err("CPU worker does not support interrupt-controller registers".into())
+    }
+    fn set_window_events(
+        &self,
+        _events: Arc<events::WindowEvents>,
+        _core: usize,
+    ) -> Result<(), String> {
+        Err("CPU worker does not support window events".into())
     }
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String>;
     /// Read 4- or 8-byte registers at one stop, in order, as `read_register`

@@ -887,6 +887,18 @@ impl Graph {
             board
                 .window_services
                 .install_processor_memory(shared_memory);
+            if options.engine == RunEngine::Unicorn
+                && let Some(events) =
+                    fujimod_emulator_cpu::events::WindowEvents::new(board.cpus.len())
+            {
+                let events = std::sync::Arc::new(events);
+                for (core, cpu) in board.cpus.iter().enumerate() {
+                    if cpu.model() == Model::ArmV8A {
+                        cpu.set_window_events(events.clone(), core)?;
+                    }
+                }
+                board.state.borrow_mut().window_events = Some(events);
+            }
         }
         #[cfg(not(target_os = "emscripten"))]
         if let Some(gic) = shared_gic {

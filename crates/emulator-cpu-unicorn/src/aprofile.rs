@@ -51,6 +51,7 @@ struct Execution {
     clock: Cell<Option<Clock>>,
     fast_counters: Cell<Option<FastCounters>>,
     interrupt_registers: RefCell<Option<Arc<dyn InterruptRegisterPort>>>,
+    window_events: RefCell<Option<(Arc<events::WindowEvents>, usize)>>,
     loop_mode: Cell<loops::LoopMode>,
     loop_window: Cell<bool>,
     prove_loops: Cell<bool>,
@@ -183,6 +184,7 @@ impl Core {
             clock: Cell::new(None),
             fast_counters: Cell::new(None),
             interrupt_registers: RefCell::new(None),
+            window_events: RefCell::new(None),
             // AArch64 loop proofs are off until an owner asks for them: on
             // xt5-431 to REC their candidate observation cost 8% of the run
             // (39.5 s against 36.5 s for two guest seconds) and fast-forwarded
@@ -1123,10 +1125,12 @@ impl Execution {
                 && self.policy.get() == ExecutionPolicy::Interactive
                 && let Some(hint) = arm64::instruction_hint(word)
             {
-                self.cpu
-                    .write_register(Register::Pc, &address.wrapping_add(4).to_le_bytes())?;
-                self.exit.set(Some(Exit::Hint(hint)));
-                self.cpu.stop()?;
+                if !self.send_window_event(address, hint)? {
+                    self.cpu
+                        .write_register(Register::Pc, &address.wrapping_add(4).to_le_bytes())?;
+                    self.exit.set(Some(Exit::Hint(hint)));
+                    self.cpu.stop()?;
+                }
             } else if self.framework(word)
                 && !self.read_fast_counter(word)?
                 && !self.access_interrupt_register(address, word)?
@@ -1150,6 +1154,25 @@ impl Execution {
         self.at_instruction.set(false);
         self.reset();
         Ok(())
+    }
+
+    fn send_window_event(&self, address: u64, hint: Hint) -> Result<bool, String> {
+        if !matches!(hint, Hint::SendEvent | Hint::SendEventLocal) {
+            return Ok(false);
+        }
+        let ports = self.window_events.borrow();
+        let Some((events, core)) = ports.as_ref().filter(|(events, _)| events.active()) else {
+            return Ok(false);
+        };
+        // Keep the advanced PC if a pause arrives before the native HINT.
+        self.cpu.check(unsafe {
+            crate::ffi::uc_embedder_retire_a64_replacement(self.cpu.raw, address)
+        })?;
+        if !events.try_send((hint == Hint::SendEventLocal).then_some(*core)) {
+            self.exit.set(Some(Exit::Hint(hint)));
+            self.cpu.stop()?;
+        }
+        Ok(true)
     }
 
     fn access_interrupt_register(&self, address: u64, word: u32) -> Result<bool, String> {

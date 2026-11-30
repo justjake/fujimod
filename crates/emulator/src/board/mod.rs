@@ -311,6 +311,7 @@ struct State {
     parked_until_sgi: Vec<bool>,
     waiting_event: Vec<bool>,
     events: Vec<bool>,
+    window_events: Option<std::sync::Arc<fujimod_emulator_cpu::events::WindowEvents>>,
     pins: Vec<(bool, bool)>,
     interrupt_delivery: Vec<bool>,
     instructions: Vec<u64>,
@@ -1057,6 +1058,7 @@ impl Board {
             parked_until_sgi: vec![false; n],
             waiting_event: vec![false; n],
             events: vec![false; n],
+            window_events: None,
             pins: vec![(false, false); n],
             interrupt_delivery: vec![true; n],
             instructions,
@@ -3718,10 +3720,20 @@ impl State {
         match hint {
             Hint::WaitForInterrupt => {
                 self.waiting[core] = true;
+                if self.waiting_event[core]
+                    && let Some(events) = &self.window_events
+                {
+                    events.wake(core);
+                }
                 self.waiting_event[core] = false;
             }
             Hint::WaitForEvent => {
-                self.waiting[core] = !self.events[core];
+                let latched = self.events[core];
+                self.waiting[core] = self
+                    .window_events
+                    .as_ref()
+                    .filter(|events| events.active())
+                    .map_or(!latched, |events| events.wait(core, latched));
                 self.waiting_event[core] = self.waiting[core];
                 self.events[core] = false;
             }
@@ -3736,6 +3748,9 @@ impl State {
                         self.waiting_event[c] = false;
                         // An event that completes a waiting WFE is consumed by it.
                         self.events[c] = false;
+                        if let Some(events) = &self.window_events {
+                            events.wake(c);
+                        }
                     }
                 }
             }
@@ -4237,6 +4252,9 @@ impl State {
                     if self.waiting_event[core] {
                         self.waiting_event[core] = false;
                         self.events[core] = false;
+                        if let Some(events) = &self.window_events {
+                            events.wake(core);
+                        }
                     } else {
                         self.events[core] = true;
                     }

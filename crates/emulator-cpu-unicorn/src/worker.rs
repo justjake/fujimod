@@ -625,6 +625,7 @@ enum Operation {
     SetGuestClock(Clock),
     SetFastCounters(Option<FastCounters>),
     SetInterruptRegisterPort(Arc<dyn InterruptRegisterPort>),
+    SetWindowEvents(Arc<events::WindowEvents>, usize),
     ReadRegister(Register, usize),
     WriteRegister(Register, Vec<u8>),
     Coprocessor(arm::Coprocessor, Option<u64>),
@@ -856,6 +857,7 @@ impl Operation {
             Self::HookWatched(_, _) => WorkerRpcCounter::HookWatched,
             Self::PreciseStorePc(_) => WorkerRpcCounter::PreciseStorePc,
             Self::BackingPointer(_, _)
+            | Self::SetWindowEvents(_, _)
             | Self::RevalidateCode
             | Self::MemoryRestartBoundary(_)
             | Self::TranslationHooks(_)
@@ -1896,6 +1898,10 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             cpu.set_interrupt_register_port(port)?;
             Value::Unit
         }
+        Operation::SetWindowEvents(events, core) => {
+            cpu.set_window_events(events, core)?;
+            Value::Unit
+        }
         Operation::ReadRegister(register, bytes) => {
             let mut out = vec![0; bytes];
             let read = cpu.read_register(register, &mut out)?;
@@ -2795,6 +2801,13 @@ impl Cpu for CpuWorker {
         port: Arc<dyn InterruptRegisterPort>,
     ) -> Result<(), String> {
         self.unit(Operation::SetInterruptRegisterPort(port))
+    }
+    fn set_window_events(
+        &self,
+        events: Arc<events::WindowEvents>,
+        core: usize,
+    ) -> Result<(), String> {
+        self.unit(Operation::SetWindowEvents(events, core))
     }
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String> {
         let cache_scr =
