@@ -77,7 +77,11 @@ In Focal, \`FOCAL_FLUID_GLASS\` provides the material that upstream calls \`lb\`
 | \`lb-interactive\` | \`interactive\` enables all three press effects. |
 | \`lb-edge\`, \`lb-edge-x\` | Use [Scroll Edge](/docs/fluid-kit/edge/). |
 
-Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`transparency\` and \`depth\` to adjust the material. A zero numeric field uses its default. Use \`opaque\` for a solid fill or \`flat\` to remove depth. See the [Glass API](/docs/sdk/focal/components/fluid-glass/#api).
+Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`transparency\` and \`depth\` to adjust the material. Zero uses the default for either field. Use \`opaque\` for a solid fill or \`flat\` to remove depth. See the [Glass API](/docs/sdk/focal/components/fluid-glass/#api).
+
+### A lens while held
+
+Animate \`variants.lens\` from 0 to 1 to remove the blur. Animate \`variants.transparency\` at the same time and set \`variants.opaque\` at the solid endpoint. Hold or drag a [switch thumb](/docs/fluid-kit/drag/#drag-switch) to see it grow and become clear. Reduced transparency and increased contrast keep the thumb solid.
 `,
         examples: [
           'lb',
