@@ -19,6 +19,17 @@ It compiles `fujimod._native` with Cargo's release profile, checks that it
 loads, replaces `python/fujimod/_native.abi3.so` and puts `python/` on the
 environment's path. Rerun it after Rust changes.
 
+Use `--training-fleet` to build with ThinLTO and PGO using the same verified
+camera workloads as the native executable. The runs import and exercise the
+instrumented extension before the optimized extension is installed.
+
+```sh
+uv run --locked python scripts/python_extension.py --training-fleet /path/to/training-fleet.json
+```
+
+See the [native build instructions](../../crates/emulator/README.md#build-on-linux-or-macos)
+for the fleet format.
+
 On ARM64 and x86-64 macOS and Linux, the native build includes Dynarmic.
 Initialize the recursive submodules and install CMake, Ninja, and Boost headers
 before building. `Board.open_camera` and `Board.from_inputs` use Dynarmic for
