@@ -276,6 +276,16 @@ pub struct Definition {
     /// V_TIMING timer.
     #[serde(default)]
     pub imaging_frame_start_pulse: Option<u32>,
+    /// The declared `imaging` sensor's still read-out carries the host scene
+    /// (opt-in, see `fujimod_emulator_sensor_input::sensor::SceneReadout`):
+    /// 16-bit frames of at least `min_lines` lines, with `optical_black`
+    /// margins (samples on the left, lines on top). The scene is the
+    /// `XT5_SCENE` host input, colour bars when it is unset. The input
+    /// buffer statistics then measure the host scene through the sensor
+    /// exposure too (mid grey when it is unset) instead of the declared
+    /// uniform statistics scene. Absent, every frame is the synthetic ramp.
+    #[serde(default)]
+    pub imaging_still_scene: Option<ImagingStillScene>,
     #[serde(default)]
     pub movdc: Vec<(u64, u32, u64, u64, u8)>,
     /// Let the declared MOVDC outputs accept output format 1 (`+08 = 0x101`,
@@ -340,6 +350,14 @@ pub struct Definition {
     /// Declared (port base, send word, receive word) replies.
     #[serde(default)]
     pub xpp_serial_replies: Vec<(u64, u32, u32)>,
+}
+
+/// See [`Definition::imaging_still_scene`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImagingStillScene {
+    pub optical_black: (u32, u32),
+    pub min_lines: u32,
 }
 
 /// A command dial whose quadrature phases drive a countdown timer channel's
@@ -418,12 +436,17 @@ pub struct StillEngine {
     /// `crate::still`). Absent, a pass writes nothing.
     #[serde(default)]
     pub raw: Option<crate::still::Raw>,
+    /// RECC only, instead of `raw`: its still passes develop from the still
+    /// picture the declared `imaging_still_scene` read-out recorded (opt-in,
+    /// see `crate::still::Engine::developing_from_sensor`).
+    #[serde(default)]
+    pub raw_from_sensor: bool,
     /// RECC with `raw` only: the X-Trans site (line, sample) of the first
     /// sample of a RAW read back from a RAF file, which RAW conversion
     /// develops (opt-in, see `crate::still`). Absent, such a band refuses.
     #[serde(default)]
     pub file_raw_site: Option<(u8, u8)>,
-    /// RECC with `raw` only: its still bands develop with the color the
+    /// RECC with `raw` or `raw_from_sensor` only: its still bands develop with the color the
     /// firmware programs into its two color pages (opt-in, see
     /// `crate::still`). Absent, they develop with the declared sRGB law.
     #[serde(default)]

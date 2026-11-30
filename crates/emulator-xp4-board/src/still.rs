@@ -805,6 +805,9 @@ pub struct Engine {
     firmware_luma_bands: bool,
     /// ... and with the YCbCr page's 2x2 chroma matrix.
     firmware_chroma_matrix: bool,
+    /// RECC develops from the picture this sensor recorded instead of a
+    /// declared RAW ([`Engine::developing_from_sensor`]).
+    sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
     state: State,
 }
 
@@ -826,6 +829,7 @@ impl Engine {
             firmware_white_balance: None,
             firmware_luma_bands: false,
             firmware_chroma_matrix: false,
+            sensor: None,
             state: State::default(),
         })
     }
@@ -855,6 +859,25 @@ impl Engine {
         }
         self.contract.output = Output::Develop(raw);
         Ok(self)
+    }
+    /// RECC develops its still passes from the still picture `sensor` last
+    /// recorded that holds a pass's source (opt-in; the sensor's scene
+    /// read-out, `fujimod_emulator_sensor_input::sensor::SceneReadout`): its
+    /// address, pitch and X-Trans site replace a declared [`Raw`], so the
+    /// wiring names no firmware buffer. A source in no recorded picture, and
+    /// a movie band, refuse.
+    pub fn developing_from_sensor(
+        self,
+        sensor: fujimod_emulator_sensor_input::sensor::Sensor,
+    ) -> Result<Self, String> {
+        let mut engine = self.developing(Raw {
+            address: 0,
+            pitch: 12,
+            site: (0, 0),
+            frame_buffers: false,
+        })?;
+        engine.sensor = Some(sensor);
+        Ok(engine)
     }
     /// A developing RECC also develops the bands of a RAW read back from a RAF
     /// file (mode 0x621000), whose first sample at +0x0c is at the declared
@@ -943,6 +966,24 @@ impl Engine {
     /// The X-Trans site of a pass's first RAW sample.
     fn site(&self, raw: Raw, source: u64, pitch: u64) -> Result<(usize, usize), String> {
         let name = self.contract.name;
+        let raw = match &self.sensor {
+            None => raw,
+            Some(sensor) => {
+                let origin = self.origin(source);
+                let picture = sensor
+                    .still_raw_at(origin, pitch)
+                    .filter(|p| p.contains(origin, pitch) && !p.packed12)
+                    .ok_or_else(|| {
+                        format!("{name} source {source:#x} is in no 16-bit sensor still picture")
+                    })?;
+                Raw {
+                    address: picture.address,
+                    pitch: picture.pitch,
+                    site: picture.phase,
+                    frame_buffers: false,
+                }
+            }
+        };
         let offset = self
             .origin(source)
             .checked_sub(raw.address)
@@ -957,6 +998,11 @@ impl Engine {
     /// notes).
     fn movie_band(&self, cx: &mut Cx<'_>, raw: Raw) -> Result<(), String> {
         let name = self.contract.name;
+        if self.sensor.is_some() {
+            return Err(format!(
+                "{name} develops movie bands only from a declared RAW"
+            ));
+        }
         if self.firmware_color {
             return Err(format!(
                 "{name} firmware color of a movie band is not modeled"
@@ -2152,6 +2198,60 @@ mod tests {
                 .err();
             assert!(error.is_some_and(|e| e.contains("Invalid")), "{raw:?}");
         }
+    }
+
+    /// Developing from the sensor: a band takes its site from the still
+    /// picture the sensor recorded around its source, exactly as from the same
+    /// RAW declared; with no recorded picture, or outside it, it refuses.
+    #[test]
+    fn a_recc_developing_from_the_sensor_finds_the_picture_it_recorded() {
+        use fujimod_emulator_sensor_input::sensor::{Gates, Sensor, StillRaw};
+        let fresh = || {
+            let mut h = RecordingHost {
+                ram: vec![0; 0x2000],
+                ..Default::default()
+            };
+            h.ram[..16 * 64].copy_from_slice(&raw_samples());
+            h
+        };
+        let mut declared = fresh();
+        assert_eq!(
+            recc_pass(&mut developing_recc(), &mut declared, &band(0)),
+            None
+        );
+        let sensor = Sensor::new(None, Gates::default());
+        let engine = || {
+            Engine::new(Kind::Recc, RECC, RECC_IRQ, 20)
+                .unwrap()
+                .developing_from_sensor(sensor.clone())
+                .unwrap()
+        };
+        let mut h = fresh();
+        let error = recc_pass(&mut engine(), &mut h, &band(0));
+        assert!(error.is_some_and(|e| e.contains("no 16-bit sensor still picture")));
+        sensor.record_derived_raw(StillRaw {
+            address: 0,
+            pitch: 64,
+            width: 32,
+            lines: 16,
+            phase: (5, 1),
+            ..Default::default()
+        });
+        let mut h = fresh();
+        let mut e = engine();
+        assert_eq!(recc_pass(&mut e, &mut h, &band(0)), None);
+        assert_eq!(h.ram[0x1000..], declared.ram[0x1000..]);
+        // A source past the picture's last line refuses.
+        let mut outside = band(0);
+        outside[1] = (0x0c, 16 * 64 + 4);
+        let error = recc_pass(&mut engine(), &mut fresh(), &outside);
+        assert!(error.is_some_and(|e| e.contains("no 16-bit sensor still picture")));
+        assert!(
+            Engine::new(Kind::Resz, RECC, RECC_IRQ, 20)
+                .unwrap()
+                .developing_from_sensor(sensor.clone())
+                .is_err()
+        );
     }
 
     /// RAW conversion (mode 0x621000): bands of a RAW read back from a file,

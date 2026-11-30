@@ -24,6 +24,7 @@ fujimod-emulator-devices.workspace = true
 fujimod-emulator-ip.workspace = true
 fujimod-emulator-ip-arm.workspace = true
 fujimod-emulator-ip-dmp.workspace = true
+fujimod-emulator-imaging.workspace = true
 fujimod-emulator-sensor-input.workspace = true
 fujimod-emulator-storage.workspace = true
 fujimod-emulator-xp4-display.workspace = true

@@ -19088,6 +19088,17 @@
           ],
           "description": "Declared USB PHY programming-port state."
         },
+        "xp4_still_develop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4StillDevelop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 still develop from the sensor."
+        },
         "xp4_storage_dma_audio": {
           "anyOf": [
             {
@@ -29514,6 +29525,39 @@
         "name",
         "offset",
         "value"
+      ],
+      "type": "object"
+    },
+    "ResetXp4StillDevelop": {
+      "additionalProperties": false,
+      "description": "The XP4 still develop from the sensor: a full-height sensor RAW DMA\nframe is the still picture, written from the host scene, and RECC\ndevelops its bands from the picture it recorded through the colour pages\nthe firmware programs (film simulations among them). Read by the board\noptions `imaging_still_scene` and the RECC and RESZ `still_engines` rows,\nonly when the host selects the modelled still data path\n(`XT5_STILL_PATH=real`).",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "min_lines": {
+          "description": "Fewest lines a sensor RAW DMA frame has to be a still picture;\nshorter frames (live-view strips) keep the plain read-out.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "optical_black": {
+          "description": "Optical black margin of the still read-out: samples on the left,\nlines at the top.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "optical_black",
+        "min_lines"
       ],
       "type": "object"
     },
