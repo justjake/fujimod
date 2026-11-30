@@ -2,7 +2,7 @@
 //! to advance deadlines, publish outputs and inspect or checkpoint state.
 use super::interrupts::shared::SharedGic;
 use super::memory::DmaView;
-use super::mprofile::{SharedProfile, window::Inputs};
+use super::mprofile::{ProfileSlot, window::Inputs};
 use fujimod_emulator_cpu::{
     Cpu, SharedMmio,
     timeline::{Event, Target},
@@ -185,7 +185,7 @@ impl WindowServices {
         workers: usize,
         devices: usize,
         events: Vec<Event>,
-        processors: &[Option<SharedProfile>],
+        processors: &[Option<ProfileSlot>],
     ) {
         let mut window = self.current.write().unwrap();
         assert!(window.is_none());
@@ -223,7 +223,7 @@ impl WindowServices {
             .clone()
     }
 
-    pub(super) fn finish(&self, processors: &mut [Option<SharedProfile>]) -> Vec<(u64, Effect)> {
+    pub(super) fn finish(&self, processors: &mut [Option<ProfileSlot>]) -> Vec<(u64, Effect)> {
         let Some(window) = self.current.write().unwrap().take() else {
             return Vec::new();
         };

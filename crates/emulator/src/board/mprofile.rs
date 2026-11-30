@@ -10,21 +10,66 @@ use crate::architecture::mprofile;
 use crate::architecture::mprofile::nvic::Nvic;
 use fujimod_emulator_cpu::{Access, Cpu, Register, arm, exclusive};
 use serde_json::{Value, json};
+use std::cell::{RefCell, RefMut};
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// One architectural controller shared by the board and, for a threaded
-/// domain, its processor. Register and memory access on the board side must
-/// only take place while that processor is stopped or parked in a callback.
-#[derive(Clone)]
-pub(super) struct SharedProfile(Arc<Mutex<Profile>>);
+/// The architectural controller moves between the board and a window worker.
+/// A threaded device domain can keep a shared handle outside fixed windows.
+pub(super) enum ProfileSlot {
+    Local(Box<RefCell<Profile>>),
+    Shared(Arc<Mutex<Profile>>),
+}
 
-impl SharedProfile {
-    pub(super) fn new(profile: Profile) -> Self {
-        Self(Arc::new(Mutex::new(profile)))
+impl ProfileSlot {
+    pub(super) fn new(profile: Profile, local: bool) -> Self {
+        if local {
+            Self::Local(Box::new(RefCell::new(profile)))
+        } else {
+            Self::Shared(Arc::new(Mutex::new(profile)))
+        }
     }
 
-    pub(super) fn lock(&self) -> MutexGuard<'_, Profile> {
-        self.0.lock().unwrap_or_else(|error| error.into_inner())
+    pub(super) fn share(self) -> (Self, Self) {
+        let profile = match self {
+            Self::Local(profile) => Arc::new(Mutex::new(profile.into_inner())),
+            Self::Shared(profile) => profile,
+        };
+        (Self::Shared(profile.clone()), Self::Shared(profile))
+    }
+
+    pub(super) fn lock(&self) -> ProfileGuard<'_> {
+        match self {
+            Self::Local(profile) => ProfileGuard::Local(profile.borrow_mut()),
+            Self::Shared(profile) => {
+                ProfileGuard::Shared(profile.lock().unwrap_or_else(|error| error.into_inner()))
+            }
+        }
+    }
+}
+
+pub(super) enum ProfileGuard<'a> {
+    Local(RefMut<'a, Profile>),
+    Shared(MutexGuard<'a, Profile>),
+}
+
+impl Deref for ProfileGuard<'_> {
+    type Target = Profile;
+
+    fn deref(&self) -> &Profile {
+        match self {
+            Self::Local(profile) => profile,
+            Self::Shared(profile) => profile,
+        }
+    }
+}
+
+impl DerefMut for ProfileGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Profile {
+        match self {
+            Self::Local(profile) => profile,
+            Self::Shared(profile) => profile,
+        }
     }
 }
 

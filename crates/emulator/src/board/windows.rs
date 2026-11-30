@@ -68,8 +68,7 @@ unsafe fn mprofile_observe(
     let pc = u64::from(match observation {
         MProfileObservation::Instruction { pc, .. } | MProfileObservation::Recheck { pc } => pc,
     });
-    let profile = state.mprofile[cx.core].as_ref().unwrap().clone();
-    let mut profile = profile.lock();
+    let mut profile = state.mprofile[cx.core].as_ref().unwrap().lock();
     if profile.take_pending(cx.cpu, pc, false)? {
         return Ok(MProfileAction::Stop);
     }
@@ -77,6 +76,7 @@ unsafe fn mprofile_observe(
         return Ok(MProfileAction::Execute);
     };
     if let Some(hint) = mprofile::window_hint(cx.cpu, pc, first)? {
+        drop(profile);
         state.hint(cx.core, hint);
         return Ok(MProfileAction::Emulated);
     }
@@ -84,6 +84,7 @@ unsafe fn mprofile_observe(
         mprofile::Entry::Execute => Ok(MProfileAction::Execute),
         entry => {
             if matches!(entry, mprofile::Entry::Wait) {
+                drop(profile);
                 state.waiting[cx.core] = true;
             }
             Ok(MProfileAction::Emulated)
@@ -1028,6 +1029,10 @@ mod tests {
         let mut stored = [0; 4];
         board.read_physical(0x240, &mut stored).unwrap();
         assert_eq!(u32::from_le_bytes(stored), 0x55);
+        assert!(matches!(
+            board.state.borrow().mprofile[0],
+            Some(mprofile::ProfileSlot::Local(_))
+        ));
         assert_eq!(
             write_requests(&board),
             before,
