@@ -136,7 +136,7 @@ Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`tr
 
 **Increased contrast.** Panes and groups become opaque and draw a stronger edge.
 
-**Forced colors.** Outlines in the system text color are pending in the Focal renderer.
+**Forced colors.** Panes drop their fill, blur, shading, and shadow. Labels and the single outline around each merged group use the browser’s system text color.
 
 **Reduced motion.** Glass keeps its press highlight and stops swelling and stretching. Morph switches states immediately. You can also set \`reduced_motion\` on a pane or \`immediate\` on Morph directly.
 
