@@ -244,6 +244,46 @@ try {
             ]),
           );
         }
+        if (route === '/docs/fluid-kit/morph/' && sdk) {
+          const sections = await page
+            .locator('.fluid-kit-section[id]')
+            .evaluateAll((items) => items.map((item) => item.id));
+          assert.deepEqual(sections, [
+            'start',
+            'examples',
+            'match',
+            'states',
+            'options',
+            'api',
+            'parts',
+            'composition',
+            'hook',
+            'layout',
+            'top-layer',
+            'glass',
+            'support',
+            'limitations',
+          ]);
+          for (const [section, previews] of [
+            [
+              'examples',
+              [
+                'a-button-unfolding-into-a-panel',
+                'a-solid-pill-opening-into-glass',
+                'a-glass-toolbar-button-opening-its-menu',
+              ],
+            ],
+            ['match', ['a-sort-pill-moving-into-its-menu']],
+            ['states', ['a-player-in-three-states']],
+          ] as const) {
+            assert.deepEqual(
+              await page
+                .locator('#' + section + ' iframe')
+                .evaluateAll((frames) => frames.map((frame) => frame.getAttribute('src'))),
+              previews.map((preview) => '/docs/sdk/focal/fluid-morph/' + preview + '/preview.html'),
+            );
+          }
+        }
         if (route === '/docs/fluid-kit/lift/' && sdk) {
           const sections = await page
             .locator('.fluid-kit-section[id]')

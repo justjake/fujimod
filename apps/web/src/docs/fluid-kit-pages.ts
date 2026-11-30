@@ -185,43 +185,139 @@ The upstream web package has optional press and group scripts. Focal handles tho
         id: 'start',
         title: 'Get started',
         content: `
-Include \`Morph.h\` and declare the component with \`FOCAL_FLUID_MORPH\`. Set the button and panel sizes, corner radii, and colors. The component draws its own MORE/CLOSE label and two sample rows; tapping the shape opens or closes it.
+Declare the state boxes in a common footprint. Include \`Morph.h\` and draw the contents of each state in \`draw_state\`. The caller keeps the selected state and updates it when a trigger calls \`on_request\`.
 
 \`\`\`c
-FOCAL_FLUID_MORPH("details", .button_width = 160, .button_height = 44,
-    .panel_width = 320, .panel_height = 180,
-    .button_radius = 22, .panel_radius = 16,
-    .button = {36, 38, 44, 255}, .panel = {240, 242, 247, 255},
-    .text = {24, 26, 30, 255});
+static const struct Focal_FluidMorphState states[] = {
+    {.box = {0, 0, 88, 44}, .radius = 22, .glass = 1, .next = 1},
+    {.box = {0, 0, 280, 220}, .radius = 28, .glass = 1, .next = 0},
+};
+
+FOCAL_FLUID_MORPH("details", .width = 280, .height = 220,
+    .states = states, .state_count = 2, .state = view->selected,
+    .draw_state = draw_details, .on_request = select_details, .context = view);
 \`\`\`
 
-See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
+Update the selected state in \`select_details\` and request a layout with \`Focal_relayout\`. A tap or Activate uses the current state's \`next\` value. Back uses \`back_state\`, which defaults to the first state.
 `,
       },
       {
         id: 'examples',
         title: 'Examples',
+        content:
+          'The moving shape takes on the surfaces of its two endpoints. Tap Share to open and choose a menu row to close.',
         examples: [
-          example('morph-corner', 'Corner menu', 'fluid-morph', 'a-button-unfolding-into-a-panel'),
+          example(
+            undefined,
+            'Plain Focal surface',
+            'fluid-morph',
+            'a-button-unfolding-into-a-panel',
+          ),
+          example(
+            undefined,
+            'From solid to glass',
+            'fluid-morph',
+            'a-solid-pill-opening-into-glass',
+          ),
+          example(
+            'morph-over-group',
+            'In a glass group',
+            'fluid-morph',
+            'a-glass-toolbar-button-opening-its-menu',
+          ),
         ],
       },
       {
         id: 'match',
         title: 'Shared elements',
+        content:
+          'Supply one box per state for each shared element. The match index identifies the same element at both ends. The icon moves into the menu title, and the selected label moves into its row. Pick a sort order to send its label back into the pill.',
+        examples: [
+          example('morph-capsule', 'Sort menu', 'fluid-morph', 'a-sort-pill-moving-into-its-menu'),
+        ],
+      },
+      {
+        id: 'states',
+        title: 'More than two states',
+        content:
+          'Any state can open any other. The tabs jump directly between Button, Bar, and Card. Play is shared across all three states. The artwork and title are shared between the bar and card.',
+        examples: [example(undefined, 'Player', 'fluid-morph', 'a-player-in-three-states')],
+      },
+      {
+        id: 'options',
+        title: 'Options',
         content: `
-Use \`matches\` to describe a visual part in both states. Each \`Focal_FluidMorphMatch\` supplies a name, button and panel coordinates and sizes, and a color. The two copies crossfade and move between those boxes during the spring. At rest, only the copy for the current state is drawn.
+| Field | Description |
+| --- | --- |
+| \`states\`, \`state_count\`, \`state\` | Stable list of state boxes and the selected index. |
+| \`width\`, \`height\` | The footprint shared by all state boxes. |
+| \`grow\`, \`shrink\` | Spring overrides. Leave a channel's duration at zero to use the default. |
+| \`on_start\`, \`on_progress\`, \`on_rest\` | Observe departures, each frame, and arrival. |
+| \`immediate\` | Place the selected state without animation. |
+| \`context\` | Caller-owned data shared by callbacks. |
 
-The component draws up to four matches as colored rounded rectangles. Caller-provided match content remains open. See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
+Both directions use springs for center X, center Y, width, height, and progress. Progress drives corners and the content crossfade. Use \`on_progress\` to move other elements with the shape. The source index is −1 after a redirect to a third state.
 `,
+      },
+      {
+        id: 'api',
+        title: 'API',
+        content:
+          'Declare the keyed component with the desired `state` each pass. Change a box to update its destination during flight. Supply a longer state list to add a destination. When removing a state, switch away first and preserve the indices of states still in use. Focal stops the animation when the component leaves the layout.',
+      },
+      {
+        id: 'parts',
+        title: 'Parts',
+        content: `
+| Upstream part | Focal equivalent |
+| --- | --- |
+| \`Morph.Root\` | \`FOCAL_FLUID_MORPH\` |
+| \`Morph.State\` | \`Focal_FluidMorphState\` and \`draw_state\` |
+| \`Morph.Trigger\` | A state's \`next\` and \`on_request\`, or a control that updates the selected index |
+| \`Morph.Match\` | A \`Focal_FluidMorphMatch\` box array and \`draw_match\` |
+`,
+      },
+      {
+        id: 'composition',
+        title: 'Composition',
+        content:
+          'Use ordinary Focal layers and controls in `draw_state`. Put an element in `draw_match` when it should travel between two boxes. Its callback draws in the part’s current animated box. Supply a zero-size match in a state that omits the part.',
+      },
+      {
+        id: 'hook',
+        title: 'The hook',
+        content:
+          'For a custom component, `MorphMotion.h` exposes `Focal_FluidMorphTarget`, `Focal_FluidMorphSprings`, and `Focal_FluidMorphParts`. Drive center, size, and progress with `Focal_FluidMotion` and apply the returned part boxes and opacities in your renderer.',
       },
       {
         id: 'layout',
         title: 'How it works',
-        content: `
-The shape starts at the button size, centered in a fixed footprint sized to the panel. Springs animate its position, width, height, fill, and corner radius. The panel rows appear as the shape opens and are replaced by the MORE/CLOSE label as it closes. The current component supplies the content for both states.
-
-The optional \`controlled\` and \`open\` props let the caller own the open state. In controlled mode, update \`open\` after \`on_open\` reports a tap. See the [Morph.h API](/docs/sdk/focal/components/fluid-morph/#api).
-`,
+        content:
+          'The shape animates from the current center and size, keeping its velocity when redirected. State content is laid out at its own dimensions and clipped by the moving shape. A separate spring mixes corners, surfaces, and content. Matched elements interpolate position and size and crossfade between their two copies.',
+      },
+      {
+        id: 'top-layer',
+        title: 'Dialogs and popovers',
+        content:
+          'Place the footprint in the overlay that owns the dialog or popover. Keep the overlay mounted while the shape returns to its trigger. Use `on_rest` to dismiss it when the morph reaches the trigger, and restore focus through the overlay’s normal focus handling.',
+      },
+      {
+        id: 'glass',
+        title: 'With Liquid Blur',
+        content:
+          'Set `glass` on a state to use a Liquid Blur surface. Its fill can act as a solid coat over the glass and fade as it grows. To open over a toolbar, place the morph above a Focal Glass Group so the moving surface draws over the neighboring panes.',
+      },
+      {
+        id: 'support',
+        title: 'Support',
+        content:
+          'The examples run the Focal component in WebAssembly. The geometry, springs, content, and triggers use the same Focal APIs available on camera.',
+      },
+      {
+        id: 'limitations',
+        title: 'Limitations',
+        content:
+          'State boxes use local Focal coordinates and a uniform circular radius per state. Automatic measuring, independent corner shapes, departure blur, and automatic glass group membership remain open.',
       },
     ],
     api: [{ name: 'Morph', component: 'fluid-morph' }],
