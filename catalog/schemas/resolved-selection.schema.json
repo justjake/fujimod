@@ -18714,6 +18714,17 @@
       "additionalProperties": false,
       "description": "Declared hardware reset facts.",
       "properties": {
+        "adc_dials": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetAdcDials"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared command dials on pairs of ADC channels."
+        },
         "adc_input": {
           "anyOf": [
             {
@@ -19076,6 +19087,17 @@
             }
           ],
           "description": "Declared USB PHY programming-port state."
+        },
+        "xp4_storage_dma_audio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4StorageDmaAudio"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 storage DMA channels that carry sound."
         },
         "xp4_storage_dma_linked": {
           "anyOf": [
@@ -26279,6 +26301,85 @@
         }
       ]
     },
+    "ResetAdcDial": {
+      "additionalProperties": false,
+      "description": "One command dial whose two phase lines are ADC channels.",
+      "properties": {
+        "channels": {
+          "description": "ADC channels of the two phase lines (phase bit 1, then bit 0).",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "control": {
+          "description": "Physical control id the host turns.",
+          "type": "string"
+        },
+        "high": {
+          "description": "Sample of a phase line at its high level.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "low": {
+          "description": "Sample of a phase line at its low level.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "phase_ticks": {
+          "description": "Ticks between successive edges of one turn.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rest_phase": {
+          "description": "Gray-code phase at rest (first channel in bit 1, second in bit 0).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "control",
+        "channels",
+        "low",
+        "high",
+        "phase_ticks",
+        "rest_phase"
+      ],
+      "type": "object"
+    },
+    "ResetAdcDials": {
+      "additionalProperties": false,
+      "description": "Command dials whose quadrature phases are analog levels on pairs of ADC channels.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "dials": {
+          "description": "Each dial and the two channels that carry its phases.",
+          "items": {
+            "$ref": "#/$defs/ResetAdcDial"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "dials"
+      ],
+      "type": "object"
+    },
     "ResetAdcInput": {
       "additionalProperties": false,
       "description": "Declared adc input facts.",
@@ -29409,6 +29510,42 @@
         "name",
         "offset",
         "value"
+      ],
+      "type": "object"
+    },
+    "ResetXp4StorageDmaAudio": {
+      "additionalProperties": false,
+      "description": "Storage DMA channels of the XP4 that carry sound: a peripheral FIFO side\nthat moves at the far end's pace, linked descriptor lists, and the\nchannel interrupt at the end of a list only. Read by the board option\n`storage_dma_audio`, with the processor's `cpu-tick` clock as its tick\nrate.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "bytes_per_second": {
+          "description": "Bytes a second a FIFO side moves.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "description": "Storage DMA channels (0..15) that carry sound.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "irq_at_end": {
+          "description": "A linked block completes without raising the channel interrupt; only\nthe end of the list does.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "basis",
+        "channels",
+        "bytes_per_second",
+        "irq_at_end"
       ],
       "type": "object"
     },

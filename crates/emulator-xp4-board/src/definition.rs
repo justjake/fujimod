@@ -300,6 +300,9 @@ pub struct Definition {
     /// Command dials wired to countdown timer channels' count inputs.
     #[serde(default)]
     pub countdown_dials: Vec<CountdownDial>,
+    /// Command dials whose quadrature phases are levels on pairs of ADC channels.
+    #[serde(default)]
+    pub adc_dials: Vec<AdcDial>,
     /// The JPEG encoder with the XP4 driver's register contract, when declared.
     #[serde(default)]
     pub jpeg_encoder: Option<JpegEncoder>,
@@ -346,6 +349,19 @@ pub struct Definition {
 pub struct CountdownDial {
     pub name: String,
     pub channel: usize,
+    pub phase_ticks: u64,
+    pub rest_phase: u8,
+}
+
+/// One command dial read as two ADC channels (phase bit 1 on the first): the
+/// host's name for it, its two levels, and the time between its edges.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdcDial {
+    pub name: String,
+    pub channels: [usize; 2],
+    pub low: u16,
+    pub high: u16,
     pub phase_ticks: u64,
     pub rest_phase: u8,
 }

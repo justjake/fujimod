@@ -4011,6 +4011,7 @@ class HardwareRegisterIdleBits(TypedDict, total=False):
 
 
 class HardwareReset(TypedDict, total=False):
+    adc_dials: NotRequired[ResetAdcDials | None]
     adc_input: NotRequired[ResetAdcInput | None]
     autofocus_gate: NotRequired[ResetAutofocusGate | None]
     battery_gauge: NotRequired[ResetBatteryGauge | None]
@@ -4046,6 +4047,7 @@ class HardwareReset(TypedDict, total=False):
     temperature_input: NotRequired[ResetTemperatureInput | None]
     usb_cable: NotRequired[ResetUsbCable | None]
     usb_phy_input: NotRequired[ResetUsbPhy | None]
+    xp4_storage_dma_audio: NotRequired[ResetXp4StorageDmaAudio | None]
     xp4_storage_dma_linked: NotRequired[ResetXp4StorageDmaLinked | None]
     zone_statistics: NotRequired[ResetZoneStatistics | None]
 
@@ -5589,6 +5591,20 @@ class RequestTransportVariant1(TypedDict, total=False):
     translation: Required[list[WordValue]]
 
 
+class ResetAdcDial(TypedDict, total=False):
+    channels: Required[list[int]]
+    control: Required[str]
+    high: Required[int]
+    low: Required[int]
+    phase_ticks: Required[int]
+    rest_phase: Required[int]
+
+
+class ResetAdcDials(TypedDict, total=False):
+    basis: Required[str]
+    dials: Required[list[ResetAdcDial]]
+
+
 class ResetAdcInput(TypedDict, total=False):
     ambient_celsius: NotRequired[int | None]
     basis: Required[str]
@@ -6122,6 +6138,13 @@ class ResetWords(TypedDict, total=False):
     name: Required[str]
     offset: Required[int]
     value: Required[int]
+
+
+class ResetXp4StorageDmaAudio(TypedDict, total=False):
+    basis: Required[str]
+    bytes_per_second: Required[int]
+    channels: Required[list[int]]
+    irq_at_end: Required[bool]
 
 
 class ResetXp4StorageDmaLinked(TypedDict, total=False):

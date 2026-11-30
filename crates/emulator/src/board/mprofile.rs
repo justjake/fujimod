@@ -134,13 +134,22 @@ fn set(cpu: &dyn Cpu, r: Register, v: u32) -> Result<(), String> {
     super::set(cpu, r, v as u64)
 }
 impl Profile {
-    pub(super) fn window_clock(&self, now: u64) -> Result<fujimod_emulator_cpu::Clock, String> {
+    pub(super) fn window_clock(
+        &self,
+        now: u64,
+        time_scale: std::num::NonZeroU64,
+    ) -> Result<fujimod_emulator_cpu::Clock, String> {
+        let ticks_per_second = self
+            .config
+            .board_ticks_per_second
+            .checked_mul(time_scale.get())
+            .ok_or("M-profile window clock scale overflow")?;
         Ok(fujimod_emulator_cpu::Clock {
             now,
             phase: 0,
             ratio: fujimod_emulator_cpu::timeline::Ratio::new(
                 self.config.clock_hz,
-                self.config.board_ticks_per_second,
+                ticks_per_second,
             )?,
         })
     }
