@@ -1033,6 +1033,90 @@ index 2e201c1cc46d17951741ff2cfbcfdeac6041c6f2..ae50e39bdf54c0b0b5d5cbac907a0197
      // E flag, T flag
      upper_location_descriptor |= mcl::bit::get_bit<9>(cpsr) ? 2 : 0;
      upper_location_descriptor |= mcl::bit::get_bit<5>(cpsr) ? 1 : 0;
+diff --git a/src/dynarmic/backend/x64/block_of_code.cpp b/src/dynarmic/backend/x64/block_of_code.cpp
+index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..d570e75ec791afe7ca4bc751210d3c7fa1fca4b2 100644
+--- a/src/dynarmic/backend/x64/block_of_code.cpp
++++ b/src/dynarmic/backend/x64/block_of_code.cpp
+@@ -308,6 +308,23 @@ void BlockOfCode::ForceReturnFromRunCode(bool mxcsr_already_exited) {
+ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+     Xbyak::Label return_to_caller, return_to_caller_mxcsr_already_exited;
+
++    // Loading MXCSR is slow. Entering guest code from the run and step
++    // entries and the dispatcher, and returning to the caller, skip it
++    // when MXCSR already holds the value to load. EAX is free at each.
++    // The dispatcher's exits jump past these longer switches, so they are
++    // near jumps.
++    const auto switch_mxcsr = [this](bool entry) {
++        const auto host = dword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, save_host_MXCSR)];
++        const auto guest = dword[r15 + jsi.offsetof_guest_MXCSR];
++        Xbyak::Label unchanged;
++        stmxcsr(entry ? host : guest);
++        mov(eax, entry ? host : guest);
++        cmp(eax, entry ? guest : host);
++        je(unchanged);
++        ldmxcsr(entry ? guest : host);
++        L(unchanged);
++    };
++
+     align();
+     run_code = getCurr<RunCodeFuncType>();
+
+@@ -331,7 +348,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+     cmp(dword[r15 + jsi.offsetof_halt_reason], 0);
+     jne(return_to_caller_mxcsr_already_exited, T_NEAR);
+
+-    SwitchMxcsrOnEntry();
++    switch_mxcsr(true);
+     jmp(rbx);
+
+     align();
+@@ -353,7 +370,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+     lock();
+     or_(dword[r15 + jsi.offsetof_halt_reason], static_cast<u32>(HaltReason::Step));
+
+-    SwitchMxcsrOnEntry();
++    switch_mxcsr(true);
+     jmp(ABI_PARAM2);
+
+     // Dispatcher loop
+@@ -362,10 +379,10 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+     return_from_run_code[0] = getCurr<const void*>();
+
+     cmp(dword[r15 + jsi.offsetof_halt_reason], 0);
+-    jne(return_to_caller);
++    jne(return_to_caller, T_NEAR);
+     if (cb.enable_cycle_counting) {
+         cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
+-        jng(return_to_caller);
++        jng(return_to_caller, T_NEAR);
+     }
+     cb.LookupBlock->EmitCall(*this);
+     jmp(ABI_RETURN);
+@@ -374,12 +391,12 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+     return_from_run_code[MXCSR_ALREADY_EXITED] = getCurr<const void*>();
+
+     cmp(dword[r15 + jsi.offsetof_halt_reason], 0);
+-    jne(return_to_caller_mxcsr_already_exited);
++    jne(return_to_caller_mxcsr_already_exited, T_NEAR);
+     if (cb.enable_cycle_counting) {
+         cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
+-        jng(return_to_caller_mxcsr_already_exited);
++        jng(return_to_caller_mxcsr_already_exited, T_NEAR);
+     }
+-    SwitchMxcsrOnEntry();
++    switch_mxcsr(true);
+     cb.LookupBlock->EmitCall(*this);
+     jmp(ABI_RETURN);
+
+@@ -387,7 +404,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+     return_from_run_code[FORCE_RETURN] = getCurr<const void*>();
+     L(return_to_caller);
+
+-    SwitchMxcsrOnExit();
++    switch_mxcsr(false);
+     // fallthrough
+
+     return_from_run_code[MXCSR_ALREADY_EXITED | FORCE_RETURN] = getCurr<const void*>();
 diff --git a/src/dynarmic/backend/x64/emit_x64.h b/src/dynarmic/backend/x64/emit_x64.h
 index 5a46f04ee6f81ce6528af0bb43fc92c88c4fe913..99232c52eb3327bbd80f2806f4f7e8b3da1ea093 100644
 --- a/src/dynarmic/backend/x64/emit_x64.h
