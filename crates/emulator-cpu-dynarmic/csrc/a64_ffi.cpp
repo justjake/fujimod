@@ -103,30 +103,22 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         unretired_callback = true;
         Stop(DYNARMIC_A64_UNSUPPORTED, jit.GetPC() - 4);
     }
+    void SystemInstructionRaised(uint64_t pc, uint32_t word) override {
+        const auto pstate = system.Pstate(jit);
+        if (system.Execute(jit, word)) {
+            // A mask change or ERET can admit an interrupt before the next
+            // instruction. The owner decides which pin to take.
+            if (pstate != system.Pstate(jit) || word == 0xd69f03e0) {
+                Stop(DYNARMIC_A64_RECHECK_INTERRUPTS, pc, word);
+            }
+            return;
+        }
+        jit.SetPC(pc);
+        unretired_callback = true;
+        Stop(DYNARMIC_A64_SYSTEM, pc, word);
+    }
     void ExceptionRaised(uint64_t pc, Exception exception) override {
         switch (exception) {
-        case Exception::SystemInstruction: {
-            const auto word = MemoryReadCode(pc);
-            if (!word) {
-                jit.SetPC(pc);
-                unretired_callback = true;
-                Stop(DYNARMIC_A64_FETCH_ABORT, pc);
-                break;
-            }
-            const auto pstate = system.Pstate(jit);
-            if (system.Execute(jit, *word)) {
-                // A mask change or ERET can admit an interrupt before the
-                // next instruction. The owner decides which pin to take.
-                if (pstate != system.Pstate(jit) || *word == 0xd69f03e0) {
-                    Stop(DYNARMIC_A64_RECHECK_INTERRUPTS, pc, *word);
-                }
-                break;
-            }
-            jit.SetPC(pc);
-            unretired_callback = true;
-            Stop(DYNARMIC_A64_SYSTEM, pc, *word);
-            break;
-        }
         case Exception::WaitForInterrupt: Stop(DYNARMIC_A64_WAIT_IRQ, pc); break;
         case Exception::WaitForEvent: Stop(DYNARMIC_A64_WAIT_EVENT, pc); break;
         case Exception::SendEvent: Stop(DYNARMIC_A64_SEND_EVENT, pc); break;
