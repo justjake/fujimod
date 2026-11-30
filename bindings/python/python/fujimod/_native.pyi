@@ -141,6 +141,7 @@ class emulator:
             execution_mode: str = "strict",
             continue_refusals: bool = False,
             engine: str = "unicorn",
+            translation_cache_size_bytes: int | None = None,
         ) -> emulator.Board: ...
         def adc_samples(self, /, node: str) -> list[int]: ...
         def card_contacts(
