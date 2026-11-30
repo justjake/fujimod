@@ -64,9 +64,19 @@ The upstream web package has optional press and group scripts. Focal handles tho
       },
       {
         id: 'classes',
-        title: 'Glass variants',
-        content:
-          'Set the pane options in `Focal_FluidGlassProps.variants`: `clear`, `tint`, `lens`, `interactive`, `highlight`, `swell`, `stretch`, `opaque`, `flat`, `transparency`, and `depth`. A zero numeric field uses its default; use `opaque` or `flat` for the meaningful zero endpoints. See the [`Glass.h` API](/docs/sdk/focal/components/fluid-glass/#api).',
+        title: 'Classes',
+        content: `
+In Focal, \`FOCAL_FLUID_GLASS\` provides the material that upstream calls \`lb\`. Set the fields in \`Focal_FluidGlassProps.variants\` to combine its variants.
+
+| Upstream class | Focal |
+| --- | --- |
+| \`lb-clear\`, \`lb-tinted\`, \`lb-lens\` | \`clear\`, \`tint\` and \`tint_color\`, \`lens\` |
+| \`lb-highlight\`, \`lb-swell\`, \`lb-stretch\` | \`highlight\`, \`swell\`, \`stretch\` |
+| \`lb-interactive\` | \`interactive\` enables all three press effects. |
+| \`lb-edge\`, \`lb-edge-x\` | Use [Scroll Edge](/docs/fluid-kit/edge/). |
+
+Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`transparency\` and \`depth\` to adjust the material. A zero numeric field uses its default. Use \`opaque\` for a solid fill or \`flat\` to remove depth. See the [Glass API](/docs/sdk/focal/components/fluid-glass/#api).
+`,
         examples: [
           example(
             'blur-variants',
@@ -154,7 +164,7 @@ The upstream web package has optional press and group scripts. Focal handles tho
       },
       {
         id: 'support',
-        title: 'Support',
+        title: 'Browser support',
         content:
           'The SDK preview applies the filter in WebGL. The camera renderer draws the translucent material over its live-view plane. Camera frame timing remains unverified.',
       },
@@ -309,7 +319,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
       },
       {
         id: 'support',
-        title: 'Support',
+        title: 'Browser support',
         content:
           'The examples run the Focal component in WebAssembly. The geometry, springs, content, and triggers use the same Focal APIs available on camera.',
       },
@@ -435,7 +445,7 @@ Wrap the Indicator in a [Glass pane](/docs/fluid-kit/blur/) and pass translucent
       },
       {
         id: 'support',
-        title: 'Focal support',
+        title: 'Browser support',
         content: `
 The live examples run the Focal component in WebAssembly. The component uses the same Focal gesture and focus APIs on camera.
 `,
@@ -579,7 +589,7 @@ Place [Liquid Blur](/docs/fluid-kit/blur/) inside the subject layer. The sliders
       },
       {
         id: 'support',
-        title: 'Focal support',
+        title: 'Browser support',
         content: `
 The live previews run the Focal C component in WebAssembly using the same gesture and layer APIs as on camera.
 `,
@@ -696,7 +706,7 @@ Hold the target and slide onto an action, or release on the target and tap an ac
       },
       {
         id: 'support',
-        title: 'Support',
+        title: 'Browser support',
         content:
           'The SDK previews run the Focal component in WebAssembly. The component uses native Focal long-press, layer, and focus APIs on camera.',
       },
@@ -872,7 +882,7 @@ Focal's scroll view updates the fade from the same offset it uses for panning an
       },
       {
         id: 'support',
-        title: 'Focal support',
+        title: 'Browser support',
         content: 'Scroll Edge uses the same Focal rendering path on camera and in the SDK preview.',
       },
       {
@@ -945,7 +955,7 @@ The sampled easing in the comparison uses upstream's CSS curve. See the upstream
       },
       {
         id: 'support',
-        title: 'Focal support',
+        title: 'Browser support',
         content: `
 The spring solver, motion animator, and transition constructors run in both the SDK previews and the camera UI. Components advance animations in the toolkit's motion phase and apply values to their own layers.
 `,
