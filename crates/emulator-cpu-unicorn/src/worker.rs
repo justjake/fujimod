@@ -4307,7 +4307,10 @@ mod tests {
             })
             .collect();
         let mut pcs = [CODE; 4];
-        for _ in 0..20 {
+        // Short runs keep a host thread that starts early from spending most
+        // of the test's instruction budget polling for peers. Give all 200
+        // rendezvous rounds time to finish even with little host concurrency.
+        for _ in 0..400 {
             let runs: Vec<_> = cpus
                 .iter()
                 .zip(pcs)
@@ -4317,7 +4320,7 @@ mod tests {
                             begin,
                             until: Some(DONE),
                             watchdog_us: 0,
-                            instructions: Some(100_000),
+                            instructions: Some(1_000),
                         })
                         .unwrap()
                     })
