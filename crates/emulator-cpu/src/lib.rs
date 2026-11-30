@@ -1479,6 +1479,10 @@ pub trait Cpu {
     fn supports_instruction_grants(&self) -> bool {
         false
     }
+    /// Execute an admitted turn on the backend's host thread.
+    fn run_with_turn(&self, _request: Run, _turn: RunTurn) -> Result<Exit, ExecutionError> {
+        Err("backend does not support shared instruction credit".into())
+    }
     /// Start a run whose block admissions honor shared instruction credit.
     fn start_turn(&self, _request: Run, _turn: RunTurn) -> Result<RunToken, ExecutionError> {
         Err("backend does not support shared instruction credit".into())

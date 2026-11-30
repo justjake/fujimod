@@ -65,6 +65,7 @@ pub struct CpuWorker {
     /// Where the adopted domain should place its clock at the next callback.
     domain_anchor: Cell<Option<DomainAnchor>>,
     reports_worker_writes: bool,
+    external_instruction_grants: bool,
     board_exclusives: bool,
     pending_interrupts: Option<Arc<InterruptPins>>,
     execution_policy: Cell<ExecutionPolicy>,
@@ -334,6 +335,7 @@ impl Engine {
 struct Ready {
     domain_response: Receiver<DomainResponse>,
     reports_worker_writes: bool,
+    instruction_grants: bool,
     identity: Identity,
     features: Features,
     pause_requested: Arc<AtomicU32>,
@@ -430,6 +432,7 @@ fn spawn_engine(
                 domain_report: RefCell::new(None),
                 domain_anchor: Cell::new(None),
                 reports_worker_writes: ready.reports_worker_writes,
+                external_instruction_grants: ready.instruction_grants,
                 board_exclusives,
                 pending_interrupts,
                 execution_policy: Cell::new(ExecutionPolicy::Exact),
@@ -1769,6 +1772,7 @@ fn serve(
         .send(Ok(Ready {
             domain_response,
             reports_worker_writes: cpu.reports_exclusive_writes(),
+            instruction_grants: cpu.supports_instruction_grants(),
             identity: cpu.identity(),
             features: cpu.features(),
             pause_requested: context.pause_requested.clone(),
@@ -1835,6 +1839,7 @@ fn serve(
                         }),
                         RunMode::Bounded(turn) => match &engine {
                             Engine::Aprofile(cpu) => cpu.run_turn(request, turn),
+                            Engine::External(cpu) => cpu.run_with_turn(request, turn),
                             _ => Err("bounded execution requires A-profile".into()),
                         },
                         RunMode::Plain if context.domain.borrow().is_some() => context
@@ -3076,7 +3081,11 @@ impl Cpu for CpuWorker {
         self.start(request, mode, None).map(Some)
     }
     fn supports_instruction_grants(&self) -> bool {
-        self.pending_interrupts.is_some() && !self.external_aprofile
+        if self.external_aprofile {
+            self.external_instruction_grants
+        } else {
+            self.pending_interrupts.is_some()
+        }
     }
     fn start_turn(&self, request: Run, turn: RunTurn) -> Result<RunToken, ExecutionError> {
         if !self.supports_instruction_grants() {

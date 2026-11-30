@@ -108,6 +108,27 @@ impl RunTurn {
         self.joined_credit(retired, block_entries)
     }
 
+    pub fn wait_for_credit(
+        &self,
+        retired: u64,
+        block_entries: u64,
+        cancelled: impl Fn() -> bool,
+    ) -> u64 {
+        let mut spins = 0;
+        loop {
+            let credit = self.credit(retired, block_entries);
+            if credit != 0 || cancelled() {
+                return credit;
+            }
+            if spins == 64 {
+                std::thread::yield_now();
+                spins = 0;
+            }
+            spins += 1;
+            std::hint::spin_loop();
+        }
+    }
+
     /// Use an existing grant if possible. A worker that cannot get a grant
     /// may take itself out of the ready set while running local-only blocks.
     /// An unfinished grant remains exclusive across such a block so a
