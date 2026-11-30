@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-from compression import zstd
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -68,6 +67,8 @@ class Profile:
 def write_bundle(
     toolchain: Toolchain, output: Path, rust: Path, unicorn: Path | None
 ) -> Path:
+    from compression import zstd
+
     output.mkdir(parents=True, exist_ok=True)
     destination = toolchain.bundle(output)
     with tempfile.TemporaryDirectory(dir=output) as scratch:
@@ -141,5 +142,5 @@ def load_profile(toolchain: Toolchain, target: Path) -> Profile | None:
                         raise
         version = (destination / LLVM_VERSION).read_text().strip()
         return Profile(destination) if version == toolchain.llvm else None
-    except OSError, ValueError, tarfile.TarError, zstd.ZstdError:
+    except OSError, ValueError, tarfile.TarError:
         return None
