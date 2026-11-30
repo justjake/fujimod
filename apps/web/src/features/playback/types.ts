@@ -301,4 +301,10 @@ export interface UiSnapshot {
   settings: CardSettings;
   hints: HintMap;
   view: ViewName;
+  inGroup: boolean;
+  onGroup: boolean;
+  disp: 0 | 1 | 2;
+  libTab: number;
+  rejectCount: number;
+  compareZoom: number;
 }

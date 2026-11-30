@@ -201,10 +201,20 @@ export class PlaybackEngine {
   private ringPrev: Record<string, { ctx: unknown; x: number; y: number }> = {};
   private rollSkip = false;
   private rollFreeze = false;
+  private groupFlip: {
+    focusScreenY: number;
+    byPhoto: Map<Photo, { x: number; y: number }>;
+    byGroup: Map<PhotoGroup, { x: number; y: number }>;
+    heads: number[];
+    expanding: boolean;
+  } | null = null;
   private lastRej: { p: Photo; rejected: boolean; picked: boolean } | null = null;
+  private seenTips = new Set<string>();
   private movieTimer: ReturnType<typeof setInterval> | undefined;
   private olds: HTMLDivElement[] = [];
   private oldTimers: ReturnType<typeof setTimeout>[] = [];
+  private preloaded: HTMLImageElement[] = [];
+  private preloadTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Pointer/gesture state
   private ptrs = new Map<number, { x: number; y: number }>();
@@ -267,10 +277,13 @@ export class PlaybackEngine {
     };
     this.rollPrev = {};
     this.ringPrev = {};
+    this.groupFlip = null;
     this.lastRej = null;
+    this.seenTips.clear();
     this.refresh();
     const last = this.chrono().at(-1);
-    this.st.photo = last ? this.itemPhoto(last) : null;
+    const intro = this.live().find((p) => p.img === 16);
+    this.st.photo = intro ?? (last ? this.itemPhoto(last) : null);
     this.st.lib.pcur = Math.max(0, this.live().filter((p) => p.picked).length - 1);
   }
 
@@ -280,12 +293,86 @@ export class PlaybackEngine {
   }
 
   snapshot(): UiSnapshot {
+    const p = this.st.photo;
     return {
       options: { ...this.OPT },
       settings: { ...this.S },
       hints: this.currentHints(),
       view: this.st.view,
+      inGroup: Boolean(this.st.inGroup),
+      onGroup: Boolean(p?.group && this.gOn(p.group)),
+      disp: this.st.disp,
+      libTab: this.st.lib.tab,
+      rejectCount: this.rejects().length,
+      compareZoom: this.st.cmp?.z ?? 1,
     };
+  }
+
+  /** Jump back to a specific photo in single view (used by guided tour cleanup). */
+  focusPhoto(p: Photo | null): void {
+    this.stopMovie();
+    this.st.view = 'single';
+    this.st.disp = 0;
+    this.st.inGroup = null;
+    if (p && !p.erased) {
+      this.st.photo = p.group && this.gOn(p.group) ? this.keyOf(p.group) : p;
+    } else {
+      this.focusPrimaryBurst();
+      return;
+    }
+    this.render('a-fade');
+  }
+
+  /** Return signed ▶ (+)/◀ (-) step count from current photo to target photo in navList(). */
+  stepsToPhoto(target: Photo | null): number {
+    if (!target || target.erased || !this.st.photo) return 0;
+    const list = this.navList();
+    const fromIdx = this.itemIndexOf(this.st.photo, list);
+    const toIdx = this.itemIndexOf(target, list);
+    if (fromIdx < 0 || toIdx < 0) return 0;
+    return toIdx - fromIdx;
+  }
+
+  /** Return signed ▶ (+)/◀ (-) step count from current photo to a scene prefix in navList(). */
+  stepsToScene(prefix: string): number {
+    const match = this.live().find((p) => String(p.img ?? '').startsWith(prefix));
+    return this.stepsToPhoto(match ?? null);
+  }
+
+  /** Jump to a sample scene/group by image prefix (e.g. 'ot', 'pb', 'iv', 'ol', 'dg'). */
+  focusScene(prefix: string): void {
+    this.stopMovie();
+    const match = this.live().find((p) => String(p.img ?? '').startsWith(prefix));
+    if (!match) {
+      this.focusPrimaryBurst();
+      return;
+    }
+    this.st.view = 'single';
+    this.st.disp = 0;
+    this.st.inGroup = null;
+    this.st.photo = match.group && this.gOn(match.group) ? this.keyOf(match.group) : match;
+    this.render('a-fade');
+  }
+
+  /** Jump back to the primary burst in single view (used by guided tour actions). */
+  focusPrimaryBurst(): void {
+    this.stopMovie();
+    const rev = [...this.groups].reverse();
+    const burst =
+      rev.find((g) => this.gOn(g) && g.kind === 'burst') ?? rev.find((g) => this.gOn(g));
+    this.st.view = 'single';
+    this.st.disp = 0;
+    this.st.inGroup = null;
+    if (burst) {
+      this.st.photo = this.keyOf(burst);
+    }
+    this.render('a-fade');
+  }
+
+  private tipOnce(id: string, msg: string): void {
+    if (this.seenTips.has(id)) return;
+    this.seenTips.add(id);
+    this.toast(msg);
   }
 
   private emit(): void {
@@ -430,12 +517,66 @@ export class PlaybackEngine {
     ];
 
     this.render('');
+    this.preloadImages();
+  }
+
+  private preloadImages(): void {
+    if (typeof Image === 'undefined') return;
+    if (this.preloadTimer) clearTimeout(this.preloadTimer);
+    this.preloaded = [];
+
+    const seen = new Set<string>();
+    const wave1: string[] = [];
+    const wave2: string[] = [];
+
+    const addUrl = (p: Photo | null | undefined, out: string[]) => {
+      if (!p || p.img === undefined) return;
+      const url = `/features/playback/img/${p.img}.webp`;
+      if (seen.has(url)) return;
+      seen.add(url);
+      out.push(url);
+    };
+
+    // Prioritize cover frames radiating outward from the landing photo so scrolling feels instant
+    const items = this.navList();
+    const curIdx = this.st.photo ? Math.max(0, this.itemIndexOf(this.st.photo, items)) : 0;
+    for (let d = 0; d < items.length; d++) {
+      if (curIdx + d < items.length) addUrl(this.itemPhoto(items[curIdx + d]), wave1);
+      if (d > 0 && curIdx - d >= 0) addUrl(this.itemPhoto(items[curIdx - d]), wave1);
+    }
+    // Then warm all remaining burst / interval sibling frames in the background
+    for (const p of this.photos) addUrl(p, wave2);
+
+    const warm = (urls: readonly string[]) => {
+      for (const url of urls) {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = url;
+        if (typeof img.decode === 'function') {
+          void img.decode().catch(() => {
+            /* ignore decode errors in jsdom or cancelled loads */
+          });
+        }
+        this.preloaded.push(img);
+      }
+    };
+
+    warm(wave1);
+    this.preloadTimer = setTimeout(() => {
+      this.preloadTimer = undefined;
+      warm(wave2);
+    }, 250);
   }
 
   unmount(): void {
     this.stopMovie();
     this.clearToast();
     this.dropOld();
+    if (this.preloadTimer) {
+      clearTimeout(this.preloadTimer);
+      this.preloadTimer = undefined;
+    }
+    this.preloaded = [];
     if (this.tapTimer) clearTimeout(this.tapTimer);
     if (this.G?.lp) clearTimeout(this.G.lp);
     this.cleanups.forEach((fn) => fn());
@@ -1025,6 +1166,39 @@ export class PlaybackEngine {
 
   private toggleGrouped(focusPhoto: Photo | null): void {
     const fp = focusPhoto ?? this.st.photo;
+    this.groupFlip = null;
+    if (this.st.view === 'lib' && this.st.lib.tab === 0 && !this.filmOn(0)) {
+      const A = this.geo();
+      const g = this.gm(A.w, this.st.lib.cols);
+      const oldL = this.gridLayout(this.libSections(), g);
+      const oldSc = this.st.lib.scroll[0];
+      const { r: oldR, rows: oldRs } = this.gridPos(oldL, this.st.lib.cur);
+      const focusScreenY = (oldRs[oldR] ? oldRs[oldR].y + g.lift : 0) - oldSc;
+      const byPhoto = new Map<Photo, { x: number; y: number }>();
+      const byGroup = new Map<PhotoGroup, { x: number; y: number }>();
+      const heads: number[] = [];
+      for (const row of oldL.rows) {
+        if (row.head) {
+          heads.push(row.y - oldSc);
+        } else if (row.items) {
+          row.items.forEach((it, j) => {
+            const sx = j * (g.cw + g.gap);
+            const sy = row.y + g.lift - oldSc;
+            const p = this.itemPhoto(it);
+            byPhoto.set(p, { x: sx, y: sy });
+            if (it.stack) byGroup.set(it.stack, { x: sx, y: sy });
+            else if (p.group && !byGroup.has(p.group)) byGroup.set(p.group, { x: sx, y: sy });
+          });
+        }
+      }
+      this.groupFlip = {
+        focusScreenY,
+        byPhoto,
+        byGroup,
+        heads,
+        expanding: this.S.grouped,
+      };
+    }
     this.st.inGroup = null;
     this.S.grouped = !this.S.grouped;
     this.refresh();
@@ -1055,6 +1229,7 @@ export class PlaybackEngine {
       this.st.lib.cur = Math.max(0, i);
     }
     this.st.lib.ptab = this.st.lib.tab;
+    this.tipOnce('lib', 'REAR DIAL RESIZES GRID · Fn STACKED / FLAT');
   }
 
   private openPicker(k: CardSettingKey): void {
@@ -1077,6 +1252,9 @@ export class PlaybackEngine {
   private openActions(g: PhotoGroup, from: ViewName, frame: Photo | null = null): void {
     this.st.act = { g, cur: 0, scroll: 0, from, frame };
     this.st.view = 'actions';
+    if (frame || (from === 'single' && this.st.inGroup)) {
+      this.tipOnce('q-scope', 'TURN FRONT DIAL TO SWITCH FRAME / GROUP');
+    }
   }
 
   private focusPoint(p: Photo): [number, number] {
@@ -1161,6 +1339,9 @@ export class PlaybackEngine {
     if (p.rejected) p.picked = false;
     this.badgePopPhoto = p;
     if (p.rejected && p.protect) this.toast('Protected · skipped by Erase Rejects');
+    else if (p.rejected) {
+      this.tipOnce('soft-reject', 'SOFT-REJECTED (NOT DELETED) · HOLD ERASE TO REVIEW');
+    }
   }
 
   private undoLastReject(): void {
@@ -1608,7 +1789,7 @@ export class PlaybackEngine {
     const i = fr.indexOf(p);
     const key = this.keyOf(g);
     const hdr = label
-      ? `<div class="abs strip" style="left:20px;top:314px;width:680px;display:flex;justify-content:space-between;align-items:center;font-size:16.5px;letter-spacing:.4px"><span class="stripcap">${g.label} · ${hms(fr[0].abs)}</span><span class="stripcap">${fr.filter((x) => x.picked).length} PICKED · ▼ CLOSE</span></div>`
+      ? `<div class="abs strip" style="left:20px;top:314px;width:680px;display:flex;justify-content:space-between;align-items:center;font-size:16.5px;letter-spacing:.4px"><span class="stripcap">${g.label} · ${hms(fr[0].abs)}</span><span class="stripcap">${fr.filter((x) => x.picked).length} PICKED · AF-L COMPARE · Q · ▼ CLOSE</span></div>`
       : '';
     return hdr + this.groupRoll(fr, i, key, 344, 60, 40, 66);
   }
@@ -1825,16 +2006,27 @@ export class PlaybackEngine {
     const { r, rows: rs } = this.gridPos(L, cur);
     const fy = rs[r] ? rs[r].y : 0;
     const old = this.st.lib.scroll[scrollKey];
-    this.st.lib.scroll[scrollKey] = this.scrollFor(fy + g.lift, g.ch, old, A.h);
-    const sc = this.st.lib.scroll[scrollKey];
-    const iw = A.w - 2 * g.pad;
     const pc = this.st.lib.pcols;
     const zoom = Boolean(pc && pc !== g.cols && !this.rollFreeze);
+    const gf = scrollKey === 0 && !zoom && !this.rollFreeze ? this.groupFlip : null;
     const fx = rs[r] ? (cur - (rs[r].idx0 ?? 0)) * (g.cw + g.gap) : 0;
     const fyy = fy + g.lift;
 
-    let from: Record<number, { x: number; y: number; s: number }> | null = null;
+    if (gf) {
+      const maxSc = Math.max(0, L.height - A.h);
+      this.st.lib.scroll[scrollKey] = Math.max(
+        0,
+        Math.min(maxSc, Math.round(fyy - gf.focusScreenY)),
+      );
+    } else {
+      this.st.lib.scroll[scrollKey] = this.scrollFor(fyy, g.ch, old, A.h);
+    }
+    const sc = this.st.lib.scroll[scrollKey];
+    const iw = A.w - 2 * g.pad;
+
+    let from: Record<number, { x: number; y: number; s: number; cls?: string }> | null = null;
     let heads: number[] | null = null;
+    let headCls = 'flip';
     if (zoom && pc) {
       const og = this.gm(A.w, pc);
       const oL = this.gridLayout(sections, og);
@@ -1856,22 +2048,51 @@ export class PlaybackEngine {
           });
         }
       }
+    } else if (gf) {
+      from = {};
+      heads = gf.heads.map((sy) => sy + sc);
+      headCls = 'flip-grp';
+      for (const row of L.rows) {
+        if (!row.items) continue;
+        const idx0 = row.idx0 ?? 0;
+        row.items.forEach((it, j) => {
+          const p = this.itemPhoto(it);
+          const exact = gf.byPhoto.get(p);
+          const fallback = it.stack
+            ? gf.byGroup.get(it.stack)
+            : p.group
+              ? gf.byGroup.get(p.group)
+              : undefined;
+          const prev = exact ?? fallback;
+          if (prev && from) {
+            const isFan = !exact && gf.expanding;
+            from[idx0 + j] = {
+              x: prev.x,
+              y: prev.y + sc,
+              s: isFan ? 0.88 : 1,
+              cls: isFan ? 'flip-fan' : 'flip-grp',
+            };
+          }
+        });
+      }
     }
 
     const flip = (i: number, x: number, y: number): string => {
       const f = from?.[i];
-      return f
-        ? ` class="flip" style="--fx:${f.x - x}px;--fy:${f.y - y}px;--fs:${f.s};`
-        : ' style="';
+      if (!f) return ' style="';
+      const dx = f.x - x;
+      const dy = f.y - y;
+      if (f.cls === 'flip-grp' && Math.abs(dx) < 1 && Math.abs(dy) < 1) return ' style="';
+      return ` class="${f.cls ?? 'flip'}" style="--fx:${dx}px;--fy:${dy}px;--fs:${f.s};`;
     };
 
-    let out = `<div class="${this.scrolledAttr(zoom || !pc ? sc : old, sc)}position:absolute;left:${g.pad}px;top:${-sc}px;width:${iw}px">`;
+    let out = `<div class="${this.scrolledAttr(zoom || gf || !pc ? sc : old, sc)}position:absolute;left:${g.pad}px;top:${-sc}px;width:${iw}px">`;
     let hi = 0;
     for (const row of L.rows) {
       if (row.head) {
         const hy = heads && heads[hi] !== undefined ? heads[hi] - row.y : 0;
         hi++;
-        out += `<div${hy ? ` class="flip" style="--fx:0px;--fy:${hy}px;--fs:1;` : ' style="'}position:absolute;left:${g.pad ? 0 : 12}px;top:${row.y}px;width:${iw - (g.pad ? 0 : 24)}px;height:40px;display:flex;align-items:center;justify-content:space-between;font-size:17px;color:#a0a0a0;letter-spacing:.5px"><span>${row.head.head}</span><span>${row.head.right}</span></div>`;
+        out += `<div${Math.abs(hy) >= 1 ? ` class="${headCls}" style="--fx:0px;--fy:${hy}px;--fs:1;` : ' style="'}position:absolute;left:${g.pad ? 0 : 12}px;top:${row.y}px;width:${iw - (g.pad ? 0 : 24)}px;height:40px;display:flex;align-items:center;justify-content:space-between;font-size:17px;color:#a0a0a0;letter-spacing:.5px"><span>${row.head.head}</span><span>${row.head.right}</span></div>`;
       } else if (row.items) {
         const idx0 = row.idx0 ?? 0;
         row.items.forEach((it, j) => {
@@ -1893,8 +2114,9 @@ export class PlaybackEngine {
       );
       const f = from?.[cur];
       if (f) {
+        const ringCls = f.cls === 'flip-grp' || f.cls === 'flip-fan' ? 'flip-grp' : 'flip';
         ring = ring
-          .replace('class="ring', 'class="ring flip')
+          .replace('class="ring', `class="ring ${ringCls}`)
           .replace(
             /--fx:[^;]*;--fy:[^;]*;/,
             `transform-origin:5px 5px;--fx:${f.x - fx}px;--fy:${f.y - fyy}px;--fs:${f.s};`,
@@ -2709,6 +2931,9 @@ export class PlaybackEngine {
       this.st.view = 'qpage';
       this.st.q = 0;
       this.st.qScroll = 0;
+      if (this.st.inGroup) {
+        this.tipOnce('q-scope', 'TURN FRONT DIAL TO SWITCH FRAME / GROUP');
+      }
       return;
     }
     if (k === 'erase') {
@@ -3892,6 +4117,7 @@ export class PlaybackEngine {
     this.st.lib.pcols = this.st.view === 'lib' ? this.st.lib.cols : null;
     this.rollSkip = false;
     this.rowBarAnim = false;
+    this.groupFlip = null;
     this.badgePopPhoto = null;
     this.scrollCarry = 0;
     this.emit();
