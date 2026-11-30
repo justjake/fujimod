@@ -580,10 +580,6 @@ impl CoreShared {
         };
         if self.observe_exclusive_stores.replace(observing) != observing {
             unsafe { ffi::dynarmic_observe_stores(self.inst.get(), observing) };
-            if !cfg!(target_arch = "aarch64") {
-                // Without a native store guard, revoke writable inline pages.
-                self.clear_inline_pages();
-            }
         }
         Ok(())
     }
@@ -1268,16 +1264,11 @@ impl CoreShared {
             if pointer.addr() & 1 != 0 || !watched(pointer.addr() & !4095) {
                 return true;
             }
-            if cfg!(target_arch = "aarch64") {
-                // A new code watch changes store handling only. Reuse the
-                // read translation while keeping stores on the checked path.
-                let entry = unsafe { self.direct_pages.get().add(page as usize) };
-                unsafe { entry.write(entry.read().map_addr(|bias| bias | 1)) };
-                true
-            } else {
-                self.clear_inline_page(page);
-                false
-            }
+            // A new code watch changes store handling only. Reuse the read
+            // translation while keeping stores on the checked path.
+            let entry = unsafe { self.direct_pages.get().add(page as usize) };
+            unsafe { entry.write(entry.read().map_addr(|bias| bias | 1)) };
+            true
         });
     }
 
@@ -1298,9 +1289,8 @@ impl CoreShared {
         // A watched backing can never gain inline write access. Preserve its
         // existing read entry when the checked store uses the same bytes.
         if access == Access::Write
-            && (!cfg!(target_arch = "aarch64")
-                || (!previous.is_null()
-                    && previous.map_addr(|p| p & !1).wrapping_add(within) == pointer))
+            && !previous.is_null()
+            && previous.map_addr(|p| p & !1).wrapping_add(within) == pointer
             && self.code_tracker.watched(pointer)
         {
             return;
@@ -1330,12 +1320,6 @@ impl CoreShared {
                         matches!(prepared, NativeAccess::Ram(_, _))
                             && page.physical_page == checked.physical_page
                     }));
-        let watched = self.code_tracker.watched(pointer);
-        if !cfg!(target_arch = "aarch64")
-            && (!write_allowed || watched || self.observe_exclusive_stores.get())
-        {
-            return;
-        }
         let base = if self.thumb_only {
             backing_page
         } else {
@@ -4832,12 +4816,10 @@ mod tests {
         reader.shared.watch_code_backing(first);
         writer.shared.before_run(true);
         assert_eq!(writer.shared.inline_page(0x4000), second);
-        let watched = writer.shared.inline_page(0x3000);
-        if cfg!(target_arch = "aarch64") {
-            assert_eq!(watched, first.map_addr(|addr| addr | 1));
-        } else {
-            assert!(watched.is_null());
-        }
+        assert_eq!(
+            writer.shared.inline_page(0x3000),
+            first.map_addr(|addr| addr | 1)
+        );
     }
 
     #[test]
