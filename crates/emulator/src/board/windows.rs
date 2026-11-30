@@ -47,6 +47,99 @@ enum WindowRun {
     Coordinated(Arc<RunStart>),
 }
 
+#[cfg(not(target_os = "emscripten"))]
+pub(super) fn overlap_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        && *ENABLED.get_or_init(|| {
+            std::env::var_os("FUJIMOD_XP5_OVERLAP_SETTLEMENT").is_some_and(|value| value == "1")
+        })
+}
+
+#[cfg(not(target_os = "emscripten"))]
+struct WindowSettlement {
+    end: u64,
+    effects: Vec<(u64, parallel_bus::Effect)>,
+    sources: Vec<usize>,
+}
+
+enum WindowPass {
+    Done,
+    #[cfg(not(target_os = "emscripten"))]
+    Continue {
+        end: u64,
+        scale: NonZeroU64,
+        previous: WindowSettlement,
+    },
+}
+
+#[cfg(not(target_os = "emscripten"))]
+#[derive(Default)]
+pub(super) struct OverlapEffects {
+    pub(super) dma: Vec<parallel_bus::DmaWrite>,
+    pub(super) signals: Vec<parallel_bus::Effect>,
+    pub(super) domain_writes: Vec<(usize, u64, usize)>,
+}
+
+#[cfg(not(target_os = "emscripten"))]
+impl OverlapEffects {
+    fn publish(self, state: &mut State, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
+        for (owner, physical, bytes) in self.domain_writes {
+            state
+                .memory
+                .note_domain_write(cpus, owner, physical, bytes)?;
+        }
+        state.with_host(cpus, |bus, host| {
+            for (_, address, bytes) in self.dma {
+                host.ram_write(address, &bytes)?;
+            }
+            for signal in self.signals {
+                signal.apply(bus, host)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(not(target_os = "emscripten"))]
+struct EarlyRuns<'a> {
+    board: &'a Board,
+    tokens: Vec<Option<RunToken>>,
+}
+
+#[cfg(not(target_os = "emscripten"))]
+impl Drop for EarlyRuns<'_> {
+    fn drop(&mut self) {
+        for (cpu, token) in self.board.cpus.iter().zip(&self.tokens) {
+            if let Some(token) = *token {
+                let _ = cpu.request_pause(token);
+            }
+        }
+        while self.tokens.iter().any(Option::is_some) {
+            let generation = self.board.run_wakeup.generation();
+            let mut progressed = false;
+            for (cpu, token) in self.board.cpus.iter().zip(&mut self.tokens) {
+                if let Some(run) = *token {
+                    match cpu.poll_run(run) {
+                        Ok(RunStatus::Running) => {}
+                        Ok(RunStatus::CallbackPending) => {
+                            let _ = cpu.cancel_pending_callback(run);
+                            progressed = true;
+                        }
+                        _ => {
+                            *token = None;
+                            progressed = true;
+                        }
+                    }
+                }
+            }
+            if !progressed {
+                self.board.run_wakeup.wait_for_change(generation);
+            }
+        }
+    }
+}
+
 struct MProfileContext<'a> {
     state: &'a RefCell<State>,
     cpu: &'a dyn Cpu,
@@ -111,10 +204,65 @@ impl Board {
         end: u64,
         room: u64,
         native_time_scale: NonZeroU64,
+        #[cfg(not(target_os = "emscripten"))] allow_overlap: bool,
     ) -> Result<(), String> {
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            let mut end = end;
+            let mut scale = native_time_scale;
+            let mut previous = None;
+            loop {
+                match self.run_fixed_window_pass(end, room, scale, allow_overlap, previous)? {
+                    WindowPass::Done => return Ok(()),
+                    WindowPass::Continue {
+                        end: next,
+                        scale: next_scale,
+                        previous: settlement,
+                    } => {
+                        end = next;
+                        scale = next_scale;
+                        previous = Some(settlement);
+                    }
+                }
+            }
+        }
+        #[cfg(target_os = "emscripten")]
+        self.run_fixed_window_pass(end, room, native_time_scale)
+            .map(|_| ())
+    }
+
+    fn run_fixed_window_pass(
+        &self,
+        end: u64,
+        room: u64,
+        native_time_scale: NonZeroU64,
+        #[cfg(not(target_os = "emscripten"))] allow_overlap: bool,
+        #[cfg(not(target_os = "emscripten"))] previous: Option<WindowSettlement>,
+    ) -> Result<WindowPass, String> {
         let started = Instant::now();
         #[cfg(not(target_os = "emscripten"))]
         let exclusive_window = self.window_services.begin_processor_window()?;
+        #[cfg(not(target_os = "emscripten"))]
+        let mut early = None;
+        #[cfg(not(target_os = "emscripten"))]
+        let mut carried = None;
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(previous) = previous {
+            let launched = self.start_early_a53s(previous.end, end, native_time_scale)?;
+            let mut state = self.state.borrow_mut();
+            if launched.tokens.iter().any(Option::is_some) {
+                state.overlap = Some(OverlapEffects::default());
+                early = Some(launched);
+            }
+            let result = state.finish_worker_window(
+                &self.cpus,
+                previous.end,
+                previous.effects,
+                previous.sources,
+            );
+            carried = state.overlap.take();
+            result?;
+        }
         #[cfg(not(target_os = "emscripten"))]
         let host_devices;
         {
@@ -166,19 +314,27 @@ impl Board {
                     && state.device_guard.is_none()
                     && !state.memory.watching_writes();
                 if host_devices {
+                    let previous_writes = carried
+                        .as_mut()
+                        .map_or_else(Vec::new, |effects| std::mem::take(&mut effects.dma));
                     self.window_services.begin(
                         state.memory.dma_view(),
                         state.device_workers,
                         state.bus.len(),
                         state.timeline.device_events_through(end),
                         &state.mprofile,
+                        previous_writes,
                     );
                     state.bus.lend_worker_devices();
                 }
             }
         }
         let result = loop {
-            match self.run_window_processors(native_time_scale) {
+            match self.run_window_processors(
+                native_time_scale,
+                #[cfg(not(target_os = "emscripten"))]
+                &mut early,
+            ) {
                 Ok(true) if !self.host_pause.get() => continue,
                 result => break result,
             }
@@ -196,11 +352,12 @@ impl Board {
         }
         let epoch = state.parallel.take().unwrap();
         #[cfg(not(target_os = "emscripten"))]
-        let (worker_effects, sources) = if host_devices {
+        let (previous_writes, worker_effects, sources) = if host_devices {
             let sources = state.bus.recover_worker_devices();
-            (self.window_services.finish(&mut state.mprofile), sources)
+            let (previous, effects) = self.window_services.finish(&mut state.mprofile);
+            (previous, effects, sources)
         } else {
-            (Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new())
         };
         state.active_slice = None;
         state.code_run = RunCode::Unknown;
@@ -211,23 +368,61 @@ impl Board {
         } else {
             end
         };
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(mut effects) = carried {
+            if host_devices {
+                effects.dma = previous_writes;
+            }
+            effects.publish(&mut state, &self.cpus)?;
+            if allow_overlap {
+                // Deliver the preceding window's signals after joining this
+                // one and before speculating on any further work.
+                state.push_pins(&self.cpus)?;
+            }
+        }
         // A callback can commit a DMA request before any core faults. Keep
         // those effects even when the error ends this window early.
-        let settlement = state.apply_memory(&self.cpus).and_then(|()| {
-            #[cfg(not(target_os = "emscripten"))]
-            {
-                let effects = worker_effects.into_iter().chain(epoch.dma.into_iter().map(
-                    |(tick, address, bytes)| (tick, parallel_bus::Effect::Write(address, bytes)),
-                ));
-                state.finish_worker_window(&self.cpus, end, effects.collect(), sources)
-            }
-            #[cfg(target_os = "emscripten")]
-            state.finish_window(&self.cpus, end, epoch.dma)
-        });
+        #[cfg(not(target_os = "emscripten"))]
+        let effects =
+            worker_effects
+                .into_iter()
+                .chain(epoch.dma.into_iter().map(|(tick, address, bytes)| {
+                    (tick, parallel_bus::Effect::Write(address, bytes))
+                }))
+                .collect();
+        let memory = state.apply_memory(&self.cpus);
+        #[cfg(not(target_os = "emscripten"))]
+        if allow_overlap
+            && !interrupted
+            && interrupt_delivery.is_ok()
+            && memory.is_ok()
+            && let Some((next_end, next_scale)) = self.overlap_successor(&state, end, host_devices)
+        {
+            self.count_fixed_window(started);
+            return Ok(WindowPass::Continue {
+                end: next_end,
+                scale: next_scale,
+                previous: WindowSettlement {
+                    end,
+                    effects,
+                    sources,
+                },
+            });
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        let settlement =
+            memory.and_then(|()| state.finish_worker_window(&self.cpus, end, effects, sources));
+        #[cfg(target_os = "emscripten")]
+        let settlement = memory.and_then(|()| state.finish_window(&self.cpus, end, epoch.dma));
         result?;
         #[cfg(not(target_os = "emscripten"))]
         interrupt_delivery?;
         settlement?;
+        self.count_fixed_window(started);
+        Ok(WindowPass::Done)
+    }
+
+    fn count_fixed_window(&self, started: Instant) {
         self.interactive_windows
             .set(self.interactive_windows.get().saturating_add(1));
         self.interactive_host_duration_ns.set(
@@ -235,7 +430,89 @@ impl Board {
                 .get()
                 .saturating_add(started.elapsed().as_nanos()),
         );
-        Ok(())
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    fn overlap_successor(
+        &self,
+        state: &State,
+        end: u64,
+        host_devices: bool,
+    ) -> Option<(u64, NonZeroU64)> {
+        if !host_devices
+            || !state.decoders.is_empty()
+            || state.memory.models_data_cache()
+            || state.bus.needs_frontier_pcs()
+            || self.progress_observer.is_some()
+            || continuation::lock(&state.continuation).fired
+            || state.bus.has_host_requests()
+            || state.software_interrupt_work().active()
+            || !self.cpus.iter().enumerate().any(|(core, cpu)| {
+                cpu.model() == Model::ArmV8A
+                    && cpu.features().guest_clock
+                    && !cpu.supports_instruction_grants()
+                    && state.released[core]
+                    && !state.waiting[core]
+            })
+        {
+            return None;
+        }
+        let limit = state.clock_limit?;
+        let widths = self.parallel_window_ticks?;
+        let span = self.window_width(state, widths);
+        let next = end.saturating_add(span).min(limit);
+        (next > end).then_some((
+            next,
+            if next - end > widths.standard {
+                widths.parked_native_time_scale
+            } else {
+                NonZeroU64::MIN
+            },
+        ))
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    fn start_early_a53s(
+        &self,
+        start: u64,
+        end: u64,
+        scale: NonZeroU64,
+    ) -> Result<EarlyRuns<'_>, String> {
+        // The previous barrier admitted no live SGI work. Preserve that
+        // admission while the early runs execute. A newly issued SGI waits
+        // for the owner to park those runs and admit its coordinated cohort.
+        self.window_services
+            .set_gic_cohort(Some(SoftwareInterruptWork::default()))?;
+        let mut runs = EarlyRuns {
+            board: self,
+            tokens: vec![None; self.cpus.len()],
+        };
+        let mut state = self.state.borrow_mut();
+        let clock = Clock {
+            now: start,
+            phase: 0,
+            ratio: state.timeline.ratio(),
+        };
+        let budget = clock.ratio.budget(start, 0, end)?;
+        for (core, cpu) in self.cpus.iter().enumerate() {
+            if cpu.model() == Model::ArmV8A
+                && cpu.features().guest_clock
+                && !cpu.supports_instruction_grants()
+                && state.released[core]
+                && !state.waiting[core]
+            {
+                state.accounted[core] = 0;
+                runs.tokens[core] = self.start_window_processor(
+                    core,
+                    None,
+                    budget,
+                    clock,
+                    scale,
+                    WindowRun::Independent,
+                )?;
+            }
+        }
+        Ok(runs)
     }
 
     fn start_window_processor(
@@ -288,7 +565,11 @@ impl Board {
         }
     }
 
-    fn run_window_processors(&self, native_time_scale: NonZeroU64) -> Result<bool, String> {
+    fn run_window_processors(
+        &self,
+        native_time_scale: NonZeroU64,
+        #[cfg(not(target_os = "emscripten"))] early: &mut Option<EarlyRuns<'_>>,
+    ) -> Result<bool, String> {
         #[cfg(not(target_os = "emscripten"))]
         let sole_processor = {
             let state = self.state.borrow();
@@ -361,13 +642,25 @@ impl Board {
                 .collect::<Vec<_>>()
         };
         let bounded = self.state.borrow().software_interrupt_work();
+        #[cfg(not(target_os = "emscripten"))]
+        let early_cohort = early
+            .as_ref()
+            .is_some_and(|runs| runs.tokens.iter().any(Option::is_some));
+        #[cfg(target_os = "emscripten")]
+        let early_cohort = false;
+        // A prefetched vCPU can issue an SGI before the owner finishes the
+        // preceding settlement. Park the early runs before admitting a new
+        // coordinated cohort, whose members all have to enroll at dispatch.
+        let restart = early_cohort && bounded.active();
         let native_time_scale = if bounded.active() {
             NonZeroU64::MIN
         } else {
             native_time_scale
         };
         #[cfg(not(target_os = "emscripten"))]
-        self.window_services.set_gic_cohort(Some(bounded))?;
+        if !restart {
+            self.window_services.set_gic_cohort(Some(bounded))?;
+        }
         let mut peers = self
             .cpus
             .iter()
@@ -390,7 +683,8 @@ impl Board {
             .zip(&completed)
             .filter(|(cpu, done)| !**done && cpu.model() == Model::ArmV8A)
             .count();
-        let coordinated = bounded == SoftwareInterruptWork::Multicast && native_peers > 1;
+        let coordinated =
+            !restart && bounded == SoftwareInterruptWork::Multicast && native_peers > 1;
         let mut start = coordinated.then(|| Arc::new(RunStart::new(native_peers)));
         // A runnable peer whose allowance is spent cannot rejoin this window.
         if bounded == SoftwareInterruptWork::Multicast
@@ -410,8 +704,12 @@ impl Board {
             }
         }
         let mut first_dispatch = true;
-        let mut boundary_change = false;
+        let mut boundary_change = restart;
         let mut runs = vec![None; self.cpus.len()];
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(early) = early.as_mut() {
+            std::mem::swap(&mut runs, &mut early.tokens);
+        }
         let mut failure = None;
         let mut stopping = false;
         loop {
@@ -715,7 +1013,12 @@ impl State {
             self.refresh_deadlines()?;
             self.due(cpus)?;
         }
-        self.push_pins(cpus)?;
+        if self.overlap.is_none() {
+            self.push_pins(cpus)?;
+        } else {
+            // The M-profile worker is still parked during this settlement.
+            self.wake_pending_mprofile();
+        }
         Ok(())
     }
 
