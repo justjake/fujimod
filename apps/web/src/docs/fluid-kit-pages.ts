@@ -349,7 +349,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         content: `
 **Shape.** The shape animates from its current center and size and carries its velocity into a redirect. When shrinking from rest, the shape holds for 12% of the width spring’s duration while the contents start to fade. The default hold is 28.8 ms.
 
-**Contents.** The smaller state’s content stays at its own position. The larger state’s content rides the center of the shape, fading and scaling as it appears or leaves. The shape clips both.
+**Contents.** The smaller state’s content stays at its own position. The larger state’s content rides the center of the shape, fading and scaling as it appears or leaves. In the SDK previews, it also blurs as it leaves and sharpens as it arrives. The shape clips both.
 
 **Surface.** The two fills blend over the first 60% of travel from the smaller state. Each corner follows eased progress between its fitted endpoint radii. The moving box scales all four radii proportionally when a side becomes too short.
 
