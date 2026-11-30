@@ -2902,6 +2902,13 @@ pub fn open(
         .processors
         .iter()
         .position(|processor| processor.model == fujimod_emulator_cpu::Model::CortexM4);
+    if parallel_windows
+        && policy == ExecutionPolicy::Interactive
+        && std::env::var_os("FUJIMOD_XP5_DYNARMIC_A64").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+    {
+        factory_options = factory_options.with_dynarmic_a64()?;
+    }
     let attachment = match domain {
         Some(seed) => Some(DomainAttachment {
             seed,

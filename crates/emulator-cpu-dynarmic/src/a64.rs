@@ -1,5 +1,6 @@
 //! A64 EL1 execution using Dynarmic and the board's physical address space.
 mod ffi;
+mod system;
 
 use fujimod_emulator_cpu::{
     code::{CodeTracker, Invalidations},
@@ -12,7 +13,10 @@ use std::{
     ffi::c_void,
     ptr::NonNull,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, AtomicU64, Ordering},
+    },
 };
 
 const SCTLR: u16 = 0xc080;
@@ -32,6 +36,7 @@ enum Region {
     Mmio {
         callbacks: Mmio,
         origin: u64,
+        fast_reads: Rc<[FastMmioRead]>,
     },
 }
 
@@ -46,10 +51,14 @@ struct State {
     maps: RefCell<BTreeMap<u64, Mapping>>,
     controls: RefCell<BTreeMap<u16, u64>>,
     count: Cell<u64>,
+    run_base: Cell<u64>,
     clock: Cell<Option<Clock>>,
     fault: RefCell<Option<(u64, ExecutionError)>>,
     tracker: CodeTracker,
     invalidations: RefCell<Invalidations>,
+    cluster: Cluster,
+    reservation: exclusive::Owner,
+    tlb_epoch: Cell<u64>,
 }
 
 impl State {
@@ -74,7 +83,7 @@ impl State {
     fn physical(&self, address: u64, access: Access) -> Result<u64, String> {
         self.translation().translate(address, access, |physical| {
             let mut bytes = [0; 8];
-            self.read_phys(physical, &mut bytes, 0)?;
+            self.read_phys(physical, &mut bytes)?;
             Ok(u64::from_le_bytes(bytes))
         })
     }
@@ -115,9 +124,9 @@ impl State {
         ))
     }
 
-    fn read_phys(&self, address: u64, bytes: &mut [u8], at: usize) -> Result<(), String> {
-        let (pointer, _) = self.ram(address, bytes.len() - at, None)?;
-        unsafe { memory::read_shared(pointer, &mut bytes[at..]) };
+    fn read_phys(&self, address: u64, bytes: &mut [u8]) -> Result<(), String> {
+        let (pointer, _) = self.ram(address, bytes.len(), None)?;
+        unsafe { memory::read_shared(pointer, bytes) };
         Ok(())
     }
 
@@ -143,12 +152,12 @@ impl State {
         let physical = self.physical(address, access)?;
         if first != bytes {
             let second = self.physical(address.wrapping_add(first as u64), access)?;
-            let (a, _) = self.ram(physical, first, Some(access))?;
-            let (b, _) = self.ram(second, bytes - first, Some(access))?;
+            let (a, pa) = self.ram(physical, first, Some(access))?;
+            let (b, pb) = self.ram(second, bytes - first, Some(access))?;
             unsafe {
                 if write {
-                    self.store(a, &value[..first]);
-                    self.store(b, &value[first..bytes]);
+                    self.write_ram(a, pa, &value[..first])?;
+                    self.write_ram(b, pb, &value[first..bytes])?;
                 } else {
                     memory::read_shared(a, &mut value[..first]);
                     memory::read_shared(b, &mut value[first..bytes]);
@@ -156,35 +165,71 @@ impl State {
             }
             return Ok(());
         }
-        {
+        let mmio = {
             let maps = self.maps.borrow();
-            if let Region::Mmio { callbacks, origin } = mapped(&maps, physical, bytes)?.1.region {
-                if bytes > 8 {
-                    return Err(format!(
-                        "unsupported {bytes}-byte A64 MMIO access at {physical:#x}"
-                    ));
-                }
-                let offset = physical - origin;
-                unsafe {
-                    if write {
-                        let word = u64::from_le_bytes(value[..8].try_into().unwrap());
-                        (callbacks.write)(offset, bytes as u32, word, callbacks.data);
-                    } else {
-                        let word = (callbacks.read)(offset, bytes as u32, callbacks.data);
-                        value[..8].copy_from_slice(&word.to_le_bytes());
-                    }
-                }
-                return Ok(());
+            match &mapped(&maps, physical, bytes)?.1.region {
+                Region::Mmio {
+                    callbacks,
+                    origin,
+                    fast_reads,
+                } => Some((*callbacks, *origin, fast_reads.clone())),
+                Region::Ram { .. } => None,
             }
+        };
+        if let Some((callbacks, origin, fast_reads)) = mmio {
+            if bytes > 8 {
+                return Err(format!(
+                    "unsupported {bytes}-byte A64 MMIO access at {physical:#x}"
+                ));
+            }
+            let offset = physical - origin;
+            unsafe {
+                if write {
+                    let word = u64::from_le_bytes(value[..8].try_into().unwrap());
+                    (callbacks.write)(offset, bytes as u32, word, callbacks.data);
+                } else {
+                    let tick = self
+                        .clock
+                        .get()
+                        .map(|clock| clock.after(self.count.get()))
+                        .transpose()?
+                        .map(|clock| clock.now);
+                    let word = fast_reads
+                        .iter()
+                        .find_map(|read| read.published_at(offset, bytes as u32, tick))
+                        .unwrap_or_else(|| (callbacks.read)(offset, bytes as u32, callbacks.data));
+                    value[..8].copy_from_slice(&word.to_le_bytes());
+                }
+            }
+            return Ok(());
         }
-        let (pointer, _) = self.ram(physical, bytes, Some(access))?;
+        let (pointer, physical) = self.ram(physical, bytes, Some(access))?;
         unsafe {
             if write {
-                self.store(pointer, &value[..bytes]);
+                self.write_ram(pointer, physical, &value[..bytes])?;
             } else {
                 memory::read_shared(pointer, &mut value[..bytes]);
             }
         }
+        Ok(())
+    }
+
+    fn monitors(&self) -> Result<std::sync::MutexGuard<'_, exclusive::Monitors>, String> {
+        self.cluster
+            .monitors
+            .lock()
+            .map_err(|_| "A64 exclusive monitors poisoned".into())
+    }
+
+    unsafe fn write_ram(
+        &self,
+        pointer: *mut u8,
+        physical: u64,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let mut monitors = self.monitors()?;
+        monitors.written(Some((physical, bytes.len())))?;
+        unsafe { self.store(pointer, bytes) };
         Ok(())
     }
 
@@ -228,24 +273,68 @@ fn mapped(
         .ok_or_else(|| format!("unmapped physical A64 span {address:#x}+{bytes:#x}"))
 }
 
+/// Shared A64 translation maintenance and physical reservation domain.
+#[derive(Clone)]
+pub struct Cluster {
+    monitors: exclusive::Shared,
+    tlb_epoch: Arc<AtomicU64>,
+}
+
+impl Cluster {
+    pub fn new(monitors: exclusive::Shared) -> Self {
+        Self {
+            monitors,
+            tlb_epoch: Arc::default(),
+        }
+    }
+}
+
 /// Core and callbacks belong to the thread that constructs the engine.
 pub struct Core {
     identity: Identity,
     state: Box<State>,
     pins: Arc<InterruptPins>,
+    interrupt_port: RefCell<Option<Arc<dyn InterruptRegisterPort>>>,
+    window_events: RefCell<Option<(Arc<events::WindowEvents>, usize)>>,
+    pause: Arc<AtomicU32>,
+    barrier: Cell<Option<(unsafe fn(*mut c_void), *mut c_void)>>,
 }
 
 impl Core {
     pub fn new(tracker: CodeTracker, pins: Arc<InterruptPins>) -> Result<Self, String> {
+        Self::in_cluster(
+            tracker,
+            pins,
+            Arc::default(),
+            Cluster::new(exclusive::Shared::default()),
+        )
+    }
+
+    pub fn in_cluster(
+        tracker: CodeTracker,
+        pins: Arc<InterruptPins>,
+        pause: Arc<AtomicU32>,
+        cluster: Cluster,
+    ) -> Result<Self, String> {
+        let reservation = cluster
+            .monitors
+            .lock()
+            .map_err(|_| "A64 exclusive monitors poisoned")?
+            .register(64)?;
+        let tlb_epoch = Cell::new(cluster.tlb_epoch.load(Ordering::Acquire));
         let state = Box::new(State {
             jit: Cell::new(None),
             maps: RefCell::default(),
             controls: RefCell::new(BTreeMap::from([(0xe088, 1 << 31), (0xf088, 1 << 10)])),
             count: Cell::new(0),
+            run_base: Cell::new(0),
             clock: Cell::new(None),
             fault: RefCell::new(None),
             invalidations: RefCell::new(tracker.subscribe()),
             tracker,
+            cluster,
+            reservation,
+            tlb_epoch,
         });
         let callbacks = ffi::Callbacks {
             data: (&*state as *const State).cast_mut().cast(),
@@ -254,13 +343,19 @@ impl Core {
             write: Self::write,
         };
         let jit = unsafe { ffi::dynarmic_a64_create(&callbacks) };
-        state.jit.set(Some(
-            NonNull::new(jit).ok_or("cannot create Dynarmic A64 engine")?,
-        ));
+        let Some(jit) = NonNull::new(jit) else {
+            state.monitors()?.unregister(reservation);
+            return Err("cannot create Dynarmic A64 engine".into());
+        };
+        state.jit.set(Some(jit));
         Ok(Self {
             identity: Identity::allocate(),
             state,
             pins,
+            interrupt_port: RefCell::default(),
+            window_events: RefCell::default(),
+            pause,
+            barrier: Cell::new(None),
         })
     }
 
@@ -282,7 +377,7 @@ impl Core {
         result: *mut [u64; 2],
     ) -> bool {
         let state = unsafe { &*data.cast::<State>() };
-        state.count.set(retired);
+        state.count.set(state.run_base.get() + retired);
         let mut bytes = [0; 16];
         if !state.finish_transfer(
             pc,
@@ -308,7 +403,7 @@ impl Core {
         value: *const [u64; 2],
     ) -> bool {
         let state = unsafe { &*data.cast::<State>() };
-        state.count.set(retired);
+        state.count.set(state.run_base.get() + retired);
         let value = unsafe { *value };
         let mut bytes = [0; 16];
         bytes[..8].copy_from_slice(&value[0].to_le_bytes());
@@ -348,7 +443,13 @@ impl Core {
             .borrow()
             .get(&encoding)
             .copied()
-            .or_else(|| matches!(encoding, SCTLR | TTBR0 | TTBR1 | TCR | MAIR).then_some(0))
+            .or_else(|| {
+                matches!(
+                    encoding,
+                    SCTLR | 0xc082 | 0xc005 | TTBR0 | TTBR1 | TCR | MAIR
+                )
+                .then_some(0)
+            })
             .ok_or_else(|| format!("unsupported Dynarmic A64 system register {encoding:#06x}"))
     }
 
@@ -364,12 +465,15 @@ impl Core {
     }
 
     fn settle_invalidations(&self) -> Result<(), String> {
+        let epoch = self.state.cluster.tlb_epoch.load(Ordering::Acquire);
+        let tlb_changed = self.state.tlb_epoch.replace(epoch) != epoch;
         if self
             .state
             .invalidations
             .borrow_mut()
             .drain(|_| {})
             .is_some()
+            || tlb_changed
         {
             self.invalidate_code(None)?;
         }
@@ -454,6 +558,9 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         unsafe { ffi::dynarmic_a64_destroy(self.state.jit()) };
+        if let Ok(mut monitors) = self.state.monitors() {
+            monitors.unregister(self.state.reservation);
+        }
     }
 }
 
@@ -485,11 +592,37 @@ impl Cpu for Core {
             ..Features::default()
         }
     }
-    fn set_execution_policy(&self, _policy: ExecutionPolicy) -> Result<(), String> {
+    fn set_execution_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {
+        if policy == ExecutionPolicy::Interactive {
+            Ok(())
+        } else {
+            Err("Dynarmic A64 requires Interactive execution".into())
+        }
+    }
+    fn stop_on_el3_transitions(&self) -> Result<(), String> {
+        // This backend has no EL3 execution or transitions.
         Ok(())
     }
     fn set_guest_clock(&self, clock: Clock) -> Result<(), String> {
         self.state.clock.set(Some(clock));
+        Ok(())
+    }
+    fn exclusive_domain(&self) -> Option<exclusive::Shared> {
+        Some(self.state.cluster.monitors.clone())
+    }
+    fn set_interrupt_register_port(
+        &self,
+        port: Arc<dyn InterruptRegisterPort>,
+    ) -> Result<(), String> {
+        self.interrupt_port.replace(Some(port));
+        Ok(())
+    }
+    fn set_window_events(
+        &self,
+        events: Arc<events::WindowEvents>,
+        core: usize,
+    ) -> Result<(), String> {
+        self.window_events.replace(Some((events, core)));
         Ok(())
     }
     fn interrupt_pins(&self) -> Option<Arc<InterruptPins>> {
@@ -558,7 +691,7 @@ impl Cpu for Core {
         Err("Dynarmic A64 has no A32 coprocessor interface".into())
     }
     fn read_memory(&self, address: u64, bytes: &mut [u8]) -> Result<(), String> {
-        self.state.read_phys(address, bytes, 0)
+        self.state.read_phys(address, bytes)
     }
     fn translate(&self, address: u64, access: Access) -> Result<u64, String> {
         self.state.physical(address, access)
@@ -583,12 +716,12 @@ impl Cpu for Core {
         Ok(())
     }
     fn write_memory(&self, address: u64, bytes: &[u8]) -> Result<(), String> {
-        let (pointer, _) = self.state.ram(address, bytes.len(), None)?;
-        unsafe { self.state.store(pointer, bytes) };
-        Ok(())
+        let (pointer, physical) = self.state.ram(address, bytes.len(), None)?;
+        unsafe { self.state.write_ram(pointer, physical, bytes) }
     }
     fn memory_written(&self, address: u64, bytes: usize) -> Result<(), String> {
-        let (pointer, _) = self.state.ram(address, bytes, None)?;
+        let (pointer, physical) = self.state.ram(address, bytes, None)?;
+        self.state.monitors()?.written(Some((physical, bytes)))?;
         self.state.tracker.note_possible_write(pointer, bytes);
         Ok(())
     }
@@ -669,12 +802,22 @@ impl Cpu for Core {
         )
     }
     unsafe fn map_mmio(&self, address: u64, bytes: usize, callbacks: Mmio) -> Result<(), String> {
+        unsafe { self.map_mmio_fast(address, bytes, callbacks, Vec::new()) }
+    }
+    unsafe fn map_mmio_fast(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        fast_reads: Vec<FastMmioRead>,
+    ) -> Result<(), String> {
         self.map(
             address,
             bytes,
             Region::Mmio {
                 callbacks,
                 origin: address,
+                fast_reads: fast_reads.into(),
             },
         )
     }
@@ -710,39 +853,104 @@ impl Cpu for Core {
         let budget = request
             .instructions
             .ok_or("missing Dynarmic A64 instruction budget")? as u64;
-        self.settle_invalidations()?;
-        self.state.fault.replace(None);
         self.write_register(Register::Pc, &request.begin.to_le_bytes())?;
-        let (irq, fiq) = self.pins.levels();
-        arm64::enter_interrupt(self, irq, fiq)?;
-        let mut result = ffi::Run::default();
-        unsafe { ffi::dynarmic_a64_run(self.state.jit(), budget, &mut result) };
-        self.state.count.set(result.retired);
-        match result.reason {
-            ffi::STOPPED | ffi::RECHECK_INTERRUPTS => Ok(Exit::Stopped),
-            ffi::SYSTEM => Ok(Exit::BeforeInstruction(result.instruction)),
-            ffi::WAIT_IRQ => Ok(Exit::Hint(Hint::WaitForInterrupt)),
-            ffi::WAIT_EVENT => Ok(Exit::Hint(Hint::WaitForEvent)),
-            ffi::SEND_EVENT => Ok(Exit::Hint(Hint::SendEvent)),
-            ffi::SEND_LOCAL_EVENT => Ok(Exit::Hint(Hint::SendEventLocal)),
-            ffi::FETCH_ABORT | ffi::DATA_ABORT => {
-                if let Err(error) = arm64::enter_abort(self, result.reason == ffi::FETCH_ABORT) {
-                    if let Some((pc, fault)) =
-                        self.state.fault.take().filter(|(pc, _)| *pc == result.pc)
-                    {
-                        return Err(ExecutionError::Backend(format!(
-                            "Dynarmic A64 abort at {pc:#x}: {fault}: {error}"
-                        )));
-                    }
-                    return Err(error.into());
+        while self.state.count.get() < budget {
+            if self.pause.load(Ordering::Acquire) != 0 {
+                if let Some((callback, data)) = self.barrier.get() {
+                    unsafe { callback(data) };
                 }
-                Ok(Exit::Stopped)
+                break;
             }
-            _ => Err(ExecutionError::InvalidInstruction(format!(
-                "unsupported Dynarmic A64 instruction at {:#x}",
-                result.pc
-            ))),
+            self.settle_invalidations()?;
+            self.state.fault.replace(None);
+            let (irq, fiq) = self.pins.levels();
+            if arm64::enter_interrupt(self, irq, fiq)? {
+                self.clear_reservation()?;
+            }
+            let pstate = unsafe { ffi::dynarmic_a64_get_reg(self.state.jit(), 33) };
+            if pstate & 0x1c != 4 {
+                return Err(format!(
+                    "Dynarmic A64 coherent-RAM execution requires EL1, PSTATE {pstate:#x}"
+                )
+                .into());
+            }
+            let base = self.state.count.get();
+            self.state.run_base.set(base);
+            let mut result = ffi::Run::default();
+            // Admit short grants so foreign-thread pause requests, broadcast
+            // TLBI, peer code invalidation and interrupts reach this worker.
+            let grant = (budget - base).min(512);
+            unsafe { ffi::dynarmic_a64_run(self.state.jit(), grant, &mut result) };
+            self.state.count.set(base + result.retired);
+            match result.reason {
+                ffi::STOPPED if result.retired == grant => (),
+                ffi::STOPPED => return Ok(Exit::Stopped),
+                ffi::RECHECK_INTERRUPTS => {
+                    if result.instruction == 0xd69f03e0 {
+                        self.clear_reservation()?;
+                        return Ok(Exit::Stopped);
+                    }
+                }
+                ffi::SYSTEM => match self.execute_system(result.pc, result.instruction)? {
+                    system::Effect::Retired => self.state.count.set(base + result.retired + 1),
+                    system::Effect::Reschedule => {
+                        self.state.count.set(base + result.retired + 1);
+                        return Ok(Exit::Stopped);
+                    }
+                    system::Effect::Retry => return Ok(Exit::Stopped),
+                    system::Effect::Framework => {
+                        return Ok(Exit::BeforeInstruction(result.instruction));
+                    }
+                },
+                ffi::WAIT_IRQ => return Ok(Exit::Hint(Hint::WaitForInterrupt)),
+                ffi::WAIT_EVENT => return Ok(Exit::Hint(Hint::WaitForEvent)),
+                ffi::SEND_EVENT | ffi::SEND_LOCAL_EVENT => {
+                    let local = result.reason == ffi::SEND_LOCAL_EVENT;
+                    let published =
+                        self.window_events
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|(events, core)| {
+                                events.active() && events.try_send(local.then_some(*core))
+                            });
+                    if !published {
+                        return Ok(Exit::Hint(if local {
+                            Hint::SendEventLocal
+                        } else {
+                            Hint::SendEvent
+                        }));
+                    }
+                }
+                ffi::FETCH_ABORT | ffi::DATA_ABORT => {
+                    if let Err(error) = arm64::enter_abort(self, result.reason == ffi::FETCH_ABORT)
+                    {
+                        if let Some((pc, fault)) =
+                            self.state.fault.take().filter(|(pc, _)| *pc == result.pc)
+                        {
+                            return Err(ExecutionError::Backend(format!(
+                                "Dynarmic A64 abort at {pc:#x}: {fault}: {error}"
+                            )));
+                        }
+                        return Err(error.into());
+                    }
+                    self.clear_reservation()?;
+                    return Ok(Exit::Stopped);
+                }
+                _ => {
+                    let mut word = [0; 4];
+                    let opcode = self
+                        .read_virtual(result.pc, Access::Fetch, &mut word)
+                        .ok()
+                        .map(|()| format!("{:#010x}", u32::from_le_bytes(word)))
+                        .unwrap_or_else(|| "unavailable opcode".into());
+                    return Err(ExecutionError::InvalidInstruction(format!(
+                        "unsupported Dynarmic A64 instruction at {:#x} ({opcode})",
+                        result.pc
+                    )));
+                }
+            }
         }
+        Ok(Exit::Stopped)
     }
 
     fn instruction_progress(&self) -> Option<u64> {
@@ -758,10 +966,22 @@ impl Cpu for Core {
     fn restore(&self, _: &dyn Snapshot) -> Result<(), String> {
         Err("Dynarmic A64 checkpoint support is pending".into())
     }
-    unsafe fn install_hook(&self, _: Hook) -> Result<HookId, String> {
-        Err("Dynarmic A64 does not install guest hooks".into())
+    unsafe fn install_hook(&self, hook: Hook) -> Result<HookId, String> {
+        if let Hook::Synchronization { callback, data } = hook
+            && self.barrier.get().is_none()
+        {
+            self.barrier.set(Some((callback, data)));
+            return Ok(HookId {
+                owner: self.identity,
+                key: 1,
+            });
+        }
+        Err("unsupported or duplicate Dynarmic A64 hook".into())
     }
-    fn remove_hook(&self, _: HookId) -> Result<(), String> {
+    fn remove_hook(&self, hook: HookId) -> Result<(), String> {
+        if hook.owner == self.identity && hook.key == 1 && self.barrier.take().is_some() {
+            return Ok(());
+        }
         Err("unknown Dynarmic A64 hook".into())
     }
     unsafe fn translation_hooks(&self, hooks: Option<TranslationHooks>) -> Result<(), String> {
@@ -923,5 +1143,116 @@ mod tests {
         assert_eq!(read(&core, sys(0xc300)), 0x20_0000);
         assert_eq!(read(&core, sys(0xc290)), 0x96000006);
         assert_eq!(read(&core, Register::Pc), 0x800);
+    }
+
+    #[test]
+    fn physical_aliases_and_aba_stores_share_exclusive_reservations() {
+        let backing = Backing::zeros(0x2000);
+        let pointer = NonNull::new(backing.as_ptr()).unwrap();
+        let tracker = CodeTracker::default();
+        let cluster = Cluster::new(exclusive::Shared::default());
+        let first = Core::in_cluster(
+            tracker.clone(),
+            Arc::default(),
+            Arc::default(),
+            cluster.clone(),
+        )
+        .unwrap();
+        let peer = Core::in_cluster(tracker, Arc::default(), Arc::default(), cluster).unwrap();
+        unsafe {
+            first
+                .map_physical(0x1000, 0x8000, 0x2000, 7, pointer)
+                .unwrap();
+            first
+                .map_physical(0x5000, 0x8000, 0x2000, 7, pointer)
+                .unwrap();
+            peer.map_physical(0x7000, 0x8000, 0x2000, 7, pointer)
+                .unwrap();
+        }
+        // LDXR W2, [X1]; STXR W5, W4, [X1]
+        code(&first, 0x1000, &[0x885f7c22, 0x88057c24]);
+        write(&first, Register::Pstate, 4);
+        write(&first, Register::X(1), 0x2000);
+        write(&first, Register::X(4), 42);
+
+        assert!(matches!(run(&first, 0x1000, 1), Exit::Stopped));
+        assert_eq!(first.instruction_progress(), Some(1));
+        assert_eq!(read(&first, Register::X(2)), 0);
+        peer.write_memory(0x8000, &7_u32.to_le_bytes()).unwrap();
+        peer.write_memory(0x8000, &0_u32.to_le_bytes()).unwrap();
+        write(&first, Register::X(1), 0x6000);
+        assert!(matches!(run(&first, 0x1004, 1), Exit::Stopped));
+        assert_eq!(read(&first, Register::X(5)), 1);
+
+        assert!(matches!(run(&first, 0x1000, 1), Exit::Stopped));
+        write(&first, Register::X(1), 0x2000);
+        assert!(matches!(run(&first, 0x1004, 1), Exit::Stopped));
+        assert_eq!(read(&first, Register::X(5)), 0);
+        let mut value = [0; 4];
+        peer.read_memory(0x8000, &mut value).unwrap();
+        assert_eq!(u32::from_le_bytes(value), 42);
+    }
+
+    #[test]
+    fn coherent_cache_maintenance_retires_within_the_native_grant() {
+        let core = mapped_el1();
+        code(
+            &core,
+            0x20_0400,
+            &[0xd5087e4b, 0xd50b7e24, 0xd5033f9f, 0xd503207f],
+        );
+        assert!(matches!(
+            run(&core, 0x400, 10),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(core.instruction_progress(), Some(4));
+    }
+
+    #[test]
+    fn published_mmio_uses_the_accessing_instruction_clock() {
+        unsafe fn read_unused(_: u64, _: u32, _: *mut c_void) -> u64 {
+            0
+        }
+        unsafe fn write_unused(_: u64, _: u32, _: u64, _: *mut c_void) {}
+        let core = mapped_el1();
+        core.write_memory(0x9008, &0x40_0401_u64.to_le_bytes())
+            .unwrap();
+        let callbacks = Mmio {
+            read: read_unused,
+            write: write_unused,
+            data: std::ptr::null_mut(),
+        };
+        unsafe {
+            core.map_mmio_fast(
+                0x40_0000,
+                0x1000,
+                callbacks,
+                vec![FastMmioRead::clocked_u32(
+                    4,
+                    Arc::new(|tick| Some((tick as u32, tick + 1))),
+                )],
+            )
+            .unwrap();
+        }
+        core.set_guest_clock(Clock {
+            now: 100,
+            phase: 0,
+            ratio: timeline::Ratio::new(1, 1).unwrap(),
+        })
+        .unwrap();
+        // nop; mrs x3, sctlr_el1; ldr w2, [x1, #4]; wfi
+        code(
+            &core,
+            0x20_0400,
+            &[0xd503201f, 0xd5381003, 0xb9400422, 0xd503207f],
+        );
+        write(&core, Register::X(1), 0x20_0000);
+        assert!(matches!(
+            run(&core, 0x400, 8),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(read(&core, Register::X(2)), 102);
+        assert_eq!(read(&core, Register::X(3)), 1);
+        assert_eq!(core.instruction_progress(), Some(4));
     }
 }

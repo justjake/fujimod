@@ -15,6 +15,7 @@ path = "src/bin/fujimod-emulator.rs"
 [features]
 default = ["dynarmic"]
 dynarmic = ["fujimod-emulator-boot/dynarmic"]
+dynarmic-a64 = ["dynarmic", "fujimod-emulator-boot/dynarmic-a64"]
 
 [dependencies]
 fujimod-emulator-models = { path = "../../crates/emulator-models" }
