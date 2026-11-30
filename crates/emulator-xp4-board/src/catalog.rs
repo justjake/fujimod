@@ -876,6 +876,7 @@ impl Catalog {
                         "firmware_color",
                         "firmware_chroma_matrix",
                         "firmware_luma_bands",
+                        "firmware_lut",
                     ] {
                         row[flag] = json!(true);
                     }
@@ -890,6 +891,32 @@ impl Catalog {
                 Ok(row)
             })
             .collect::<Result<Vec<_>, String>>()?;
+        // A developing RECC owns the 3D lookup table's pages (RECC +
+        // 0xe000..+0x17000), which are otherwise plain register storage.
+        if let Some(recc) = engines
+            .iter()
+            .find(|e| develop && e["engine"] == "recc")
+            .and_then(|e| e["base"].as_u64())
+        {
+            let (lo, hi) = (recc + 0xe000, recc + 0x17000);
+            if let Some(banks) = out.get_mut("register_banks").and_then(Value::as_array_mut) {
+                let mut kept = Vec::new();
+                for bank in banks.drain(..) {
+                    let (a, b) = (bank[0].as_u64().unwrap_or(0), bank[1].as_u64().unwrap_or(0));
+                    if hi <= a || b <= lo {
+                        kept.push(bank);
+                        continue;
+                    }
+                    if a < lo {
+                        kept.push(json!([a, lo]));
+                    }
+                    if hi < b {
+                        kept.push(json!([hi, b]));
+                    }
+                }
+                *banks = kept;
+            }
+        }
         out.insert("still_engines".into(), json!(engines));
         let dsp = required("dsp")?;
         out.insert(
