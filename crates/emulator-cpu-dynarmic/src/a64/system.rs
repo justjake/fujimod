@@ -26,7 +26,7 @@ impl Core {
                 0xd508871f => self.invalidate_tlb()?,      // TLBI VMALLE1
                 0xd508831f => {
                     // TLBI VMALLE1IS
-                    let epoch = self.state.cluster.tlb_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+                    let epoch = self.state.cluster.invalidate_peer_tlbs()?;
                     self.state.tlb_epoch.set(epoch);
                     self.invalidate_tlb()?;
                 }

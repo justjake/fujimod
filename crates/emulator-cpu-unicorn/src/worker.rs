@@ -66,6 +66,7 @@ pub struct CpuWorker {
     domain_anchor: Cell<Option<DomainAnchor>>,
     reports_worker_writes: bool,
     external_instruction_grants: bool,
+    run_exit: Option<Arc<RunExitSignal>>,
     board_exclusives: bool,
     pending_interrupts: Option<Arc<InterruptPins>>,
     execution_policy: Cell<ExecutionPolicy>,
@@ -336,6 +337,7 @@ struct Ready {
     domain_response: Receiver<DomainResponse>,
     reports_worker_writes: bool,
     instruction_grants: bool,
+    run_exit: Option<Arc<RunExitSignal>>,
     identity: Identity,
     features: Features,
     pause_requested: Arc<AtomicU32>,
@@ -433,6 +435,7 @@ fn spawn_engine(
                 domain_anchor: Cell::new(None),
                 reports_worker_writes: ready.reports_worker_writes,
                 external_instruction_grants: ready.instruction_grants,
+                run_exit: ready.run_exit,
                 board_exclusives,
                 pending_interrupts,
                 execution_policy: Cell::new(ExecutionPolicy::Exact),
@@ -1773,6 +1776,7 @@ fn serve(
             domain_response,
             reports_worker_writes: cpu.reports_exclusive_writes(),
             instruction_grants: cpu.supports_instruction_grants(),
+            run_exit: cpu.run_exit_signal(),
             identity: cpu.identity(),
             features: cpu.features(),
             pause_requested: context.pause_requested.clone(),
@@ -2497,6 +2501,13 @@ impl CpuWorker {
         result.unwrap_or(CallbackResult::Error)
     }
 
+    fn request_worker_pause(&self) {
+        self.pause_requested.store(1, Ordering::Release);
+        if let Some(exit) = &self.run_exit {
+            exit.request();
+        }
+    }
+
     fn start(
         &self,
         request: Run,
@@ -3142,7 +3153,7 @@ impl Cpu for CpuWorker {
     fn request_pause(&self, run: RunToken) -> Result<(), ExecutionError> {
         self.validate_run(run)?;
         if self.running.get() {
-            self.pause_requested.store(1, Ordering::Release);
+            self.request_worker_pause();
             // The accounting flag is only sampled by the hook and at a block
             // entry. A core looping through translated blocks notices the
             // engine's own wakeup instead, which every block entry tests.
@@ -3182,7 +3193,7 @@ impl Cpu for CpuWorker {
         // admitted entry. After that entry, return the processor to the
         // cohort before it runs ahead of a peer waiting at a callback.
         if yields_after_entry && !self.retried_block.get() {
-            self.pause_requested.store(1, Ordering::Release);
+            self.request_worker_pause();
         }
         let deferred = self.deferred_instruction_limit.take();
         let tighten = (!matches!(result, CallbackResult::Error))
@@ -3232,7 +3243,7 @@ impl Cpu for CpuWorker {
 
     fn cancel_pending_callback(&self, run: RunToken) -> Result<(), ExecutionError> {
         self.validate_run(run)?;
-        self.pause_requested.store(1, Ordering::Release);
+        self.request_worker_pause();
         let Some((id, _, _, _, _, _)) = self.pending_callback.borrow_mut().take() else {
             return Ok(());
         };
@@ -3567,7 +3578,7 @@ impl Cpu for CpuWorker {
 
 impl Drop for CpuWorker {
     fn drop(&mut self) {
-        self.pause_requested.store(1, Ordering::Release);
+        self.request_worker_pause();
         let _ = self.commands.send(Message::Shutdown);
         if let Some(worker) = self.worker.get_mut().take() {
             let _ = worker.join();

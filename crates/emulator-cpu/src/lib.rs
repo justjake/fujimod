@@ -7,7 +7,7 @@ use std::any::Any;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 pub mod a64_round;
 pub mod arm;
@@ -504,19 +504,57 @@ pub enum Interrupt {
     Fiq,
 }
 
+/// An exit request backed by the native engine's atomic halt word.
+pub struct RunExitSignal {
+    word: AtomicU32,
+    mask: u32,
+}
+
+impl RunExitSignal {
+    pub fn new(mask: u32) -> Self {
+        Self {
+            word: AtomicU32::new(0),
+            mask,
+        }
+    }
+
+    pub fn request(&self) {
+        self.word.fetch_or(self.mask, Ordering::Release);
+    }
+
+    pub fn halt_word(&self) -> &AtomicU32 {
+        &self.word
+    }
+}
+
 /// Interrupt levels published to a processor from another host thread.
 #[derive(Default)]
-pub struct InterruptPins(AtomicU32);
+pub struct InterruptPins {
+    levels: AtomicU32,
+    exit: OnceLock<Arc<RunExitSignal>>,
+}
 
 impl InterruptPins {
+    pub fn set_exit_signal(&self, signal: Arc<RunExitSignal>) -> Result<(), String> {
+        self.exit
+            .set(signal)
+            .map_err(|_| "interrupt pins already have an exit signal".into())
+    }
+
     pub fn levels(&self) -> (bool, bool) {
-        let bits = self.0.load(Ordering::Acquire);
+        let bits = self.levels.load(Ordering::Acquire);
         (bits & 1 != 0, bits & 2 != 0)
     }
 
     pub fn publish(&self, irq: bool, fiq: bool) {
-        self.0
-            .store(u32::from(irq) | (u32::from(fiq) << 1), Ordering::Release);
+        let bits = u32::from(irq) | (u32::from(fiq) << 1);
+        if let Some(signal) = self.exit.get() {
+            if self.levels.swap(bits, Ordering::Release) != bits {
+                signal.request();
+            }
+        } else {
+            self.levels.store(bits, Ordering::Release);
+        }
     }
 
     pub fn set(&self, line: Interrupt, asserted: bool) {
@@ -524,10 +562,15 @@ impl InterruptPins {
             Interrupt::Irq => 1,
             Interrupt::Fiq => 2,
         };
-        if asserted {
-            self.0.fetch_or(mask, Ordering::Release);
+        let previous = if asserted {
+            self.levels.fetch_or(mask, Ordering::Release)
         } else {
-            self.0.fetch_and(!mask, Ordering::Release);
+            self.levels.fetch_and(!mask, Ordering::Release)
+        };
+        if (previous & mask != 0) != asserted
+            && let Some(signal) = self.exit.get()
+        {
+            signal.request();
         }
     }
 }
@@ -1478,6 +1521,10 @@ pub trait Cpu {
     /// Whether the worker can enforce nonoverlapping grants of counted instructions.
     fn supports_instruction_grants(&self) -> bool {
         false
+    }
+    /// Wake a running native backend after the owner publishes a pause.
+    fn run_exit_signal(&self) -> Option<Arc<RunExitSignal>> {
+        None
     }
     /// Execute an admitted turn on the backend's host thread.
     fn run_with_turn(&self, _request: Run, _turn: RunTurn) -> Result<Exit, ExecutionError> {

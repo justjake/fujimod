@@ -14,6 +14,8 @@ using Dynarmic::A64::Jit;
 using Dynarmic::A64::Vector;
 using Dynarmic::HaltReason;
 
+static_assert(static_cast<uint32_t>(HaltReason::UserDefined2) == 0x02000000);
+
 struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
     const DynarmicA64Callbacks callbacks;
     Dynarmic::A64::SystemState system;
@@ -30,6 +32,7 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
     Dynarmic::A64::UserConfig config() {
         Dynarmic::A64::UserConfig config{this};
         config.global_monitor = &monitor;
+        config.external_halt_word = callbacks.halt_word;
         config.hook_system_instructions = true;
         config.coherent_el1_data_cache = true;
         config.hook_hint_instructions = true;
@@ -178,6 +181,9 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         }
         if (outcome.reason == DYNARMIC_A64_STOPPED) {
             outcome.pc = jit.GetPC();
+            if (Has(halt, HaltReason::UserDefined2) && !Has(halt, HaltReason::UserDefined1)) {
+                outcome.reason = DYNARMIC_A64_ASYNC_BOUNDARY;
+            }
         }
         return outcome;
     }

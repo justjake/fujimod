@@ -15,7 +15,7 @@ use std::{
     ptr::NonNull,
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Mutex, Weak,
         atomic::{AtomicU32, AtomicU64, Ordering},
     },
 };
@@ -57,6 +57,7 @@ struct State {
     fault: RefCell<Option<(u64, ExecutionError)>>,
     tracker: CodeTracker,
     invalidations: RefCell<Invalidations>,
+    run_exit: Arc<RunExitSignal>,
     cluster: Cluster,
     reservation: exclusive::Owner,
     tlb_epoch: Cell<u64>,
@@ -404,6 +405,7 @@ fn mapped(
 pub struct Cluster {
     monitors: exclusive::Shared,
     tlb_epoch: Arc<AtomicU64>,
+    tlb_exit_requests: Arc<Mutex<Vec<Weak<RunExitSignal>>>>,
 }
 
 impl Cluster {
@@ -411,7 +413,23 @@ impl Cluster {
         Self {
             monitors,
             tlb_epoch: Arc::default(),
+            tlb_exit_requests: Arc::default(),
         }
+    }
+
+    fn invalidate_peer_tlbs(&self) -> Result<u64, String> {
+        let epoch = self.tlb_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        let mut workers = self
+            .tlb_exit_requests
+            .lock()
+            .map_err(|_| "A64 TLB observers poisoned")?;
+        workers.retain(|exit| {
+            exit.upgrade().is_some_and(|exit| {
+                exit.request();
+                true
+            })
+        });
+        Ok(epoch)
     }
 }
 
@@ -450,6 +468,7 @@ impl Core {
             .map_err(|_| "A64 exclusive monitors poisoned")?
             .register(64)?;
         let tlb_epoch = Cell::new(cluster.tlb_epoch.load(Ordering::Acquire));
+        let run_exit = Arc::new(RunExitSignal::new(ffi::ASYNC_HALT_MASK));
         tracker.enable_native_writes();
         let state = Box::new(State {
             jit: Cell::new(None),
@@ -459,7 +478,8 @@ impl Core {
             run_base: Cell::new(0),
             clock: Cell::new(None),
             fault: RefCell::new(None),
-            invalidations: RefCell::new(tracker.subscribe()),
+            invalidations: RefCell::new(tracker.subscribe_with_exit(Some(run_exit.clone()))),
+            run_exit,
             tracker,
             cluster,
             reservation,
@@ -471,6 +491,7 @@ impl Core {
         });
         let callbacks = ffi::Callbacks {
             data: (&*state as *const State).cast_mut().cast(),
+            halt_word: state.run_exit.halt_word().as_ptr(),
             read_pages: state.pages.table(),
             write_revision: state.pages.revision_word(),
             watch_revision: state.tracker.watch_revision_word(),
@@ -485,7 +506,7 @@ impl Core {
             return Err("cannot create Dynarmic A64 engine".into());
         };
         state.jit.set(Some(jit));
-        Ok(Self {
+        let core = Self {
             identity: Identity::allocate(),
             state,
             pins,
@@ -494,7 +515,15 @@ impl Core {
             pause,
             barrier: Cell::new(None),
             turn: RefCell::default(),
-        })
+        };
+        core.pins.set_exit_signal(core.state.run_exit.clone())?;
+        core.state
+            .cluster
+            .tlb_exit_requests
+            .lock()
+            .map_err(|_| "A64 TLB observers poisoned")?
+            .push(Arc::downgrade(&core.state.run_exit));
+        Ok(core)
     }
 
     unsafe extern "C" fn fetch(data: *mut c_void, address: u64, word: *mut u32) -> bool {
@@ -1029,6 +1058,10 @@ impl Cpu for Core {
         true
     }
 
+    fn run_exit_signal(&self) -> Option<Arc<RunExitSignal>> {
+        Some(self.state.run_exit.clone())
+    }
+
     fn run_with_turn(&self, request: Run, turn: RunTurn) -> Result<Exit, ExecutionError> {
         turn.join();
         self.turn.replace(Some(turn));
@@ -1085,13 +1118,14 @@ impl Cpu for Core {
             }
             self.state.run_base.set(base);
             let mut result = ffi::Run::default();
-            // Admit short grants so foreign-thread pause requests, broadcast
-            // TLBI, peer code invalidation and interrupts reach this worker.
-            let grant = (budget - base).min(credit).min(512);
+            // Asynchronous work wakes the native guard between blocks.
+            // Instruction credit still bounds software-interrupt cohorts.
+            let grant = (budget - base).min(credit).min(4096);
             unsafe { ffi::dynarmic_a64_run(self.state.jit(), grant, &mut result) };
             self.state.count.set(base + result.retired);
             match result.reason {
                 ffi::STOPPED if result.retired == grant => (),
+                ffi::ASYNC_BOUNDARY => (),
                 ffi::STOPPED => return Ok(Exit::Stopped),
                 ffi::RECHECK_INTERRUPTS => {
                     if result.instruction == 0xd69f03e0 {
@@ -1370,6 +1404,7 @@ mod tests {
     #[test]
     fn native_store_reports_a_page_watched_after_the_slot_was_installed() {
         let core = mapped_el1();
+        let mut observer = core.state.tracker.subscribe();
         // STR W0, [X1]; WFI. The destination becomes executable after warming
         // the writable slot, so the next write must report its footprint.
         code(&core, 0x20_0400, &[0xb9000020, 0xd503207f]);
@@ -1384,7 +1419,7 @@ mod tests {
 
         write(&core, Register::X(0), 0x528006a3); // MOV W3, #53
         run(&core, 0x400, 8);
-        assert!(core.state.invalidations.borrow().pending());
+        assert!(observer.drain(|_| {}).is_some());
         assert!(core.state.pages.native_write_pointer(0x1400).is_none());
         run(&core, 0x1400, 8);
         assert_eq!(read(&core, Register::X(3)), 53);
@@ -1524,13 +1559,65 @@ mod tests {
     #[test]
     fn a_partial_linked_block_resumes_at_the_precise_budget() {
         let core = mapped_el1();
-        // Two ADDs and a backward branch. Each 512-instruction grant must
-        // retire a prefix of a linked block to reach the exact boundary.
+        // Two ADDs and a backward branch, with the budget ending inside a block.
         code(&core, 0x20_0400, &[0x11000400, 0x11000400, 0x17fffffe]);
-        assert!(matches!(run(&core, 0x400, 1025), Exit::Stopped));
-        assert_eq!(core.instruction_progress(), Some(1025));
-        assert_eq!(read(&core, Register::X(0)), 684);
+        assert!(matches!(run(&core, 0x400, 8195), Exit::Stopped));
+        assert_eq!(core.instruction_progress(), Some(8195));
+        assert_eq!(read(&core, Register::X(0)), 5464);
         assert_eq!(read(&core, Register::Pc), 0x408);
+    }
+
+    #[test]
+    fn an_async_pause_stops_before_the_linked_successor() {
+        struct PauseOnRead {
+            active: Cell<bool>,
+            pause: Arc<AtomicU32>,
+            exit: Arc<RunExitSignal>,
+        }
+        unsafe fn read_and_pause(_: u64, _: u32, data: *mut c_void) -> u64 {
+            let probe = unsafe { &*data.cast::<PauseOnRead>() };
+            if probe.active.get() {
+                probe.pause.store(1, Ordering::Release);
+                probe.exit.request();
+            }
+            0
+        }
+        unsafe fn write_unused(_: u64, _: u32, _: u64, _: *mut c_void) {}
+        let core = mapped_el1();
+        core.write_memory(0x9008, &0x40_0401_u64.to_le_bytes())
+            .unwrap();
+        let probe = PauseOnRead {
+            active: Cell::new(false),
+            pause: core.pause.clone(),
+            exit: core.state.run_exit.clone(),
+        };
+        unsafe {
+            core.map_mmio(
+                0x40_0000,
+                0x1000,
+                Mmio {
+                    read: read_and_pause,
+                    write: write_unused,
+                    data: (&raw const probe).cast_mut().cast(),
+                },
+            )
+            .unwrap();
+        }
+        // LDR W2, [X1]; B 0x480. The successor increments W0.
+        code(&core, 0x20_0400, &[0xb9400022, 0x1400001f]);
+        code(&core, 0x20_0480, &[0x11000400, 0xd503207f]);
+        write(&core, Register::X(1), 0x20_0000);
+        assert!(matches!(
+            run(&core, 0x400, 8),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(read(&core, Register::X(0)), 1);
+
+        probe.active.set(true);
+        assert!(matches!(run(&core, 0x400, 8), Exit::Stopped));
+        assert_eq!(core.instruction_progress(), Some(2));
+        assert_eq!(read(&core, Register::Pc), 0x480);
+        assert_eq!(read(&core, Register::X(0)), 1);
     }
 
     #[test]
