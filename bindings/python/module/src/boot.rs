@@ -66,6 +66,7 @@ impl Boot for CatalogBoot {
                 quantum: inputs.quantum,
                 card_image: inputs.card_image,
                 card_files: card_files(inputs.card_files),
+                second_card: None,
                 camera_settings: Default::default(),
             };
             let mut camera = boot::open(resolved, boot::StartupInputs::Application(startup))?;
