@@ -838,9 +838,31 @@ When state changes, pass the new keys in the next layout pass. Give an item a \`
         id: 'examples',
         title: 'Examples',
         examples: [
-          example('layout-list', 'Reminders', 'fluid-layout', 'list-rows-settling-into-place'),
-          example('layout-grid', 'Photos', 'fluid-layout', 'a-grid-filtered-by-color'),
-          example('layout-accordion', 'Settings', 'fluid-layout', 'sections-opening-in-place'),
+          example(
+            'layout-list',
+            'List: add, remove, shuffle',
+            'fluid-layout',
+            'add-remove-and-shuffle-reminders',
+          ),
+          example('layout-interrupt', 'Sent on mid-way', 'fluid-layout', 'sent-on-mid-way'),
+          example(
+            'layout-accordion',
+            'Sections that open',
+            'fluid-layout',
+            'sections-opening-in-place',
+          ),
+          example('layout-grid', 'Grid filtered', 'fluid-layout', 'grid-filtered'),
+          example('layout-pill', 'A label that grows', 'fluid-layout', 'a-pill-that-changes-width'),
+          example(
+            'layout-scroll',
+            'In a list that scrolls',
+            'fluid-layout',
+            'in-a-list-that-scrolls',
+          ),
+          example('layout-glass', 'Glass group', 'fluid-layout', 'glass-toolbar-in-layout'),
+          example('layout-bench', 'Over five hundred rows', 'fluid-layout', 'layout-frame-timing'),
+          example(undefined, 'Reminders', 'fluid-layout', 'list-rows-settling-into-place'),
+          example(undefined, 'Photos', 'fluid-layout', 'a-grid-filtered-by-color'),
         ],
       },
       {
@@ -878,10 +900,11 @@ When state changes, pass the new keys in the next layout pass. Give an item a \`
 | --- | --- |
 | \`items\`, \`count\` | Up to 12 items in display order. Each can specify a height. |
 | \`width\`, \`row_height\`, \`columns\`, \`gap\` | Width in pixels, default row height, equal-width columns, and spacing. An item with neither height set fits its content. One column makes a list. |
+| \`horizontal\` | Arrange keyed items side by side. Set each item's \`width\` to its target width. Layout springs the width and the positions of the following items. |
 | \`spring\` | Movement spring. The default is the snappy preset. |
 | \`enter\`, \`exit\` | Transition values for opacity, scale, and x/y offsets. The default fades and scales to 0.96. Pass an empty transition to skip it. |
 | \`instant_size\` | Apply sizes immediately and still spring positions. |
-| \`immediate\` | Apply positions and sizes in the current pass. |
+| \`immediate\` | Apply positions and sizes in the current pass. Reduced motion does the same. |
 | \`on_start\`, \`on_rest\` | Called with \`context\` when motion starts from rest and when all tracks finish. |
 | \`draw\`, \`context\` | Callback for each key, its current dimensions, and whether it is departing. |
 `,
