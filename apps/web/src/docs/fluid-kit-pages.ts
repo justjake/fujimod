@@ -928,19 +928,20 @@ style.edge = (struct Focal_ScrollEdge){.start = 48, .end = 0, .strength = 1};
         id: 'how',
         title: 'How it works',
         content: `
-Focal's scroll view updates the fade from the same offset it uses for panning and momentum. The renderer reduces content opacity toward the edge, so the photo or glass behind the list shows through. A view with nothing to scroll has no fade. Scroll indicators and fixed controls keep their usual opacity.
+Focal's scroll view updates the fade from the same offset it uses for panning and momentum. The photo or glass behind the list shows through. A view with nothing to scroll has no fade. Scroll indicators and fixed controls keep their usual opacity.
 `,
       },
       {
         id: 'support',
         title: 'Browser support',
-        content: 'Scroll Edge uses the same Focal rendering path on camera and in the SDK preview.',
+        content:
+          'The WebGL preview applies one mask to the rendered scroll content, including overlapping shapes, images, and text.',
       },
       {
         id: 'limitations',
         title: 'Limitations',
         content:
-          'Each image, line of text, and shape fades separately. Overlapping draws can appear more opaque than a single composited mask. Custom GL drawers keep their own opacity.',
+          'On camera, each image, line of text, and shape fades separately. Overlapping draws can appear more opaque than in the WebGL preview. Camera custom GL drawers keep their own opacity.',
       },
     ],
     api: [{ name: 'Edge', component: 'fluid-edge' }],
