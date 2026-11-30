@@ -251,7 +251,17 @@ impl Timeline {
     }
 
     pub fn cancel_event(&mut self, sequence: u64) {
-        self.queue.retain(|entry| entry.0.sequence != sequence);
+        self.cancel_events(&mut [sequence]);
+    }
+
+    /// Sort the sequences in place and cancel them in one pass over the queue.
+    pub fn cancel_events(&mut self, sequences: &mut [u64]) {
+        if sequences.is_empty() {
+            return;
+        }
+        sequences.sort_unstable();
+        self.queue
+            .retain(|entry| sequences.binary_search(&entry.0.sequence).is_err());
     }
     /// Replaceable native deadlines use a distinct queue target from explicit
     /// model tokens, so replacing one never cancels a model's other events.
@@ -486,6 +496,19 @@ mod tests {
         assert_eq!(t.pop_due().unwrap().target, Target::DeviceEvent(0));
         assert_eq!(t.pop_due().unwrap().target, Target::ProcessorDeadline(0));
         assert!(t.pop_due().is_none());
+    }
+    #[test]
+    fn cancelling_many_events_keeps_equal_tick_order() {
+        let mut timeline = Timeline::new(Ratio::new(1, 1).unwrap(), 1).unwrap();
+        for token in 0..5 {
+            timeline.schedule(Target::DeviceEvent(0), 7, token).unwrap();
+        }
+        timeline.cancel_events(&mut [3, 1, 3]);
+        timeline.advance_waiting(true, None).unwrap();
+        for token in [0, 2, 4] {
+            assert_eq!(timeline.pop_due().unwrap().token, token);
+        }
+        assert!(timeline.pop_due().is_none());
     }
     #[test]
     fn fractional_clock_is_invariant_under_batching_and_checkpoint_splits() {
