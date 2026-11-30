@@ -563,7 +563,6 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     if (!entry) {
         if (pc - start.PC() < max_block_instructions * 4) {
             if (kind == 1) return consume_word();
-#if defined(__aarch64__)
             if (kind == 2 && !compiled_multiple_transfer
                 && (*word & (1 << 21)) == 0
                 && ((*word >> 12) & 15) != 15) {
@@ -580,7 +579,6 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
                     return consume_word();
                 }
             }
-#endif
         }
         ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
         return false;
