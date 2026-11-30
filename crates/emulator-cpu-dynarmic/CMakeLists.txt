@@ -39,3 +39,19 @@ target_compile_features(dynarmic_ffi PRIVATE cxx_std_20)
 # Linux the headers sit on the default include path, on macOS under Homebrew.
 find_package(Boost 1.57 REQUIRED CONFIG)
 target_link_libraries(dynarmic_ffi PRIVATE dynarmic merry::mcl Boost::headers)
+
+# Let the GNU linker optimize the native translation passes together on Linux
+# ARM64. Keep native object code in the archive for other Rust linkers.
+if (FUJIMOD_DYNARMIC_A64
+    AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+    AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$"
+    AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT dynarmic_ipo_supported LANGUAGES CXX)
+    if (dynarmic_ipo_supported)
+        foreach(target IN ITEMS dynarmic dynarmic_ffi)
+            set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+            target_compile_options(${target} PRIVATE "$<$<CONFIG:Release>:-ffat-lto-objects>")
+        endforeach()
+    endif()
+endif()
