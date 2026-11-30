@@ -39,6 +39,10 @@ to select a backend explicitly.
 
 ## Native execution
 
+Use `json.loads(board.run_report())` to read the board's wall and guest
+timing, per-core instruction rates, observed boot milestones, and ranked
+device costs.
+
 The native extension also exposes `fujimod.emulator`. For a resolved graph, build a
 `Definition` from its execution graph, device plan and identified assets, then
 pass the matching bytes to `make_board`. Declared images are loaded into mapped

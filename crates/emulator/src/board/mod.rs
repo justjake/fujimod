@@ -46,6 +46,7 @@ pub mod preservation;
 mod preservation_tests;
 #[cfg(test)]
 mod restart_tests;
+pub mod run_report;
 mod schedule;
 #[cfg(test)]
 mod schedule_tests;
@@ -324,6 +325,7 @@ struct State {
     irq_observations: Option<(usize, Vec<Value>)>,
     console: Vec<String>,
     frames: std::collections::BTreeMap<usize, fujimod_emulator_devices::graphics::scanout::Frame>,
+    run_timing: run_report::Timing,
     outputs: std::collections::BTreeMap<usize, Value>,
     mprofile: Vec<Option<mprofile::ProfileSlot>>,
     aprofile: Vec<Option<aprofile::Profile>>,
@@ -1078,6 +1080,7 @@ impl Board {
             irq_observations: None,
             console: vec![],
             frames: Default::default(),
+            run_timing: Default::default(),
             outputs: Default::default(),
             mprofile: (0..n).map(|_| None).collect(),
             aprofile: (0..n).map(|_| None).collect(),
@@ -1296,6 +1299,33 @@ impl Board {
     }
     pub fn now(&self) -> u64 {
         self.state.borrow().timeline.now()
+    }
+    /// Supply the modeled clock rate used by this session's runner.
+    pub fn set_report_tick_rate(&self, ticks_per_second: u64) {
+        if let Some(rate) = std::num::NonZeroU64::new(ticks_per_second) {
+            self.state.borrow_mut().run_timing.set_tick_rate(rate);
+        }
+    }
+    /// Record a first presented frame for a runner that polls a scanout device.
+    pub fn note_first_frame(&self) {
+        let mut state = self.state.borrow_mut();
+        let now = state.timeline.now();
+        state.run_timing.first_frame(now);
+    }
+    /// Record a shooting screen confirmed by the host's boot observer.
+    pub fn note_shooting_screen(&self) {
+        let mut state = self.state.borrow_mut();
+        let now = state.timeline.now();
+        state.run_timing.shooting_screen(now);
+    }
+    /// Read host timing and device costs at a stopped board boundary.
+    pub fn run_report(&self) -> Result<run_report::RunReport, String> {
+        let state = self.state.borrow();
+        let mut devices = state.bus.device_costs(None);
+        if let Some(domain) = &state.domain {
+            devices.extend(domain.device_costs()?);
+        }
+        Ok(state.run_timing.report(devices, state.instructions.len()))
     }
     /// Whether a connected device has removed the board supply.
     pub fn is_powered_off(&self) -> bool {
@@ -2029,6 +2059,32 @@ impl Board {
         result
     }
     fn run_inner(
+        &mut self,
+        until: Option<u64>,
+        instruction_limit: Option<u64>,
+        pause_after: Option<u64>,
+        quantum: usize,
+    ) -> Result<(), String> {
+        {
+            let State {
+                run_timing,
+                timeline,
+                instructions,
+                ..
+            } = &mut *self.state.borrow_mut();
+            run_timing.begin(timeline.now(), instructions);
+        }
+        let result = self.execute(until, instruction_limit, pause_after, quantum);
+        let State {
+            run_timing,
+            timeline,
+            instructions,
+            ..
+        } = &mut *self.state.borrow_mut();
+        run_timing.end(timeline.now(), instructions);
+        result
+    }
+    fn execute(
         &mut self,
         until: Option<u64>,
         instruction_limit: Option<u64>,
@@ -4017,6 +4073,7 @@ impl State {
             irq_observations,
             console,
             frames,
+            run_timing,
             outputs,
             mprofile,
             exclusive,
@@ -4058,6 +4115,7 @@ impl State {
             irq_observations,
             console,
             frames,
+            run_timing,
             outputs,
             mprofile,
             exclusive,
@@ -5110,6 +5168,7 @@ struct Services<'a> {
         usize,
         fujimod_emulator_devices::graphics::scanout::Frame,
     >,
+    run_timing: &'a mut run_report::Timing,
     outputs: &'a mut std::collections::BTreeMap<usize, Value>,
     mprofile: &'a mut [Option<mprofile::ProfileSlot>],
     cpus: &'a [Rc<dyn Cpu>],
@@ -5434,6 +5493,7 @@ impl Host for Services<'_> {
         &mut self,
         frame: fujimod_emulator_devices::graphics::scanout::Frame,
     ) -> Result<(), String> {
+        self.run_timing.first_frame(self.now());
         self.frames.insert(frame.output, frame);
         Ok(())
     }

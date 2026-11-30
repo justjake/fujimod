@@ -30,6 +30,7 @@ struct Window {
     device: Box<dyn Device>,
     #[cfg(not(target_os = "emscripten"))]
     device: super::parallel_bus::DeviceSlot,
+    access_cost: super::run_report::AccessCost,
     native_dependencies: Vec<usize>,
     clock_gates: Vec<ClockGate>,
 }
@@ -146,6 +147,7 @@ pub struct Bus {
     /// processor thread that services them.
     continuation: Option<std::sync::Arc<std::sync::Mutex<super::continuation::Stops>>>,
     windows: Vec<Window>,
+    measure_accesses: bool,
     /// Offset into the profiler's device names for this graph bus.
     perf_offset: usize,
     // Sparse 1 MiB groups of 4 KiB pages. Several independent register blocks
@@ -436,6 +438,28 @@ impl Bus {
             .collect()
     }
 
+    pub(super) fn device_costs(&self, domain: Option<&str>) -> Vec<super::run_report::DeviceCost> {
+        self.windows
+            .iter()
+            .enumerate()
+            .filter_map(|(id, window)| {
+                let costs = window.access_cost;
+                #[cfg(not(target_os = "emscripten"))]
+                let costs = {
+                    let mut costs = costs;
+                    costs.merge(window.device.worker_access_cost());
+                    costs
+                };
+                costs.report(
+                    id,
+                    domain,
+                    window.device.name(),
+                    window.mappings.first().map(|mapping| mapping.base),
+                )
+            })
+            .collect()
+    }
+
     /// Complete device state values without diagnostic summary fallbacks.
     pub fn device_state_values(&self, kind: &str) -> Result<Vec<Value>, String> {
         self.windows
@@ -609,6 +633,7 @@ impl Bus {
             transactions: None,
             continuation: None,
             windows: vec![],
+            measure_accesses: std::env::var("FUJIMOD_DEVICE_COSTS").ok().as_deref() != Some("0"),
             perf_offset: 0,
             pages: BTreeMap::new(),
             dependents: vec![],
@@ -969,7 +994,8 @@ impl Bus {
             #[cfg(target_os = "emscripten")]
             device,
             #[cfg(not(target_os = "emscripten"))]
-            device: super::parallel_bus::DeviceSlot::new(device),
+            device: super::parallel_bus::DeviceSlot::new(device, self.measure_accesses),
+            access_cost: Default::default(),
             native_dependencies: vec![],
             clock_gates: vec![],
         });
@@ -1137,7 +1163,11 @@ impl Bus {
         let source = self
             .window_at(address, size)
             .ok_or("published MMIO mapping disappeared")?;
+        let sample = self.windows[source]
+            .access_cost
+            .begin(self.measure_accesses);
         self.touch(source);
+        self.windows[source].access_cost.end(sample);
         self.wake_dependents(host, source)
     }
     pub(super) fn project_read(
@@ -1291,6 +1321,7 @@ impl Bus {
                     })
                 })
         });
+        let sample = index.and_then(|id| self.windows[id].access_cost.begin(self.measure_accesses));
         if let Some(id) = index
             && let Some(gate) = self.windows[id].clock_gate(address)
             && !self.windows[id]
@@ -1300,6 +1331,7 @@ impl Bus {
             let stall = gate.stall;
             let model = self.windows[id].device.name();
             let message = format!("{} is unclocked", gate.block);
+            self.windows[id].access_cost.end(sample);
             self.record_frontier(
                 host.now(),
                 Site {
@@ -1342,6 +1374,7 @@ impl Bus {
                     fujimod_perf::DevicePhase::AdvanceRead,
                 );
                 drop(started);
+                self.windows[id].access_cost.end(sample);
                 self.wake_dependents(host, id)?;
                 return Ok(result & mask);
             }
@@ -1403,6 +1436,7 @@ impl Bus {
                 Ok(supported)
             })();
             drop(started);
+            self.windows[id].access_cost.end(sample);
             self.publication_after(id, publication);
             supported = match outcome {
                 Ok(supported) => supported,
@@ -2311,6 +2345,8 @@ mod tests {
     fn device_dispatch_observations_never_enter_guest_or_device_state() {
         let mut plain = Bus::new(Mode::Strict);
         let mut observed = Bus::new(Mode::Strict);
+        plain.measure_accesses = false;
+        observed.measure_accesses = true;
         for bus in [&mut plain, &mut observed] {
             bus.register(0x1000, 4, Box::new(Register(5))).unwrap();
         }
@@ -2321,6 +2357,19 @@ mod tests {
             );
             assert_eq!(plain.state(), observed.state());
         }
+        observed
+            .finish_published_read(&mut Services, 0x1000, 4)
+            .unwrap();
+        plain
+            .finish_published_read(&mut Services, 0x1000, 4)
+            .unwrap();
+        assert_eq!(plain.state(), observed.state());
+        assert!(plain.device_costs(None).is_empty());
+        let report = observed.device_costs(None);
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].base, Some(0x1000));
+        assert_eq!(report[0].accesses, 4);
+        assert_eq!(report[0].samples, 1);
     }
 
     #[test]

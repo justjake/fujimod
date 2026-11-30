@@ -1377,6 +1377,7 @@ pub(crate) fn open_from(
         images,
         scene,
     })?;
+    session.board.set_report_tick_rate(ticks_per_second);
     if let Some((options, names)) = panel {
         fujimod_emulator_xp5_board::panel::connect(
             &mut session,

@@ -3,6 +3,7 @@
 use super::interrupts::shared::SharedGic;
 use super::memory::DmaView;
 use super::mprofile::{ProfileSlot, window::Inputs};
+use super::run_report::{AccessCost, AccessSample};
 use fujimod_emulator_cpu::{
     Cpu, SharedMmio,
     timeline::{Event, Target},
@@ -30,14 +31,18 @@ pub(super) struct DeviceSlot {
 pub(super) struct WorkerDevice {
     model: Model,
     touched: bool,
+    access_cost: AccessCost,
+    measure_accesses: bool,
 }
 impl DeviceSlot {
-    pub(super) fn new(model: Box<dyn Device>) -> Self {
+    pub(super) fn new(model: Box<dyn Device>, measure_accesses: bool) -> Self {
         Self {
             board: Some(model),
             worker: Arc::new(Mutex::new(WorkerDevice {
                 model: None,
                 touched: false,
+                access_cost: AccessCost::default(),
+                measure_accesses,
             })),
         }
     }
@@ -50,6 +55,9 @@ impl DeviceSlot {
         let mut slot = self.worker.lock().unwrap();
         self.board = slot.model.take();
         std::mem::take(&mut slot.touched)
+    }
+    pub(super) fn worker_access_cost(&self) -> AccessCost {
+        self.worker.lock().unwrap().access_cost
     }
 }
 impl std::ops::Deref for DeviceSlot {
@@ -417,11 +425,17 @@ impl SharedMmio for Port {
         let window = self.services.current.read().unwrap();
         let window = window.as_ref()?;
         let mut slot = route.target.lock().unwrap();
-        let WorkerDevice { model, touched } = &mut *slot;
+        let WorkerDevice {
+            model,
+            touched,
+            access_cost,
+            measure_accesses,
+        } = &mut *slot;
         let model = model.as_deref_mut()?;
         if !matches!(size, 1 | 2 | 4 | 8) {
             return Some(Err("invalid worker MMIO access width".into()));
         }
+        let _sample = AccessSample::new(access_cost, *measure_accesses);
         let mask = u64::MAX >> (64 - size * 8);
         *touched = true;
         while let Some((at, token)) = window.take_due(route.id, tick) {

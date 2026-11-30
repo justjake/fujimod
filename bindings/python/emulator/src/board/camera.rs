@@ -39,6 +39,12 @@ impl CameraBoard {
 
 #[pymethods]
 impl Board {
+    /// Host timing, boot milestones and device service costs, as JSON.
+    fn run_report(&self) -> PyResult<String> {
+        let report = self.board()?.run_report().map_err(error)?;
+        serde_json::to_string(&report).map_err(|failure| error(failure.to_string()))
+    }
+
     /// Open a camera from its description: JSON text with the same fields as
     /// the MCP server's `camera_open` and the command line's `--camera`. `body` is required. Relative paths resolve from the
     /// current directory.
