@@ -8,6 +8,8 @@
 #include "dynarmic/ir/basic_block.h"
 #include "dynarmic/ir/cond.h"
 #include <memory>
+#include <algorithm>
+#include <vector>
 #include <array>
 #include <cstring>
 #include <atomic>
@@ -227,6 +229,9 @@ struct DynarmicInstance {
     std::atomic<bool> stop_requested{false};
     bool vfp_enabled = false;
     bool loop_acceleration = true;
+    // Sorted A32 addresses whose entry the host observes: native blocks end
+    // before them and exit there, so the host steps each one with its hooks.
+    std::vector<std::uint32_t> watched_pcs;
 };
 
 extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
@@ -434,6 +439,11 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     };
     uint32_t kind = word ? callbacks.batch_instruction(*word) : 0;
     if (kind >= 4 && kind <= 6 && (instance->jit->Cpsr() & 31) == 0x10) kind = 0;
+    if (!instance->watched_pcs.empty()
+        && std::binary_search(instance->watched_pcs.begin(), instance->watched_pcs.end(),
+            static_cast<std::uint32_t>(pc))) {
+        kind = 0;
+    }
     if (kind == 8) kind = instance->vfp_enabled ? 1 : 0;
     if (kind == 9 || kind == 10 || kind == 11) {
         // This affects dispatch only. The runtime proof checks the current
@@ -770,6 +780,13 @@ void dynarmic_stop(DynarmicInstance* inst) {
         inst->stop_requested.store(true, std::memory_order_relaxed);
         inst->jit->HaltExecution();
     }
+}
+
+void dynarmic_set_watched_pcs(DynarmicInstance* inst, const uint32_t* pcs, size_t count) {
+    std::vector<std::uint32_t> next(pcs, pcs + count);
+    if (next == inst->watched_pcs) return;
+    inst->watched_pcs = std::move(next);
+    if (inst->jit) inst->jit->ClearCache();
 }
 
 void dynarmic_clear_cache(DynarmicInstance* inst) {

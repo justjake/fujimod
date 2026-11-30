@@ -38,6 +38,9 @@ enum Mapping {
         bytes: usize,
         callbacks: Mmio,
         project: Option<DeviceReadProjection>,
+        /// Device offset of the mapping's first byte: nonzero for the part of
+        /// a window above a page that `unmap` took out of it.
+        bias: u64,
     },
 }
 
@@ -45,6 +48,34 @@ impl Mapping {
     fn bytes(self) -> usize {
         match self {
             Self::Backing { bytes, .. } | Self::Mmio { bytes, .. } => bytes,
+        }
+    }
+    /// The same mapping from `delta` bytes in, `bytes` long.
+    fn slice(self, delta: usize, bytes: usize) -> Self {
+        match self {
+            Self::Backing {
+                permissions,
+                ptr,
+                canonical_base,
+                ..
+            } => Self::Backing {
+                bytes,
+                permissions,
+                // SAFETY: `delta` lies inside the mapped backing.
+                ptr: unsafe { NonNull::new_unchecked(ptr.as_ptr().add(delta)) },
+                canonical_base: canonical_base + delta as u64,
+            },
+            Self::Mmio {
+                callbacks,
+                project,
+                bias,
+                ..
+            } => Self::Mmio {
+                bytes,
+                callbacks,
+                project,
+                bias: bias + delta as u64,
+            },
         }
     }
     fn permissions(self) -> u32 {
@@ -273,10 +304,11 @@ impl NativePage {
                 bytes,
                 callbacks,
                 project,
+                bias,
             } if access != Access::Fetch && end <= bytes => {
                 Some(NativeAccess::Mmio(PreparedMmio {
                     callbacks,
-                    offset: mapped_offset as u64,
+                    offset: bias + mapped_offset as u64,
                     project,
                 }))
             }
@@ -353,6 +385,12 @@ struct CoreShared {
     batch_entries: Cell<u64>,
     thumb_cpacr: Cell<u32>,
     thumb_stepping: Cell<bool>,
+    /// An instruction observer runs before the entry it observes.
+    observing_entry: Cell<bool>,
+    /// `watched_pcs` of the current observers, rebuilt after a hook change.
+    watched: RefCell<Option<Option<std::sync::Arc<[u32]>>>>,
+    /// The watched set last given to the JIT.
+    watched_installed: RefCell<Option<std::sync::Arc<[u32]>>>,
     rprofile: Option<rprofile::Profile>,
     exclusive: RefCell<Option<BoardExclusive>>,
     observe_exclusive_stores: Cell<bool>,
@@ -612,6 +650,43 @@ impl CoreShared {
         }
     }
 
+    /// The addresses of every observer when all of them watch a few ARM
+    /// instruction entries: native blocks exit before those, and the step
+    /// path observes them. None when an observer needs every instruction or
+    /// memory access.
+    fn watched_pcs(&self) -> Option<std::sync::Arc<[u32]>> {
+        if let Some(cached) = &*self.watched.borrow() {
+            return cached.clone();
+        }
+        let pcs = self.collect_watched_pcs().map(std::sync::Arc::from);
+        *self.watched.borrow_mut() = Some(pcs.clone());
+        pcs
+    }
+
+    fn collect_watched_pcs(&self) -> Option<Vec<u32>> {
+        const MAX_WATCHED: usize = 16384;
+        let mut pcs = Vec::new();
+        for (_, hook) in self.observers.borrow().iter() {
+            let Hook::Instruction {
+                range: HookRange::Inclusive { begin, end },
+                ..
+            } = hook
+            else {
+                return None;
+            };
+            if end < begin || end - begin >= 4 * 64 || *end > u64::from(u32::MAX) {
+                return None;
+            }
+            pcs.extend((*begin..=*end).step_by(4).map(|pc| pc as u32));
+            if pcs.len() > MAX_WATCHED {
+                return None;
+            }
+        }
+        pcs.sort_unstable();
+        pcs.dedup();
+        Some(pcs)
+    }
+
     fn observe_instruction(&self, pc: u32, bytes: u32) {
         let single = {
             let hooks = self.observers.borrow();
@@ -629,7 +704,9 @@ impl CoreShared {
             } = hook
                 && contains(range, pc.into())
             {
+                self.observing_entry.set(true);
                 unsafe { callback(pc.into(), bytes, data) };
+                self.observing_entry.set(false);
             }
         };
         if let Some(hook) = single {
@@ -1457,6 +1534,14 @@ impl CoreShared {
         self.access_at(address, size, output, None)
     }
 
+    /// Entries of a native run at an access `elapsed` instructions in. The
+    /// board counts the accessing instruction as entered; an A32 block's
+    /// elapsed count stops before it.
+    #[inline]
+    fn entered_at(&self, elapsed: u64) -> u64 {
+        elapsed + u64::from(!self.thumb_only)
+    }
+
     #[inline]
     fn repeat_projected_read(&self, address: u32, elapsed: u64) -> Option<u32> {
         let mut window = self.native_read_window.borrow_mut();
@@ -1476,7 +1561,7 @@ impl CoreShared {
         let relative = self
             .native_base
             .get()
-            .checked_add(elapsed)?
+            .checked_add(self.entered_at(elapsed))?
             .checked_sub(anchor.entries)?;
         if relative >= cached.entry_limit {
             return None;
@@ -1499,10 +1584,12 @@ impl CoreShared {
         countdown_expiry: Option<u64>,
         entry_limit: u64,
     ) -> Option<ffi::DynarmicDirectRead> {
+        // The JIT reads at `origin - remaining`, the same entry count as
+        // `entered_at` for the access.
         let origin = self
             .native_base
             .get()
-            .checked_add(self.native_budget.get())?
+            .checked_add(self.entered_at(self.native_budget.get()))?
             .checked_sub(anchor.entries)?;
         let (value, denominator, numerator, scaled_origin) = match countdown_expiry {
             Some(expiry) => {
@@ -1557,7 +1644,10 @@ impl CoreShared {
     ) -> Option<u64> {
         let project = prepared.project?;
         let anchor = self.read_anchor.get()?;
-        let entries = self.native_base.get().checked_add(elapsed?)?;
+        let entries = self
+            .native_base
+            .get()
+            .checked_add(self.entered_at(elapsed?))?;
         let relative = entries.checked_sub(anchor.entries)?;
         self.account_read_window();
         let at = anchor.clock.after(relative).ok()?.now;
@@ -1926,7 +2016,13 @@ impl CoreShared {
                 self.note_guest_store(canonical_base + offset as u64, size);
                 0
             }
-            (Mapping::Mmio { callbacks, .. }, value) => {
+            (
+                Mapping::Mmio {
+                    callbacks, bias, ..
+                },
+                value,
+            ) => {
+                let offset = bias as usize + offset;
                 self.read_anchor.set(None);
                 // A device operation can create a new deadline inside this slice.
                 self.device_accessed.set(true);
@@ -2028,6 +2124,9 @@ impl Core {
             batch_entries: Cell::new(0),
             thumb_cpacr: Cell::new(0),
             thumb_stepping: Cell::new(false),
+            observing_entry: Cell::new(false),
+            watched: RefCell::new(None),
+            watched_installed: RefCell::new(None),
             rprofile: profile.map(rprofile::Profile::new).transpose()?,
             exclusive: RefCell::new(None),
             observe_exclusive_stores: Cell::new(false),
@@ -2114,7 +2213,10 @@ impl Core {
         shared
             .direct_code_watches
             .set(unsafe { ffi::dynarmic_code_watch_pages(inst) });
-        unsafe { ffi::dynarmic_set_cpsr(inst, 0xd3 | (u32::from(thumb_only) << 5)) };
+        // Reset state: Supervisor, IRQ and FIQ masked; ARMv7-A also masks
+        // asynchronous aborts (CPSR.A), as Unicorn's Cortex-A7 does.
+        let abort_mask = if model == Model::CortexA7 { 0x100 } else { 0 };
+        unsafe { ffi::dynarmic_set_cpsr(inst, 0xd3 | abort_mask | (u32::from(thumb_only) << 5)) };
         if profile.is_some_and(|config| config.high_vectors) {
             unsafe { ffi::dynarmic_set_cp15(inst, 0, 1, 0, 0, 1 << 13) };
         }
@@ -2208,9 +2310,45 @@ impl Core {
                 bytes,
                 callbacks,
                 project,
+                bias: 0,
             },
         );
         Ok(())
+    }
+
+    /// Take whole pages out of one mapping, keeping the parts below and
+    /// above them. Execute-in-place maps a copy over a page of a device
+    /// window this way.
+    fn unmap_part(
+        &self,
+        base: u64,
+        mapping: Mapping,
+        address: u64,
+        end: u64,
+    ) -> Result<(), String> {
+        if !address.is_multiple_of(4096) || !end.is_multiple_of(4096) {
+            return Err("Dynarmic can only unmap whole pages of a mapping".into());
+        }
+        if matches!(mapping, Mapping::Backing { .. }) && self.owned.borrow().contains_key(&base) {
+            return Err("Dynarmic cannot split RAM it allocated".into());
+        }
+        let top = base + mapping.bytes() as u64;
+        self.shared.mapping_changed();
+        {
+            let mut mappings = self.shared.mappings.borrow_mut();
+            mappings.remove(&base);
+            if address > base {
+                mappings.insert(base, mapping.slice(0, (address - base) as usize));
+            }
+            if end < top {
+                mappings.insert(
+                    end,
+                    mapping.slice((end - base) as usize, (top - end) as usize),
+                );
+            }
+        }
+        self.shared.thumb_fast_reads.borrow_mut().remove(&base);
+        self.invalidate_code(Some((address, end)))
     }
 
     pub fn set_cache_ids(&self, ids: [u32; 3]) {
@@ -2648,9 +2786,13 @@ impl Cpu for Core {
             Mapping::Backing { ptr, .. } => unsafe {
                 self.shared.load_ram(ptr.as_ptr().add(offset), bytes);
             },
-            Mapping::Mmio { callbacks, .. } => {
+            Mapping::Mmio {
+                callbacks, bias, ..
+            } => {
                 for (i, b) in bytes.iter_mut().enumerate() {
-                    *b = unsafe { (callbacks.read)((offset + i) as u64, 1, callbacks.data) as u8 };
+                    *b = unsafe {
+                        (callbacks.read)(bias + (offset + i) as u64, 1, callbacks.data) as u8
+                    };
                 }
             }
         }
@@ -2726,10 +2868,17 @@ impl Cpu for Core {
                     };
                 }
             }
-            Mapping::Mmio { callbacks, .. } => {
+            Mapping::Mmio {
+                callbacks, bias, ..
+            } => {
                 for (i, &b) in bytes.iter().enumerate() {
                     unsafe {
-                        (callbacks.write)((offset + i) as u64, 1, u64::from(b), callbacks.data)
+                        (callbacks.write)(
+                            bias + (offset + i) as u64,
+                            1,
+                            u64::from(b),
+                            callbacks.data,
+                        )
                     };
                 }
             }
@@ -2927,14 +3076,20 @@ impl Cpu for Core {
     }
 
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String> {
-        if !self
+        let end = address
+            .checked_add(bytes as u64)
+            .ok_or("Dynarmic unmap overflows")?;
+        let (base, mapping) = self
             .shared
             .mappings
             .borrow()
-            .get(&address)
-            .is_some_and(|mapping| mapping.bytes() == bytes)
-        {
-            return Err("Dynarmic can only unmap an entire mapped range".into());
+            .range(..=address)
+            .next_back()
+            .map(|(&base, &mapping)| (base, mapping))
+            .filter(|&(base, mapping)| bytes != 0 && end <= base + mapping.bytes() as u64)
+            .ok_or("Dynarmic can only unmap a range inside one mapping")?;
+        if base != address || mapping.bytes() != bytes {
+            return self.unmap_part(base, mapping, address, end);
         }
         self.shared.mapping_changed();
         self.shared.mappings.borrow_mut().remove(&address);
@@ -3015,9 +3170,23 @@ impl Cpu for Core {
         };
         self.shared.device_accessed.set(false);
         self.shared.stopped.set(false);
+        // Observers of a few instruction entries keep native execution:
+        // translated blocks exit before each watched address, which then
+        // steps through the observers.
+        let watched = self.shared.watched_pcs();
+        if let Some(pcs) = &watched {
+            let mut installed = self.shared.watched_installed.borrow_mut();
+            if installed
+                .as_ref()
+                .is_none_or(|old| !std::sync::Arc::ptr_eq(old, pcs))
+            {
+                unsafe { ffi::dynarmic_set_watched_pcs(self.inst, pcs.as_ptr(), pcs.len()) };
+                *installed = Some(pcs.clone());
+            }
+        }
         let allow_batch = stable
             && request.until.is_none()
-            && self.shared.observers.borrow().is_empty()
+            && watched.is_some()
             && self.shared.fault_hooks.borrow().is_empty();
         self.shared.before_run(allow_batch);
         self.shared.refresh_exclusive_stores()?;
@@ -3077,7 +3246,12 @@ impl Cpu for Core {
                         let base = (instruction >> 16) & 15;
                         unsafe { ffi::dynarmic_set_reg(self.inst, base, address) };
                     }
-                    if self.complete_mmio(pc, instruction, address, prepared) {
+                    // The replayed access is inside this instruction: board
+                    // callbacks count it as entered, as in a single step.
+                    self.shared.thumb_stepping.set(true);
+                    let completed = self.complete_mmio(pc, instruction, address, prepared);
+                    self.shared.thumb_stepping.set(false);
+                    if completed {
                         check_irq = true;
                         if self.shared.stopped.get() {
                             break ffi::DynarmicExitReason::Stopped;
@@ -3180,6 +3354,10 @@ impl Cpu for Core {
                     self.last_progress.set(self.last_progress.get() + 1);
                     return Ok(Exit::Stopped);
                 }
+                // The refused instruction was entered, as Unicorn counts it
+                // before reporting it invalid; the board then takes the
+                // undefined exception and the handler runs it again.
+                self.last_progress.set(self.last_progress.get() + 1);
                 return Err(ExecutionError::InvalidInstruction(format!(
                     "VFP or Advanced SIMD disabled at {pc:#010x}"
                 )));
@@ -3200,7 +3378,11 @@ impl Cpu for Core {
                 check_irq = true;
                 check_context = true;
             }
+            // Board callbacks during the step count this instruction as
+            // entered, as the Thumb step and batch positions do.
+            self.shared.thumb_stepping.set(true);
             let status = unsafe { ffi::dynarmic_step(self.inst, &mut executed) };
+            self.shared.thumb_stepping.set(false);
 
             if self.tightened.get() && self.shared.device_accessed.replace(false) {
                 // The device callback refreshed the board's deadline. The
@@ -3294,6 +3476,15 @@ impl Cpu for Core {
         )
     }
 
+    fn stop_before_instruction(&self) -> Result<(), String> {
+        // Observers run before the step, so the stopped entry stays
+        // unexecuted and uncounted, and the next run starts at it.
+        if !self.shared.observing_entry.get() || self.shared.stopped.get() {
+            return Err("instruction interception requires a live entry".into());
+        }
+        self.stop()
+    }
+
     fn stop(&self) -> Result<(), String> {
         self.shared.stopped.set(true);
         unsafe { ffi::dynarmic_stop(self.inst) };
@@ -3381,6 +3572,7 @@ impl Cpu for Core {
             });
         } else if matches!(hook, Hook::Instruction { .. } | Hook::Memory { .. }) {
             self.shared.observers.borrow_mut().push((key, hook));
+            self.shared.watched.replace(None);
         } else {
             return Err("Dynarmic does not support this CPU hook".into());
         }
@@ -3396,6 +3588,7 @@ impl Cpu for Core {
                 .observers
                 .borrow_mut()
                 .retain(|(id, _)| *id != hook.key);
+            self.shared.watched.replace(None);
             self.shared
                 .fault_hooks
                 .borrow_mut()
@@ -4252,7 +4445,7 @@ mod tests {
             Exit::Stopped
         ));
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x10);
-        assert_eq!(cpu.spsr().unwrap(), 0xd3);
+        assert_eq!(cpu.spsr().unwrap(), 0x1d3);
         assert_eq!(cpu.coprocessor(cp(5), None).unwrap(), 5);
         assert_eq!(cpu.coprocessor(cp(6), None).unwrap(), 0x0200_0000);
     }
@@ -4789,7 +4982,9 @@ mod tests {
             let base = unsafe { ffi::dynarmic_get_reg(cpu.inst, 1) };
             if mapped {
                 result.unwrap();
-                assert_eq!(*observed.borrow(), [102, 104]);
+                // The loads are the third and fifth instructions; each
+                // counts as entered while it reads, as on Unicorn.
+                assert_eq!(*observed.borrow(), [103, 105]);
                 assert_eq!(cpu.instruction_progress(), Some(8));
                 assert_eq!(loaded, 42);
                 assert_eq!(base, if post_indexed { 0x8004 } else { 0x8000 });
@@ -5890,5 +6085,161 @@ mod tests {
         let (fast, skipped) = run(LoopMode::Accelerate);
         assert_eq!(plain, fast);
         assert!(skipped > 100);
+    }
+
+    #[test]
+    fn cortex_a7_resets_with_asynchronous_aborts_masked() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        assert_eq!(cpu.cpsr() & 0x1ff, 0x1d3);
+    }
+
+    #[test]
+    fn unmapping_a_page_of_a_device_window_keeps_the_offsets_around_it() {
+        unsafe fn page_of(offset: u64, _: u32, _: *mut c_void) -> u64 {
+            0x100 + (offset >> 12)
+        }
+        unsafe fn ignore(_: u64, _: u32, _: u64, _: *mut c_void) {}
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        unsafe {
+            cpu.map_mmio(
+                0x10000,
+                0x4000,
+                Mmio {
+                    read: page_of,
+                    write: ignore,
+                    data: std::ptr::null_mut(),
+                },
+            )
+            .unwrap();
+        }
+        assert!(cpu.unmap(0x11800, 0x800).is_err());
+        cpu.unmap(0x11000, 0x1000).unwrap();
+        let mut byte = [0];
+        assert!(cpu.read_memory(0x11000, &mut byte).is_err());
+        for (address, page) in [(0x10000u64, 0u8), (0x12000, 2), (0x13ffc, 3)] {
+            cpu.read_memory(address, &mut byte).unwrap();
+            assert_eq!(byte[0], page, "{address:#x}");
+        }
+        cpu.map_zeroed(0x11000, 0x1000, 3).unwrap();
+        // ldr r0, [r1]; ldr r2, [r3]: the guest sees the device offset too.
+        cpu.write_memory(0x1000, &0xe591_0000u32.to_le_bytes())
+            .unwrap();
+        cpu.write_memory(0x1004, &0xe593_2000u32.to_le_bytes())
+            .unwrap();
+        cpu.set_reg(1, 0x13000);
+        cpu.set_reg(3, 0x11000);
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(2),
+        })
+        .unwrap();
+        assert_eq!(cpu.reg(0), 0x103);
+        assert_eq!(cpu.reg(2), 0);
+    }
+
+    struct Entries {
+        cpu: *const Core,
+        seen: Vec<u64>,
+        stop_at: Option<u64>,
+    }
+
+    unsafe fn record_entry(pc: u64, _: u32, data: *mut c_void) {
+        let entries = unsafe { &mut *data.cast::<Entries>() };
+        entries.seen.push(pc);
+        if entries.stop_at == Some(pc) {
+            unsafe { (*entries.cpu).stop_before_instruction() }.unwrap();
+        }
+    }
+
+    /// Eight `add r0, r0, #1` at 0x1000 and a hook on 0x1010.
+    fn watched_adds(entries: &mut Entries) -> Box<Core> {
+        let cpu = Box::new(Core::new(Model::CortexA7).unwrap());
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        for i in 0..8 {
+            cpu.write_memory(0x1000 + i * 4, &0xe280_0001u32.to_le_bytes())
+                .unwrap();
+        }
+        entries.cpu = &*cpu;
+        unsafe {
+            cpu.install_hook(Hook::Instruction {
+                callback: record_entry,
+                data: (entries as *mut Entries).cast(),
+                range: HookRange::Inclusive {
+                    begin: 0x1010,
+                    end: 0x1010,
+                },
+            })
+        }
+        .unwrap();
+        cpu.set_loop_window(true).unwrap();
+        cpu
+    }
+
+    #[test]
+    fn a_few_watched_entries_keep_native_batches() {
+        let mut entries = Entries {
+            cpu: std::ptr::null(),
+            seen: vec![],
+            stop_at: None,
+        };
+        let cpu = watched_adds(&mut entries);
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(8),
+        })
+        .unwrap();
+        assert_eq!(cpu.reg(0), 8);
+        assert_eq!(entries.seen, [0x1010]);
+        assert_eq!(
+            cpu.shared.watched_installed.borrow().as_deref(),
+            Some(&[0x1010u32][..])
+        );
+        // A hook over every instruction still steps each one.
+        assert!(cpu.shared.watched_pcs().is_some());
+        unsafe {
+            cpu.install_hook(Hook::Instruction {
+                callback: record_entry,
+                data: (&mut entries as *mut Entries).cast(),
+                range: HookRange::All,
+            })
+        }
+        .unwrap();
+        assert!(cpu.shared.watched_pcs().is_none());
+    }
+
+    #[test]
+    fn stopping_before_a_watched_entry_leaves_it_to_the_next_run() {
+        let mut entries = Entries {
+            cpu: std::ptr::null(),
+            seen: vec![],
+            stop_at: Some(0x1010),
+        };
+        let cpu = watched_adds(&mut entries);
+        assert!(cpu.stop_before_instruction().is_err());
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(8),
+        })
+        .unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(4));
+        assert_eq!(cpu.reg(0), 4);
+        assert_eq!(cpu.reg(15), 0x1010);
+        entries.stop_at = None;
+        cpu.run(Run {
+            begin: 0x1010,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(4),
+        })
+        .unwrap();
+        assert_eq!(cpu.reg(0), 8);
+        assert_eq!(entries.seen, [0x1010, 0x1010]);
     }
 }

@@ -284,7 +284,8 @@ mod tests {
             cpu.status_instruction(0x2000, 0xe121_f000).unwrap(),
             Some(0x2004)
         );
-        assert_eq!(cpu.cpsr(), 0xd2);
+        // MSR CPSR_c leaves the reset A bit (CPSR bits 8-15) alone.
+        assert_eq!(cpu.cpsr(), 0x1d2);
         assert_eq!(cpu.reg(13), 0);
 
         cpu.set_reg(13, 0x3000);
