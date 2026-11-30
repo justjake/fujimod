@@ -710,17 +710,22 @@ impl Core {
         let epoch = self.state.cluster.tlb_epoch.load(Ordering::Acquire);
         let tlb_changed = self.state.tlb_epoch.replace(epoch) != epoch;
         let mut code_changed = false;
-        let invalidation = self.state.invalidations.borrow_mut().drain(|word| {
-            code_changed = code_changed
-                || self.state.instruction_pages.contains(word)
-                || self
-                    .state
-                    .code_descriptors
-                    .borrow()
-                    .range(word.saturating_sub(7)..word.saturating_add(4))
-                    .next()
-                    .is_some();
-        });
+        let mut invalidations = self.state.invalidations.borrow_mut();
+        let invalidation = if invalidations.pending() {
+            invalidations.drain(|word| {
+                code_changed = code_changed
+                    || self.state.instruction_pages.contains(word)
+                    || self
+                        .state
+                        .code_descriptors
+                        .borrow()
+                        .range(word.saturating_sub(7)..word.saturating_add(4))
+                        .next()
+                        .is_some();
+            })
+        } else {
+            None
+        };
         if matches!(invalidation, Some(false)) || code_changed {
             return self.invalidate_translation();
         }
@@ -1183,7 +1188,7 @@ impl Cpu for Core {
             self.settle_invalidations()?;
             self.state.fault.replace(None);
             let (irq, fiq) = self.pins.levels();
-            if arm64::enter_interrupt(self, irq, fiq)? {
+            if (irq || fiq) && arm64::enter_interrupt(self, irq, fiq)? {
                 self.clear_reservation()?;
             }
             let pstate = unsafe { ffi::dynarmic_a64_get_reg(self.state.jit(), 33) };
@@ -1569,6 +1574,29 @@ mod tests {
         let mut monitors = core.state.monitors().unwrap();
         assert!(monitors.reservation(peer).is_none());
         monitors.end_write_watch_window();
+    }
+
+    #[test]
+    fn a_writable_native_page_still_accepts_unaligned_guest_stores() {
+        let core = mapped_el1();
+        // STR W0, [X1]; WFI.
+        code(&core, 0x20_0400, &[0xb9000020, 0xd503207f]);
+        core.state.monitors().unwrap().begin_write_watch_window();
+        write(&core, Register::X(1), 0x1400);
+        write(&core, Register::X(0), 0x0403_0201);
+        run(&core, 0x400, 8);
+        assert!(core.state.pages.native_write_pointer(0x1400).is_some());
+
+        write(&core, Register::X(1), 0x1401);
+        write(&core, Register::X(0), 0x0807_0605);
+        assert!(matches!(
+            run(&core, 0x400, 8),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        let mut bytes = [0; 5];
+        core.read_memory(0x20_1400, &mut bytes).unwrap();
+        assert_eq!(bytes, [1, 5, 6, 7, 8]);
+        core.state.monitors().unwrap().end_write_watch_window();
     }
 
     #[test]
