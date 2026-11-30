@@ -880,7 +880,7 @@ impl Cpu for Core {
         let observe = self.has_instruction_hooks();
         self.parked.set(false);
         self.commands
-            .send(Op::Run(request, policy, observe))
+            .send(Op::Run(request, policy, observe, None))
             .map_err(|_| ExecutionError::Backend("HVF worker disconnected".into()))?;
         let mut error = None;
         loop {
@@ -908,6 +908,13 @@ impl Cpu for Core {
             .ok_or_else(|| "HVF code watches require parked vCPUs".into())
     }
     fn try_start_run(&self, request: Run) -> Result<Option<RunToken>, ExecutionError> {
+        self.try_start_window_run(request, None)
+    }
+    fn try_start_window_run(
+        &self,
+        request: Run,
+        start: Option<Arc<RunStart>>,
+    ) -> Result<Option<RunToken>, ExecutionError> {
         if self.execution_policy.get() != ExecutionPolicy::Interactive {
             return Err(ExecutionError::Backend(
                 "asynchronous HVF runs require interactive execution policy".into(),
@@ -941,10 +948,11 @@ impl Cpu for Core {
         self.shared.progress.store(0, Ordering::Relaxed);
         self.shared.measured.store(false, Ordering::Relaxed);
         let watchdog = Watchdog::new(self.native_cpu, request.watchdog_us, self.shared.clone());
+        let start = start.map(|start| self.machine.join_native_cohort(start, self.native_cpu));
         self.parked.set(false);
         if self
             .commands
-            .send(Op::Run(request, ExecutionPolicy::Interactive, false))
+            .send(Op::Run(request, ExecutionPolicy::Interactive, false, start))
             .is_err()
         {
             self.running.set(false);

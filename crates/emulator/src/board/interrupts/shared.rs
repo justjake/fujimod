@@ -1,6 +1,8 @@
 use super::InterruptRegisters;
 use fujimod_emulator_cpu::{InterruptPins, InterruptRegisterPort};
-use fujimod_emulator_devices::gic::{InterruptController, ProcessorSecurity};
+use fujimod_emulator_devices::gic::{
+    InterruptController, ProcessorSecurity, SoftwareInterruptWork,
+};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 
@@ -16,12 +18,13 @@ pub(in crate::board) struct SharedGic {
 
 struct Model {
     controller: Box<dyn InterruptController>,
-    admitted_software_work: Option<bool>,
+    admitted_software_work: Option<SoftwareInterruptWork>,
 }
 
 impl Model {
     fn awaiting_software_interrupt_grants(&self) -> bool {
-        self.admitted_software_work == Some(false) && self.controller.software_interrupt_work()
+        self.admitted_software_work
+            .is_some_and(|admitted| admitted < self.controller.software_interrupt_work())
     }
 }
 
@@ -67,7 +70,10 @@ impl SharedGic {
         }))
     }
 
-    pub(in crate::board) fn set_cohort(&self, admitted: Option<bool>) -> Result<(), String> {
+    pub(in crate::board) fn set_cohort(
+        &self,
+        admitted: Option<SoftwareInterruptWork>,
+    ) -> Result<(), String> {
         let mut model = self.model.lock().map_err(|_| "shared GIC lock poisoned")?;
         model.admitted_software_work = admitted;
         self.publish_pins(&*model.controller)
@@ -157,7 +163,7 @@ impl InterruptController for SharedGic {
     fn sgi_pending(&self, core: usize) -> Result<bool, String> {
         self.model.lock().unwrap().controller.sgi_pending(core)
     }
-    fn software_interrupt_work(&self) -> bool {
+    fn software_interrupt_work(&self) -> SoftwareInterruptWork {
         self.model
             .lock()
             .unwrap()
@@ -258,14 +264,18 @@ mod tests {
             },
         );
         let receiver = controller.register_port(1).unwrap();
-        controller.set_cohort(Some(false)).unwrap();
+        controller
+            .set_cohort(Some(SoftwareInterruptWork::None))
+            .unwrap();
         let write = controller.mmio(0, REDISTRIBUTOR + STRIDE + 0x10200, 4, Some(1));
         assert_eq!(write.unwrap().unwrap(), (1, true));
         assert!(controller.sgi_pending(1).unwrap());
         assert_eq!(receiver_pins.levels(), (false, false));
         assert_eq!(receiver.access(0xc640, None, false, false).unwrap(), None);
 
-        controller.set_cohort(Some(true)).unwrap();
+        controller
+            .set_cohort(Some(SoftwareInterruptWork::Unicast))
+            .unwrap();
         assert_eq!(receiver_pins.levels(), (false, true));
         assert_eq!(
             receiver.access(0xc640, None, false, false).unwrap(),

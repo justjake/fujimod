@@ -1,7 +1,7 @@
 //! VM-wide stage-2 mappings. All CPUs must be stopped during map/host writes.
-use super::ffi;
+use super::{ffi, worker::NativeCohort};
 use fujimod_emulator_cpu::exclusive::{Owner, Saved, Shared};
-use fujimod_emulator_cpu::{Identity, MemoryRegion, Trap, code::CodeTracker};
+use fujimod_emulator_cpu::{Identity, MemoryRegion, RunStart, Trap, code::CodeTracker};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,6 +46,7 @@ pub struct Machine {
     code_watches: Mutex<BTreeMap<u64, u32>>,
     /// Installed stage-2 protections' tracker revision. Zero means stale.
     code_watch_revision: AtomicU64,
+    native_cohort: Mutex<Weak<NativeCohort>>,
     pub(super) native_execution: RwLock<()>,
 }
 impl Machine {
@@ -65,11 +66,26 @@ impl Machine {
             monitors,
             code_watches: Mutex::new(BTreeMap::new()),
             code_watch_revision: AtomicU64::new(0),
+            native_cohort: Mutex::new(Weak::new()),
             native_execution: RwLock::new(()),
         });
         *live = Arc::downgrade(&vm);
         Ok(vm)
     }
+    pub fn join_native_cohort(&self, start: Arc<RunStart>, cpu: u64) -> Arc<NativeCohort> {
+        let mut current = self.native_cohort.lock().unwrap();
+        let cohort = current
+            .upgrade()
+            .filter(|cohort| Arc::ptr_eq(&cohort.start, &start))
+            .unwrap_or_else(|| {
+                let cohort = Arc::new(NativeCohort::new(start));
+                *current = Arc::downgrade(&cohort);
+                cohort
+            });
+        cohort.add(cpu);
+        cohort
+    }
+
     pub fn devices(&self, owner: Identity, ranges: Vec<(u64, u64)>) {
         let mut devices = self.devices.lock().unwrap_or_else(|e| e.into_inner());
         if ranges.is_empty() {

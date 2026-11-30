@@ -222,11 +222,66 @@ impl RunWakeup {
     }
 }
 
+/// Threads prepare their native entries before releasing the group together.
+pub struct RunStart {
+    remaining: std::sync::atomic::AtomicUsize,
+    ready: RunWakeup,
+    closed: AtomicBool,
+}
+
+impl RunStart {
+    pub fn new(participants: usize) -> Self {
+        assert!(participants > 0);
+        Self {
+            remaining: std::sync::atomic::AtomicUsize::new(participants),
+            ready: RunWakeup::default(),
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    pub fn arrive(&self) {
+        if self.remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.release();
+        } else {
+            self.ready.wait_for_change(0);
+        }
+    }
+
+    pub fn closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    /// Returns true for the participant that closes the group.
+    pub fn close(&self) -> bool {
+        !self.closed.swap(true, Ordering::AcqRel)
+    }
+
+    /// Release admitted runs if another participant could not start.
+    pub fn release(&self) {
+        self.ready.notify();
+    }
+}
+
 #[cfg(test)]
 mod run_wakeup_tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    fn releasing_an_incomplete_cohort_wakes_its_ready_workers() {
+        let cohort = Arc::new(RunStart::new(2));
+        let member = cohort.clone();
+        let (finished, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            member.arrive();
+            finished.send(()).unwrap();
+        });
+        assert!(result.recv_timeout(Duration::from_millis(10)).is_err());
+        cohort.release();
+        result.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+    }
 
     #[test]
     fn a_notification_during_the_check_to_park_transition_is_not_lost() {
@@ -1330,6 +1385,14 @@ pub trait Cpu {
         Err(ExecutionError::Backend(
             "backend does not support asynchronous runs".into(),
         ))
+    }
+    /// Queue a run alongside peers that will enter native execution together.
+    fn try_start_window_run(
+        &self,
+        request: Run,
+        _start: Option<Arc<RunStart>>,
+    ) -> Result<Option<RunToken>, ExecutionError> {
+        self.try_start_run(request)
     }
     /// Whether the worker can enforce nonoverlapping grants of counted instructions.
     fn supports_instruction_grants(&self) -> bool {

@@ -2,8 +2,9 @@
 use super::*;
 use fujimod_emulator_cpu::{
     Clock, ExecutionError, MProfileAction, MProfileBatchCallback, MProfileObservation, Model,
-    RunCohort, RunStatus, RunToken, RunTurn, arm::thumb,
+    RunCohort, RunStart, RunStatus, RunToken, RunTurn, arm::thumb,
 };
+use fujimod_emulator_devices::gic::SoftwareInterruptWork;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -38,6 +39,12 @@ fn poll_for_window_progress(wakeup: &fujimod_emulator_cpu::RunWakeup, generation
             return;
         }
     }
+}
+
+enum WindowRun {
+    Independent,
+    Counted(RunTurn),
+    Coordinated(Arc<RunStart>),
 }
 
 struct MProfileContext<'a> {
@@ -92,7 +99,7 @@ impl Board {
         let ap_processors = self.cpus.iter().enumerate().filter(|&(core, cpu)| {
             cpu.model() == Model::ArmV8A && state.released[core] && !state.waiting[core]
         });
-        if ap_processors.take(2).count() > 1 || state.software_interrupt_work() {
+        if ap_processors.take(2).count() > 1 || state.software_interrupt_work().active() {
             return widths.standard;
         }
         widths.parked
@@ -221,7 +228,7 @@ impl Board {
         budget: u64,
         clock: Clock,
         native_time_scale: NonZeroU64,
-        turn: Option<RunTurn>,
+        admission: WindowRun,
     ) -> Result<Option<RunToken>, String> {
         let cpu = &*self.cpus[core];
         if cpu.features().guest_clock {
@@ -254,12 +261,13 @@ impl Board {
             unsafe { cpu.start_mprofile_batch(request, observe) }
                 .map(Some)
                 .map_err(|e| e.to_string())
-        } else if let Some(turn) = turn {
-            cpu.start_turn(request, turn)
-                .map(Some)
-                .map_err(|e| e.to_string())
         } else {
-            cpu.try_start_run(request).map_err(|e| e.to_string())
+            match admission {
+                WindowRun::Independent => cpu.try_start_window_run(request, None),
+                WindowRun::Counted(turn) => cpu.start_turn(request, turn).map(Some),
+                WindowRun::Coordinated(start) => cpu.try_start_window_run(request, Some(start)),
+            }
+            .map_err(|error| error.to_string())
         }
     }
 
@@ -325,7 +333,7 @@ impl Board {
                 .collect::<Vec<_>>()
         };
         let bounded = self.state.borrow().software_interrupt_work();
-        let native_time_scale = if bounded {
+        let native_time_scale = if bounded.active() {
             NonZeroU64::MIN
         } else {
             native_time_scale
@@ -341,13 +349,40 @@ impl Board {
         // Instruction-credit workers can grant exclusive execution briefly
         // during SGIs. Native HVF peers must stay concurrent so the next
         // participant can execute while the sending core is still running.
-        let turns = (bounded
+        let turns = (bounded.active()
             && peers
                 .next()
                 .is_some_and(|cpu| cpu.supports_instruction_grants())
             && peers.peek().is_some()
             && peers.all(|cpu| cpu.supports_instruction_grants()))
         .then(|| Arc::new(RunCohort::default()));
+        let native_peers = self
+            .cpus
+            .iter()
+            .zip(&completed)
+            .filter(|(cpu, done)| !**done && cpu.model() == Model::ArmV8A)
+            .count();
+        let coordinated =
+            bounded == SoftwareInterruptWork::Multicast && turns.is_none() && native_peers > 1;
+        let mut start = coordinated.then(|| Arc::new(RunStart::new(native_peers)));
+        // A runnable peer whose allowance is spent cannot rejoin this window.
+        if bounded == SoftwareInterruptWork::Multicast
+            && self.cpus.iter().enumerate().any(|(core, cpu)| {
+                let state = self.state.borrow();
+                cpu.model() == Model::ArmV8A
+                    && state.released[core]
+                    && !state.waiting[core]
+                    && state.parallel.as_ref().unwrap().room(core) == 0
+            })
+        {
+            start = None;
+            for (cpu, done) in self.cpus.iter().zip(&mut completed) {
+                if cpu.model() == Model::ArmV8A {
+                    *done = true;
+                }
+            }
+        }
+        let mut first_dispatch = true;
         let mut boundary_change = false;
         let mut runs = vec![None; self.cpus.len()];
         let mut failure = None;
@@ -469,7 +504,13 @@ impl Board {
                         boundary_change |= state.software_interrupt_work() != bounded;
                     }
                 }
-                if stopping || boundary_change || failure.is_some() || completed[core] {
+                if stopping
+                    || boundary_change
+                    || failure.is_some()
+                    || completed[core]
+                    || start.as_ref().is_some_and(|start| start.closed())
+                        && cpu.model() == Model::ArmV8A
+                {
                     continue;
                 }
                 let mut state = self.state.borrow_mut();
@@ -479,10 +520,15 @@ impl Board {
                     completed[core] = true;
                     continue;
                 }
-                let turn = turns
-                    .as_ref()
-                    .filter(|_| cpu.model() == Model::ArmV8A)
-                    .map(|turns| turns.turn(core, SOFTWARE_INTERRUPT_GRANT));
+                let admission = if cpu.model() != Model::ArmV8A {
+                    WindowRun::Independent
+                } else if let Some(turns) = &turns {
+                    WindowRun::Counted(turns.turn(core, SOFTWARE_INTERRUPT_GRANT))
+                } else if let Some(start) = start.as_ref().filter(|_| first_dispatch) {
+                    WindowRun::Coordinated(start.clone())
+                } else {
+                    WindowRun::Independent
+                };
                 let clock = match epoch.clock(core) {
                     Ok(clock) => clock,
                     Err(error) => {
@@ -504,7 +550,7 @@ impl Board {
                     budget,
                     clock,
                     native_time_scale,
-                    turn,
+                    admission,
                 ) {
                     Ok(Some(token)) => {
                         *run = Some(token);
@@ -527,6 +573,12 @@ impl Board {
                     }
                 }
             }
+            first_dispatch = false;
+            if let Some(start) = &start
+                && (failure.is_some() || boundary_change || stopping)
+            {
+                start.release();
+            }
             if runs.iter().all(Option::is_none) {
                 let error = self.state.borrow_mut().error.take();
                 return failure.or(error).map_or(Ok(boundary_change), Err);
@@ -540,10 +592,12 @@ impl Board {
 }
 
 impl State {
-    fn software_interrupt_work(&self) -> bool {
+    fn software_interrupt_work(&self) -> SoftwareInterruptWork {
         self.interrupts
             .as_ref()
-            .is_some_and(|map| map.gic.software_interrupt_work())
+            .map_or_else(SoftwareInterruptWork::default, |map| {
+                map.gic.software_interrupt_work()
+            })
     }
 
     pub(super) fn window_tick(&self, core: usize) -> Result<Option<u64>, String> {
