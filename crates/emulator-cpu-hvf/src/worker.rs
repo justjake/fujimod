@@ -44,9 +44,26 @@ pub struct FastWindow {
     pub base: u64,
     pub end: u64,
     pub offset: u64,
+    /// Sorted by register offset, preserving declaration order within an offset.
     pub reads: Arc<[FastMmioRead]>,
     pub permissions: u32,
     pub shared: Option<Arc<dyn SharedMmio>>,
+}
+impl FastWindow {
+    fn published_read(
+        &self,
+        offset: u64,
+        size: u32,
+        tick: Option<u64>,
+    ) -> Option<(u64, Option<u64>)> {
+        let first = self
+            .reads
+            .partition_point(|read| read.register_offset < offset);
+        self.reads[first..]
+            .iter()
+            .take_while(|read| read.register_offset == offset)
+            .find_map(|read| read.held_at(offset, size, tick))
+    }
 }
 /// One decoded transfer of a trapped load/store, translated on the vCPU
 /// thread. `ram` marks a transfer that touches mapped RAM; the owner then
@@ -1540,10 +1557,7 @@ impl Processor {
             return Ok(None);
         }
         let offset = window.offset + (address - window.base);
-        let value = window
-            .reads
-            .iter()
-            .find_map(|read| read.held_at(offset, u32::from(transfer.size), tick));
+        let value = window.published_read(offset, u32::from(transfer.size), tick);
         if value.is_some()
             && let Some(histogram) = self.fast_read_histogram.borrow_mut().as_mut()
         {
@@ -2523,6 +2537,35 @@ mod tests {
             fast_counter_read(syndrome(0xdce8, 0), Clock { now: 10, ..clock }, 0, counters),
             None
         );
+    }
+
+    #[test]
+    fn published_lookup_tries_matching_descriptors_in_order() {
+        use std::sync::atomic::{AtomicU16, AtomicU32};
+
+        let reads = [
+            FastMmioRead::atomic_u32(4, Arc::new(AtomicU32::new(3))),
+            FastMmioRead::clocked_u32(8, Arc::new(|tick| (tick < 20).then_some((7, 20)))),
+            FastMmioRead::atomic_u16(8, Arc::new(AtomicU16::new(8))),
+            FastMmioRead::atomic_u32(8, Arc::new(AtomicU32::new(9))),
+            FastMmioRead::atomic_u32(12, Arc::new(AtomicU32::new(10))),
+        ];
+        for read in &reads {
+            read.set_enabled(true);
+        }
+        let window = FastWindow {
+            base: 0,
+            end: 16,
+            offset: 0,
+            reads: Arc::from(reads),
+            permissions: 1,
+            shared: None,
+        };
+        assert_eq!(window.published_read(8, 4, Some(19)), Some((7, Some(20))));
+        assert_eq!(window.published_read(8, 4, Some(20)), Some((9, None)));
+        assert_eq!(window.published_read(8, 2, Some(19)), Some((8, None)));
+        assert_eq!(window.published_read(6, 4, Some(19)), None);
+        assert_eq!(window.published_read(12, 2, Some(19)), None);
     }
 
     #[test]
