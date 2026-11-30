@@ -1,10 +1,9 @@
 """Build the Python extension and install it only after it loads.
 
 Writing the extension in place would let a failed, partial or reduced-feature
-build break every process that shares the checkout. This builds it with Cargo's
-release profile (the profile every optimized local build shares), loads it in a
-fresh interpreter, requires every default-feature module, and then renames it
-over the installed file. A build that fails any step leaves the installed
+build break every process that shares the checkout. This builds the optimized
+extension, loads it in a fresh interpreter, checks the default-feature modules,
+and then renames it over the installed file. A build that fails any step leaves the installed
 extension untouched. The running environment gets the same `fujimod.pth`
 source-path file an editable install writes.
 
@@ -20,11 +19,11 @@ import shutil
 import site
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
 import emulator_build as pgo
+from emulator_profiles import Toolchain, load_profile
 
 if TYPE_CHECKING:
     from fujimod._native import emulator as EmulatorApi
@@ -50,7 +49,6 @@ def build(
     host: str | None = None,
     target: Path | None = None,
     profile_flag: str | None = None,
-    unicorn_profile_generate: Path | None = None,
     unicorn_profile_use: Path | None = None,
 ) -> Path:
     """Build the extension library and return its path."""
@@ -79,7 +77,6 @@ def build(
         cwd=ROOT,
         env=pgo.cargo_environment(
             profile_flag,
-            unicorn_profile_generate=unicorn_profile_generate,
             unicorn_profile_use=unicorn_profile_use,
         )
         if host is not None
@@ -236,42 +233,24 @@ def main() -> None:
     parser.add_argument(
         "--no-dynarmic", action="store_true", help="build with Unicorn only"
     )
-    parser.add_argument(
-        "--training-fleet",
-        type=Path,
-        help="build with PGO using the native camera training fleet",
-    )
+    parser.add_argument("--no-pgo", action="store_true", help="build without a profile")
     args = parser.parse_args()
-    if args.training_fleet is None:
-        install(build(dynarmic=not args.no_dynarmic))
-        return
-
-    host, profdata = pgo.native_toolchain()
-    workloads = pgo.load_fleet(args.training_fleet.resolve(), host)
     target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
-    target.mkdir(parents=True, exist_ok=True)
-
-    def compile_artifact(
-        host: str,
-        target: Path,
-        flag: str | None,
-        native_generate: Path | None,
-        native_use: Path | None,
-    ) -> Path:
-        return build(
-            dynarmic=not args.no_dynarmic,
-            host=host,
-            target=target,
-            profile_flag=flag,
-            unicorn_profile_generate=native_generate,
-            unicorn_profile_use=native_use,
-        )
-
-    with tempfile.TemporaryDirectory(prefix=".python-pgo-", dir=target) as scratch:
-        extension = pgo.build_profiled(
-            host, profdata, workloads, Path(scratch), compile_artifact, python_launcher
-        )
-        install(extension)
+    if not args.no_pgo:
+        toolchain = Toolchain.detect()
+        profile = load_profile(toolchain, target)
+        if profile is not None:
+            install(
+                build(
+                    dynarmic=not args.no_dynarmic,
+                    host=toolchain.host,
+                    target=target,
+                    profile_flag=profile.rust_flag,
+                    unicorn_profile_use=profile.unicorn,
+                )
+            )
+            return
+    install(build(dynarmic=not args.no_dynarmic))
 
 
 if __name__ == "__main__":

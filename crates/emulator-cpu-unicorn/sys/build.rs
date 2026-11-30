@@ -49,14 +49,30 @@ fn configure_gcc_profile(config: &mut cmake::Config) -> Option<PathBuf> {
     {
         return None;
     }
-    let output = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("build");
-    config.cflag(path_flag("-fprofile-prefix-path", &output));
+    let version = compiler.to_command().arg("-dumpversion").output().ok()?;
+    if !version.status.success() {
+        return None;
+    }
+    let version = std::str::from_utf8(&version.stdout).ok()?.trim();
+    let build = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("build");
     if let Some(profile) = use_profile {
         let profile = Path::new(&profile);
         println!("cargo:rerun-if-changed={}", profile.display());
+        if std::fs::read_to_string(profile.join("gcc-version"))
+            .ok()
+            .as_deref()
+            .map(str::trim)
+            != Some(version)
+        {
+            return None;
+        }
         config
+            .cflag(path_flag("-fprofile-prefix-path", &build))
             .cflag(path_flag("-fprofile-use", profile))
-            .cflag("-fprofile-correction");
+            .cflag("-fprofile-correction")
+            .cflag("-fprofile-partial-training")
+            .cflag("-Wno-error=coverage-mismatch")
+            .cflag("-Wno-error=missing-profile");
         return None;
     }
 
@@ -73,10 +89,13 @@ fn configure_gcc_profile(config: &mut cmake::Config) -> Option<PathBuf> {
     let library = Path::new(archive);
     assert!(library.is_file(), "the GCC profile runtime is missing");
     config
+        .cflag(path_flag("-fprofile-prefix-path", &build))
         .cflag("-fprofile-generate=%q{FUJIMOD_UNICORN_GCOV_DIR}")
         .cflag("-fprofile-update=atomic");
     // Tell the training driver that the selected compiler emits GCC profiles.
-    std::fs::create_dir_all(generate.unwrap()).expect("create the GCC profile directory");
+    let generate = PathBuf::from(generate.unwrap());
+    std::fs::create_dir_all(&generate).expect("create the GCC profile directory");
+    std::fs::write(generate.join("gcc-version"), version).expect("write the GCC version");
     Some(library.parent().unwrap().to_owned())
 }
 

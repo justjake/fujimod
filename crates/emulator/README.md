@@ -9,16 +9,34 @@ report.
 
 Install the platform's C/C++ development tools (the Xcode Command Line Tools
 on macOS), initialize the recursive submodules, and run `mise install` from
-the repository root. Name a local training fleet when building with PGO.
+the repository root.
 
 ```sh
-mise run emulator-build -- /path/to/training-fleet.json
+mise run emulator-build
 ```
 
-The task also accepts `FUJIMOD_PGO_TRAINING_FLEET`. The JSON array must cover
-every native startup family. Each entry's `camera` field names a camera JSON
-file relative to the fleet manifest. Name the firmware inputs in each camera
-file. Its input paths resolve from that camera file's directory.
+The CLI and `uv run --locked python scripts/python_extension.py` use the same
+profile from `crates/emulator/profiles/<host>.tar.zst`. Git LFS supplies the
+bundles for macOS arm64 and Linux arm64 and x86-64. A build performs one Cargo
+compile and needs no training firmware. A missing bundle, LFS pointer or
+incompatible LLVM version gives a plain build. Pass `--no-pgo` to select a plain
+build explicitly. The CLI is installed at `target/release-emulator/fujimod-emulator`,
+relative to `CARGO_TARGET_DIR` when set.
+
+## Refresh a profile
+
+On a machine with the training firmware, run the explicit training command.
+Place the candidate in a scratch directory and record its printed SHA-256
+before updating the checked-in bundle.
+
+```sh
+mise run emulator-pgo-train -- /path/to/training-fleet.json /path/to/candidates
+```
+
+The fleet JSON array must cover every native startup family. Each entry's
+`camera` field names a camera JSON file relative to the fleet manifest. Name
+the firmware inputs in each camera file. Its input paths resolve from that
+camera file's directory.
 
 | Startup family          | Additional entry fields              | Pass check                                                                                |
 | ----------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------- |
@@ -37,17 +55,19 @@ uv run --locked python -c 'import hashlib, sys; from PIL import Image; print(has
 ```
 
 Use the same firmware, scene and startup inputs in training that produced
-the verified frame. Firmware and ROM files stay local. The build trains on
-two passing boots per camera using the default native CPU backends. On Apple
-Silicon, XP5 uses HVF for the A53s and the build signs both executables with
-the Hypervisor entitlement. Linux uses the usual Unicorn A53 engine. Pass
+the verified frame. Firmware and ROM files stay local. Training requires
+two passing boots per camera through each frontend. On Apple Silicon, XP5
+uses HVF for the A53s and training signs the CLI and a scratch copy of the
+Python interpreter with the Hypervisor entitlement. Linux uses Unicorn for
+the A53s. Pass
 `--training-engine unicorn` to select Unicorn A53s on Apple Silicon.
 
-The task merges the accepted Rust profiles with the toolchain's
-`llvm-profdata`. Native Linux builds with GCC also collect Unicorn C profiles.
-A failed workload leaves the installed binary intact. The optimized
-executable is `target/release-emulator/fujimod-emulator`, relative to
-`CARGO_TARGET_DIR` when set.
+The task merges the accepted Rust profiles with `llvm-profdata merge --sparse`
+and compresses the host bundle with Zstandard. Linux training with GCC also
+includes Unicorn's C counters, which are used by compatible GCC builds. The
+compilers can reuse counters from functions whose control flow still matches
+after source changes. Training replaces the candidate only after the entire
+fleet passes.
 
 For quick development rebuilds, use
 `cargo build --locked --release -p fujimod-emulator-cli --features dynarmic`.
