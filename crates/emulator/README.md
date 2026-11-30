@@ -22,7 +22,10 @@ The task builds an instrumented executable, runs two Interactive boots with
 Dynarmic on the Cortex-M4, and merges the Rust profiles with the toolchain's
 `llvm-profdata`. Apple Silicon uses Hypervisor for the A53s and signs the
 training and optimized executables with the Hypervisor entitlement. Other hosts
-use Unicorn. Pass `--training-engine unicorn` to select Unicorn on Apple Silicon.
+use Unicorn. If the automatic Hypervisor training cannot complete two boots,
+the task builds and signs the ThinLTO executable. Pass `--training-engine
+hypervisor` to require HVF-trained PGO or `--training-engine unicorn` to use
+Unicorn for training on Apple Silicon.
 The optimized executable is `target/release-emulator/fujimod-emulator` (under
 `CARGO_TARGET_DIR` if set). The update is read locally for training. The finished
 executable can boot any supported camera with its own inputs.

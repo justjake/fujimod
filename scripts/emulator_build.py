@@ -35,13 +35,17 @@ def native_toolchain() -> tuple[str, Path]:
     return host, profdata
 
 
-def compile_emulator(host: str, target: Path, profile_flag: str) -> Path:
+def compile_emulator(host: str, target: Path, profile_flag: str | None) -> Path:
     env = os.environ.copy()
-    # Explicit --target keeps the PGO flag off build scripts and proc macros.
-    flags = env.get("CARGO_ENCODED_RUSTFLAGS", "").split("\x1f")
-    if "CARGO_ENCODED_RUSTFLAGS" not in env:
-        flags = shlex.split(env.get("RUSTFLAGS", ""))
-    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join([*filter(None, flags), profile_flag])
+    if profile_flag is not None:
+        # Explicit --target keeps the PGO flag off build scripts and proc macros.
+        flags = env.get("CARGO_ENCODED_RUSTFLAGS", "").split("\x1f")
+        if "CARGO_ENCODED_RUSTFLAGS" not in env:
+            flags = shlex.split(env.get("RUSTFLAGS", ""))
+        env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join([
+            *filter(None, flags),
+            profile_flag,
+        ])
     subprocess.run(
         [
             "cargo",
@@ -206,18 +210,26 @@ def build(update: Path, target: Path, *, training_engine: str | None = None) -> 
             completed += 1
             if completed == 2:
                 break
-        if completed < 2:
+        profile_flag = None
+        if completed == 2:
+            merged = work / "merged.profdata"
+            subprocess.run([profdata, "merge", "-o", merged, *profiles], check=True)
+            profile_flag = f"-Cprofile-use={merged}"
+        elif use_hypervisor and training_engine is None:
+            print(
+                f"Only {completed} HVF training boots completed. Building the ThinLTO emulator without PGO.",
+                file=sys.stderr,
+                flush=True,
+            )
+        else:
             raise ValueError(
                 "The X-T5 workload must complete twice to produce a PGO build"
             )
-        merged = work / "merged.profdata"
-        subprocess.run([profdata, "merge", "-o", merged, *profiles], check=True)
         # Release the first build's artifacts before starting the second build.
         shutil.rmtree(instrumented)
-        print(f"Building the PGO emulator for {host}", flush=True)
-        optimized = compile_emulator(
-            host, work / "optimized", f"-Cprofile-use={merged}"
-        )
+        optimization = "PGO" if profile_flag is not None else "ThinLTO"
+        print(f"Building the {optimization} emulator for {host}", flush=True)
+        optimized = compile_emulator(host, work / "optimized", profile_flag)
         if use_hypervisor:
             sign_for_hypervisor(optimized)
         destination = target / PROFILE / BINARY
