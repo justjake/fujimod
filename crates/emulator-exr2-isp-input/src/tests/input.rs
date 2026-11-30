@@ -134,6 +134,49 @@ fn input_wiring() -> input::Wiring {
     }
 }
 #[test]
+fn source_selection_reads_bits_1_and_9_exchanged_while_selected() {
+    // Measured on an X-E2S: with bit 16 set,
+    // 0x10002 read 0x10200 and 0x10003 read 0x10201; 0 and 1 read back as written.
+    let mut h = TestHost::new();
+    let mut d = ImageInput::new(input_options(), input_wiring()).unwrap();
+    for (v, r) in [
+        (0, 0),
+        (1, 1),
+        (0x10002, 0x10200),
+        (0x10003, 0x10201),
+        (0x10201, 0x10003),
+    ] {
+        write(&mut d, &mut h, 0xfff1038c, v);
+        assert_eq!(read(&mut d, &mut h, 0xfff1038c), r, "{v:#x}");
+    }
+}
+#[test]
+fn the_enable_bit_alone_clocks_the_primary_source() {
+    // Measured on an X-E2S: stock writes 0x1 then 0x10003 when its frame callbacks
+    // register; the first group's callbacks need frames while only bit 0 is set.
+    let mut h = TestHost::new();
+    let mut o = input_options();
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Periodic {
+            period_ticks: 10,
+            first_delay_ticks: None,
+        },
+        secondary: true,
+        companion_secondary: true,
+        gate_start_edges: false,
+    });
+    let mut d = ImageInput::new(o, input_wiring()).unwrap();
+    for (o, v) in [(0x48, 1), (0x38c, 0x2)] {
+        write(&mut d, &mut h, 0xfff10000 + o, v);
+    }
+    assert_eq!(d.next_deadline(0), None);
+    write(&mut d, &mut h, 0xfff1038c, 1);
+    assert_eq!(d.next_deadline(0), Some(10));
+    advance(&mut d, &mut h, 10);
+    assert_eq!(h.irqs, [(0, 39), (0, 40)]);
+}
+#[test]
 fn input_reset_phase_and_arbitrary_relocated_command() {
     let mut h = TestHost::new();
     let mut d = ImageInput::new(input_options(), input_wiring()).unwrap();

@@ -184,12 +184,13 @@ impl ImageInput {
         let mask = r[0x38c / 4];
         match c.mode {
             ClockMode::InputEnable => {
-                if r[0x48 / 4] & 1 == 0 || r[0x70 / 4] & 1 != 0 || mask & 0x10000 == 0 {
+                if r[0x48 / 4] & 1 == 0 || r[0x70 / 4] & 1 != 0 {
                     return [false; 2];
                 }
                 [
                     mask & 1 != 0,
                     c.secondary
+                        && mask & 0x10000 != 0
                         && (mask & 1 == 0 && mask & 2 != 0
                             || c.companion_secondary && mask & 2 != 0),
                 ]
@@ -1161,7 +1162,12 @@ impl Device for ImageInput {
             cx.fail("active command DMA status is unmodeled");
             return 0;
         }
-        self.state.r[o / 4] as u64
+        let v = self.state.r[o / 4];
+        if o == 0x38c && v & 0x10000 != 0 {
+            // Measured on an X-E2S: with bit 16 set, bits 1 and 9 read back exchanged.
+            return (v & !0x202 | (v & 2) << 8 | (v & 0x200) >> 8) as u64;
+        }
+        v as u64
     }
     fn write(&mut self, cx: &mut Cx<'_>, a: u64, s: u8, v: u64) {
         let Some(o) = word(cx, a, s, 0xfff10000, 0x400) else {
