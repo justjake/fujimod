@@ -27,6 +27,7 @@ pub const FETCH_ABORT: u32 = 6;
 pub const DATA_ABORT: u32 = 7;
 pub const RECHECK_INTERRUPTS: u32 = 8;
 pub const ASYNC_BOUNDARY: u32 = 9;
+pub const CREDIT_BOUNDARY: u32 = 10;
 pub const ASYNC_HALT_MASK: u32 = 0x0200_0000;
 pub const EXCLUSIVE_FAILED: u32 = 1;
 pub const EXCLUSIVE_ABORT: u32 = 2;
@@ -43,7 +44,7 @@ pub struct Run {
 unsafe extern "C" {
     pub fn dynarmic_a64_create(callbacks: *const Callbacks) -> *mut Raw;
     pub fn dynarmic_a64_destroy(jit: *mut Raw);
-    pub fn dynarmic_a64_run(jit: *mut Raw, budget: u64, run: *mut Run);
+    pub fn dynarmic_a64_run(jit: *mut Raw, budget: u64, fill_budget: bool, run: *mut Run);
     pub fn dynarmic_a64_stop(jit: *mut Raw);
     pub fn dynarmic_a64_clear_cache(jit: *mut Raw);
     pub fn dynarmic_a64_invalidate(jit: *mut Raw, address: u64, length: usize);

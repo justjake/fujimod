@@ -166,7 +166,7 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         jit.HaltExecution(HaltReason::UserDefined1);
     }
 
-    DynarmicA64Run Run(uint64_t ticks) {
+    DynarmicA64Run Run(uint64_t ticks, bool fill_budget) {
         outcome = {};
         unretired_callback = false;
         budget = ticks;
@@ -177,6 +177,11 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         // would exceed the remaining budget. Step its prefix without looking
         // up a full block at each successive PC.
         while (!halt && outcome.reason == DYNARMIC_A64_STOPPED && GetTicksRemaining() != 0) {
+            if (!fill_budget && outcome.retired != 0) {
+                // A cohort can hand off unused credit at a block boundary.
+                outcome.reason = DYNARMIC_A64_CREDIT_BOUNDARY;
+                break;
+            }
             invocation_start = outcome.retired;
             invocation_budget = 1;
             halt = jit.Step() & ~HaltReason::Step;
@@ -194,6 +199,8 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
             if (Has(halt, HaltReason::UserDefined2) && !Has(halt, HaltReason::UserDefined1)) {
                 outcome.reason = DYNARMIC_A64_ASYNC_BOUNDARY;
             }
+        } else if (outcome.reason == DYNARMIC_A64_CREDIT_BOUNDARY) {
+            outcome.pc = jit.GetPC();
         }
         return outcome;
     }
@@ -207,7 +214,9 @@ DynarmicA64* dynarmic_a64_create(const DynarmicA64Callbacks* callbacks) {
     }
 }
 void dynarmic_a64_destroy(DynarmicA64* instance) { delete instance; }
-void dynarmic_a64_run(DynarmicA64* instance, uint64_t budget, DynarmicA64Run* run) { *run = instance->Run(budget); }
+void dynarmic_a64_run(DynarmicA64* instance, uint64_t budget, bool fill_budget, DynarmicA64Run* run) {
+    *run = instance->Run(budget, fill_budget);
+}
 void dynarmic_a64_stop(DynarmicA64* instance) { instance->jit.HaltExecution(HaltReason::UserDefined1); }
 void dynarmic_a64_clear_cache(DynarmicA64* instance) { instance->jit.ClearCache(); }
 void dynarmic_a64_invalidate(DynarmicA64* instance, uint64_t address, size_t length) {
