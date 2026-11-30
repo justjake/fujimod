@@ -393,25 +393,20 @@ mod tests {
         host.ram[0x10000..0x50000].fill(0);
         advance(&mut d, &mut host, 99);
         assert_eq!(d.fingerprint().unwrap(), saved);
-        assert_eq!(&host.ram[0x80000..0x80180], &[0xee; 384]);
+        assert_eq!(&host.ram[0x80000..0x80300], &[0xee; 768]);
         advance_from_checkpoint(&mut d, &mut host, 100);
         assert_eq!(
             &host.ram[0x80000..0x80008],
             &[60, 65, 80, 90, 85, 90, 100, 110]
         );
-        for row in 0..8 {
+        for row in 0..16 {
             assert_eq!(
                 &host.ram[0x80020 + row * 48..0x80030 + row * 48],
                 &[0xee; 16]
             );
         }
         assert_eq!(host.irqs, [(0, 68)]);
-        assert_eq!(
-            host.effects,
-            [
-                "dma", "dma", "dma", "dma", "dma", "dma", "dma", "dma", "irq"
-            ]
-        );
+        assert_eq!(host.effects, [["dma"; 16].as_slice(), &["irq"]].concat());
         assert_eq!(read(&mut d, &mut host, BASE + 0xc0), 1);
         assert_eq!(read(&mut d, &mut host, BASE + 4), 0x2000);
         assert_eq!(d.next_deadline(100), None);
