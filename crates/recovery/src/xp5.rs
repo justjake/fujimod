@@ -416,6 +416,9 @@ impl BoardLayout {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestAbi {
+    /// No bundled loader uses it since the X-E5 moved to ABI 3; the packager
+    /// still binds it for a loader built with the sequential reader.
+    #[allow(dead_code)]
     Sequential = 1,
     ZeroRuns = 3,
 }
