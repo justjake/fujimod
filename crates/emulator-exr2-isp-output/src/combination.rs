@@ -1,5 +1,6 @@
 //! FFF480 reset, interrupt status and explicitly selected image arithmetic.
-//! The selected pixel laws are declared approximations; other operations refuse.
+//! Operation 3 follows the X-E2S; the other selected pixel laws are declared
+//! approximations, and other operations refuse.
 use fujimod_emulator_devices::exr2::irq_routes::Irq;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_imaging::exr2_isp::dma::{Raster, Transfer, physical};
@@ -10,6 +11,8 @@ use std::collections::BTreeMap;
 mod linear;
 mod masked;
 mod pyramid;
+/// Source, mask and destination address registers: 8-byte aligned.
+const ADDRESSES: [u16; 6] = [0x10, 0x18, 0x20, 0x28, 0x30, 0x54];
 struct Prepared {
     pub destination: Raster,
     pub pixels: Vec<u8>,
@@ -238,6 +241,13 @@ impl Device for Combination {
             }
             _ => {}
         }
+        // The X-E2S reads its raster address registers back with bits 0-2
+        // clear and starts each raster there (camera, 2026-11-30).
+        let value = if ADDRESSES.contains(&o) {
+            value & !7
+        } else {
+            value
+        };
         self.state.registers.insert(o, value);
     }
     fn next_deadline(&self, _: u64) -> Option<u64> {
@@ -346,6 +356,24 @@ mod tests {
         d.write(&mut cx, BASE, 4, 1);
         assert!(cx.take_refusal().unwrap().contains("starts use FFF48004"));
         assert_eq!(d.save(), before);
+    }
+    #[test]
+    fn a_destination_at_4_mod_8_starts_4_bytes_early() {
+        // X-E2S: registers written 4 mod 8 read back 4 lower, and the engine
+        // writes the raster from there.
+        let (host, words) = masked::tests::fixture();
+        let (mut aligned, mut aligned_host) = configured_fixture(true, host, words.clone());
+        advance(&mut aligned, &mut aligned_host, 200);
+        let (host, mut words) = masked::tests::fixture();
+        words.insert(0x30, words[&0x30] + 4);
+        let (mut d, mut host) = configured_fixture(true, host, words);
+        assert_eq!(read(&mut d, &mut host, BASE + 0x30), 0x30000);
+        advance(&mut d, &mut host, 200);
+        assert_eq!(
+            host.ram[0x30000..0x30040],
+            aligned_host.ram[0x30000..0x30040]
+        );
+        assert_ne!(host.ram[0x30000..0x30004], [0; 4]);
     }
     fn processing_fixture(enabled: bool) -> (Combination, TestHost) {
         let (host, words) = pyramid::tests::fixture();
