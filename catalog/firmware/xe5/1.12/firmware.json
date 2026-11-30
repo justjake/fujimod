@@ -17,10 +17,10 @@
   },
   "boot_rom": {
     "content": {
-      "size": 262144,
-      "sha256": "151bc5d7863a4028a315eebf361f1db986d64f55076929351d207c23c027b165"
+      "size": 65536,
+      "sha256": "41d68e8cf37b5fb6ba14238fe678eb106cf7c471075ec8e71e8d838afab859eb"
     },
-    "address": 4290772992
+    "address": 4293918720
   },
   "installation": {
     "flash_offset": 700,
