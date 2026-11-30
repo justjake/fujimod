@@ -149,6 +149,7 @@ pub enum PixmapReadback {
 }
 pub struct Renderer {
     state: Arc<Mutex<State>>,
+    coverage: scanline::CoverageCache,
     base: u64,
     irq: u32,
     readback: PixmapReadback,
@@ -161,6 +162,7 @@ impl Renderer {
         }
         Ok(Self {
             state: Arc::new(Mutex::new(State::default())),
+            coverage: scanline::CoverageCache::default(),
             base,
             irq,
             readback,
@@ -786,7 +788,7 @@ struct PreparedPaint {
 struct PreparedRectangles {
     output: BTreeMap<u64, (u32, u32, Vec<u8>)>,
     coverage_inputs: Vec<scanline::CoverageInput>,
-    coverages: Vec<Vec<u32>>,
+    coverages: Vec<Arc<[u32]>>,
     written: BTreeMap<u64, Vec<bool>>,
     prepared: Vec<PreparedPaint>,
 }
@@ -808,7 +810,8 @@ fn rectangles_on(
     fills: &[FillDraw],
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] mode: (bool, bool),
 ) -> Result<Vec<(u64, Vec<u8>)>, String> {
-    paint_rectangles(prepare_rectangles(cx, paths, fills)?, mode)
+    let prepared = prepare_rectangles(cx, paths, fills, &mut scanline::CoverageCache::default())?;
+    paint_rectangles(prepared, mode)
 }
 
 fn rectangle_mode() -> (bool, bool) {
@@ -827,6 +830,7 @@ fn prepare_rectangles(
     cx: &mut Cx<'_>,
     paths: &[PathDraw],
     fills: &[FillDraw],
+    coverage: &mut scanline::CoverageCache,
 ) -> Result<PreparedRectangles, String> {
     if paths.len() != fills.len() || paths.len() > 4096 {
         return Err("DMP unmatched/bounded draw lists".into());
@@ -1038,7 +1042,7 @@ fn prepare_rectangles(
     }
     let coverages: Vec<_> = coverage_inputs
         .iter()
-        .map(scanline::coverage_image)
+        .map(|input| coverage.image(input))
         .collect();
     let written = written_pixels(&prepared, &coverage_inputs, &coverages);
     Ok(PreparedRectangles {
@@ -1085,7 +1089,7 @@ fn paint_rectangles(
         if verify_gpu {
             let gpu_coverages = gpu_coverage::coverage_batch(&coverage_inputs)?;
             for (index, (cpu, gpu)) in coverages.iter().zip(&gpu_coverages).enumerate() {
-                if cpu != gpu {
+                if cpu.as_ref() != gpu.as_slice() {
                     let offset = cpu
                         .iter()
                         .zip(gpu)
@@ -1240,7 +1244,7 @@ fn paint_rectangles(
 fn written_pixels(
     prepared: &[PreparedPaint],
     coverage_inputs: &[scanline::CoverageInput],
-    coverages: &[Vec<u32>],
+    coverages: &[Arc<[u32]>],
 ) -> BTreeMap<u64, Vec<bool>> {
     let mut written: BTreeMap<u64, Vec<bool>> = BTreeMap::new();
     for draw in prepared {
@@ -1325,7 +1329,7 @@ fn gpu_mode() -> (bool, bool) {
 fn paint_cpu_draws(
     prepared: &[PreparedPaint],
     coverage_inputs: &[scanline::CoverageInput],
-    coverages: &[Vec<u32>],
+    coverages: &[Arc<[u32]>],
     output: &mut BTreeMap<u64, (u32, u32, Vec<u8>)>,
 ) -> Result<(), String> {
     if prepared.len() != coverage_inputs.len() || prepared.len() != coverages.len() {
@@ -2118,7 +2122,7 @@ impl Device for Renderer {
                         .path_pending
                         .as_ref()
                         .ok_or("DMP fill submission without path list")?;
-                    let prepared = prepare_rectangles(cx, paths, &draws)?;
+                    let prepared = prepare_rectangles(cx, paths, &draws, &mut self.coverage)?;
                     let paint = PendingPaint::start(prepared, rectangle_mode())?;
                     let job = Job {
                         status: COMMAND,
