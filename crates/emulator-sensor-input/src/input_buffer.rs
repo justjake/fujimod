@@ -95,7 +95,7 @@ pub struct InputBuffer {
     /// The sensor whose frames a free-running clock (`Wiring::period_ticks`) follows.
     frame_clock: Option<crate::sensor::Sensor>,
     /// Optical-black statistics blocks ([`InputBuffer::with_optical_black`]).
-    optical_black: Option<OpticalBlack>,
+    optical_black: Option<Box<OpticalBlack>>,
 }
 impl InputBuffer {
     /// Let every aligned word of the 4 KiB window beyond the wired register map read back its
@@ -113,7 +113,7 @@ impl InputBuffer {
     }
     /// Write optical-black statistics blocks at every frame (see [`OpticalBlack`]).
     pub fn with_optical_black(mut self, blocks: OpticalBlack) -> Self {
-        self.optical_black = Some(blocks);
+        self.optical_black = Some(Box::new(blocks));
         self
     }
     fn retains(&self, o: u64, n: u8) -> bool {
@@ -186,7 +186,7 @@ impl InputBuffer {
                 }
             }
         }
-        if let Some(ob) = self.optical_black {
+        if let Some(ob) = self.optical_black.as_deref() {
             let statistics = self
                 .statistics
                 .as_ref()

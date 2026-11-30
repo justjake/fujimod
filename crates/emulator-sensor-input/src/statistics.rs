@@ -589,7 +589,7 @@ pub struct Statistics {
     cell_samples: Option<u32>,
     /// The sensor whose still read-out frames sum cells of another size, and that size
     /// ([`Statistics::with_still_cells`]).
-    still_cells: Option<(crate::sensor::Sensor, u32)>,
+    still_cells: Option<(Arc<Mutex<crate::sensor::SensorState>>, u32)>,
 }
 impl Statistics {
     /// Statistics whose SRAM is plain guest memory rather than a device window.
@@ -668,7 +668,7 @@ impl Statistics {
     /// 129 / 63 as many samples a cell. Cells of the live count leave the still statistics
     /// at under half their level, and the capture's white balance misjudges the scene.
     pub fn with_still_cells(mut self, sensor: crate::sensor::Sensor, samples: u32) -> Self {
-        self.still_cells = Some((sensor, samples));
+        self.still_cells = Some((sensor.0, samples));
         self
     }
 
@@ -729,7 +729,7 @@ impl Statistics {
                 let mut scene = Scene::host(columns, rows, response)?;
                 if let Some(samples) = self.cell_samples {
                     scene.ae_cell_area = match &self.still_cells {
-                        Some((sensor, still)) if sensor.still_readout() => *still,
+                        Some((sensor, still)) if sensor.lock().unwrap().still_readout => *still,
                         _ => samples,
                     };
                 }
