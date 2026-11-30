@@ -303,7 +303,10 @@ impl Board {
             }
             #[cfg(not(target_os = "emscripten"))]
             {
+                // Keep clock writes and gated accesses on the board bus so
+                // they share the ordinary dispatch order and fault ledger.
                 host_devices = state.bus.loop_window()
+                    && !state.bus.has_clock_gates()
                     && state.device_guard.is_none()
                     && !state.memory.watching_writes();
                 if host_devices {
@@ -1116,20 +1119,15 @@ mod tests {
             assert_eq!(observed, [7]);
             self.0.lock().unwrap().extend([cx.now(), token]);
         }
+        fn mmio_clock_ready(&self, _: u64, _: u64) -> bool {
+            false
+        }
     }
 
-    #[test]
-    fn fixed_window_uses_accessor_time_and_drains_events_in_time_order() {
+    const PORT: u64 = 0x8000;
+
+    fn fixed_window_board(bus: Bus) -> Board {
         use factory::{Graph, MemoryMap, Options, Peripheral, Processor, Ram};
-        const PORT: u64 = 0x8000;
-        let samples = Arc::new(Mutex::new(Vec::new()));
-        let mut bus = Bus::new(bus::Mode::Strict);
-        bus.register(
-            PORT,
-            4096,
-            Box::new(Probe(samples.clone(), std::thread::current().id())),
-        )
-        .unwrap();
         let mut board = Graph {
             processors: (0..2)
                 .map(|_| Processor {
@@ -1186,6 +1184,20 @@ mod tests {
             set(board.cpu(core).unwrap(), Register::Pc, address).unwrap();
         }
         set(board.cpu(0).unwrap(), Register::X(1), PORT).unwrap();
+        board
+    }
+
+    #[test]
+    fn fixed_window_uses_accessor_time_and_drains_events_in_time_order() {
+        let samples = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = Bus::new(bus::Mode::Strict);
+        bus.register(
+            PORT,
+            4096,
+            Box::new(Probe(samples.clone(), std::thread::current().id())),
+        )
+        .unwrap();
+        let mut board = fixed_window_board(bus);
         board.run_until(100, 8).unwrap();
         let samples = samples.lock().unwrap();
         assert!((1..=3).contains(&samples[0]));
@@ -1265,6 +1277,43 @@ mod tests {
         assert_eq!(scalar(board.cpu(0).unwrap(), Register::X(0)).unwrap(), 1);
         assert!(board.state.borrow().waiting_event[0]);
         assert!(board.state.borrow().events[1]);
+    }
+
+    #[test]
+    fn fixed_window_records_an_unclocked_write_and_stops_the_core() {
+        use fujimod_emulator_devices::graph::{ClockGate, DeviceGraph, Mapping};
+
+        let samples = Arc::new(Mutex::new(Vec::new()));
+        let mut graph = DeviceGraph::new();
+        let target = graph
+            .register(
+                PORT,
+                4096,
+                Box::new(Probe(samples.clone(), std::thread::current().id())),
+            )
+            .unwrap();
+        graph
+            .gate_mmio(
+                target,
+                ClockGate {
+                    block: "test port".into(),
+                    mapping: Mapping {
+                        base: PORT,
+                        size: 4096,
+                    },
+                    stall: true,
+                },
+            )
+            .unwrap();
+        let bus = Bus::from_graph_one_bus(bus::Mode::Strict, graph).unwrap();
+        let mut board = fixed_window_board(bus);
+        let error = board.run_until(100, 8).unwrap_err();
+        assert!(error.contains("test port is unclocked"), "{error}");
+        let faults = board.clock_faults().unwrap();
+        assert_eq!(faults.len(), 1);
+        assert_eq!(faults[0]["address"], PORT);
+        assert_eq!(faults[0]["write"], true);
+        assert!(samples.lock().unwrap().is_empty());
     }
 
     #[cfg(feature = "dynarmic")]
