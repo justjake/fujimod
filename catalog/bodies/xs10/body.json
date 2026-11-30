@@ -101,6 +101,23 @@
         },
         "jedec_id": 2145056
       },
+      "gpio_interrupts": {
+        "basis": "Emulated X-S10 3.11 enables GIC 167 and 168 on CPU 0. GPIO 0.0 and 0.1 are released high at reset. With the two active-low routes, stock scanner rows 4 (S1) and 5 (S2) follow half press, full press, and release. Verified in stock REC with virtual SDHC.",
+        "routes": [
+          {
+            "port": 0,
+            "pin": 0,
+            "line": 167,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 1,
+            "line": 168,
+            "active_high": false
+          }
+        ]
+      },
       "spi_inputs": {
         "1": {
           "basis": "Declared catalog input.",
