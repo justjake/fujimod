@@ -195,7 +195,7 @@ Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`tr
         id: 'start',
         title: 'Get started',
         content: `
-Declare the state boxes in a common footprint. Include \`Morph.h\` and draw the contents of each state in \`draw_state\`. The caller keeps the selected state and updates it when a trigger calls \`on_request\`.
+Position the states in a common footprint. Give each state explicit dimensions or set an axis to zero to fit its content. Include \`Morph.h\` and draw the contents of each state in \`draw_state\`. The caller keeps the selected state and updates it when a trigger calls \`on_request\`.
 
 \`\`\`c
 static const struct Focal_FluidMorphState states[] = {
@@ -259,7 +259,7 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
         content: `
 | Field | Description |
 | --- | --- |
-| \`states\`, \`state_count\`, \`state\` | Stable list of state boxes and the selected index. |
+| \`states\`, \`state_count\`, \`state\` | Stable list of state positions and sizes and the selected index. A zero width or height fits that axis to content. |
 | \`width\`, \`height\` | The footprint shared by all state boxes. |
 | \`grow\`, \`shrink\` | Spring overrides. Leave a channel's duration at zero to use the default. |
 | \`on_start\`, \`on_progress\`, \`on_rest\` | Observe departures, each frame, and arrival. |
@@ -273,7 +273,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'api',
         title: 'API',
         content:
-          'Declare the keyed component with the desired `state` each pass. Change a box to update its destination during flight. Supply a longer state list to add a destination. When removing a state, switch away first and preserve the indices of states still in use. Focal stops the animation when the component leaves the layout.',
+          'Declare the keyed component with the desired `state` each pass. Change a box or resize fitted content to update the destination during flight. Supply a longer state list to add a destination. When removing a state, switch away first and preserve the indices of states still in use. Focal stops the animation when the component leaves the layout.',
       },
       {
         id: 'parts',
@@ -291,7 +291,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'composition',
         title: 'Composition',
         content:
-          'Use ordinary Focal layers and controls in `draw_state`. Put an element in `draw_match` when it should travel between two boxes. Its callback draws in the part’s current animated box. Supply a zero-size match in a state that omits the part.',
+          'Use ordinary Focal layers and controls in `draw_state`. Content must participate in normal layout along an axis it sizes. Morph measures a fitted destination before it becomes visible. Put side effects in the lifecycle callbacks. Put an element in `draw_match` when it should travel between two boxes. Its callback draws in the part’s current animated box. Supply a zero-size match in a state that omits the part.',
       },
       {
         id: 'hook',
@@ -334,7 +334,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'limitations',
         title: 'Limitations',
         content:
-          'State boxes use local Focal coordinates and a uniform circular radius per state. Automatic measuring, independent corner shapes, departure blur, and automatic glass group membership remain open.',
+          'State positions and shared-element boxes use local Focal coordinates. Each state uses a uniform circular radius. Measuring shared-element boxes, independent corner shapes, departure blur, and automatic glass group membership remain open.',
       },
     ],
     api: [{ name: 'Morph', component: 'fluid-morph' }],
