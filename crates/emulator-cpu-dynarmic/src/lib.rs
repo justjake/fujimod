@@ -6550,6 +6550,54 @@ mod tests {
             assert_eq!(nearest, 1.0f32.to_bits());
             assert_eq!(upward, 1.0f32.to_bits() + 2);
         }
+
+        #[cfg(target_arch = "x86_64")]
+        {
+            let read_mxcsr = || {
+                let mut value = 0u32;
+                let pointer: *mut u32 = &mut value;
+                unsafe { std::arch::asm!("stmxcsr dword ptr [{p}]", p = in(reg) pointer) };
+                value
+            };
+            let write_mxcsr = |value: u32| {
+                let pointer: *const u32 = &value;
+                unsafe { std::arch::asm!("ldmxcsr dword ptr [{p}]", p = in(reg) pointer) };
+            };
+            let saved = read_mxcsr();
+            // Exceptions masked, no flags and rounding upwards: the guest's
+            // MXCSR for an FPSCR that only selects round towards plus infinity.
+            let host = 0x5f80;
+            let round_up = 1 << 22;
+            cpu.write_register(arm::CORE[0], &1.0f32.to_bits().to_le_bytes())
+                .unwrap();
+            cpu.write_register(arm::CORE[1], &0x3380_0000u32.to_le_bytes())
+                .unwrap(); // Half an ULP at 1.0.
+            // Translating the blocks first keeps the translator's own flags
+            // out of the host MXCSR that the runs below start with.
+            unsafe { ffi::dynarmic_set_fpscr(cpu.inst, round_up) };
+            run(0x1000, 5).unwrap();
+            unsafe { ffi::dynarmic_set_fpscr(cpu.inst, 0) };
+            write_mxcsr(host);
+            let different_modes = run(0x1000, 5);
+            let different_host = read_mxcsr();
+            let nearest = unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) };
+            unsafe { ffi::dynarmic_set_fpscr(cpu.inst, round_up) };
+            write_mxcsr(host);
+            let equal_modes = run(0x1000, 5);
+            let equal_host = read_mxcsr();
+            let upward = unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) };
+            let fpscr = unsafe { ffi::dynarmic_get_fpscr(cpu.inst) };
+            write_mxcsr(saved);
+            different_modes.unwrap();
+            equal_modes.unwrap();
+            assert_eq!(different_host, host);
+            assert_eq!(equal_host, host);
+            assert_eq!(nearest, 1.0f32.to_bits());
+            assert_eq!(upward, 1.0f32.to_bits() + 2);
+            // The guest records the inexact sum, but the host's MXCSR keeps
+            // no flag from it.
+            assert_ne!(fpscr & 0x10, 0);
+        }
     }
 
     #[test]
