@@ -1019,8 +1019,8 @@ impl State {
     ) -> Result<(), String> {
         effects.retain(|(_, effect)| match *effect {
             parallel_bus::Effect::Existing(_) => false,
-            parallel_bus::Effect::Consumed(sequence) => {
-                self.timeline.cancel_event(sequence);
+            parallel_bus::Effect::Consumed(event) => {
+                self.timeline.cancel_known_event(event);
                 false
             }
             _ => true,

@@ -335,7 +335,7 @@ impl Window {
         earliest.store(next.map_or(u64::MAX, |(at, _, _)| at), Ordering::Release);
         let (at, index, token) = next.filter(|(at, _, _)| *at <= tick)?;
         if let Some((_, Effect::Existing(event))) = pending.effects[index].take() {
-            pending.push(at, Effect::Consumed(event.sequence));
+            pending.push(at, Effect::Consumed(event));
         }
         Some((at, token))
     }
@@ -501,7 +501,7 @@ fn access_outcome(cx: &mut Cx<'_>) -> Result<(), String> {
 pub(super) enum Effect {
     Schedule { device: usize, at: u64, token: u64 },
     Existing(Event),
-    Consumed(u64),
+    Consumed(Event),
     SpiLevel(u32, bool),
     SpiPulse(u32),
     CoreLevel(usize, u32, bool),
