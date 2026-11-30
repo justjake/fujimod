@@ -2229,6 +2229,14 @@ pub(super) fn assemble(
             scene_input,
             browser.is_some(),
         )?;
+        if rule.name == "display_timing"
+            && let Some(ticks) = configuration
+                .preset
+                .as_ref()
+                .and_then(|p| p.factory_options.display_frame_ticks)
+        {
+            recipe["options"]["frame_ticks"] = json!(ticks);
+        }
         if inputs.usb.connected
             && let Some(body) = board(selection)
         {

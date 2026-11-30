@@ -1198,6 +1198,29 @@ fn statistics_dma_uses_its_selected_latency_instead_of_the_scene_frame_period() 
 mod output_timing;
 
 #[test]
+fn x70_display_profile_changes_only_the_display_clock() {
+    let base = prepare("x70-110", &[]).unwrap();
+    let fast = prepare("x70-110", &["x70-110-display-60hz".into()]).unwrap();
+    assert_eq!(
+        model(&base, "display_timing")["options"]["frame_ticks"],
+        400_000
+    );
+    assert_eq!(
+        model(&fast, "display_timing")["options"]["frame_ticks"],
+        200_000
+    );
+    for name in [
+        "live_frames",
+        "image_input",
+        "image_output_0",
+        "image_output_1",
+        "statistics",
+    ] {
+        assert_eq!(model(&fast, name), model(&base, name), "{name}");
+    }
+}
+
+#[test]
 fn exr2_image_transfer_maps_cpu_pages_and_keeps_device_register_bounds() {
     // The image-transfer block occupies 32 bytes, smaller than a CPU page.
     let prepared = crate::prepare("x70-110-rec", &[]).unwrap();
