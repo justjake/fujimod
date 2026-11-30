@@ -142,6 +142,40 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
 ];
 
+export interface TourFollowState {
+  readonly idx: number;
+  /** Step whose scene the viewer entered by their own key presses. */
+  readonly active: TourStepId | null;
+}
+
+/** Keep the tour bar on the step the viewer is working on.
+ *
+ * Entering a step's scene shows that step, even out of order. Leaving the
+ * scene of a finished step moves on to the next unfinished one. Steps that
+ * stay satisfied (a soft-reject, a changed theme) do not hold the bar. */
+export function followTour(
+  prev: UiSnapshot,
+  next: UiSnapshot,
+  state: TourFollowState,
+  done: readonly TourStepId[],
+): TourFollowState {
+  const cur = TOUR_STEPS[state.idx] ?? TOUR_STEPS[0];
+  const entered = TOUR_STEPS.filter((step) => step.done(next) && !step.done(prev));
+  if (entered.some((step) => step.id === cur.id)) return { idx: state.idx, active: cur.id };
+  if (entered.length) {
+    const step = entered[0];
+    return { idx: TOUR_STEPS.indexOf(step), active: step.id };
+  }
+  if (state.active === cur.id && done.includes(cur.id) && !cur.done(next)) {
+    for (let k = 1; k < TOUR_STEPS.length; k++) {
+      const idx = (state.idx + k) % TOUR_STEPS.length;
+      if (!done.includes(TOUR_STEPS[idx].id)) return { idx, active: null };
+    }
+    return { idx: state.idx, active: null };
+  }
+  return state;
+}
+
 export function hintSlotKey(id: HintSlotId, snap: UiSnapshot): KeyCode {
   switch (id) {
     case 'lr':

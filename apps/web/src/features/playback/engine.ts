@@ -372,7 +372,7 @@ export class PlaybackEngine {
   private tipOnce(id: string, msg: string): void {
     if (this.seenTips.has(id)) return;
     this.seenTips.add(id);
-    this.toast(msg);
+    this.toast(msg, 2800);
   }
 
   private emit(): void {
@@ -731,7 +731,7 @@ export class PlaybackEngine {
 
   /* ---------- toast ---------- */
 
-  toast(text: string): void {
+  toast(text: string, ms = 1350): void {
     this.toastSeq++;
     if (!this.toastEl) return;
     this.toastEl.textContent = text;
@@ -739,7 +739,7 @@ export class PlaybackEngine {
     if (this.toastTimer) clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.toastEl?.classList.remove('show');
-    }, 1350);
+    }, ms);
   }
 
   clearToast(): void {
@@ -2489,7 +2489,7 @@ export class PlaybackEngine {
       const x = (i % 4) * 173;
       const yy = Math.floor(i / 4) * 119;
       h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}${f.rejected ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.45)"></div>' : ''}</div>
-        <div style="position:absolute;left:6px;bottom:5px;font-size:16px;text-shadow:0 1px 2px #000,0 0 3px #000">${String(f.no).padStart(4, '0')}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}</div>
+        <div class="fnum">${String(f.no).padStart(4, '0')}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}</div>
         ${f === key ? `<div style="position:absolute;left:6px;top:6px" class="badge">${ICONS.key()}<span>KEY</span></div>` : ''}
         <div style="position:absolute;right:6px;top:6px">${f.rejected ? `<span class="rej">${ICONS.x()}</span>` : f.picked ? `<span class="pick">${ICONS.check()}</span>` : '<div class="open"></div>'}</div>
         </div>`;
@@ -2732,7 +2732,7 @@ export class PlaybackEngine {
       const x = (i % 4) * 173;
       const yy = Math.floor(i / 4) * 119;
       h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}<div style="position:absolute;inset:0;background:rgba(0,0,0,.35)"></div></div>
-        <div style="position:absolute;left:6px;bottom:5px;font-size:16px;text-shadow:0 1px 2px #000">${String(f.no).padStart(4, '0')}</div>
+        <div class="fnum">${String(f.no).padStart(4, '0')}</div>
         <div style="position:absolute;right:6px;top:6px"><span class="rej">${ICONS.x()}</span></div></div>`;
     });
     h += this.ringAt(
