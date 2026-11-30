@@ -5448,7 +5448,7 @@ unsafe fn before(pc: u64, _: u32, data: *mut c_void) {
             fujimod_emulator_cpu::Model::Arm926EjS | fujimod_emulator_cpu::Model::Arm946Es
         ) {
             let cpsr = scalar(cpu, fujimod_emulator_cpu::arm::CPSR)? as u32;
-            if cpsr & 0x20 == 0 {
+            if cpsr & 0x20 == 0 && cpsr & 0x1f != 0x10 {
                 let mut bytes = [0; 4];
                 cpu.read_virtual(pc, Access::Fetch, &mut bytes)?;
                 if fujimod_emulator_cpu::armv5::is_wfi(u32::from_le_bytes(bytes), cpsr) {

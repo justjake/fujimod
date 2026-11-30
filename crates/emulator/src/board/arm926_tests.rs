@@ -152,3 +152,12 @@ fn arm946_mpu_region_programming_and_irq_wakeup_execute_in_the_guest() {
     assert_eq!(reg(&board, Register::Arm32(ArmRegister::R(1))), 1);
     assert_eq!(cpsr(&board) & 0x1f, 0x13);
 }
+
+#[test]
+fn arm9_user_mode_cannot_execute_privileged_cp15_wfi() {
+    for model in [Model::Arm926EjS, Model::Arm946Es] {
+        let mut board = arm9(model, &[MCR_WFI, MOV_R1_1, LOOP], 0x10, false);
+        assert!(board.run_until(8, QUANTUM).is_err());
+        assert_eq!(reg(&board, Register::Arm32(ArmRegister::R(1))), 0);
+    }
+}
