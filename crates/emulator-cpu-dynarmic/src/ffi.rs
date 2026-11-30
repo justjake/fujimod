@@ -23,6 +23,7 @@ pub enum ThumbBatchInstruction {
     Observe,
     SingleAccess,
     MultiAccess,
+    SystemRead,
 }
 
 // Layout shared with Dynarmic's ARM64 TimedRead32Cache.
@@ -56,6 +57,13 @@ impl DynarmicDirectRead {
 }
 
 #[repr(C)]
+pub struct DynarmicMProfileRegisters {
+    pub ipsr: *const u32,
+    pub control: *const u32,
+    pub primask: *const u32,
+}
+
+#[repr(C)]
 pub struct DynarmicCallbacks {
     pub user_data: *mut c_void,
     pub inline_read32: *mut DynarmicDirectRead,
@@ -63,6 +71,7 @@ pub struct DynarmicCallbacks {
     pub thumb_batch_instruction: unsafe extern "C" fn(*mut c_void, u32) -> ThumbBatchInstruction,
     pub guard_transfer: unsafe extern "C" fn(*mut c_void, u32, u32),
     pub guard_thumb_transfer: unsafe extern "C" fn(*mut c_void, u32, u32),
+    pub mprofile_registers: DynarmicMProfileRegisters,
     pub read_code: unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> bool,
     pub read: unsafe extern "C" fn(*mut c_void, u32, u32) -> u64,
     pub timed_read32: unsafe extern "C" fn(*mut c_void, u32, u64) -> u32,

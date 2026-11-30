@@ -26,7 +26,14 @@ typedef enum ThumbBatchInstruction {
     THUMB_BATCH_OBSERVE,
     THUMB_BATCH_SINGLE_ACCESS,
     THUMB_BATCH_MULTI_ACCESS,
+    THUMB_BATCH_SYSTEM_READ,
 } ThumbBatchInstruction;
+
+typedef struct {
+    const uint32_t* ipsr;
+    const uint32_t* control;
+    const uint32_t* primask;
+} DynarmicMProfileRegisters;
 
 typedef struct DynarmicCallbacks {
     void* user_data;
@@ -35,6 +42,7 @@ typedef struct DynarmicCallbacks {
     ThumbBatchInstruction (*thumb_batch_instruction)(void*, uint32_t);
     void (*guard_transfer)(void*, uint32_t, uint32_t);
     void (*guard_thumb_transfer)(void*, uint32_t, uint32_t);
+    DynarmicMProfileRegisters mprofile_registers;
     bool (*read_code)(void*, uint32_t, uint32_t*);
     uint64_t (*read)(void*, uint32_t, uint32_t);
     uint32_t (*timed_read32)(void*, uint32_t, uint64_t);

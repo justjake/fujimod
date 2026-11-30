@@ -264,6 +264,27 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
                 instruction |= static_cast<uint32_t>(second) << 16;
             }
             const auto kind = callbacks.thumb_batch_instruction(callbacks.user_data, instruction);
+            if (kind == THUMB_BATCH_SYSTEM_READ) {
+                if (!entry || ir.current_location.IT().IsInITBlock()) return end_block();
+                const auto ipsr = ir.LoadHostU32(callbacks.mprofile_registers.ipsr);
+                const auto system = static_cast<uint8_t>(instruction >> 16);
+                auto value = ipsr;
+                if (system == 16) {
+                    const auto control = ir.LoadHostU32(callbacks.mprofile_registers.control);
+                    const auto primask = ir.LoadHostU32(callbacks.mprofile_registers.primask);
+                    const auto unprivileged = ir.And(control, ir.Imm32(1));
+                    // The sign bit of x | -x is set exactly when x is nonzero.
+                    const auto handler = ir.LogicalShiftRight(
+                        Dynarmic::IR::U32{ir.Or(ipsr, ir.Sub(ir.Imm32(0), ipsr))}, ir.Imm8(31), ir.Imm1(0)).result;
+                    const auto visible = ir.Or(ir.Eor(unprivileged, ir.Imm32(1)), handler);
+                    value = ir.And(primask, visible);
+                }
+                ir.SetRegister(static_cast<Reg>((instruction >> 24) & 15), value);
+                ir.current_location = ir.current_location.AdvancePC(4);
+                ir.block.CycleCount()++;
+                ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
+                return false;
+            }
             const bool multiple = kind == THUMB_BATCH_MULTI_ACCESS;
             const bool access = multiple || kind == THUMB_BATCH_SINGLE_ACCESS;
             if (kind == THUMB_BATCH_OBSERVE || (access && !entry)
