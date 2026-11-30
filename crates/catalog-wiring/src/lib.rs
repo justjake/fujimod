@@ -1399,4 +1399,27 @@ mod tests {
         assert!(menu.calibration.is_some());
         assert_eq!(super::analog_key(&selection, "NOT_A_KEY").unwrap(), None);
     }
+
+    #[test]
+    fn xt20_ladder_keys_resolve_to_configuration_bands_on_adc_channel_3() {
+        use fujimod_catalog_controls::{AdcInterval, facts::ConfigurationLocation};
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        for name in ["UP", "DOWN", "LEFT", "RIGHT", "EXE_M", "K_Q", "DISP_B"] {
+            let key = super::analog_key(&selection, name).unwrap().unwrap();
+            assert_eq!(key.channel, 3, "{name}");
+            assert!(
+                matches!(key.band, AdcInterval::ConfigurationU16 { .. }),
+                "{name}"
+            );
+            assert_eq!(key.analog_levels, 1024, "{name}");
+            assert_eq!(
+                key.calibration,
+                Some(ConfigurationLocation::Pointer { address: 0xffb164 }),
+                "{name}"
+            );
+        }
+    }
 }

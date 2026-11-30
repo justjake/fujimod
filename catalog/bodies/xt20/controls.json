@@ -39,6 +39,7 @@
       250
     ]
   },
+  "analog_levels": 1024,
   "boot": {
     "sd": {
       "usb": false,
@@ -222,6 +223,9 @@
       "location": "rear",
       "manual_page": 16,
       "face": "DISP/BACK",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Control indicators in the viewfinder and LCD monitor; go back from menus.",
@@ -640,6 +644,9 @@
       "location": "rear",
       "manual_page": 20,
       "face": "MENU/OK",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Display menus or confirm the selected item.",
@@ -705,6 +712,9 @@
       "location": "rear",
       "manual_page": 243,
       "face": "Q",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Open the quick menu.",
@@ -754,6 +764,9 @@
       "location": "rear",
       "manual_page": 248,
       "short_name": "DOWN",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Move the selection down; Fn5 is assigned to focus-frame selection by default.",
@@ -771,6 +784,9 @@
       "location": "rear",
       "manual_page": 248,
       "short_name": "LEFT",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Move the selection left; Fn3 is assigned to film simulation by default.",
@@ -788,6 +804,9 @@
       "location": "rear",
       "manual_page": 248,
       "short_name": "RIGHT",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Move the selection right; Fn4 is assigned to flash mode by default.",
@@ -805,6 +824,9 @@
       "location": "rear",
       "manual_page": 248,
       "short_name": "UP",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Move the selection up; Fn2 is assigned to AF mode by default.",

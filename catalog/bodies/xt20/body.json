@@ -826,6 +826,16 @@
       "kind": "control"
     },
     {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
       "id": "controls-adc-4",
       "kind": "control",
       "signals": [
