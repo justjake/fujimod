@@ -55,6 +55,21 @@ fn successors(
     }
 }
 
+/// Possible native continuations for an instruction with only local effects.
+pub fn local_successors(address: u64, word: u32) -> Option<[Option<u64>; 2]> {
+    // Keep calls and returns outside this region, even when the link is known.
+    if word & 0xfc00_0000 == 0x9400_0000 {
+        return None;
+    }
+    if matches!(word & !31, 0xd508_7640 | 0xd508_7a40 | 0xd508_7e40)
+        || matches!(word, 0xd503_3fdf | 0xd503_3f9f)
+        || matches!(word & !31, 0xd539_0020 | 0xd539_0000 | 0xd51a_0000)
+    {
+        return Some([Some(address.wrapping_add(4)), None]);
+    }
+    successors(address, word, None).map(|targets| targets.map(|target| target.map(|(pc, _)| pc)))
+}
+
 /// Whether a processor that enters the load at `pc` and comes back to it
 /// exactly `steps` instruction entries later, with link register `lr` at the
 /// load, can only have executed register computation and branches in
@@ -122,6 +137,28 @@ mod tests {
     }
     const LDR_W0_X0: u32 = 0xb940_0000;
     const RET: u32 = 0xd65f_03c0;
+    #[test]
+    fn a_local_cache_region_stops_before_shared_accesses_and_calls() {
+        let pc = 0x100;
+        // DC CSW, DSB ISH, CBNZ W0 back to 0x100.
+        assert_eq!(local_successors(pc, 0xd508_7a40), Some([Some(0x104), None]));
+        assert_eq!(local_successors(pc, 0xd503_3f9f), Some([Some(0x104), None]));
+        assert_eq!(
+            local_successors(0x108, 0x35ff_ffc0),
+            Some([Some(0x10c), Some(pc)])
+        );
+        // LDR, STR, BL, RET, MSR ICC_SGI1R_EL1.
+        for word in [
+            0xb940_0020,
+            0xb900_0020,
+            0x9400_0004,
+            0xd65f_03c0,
+            0xd518_cba0,
+        ] {
+            assert_eq!(local_successors(pc, word), None, "{word:#x}");
+        }
+    }
+
     #[test]
     fn a_round_through_a_read_helper_is_pure() {
         // 0x100: mov x0,x19; bl 0x200; tst w0,#1; b.eq 0x100; mov w0,#0; nop.

@@ -251,9 +251,14 @@ impl RunStart {
         self.closed.load(Ordering::Acquire)
     }
 
+    /// Close the group and release any worker waiting to start.
     /// Returns true for the participant that closes the group.
     pub fn close(&self) -> bool {
-        !self.closed.swap(true, Ordering::AcqRel)
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        self.release();
+        true
     }
 
     /// Release admitted runs if another participant could not start.
@@ -280,6 +285,22 @@ mod run_wakeup_tests {
         assert!(result.recv_timeout(Duration::from_millis(10)).is_err());
         cohort.release();
         result.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn closing_releases_an_incomplete_native_cohort() {
+        let cohort = Arc::new(RunStart::new(2));
+        let member = cohort.clone();
+        let (finished, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            member.arrive();
+            finished.send(member.closed()).unwrap();
+        });
+
+        assert!(cohort.close());
+        assert!(result.recv_timeout(Duration::from_secs(2)).unwrap());
+        assert!(!cohort.close());
         worker.join().unwrap();
     }
 

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 // Give each runnable A-profile processor short, nonoverlapping grants while
 // that hardware work is live.
 const SOFTWARE_INTERRUPT_GRANT: u64 = 256;
+const NATIVE_MULTICAST_WINDOW_ENTRIES: u64 = 2_048;
 
 #[derive(Clone, Copy)]
 pub(super) struct WindowTicks {
@@ -528,6 +529,13 @@ impl Board {
                     WindowRun::Coordinated(start.clone())
                 } else {
                     WindowRun::Independent
+                };
+                // Bound the A53 instructions admitted during multicast work.
+                // Other native windows use the backend's execution clock.
+                let budget = if matches!(&admission, WindowRun::Coordinated(_)) {
+                    budget.min(NATIVE_MULTICAST_WINDOW_ENTRIES)
+                } else {
+                    budget
                 };
                 let clock = match epoch.clock(core) {
                     Ok(clock) => clock,

@@ -216,9 +216,13 @@ const SYSTEM: &[u16] = &[
     0xc080, 0xc082, 0xc100, 0xc101, 0xc102, 0xc200, 0xc201, 0xc208, 0xc288, 0xc289, 0xc290, 0xc300,
     0xc3a0, 0xc510, 0xc518, 0xc600, 0xc681, 0xc684, 0xc708, 0xd000, 0xde82, 0xde83, 0xe208,
 ];
+// Bound the work a core can do before another member can observe its stores.
+const MULTICAST_GRANT: u64 = 24;
+
 pub struct NativeCohort {
     pub start: Arc<RunStart>,
     members: Mutex<Vec<u64>>,
+    turns: Arc<RunCohort>,
 }
 
 impl NativeCohort {
@@ -226,11 +230,18 @@ impl NativeCohort {
         Self {
             start,
             members: Mutex::new(Vec::new()),
+            turns: Arc::default(),
         }
     }
 
     pub fn add(&self, cpu: u64) {
         self.members.lock().unwrap().push(cpu);
+    }
+
+    fn turn(&self, cpu: u64) -> RunTurn {
+        let members = self.members.lock().unwrap();
+        let member = members.iter().position(|&id| id == cpu).unwrap();
+        self.turns.turn(member, MULTICAST_GRANT)
     }
 
     fn close(&self) -> Result<(), String> {
@@ -264,7 +275,7 @@ pub struct Shared {
     pub budget_generation: AtomicU64,
     pub budget_shutdown: AtomicBool,
     pub budget_timer_kqueue: AtomicI32,
-    pub budget_lock: Mutex<Option<Arc<NativeCohort>>>,
+    pub budget_lock: Mutex<()>,
     /// The owner's guest-clock anchor for the next run. Interactive runs
     /// evaluate clocked device reads at anchor + executed time.
     pub guest_clock: Mutex<Option<(Clock, NonZeroU64)>>,
@@ -350,7 +361,7 @@ impl Default for Shared {
             budget_generation: AtomicU64::new(0),
             budget_shutdown: AtomicBool::new(false),
             budget_timer_kqueue: AtomicI32::new(-1),
-            budget_lock: Mutex::new(None),
+            budget_lock: Mutex::new(()),
             guest_clock: Mutex::new(None),
             fast_counters: Mutex::new(None),
             interrupt_pins: Arc::default(),
@@ -446,13 +457,9 @@ impl Drop for BudgetTimer {
 pub struct BudgetRun(Arc<Shared>);
 
 impl BudgetRun {
-    fn start(
-        shared: Arc<Shared>,
-        scale: u64,
-        cohort: Option<Arc<NativeCohort>>,
-    ) -> Result<Self, String> {
+    pub fn start(shared: Arc<Shared>, scale: u64) -> Result<Self, String> {
         {
-            let mut active_cohort = shared
+            let _guard = shared
                 .budget_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -468,7 +475,6 @@ impl BudgetRun {
                 guest_to_host_wait_ns(shared.limit.load(Ordering::Acquire), scale),
                 Ordering::Release,
             );
-            *active_cohort = cohort;
             shared.budget_active.store(true, Ordering::Release);
             shared.budget_generation.fetch_add(1, Ordering::AcqRel);
         }
@@ -487,7 +493,7 @@ impl BudgetRun {
 
 impl Drop for BudgetRun {
     fn drop(&mut self) {
-        let mut cohort = self
+        let _guard = self
             .0
             .budget_lock
             .lock()
@@ -496,7 +502,6 @@ impl Drop for BudgetRun {
         // shutdown wakes the timer to replace or remove any pending event.
         self.0.budget_active.store(false, Ordering::Release);
         self.0.budget_generation.fetch_add(1, Ordering::AcqRel);
-        *cohort = None;
     }
 }
 
@@ -548,16 +553,8 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
     let mut armed_generation = None;
     let mut fired_generation = None;
     loop {
-        let (
-            active,
-            generation,
-            limit_ns,
-            start_ticks,
-            deadline_reached,
-            shutting_down,
-            coordinated,
-        ) = {
-            let cohort = shared
+        let (active, generation, limit_ns, start_ticks, deadline_reached, shutting_down) = {
+            let _guard = shared
                 .budget_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -568,7 +565,6 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 shared.budget_start_ticks.load(Ordering::Acquire),
                 shared.deadline.load(Ordering::Acquire),
                 shared.budget_shutdown.load(Ordering::Acquire),
-                cohort.is_some(),
             )
         };
         if shutting_down {
@@ -601,9 +597,7 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 ident: generation,
                 filter: ffi::EVFILT_TIMER,
                 flags: ffi::EV_ADD | ffi::EV_ENABLE | ffi::EV_ONESHOT,
-                fflags: ffi::NOTE_MACHTIME
-                    | ffi::NOTE_ABSOLUTE
-                    | if coordinated { ffi::NOTE_CRITICAL } else { 0 },
+                fflags: ffi::NOTE_MACHTIME | ffi::NOTE_ABSOLUTE,
                 data: mach_deadline(start_ticks, limit_ns, timebase).min(i64::MAX as u64) as i64,
                 udata: std::ptr::null_mut(),
             };
@@ -659,7 +653,7 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 armed_generation = None;
                 fired_generation = Some(fired);
             }
-            let cohort = shared
+            let _guard = shared
                 .budget_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -669,12 +663,8 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 && !shared.deadline.load(Ordering::Acquire)
             {
                 shared.deadline.store(true, Ordering::Release);
-                if let Some(cohort) = &*cohort {
-                    let _ = cohort.close();
-                } else {
-                    unsafe {
-                        let _ = ffi::hv_vcpus_exit(&cpu, 1);
-                    }
+                unsafe {
+                    let _ = ffi::hv_vcpus_exit(&cpu, 1);
                 }
             }
         } else if ready_events
@@ -1312,7 +1302,20 @@ impl Processor {
                 self.set_sys(ffi::MDSCR, mdscr | 1)?;
                 self.run_exact(request, observe, events, commands)
             }
-            ExecutionPolicy::Interactive => self.run_interactive(request, start, events, commands),
+            ExecutionPolicy::Interactive => {
+                let result = self.run_interactive(request, start.clone(), events, commands);
+                // A finished worker cannot be readmitted in the same native cohort.
+                let Some(start) = start else {
+                    return result;
+                };
+                let closed = start.close();
+                let reset = self.disable_single_step();
+                result.and_then(|exit| {
+                    closed?;
+                    reset?;
+                    Ok(exit)
+                })
+            }
         }
     }
     /// Decode a data abort's instruction where the vCPU state lives, so the
@@ -2008,6 +2011,82 @@ impl Processor {
         self.vm.read(physical, &mut word).ok()?;
         Some(u32::from_le_bytes(word))
     }
+    // Execute CPU-local cache control natively while the grant excludes peer stores.
+    fn run_cache_region(&self, pc: u64, word: u32) -> Result<bool, String> {
+        if !matches!(word & !31, 0xd508_7640 | 0xd508_7a40 | 0xd508_7e40) {
+            return Ok(false);
+        }
+        let mut pending = vec![pc];
+        let mut visited = std::collections::BTreeSet::new();
+        let mut boundaries = Vec::new();
+        let mut backward_edge = false;
+        while let Some(at) = pending.pop() {
+            if !visited.insert(at) {
+                continue;
+            }
+            if visited.len() > 96 {
+                return Ok(false);
+            }
+            if let Some(next) = self
+                .instruction(at)
+                .and_then(|word| a64_round::local_successors(at, word))
+            {
+                for next in next.into_iter().flatten() {
+                    backward_edge |= next < at;
+                    pending.push(next);
+                }
+            } else {
+                boundaries.push(at);
+                if boundaries.len() > 4 {
+                    return Ok(false);
+                }
+            }
+        }
+        if boundaries.is_empty() || !backward_edge {
+            return Ok(false);
+        }
+        // The caller delivers pending IRQs in software before reading the
+        // entry PC. Native execution stops at a decoded control-flow boundary.
+        let pstate = self.reg(ffi::PSTATE)?;
+        let mdscr = self.sys(ffi::MDSCR)?;
+        let privilege = if pstate & 0x1f == 0 { 2 } else { 1 };
+        let mut saved = arrayvec::ArrayVec::<_, 4>::new();
+        for i in 0..boundaries.len() {
+            let id = 0x8004 + 8 * i as u16;
+            saved.push((id, self.sys(id)?, self.sys(id + 1)?));
+        }
+        let result = (|| {
+            for (&boundary, &(id, _, _)) in boundaries.iter().zip(&saved) {
+                self.set_sys(id, boundary)?;
+                self.set_sys(id + 1, 0x1e1 | (privilege << 1))?;
+            }
+            self.set_sys(ffi::MDSCR, (mdscr & !1) | (1 << 13) | (1 << 15))?;
+            self.shared.native_active.store(true, Ordering::Release);
+            let result = self.run_vcpu("run local cache region");
+            self.shared.native_active.store(false, Ordering::Release);
+            result?;
+            let at = self.reg(ffi::PC)?;
+            let exit = unsafe { *self.exit };
+            if exit.reason == 1 && exit.exception.syndrome >> 26 == 0x30 && boundaries.contains(&at)
+            {
+                return Ok(true);
+            }
+            if exit.reason == 0 {
+                return Ok(true);
+            }
+            Err(format!("HVF local cache region exit at {at:#x}: {exit:?}"))
+        })();
+        let restored = (|| {
+            self.set_sys(ffi::MDSCR, mdscr)?;
+            for (id, value, control) in saved {
+                self.set_sys(id, value)?;
+                self.set_sys(id + 1, control)?;
+            }
+            Ok(())
+        })();
+        result.and_then(|ran| restored.map(|()| ran))
+    }
+
     fn run_interactive(
         &mut self,
         request: Run,
@@ -2060,16 +2139,25 @@ impl Processor {
             .interactive_time_scale_override
             .unwrap_or(window_scale);
         self.disable_single_step()?;
-        if let Some(start) = &start {
-            start.start.arrive();
-        }
+        let turn = if let Some(cohort) = &start {
+            let mut turn = cohort.turn(self.cpu);
+            turn.join();
+            self.set_sys(ffi::MDSCR, self.sys(ffi::MDSCR)? | 1)?;
+            cohort.start.arrive();
+            Some(turn)
+        } else {
+            None
+        };
         let mut virtual_counter_offset = match (clock, counters) {
             (Some(clock), Some(counters)) => Some(self.anchor_virtual_counter(clock, counters)?),
             _ => None,
         };
         let started = self.interactive_time(use_worker_clock)?;
-        let _budget = BudgetRun::start(self.shared.clone(), scale, start.clone())
-            .map_err(ExecutionError::Backend)?;
+        let _budget = if turn.is_none() {
+            Some(BudgetRun::start(self.shared.clone(), scale).map_err(ExecutionError::Backend)?)
+        } else {
+            None
+        };
         loop {
             if self.shared.stop.load(Ordering::Acquire)
                 || start.as_ref().is_some_and(|cohort| cohort.start.closed())
@@ -2083,7 +2171,45 @@ impl Processor {
                 return Ok(Exit::Stopped);
             }
 
+            if let Some(turn) = &turn
+                && turn.credit(progress, 1) == 0
+            {
+                std::hint::spin_loop();
+                continue;
+            }
             self.deliver_interrupt()?;
+            if let Some(cohort) = &start {
+                let pc = self.reg(ffi::PC)?;
+                if let Some(word) = self.instruction(pc) {
+                    if self.run_cache_region(pc, word)? {
+                        progress += 1;
+                        self.shared.progress.store(progress, Ordering::Relaxed);
+                        continue;
+                    }
+                    if let Some(exclusive) =
+                        arm64::decode_exclusive(word).map_err(ExecutionError::InvalidInstruction)?
+                    {
+                        let event = self.exclusive(pc, exclusive)?;
+                        progress += 1;
+                        self.shared.progress.store(progress, Ordering::Relaxed);
+                        if let Some(event) = event {
+                            cohort.close()?;
+                            self.send_event(events, event, "HVF code write owner disconnected")?;
+                            self.paused(commands)?;
+                        }
+                        continue;
+                    }
+                    if word & 0xffff_f0ff == 0xd503_305f {
+                        self.vm.clear_exclusive(self.monitor);
+                        self.set_reg(ffi::PC, pc.wrapping_add(4))?;
+                        progress += 1;
+                        self.shared.progress.store(progress, Ordering::Relaxed);
+                        continue;
+                    }
+                    self.observe_native_write(word, pc)?;
+                }
+                self.set_reg(ffi::PSTATE, self.reg(ffi::PSTATE)? | (1 << 21))?;
+            }
             self.shared.native_active.store(true, Ordering::Release);
             if self.shared.stop.load(Ordering::Acquire)
                 || start.as_ref().is_some_and(|cohort| cohort.start.closed())
@@ -2100,9 +2226,17 @@ impl Processor {
                 self.virtual_counter_floor =
                     unsafe { ffi::mach_absolute_time() }.wrapping_sub(offset);
             }
-            progress =
-                self.update_interactive_progress(started, scale, skipped, use_worker_clock)?;
             let exit = unsafe { *self.exit };
+            if turn.is_some() {
+                if exit.reason == 1 {
+                    progress += 1;
+                    self.shared.progress.store(progress, Ordering::Relaxed);
+                }
+                self.set_reg(ffi::PSTATE, self.reg(ffi::PSTATE)? & !(1 << 21))?;
+            } else {
+                progress =
+                    self.update_interactive_progress(started, scale, skipped, use_worker_clock)?;
+            }
             if self.shared.stop.load(Ordering::Acquire)
                 || start.as_ref().is_some_and(|cohort| cohort.start.closed())
             {
@@ -2217,7 +2351,7 @@ impl Processor {
                     if !handled {
                         return Ok(Exit::Trap(trap));
                     }
-                    if code_write {
+                    if code_write && turn.is_none() {
                         progress = self.update_interactive_progress(
                             started,
                             scale,
