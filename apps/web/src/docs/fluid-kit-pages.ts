@@ -140,7 +140,7 @@ Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`tr
 
 **Reduced motion.** Glass keeps its press highlight and stops swelling and stretching. Morph switches states immediately. You can also set \`reduced_motion\` on a pane or \`immediate\` on Morph directly.
 
-**Keyboard.** Focal routes activation to the focused control. Holding Enter or Space to drive the glass highlight is pending.
+**Keyboard.** Focus a glass control and hold Enter or Space to light its center. Release that key, or leave the preview window, to end the press. Glass with swell enabled also grows while the key is down.
 
 **Solid material.** Scope a persistent theme with \`FOCAL_THEME\` and set \`FOCAL_GLASS_TRANSLUCENCY | FOCAL_GLASS_BACKDROP\` in that theme’s \`disabled_glass_effects\` mask. Every pane and group inside that theme uses the solid material.
 `,
