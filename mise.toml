@@ -78,6 +78,10 @@ run = "cargo test --doc --workspace --exclude fujimod-emulator-gui-app --all-fea
 description = "CI: build the Rust tests once with the ci profile into an archive the shards run"
 run = "mkdir -p target/nextest && cargo nextest archive --cargo-profile ci --workspace --exclude fujimod-emulator-gui-app --all-features --locked --archive-file target/nextest/rust-tests.tar.zst"
 
+[tasks.emulator-build]
+description = "Build the native emulator with Rust PGO on Linux or macOS"
+run = "python scripts/emulator_build.py"
+
 [tasks.emulator-gui-build]
 description = "Build the emulator GUI frontend the desktop crate embeds at compile time"
 run = "pnpm --filter @fujimod/emulator-gui run build"

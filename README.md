@@ -74,11 +74,15 @@ CI fails when the crate is out of date. `fujimod-unicorn-sys` compiles the
 Unicorn C archive with no features, so every feature set, test and binary of
 the CPU backend shares one archive per profile.
 
-Development uses two profiles: `cargo nextest run` and `cargo test` build the default debug profile,
-and every optimized local build (`--release`, `scripts/python_extension.py`,
-the emulator worker) shares `release`, which rebuilds in seconds: FujiMod
+`cargo nextest run` and `cargo test` build the default debug profile.
+Fast optimized development builds (`--release`, `scripts/python_extension.py`,
+the emulator worker) share `release`, which rebuilds in seconds: FujiMod
 crates at opt-level 2 without LTO, incremental, with dependencies fully
 optimized. `--profile release-web` adds ThinLTO for the web emulator and web wheels; it runs about 5% faster and links for about 40 seconds longer. CI builds its tests with `ci`, which differs from the debug profile only in debug info and incremental state.
+
+`mise run emulator-build` builds the native emulator with ThinLTO and Rust PGO
+on Linux and macOS. See [the native emulator build](crates/emulator/README.md#build-on-linux-or-macos)
+for the local training input and output path.
 
 The core also builds for WebUSB. See the USB crate's
 [Wasm checks](crates/usb/README.md#wasm-core-checks) for the JS-runtime tests;
