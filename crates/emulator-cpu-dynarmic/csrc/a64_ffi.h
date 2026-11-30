@@ -12,6 +12,7 @@ typedef struct DynarmicA64 DynarmicA64;
 
 typedef struct {
     void* user_data;
+    void** read_pages;
     bool (*fetch)(void*, uint64_t address, uint32_t* word);
     bool (*read)(void*, uint64_t address, uint32_t bytes, uint64_t pc, uint64_t retired, uint64_t value[2]);
     bool (*write)(void*, uint64_t address, uint32_t bytes, uint64_t pc, uint64_t retired, const uint64_t value[2]);

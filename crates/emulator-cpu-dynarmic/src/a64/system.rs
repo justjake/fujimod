@@ -22,12 +22,13 @@ impl Core {
             self.clear_reservation()?;
         } else {
             match word {
-                0xd508751f | 0xd508871f => self.invalidate_code(None)?, // IC IALLU, TLBI VMALLE1
+                0xd508751f => self.invalidate_code(None)?,    // IC IALLU
+                0xd508871f => self.invalidate_translation()?, // TLBI VMALLE1
                 0xd508831f => {
                     // TLBI VMALLE1IS
                     let epoch = self.state.cluster.tlb_epoch.fetch_add(1, Ordering::AcqRel) + 1;
                     self.state.tlb_epoch.set(epoch);
-                    self.invalidate_code(None)?;
+                    self.invalidate_translation()?;
                 }
                 _ if word & 0xffd00000 == 0xd5100000 => {
                     let effect = self.execute_system_register(word)?;

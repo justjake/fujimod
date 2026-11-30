@@ -1,5 +1,6 @@
 //! A64 EL1 execution using Dynarmic and the board's physical address space.
 mod ffi;
+mod pages;
 mod system;
 
 use fujimod_emulator_cpu::{
@@ -59,6 +60,8 @@ struct State {
     cluster: Cluster,
     reservation: exclusive::Owner,
     tlb_epoch: Cell<u64>,
+    pages: pages::Translations,
+    permission_state: Cell<u64>,
 }
 
 impl State {
@@ -80,12 +83,31 @@ impl State {
         }
     }
 
-    fn physical(&self, address: u64, access: Access) -> Result<u64, String> {
-        self.translation().translate(address, access, |physical| {
+    fn walk(&self, address: u64, access: Access) -> Result<(u64, Option<u8>), String> {
+        self.translation().walk(address, access, |physical| {
             let mut bytes = [0; 8];
             self.read_phys(physical, &mut bytes)?;
             Ok(u64::from_le_bytes(bytes))
         })
+    }
+
+    fn resolve(&self, address: u64, access: Access) -> Result<(u64, Option<u8>), String> {
+        self.pages
+            .translate(address, access, || self.walk(address, access))
+    }
+
+    fn physical(&self, address: u64, access: Access) -> Result<u64, String> {
+        self.resolve(address, access).map(|(physical, _)| physical)
+    }
+
+    fn cache_ram_read(&self, address: u64, physical: u64, attribute: Option<u8>) {
+        let normal = attribute.is_some_and(|index| (self.control(MAIR) >> (index * 8)) & 0xf0 != 0);
+        if normal
+            && self.control(SCTLR) & 2 == 0
+            && let Ok((pointer, _)) = self.ram(physical & !0xfff, 0x1000, Some(Access::Read))
+        {
+            self.pages.allow_native_read(address, pointer);
+        }
     }
 
     fn ram(
@@ -149,7 +171,7 @@ impl State {
         let access = if write { Access::Write } else { Access::Read };
         // Preflight both halves of a page-crossing access before committing a store.
         let first = bytes.min((0x1000 - (address & 0xfff)) as usize);
-        let physical = self.physical(address, access)?;
+        let (physical, attribute) = self.resolve(address, access)?;
         if first != bytes {
             let second = self.physical(address.wrapping_add(first as u64), access)?;
             let (a, pa) = self.ram(physical, first, Some(access))?;
@@ -203,12 +225,13 @@ impl State {
             }
             return Ok(());
         }
-        let (pointer, physical) = self.ram(physical, bytes, Some(access))?;
+        let (pointer, canonical) = self.ram(physical, bytes, Some(access))?;
         unsafe {
             if write {
-                self.write_ram(pointer, physical, &value[..bytes])?;
+                self.write_ram(pointer, canonical, &value[..bytes])?;
             } else {
                 memory::read_shared(pointer, &mut value[..bytes]);
+                self.cache_ram_read(address, physical, attribute);
             }
         }
         Ok(())
@@ -316,6 +339,7 @@ impl Core {
         pause: Arc<AtomicU32>,
         cluster: Cluster,
     ) -> Result<Self, String> {
+        let pages = pages::Translations::new()?;
         let reservation = cluster
             .monitors
             .lock()
@@ -335,9 +359,12 @@ impl Core {
             cluster,
             reservation,
             tlb_epoch,
+            pages,
+            permission_state: Cell::new(4),
         });
         let callbacks = ffi::Callbacks {
             data: (&*state as *const State).cast_mut().cast(),
+            read_pages: state.pages.table(),
             fetch: Self::fetch,
             read: Self::read,
             write: Self::write,
@@ -430,7 +457,7 @@ impl Core {
         }
         maps.insert(address, Mapping { end, region });
         drop(maps);
-        self.invalidate_code(None)
+        self.invalidate_translation()
     }
 
     fn system_read(&self, encoding: u16) -> Result<u64, String> {
@@ -459,7 +486,7 @@ impl Core {
         }
         self.state.controls.borrow_mut().insert(encoding, value);
         if matches!(encoding, SCTLR | TTBR0 | TTBR1 | TCR | MAIR) {
-            self.invalidate_code(None)?;
+            self.invalidate_translation()?;
         }
         Ok(())
     }
@@ -467,17 +494,24 @@ impl Core {
     fn settle_invalidations(&self) -> Result<(), String> {
         let epoch = self.state.cluster.tlb_epoch.load(Ordering::Acquire);
         let tlb_changed = self.state.tlb_epoch.replace(epoch) != epoch;
+        if tlb_changed {
+            self.invalidate_translation()?;
+        }
         if self
             .state
             .invalidations
             .borrow_mut()
             .drain(|_| {})
             .is_some()
-            || tlb_changed
         {
             self.invalidate_code(None)?;
         }
         Ok(())
+    }
+
+    fn invalidate_translation(&self) -> Result<(), String> {
+        self.state.pages.clear();
+        self.invalidate_code(None)
     }
 
     fn resize_mapping(
@@ -551,7 +585,7 @@ impl Core {
             }
         }
         drop(maps);
-        self.invalidate_code(None)
+        self.invalidate_translation()
     }
 }
 
@@ -694,7 +728,9 @@ impl Cpu for Core {
         self.state.read_phys(address, bytes)
     }
     fn translate(&self, address: u64, access: Access) -> Result<u64, String> {
-        self.state.physical(address, access)
+        self.state
+            .walk(address, access)
+            .map(|(physical, _)| physical)
     }
     fn read_virtual(
         &self,
@@ -873,6 +909,10 @@ impl Cpu for Core {
                     "Dynarmic A64 coherent-RAM execution requires EL1, PSTATE {pstate:#x}"
                 )
                 .into());
+            }
+            let permissions = pstate & ((1 << 22) | 0x1c);
+            if self.state.permission_state.replace(permissions) != permissions {
+                self.invalidate_translation()?;
             }
             let base = self.state.count.get();
             self.state.run_base.set(base);
@@ -1100,6 +1140,43 @@ mod tests {
         let mut bytes = [0; 4];
         core.read_memory(0x20_1400, &mut bytes).unwrap();
         assert_eq!(u32::from_le_bytes(bytes), 42);
+    }
+
+    #[test]
+    fn native_ram_read_observes_stores_and_local_tlbi_discards_old_views() {
+        let core = mapped_el1();
+        core.map_zeroed(0x40_0000, 0x2000, 7).unwrap();
+        for base in [0x20_0000, 0x40_0000] {
+            // LDR W2, [X1]; STR W0, [X1]; LDR W3, [X1]; WFI.
+            code(
+                &core,
+                base + 0x400,
+                &[0xb9400022, 0xb9000020, 0xb9400023, 0xd503207f],
+            );
+            code(&core, base + 0x480, &[0xd508871f, 0xd503207f]);
+        }
+        write(&core, Register::X(0), 53);
+        write(&core, Register::X(1), 0x1400);
+        core.write_memory(0x20_1400, &11_u32.to_le_bytes()).unwrap();
+        core.write_memory(0x40_1400, &29_u32.to_le_bytes()).unwrap();
+        assert!(matches!(
+            run(&core, 0x400, 8),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(read(&core, Register::X(2)), 11);
+        assert_eq!(read(&core, Register::X(3)), 53);
+        core.write_memory(0x9000, &0x40_0405_u64.to_le_bytes())
+            .unwrap();
+        assert!(matches!(
+            run(&core, 0x480, 2),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert!(matches!(
+            run(&core, 0x400, 8),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(read(&core, Register::X(2)), 29);
+        assert_eq!(read(&core, Register::X(3)), 53);
     }
 
     #[test]

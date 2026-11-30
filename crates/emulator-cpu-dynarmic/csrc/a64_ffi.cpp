@@ -35,6 +35,13 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         config.hook_hint_instructions = true;
         config.check_halt_on_memory_access = true;
         config.track_memory_access = true;
+        config.page_table = callbacks.read_pages;
+        config.page_table_address_space_bits = 36;
+        config.silently_mirror_page_table = false;
+        // Bit 0 tags pages whose stores must use the checked callback.
+        config.page_table_pointer_mask_bits = 1;
+        config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
+        config.only_detect_misalignment_via_page_table_on_page_boundary = true;
         return config;
     }
 
