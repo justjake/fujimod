@@ -24,6 +24,62 @@ enum Publication {
     Generation(u64),
     State(Value),
 }
+/// A declared node's deadline as last asked, with the change stamp and the
+/// tick it was asked at.
+#[derive(Clone, Copy)]
+struct Asked {
+    stamp: u64,
+    at: u64,
+    deadline: Option<u64>,
+}
+/// Host-only: the deadlines of nodes whose board declares what alone can
+/// change them (`DeviceGraph::deadline_inputs`). Each change to a node
+/// stamps it; a node's last answer holds while none of its inputs (itself
+/// included) changed after it was asked and the clock has not reached it.
+#[derive(Default)]
+struct KnownDeadlines {
+    inputs: Vec<Option<Box<[usize]>>>,
+    changes: Vec<u64>,
+    clock: u64,
+    asked: Vec<Option<Asked>>,
+}
+impl KnownDeadlines {
+    fn push(&mut self) {
+        self.inputs.push(None);
+        self.changes.push(0);
+        self.asked.push(None);
+    }
+    #[inline]
+    fn changed(&mut self, id: usize) {
+        self.clock += 1;
+        self.changes[id] = self.clock;
+    }
+    fn forget(&mut self) {
+        self.asked.fill(None);
+    }
+    #[inline]
+    fn next(&mut self, device: &dyn Device, id: usize, now: u64) -> Option<u64> {
+        let Some(inputs) = &self.inputs[id] else {
+            return device.next_deadline(now);
+        };
+        if let Some(asked) = self.asked[id]
+            && asked.at <= now
+            && asked.deadline.is_none_or(|at| at > now)
+            && inputs
+                .iter()
+                .all(|&input| self.changes[input] <= asked.stamp)
+        {
+            return asked.deadline;
+        }
+        let deadline = device.next_deadline(now);
+        self.asked[id] = Some(Asked {
+            stamp: self.clock,
+            at: now,
+            deadline,
+        });
+        deadline
+    }
+}
 struct Window {
     mappings: Vec<Mapping>,
     #[cfg(target_os = "emscripten")]
@@ -174,6 +230,7 @@ pub struct Bus {
     // values instead of asking every touched model again.
     pass_deadlines: Vec<(u64, Option<u64>)>,
     pass: Option<(u64, u64)>,
+    known: KnownDeadlines,
     /// Devices whose change also wakes a dependent on another bus.
     external_sources: BTreeSet<usize>,
     external_wakes: BTreeSet<usize>,
@@ -324,6 +381,7 @@ impl Bus {
         self.skipped_deadlines.clone_from(&saved.skipped_deadlines);
         self.pending_pcs.clear();
         self.pass = None;
+        self.known.forget();
         self.touched.clone_from(&saved.touched);
         self.dirty.clone_from(&saved.dirty);
         self.wake_queue.clone_from(&saved.wake_queue);
@@ -495,10 +553,12 @@ impl Bus {
     }
     pub fn device_dyn_mut(&mut self, id: usize) -> Result<&mut dyn Device, String> {
         self.pass = None;
+        self.known.forget();
         Ok(&mut *self.windows.get_mut(id).ok_or("no such device")?.device)
     }
     pub fn device_mut<T: Device>(&mut self, id: usize) -> Result<&mut T, String> {
         self.pass = None;
+        self.known.forget();
         let node = self.windows.get_mut(id).ok_or("no such device")?;
         let any: &mut dyn std::any::Any = &mut *node.device;
         any.downcast_mut()
@@ -611,10 +671,12 @@ impl Bus {
         let mut bus = Self::new(mode);
         bus.perf_offset = names.len();
         let mut local = vec![None; nodes.len()];
+        let mut deadline_inputs = vec![None; nodes.len()];
         for &index in &indices {
             let node = nodes[index].take().expect("graph node belongs to one bus");
             names.push(node.device.name());
             dependencies[index] = node.native_dependencies;
+            deadline_inputs[index] = node.deadline_inputs;
             let device = bus.register_windows(node.mappings, node.device)?;
             bus.windows[device].clock_gates = node.clock_gates;
             local[index] = Some(device);
@@ -629,6 +691,15 @@ impl Bus {
                 .filter_map(|&source| local.get(source).copied().flatten())
                 .collect::<Vec<_>>();
             bus.native_dependencies(local[index].expect("registered graph node"), sources)?;
+            // Inputs on another bus change there: keep asking such a node.
+            if let Some(inputs) = deadline_inputs[index].take()
+                && let Some(sources) = inputs
+                    .iter()
+                    .map(|&source| local.get(source).copied().flatten())
+                    .collect::<Option<Vec<_>>>()
+            {
+                bus.deadline_inputs(local[index].expect("registered graph node"), sources)?;
+            }
         }
         Ok(bus)
     }
@@ -654,6 +725,7 @@ impl Bus {
             wake_generation: 0,
             pass_deadlines: vec![],
             pass: None,
+            known: KnownDeadlines::default(),
             external_sources: BTreeSet::new(),
             external_wakes: BTreeSet::new(),
             interrupt_observers: vec![],
@@ -819,10 +891,9 @@ impl Bus {
         }
         Ok(())
     }
-    fn deadline(&self, id: usize, now: u64) -> Option<u64> {
-        self.windows[id]
-            .device
-            .next_deadline(now)
+    fn deadline(&mut self, id: usize, now: u64) -> Option<u64> {
+        self.known
+            .next(&*self.windows[id].device, id, now)
             .filter(|at| *at > now || self.skipped_deadlines.get(&id) != Some(at))
     }
     pub fn len(&self) -> usize {
@@ -867,6 +938,7 @@ impl Bus {
         if self.windows.iter().any(|node| !node.clock_gates.is_empty()) {
             return false;
         }
+        self.known.forget();
         for node in self
             .windows
             .iter_mut()
@@ -892,6 +964,7 @@ impl Bus {
                 }
             }
         }
+        self.known.forget();
         sources
     }
 
@@ -1032,6 +1105,7 @@ impl Bus {
         self.dirty.push(false);
         self.visited.push(0);
         self.pass_deadlines.push((0, None));
+        self.known.push();
         // Each node enters these buffers at most once per refresh/wakeup.
         // Reserve during construction, never in guest-driven device dispatch.
         self.touched
@@ -1044,6 +1118,7 @@ impl Bus {
     /// Mark a node whose model may have changed for the next refresh.
     fn touch(&mut self, id: usize) {
         self.pass = None;
+        self.known.changed(id);
         self.mark(id);
     }
     fn mark(&mut self, id: usize) {
@@ -1076,6 +1151,20 @@ impl Bus {
             self.dependents[source].sort_unstable();
         }
         self.windows[device].native_dependencies = sources;
+        Ok(())
+    }
+    /// Only `device`'s own changes and those of `sources` change its
+    /// deadline (see `DeviceGraph::deadline_inputs`), so a wake pass or
+    /// refresh may reuse the deadline it last asked for until one changes.
+    pub fn deadline_inputs(&mut self, device: usize, sources: Vec<usize>) -> Result<(), String> {
+        if device >= self.len()
+            || sources.iter().any(|&s| s >= self.len() || s == device)
+            || sources.iter().copied().collect::<BTreeSet<_>>().len() != sources.len()
+        {
+            return Err("invalid device deadline inputs".into());
+        }
+        self.known.inputs[device] = Some(std::iter::once(device).chain(sources).collect());
+        self.known.asked[device] = None;
         Ok(())
     }
     fn outcome(cx: &mut Cx<'_>) -> Result<bool, String> {
@@ -1226,7 +1315,8 @@ impl Bus {
                 .before
                 .min(validity.countdown_expiry.unwrap_or(u64::MAX))
         });
-        for &dependent in &self.dependents[device] {
+        for index in 0..self.dependents[device].len() {
+            let dependent = self.dependents[device][index];
             let deadline = self.deadline(dependent, at);
             if deadline != deadlines[dependent] || deadline.is_some_and(|due| due <= at) {
                 return None;
@@ -1466,6 +1556,7 @@ impl Bus {
             })();
             drop(started);
             self.windows[id].access_cost.end(sample);
+            self.known.changed(id);
             self.publication_after(id, publication);
             supported = match outcome {
                 Ok(supported) => supported,
@@ -1581,6 +1672,7 @@ impl Bus {
         };
         drop(cx);
         drop(started);
+        self.known.changed(device);
         self.publication_after(device, publication);
         if outcome != Ok(true) {
             self.skip_refusal(
@@ -1632,6 +1724,7 @@ impl Bus {
     }
     pub fn take_host_requests(&mut self) -> Vec<(usize, HostRequest)> {
         self.pass = None;
+        self.known.forget();
         self.windows
             .iter_mut()
             .enumerate()
@@ -1669,6 +1762,7 @@ impl Bus {
         }
         let outcome = Self::outcome(&mut cx);
         drop(cx);
+        self.known.changed(device);
         self.publication_after(device, publication);
         result?;
         match outcome {
@@ -1710,6 +1804,7 @@ impl Bus {
         let outcome = Self::outcome(&mut cx);
         drop(cx);
         drop(started);
+        self.known.changed(id);
         if outcome != Ok(true) {
             self.skip_refusal(
                 host.now(),
@@ -1818,14 +1913,14 @@ impl Bus {
             windows,
             skipped_deadlines,
             pass_deadlines,
+            known,
             ..
         } = self;
         touched.drain(..).map(move |id| {
             dirty[id] = false;
-            let current = || {
-                windows[id]
-                    .device
-                    .next_deadline(now)
+            let mut current = || {
+                known
+                    .next(&*windows[id].device, id, now)
                     .filter(|at| *at > now || skipped_deadlines.get(&id) != Some(at))
             };
             let deadline = match pass {
@@ -1846,6 +1941,7 @@ impl Bus {
     pub fn set_scene(&mut self, input: &Value) -> Result<(), String> {
         let mut consumed = false;
         self.pass = None;
+        self.known.forget();
         for (id, w) in self.windows.iter_mut().enumerate() {
             if w.device.set_scene(input)? {
                 consumed = true;
@@ -1899,6 +1995,7 @@ impl Bus {
     }
     pub fn finish(&mut self) -> Result<(), String> {
         self.pass = None;
+        self.known.forget();
         for w in &mut self.windows {
             w.device.finish()?;
         }
@@ -2008,6 +2105,125 @@ mod tests {
         bus.access(&mut host, 0, 0, 0x2000, 4, None).unwrap();
         port.store(400, Relaxed);
         assert_eq!(bus.changed_deadlines(8).collect::<Vec<_>>(), expect(400));
+    }
+    #[test]
+    fn declared_deadline_inputs_reuse_an_answer_until_an_input_changes() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+        // A model's deadline is its own word plus a port that another model
+        // writes; each answer it gives is counted.
+        struct Model {
+            own: u64,
+            port: Option<Arc<AtomicU64>>,
+            writes_port: bool,
+            asked: Arc<AtomicUsize>,
+        }
+        impl Device for Model {
+            fn name(&self) -> &'static str {
+                "model"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+                match &self.port {
+                    Some(port) if self.writes_port => port.store(value, Relaxed),
+                    _ => self.own = value,
+                }
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                self.asked.fetch_add(1, Relaxed);
+                let port = self.port.as_ref().map_or(0, |port| port.load(Relaxed));
+                (self.own != 0).then_some(self.own + port)
+            }
+        }
+        let port = Arc::new(AtomicU64::new(0));
+        let asked: Vec<_> = (0..4).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+        let model = |n: usize, own, port: Option<&Arc<AtomicU64>>, writes_port| Model {
+            own,
+            port: port.cloned(),
+            writes_port,
+            asked: asked[n].clone(),
+        };
+        let mut bus = Bus::new(Mode::Strict);
+        // 0: own deadline only. 1: own word plus the port 2 writes.
+        // 2: writes the port. 3: undeclared, reads the port.
+        let ids = [
+            bus.register(0x1000, 4, Box::new(model(0, 20, None, false))),
+            bus.register(0x2000, 4, Box::new(model(1, 30, Some(&port), false))),
+            bus.register(0x3000, 4, Box::new(model(2, 0, Some(&port), true))),
+            bus.register(0x4000, 4, Box::new(model(3, 40, Some(&port), false))),
+        ]
+        .map(Result::unwrap);
+        for device in ids {
+            let sources = ids.iter().copied().filter(|&s| s != device).collect();
+            bus.native_dependencies(device, sources).unwrap();
+        }
+        bus.deadline_inputs(ids[0], vec![]).unwrap();
+        bus.deadline_inputs(ids[1], vec![ids[2]]).unwrap();
+        assert!(bus.deadline_inputs(ids[1], vec![ids[1]]).is_err());
+        assert!(bus.deadline_inputs(ids[1], vec![9]).is_err());
+        let _ = bus.changed_deadlines(7).count();
+        // How often the declared models 0 and 1 were asked. Undeclared
+        // models are asked on every pass (and by debug checks).
+        let counts = || [asked[0].load(Relaxed), asked[1].load(Relaxed)];
+        let start = counts();
+        let added = |delta: [usize; 2]| [start[0] + delta[0], start[1] + delta[1]];
+        let access = |bus: &mut Bus, now: u64, address: u64, value: Option<u64>| {
+            bus.access(&mut At(now), 0, 0, address, 4, value).unwrap();
+            bus.changed_deadlines(now).collect::<Vec<_>>()
+        };
+        let deadlines = |own: u64, port: u64| {
+            vec![
+                (0, Some(own)),
+                (1, Some(30 + port)),
+                (2, None),
+                (3, Some(40 + port)),
+            ]
+        };
+        // A read of the undeclared model asks the declared ones nothing.
+        assert_eq!(access(&mut bus, 7, 0x4000, None), deadlines(20, 0));
+        assert_eq!(counts(), added([0, 0]));
+        // Model 2 writes the port: model 1 lists it as an input.
+        assert_eq!(access(&mut bus, 7, 0x3000, Some(5)), deadlines(20, 5));
+        assert_eq!(counts(), added([0, 1]));
+        // A write to model 0 asks it again, and no other declared model.
+        assert_eq!(access(&mut bus, 7, 0x1000, Some(25)), deadlines(25, 5));
+        assert_eq!(counts(), added([1, 1]));
+        // Once the clock reaches an answer (model 0's 25, not model 1's 35),
+        // that model is asked again.
+        assert_eq!(access(&mut bus, 30, 0x4000, None), deadlines(25, 5));
+        let reached = counts();
+        assert!(reached[0] > start[0] + 1);
+        assert_eq!(reached[1], start[1] + 1);
+        // Typed access to a model forgets every answer.
+        bus.device_dyn_mut(ids[3]).unwrap();
+        assert_eq!(access(&mut bus, 30, 0x4000, None), deadlines(25, 5));
+        assert_eq!(counts()[1], reached[1] + 1);
+    }
+    /// A host at a chosen tick.
+    struct At(u64);
+    impl Host for At {
+        fn now(&self) -> u64 {
+            self.0
+        }
+        fn schedule(&mut self, _: usize, _: u64, _: u64) {
+            panic!("unexpected schedule")
+        }
+        fn set_irq(&mut self, _: u32, _: bool) {
+            panic!("unexpected IRQ")
+        }
+        fn raise_irq(&mut self, _: usize, _: u32) -> Result<(), String> {
+            panic!("unexpected IRQ")
+        }
+        fn ram_read(&self, _: u64, _: &mut [u8]) -> Result<(), String> {
+            panic!("unexpected DMA")
+        }
+        fn ram_write(&mut self, _: u64, _: &[u8]) -> Result<(), String> {
+            panic!("unexpected DMA")
+        }
+        fn record(&mut self, _: Record) {
+            panic!("unexpected record")
+        }
     }
     #[test]
     fn projected_read_declines_when_it_would_change_a_dependency_deadline() {
