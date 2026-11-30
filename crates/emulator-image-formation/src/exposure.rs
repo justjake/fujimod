@@ -284,7 +284,7 @@ impl ExposedFrame {
             return Err("a closed-shutter exposure needs radiance input".into());
         }
         self.response_scale = [0.; 3];
-        self.signal = signal_table(self.response_scale);
+        self.signal = [[0.; 256]; 3];
         self.response = [[0; 256]; 3];
         self.filtered = None;
         self.closed = true;
