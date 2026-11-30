@@ -794,7 +794,7 @@ impl Cpu for Core {
         address: u64,
         bytes: usize,
         callbacks: Mmio,
-        fast_reads: Vec<FastMmioRead>,
+        mut fast_reads: Vec<FastMmioRead>,
     ) -> Result<(), String> {
         let end = Self::device_range(address, bytes)?;
         if self.machine.overlaps(address, end)?
@@ -806,6 +806,7 @@ impl Cpu for Core {
         {
             return Err("MMIO mapping overlaps an existing range".into());
         }
+        fast_reads.sort_by_key(|read| read.register_offset);
         self.mmio.borrow_mut().insert(
             address,
             Window {
