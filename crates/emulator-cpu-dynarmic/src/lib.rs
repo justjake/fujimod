@@ -246,7 +246,7 @@ struct CoreShared {
     /// reservation is live, so native stores reach the store hooks again.
     store_guard: std::sync::Arc<std::sync::atomic::AtomicU8>,
     store_gate: RefCell<Option<exclusive::Shared>>,
-    thumb_stack_rejected: Cell<bool>,
+    thumb_transfer_rejected: Cell<bool>,
     thumb_fast_reads: RefCell<HashMap<u64, Vec<FastMmioRead>>>,
     /// Device regions a Thumb batch serves without leaving translated code.
     inline_devices: RefCell<Vec<InlineDevice>>,
@@ -1304,9 +1304,9 @@ impl CoreShared {
             } else {
                 Access::Read
             };
-            let stack_rejected = self.thumb_stack_rejected.replace(false);
+            let transfer_rejected = self.thumb_transfer_rejected.replace(false);
             let mut device = false;
-            if !stack_rejected
+            if !transfer_rejected
                 && (output.is_none() || !self.stores_observed())
                 && let Some((page, mapping)) = self.native_page(address, size, access)
             {
@@ -1354,7 +1354,8 @@ impl CoreShared {
                     _ => {}
                 }
             }
-            if (output.is_none() || !self.stores_observed())
+            if !transfer_rejected
+                && (output.is_none() || !self.stores_observed())
                 && let Some(value) = self.inline_access(address, size, output)
             {
                 return value;
@@ -1596,7 +1597,7 @@ impl Core {
             thumb_native_store_guard: Cell::new(false),
             store_guard: Default::default(),
             store_gate: RefCell::new(None),
-            thumb_stack_rejected: Cell::new(false),
+            thumb_transfer_rejected: Cell::new(false),
             thumb_fast_reads: RefCell::default(),
             inline_devices: RefCell::default(),
             parallel_ram: Cell::new(false),
@@ -1667,7 +1668,7 @@ impl Core {
             batch_instruction,
             thumb_batch_instruction: Self::thumb_batch_instruction,
             guard_transfer: Self::guard_transfer,
-            guard_thumb_stack: Self::guard_thumb_stack,
+            guard_thumb_transfer: Self::guard_thumb_transfer,
             read_code: Self::read_code,
             read: Self::read,
             timed_read32: Self::timed_read32,
@@ -2872,6 +2873,153 @@ impl Cpu for Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumb_wide_transfers_match_stepping_within_and_across_pages() {
+        for (stack, data) in [(0x6100u32, 0x3100u32), (0x6100, 0x3104), (0x6004, 0x3ffc)] {
+            for step in [false, true] {
+                let cpu = Core::new(Model::CortexM4).unwrap();
+                cpu.map_zeroed(0x1000, 0x2000, 7).unwrap();
+                cpu.map_zeroed(0x3000, 0x2000, 3).unwrap();
+                cpu.map_zeroed(0x5000, 0x2000, 3).unwrap();
+                // PUSH.W {r4,r5}; POP.W {r6,r7}; STRD r6,r7,[r0,#4];
+                // LDRD r8,r9,[r0,#4]. The first opcode spans code pages.
+                let code = [
+                    0xe92du16, 0x0030, 0xe8bd, 0x00c0, 0xe9c0, 0x6701, 0xe9d0, 0x8901,
+                ];
+                let program: Vec<_> = code.into_iter().flat_map(u16::to_le_bytes).collect();
+                cpu.write_memory(0x1ffe, &program).unwrap();
+                cpu.set_reg(0, data - 4);
+                cpu.set_reg(4, 0x1234_5678);
+                cpu.set_reg(5, 0x9abc_def0);
+                cpu.set_reg(13, stack);
+
+                let exit = cpu
+                    .run_mprofile_batch(
+                        Run {
+                            begin: 0x1fff,
+                            until: step.then_some(0x200e),
+                            watchdog_us: 0,
+                            instructions: Some(4),
+                        },
+                        &mut |_| Ok(MProfileAction::Execute),
+                    )
+                    .unwrap();
+
+                assert!(matches!(exit, Exit::Stopped));
+                assert_eq!(cpu.instruction_progress(), Some(4));
+                assert_eq!(cpu.reg(15), 0x200e);
+                assert_eq!(cpu.reg(13), stack);
+                assert_eq!((cpu.reg(6), cpu.reg(7)), (0x1234_5678, 0x9abc_def0));
+                assert_eq!((cpu.reg(8), cpu.reg(9)), (0x1234_5678, 0x9abc_def0));
+                for address in [stack - 8, data] {
+                    let mut bytes = [0; 8];
+                    cpu.read_memory(u64::from(address), &mut bytes).unwrap();
+                    assert_eq!(u64::from_le_bytes(bytes), 0x9abc_def0_1234_5678);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn thumb_wide_pop_preserves_the_return_pc_on_the_stepped_path() {
+        for step in [false, true] {
+            let cpu = Core::new(Model::CortexM4).unwrap();
+            cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+            cpu.map_zeroed(0x3000, 0x1000, 3).unwrap();
+            // POP.W {r4-r11,pc}; WFI.
+            cpu.write_memory(0x1000, &[0xbd, 0xe8, 0xf0, 0x8f, 0x30, 0xbf])
+                .unwrap();
+            let stack: Vec<_> = (0x2200u32..0x2208)
+                .chain([0x1005])
+                .flat_map(u32::to_le_bytes)
+                .collect();
+            cpu.write_memory(0x3100, &stack).unwrap();
+            cpu.set_reg(13, 0x3100);
+
+            let exit = cpu
+                .run_mprofile_batch(
+                    Run {
+                        begin: 0x1001,
+                        until: step.then_some(0x1004),
+                        watchdog_us: 0,
+                        instructions: Some(1),
+                    },
+                    &mut |_| Ok(MProfileAction::Execute),
+                )
+                .unwrap();
+            assert!(matches!(exit, Exit::Stopped), "{exit:?}");
+            assert_eq!(cpu.instruction_progress(), Some(1));
+            assert_eq!(cpu.reg(15), 0x1004);
+            assert_eq!(cpu.reg(13), 0x3124);
+            assert_eq!(cpu.reg(4), 0x2200);
+            assert_eq!(cpu.reg(11), 0x2207);
+        }
+    }
+
+    #[test]
+    fn thumb_wide_pop_replays_before_an_inline_device_read() {
+        unsafe fn read(offset: u64, size: u32, data: *mut c_void) -> u64 {
+            assert_eq!(size, 4);
+            let reads = unsafe { &*data.cast::<Cell<u32>>() };
+            reads.set(reads.get() + 1);
+            10 + offset
+        }
+        unsafe fn write(_: u64, _: u32, _: u64, _: *mut c_void) {
+            unreachable!()
+        }
+
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        let reads = Cell::new(0u32);
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        unsafe {
+            cpu.map_mmio(
+                0x3000,
+                0x1000,
+                Mmio {
+                    read,
+                    write,
+                    data: (&raw const reads).cast_mut().cast(),
+                },
+            )
+            .unwrap();
+        }
+        let inline_reads = std::rc::Rc::new(Cell::new(0u32));
+        let recorded_inline_reads = inline_reads.clone();
+        cpu.set_inline_device(InlineDevice {
+            base: 0x3000,
+            bytes: 0x1000,
+            access: std::rc::Rc::new(move |_, _, _| {
+                recorded_inline_reads.set(recorded_inline_reads.get() + 1);
+                Some(0)
+            }),
+        })
+        .unwrap();
+        // POP.W {r4,r5}; WFI.
+        cpu.write_memory(0x1000, &[0xbd, 0xe8, 0x30, 0, 0x30, 0xbf])
+            .unwrap();
+        cpu.set_reg(13, 0x3000);
+        let exit = cpu
+            .run_mprofile_batch(
+                Run {
+                    begin: 0x1001,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(2),
+                },
+                &mut |_| Ok(MProfileAction::Execute),
+            )
+            .unwrap();
+        assert!(matches!(
+            exit,
+            Exit::Hint(fujimod_emulator_cpu::Hint::WaitForInterrupt)
+        ));
+        assert_eq!(inline_reads.get(), 0);
+        assert_eq!(reads.get(), 2);
+        assert_eq!((cpu.reg(4), cpu.reg(5)), (10, 14));
+        assert_eq!(cpu.reg(13), 0x3008);
+        assert_eq!(cpu.instruction_progress(), Some(2));
+    }
 
     #[test]
     fn tracked_stores_examine_the_entire_canonical_reservation_range() {

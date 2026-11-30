@@ -11,7 +11,7 @@
 #include <array>
 #include <cstring>
 #include <atomic>
-#include <utility>
+#include <optional>
 
 using Dynarmic::ExclusiveMonitor;
 using namespace Dynarmic::A32;
@@ -112,9 +112,9 @@ public:
         self->callbacks.guard_transfer(self->callbacks.user_data, word, base);
     }
 
-    static void GuardThumbStack(std::uint64_t ctx, std::uint64_t instruction, std::uint64_t sp) {
+    static void GuardThumbTransfer(std::uint64_t ctx, std::uint64_t instruction, std::uint64_t base) {
         const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
-        self->callbacks.guard_thumb_stack(self->callbacks.user_data, instruction, sp);
+        self->callbacks.guard_thumb_transfer(self->callbacks.user_data, instruction, base);
     }
 
     bool PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) override;
@@ -190,6 +190,7 @@ private:
     struct PrefetchedCode {
         VAddr address;
         std::uint32_t word;
+        std::optional<std::uint32_t> next_word;
     };
 
     std::optional<std::uint32_t> ReadCheckedCode(VAddr address);
@@ -222,10 +223,10 @@ constexpr uint32_t exit_before_instruction = 0x01000000;
 constexpr uint32_t max_block_instructions = 24;
 
 bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
+    prefetched_code.reset();
     const LocationDescriptor start{ir.block.Location()};
     if (start.SingleStepping()) return true;
     const bool entry = start.PC() == pc;
-    prefetched_code.reset();
     if (instance->thumb_only) {
         const auto end_block = [&] {
             if (entry) {
@@ -252,23 +253,32 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         const VAddr aligned = pc & ~3u;
         if (const auto word = ReadCheckedCode(aligned)) {
             const auto first = static_cast<uint16_t>(*word >> ((pc & 2) * 8));
-            const auto kind = callbacks.thumb_batch_instruction(callbacks.user_data, first);
-            const bool stack = kind == THUMB_BATCH_STACK_ACCESS;
-            const bool access = stack || kind == THUMB_BATCH_SINGLE_ACCESS;
-            if (kind == THUMB_BATCH_OBSERVE || (access && !entry)
-                || (stack && ir.current_location.IT().IsInITBlock()))
-                return end_block();
-            if (first >= 0xe800 && (pc & 2) && !ReadCheckedCode(aligned + 4))
-                return end_block();
-            // A single memory access can replay through the board on a page
-            // miss. Give it its own block so the abort has no retired prefix.
-            compiled_thumb_access = access;
-            if (stack) {
-                ir.CallHostFunction(&UserCallbacksImpl::GuardThumbStack,
-                    ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.Imm64(first),
-                    ir.ZeroExtendWordToLong(ir.GetRegister(Reg::SP)));
+            const bool wide = first >= 0xe800;
+            const auto next_word = wide && (pc & 2) ? ReadCheckedCode(aligned + 4) : std::nullopt;
+            uint32_t instruction = first;
+            if (wide) {
+                const auto second_word = (pc & 2) ? next_word : word;
+                if (!second_word) return end_block();
+                const auto second = static_cast<uint16_t>(*second_word >> (((pc + 2) & 2) * 8));
+                instruction |= static_cast<uint32_t>(second) << 16;
             }
-            prefetched_code = PrefetchedCode{aligned, *word};
+            const auto kind = callbacks.thumb_batch_instruction(callbacks.user_data, instruction);
+            const bool multiple = kind == THUMB_BATCH_MULTI_ACCESS;
+            const bool access = multiple || kind == THUMB_BATCH_SINGLE_ACCESS;
+            if (kind == THUMB_BATCH_OBSERVE || (access && !entry)
+                || (multiple && ir.current_location.IT().IsInITBlock()))
+                return end_block();
+            // Give a replayable access its own block so the abort has no
+            // retired prefix. Check the whole span of a multiple transfer.
+            compiled_thumb_access = access;
+            if (multiple) {
+                const auto base = wide ? static_cast<Reg>(first & 15) : Reg::SP;
+                ir.CallHostFunction(&UserCallbacksImpl::GuardThumbTransfer,
+                    ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.Imm64(instruction),
+                    ir.ZeroExtendWordToLong(ir.GetRegister(base)));
+            }
+            // Translation and the transfer guard must see the same bytes.
+            prefetched_code = PrefetchedCode{aligned, *word, next_word};
         } else {
             return end_block();
         }
@@ -278,7 +288,7 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     const auto word = thumb ? std::nullopt : ReadCheckedCode(pc);
     const auto consume_word = [&] {
         if (word) {
-            prefetched_code = PrefetchedCode{pc, *word};
+            prefetched_code = PrefetchedCode{pc, *word, std::nullopt};
         }
         return true;
     };
@@ -333,9 +343,10 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
 }
 
 std::optional<std::uint32_t> UserCallbacksImpl::MemoryReadCode(VAddr address) {
-    if (auto prefetched = std::exchange(prefetched_code, std::nullopt);
-        prefetched && prefetched->address == address) {
-        return prefetched->word;
+    if (prefetched_code) {
+        if (prefetched_code->address == address) return prefetched_code->word;
+        if (prefetched_code->address + 4 == address && prefetched_code->next_word)
+            return prefetched_code->next_word;
     }
     return ReadCheckedCode(address);
 }
