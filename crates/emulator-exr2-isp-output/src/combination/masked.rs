@@ -2,7 +2,8 @@
 //! out = s0 + (s1 - s0) * w / 256 per byte, where w is the 8-bit mask
 //! upsampled by 2 or 4 (control bits 12-13) with bilinear interpolation and
 //! rounded to a multiple of 4 (halves up). Every raster starts at its address
-//! register; a pixel pair's chroma takes its first pixel's weight. A third
+//! register; a pixel pair's chroma takes its first pixel's weight, and the
+//! right and bottom edges interpolate toward the bytes after the mask. A third
 //! source and a mask at full scale were not measured and refuse.
 use super::{Prepared, read_rows};
 use fujimod_emulator_devices::Cx;
@@ -95,11 +96,20 @@ pub(super) fn prepare(cx: &Cx<'_>, word: impl Fn(u16) -> u32) -> Result<Prepared
     if bytes > MAX_BYTES {
         return Err("combination blend mask staging exceeds bound".into());
     }
-    let mask = read_rows(cx, mask, mask_width)?;
-    let mask_rows = height / scale;
-    let sample = |u: usize, v: usize| -> usize {
-        usize::from(mask[v.min(mask_rows - 1) * mask_width + u.min(mask_width - 1)])
-    };
+    mask.validate(mask_width)?;
+    // The last pixels of each row and the last rows interpolate toward the
+    // bytes after the mask, as the camera does: read two rows past it.
+    let pitch = mask.pitch;
+    let span = read_rows(
+        cx,
+        Raster {
+            width: pitch,
+            height: mask.height + 2,
+            ..mask
+        },
+        pitch,
+    )?;
+    let sample = |u: usize, v: usize| -> usize { usize::from(span[v * pitch + u]) };
     let weight = |x: usize, y: usize| -> u16 {
         let (u, fu, v, fv) = (x / scale, x % scale, y / scale, y % scale);
         let sum = sample(u, v) * (scale - fu) * (scale - fv)
@@ -186,8 +196,9 @@ pub(super) mod tests {
         mask: impl Fn(usize, usize) -> u8,
     ) -> BTreeMap<u16, u32> {
         coded_sources(host);
-        for v in 0..8 / scale {
-            for u in 0..16 / scale {
+        // The whole pitch and two rows past the mask, as in memory around a real mask.
+        for v in 0..8 / scale + 2 {
+            for u in 0..16 {
                 host.ram[0x40000 + v * 16 + u] = mask(u, v);
             }
         }
@@ -224,18 +235,18 @@ pub(super) mod tests {
     fn column_masks_interpolate_as_the_camera_measured() {
         // X-E2S, column mask 8 u: at scale 2 a pair's first pixel takes 8 g and its second
         // 8 g + 4; at scale 4 the pairs step by 4 and the second pixel rounds up to the next step.
+        // The last pair interpolates toward the byte after the mask row.
         for (scale, step) in [(2, 8), (4, 4)] {
             let mut host = TestHost::new();
             let words = camera_job(&mut host, scale, |u, _| (8 * u) as u8);
             let pixels = prepare(&host.cx(), |o| words.get(&o).copied().unwrap_or(0))
                 .unwrap()
                 .pixels;
-            let last = (16 / scale - 1) as u16 * 8;
             for y in 0..8 {
                 let expected: Vec<u16> = (0..8u16)
                     .flat_map(|g| {
-                        let w = (g * step).min(last);
-                        [w, (w + 4).min(last), w, w]
+                        let w = g * step;
+                        [w, w + 4, w, w]
                     })
                     .collect();
                 assert_eq!(weights(&pixels, y), expected, "scale {scale} row {y}");
@@ -252,7 +263,7 @@ pub(super) mod tests {
             .unwrap()
             .pixels;
         for y in 0..8usize {
-            let w = (4 * y.div_ceil(2)).min(12) as u16;
+            let w = (4 * y.div_ceil(2)) as u16;
             assert_eq!(weights(&pixels, y), vec![w; 32], "row {y}");
         }
     }
