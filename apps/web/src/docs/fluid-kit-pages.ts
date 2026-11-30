@@ -256,6 +256,7 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
             'fluid-morph',
             'a-solid-pill-opening-into-glass',
           ),
+          example(undefined, 'Share from a glass toolbar', 'fluid-morph', 'share-from-a-glass-toolbar'),
           example(
             'morph-group',
             'In a group',
@@ -269,6 +270,8 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
             'a-glass-toolbar-button-opening-its-menu',
           ),
           example('morph-squircle', 'Squircles', 'fluid-morph', 'squircles'),
+          example('morph-far', 'Far', 'fluid-morph', 'far'),
+          example('morph-edges', 'Edges', 'fluid-morph', 'edges'),
         ],
       },
       {
@@ -312,6 +315,7 @@ In the Sort menu, the icon moves into the heading and the selected label moves i
 | \`states\`, \`state_count\`, \`state\` | Stable list of state positions and sizes and the selected index. A zero width or height fits that axis to content. |
 | \`radius\`, \`has_corners\`, \`corners\` | Use a uniform state radius, or enable four independent radii ordered clockwise from the top left. |
 | \`has_corner_shape\`, \`corner_shape\` | Set a superellipse exponent where the renderer supports shaped clips. Use 1 for a round corner and 2 for a squircle. |
+| \`glass\`, \`variants\` | Use Glass for a state and set its material. During a two-state flight that keeps the same glass, the fill and backdrop stay with the moving surface. |
 | \`width\`, \`height\` | The footprint shared by all state boxes. |
 | \`grow\`, \`shrink\` | Spring overrides. Leave a channel's duration at zero to use the default. |
 | \`on_start\`, \`on_progress\`, \`on_rest\` | Observe departures, each frame, and arrival. |
@@ -374,7 +378,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'glass',
         title: 'With Liquid Blur',
         content:
-          'Set `glass` on a state to use a Liquid Blur surface. Its fill can act as a solid coat over the glass and fade as it grows. For a menu that opens beside the dock, put the Morph and dock panes in the same Glass Group. The menu shares the dock’s backdrop as it melts out. For an overlapping menu, put the Morph above the group so it blurs the dock beneath it. The pane left behind scales away during the first 35% of the transition.',
+          'Set `glass` on a state to use a Liquid Blur surface. Far carries clear glass across the stage. Edges keeps the regular material on the Details panel and the tinted material on Filters. A state’s fill can also coat the glass and fade as it grows. For a menu that opens beside the dock, put the Morph and dock panes in the same Glass Group. The menu shares the dock’s backdrop as it melts out. For an overlapping menu, put the Morph above the group so it blurs the dock beneath it. The pane left behind scales away during the first 35% of the transition.',
       },
       {
         id: 'support',
@@ -386,7 +390,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'limitations',
         title: 'Limitations',
         content:
-          'State positions and explicit boxes use local Focal coordinates. Morph measures the first eight match indices when their boxes are omitted. Shaped clips run in the SDK previews. Camera shaped clips, camera foreground blur, and automatic glass group placement remain open.',
+          'State positions and explicit boxes use local Focal coordinates. Morph measures the first eight match indices when their boxes are omitted. Shaped clips run in the SDK previews. Crossfading different glass variants, camera shaped clips, camera foreground blur, and automatic glass group placement remain open.',
       },
     ],
     api: [{ name: 'Morph', component: 'fluid-morph' }],
