@@ -172,6 +172,9 @@ pub struct SceneReadout {
     pub optical_black: (u32, u32),
     /// The shortest frame (in lines) that is a still read-out.
     pub min_lines: u32,
+    /// The sensor's daylight white balance (green, red, blue levels) when it isn't the X-T5
+    /// model's: the colour response of [`xtrans::Response::daylight`].
+    pub daylight: Option<[u16; 3]>,
 }
 /// Where the still channel wrote its last picture.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -569,7 +572,10 @@ impl Sensor {
                 (width, height),
                 false,
                 readout.optical_black,
-                exposure,
+                readout.daylight.map_or_else(
+                    || xtrans::Response::xt5(exposure),
+                    |levels| xtrans::Response::daylight(levels, exposure),
+                ),
             )?;
             s.record_still_raw(StillRaw {
                 address,
@@ -665,7 +671,7 @@ impl Sensor {
             (width, lines),
             packed12,
             still.optical_black,
-            exposure,
+            xtrans::Response::xt5(exposure),
         )?;
         s.still_programmed = false;
         s.frames[still.channel] += 1;
@@ -738,9 +744,9 @@ fn write_scene(
     (width, lines): (u32, u32),
     packed12: bool,
     optical_black: (u32, u32),
-    exposure: f64,
+    response: xtrans::Response,
 ) -> Result<(usize, usize), String> {
-    let lut = xtrans::Response::xt5(exposure).mosaic_lut();
+    let lut = response.mosaic_lut();
     let (left, top) = match optical_black {
         (left, top) if !packed12 && width > 2 * left && lines > 2 * top => {
             (left as usize, top as usize)
@@ -1898,6 +1904,7 @@ mod tests {
             scene: bars,
             optical_black: (6, 6),
             min_lines: 12,
+            daylight: None,
         });
         let (width, pitch) = (24usize, 0x40usize);
         let mut host = RecordingHost {

@@ -226,7 +226,7 @@
         "irq_at_end": true
       },
       "xp4_still_develop": {
-        "basis": "X-T4 2.12 still capture: sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x47497fd0 with a pitch of 0x31e0, where live view writes 6240 x 86 strips on the same channel. The RECC still bands then read 2088 x 6256 regions from 0x47508380, line 36 and sample 24 of that frame, so the picture lies inside a margin of 24 samples and 36 lines; the colour filter sites follow the frame's DMA address. Any frame of 1024 lines or more is a still picture. RAW CONVERSION reads a RAF's samples back into a buffer from the RAF's sixth line (the buffer's first samples equal that line's), and RECC develops it from the buffer's start (mode 0x621000); the colour filter site there is line 0, sample 0 of the RECC tile, the site that develops the conversion with the camera's own colours.",
+        "basis": "X-T4 2.12 still capture: sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x47497fd0 with a pitch of 0x31e0, where live view writes 6240 x 86 strips on the same channel. The RECC still bands then read 2088 x 6256 regions from 0x47508380, line 36 and sample 24 of that frame, so the picture lies inside a margin of 24 samples and 36 lines; the colour filter sites follow the frame's DMA address. Any frame of 1024 lines or more is a still picture. RAW CONVERSION reads a RAF's samples back into a buffer from the RAF's sixth line (the buffer's first samples equal that line's), and RECC develops it from the buffer's start (mode 0x621000); the colour filter site there is line 0, sample 0 of the RECC tile, the site that develops the conversion with the camera's own colours. The sensor's daylight white balance is the X-T4 RAF WB_GRBLevelsStandard daylight entry, 302 617 486. The AWB subtracts the pedestal from each colour statistics cell as 1024 times 168 (red, blue) and 420 (green): 0x22a9fb8 splits those counts from a 63 x 96 cell at an eighth of its samples, 756.",
         "optical_black": [
           24,
           36
@@ -235,7 +235,13 @@
         "file_site": [
           0,
           0
-        ]
+        ],
+        "sensor_daylight": [
+          302,
+          617,
+          486
+        ],
+        "statistics_cell_samples": 756
       },
       "gpio_interrupts": {
         "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link.",

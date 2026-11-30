@@ -1095,6 +1095,7 @@ impl Devices {
                 scene: fujimod_emulator_imaging::frame::still_scene,
                 optical_black: scene.optical_black,
                 min_lines: scene.min_lines,
+                daylight: scene.sensor_daylight,
             }),
             None => sensor,
         };
@@ -1145,8 +1146,10 @@ impl Devices {
             // sensor exposure, so exposure and white balance follow the
             // picture a capture develops; otherwise the declared uniform
             // statistics scene.
-            if still_scene.is_some() {
-                statistics = statistics.with_sensor_scene(shared_sensor.exposure());
+            if let Some(scene) = still_scene {
+                statistics = statistics
+                    .with_sensor_scene(shared_sensor.exposure())
+                    .with_sensor_response(scene.sensor_daylight, scene.statistics_cell_samples);
             } else {
                 statistics.set_scene(
                     &serde_json::from_str(&scene).map_err(|e| format!("statistics scene: {e}"))?,

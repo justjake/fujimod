@@ -6176,6 +6176,8 @@ class ResetXp4StillDevelop(TypedDict, total=False):
     file_site: NotRequired[list[int] | None]
     min_lines: Required[int]
     optical_black: Required[list[int]]
+    sensor_daylight: NotRequired[list[int] | None]
+    statistics_cell_samples: NotRequired[int | None]
 
 
 class ResetXp4StorageDmaAudio(TypedDict, total=False):
