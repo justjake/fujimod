@@ -45,6 +45,8 @@ unsafe extern "C" {
     pub fn dynarmic_a64_create(callbacks: *const Callbacks) -> *mut Raw;
     pub fn dynarmic_a64_destroy(jit: *mut Raw);
     pub fn dynarmic_a64_run(jit: *mut Raw, budget: u64, fill_budget: bool, run: *mut Run);
+    pub fn dynarmic_a64_local_instructions(jit: *mut Raw) -> u64;
+    pub fn dynarmic_a64_run_local(jit: *mut Raw, maximum: u64) -> u64;
     pub fn dynarmic_a64_stop(jit: *mut Raw);
     pub fn dynarmic_a64_clear_cache(jit: *mut Raw);
     pub fn dynarmic_a64_invalidate(jit: *mut Raw, address: u64, length: usize);
