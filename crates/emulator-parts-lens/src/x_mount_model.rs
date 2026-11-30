@@ -1045,6 +1045,12 @@ impl Unit {
             Power::Released => self.state.operation_until.is_none(),
         }
     }
+    fn pin_levels(&self) -> PinLevels {
+        PinLevels {
+            powered: self.state.powered,
+            ready_high: self.ready_high(),
+        }
+    }
     fn next(&self, now: u64, powered: bool) -> Option<u64> {
         if powered != self.state.powered {
             return Some(now);
@@ -1521,6 +1527,13 @@ impl Unit {
 /// The board's GPIO boundary and serial controller share one lens.
 #[derive(Clone)]
 pub struct Port(Arc<Mutex<Unit>>);
+
+/// The lens power and ready levels observed together by the connector.
+pub struct PinLevels {
+    pub powered: bool,
+    pub ready_high: bool,
+}
+
 impl Port {
     pub fn new(spec: Spec, timing: Timing) -> Result<Self, String> {
         Ok(Self(Arc::new(Mutex::new(Unit::new(spec, timing)?))))
@@ -1530,6 +1543,15 @@ impl Port {
     }
     pub fn next_event_tick(&self, now: u64, powered: bool) -> Option<u64> {
         self.0.lock().unwrap().next(now, powered)
+    }
+    pub fn pin_levels_and_deadline(&self, now: u64, supplied: bool) -> (PinLevels, Option<u64>) {
+        let unit = self.0.lock().unwrap();
+        (unit.pin_levels(), unit.next(now, supplied))
+    }
+    pub fn advance_pin_levels(&self, now: u64, supplied: bool) -> PinLevels {
+        let mut unit = self.0.lock().unwrap();
+        unit.tick(now, supplied);
+        unit.pin_levels()
     }
     pub fn tick(&self, now: u64, powered: bool) {
         self.0.lock().unwrap().tick(now, powered)
