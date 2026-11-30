@@ -70,6 +70,16 @@ impl Board {
         Ok(serde_json::json!(state.bus.device_state_values(kind)?))
     }
 
+    /// Guest accesses to configured but unclocked peripheral windows.
+    pub fn clock_faults(&self) -> Result<Vec<serde_json::Value>, String> {
+        let state = self.state.try_borrow().map_err(|_| "board is executing")?;
+        let mut faults = state.bus.clock_faults();
+        if let Some(domain) = &state.domain {
+            faults.extend(domain.clock_faults()?);
+        }
+        Ok(faults)
+    }
+
     /// The current execution failure without observing devices.
     pub fn failure(&self) -> Result<Option<String>, String> {
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;

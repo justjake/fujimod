@@ -1149,6 +1149,7 @@ class BodyBoard(TypedDict, total=False):
     mcu: NotRequired[RunMcuPacket | None]
     native_device_inputs: NotRequired[dict[str, RunNativeDeviceInputs]]
     panel_notes: NotRequired[str | None]
+    peripheral_clock_gates: NotRequired[dict[str, PeripheralClockGate]]
     pin_interrupts: NotRequired[list[HardwarePinInterrupt] | None]
     preview_activity: NotRequired[HardwarePreviewActivity | None]
     ticks_per_second: NotRequired[int | None]
@@ -5006,6 +5007,16 @@ class PartModelVariant9(TypedDict, total=False):
 class PayloadDeadline(TypedDict, total=False):
     payload_offset: Required[int]
     unit: Required[DeadlineUnit]
+
+
+class PeripheralClockGate(TypedDict, total=False):
+    bit: NotRequired[int | None]
+    register: NotRequired[int | None]
+    stall: Required[bool]
+    start: Required[PeripheralClockStart]
+
+
+type PeripheralClockStart = Literal["hdmi-sink", "lz-clock"]
 
 
 type PeripheralPart = (

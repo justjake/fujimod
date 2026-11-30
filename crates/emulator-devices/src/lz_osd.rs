@@ -18,7 +18,10 @@ pub trait OsdCodec: Send {
 use crate::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU32, Ordering},
+};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Lz {
@@ -106,6 +109,7 @@ pub struct Decompressor {
     codec: Option<Box<dyn OsdCodec>>,
     state: State,
     high: Arc<Mutex<[u32; 2]>>,
+    clock: Option<(Arc<AtomicU32>, u32)>,
 }
 impl Decompressor {
     pub fn new(
@@ -120,11 +124,15 @@ impl Decompressor {
             codec,
             state: State::default(),
             high,
+            clock: None,
         }
     }
     /// Base address of the register window the decompressor was wired at.
     pub fn base(&self) -> u64 {
         self.base
+    }
+    pub fn wire_clock(&mut self, register: Arc<AtomicU32>, mask: u32) {
+        self.clock = Some((register, mask));
     }
     fn convert(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
         let s = &mut self.state;
@@ -257,6 +265,11 @@ impl Decompressor {
     }
 }
 impl Device for Decompressor {
+    fn mmio_clock_ready(&self, _window_base: u64, _now: u64) -> bool {
+        self.clock
+            .as_ref()
+            .is_none_or(|(register, mask)| register.load(Ordering::Acquire) & mask == *mask)
+    }
     fn future_deadline_is_stable(&self) -> bool {
         true
     }

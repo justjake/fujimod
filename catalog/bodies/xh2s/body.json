@@ -6,6 +6,18 @@
   "dram_bytes": 2147483648,
   "hardware": {
     "board": {
+      "peripheral_clock_gates": {
+        "hdmi-transmitter": {
+          "start": "hdmi-sink",
+          "stall": true
+        },
+        "lz": {
+          "start": "lz-clock",
+          "register": 4287677200,
+          "bit": 14,
+          "stall": true
+        }
+      },
       "dram_basis": "The stock bus-drain helpers split memory at 0x80000000; the first region ends there. Memory above it (0x80000000..0x98000000) is used by a debug-gated memory test at 0x306b1d4, so installed capacity is larger and unmeasured.",
       "limits": []
     },

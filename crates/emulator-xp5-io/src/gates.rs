@@ -51,6 +51,12 @@ impl Gates {
             );
         }
     }
+    /// A live register latch for consumers wired to this controller.
+    pub fn register_mirror(&self, address: u64) -> Option<Arc<AtomicU32>> {
+        self.mirrors
+            .get(&address.checked_sub(self.base())?)
+            .cloned()
+    }
     /// BIS reset bank10: c928 bit21 clear holds reset, set releases it.
     pub fn with_companion(mut self, cpu: Option<usize>) -> Self {
         self.companion_cpu = cpu;

@@ -3854,6 +3854,13 @@
             "null"
           ]
         },
+        "peripheral_clock_gates": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PeripheralClockGate"
+          },
+          "description": "MMIO windows that start unclocked, by SoC block ID.",
+          "type": "object"
+        },
         "pin_interrupts": {
           "description": "Declared pin interrupts.",
           "items": {
@@ -13335,6 +13342,58 @@
         "pin"
       ],
       "type": "object"
+    },
+    "PeripheralClockGate": {
+      "additionalProperties": false,
+      "description": "Opt-in response to accesses before a peripheral's hardware clock starts.",
+      "properties": {
+        "bit": {
+          "description": "Enable bit within the clock-controller register.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "register": {
+          "description": "Clock-controller register for a register-backed gate.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stall": {
+          "description": "Stop guest execution on the access. Otherwise reads return zero and writes are discarded.",
+          "type": "boolean"
+        },
+        "start": {
+          "$ref": "#/$defs/PeripheralClockStart"
+        }
+      },
+      "required": [
+        "start",
+        "stall"
+      ],
+      "type": "object"
+    },
+    "PeripheralClockStart": {
+      "description": "Hardware event that clocks a peripheral's register window.",
+      "oneOf": [
+        {
+          "const": "hdmi-sink",
+          "description": "First connection of the HDMI sink, through the transmitter input.",
+          "type": "string"
+        },
+        {
+          "const": "lz-clock",
+          "description": "The XP5 LZ/OSD engine's clock-controller latch.",
+          "type": "string"
+        }
+      ]
     },
     "PictureLayout": {
       "description": "Picture-plane pixel packing declared by a display controller.",

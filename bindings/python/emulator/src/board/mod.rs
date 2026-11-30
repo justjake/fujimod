@@ -1749,6 +1749,11 @@ impl Board {
     fn display_frame_count(&self, output: usize) -> PyResult<u64> {
         self.board()?.display_frame_count(output).map_err(error)
     }
+    /// Guest accesses to unclocked peripheral windows, encoded as JSON.
+    fn clock_faults(&self) -> PyResult<String> {
+        serde_json::to_string(&self.board()?.clock_faults().map_err(error)?)
+            .map_err(|e| error(e.to_string()))
+    }
     fn device_states(&self, kind: &str) -> PyResult<String> {
         serde_json::to_string(&self.board()?.device_states(kind).map_err(error)?)
             .map_err(|e| error(e.to_string()))

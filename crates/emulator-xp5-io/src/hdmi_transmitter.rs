@@ -54,6 +54,9 @@ struct State {
     ddc_irq: u32,
     pending_connection: Option<(u64, bool)>,
     connected: bool,
+    /// A first sink edge permits the stock transmitter initialization.
+    #[serde(default)]
+    clock_started: bool,
 }
 
 /// The hot-plug status word the transmitter answers: its address and bit 0 while plugged.
@@ -312,6 +315,15 @@ impl Device for HdmiTransmitter {
         "hdmi-transmitter"
     }
 
+    fn mmio_clock_ready(&self, _: u64, now: u64) -> bool {
+        self.state.clock_started
+            || self.state.connected
+            || self
+                .state
+                .pending_connection
+                .is_some_and(|(at, connected)| connected && at <= now)
+    }
+
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         if address == self.hot_plug.base && size == 4 {
             return u64::from(self.hot_plug_level());
@@ -381,6 +393,7 @@ impl Device for HdmiTransmitter {
             return;
         }
         self.state.connected = connected;
+        self.state.clock_started |= connected;
         if let Some(sink) = &mut self.sink {
             sink.set_connected(connected);
         }
@@ -443,6 +456,30 @@ mod tests {
         host.now = 10;
         tx.advance(&mut Cx::new(host, 0, 0, 0));
         tx
+    }
+
+    #[test]
+    fn the_cable_edge_starts_the_clock_and_the_latch_survives_checkpoint() {
+        let mut tx = transmitter();
+        let mut host = RecordingHost::default();
+        tx.set_connected(10, true).unwrap();
+        assert!(!tx.mmio_clock_ready(BASE, 9));
+        assert!(tx.mmio_clock_ready(BASE, 10));
+        host.now = 10;
+        tx.advance(&mut Cx::new(&mut host, 0, 0, 0));
+
+        tx.set_connected(11, false).unwrap();
+        host.now = 11;
+        tx.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert!(!tx.hot_plug_level());
+        assert!(tx.mmio_clock_ready(BASE, 11));
+
+        let mut restored = transmitter();
+        assert!(!restored.mmio_clock_ready(BASE, 11));
+        restored
+            .restore_checkpoint(&tx.checkpoint().unwrap())
+            .unwrap();
+        assert!(restored.mmio_clock_ready(BASE, 11));
     }
 
     #[test]

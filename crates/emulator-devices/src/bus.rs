@@ -458,6 +458,12 @@ pub trait Device: Send + std::any::Any {
     fn frame_source_mut(&mut self) -> Option<&mut (dyn crate::capability::FrameSource + 'static)> {
         None
     }
+    /// Whether the hardware clock for a gated mapping has started by this tick.
+    /// This observational query may use a modeled peer or a due external input.
+    fn mmio_clock_ready(&self, _window_base: u64, _now: u64) -> bool {
+        false
+    }
+
     /// Optional device-published reads for one register window. This
     /// query is observational: it must not settle time or change modeled
     /// state. Interactive runtimes may bypass `read` only while the declaration
