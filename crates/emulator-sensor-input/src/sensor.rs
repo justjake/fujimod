@@ -904,6 +904,7 @@ pub struct Command {
     pub sensor: Sensor,
     latency_ticks: u64,
     retain_unmodeled: bool,
+    single_read_descriptor: bool,
     /// End (exclusive) of the window offsets that retain words when `retain_unmodeled` is set.
     retain_limit: u64,
     /// The last `sensor exposure:` line's content and the lines logged so far.
@@ -920,6 +921,7 @@ impl Command {
             sensor,
             latency_ticks,
             retain_unmodeled: false,
+            single_read_descriptor: false,
             retain_limit: 0x244,
             exposure_log: (String::new(), 0),
         })
@@ -988,6 +990,18 @@ impl Command {
     fn reg(&self, o: u64) -> u32 {
         self.state.registers.get(&o).copied().unwrap_or(0)
     }
+    /// Accept the single-read DMA descriptor in addition to the standard family.
+    pub fn with_single_read_descriptor(mut self) -> Self {
+        self.single_read_descriptor = true;
+        self
+    }
+    fn checkpoint_kind(&self) -> &'static str {
+        if self.single_read_descriptor {
+            "imaging-sensor-single-read"
+        } else {
+            self.name()
+        }
+    }
     fn cancel(&mut self) {
         self.state.generation = self.state.generation.wrapping_add(1);
         self.state.pending = None;
@@ -999,7 +1013,9 @@ impl Command {
             return Err("sensor command submitted while busy".into());
         }
         let format = self.reg(0x208);
-        if format & 0x7fffff00 != 0x10400
+        let single = self.single_read_descriptor && format == 0x30401;
+        if (!single && format & 0x7fffff00 != 0x10400)
+            || (single && (self.reg(0x20c) != 0 || self.reg(0x210) & 7 != 0))
             || self.reg(0x21c) != 0
             || self.reg(0x214) != 0
             || self.reg(0x218) != 8
@@ -1016,6 +1032,9 @@ impl Command {
         let mut packets = Vec::with_capacity(count);
         for bytes in bytes.as_chunks::<8>().0 {
             let packet: [u8; 8] = *bytes;
+            if single && (packet[0] != 0x82 || packet[3..] != [0; 5]) {
+                return Err("unsupported single-read packet".into());
+            }
             if !matches!(packet[0], 0x81 | 0x82) {
                 return Err(format!("unsupported sensor opcode {:02x}", packet[0]));
             }
@@ -1240,10 +1259,10 @@ impl Device for Command {
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
         let sensor = self.sensor.0.lock().unwrap();
-        Checkpoint::encode(self.name(), &(&self.state, &*sensor))
+        Checkpoint::encode(self.checkpoint_kind(), &(&self.state, &*sensor))
     }
     fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
-        let (state, _): (State, SensorState) = saved.decode(self.name())?;
+        let (state, _): (State, SensorState) = saved.decode(self.checkpoint_kind())?;
         if state.pending.is_some() != state.deadline.is_some() {
             return Err("sensor pending/deadline disagree".into());
         }
@@ -1251,16 +1270,28 @@ impl Device for Command {
     }
     fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
-        let (command, sensor): (State, SensorState) = saved.decode(self.name())?;
+        let (command, sensor): (State, SensorState) = saved.decode(self.checkpoint_kind())?;
         self.state = command;
         *self.sensor.4.lock().unwrap() = exposure_of(&sensor.registers);
         *self.sensor.0.lock().unwrap() = sensor;
         Ok(())
     }
     fn save(&self) -> Value {
-        serde_json::json!({"command": self.state, "sensor": *self.sensor.0.lock().unwrap(), "command_latency_ticks": self.latency_ticks})
+        let mut saved = serde_json::json!({"command": self.state, "sensor": *self.sensor.0.lock().unwrap(), "command_latency_ticks": self.latency_ticks});
+        if self.single_read_descriptor {
+            saved["single_read_descriptor"] = Value::Bool(true);
+        }
+        saved
     }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
+        let mode = match value.get("single_read_descriptor") {
+            None => false,
+            Some(Value::Bool(mode)) => *mode,
+            _ => return Err("invalid sensor descriptor option".into()),
+        };
+        if self.single_read_descriptor != mode {
+            return Err("sensor descriptor option differs from checkpoint".into());
+        }
         let state: State = serde_json::from_value(value["command"].clone())
             .map_err(|e| format!("sensor command checkpoint: {e}"))?;
         let sensor = serde_json::from_value(value["sensor"].clone())
@@ -2290,5 +2321,111 @@ mod tests {
             command.write(&mut cx, 0xff948000 + o, 4, 1);
             assert!(cx.is_unmodeled(), "{o:#x} write");
         }
+    }
+}
+
+#[cfg(test)]
+mod single_descriptor_tests {
+    use super::*;
+    use fujimod_emulator_devices::test_host::recording::RecordingHost;
+
+    fn fixture(selected: bool, packet: [u8; 8], format: u32) -> (Command, RecordingHost) {
+        let sensor = Sensor::new(
+            None,
+            Gates {
+                read: Some((0x33, 2)),
+                standby: None,
+            },
+        );
+        let command = Command::new(0x10000, sensor, 13).unwrap();
+        let mut command = if selected {
+            command.with_single_read_descriptor()
+        } else {
+            command
+        };
+        let host = RecordingHost {
+            ram_base: 0x2000,
+            ram: packet.to_vec(),
+            ..Default::default()
+        };
+        for (offset, value) in [(0x208, format), (0x210, 0x2000), (0x218, 8)] {
+            command.state.registers.insert(offset, value);
+        }
+        (command, host)
+    }
+    fn submit(command: &mut Command, host: &mut RecordingHost) -> Result<(), String> {
+        command.submit(&mut Cx::new(host, 0, 0, 0))
+    }
+    #[test]
+    fn selected_descriptor_keeps_gate_data_and_deadline() {
+        for (gate_open, data) in [(false, 0x46), (true, 0x46), (true, 0xa7)] {
+            let (mut command, mut host) = fixture(true, [0x82, 0, 0x12, 0, 0, 0, 0, 0], 0x30401);
+            {
+                let mut sensor = command.sensor.0.lock().unwrap();
+                sensor.registers.insert(0x33, if gate_open { 2 } else { 0 });
+                sensor.registers.insert(0x12, data);
+            }
+            submit(&mut command, &mut host).unwrap();
+            assert_eq!(command.next_deadline(0), Some(13));
+            host.now = 12;
+            let before = command.save();
+            command.advance(&mut Cx::new(&mut host, 0, 0, 0));
+            assert_eq!(command.save(), before);
+            host.now = 13;
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            command.advance(&mut cx);
+            assert_eq!(cx.refusal().is_none(), gate_open);
+            if gate_open {
+                assert_eq!(command.read(&mut cx, 0x10240, 4), u64::from(data) << 16);
+            }
+        }
+    }
+    #[test]
+    fn descriptor_and_packet_controls_preserve_standard_family() {
+        let valid = [0x82, 0, 0x12, 0, 0, 0, 0, 0];
+        let (mut default, mut host) = fixture(false, valid, 0x30401);
+        assert!(submit(&mut default, &mut host).is_err());
+        for format in [0x10401, 0x30401] {
+            let (mut command, mut host) = fixture(true, valid, format);
+            assert!(submit(&mut command, &mut host).is_ok());
+        }
+        for packet in [
+            [0x81, 0, 0x12, 0, 0, 0, 0, 0],
+            [0x82, 0, 0x12, 1, 0, 0, 0, 0],
+        ] {
+            let (mut command, mut host) = fixture(true, packet, 0x30401);
+            assert!(submit(&mut command, &mut host).is_err());
+            assert_eq!(command.next_deadline(0), None);
+        }
+        for (offset, value) in [
+            (0x20c, 1),
+            (0x210, 0x2001),
+            (0x218, 16),
+            (0x214, 1),
+            (0x21c, 1),
+            (0x208, 0x30402),
+        ] {
+            let (mut command, mut host) = fixture(true, valid, 0x30401);
+            command.state.registers.insert(offset, value);
+            assert!(
+                submit(&mut command, &mut host).is_err(),
+                "offset {offset:#x}"
+            );
+        }
+    }
+    #[test]
+    fn checkpoint_options_are_bound_and_default_encoding_stays_omitted() {
+        let packet = [0x82, 0, 0x12, 0, 0, 0, 0, 0];
+        let (mut plain, _) = fixture(false, packet, 0x10401);
+        let (mut selected, _) = fixture(true, packet, 0x30401);
+        let p = plain.checkpoint().unwrap();
+        let s = selected.checkpoint().unwrap();
+        assert!(plain.save().get("single_read_descriptor").is_none());
+        assert!(plain.restore_checkpoint(&s).is_err());
+        assert!(selected.restore_checkpoint(&p).is_err());
+        assert!(plain.restore(&selected.save()).is_err());
+        assert!(selected.restore(&plain.save()).is_err());
+        plain.restore_checkpoint(&p).unwrap();
+        selected.restore_checkpoint(&s).unwrap();
     }
 }

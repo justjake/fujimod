@@ -1042,6 +1042,28 @@ impl Devices {
         frame_start_pulse: Option<u32>,
         still_scene: Option<crate::definition::ImagingStillScene>,
     ) -> Result<(), String> {
+        self.imaging_with_single_read(
+            map,
+            timing,
+            gates,
+            ibuf,
+            statistics_in_memory,
+            frame_start_pulse,
+            still_scene,
+            false,
+        )
+    }
+    pub(crate) fn imaging_with_single_read(
+        &mut self,
+        map: (u64, u64, Vec<u32>, Vec<u32>, Vec<u32>, Option<Vec<u32>>),
+        timing: (u64, u64, u64, u64),
+        gates: (Option<(u16, u8)>, Option<(u16, u8)>),
+        ibuf: Option<(u64, u32, u64, u64, u64, String)>,
+        statistics_in_memory: bool,
+        frame_start_pulse: Option<u32>,
+        still_scene: Option<crate::definition::ImagingStillScene>,
+        single_read_descriptor: bool,
+    ) -> Result<(), String> {
         use fujimod_emulator_sensor_input::{sensor, slvs};
         let (command_base, receiver_base, normal_irqs, error_irqs, timing_irqs, raw_dma_irqs) = map;
         let (period, active, command_ticks, reset_ticks) = timing;
@@ -1092,8 +1114,11 @@ impl Devices {
             None => sensor,
         };
         let shared_sensor = sensor.clone();
-        let command = sensor::Command::new(command_base, sensor.clone(), command_ticks)?
+        let mut command = sensor::Command::new(command_base, sensor.clone(), command_ticks)?
             .with_retained_words();
+        if single_read_descriptor {
+            command = command.with_single_read_descriptor();
+        }
         let mut receiver = slvs::Receiver::new(
             sensor,
             slvs::Wiring {
