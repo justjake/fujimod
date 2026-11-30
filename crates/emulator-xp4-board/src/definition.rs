@@ -498,6 +498,11 @@ pub struct StillEngine {
     /// see `crate::still`).
     #[serde(default)]
     pub firmware_lens_shading: bool,
+    /// RECC with `firmware_color` only: it also boosts its still bands'
+    /// chroma inside its YCbCr page's hue window (0xfff87300; opt-in, see
+    /// `crate::still`).
+    #[serde(default)]
+    pub firmware_hue_window: bool,
 }
 
 /// The XP4 still DSP host interface: completion interrupt line and the

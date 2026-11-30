@@ -823,6 +823,8 @@ pub struct Engine {
     firmware_absolute_gains: bool,
     /// ... and with the lens shading correction of its 0x3000 page.
     firmware_lens_shading: bool,
+    /// ... and with the YCbCr page's hue window.
+    firmware_hue_window: bool,
     /// RECC develops from the picture this sensor recorded instead of a
     /// declared RAW ([`Engine::developing_from_sensor`]).
     sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
@@ -852,6 +854,7 @@ impl Engine {
             firmware_shared_stage: false,
             firmware_absolute_gains: false,
             firmware_lens_shading: false,
+            firmware_hue_window: false,
             sensor: None,
             state: State::default(),
         })
@@ -995,6 +998,19 @@ impl Engine {
             ));
         }
         self.firmware_absolute_gains = true;
+        Ok(self)
+    }
+    /// A firmware-color RECC also boosts its still bands' chroma inside the
+    /// hue window of its YCbCr page, when the page switches it on (opt-in,
+    /// see [`fujimod_emulator_xpp::development::FirmwareColor::with_hue_window`]).
+    pub fn firmware_hue_window(mut self) -> Result<Self, String> {
+        if !self.firmware_color {
+            return Err(format!(
+                "{} hue window needs the firmware color",
+                self.contract.name
+            ));
+        }
+        self.firmware_hue_window = true;
         Ok(self)
     }
     /// A firmware-color RECC also corrects its still bands' lens shading with
@@ -1229,6 +1245,11 @@ impl Engine {
                     }
                     if self.firmware_luma_bands {
                         color = color.with_luma_bands(&ycbcr);
+                    }
+                    if self.firmware_hue_window {
+                        color = color
+                            .with_hue_window(&ycbcr)
+                            .map_err(|e| format!("{name}: {e}"))?;
                     }
                     if self.firmware_tone_gain {
                         color = color.with_tone_gain(&tone);
@@ -3323,6 +3344,71 @@ mod tests {
             }
         }
         let error = developing_recc().firmware_lens_shading().err();
+        assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
+    }
+
+    /// The YCbCr page's hue window, switched on: a window around +Cr with
+    /// no width boosts every band pixel with Cr above 128 by 1.25.
+    #[test]
+    fn a_hue_window_recc_boosts_its_bands_inside_the_programmed_window() {
+        let raw = raw_samples();
+        let (tone, ycbcr) = color_pages();
+        let mut programmed: BTreeMap<u64, u32> = ycbcr.iter().copied().collect();
+        let switches = programmed.get(&0x200).copied().unwrap_or(0) | 1 << 14;
+        let window = [
+            (0x200, switches),
+            (0x300, 0x200),
+            (0x304, 0x0200_0000),
+            (0x30c, 64),
+            (0x318, 0x0100_0100),
+            (0x31c, 0x0100_0100),
+            (0x32c, 0x100),
+            (0x334, 0x0050_0010),
+        ];
+        programmed.extend(window);
+        let color =
+            FirmwareColor::from_words(&tone.iter().copied().collect(), &programmed).unwrap();
+        let plain = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        let color = color.with_hue_window(&programmed).unwrap();
+        let boosted = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        assert_ne!(boosted, plain);
+        // Luma unchanged; the reds (pairs whose mean Cr is above 128) only
+        // move further from grey.
+        for (p, q) in plain.iter().zip(&boosted) {
+            let (p, _) = p.as_chunks::<4>();
+            let (q, _) = q.as_chunks::<4>();
+            for (p, q) in p.iter().zip(q) {
+                assert_eq!(p[..2], q[..2]);
+                if p[3] > 128 {
+                    assert!(q[3] >= p[3], "{p:?} {q:?}");
+                }
+            }
+        }
+        // Switched on: the boosted band; the option absent: the plain one.
+        for (mut e, rows) in [
+            (
+                firmware_color_recc().firmware_hue_window().unwrap(),
+                &boosted,
+            ),
+            (firmware_color_recc(), &plain),
+        ] {
+            let mut h = RecordingHost {
+                ram: vec![0; 0x2000],
+                ..Default::default()
+            };
+            h.ram[..16 * 64].copy_from_slice(&raw);
+            program_color_pages(&mut e, &mut h);
+            for &(o, v) in &window {
+                let mut cx = Cx::new(&mut h, 0, 0, 0);
+                e.write(&mut cx, RECC + 0x5000 + o, 4, v.into());
+            }
+            assert_eq!(recc_pass(&mut e, &mut h, &band(0)), None);
+            for (y, row) in rows.iter().enumerate() {
+                let at = 0x1000 + (2 + y) * 48 + 8;
+                assert_eq!(h.ram[at..at + 24], row[..], "band line {y}");
+            }
+        }
+        let error = developing_recc().firmware_hue_window().err();
         assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
     }
 
