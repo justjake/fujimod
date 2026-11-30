@@ -1090,12 +1090,27 @@ impl Devices {
                 standby: gates.1,
             },
         );
-        let sensor = match still_scene {
+        let sensor = match &still_scene {
             Some(scene) => sensor.with_scene_readout(sensor::SceneReadout {
                 scene: fujimod_emulator_imaging::frame::still_scene,
                 optical_black: scene.optical_black,
                 min_lines: scene.min_lines,
                 daylight: scene.sensor_daylight,
+            }),
+            None => sensor,
+        };
+        let sensor = match still_scene
+            .as_ref()
+            .and_then(|s| s.sensor_exposure.as_ref())
+        {
+            Some(law) => sensor.with_exposure_law(sensor::ExposureLaw {
+                gain: law.gain_register,
+                shutter: law.shutter_register,
+                readout: law.readout_register,
+                readout_lines: law.readout_lines.clone(),
+                reference_lines: law.reference_lines,
+                programmed: law.programmed_register,
+                still_relative: f64::from(law.still_permille) / 1000.,
             }),
             None => sensor,
         };
@@ -1126,7 +1141,7 @@ impl Devices {
         let mut extra: Vec<(u64, u64, Box<dyn Device>)> = vec![];
         if let Some((base, irq, reset, sram, bank_size, scene)) = ibuf {
             use fujimod_emulator_sensor_input::{
-                input_buffer::{InputBuffer, Output, Wiring},
+                input_buffer::{InputBuffer, OpticalBlack, Output, Wiring},
                 statistics::{Planes, Statistics},
             };
             if base != 0xfff70000
@@ -1146,10 +1161,13 @@ impl Devices {
             // sensor exposure, so exposure and white balance follow the
             // picture a capture develops; otherwise the declared uniform
             // statistics scene.
-            if let Some(scene) = still_scene {
+            if let Some(scene) = &still_scene {
                 statistics = statistics
                     .with_sensor_scene(shared_sensor.exposure())
                     .with_sensor_response(scene.sensor_daylight, scene.statistics_cell_samples);
+                if let Some(samples) = scene.still_statistics_cell_samples {
+                    statistics = statistics.with_still_cells(shared_sensor.clone(), samples);
+                }
             } else {
                 statistics.set_scene(
                     &serde_json::from_str(&scene).map_err(|e| format!("statistics scene: {e}"))?,
@@ -1182,6 +1200,21 @@ impl Devices {
                 },
                 Some(statistics.clone()),
             )?;
+            // X-T4 2.12 optical-black statistics blocks (ids 0x10..0x12): windows at
+            // 0x1ac / 0x1b0 + 8i, destinations at 0x274 / 0x278 + 8i.
+            let input = match still_scene.as_ref().and_then(|s| s.optical_black_level) {
+                Some(level) => input.with_optical_black(OpticalBlack {
+                    width: 0x1ac,
+                    height: 0x1b0,
+                    low: 0x274,
+                    high: 0x278,
+                    high_mask: 3,
+                    stride: 8,
+                    blocks: 3,
+                    level: u64::from(level),
+                }),
+                None => input,
+            };
             receiver = receiver.with_input_buffer(input.clone());
             extra.push((base, 0x2ec, Box::new(input)));
             if !statistics_in_memory {
