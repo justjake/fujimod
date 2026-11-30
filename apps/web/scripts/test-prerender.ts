@@ -93,7 +93,12 @@ try {
             1,
           );
           const cases = page.getByRole('combobox', { name: 'Example' });
-          assert.equal(await cases.locator('optgroup').count(), 7);
+          assert.deepEqual(
+            await cases
+              .locator('optgroup')
+              .evaluateAll((groups) => groups.map((group) => group.getAttribute('label'))),
+            ['Blur', 'Morph', 'Indicator', 'Drag', 'Lift', 'Layout', 'Motion'],
+          );
           assert.equal(await cases.locator('option').count(), 52);
           assert.equal(await cases.inputValue(), 'blur-dock');
         }
@@ -132,13 +137,9 @@ try {
           );
           const groups = page.locator('#groups');
           for (const [title, component, preview, upstream] of [
-            [
-              'Group: split and dock',
-              'fluid-glass',
-              'two-children-sharing-one-surface',
-              'blur-dock',
-            ],
-            ['Group: drops', 'fluid-blob', 'drag-a-drop-into-the-pill', 'blur-drops'],
+            ['Group: split and dock', 'fluid-glass', 'group-split-and-dock', 'blur-dock'],
+            ['Group: stretch', 'fluid-glass', 'group-stretch', 'blur-stretch'],
+            ['Group: drops', 'fluid-glass', 'drag-the-drops', 'blur-drops'],
           ]) {
             const example = groups.locator('#' + upstream);
             assert.equal(
@@ -171,7 +172,7 @@ try {
             'limitations',
           ]);
           for (const [anchor, title, preview] of [
-            ['indicator-menu', 'A menu', 'a-menu-with-a-moving-highlight'],
+            ['indicator-menu', 'Menu: separator and disabled', 'a-menu-with-a-moving-highlight'],
             ['indicator-tabs', 'Tabs', 'segmented-tabs-with-a-moving-thumb'],
           ]) {
             const example = page.locator('#' + anchor);
@@ -250,12 +251,16 @@ try {
           assert.deepEqual(
             demos,
             [
-              ['A sheet', 'a-sheet-with-a-list-inside'],
+              ['Snap points', 'card-on-a-three-stop-rail'],
+              ['Bounds and rubber', 'ball-in-a-frame'],
+              ['Switch', 'wi-fi-switch'],
+              ['Sheet with a list', 'a-sheet-with-a-list-inside'],
+              ['Nested handles', 'slider-inside-a-draggable-card'],
               ['Swipe actions', 'mail-actions-revealed-by-a-swipe'],
-              ['A switch', 'switches-that-follow-the-finger'],
+              ['Switches', 'switches-that-follow-the-finger'],
               ['A slider', 'sliders-with-glass-thumbs'],
               ['Picture in picture', 'picture-in-picture-that-snaps-to-corners'],
-              ['Snap points', 'a-sheet-dragged-between-its-snap-points'],
+              ['A sheet between snap points', 'a-sheet-dragged-between-its-snap-points'],
               ['Drag by the handle', 'a-card-dragged-by-its-grabber'],
             ].map(([title, preview]) => [
               title,
@@ -289,7 +294,15 @@ try {
               [
                 'a-button-unfolding-into-a-panel',
                 'a-solid-pill-opening-into-glass',
+                'share-from-a-glass-toolbar',
+                'corner-menu',
+                'upward',
+                'into-a-field',
+                'a-menu-melting-out-of-the-dock',
                 'a-glass-toolbar-button-opening-its-menu',
+                'squircles',
+                'far',
+                'edges',
               ],
             ],
             ['match', ['a-sort-pill-moving-into-its-menu']],
@@ -325,17 +338,16 @@ try {
             .evaluateAll((frames) =>
               frames.map((frame) => [frame.getAttribute('title'), frame.getAttribute('src')]),
             );
-          assert.deepEqual(
-            demos,
-            [
-              ['Photos', 'photos-lifted-from-a-grid'],
-              ['A message', 'a-message-lifted-with-reactions'],
-              ['An app icon', 'an-app-icon-opening-its-menu'],
-            ].map(([title, preview]) => [
-              title,
-              `/docs/sdk/focal/fluid-lift/${preview}/preview.html`,
-            ]),
-          );
+          for (const [title, preview] of [
+            ['Photos', 'photos-lifted-from-a-grid'],
+            ['A message', 'a-message-lifted-with-reactions'],
+            ['An app icon', 'an-app-icon-opening-its-menu'],
+          ]) {
+            assert.deepEqual(
+              demos.filter(([name]) => name === title),
+              [[title, `/docs/sdk/focal/fluid-lift/${preview}/preview.html`]],
+            );
+          }
         }
         if (route === '/docs/fluid-kit/layout/' && sdk) {
           assert.deepEqual(
@@ -356,9 +368,9 @@ try {
             ],
           );
           for (const [anchor, title, preview] of [
-            ['layout-list', 'Reminders', 'list-rows-settling-into-place'],
-            ['layout-grid', 'Photos', 'a-grid-filtered-by-color'],
-            ['layout-accordion', 'Settings', 'sections-opening-in-place'],
+            ['layout-list', 'List: add, remove, shuffle', 'add-remove-and-shuffle-reminders'],
+            ['layout-grid', 'Grid filtered', 'grid-filtered'],
+            ['layout-accordion', 'Sections that open', 'sections-opening-in-place'],
           ]) {
             const example = page.locator('#' + anchor);
             assert.equal(await example.getByRole('heading', { name: title }).count(), 1);

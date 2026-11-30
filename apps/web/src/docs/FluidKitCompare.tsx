@@ -26,6 +26,37 @@ const chapters = [
   { title: 'Components', pages: componentLinks },
 ];
 
+// These guides teach cases in a different order from the playground.
+const playgroundOrder = new Map([
+  [
+    'blur',
+    [
+      'blur-dock',
+      'blur-stretch',
+      'blur-drops',
+      'blur-scroll',
+      'blur-edge',
+      'blur-lens',
+      'blur-clipped',
+      'blur-variants',
+    ],
+  ],
+  [
+    'morph',
+    [
+      'morph-corner',
+      'morph-upward',
+      'morph-capsule',
+      'morph-field',
+      'morph-group',
+      'morph-over-group',
+      'morph-squircle',
+      'morph-far',
+      'morph-edges',
+    ],
+  ],
+]);
+
 const playgroundGroups = fluidKitPages.flatMap((page) => {
   const cases = page.sections.flatMap((section) =>
     (section.examples ?? []).flatMap((example) =>
@@ -34,10 +65,12 @@ const playgroundGroups = fluidKitPages.flatMap((page) => {
         : [],
     ),
   );
-  return cases.length ? [{ title: page.title, cases }] : [];
+  const order = playgroundOrder.get(page.slug);
+  if (order) cases.sort((a, b) => order.indexOf(a.caseId) - order.indexOf(b.caseId));
+  return cases.length ? [{ title: page.slug === 'blur' ? 'Blur' : page.title, cases }] : [];
 });
 const playgroundCases = playgroundGroups.flatMap((group) => group.cases);
-const firstCase = 'blur-dock';
+const firstCase = playgroundCases[0].caseId;
 
 function previewFor(component: string, slug: string) {
   return focalComponents
