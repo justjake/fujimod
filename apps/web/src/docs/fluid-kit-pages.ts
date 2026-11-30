@@ -636,12 +636,15 @@ Hold the target and slide onto an action, or release on the target and tap an ac
 | --- | --- |
 | \`width\`, \`height\`, \`draw_target\` | Target size and Focal content callback. |
 | \`preview_width\`, \`preview_height\`, \`draw_preview\` | Optional alternate content and its own dimensions. |
-| \`actions\`, \`count\`, \`leading_actions\` | Labeled actions, including separators and disabled items. Leading actions share one row. |
+| \`actions\`, \`count\`, \`leading_actions\` | Actions with labels, separators, and disabled states. Leading actions share one row. |
+| \`draw_action\` | Optional Focal content inside each action. It receives the index and whether the action is highlighted. |
 | \`menu_width\`, \`row_height\`, \`radius\` | Menu width, action height, and corner radius. |
 | \`delay_ms\`, \`scale\`, \`spring\` | Default hold of 500 ms, scale of 1.04, and a 0.42-second spring with 0.18 bounce. |
 | \`placement\` | Automatic, below, or above. Automatic prefers below and flips above when that side fits. |
 | \`dim\`, \`card\`, \`menu\`, \`glass_menu\` | Scrim, target and matte menu colors, and the Liquid Blur menu variant. |
-| \`on_open_change\`, \`on_highlight\`, \`on_select\` | Receive open state, the highlighted action (−1 outside), and the chosen index. |
+| \`blur\`, \`no_blur\` | Backdrop blur radius. The default is 12 px. Set \`no_blur\` to keep dimming alone. |
+| \`on_open_change\`, \`on_open\`, \`on_close\` | Report a requested state change, when the overlay opens, and when the target is back in place. |
+| \`on_highlight\`, \`on_select\` | Receive the highlighted action (−1 outside) and the chosen index. Return zero from \`on_select\` to keep the menu open. |
 `,
       },
       {
@@ -672,16 +675,24 @@ Hold the target and slide onto an action, or release on the target and tap an ac
         id: 'how',
         title: 'How it works',
         content: `
-The initial hold opens the lift. Keep the same contact down and move over an enabled action to highlight it. Releasing there selects it. A stationary release leaves the menu open. Tap outside or press Back to dismiss it.
+**The press.** Hold the target still to lift it, or use Activate with the target focused. A drag that starts before the hold completes lets the surrounding view scroll.
 
-The preview moves from its target to the available space on the screen and returns to the target as the menu closes. The menu uses Focal focus for movement and selection with arrow keys and Activate.
+**A copy.** The target keeps its layout space. The overlay calls \`draw_target\` again, or uses \`draw_preview\` for different content or a larger preview.
+
+**Modal layer.** While the overlay is open, taps outside it dismiss the menu. Press Back to close it and restore focus. The menu uses directional focus and Activate to choose an action.
+
+**One finger.** Move the same contact over an enabled action and release to choose it. A stationary release leaves the menu open for a tap.
+
+**Placement.** The menu uses available space below or above the target, stays inside a 12 px margin, and scrolls when its actions cannot all fit. Directional focus reveals actions outside the visible area.
+
+**Animation.** The target rises as the page dims and blurs. The menu grows from the edge nearest the preview. The target returns on a 0.32-second spring with no bounce. Use \`immediate\` for reduced motion.
 `,
       },
       {
         id: 'glass',
         title: 'With Liquid Blur',
         content:
-          'Set `glass_menu` to use the Liquid Blur surface for the menu. The highlight follows touch, pointer hover, and directional focus. The rest of the page is dimmed by the scrim.',
+          'Set `glass_menu` to use the Liquid Blur surface for the menu. The highlight follows touch, pointer hover, and directional focus. The scrim dims and filters the page behind the lifted target and menu. The same backdrop effect mask used by Glass also applies here.',
       },
       {
         id: 'support',
@@ -693,7 +704,7 @@ The preview moves from its target to the available space on the screen and retur
         id: 'limitations',
         title: 'Limitations',
         content:
-          'The page shade dims the scene. Full-screen blur, custom action rendering, and menus that scroll past the viewport remain open.',
+          'The WebGL previews filter the rendered backdrop. The current camera renderer draws the dim scrim over live view.',
       },
     ],
     api: [{ name: 'Lift', component: 'fluid-lift' }],
