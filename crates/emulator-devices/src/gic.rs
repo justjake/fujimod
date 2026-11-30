@@ -31,7 +31,22 @@ impl ProcessorSecurity {
     };
 }
 
-/// An Arm GIC: distributor, redistributors and CPU interfaces.
+/// The scope of pending or active software interrupts.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub enum SoftwareInterruptWork {
+    #[default]
+    None,
+    Unicast,
+    Multicast,
+}
+
+impl SoftwareInterruptWork {
+    pub fn active(self) -> bool {
+        self != Self::None
+    }
+}
+
+/// An Arm GIC with a distributor, redistributors and CPU interfaces.
 pub trait InterruptController: Send {
     fn distributor_class(&self) -> crate::bus::DeviceClass {
         crate::bus::DeviceClass::Shared
@@ -47,9 +62,9 @@ pub trait InterruptController: Send {
     fn sgi_pending(&self, _core: usize) -> Result<bool, String> {
         Ok(false)
     }
-    /// Whether a software interrupt can run or is being serviced on a core.
-    fn software_interrupt_work(&self) -> bool {
-        false
+    /// The widest delivery scope of runnable or active software interrupts.
+    fn software_interrupt_work(&self) -> SoftwareInterruptWork {
+        SoftwareInterruptWork::None
     }
     /// The interrupt `core`'s CPU interface would signal now, or None.
     fn eligible(&self, core: usize) -> Result<Option<usize>, String>;

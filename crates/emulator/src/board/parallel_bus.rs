@@ -170,7 +170,10 @@ impl WindowServices {
             .is_some_and(|gic| gic.maps(core, base, bytes))
     }
 
-    pub(super) fn set_gic_cohort(&self, admitted: Option<bool>) -> Result<(), String> {
+    pub(super) fn set_gic_cohort(
+        &self,
+        admitted: Option<fujimod_emulator_devices::gic::SoftwareInterruptWork>,
+    ) -> Result<(), String> {
         self.gic
             .get()
             .map_or(Ok(()), |gic| gic.set_cohort(admitted))
