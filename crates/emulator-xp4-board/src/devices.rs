@@ -833,6 +833,9 @@ impl Devices {
         if wiring.compute {
             model = model.computing()?;
         }
+        if wiring.lens_distortion {
+            model = model.lens_distortion()?;
+        }
         if let Some(raw) = wiring.raw {
             if wiring.raw_from_sensor {
                 return Err(format!(
