@@ -94,7 +94,10 @@ export async function stageSite(inputs: SiteInputs, destination = 'public') {
     for (const name of runtimeBundleFiles(manifest)) {
       if (name === 'camera.wasm') {
         // Cloudflare serves at most 25 MiB per asset; the worker inflates the module as it loads.
-        await put(gzipSync(await readFile(join(directory, name)), { level: 9 }), bundle + 'camera.wasm.gz');
+        await put(
+          gzipSync(await readFile(join(directory, name)), { level: 9 }),
+          bundle + 'camera.wasm.gz',
+        );
       } else if (name === 'wasm.json') {
         const staged = { ...(manifest as object), wasm: 'camera.wasm.gz', wasmEncoding: 'gzip' };
         await put(Buffer.from(JSON.stringify(staged)), bundle + name);
