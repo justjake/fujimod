@@ -62,6 +62,7 @@ struct State {
     tlb_epoch: Cell<u64>,
     pages: pages::Translations,
     permission_state: Cell<u64>,
+    code_descriptors: RefCell<BTreeMap<usize, (NonNull<u8>, u64)>>,
 }
 
 impl State {
@@ -83,17 +84,37 @@ impl State {
         }
     }
 
-    fn walk(&self, address: u64, access: Access) -> Result<(u64, Option<u8>), String> {
+    fn walk(
+        &self,
+        address: u64,
+        access: Access,
+        observe: bool,
+    ) -> Result<(u64, Option<u8>), String> {
         self.translation().walk(address, access, |physical| {
+            let (pointer, _) = self.ram(physical, 8, None)?;
             let mut bytes = [0; 8];
-            self.read_phys(physical, &mut bytes)?;
-            Ok(u64::from_le_bytes(bytes))
+            unsafe { memory::read_shared(pointer, &mut bytes) };
+            if observe {
+                self.tracker.watch_bytes(pointer, &bytes);
+                // A writer may have passed its watch check before this
+                // descriptor became observed. Read it again after publishing.
+                std::sync::atomic::fence(Ordering::SeqCst);
+                unsafe { memory::read_shared(pointer, &mut bytes) };
+            }
+            let descriptor = u64::from_le_bytes(bytes);
+            if observe && access == Access::Fetch {
+                self.code_descriptors
+                    .borrow_mut()
+                    .entry(pointer.addr())
+                    .or_insert((NonNull::new(pointer).unwrap(), descriptor));
+            }
+            Ok(descriptor)
         })
     }
 
     fn resolve(&self, address: u64, access: Access) -> Result<(u64, Option<u8>), String> {
         self.pages
-            .translate(address, access, || self.walk(address, access))
+            .translate(address, access, || self.walk(address, access, true))
     }
 
     fn physical(&self, address: u64, access: Access) -> Result<u64, String> {
@@ -271,7 +292,10 @@ impl State {
         unsafe { memory::write_shared(pointer, bytes) };
         self.tracker.note_possible_write(pointer, bytes.len());
         if self.invalidations.borrow().pending() {
-            // Dynarmic services a cache clear at its next block boundary.
+            // A store to a descriptor can affect another data access in the
+            // current block. Drop pointer translations before resuming it.
+            self.pages.clear();
+            // Dynarmic services a code cache clear at its next block boundary.
             unsafe { ffi::dynarmic_a64_clear_cache(self.jit()) };
         }
     }
@@ -372,6 +396,7 @@ impl Core {
             tlb_epoch,
             pages,
             permission_state: Cell::new(4),
+            code_descriptors: RefCell::default(),
         });
         let callbacks = ffi::Callbacks {
             data: (&*state as *const State).cast_mut().cast(),
@@ -505,9 +530,6 @@ impl Core {
     fn settle_invalidations(&self) -> Result<(), String> {
         let epoch = self.state.cluster.tlb_epoch.load(Ordering::Acquire);
         let tlb_changed = self.state.tlb_epoch.replace(epoch) != epoch;
-        if tlb_changed {
-            self.invalidate_translation()?;
-        }
         if self
             .state
             .invalidations
@@ -515,13 +537,35 @@ impl Core {
             .drain(|_| {})
             .is_some()
         {
+            self.invalidate_translation()?;
+        } else if tlb_changed {
+            self.invalidate_tlb()?;
+        }
+        Ok(())
+    }
+
+    fn invalidate_tlb(&self) -> Result<(), String> {
+        self.state.pages.clear();
+        // TTBR, ASID, permissions and map changes clear the code cache
+        // directly. With those fixed, a TLBI only changes existing code
+        // translations if an observed instruction descriptor changed.
+        let changed = self
+            .state
+            .code_descriptors
+            .borrow()
+            .values()
+            .any(|&(pointer, expected)| {
+                let mut bytes = [0; 8];
+                unsafe { memory::read_shared(pointer.as_ptr(), &mut bytes) };
+                u64::from_le_bytes(bytes) != expected
+            });
+        if changed {
             self.invalidate_code(None)?;
         }
         Ok(())
     }
 
     fn invalidate_translation(&self) -> Result<(), String> {
-        self.state.pages.clear();
         self.invalidate_code(None)
     }
 
@@ -740,7 +784,7 @@ impl Cpu for Core {
     }
     fn translate(&self, address: u64, access: Access) -> Result<u64, String> {
         self.state
-            .walk(address, access)
+            .walk(address, access, false)
             .map(|(physical, _)| physical)
     }
     fn read_virtual(
@@ -885,6 +929,8 @@ impl Cpu for Core {
                     end.saturating_sub(begin) as usize,
                 );
             } else {
+                self.state.code_descriptors.borrow_mut().clear();
+                self.state.pages.clear();
                 ffi::dynarmic_a64_clear_cache(self.state.jit());
             }
         }
@@ -1183,6 +1229,12 @@ mod tests {
         assert_eq!(read(&core, Register::X(3)), 53);
         core.write_memory(0x9000, &0x40_0405_u64.to_le_bytes())
             .unwrap();
+        // The descriptor write invalidates the native table before a TLBI.
+        assert!(matches!(
+            run(&core, 0x400, 8),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(read(&core, Register::X(2)), 29);
         assert!(matches!(
             run(&core, 0x480, 2),
             Exit::Hint(Hint::WaitForInterrupt)
@@ -1191,7 +1243,7 @@ mod tests {
             run(&core, 0x400, 8),
             Exit::Hint(Hint::WaitForInterrupt)
         ));
-        assert_eq!(read(&core, Register::X(2)), 29);
+        assert_eq!(read(&core, Register::X(2)), 53);
         assert_eq!(read(&core, Register::X(3)), 53);
     }
 
