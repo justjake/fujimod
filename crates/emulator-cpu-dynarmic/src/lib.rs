@@ -245,6 +245,9 @@ enum GuardedTransfer {
 const NATIVE_PAGES_PER_ACCESS: usize = 16;
 const NATIVE_SECTIONS_PER_ACCESS: usize = 8;
 const NATIVE_SECTION_SHIFT: u32 = 20;
+/// A native run that leaves at most this many entries of its budget, because
+/// the next block does not fit, steps them. A block holds at most 24.
+const NATIVE_TAIL_STEPS: u64 = 32;
 
 type TableDescriptors = [Option<(*const [u8; 4], u32)>; 2];
 
@@ -427,6 +430,8 @@ struct CoreShared {
     observe_exclusive_stores: Cell<bool>,
     #[cfg(test)]
     inlined_exclusives: Cell<u64>,
+    #[cfg(test)]
+    native_attempts: Cell<u64>,
     mappings: RefCell<BTreeMap<u64, Mapping>>,
     code_tracker: CodeTracker,
     invalidations: RefCell<Invalidations>,
@@ -2236,6 +2241,8 @@ impl Core {
             observe_exclusive_stores: Cell::new(false),
             #[cfg(test)]
             inlined_exclusives: Cell::new(0),
+            #[cfg(test)]
+            native_attempts: Cell::new(0),
             mappings: RefCell::new(BTreeMap::new()),
             invalidations: RefCell::new(code_tracker.subscribe()),
             code_tracker,
@@ -3347,6 +3354,8 @@ impl Cpu for Core {
         let mut check_irq = true;
         let mut check_context = true;
         let mut replay = false;
+        // The rest of the run is shorter than the native block at the PC.
+        let mut tail = false;
         let status = loop {
             if remaining() == 0 {
                 break ffi::DynarmicExitReason::Timeout;
@@ -3375,12 +3384,16 @@ impl Cpu for Core {
                 }
                 return Ok(Exit::Stopped);
             }
-            let must_step = std::mem::take(&mut replay);
+            let must_step = std::mem::take(&mut replay) || tail;
             if !must_step && allow_batch && !self.shared.device_accessed.get() && remaining() >= 2 {
                 let mut executed = 0;
                 self.shared.native_base.set(self.last_progress.get());
                 self.shared.native_budget.set(remaining());
                 self.shared.batching.set(true);
+                #[cfg(test)]
+                self.shared
+                    .native_attempts
+                    .set(self.shared.native_attempts.get() + 1);
                 let native_exit =
                     unsafe { ffi::dynarmic_run(self.inst, remaining(), &mut executed) };
                 self.shared.batching.set(false);
@@ -3423,6 +3436,9 @@ impl Cpu for Core {
                     break native_exit;
                 } else if remaining() != 0 {
                     // No whole native block fits the remaining exact budget.
+                    // Step the few instructions left, as a retry from each
+                    // of them would first compile a block starting there.
+                    tail = remaining() <= NATIVE_TAIL_STEPS;
                     replay = true;
                 }
                 continue;
@@ -7162,6 +7178,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
+    fn a_budget_shorter_than_the_block_steps_its_tail() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        for i in 0..8 {
+            cpu.write_memory(0x1000 + i * 4, &0xe280_0001u32.to_le_bytes())
+                .unwrap();
+        }
+        cpu.write_memory(0x1020, &0xeaff_fffeu32.to_le_bytes())
+            .unwrap();
+        cpu.set_loop_window(true).unwrap();
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(5),
+        })
+        .unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(5));
+        assert_eq!((cpu.reg(0), cpu.reg(15)), (5, 0x1014));
+        // The eight-entry block does not fit, so the run steps all five
+        // instead of retrying a shorter block after each step.
+        assert_eq!(cpu.shared.native_attempts.get(), 1);
+        cpu.set_loop_window(true).unwrap();
+        cpu.run(Run {
+            begin: 0x1014,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(4),
+        })
+        .unwrap();
+        assert_eq!((cpu.reg(0), cpu.reg(15)), (8, 0x1020));
     }
 
     #[test]
