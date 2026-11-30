@@ -439,6 +439,43 @@ try {
       await touchPage.locator('.catalog-card.on').waitFor({ state: 'detached' });
       await touch.close();
       const context = await browser.newContext();
+      const preview = await context.newPage();
+      await preview.setViewportSize({ width: 650, height: 800 });
+      const previewErrors: string[] = [];
+      preview.on('pageerror', (error) => previewErrors.push(error.message));
+      preview.on('console', (message) => {
+        if (message.type() === 'error') previewErrors.push(message.text());
+      });
+      await preview.addInitScript(() => {
+        // The browser dispatches ResizeObserver loop warnings as window errors without a stack.
+        window.addEventListener('error', (event) => {
+          if (event.message.startsWith('ResizeObserver loop')) console.error(event.message);
+        });
+      });
+      await preview.goto(base + '/features/custom-settings-editor/');
+      const waitForFit = () =>
+        preview.waitForFunction(() => {
+          const screen = document.querySelector('.fm-screen');
+          const frame = screen?.closest('.film-editor-compare-screen');
+          return (
+            screen &&
+            frame &&
+            Math.abs(screen.getBoundingClientRect().width - frame.clientWidth) < 1
+          );
+        });
+      await waitForFit();
+      const actualSize = preview.getByRole('button', { name: 'Actual size' });
+      await actualSize.click();
+      await preview.waitForFunction(
+        () => (document.querySelector('.fm-screen')?.getBoundingClientRect().width ?? 720) < 300,
+      );
+      await actualSize.click();
+      await waitForFit();
+      await preview.setViewportSize({ width: 390, height: 800 });
+      await waitForFit();
+      assert.equal(await preview.getByRole('button', { name: 'Try again' }).count(), 0);
+      assert.deepEqual(previewErrors, [], `${type.name()} custom settings preview errors`);
+      await preview.close();
       const page = await context.newPage();
       const runtimeRequests: string[] = [],
         workers: string[] = [];

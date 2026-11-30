@@ -55,40 +55,23 @@ export function loadCalibration() {
 /** A camera screen at its own size, scaled down to fit a narrow page; with
  * ACTUAL SIZE on, at the camera screen's physical size. */
 export function Fit(props: { children: JSX.Element }) {
-  let host: HTMLDivElement | undefined;
-  const [fitScale, setFitScale] = createSignal(1);
-  onSettled(() => {
-    const element = host;
-    if (!element) return;
-    const observer = new ResizeObserver(() =>
-      setFitScale(Math.min(1, element.clientWidth / SCREEN.width)),
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  });
-  const scale = () => (actualSize() ? (SCREEN_INCHES * pxPerInch()) / SCREEN.width : fitScale());
+  const actualWidth = () => SCREEN_INCHES * pxPerInch();
+  // tan(atan2(a, b)) gives a unitless a / b even without CSS typed division.
+  const transform = `scale(tan(atan2(100cqw, ${SCREEN.width}px)))`;
   return (
     <div
-      ref={(element) => (host = element)}
-      class="overflow-hidden"
-      style={
-        actualSize()
-          ? /* Centered on the page, past its side padding if it must be. */
-            {
-              width: `${SCREEN.width * scale()}px`,
-              height: `${SCREEN.height * scale()}px`,
-              'margin-left': `calc(50% - ${(SCREEN.width * scale()) / 2}px)`,
-            }
-          : {
-              width: '100%',
-              'max-width': `${SCREEN.width}px`,
-              height: `${SCREEN.height * scale()}px`,
-            }
-      }
+      class="relative overflow-hidden"
+      style={{
+        'container-type': 'inline-size',
+        width: actualSize() ? `${actualWidth()}px` : '100%',
+        'max-width': actualSize() ? undefined : `${SCREEN.width}px`,
+        'aspect-ratio': `${SCREEN.width} / ${SCREEN.height}`,
+        'margin-left': actualSize() ? `calc(50% - ${actualWidth() / 2}px)` : undefined,
+      }}
     >
       <div
-        class="origin-top-left"
-        style={{ transform: `scale(${scale()})`, width: `${SCREEN.width}px` }}
+        class="absolute top-0 left-0 origin-top-left"
+        style={{ transform, width: `${SCREEN.width}px` }}
       >
         {props.children}
       </div>
