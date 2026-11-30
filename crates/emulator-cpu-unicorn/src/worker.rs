@@ -54,6 +54,7 @@ pub struct CpuWorker {
     owner_accounting: bool,
     mprofile_batch: Cell<Option<MProfileBatchCallback>>,
     external_mprofile: bool,
+    external_aprofile: bool,
     external_store_gate: RefCell<Option<(Option<exclusive::Shared>, bool)>>,
     /// A device domain adopted onto this worker's thread.
     domain_adopted: Cell<bool>,
@@ -233,7 +234,31 @@ pub fn spawn_mprofile_backend(
     )
 }
 
+/// Start a windowed A-profile backend on a dedicated worker thread.
+pub fn spawn_external_window_aprofile(
+    memory: SharedMemory,
+    create: impl FnOnce(Arc<InterruptPins>, Arc<AtomicU32>) -> Result<Box<dyn Cpu>, String>
+    + Send
+    + 'static,
+) -> Result<CpuWorker, String> {
+    spawn_engine(
+        EngineConfig::ExternalAprofile {
+            create: Box::new(create),
+            pins: Arc::default(),
+        },
+        0,
+        memory,
+    )
+}
+
+type AprofileBackend =
+    dyn FnOnce(Arc<InterruptPins>, Arc<AtomicU32>) -> Result<Box<dyn Cpu>, String> + Send;
+
 enum EngineConfig {
+    ExternalAprofile {
+        create: Box<AprofileBackend>,
+        pins: Arc<InterruptPins>,
+    },
     MprofileBackend(Box<dyn FnOnce() -> Result<Box<dyn Cpu>, String> + Send>),
     Rprofile(core::Options),
     /// An A32 core without block accounting, for tests that need a 32-bit
@@ -250,7 +275,7 @@ enum EngineConfig {
 }
 
 enum Engine {
-    MprofileBackend(Box<dyn Cpu>),
+    External(Box<dyn Cpu>),
     #[cfg(test)]
     Raw(Box<crate::Core>),
     Rprofile(core::Core),
@@ -264,7 +289,7 @@ enum Engine {
 impl Engine {
     fn cpu(&self) -> &dyn Cpu {
         match self {
-            Self::MprofileBackend(cpu) => &**cpu,
+            Self::External(cpu) => &**cpu,
             #[cfg(test)]
             Self::Raw(cpu) => cpu.as_ref(),
             Self::Rprofile(cpu) => cpu,
@@ -279,7 +304,7 @@ impl Engine {
             Self::Raw(_) => Ok(()),
             Self::Rprofile(cpu) => cpu.owner_callback_parked(parked),
             Self::Aprofile(cpu) => cpu.owner_callback_parked(parked),
-            Self::Mprofile { .. } | Self::MprofileBackend(_) => Ok(()),
+            Self::Mprofile { .. } | Self::External(_) => Ok(()),
         }
     }
 
@@ -325,7 +350,7 @@ fn spawn_engine(
         EngineConfig::Rprofile(_) => Model::CortexR5F,
         #[cfg(test)]
         EngineConfig::Armv7a => Model::CortexA7,
-        EngineConfig::Aprofile { .. } => Model::ArmV8A,
+        EngineConfig::Aprofile { .. } | EngineConfig::ExternalAprofile { .. } => Model::ArmV8A,
         EngineConfig::Mprofile { .. } | EngineConfig::MprofileBackend(_) => Model::CortexM4,
     };
     let owner_accounting = matches!(
@@ -334,19 +359,22 @@ fn spawn_engine(
             owner_accounting: true
         }
     );
-    let board_exclusives = matches!(
-        config,
-        EngineConfig::Aprofile {
-            board_exclusives: true,
-            ..
-        }
-    );
+    let external_aprofile = matches!(config, EngineConfig::ExternalAprofile { .. });
+    let board_exclusives = external_aprofile
+        || matches!(
+            config,
+            EngineConfig::Aprofile {
+                board_exclusives: true,
+                ..
+            }
+        );
     let external_mprofile = matches!(config, EngineConfig::MprofileBackend(_));
     let pending_interrupts = match &config {
         EngineConfig::Aprofile {
             window: Some((_, pins)),
             ..
-        } => Some(pins.clone()),
+        }
+        | EngineConfig::ExternalAprofile { pins, .. } => Some(pins.clone()),
         _ => None,
     };
     let worker_memory = memory.clone();
@@ -395,6 +423,7 @@ fn spawn_engine(
                 owner_accounting,
                 mprofile_batch: Cell::new(None),
                 external_mprofile,
+                external_aprofile,
                 external_store_gate: RefCell::new(None),
                 domain_adopted: Cell::new(false),
                 domain_response: ready.domain_response,
@@ -479,6 +508,7 @@ enum Message {
 enum RunMode {
     Plain,
     Bounded(RunTurn),
+    Coordinated(Arc<RunStart>),
     MProfileOwner,
     MProfileLocal(Arc<dyn LocalMProfile>),
 }
@@ -1619,7 +1649,7 @@ fn serve(
         EngineConfig::Aprofile {
             window: Some(_),
             ..
-        }
+        } | EngineConfig::ExternalAprofile { .. }
     );
     let mut context = Box::new(WorkerLoop {
         commands: RefCell::new(commands),
@@ -1649,18 +1679,27 @@ fn serve(
     });
     let engine = (|| -> Result<Engine, String> {
         let config = match config {
+            EngineConfig::ExternalAprofile { create, pins } => {
+                let cpu = create(pins, context.pause_requested.clone())?;
+                if cpu.model() != Model::ArmV8A {
+                    return Err("A-profile worker requires an A64 backend".into());
+                }
+                return Ok(Engine::External(cpu));
+            }
             EngineConfig::MprofileBackend(create) => {
                 let cpu = create()?;
                 if cpu.model() != Model::CortexM4 {
                     return Err("M-profile worker requires a Cortex-M4 backend".into());
                 }
-                return Ok(Engine::MprofileBackend(cpu));
+                return Ok(Engine::External(cpu));
             }
             other => other,
         };
         let raw = Library::linked()?.open(model, cache_bytes)?;
         Ok(match config {
-            EngineConfig::MprofileBackend(_) => unreachable!(),
+            EngineConfig::MprofileBackend(_) | EngineConfig::ExternalAprofile { .. } => {
+                unreachable!()
+            }
             #[cfg(test)]
             EngineConfig::Armv7a => Engine::Raw(Box::new(raw)),
             EngineConfig::Rprofile(options) => Engine::Rprofile(core::Core::new_parallel_worker(
@@ -1804,6 +1843,17 @@ fn serve(
                                 local_progress = Some(progress);
                                 exit
                             }),
+                        RunMode::Coordinated(start) => {
+                            start.arrive();
+                            if start.closed()
+                                || context.pause_requested.load(Ordering::Acquire) != 0
+                            {
+                                local_progress = Some(0);
+                                Ok(Exit::Stopped)
+                            } else {
+                                engine.run(request)
+                            }
+                        }
                         RunMode::Plain => engine.run(request),
                     });
                 if let Some(error) = context.callback_error.borrow_mut().take() {
@@ -3013,12 +3063,24 @@ impl Cpu for CpuWorker {
     fn start_run(&self, request: Run) -> Result<RunToken, ExecutionError> {
         self.start(request, RunMode::Plain, None)
     }
+    fn try_start_window_run(
+        &self,
+        request: Run,
+        start: Option<Arc<RunStart>>,
+    ) -> Result<Option<RunToken>, ExecutionError> {
+        let mode = if self.external_aprofile {
+            start.map_or(RunMode::Plain, RunMode::Coordinated)
+        } else {
+            RunMode::Plain
+        };
+        self.start(request, mode, None).map(Some)
+    }
     fn supports_instruction_grants(&self) -> bool {
-        self.pending_interrupts.is_some()
+        self.pending_interrupts.is_some() && !self.external_aprofile
     }
     fn start_turn(&self, request: Run, turn: RunTurn) -> Result<RunToken, ExecutionError> {
-        if self.pending_interrupts.is_none() {
-            return Err("instruction credit requires a windowed AArch64 worker".into());
+        if !self.supports_instruction_grants() {
+            return Err("instruction credit requires a counted AArch64 worker".into());
         }
         self.start(request, RunMode::Bounded(turn), None)
     }
@@ -3075,7 +3137,7 @@ impl Cpu for CpuWorker {
             // The accounting flag is only sampled by the hook and at a block
             // entry. A core looping through translated blocks notices the
             // engine's own wakeup instead, which every block entry tests.
-            if !self.external_mprofile {
+            if !self.external_mprofile && !self.external_aprofile {
                 Library::request_pause(self.identity).map_err(ExecutionError::Backend)?;
             }
         }

@@ -13,6 +13,7 @@ doctest = false
 
 [features]
 dynarmic = ["fujimod-emulator/dynarmic"]
+dynarmic-a64 = ["dynarmic", "fujimod-emulator/dynarmic-a64"]
 xp5-startup = [
   "dep:fujimod-emulator-parts-controls",
   "dep:fujimod-emulator-xp5-board",

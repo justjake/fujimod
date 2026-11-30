@@ -31,6 +31,7 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         Dynarmic::A64::UserConfig config{this};
         config.global_monitor = &monitor;
         config.hook_system_instructions = true;
+        config.coherent_el1_data_cache = true;
         config.hook_hint_instructions = true;
         config.check_halt_on_memory_access = true;
         config.track_memory_access = true;
@@ -102,7 +103,7 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
                 // A mask change or ERET can admit an interrupt before the
                 // next instruction. The owner decides which pin to take.
                 if (pstate != system.Pstate(jit) || *word == 0xd69f03e0) {
-                    Stop(DYNARMIC_A64_RECHECK_INTERRUPTS, pc);
+                    Stop(DYNARMIC_A64_RECHECK_INTERRUPTS, pc, *word);
                 }
                 break;
             }

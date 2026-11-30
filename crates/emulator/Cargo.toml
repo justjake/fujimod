@@ -13,6 +13,7 @@ crate-type = ["rlib"]
 
 [features]
 dynarmic = ["dep:fujimod-emulator-cpu-dynarmic", "fujimod-emulator-cpu-dynarmic/jit"]
+dynarmic-a64 = ["dynarmic", "fujimod-emulator-cpu-dynarmic/a64-system"]
 perf = ["fujimod-perf/perf"]
 
 [dependencies]

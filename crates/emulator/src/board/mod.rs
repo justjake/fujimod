@@ -984,11 +984,13 @@ impl Board {
         released: Vec<bool>,
         memory: memory::Memory,
     ) -> Result<Self, String> {
-        Self::new_at(cpus, bus, ratio, interrupts, released, memory, 0, None)
+        Self::new_at(
+            cpus, bus, ratio, interrupts, released, memory, 0, None, None,
+        )
     }
 
     /// Construct fresh processors and devices on a continuing host timeline.
-    pub(crate) fn new_at(
+    fn new_at(
         cpus: Vec<Box<dyn Cpu>>,
         bus: Bus,
         ratio: Ratio,
@@ -997,6 +999,7 @@ impl Board {
         memory: memory::Memory,
         start_tick: u64,
         previous_instructions: Option<Vec<u64>>,
+        parallel_window_ticks: Option<windows::WindowTicks>,
     ) -> Result<Self, String> {
         if cpus.is_empty() || cpus.len() != released.len() || !released.iter().any(|r| *r) {
             return Err("invalid released processor set".into());
@@ -1141,7 +1144,7 @@ impl Board {
             mmio: vec![],
             m4_engine_reads: vec![],
             mmio_callback_counts,
-            parallel_window_ticks: None,
+            parallel_window_ticks,
             #[cfg(not(target_os = "emscripten"))]
             window_services: Default::default(),
             interactive_windows: Cell::new(0),
@@ -1183,7 +1186,14 @@ impl Board {
                 board.execution_hooks.push(core);
                 board.barrier_hooks[core] = Some(hook);
             }
-            let observes_every = observes_every_instruction(&*board.cpus[core]);
+            // Fixed-window A64 workers settle device deadlines at the barrier.
+            // They need architectural exits and entry accounting, while a
+            // mid-slice device deadline can only shorten an ordered run.
+            let windowed_a64 = parallel_window_ticks.is_some()
+                && board.cpus[core].model() == Model::ArmV8A
+                && features.architectural_exits
+                && features.instruction_progress;
+            let observes_every = !windowed_a64 && observes_every_instruction(&*board.cpus[core]);
             let security_tracked = board
                 .state
                 .borrow()
