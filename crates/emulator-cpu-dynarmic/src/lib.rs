@@ -390,6 +390,9 @@ impl CoreShared {
 
     fn note_guest_store(&self, canonical: u64, size: usize) {
         if let Some(domain) = self.parallel_domain.borrow().as_ref() {
+            if self.outside_write_watches(canonical, size) {
+                return;
+            }
             let result = domain
                 .lock()
                 .map_err(|_| "exclusive monitors poisoned".to_string())
@@ -589,11 +592,6 @@ impl CoreShared {
     }
 
     fn refresh_write_watches(&self) -> Result<bool, String> {
-        if !self.sole_code_translator.get() && !self.sole_window_processor.get() {
-            // With peers running, the native store guard protects the tags
-            // already cached from sole windows. Loads may keep using them.
-            return Ok(false);
-        }
         let domain = self.parallel_domain.borrow();
         let Some(domain) = domain.as_ref() else {
             return Ok(false);
@@ -612,7 +610,10 @@ impl CoreShared {
             self.clear_inline_pages();
             *cached = next;
         }
-        Ok(cached.is_some())
+        // With peers running, the native guard keeps stores on the tracked
+        // path. The watch set still lets that path avoid the reservation lock.
+        Ok(cached.is_some()
+            && (self.sole_code_translator.get() || self.sole_window_processor.get()))
     }
 
     fn mapping_changed(&self) {
@@ -916,16 +917,29 @@ impl CoreShared {
     fn inline_writes_allowed(&self, backing_page: *mut u8, canonical: u64) -> bool {
         !self.parallel_ram.get()
             || (backing_page.addr().is_multiple_of(4096)
-                && self
-                    .window_write_pages
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|pages| {
-                        let mask = !(exclusive::WRITE_WATCH_PAGE - 1);
-                        let first = canonical & mask;
-                        let last = (canonical + 4095) & mask;
-                        !pages.contains(&first) && (last == first || !pages.contains(&last))
-                    }))
+                && self.outside_write_watches(canonical, 4096))
+    }
+
+    fn outside_write_watches(&self, canonical: u64, size: usize) -> bool {
+        let Some(end) = canonical
+            .checked_add(size as u64)
+            .filter(|&end| end > canonical)
+        else {
+            return false;
+        };
+        let mask = !(exclusive::WRITE_WATCH_PAGE - 1);
+        let first = canonical & mask;
+        let last = (end - 1) & mask;
+        self.window_write_pages
+            .borrow()
+            .as_ref()
+            .is_some_and(|pages| {
+                if first == last {
+                    !pages.contains(&first)
+                } else {
+                    pages.range(first..=last).next().is_none()
+                }
+            })
     }
 
     fn write_transfer(word: u32) -> bool {
@@ -2860,6 +2874,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tracked_stores_examine_the_entire_canonical_reservation_range() {
+        const RESERVED: u64 = 0x5000;
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        let monitors = exclusive::Shared::default();
+        let owner = monitors.lock().unwrap().register(64).unwrap();
+        cpu.enable_parallel_ram(monitors.clone(), false);
+        {
+            let mut monitors = monitors.lock().unwrap();
+            monitors.load(owner, RESERVED, 4);
+            assert_eq!(
+                monitors.begin_write_watch_window(),
+                BTreeSet::from([RESERVED])
+            );
+        }
+        assert!(!cpu.shared.refresh_write_watches().unwrap());
+        let saved = monitors.lock().unwrap().save(owner);
+        cpu.shared.note_guest_store(RESERVED - 2, 2);
+        {
+            let mut monitors = monitors.lock().unwrap();
+            monitors.restore(owner, saved);
+            assert!(monitors.reservation(owner).is_some());
+        }
+        cpu.shared.note_guest_store(RESERVED - 2, 4);
+        assert_eq!(monitors.lock().unwrap().reservation(owner), None);
+    }
+
+    #[test]
     #[cfg(target_arch = "aarch64")]
     fn a_peer_can_join_without_flushing_the_thumb_ram_entry() {
         const DATA: u32 = 0x3000;
@@ -2904,7 +2945,7 @@ mod tests {
         assert_eq!(cpu.shared.inline_page(DATA), cached);
         {
             let mut monitors = monitors.lock().unwrap();
-            // The same-value store had to be reported while peers could run.
+            // The new run invalidated snapshots before its unmonitored stores.
             monitors.restore(owner, saved);
             assert_eq!(monitors.reservation(owner), None);
         }
