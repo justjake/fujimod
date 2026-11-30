@@ -23,6 +23,11 @@ unsafe extern "C" {
     fn munmap(address: *mut c_void, size: usize) -> i32;
 }
 
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+unsafe extern "C" {
+    fn madvise(address: *mut c_void, size: usize, advice: i32) -> i32;
+}
+
 #[cfg(all(not(windows), target_vendor = "apple"))]
 const MAP_ANON: i32 = 0x1000;
 #[cfg(all(not(windows), not(target_vendor = "apple")))]
@@ -40,6 +45,13 @@ pub(super) fn allocate(size: usize) -> *mut u8 {
     if pointer as isize == -1 {
         std::ptr::null_mut()
     } else {
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+        if size >= 256 * 1024 * 1024 {
+            // Use transparent huge pages for large guest RAM backings when
+            // the host can provide them. Ordinary pages remain the fallback.
+            const MADV_HUGEPAGE: i32 = 14;
+            unsafe { madvise(pointer, size, MADV_HUGEPAGE) };
+        }
         pointer.cast()
     }
 }
