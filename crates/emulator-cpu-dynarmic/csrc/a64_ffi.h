@@ -19,8 +19,14 @@ typedef struct {
     bool (*fetch)(void*, uint64_t address, uint32_t* word);
     bool (*read)(void*, uint64_t address, uint32_t bytes, uint64_t pc, uint64_t retired, uint64_t value[2]);
     bool (*write)(void*, uint64_t address, uint32_t bytes, uint64_t pc, uint64_t retired, const uint64_t value[2]);
+    uint32_t (*exclusive)(void*, uint64_t address, uint32_t bytes, uint64_t pc, uint64_t retired, uint64_t value[2], bool write);
     void (*observe_write)(void*, uint64_t address, uint32_t bytes);
 } DynarmicA64Callbacks;
+
+enum {
+    DYNARMIC_A64_EXCLUSIVE_FAILED = 1,
+    DYNARMIC_A64_EXCLUSIVE_ABORT = 2,
+};
 
 typedef enum {
     DYNARMIC_A64_STOPPED,

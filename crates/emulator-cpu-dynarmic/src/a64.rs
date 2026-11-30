@@ -329,6 +329,32 @@ impl State {
             .map_err(|_| "A64 exclusive monitors poisoned".into())
     }
 
+    fn transfer_exclusive(
+        &self,
+        address: u64,
+        bytes: &mut [u8],
+        access: Access,
+    ) -> Result<bool, String> {
+        let width = bytes.len();
+        if !address.is_multiple_of(width as u64) {
+            return Err(format!("unaligned A64 exclusive transfer at {address:#x}"));
+        }
+        let resolved = self.physical(address, access)?;
+        let (pointer, physical) = self.ram(resolved, width, Some(access))?;
+        let mut monitors = self.monitors()?;
+        if access == Access::Read {
+            unsafe { memory::read_shared(pointer, bytes) };
+            monitors.load(self.reservation, physical, width);
+        } else {
+            if !monitors.store(self.reservation, physical, width) {
+                return Ok(false);
+            }
+            monitors.written(Some((physical, width)))?;
+            unsafe { self.store(pointer, bytes) };
+        }
+        Ok(true)
+    }
+
     unsafe fn write_ram(
         &self,
         pointer: *mut u8,
@@ -499,6 +525,7 @@ impl Core {
             fetch: Self::fetch,
             read: Self::read,
             write: Self::write,
+            exclusive: Self::exclusive,
             observe_write: Self::observe_write,
         };
         let jit = unsafe { ffi::dynarmic_a64_create(&callbacks) };
@@ -594,6 +621,43 @@ impl Core {
         state
             .pages
             .sync_write_revision(state.tracker.watch_revision());
+    }
+
+    unsafe extern "C" fn exclusive(
+        data: *mut c_void,
+        address: u64,
+        width: u32,
+        pc: u64,
+        retired: u64,
+        value: *mut [u64; 2],
+        write: bool,
+    ) -> u32 {
+        let state = unsafe { &*data.cast::<State>() };
+        state.count.set(state.run_base.get() + retired);
+        let access = if write { Access::Write } else { Access::Read };
+        let mut bytes = [0; 16];
+        if write {
+            let words = unsafe { value.read() };
+            bytes[..8].copy_from_slice(&words[0].to_le_bytes());
+            bytes[8..].copy_from_slice(&words[1].to_le_bytes());
+        }
+        match state.transfer_exclusive(address, &mut bytes[..width as usize], access) {
+            Ok(true) => {
+                if !write {
+                    let words = [
+                        u64::from_le_bytes(bytes[..8].try_into().unwrap()),
+                        u64::from_le_bytes(bytes[8..].try_into().unwrap()),
+                    ];
+                    unsafe { value.write(words) };
+                }
+                0
+            }
+            Ok(false) => ffi::EXCLUSIVE_FAILED,
+            Err(message) => {
+                state.finish_transfer(pc, access, Err(message));
+                ffi::EXCLUSIVE_ABORT
+            }
+        }
     }
 
     fn map(&self, address: u64, bytes: usize, region: Region) -> Result<(), String> {
@@ -1596,6 +1660,36 @@ mod tests {
         let mut value = [0; 4];
         peer.read_memory(0x8000, &mut value).unwrap();
         assert_eq!(u32::from_le_bytes(value), 42);
+    }
+
+    #[test]
+    fn native_exclusive_pair_transfers_both_lanes_and_consumes_its_reservation() {
+        let core = mapped_el1();
+        // LDXP X2, X3, [X1]; STXP W5, X4, X6, [X1]; WFI.
+        code(&core, 0x20_0400, &[0xc87f0c22, 0xc8251824, 0xd503207f]);
+        core.write_memory(0x20_1400, &11_u64.to_le_bytes()).unwrap();
+        core.write_memory(0x20_1408, &12_u64.to_le_bytes()).unwrap();
+        write(&core, Register::X(1), 0x1400);
+        write(&core, Register::X(4), 23);
+        write(&core, Register::X(6), 24);
+        assert!(matches!(
+            run(&core, 0x400, 8),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(read(&core, Register::X(2)), 11);
+        assert_eq!(read(&core, Register::X(3)), 12);
+        assert_eq!(read(&core, Register::X(5)), 0);
+
+        write(&core, Register::X(4), 35);
+        write(&core, Register::X(6), 36);
+        assert!(matches!(
+            run(&core, 0x404, 8),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        assert_eq!(read(&core, Register::X(5)), 1);
+        let mut bytes = [0; 16];
+        core.read_memory(0x20_1400, &mut bytes).unwrap();
+        assert_eq!(u128::from_le_bytes(bytes), 23 | (24 << 64));
     }
 
     #[test]
