@@ -447,7 +447,9 @@ impl Catalog {
                 "card": {"sectors": c["sectors"], "max_dirty_sectors": 1u64 << 21,
                     "partition_start": c["format"]["partition_start"],
                     "sectors_per_cluster": c["format"]["sectors_per_cluster"], "label": c["format"]["label"]},
-                "irq": host.interrupt(None)}));
+                "irq": host.interrupt(None),
+                // A slot the catalog declares empty boots with open contacts.
+                "card_absent": card["present"] == false}));
         }
         out.insert("sd_hosts".into(), json!(hosts));
         if let Some(command) = self.device("sensor_command") {
@@ -1332,6 +1334,36 @@ mod tests {
         let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
         let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
         assert_eq!(fields["storage_dma_linked"], json!([1]));
+    }
+
+    /// Both X-T3 SD hosts are built, each with its own status interrupt; the
+    /// second slot is empty at power-on until a run puts its slot 2 card in.
+    #[test]
+    fn xt3_builds_both_sd_hosts_with_the_second_slot_empty() {
+        let catalog = xt3();
+        let fields = catalog.body_fields().unwrap();
+        let hosts: Vec<(u64, u64, bool)> = fields["sd_hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|host| {
+                (
+                    host["options"]["base"].as_u64().unwrap(),
+                    host["irq"].as_u64().unwrap(),
+                    host["card_absent"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(hosts, [(0xfffc_4000, 230, false), (0xfffc_8000, 237, true)]);
+        let storage = catalog.register_storage().unwrap();
+        for (base, ..) in hosts {
+            assert!(
+                !storage
+                    .iter()
+                    .any(|&(lo, hi)| lo < base + 0x1000 && hi > base),
+                "{base:#x} is plain register storage"
+            );
+        }
     }
 
     #[test]

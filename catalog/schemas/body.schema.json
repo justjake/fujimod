@@ -15759,6 +15759,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "present": {
+          "description": "Whether the card is in the slot at power-on. Omitted, true. An empty\nslot keeps its SD host, and a run's card for that slot fills it.",
+          "type": "boolean"
         }
       },
       "required": [
