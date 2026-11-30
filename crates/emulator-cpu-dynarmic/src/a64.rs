@@ -10,7 +10,7 @@ use fujimod_emulator_cpu::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::c_void,
     ptr::NonNull,
     rc::Rc,
@@ -63,6 +63,7 @@ struct State {
     pages: pages::Translations,
     permission_state: Cell<u64>,
     code_descriptors: RefCell<BTreeMap<usize, (NonNull<u8>, u64)>>,
+    write_watches: RefCell<Option<Arc<BTreeSet<u64>>>>,
 }
 
 impl State {
@@ -98,7 +99,7 @@ impl State {
                 self.tracker.watch_bytes(pointer, &bytes);
                 // A writer may have passed its watch check before this
                 // descriptor became observed. Read it again after publishing.
-                std::sync::atomic::fence(Ordering::SeqCst);
+                self.tracker.synchronize_native_watches();
                 unsafe { memory::read_shared(pointer, &mut bytes) };
             }
             let descriptor = u64::from_le_bytes(bytes);
@@ -121,14 +122,59 @@ impl State {
         self.resolve(address, access).map(|(physical, _)| physical)
     }
 
-    fn cache_ram_read(&self, address: u64, physical: u64, attribute: Option<u8>) {
+    fn cache_ram(&self, address: u64, physical: u64, attribute: Option<u8>, write: bool) {
         let normal = attribute.is_some_and(|index| (self.control(MAIR) >> (index * 8)) & 0xf0 != 0);
         if normal
             && self.control(SCTLR) & 2 == 0
-            && let Ok((pointer, _)) = self.ram(physical & !0xfff, 0x1000, Some(Access::Read))
+            && let Ok((pointer, canonical)) =
+                self.ram(physical & !0xfff, 0x1000, Some(Access::Read))
         {
-            self.pages.allow_native_read(address, pointer);
+            let writable = write
+                && pointer.addr().is_multiple_of(4096)
+                && self.outside_write_watches(canonical, 4096)
+                && self
+                    .ram(physical & !0xfff, 0x1000, Some(Access::Write))
+                    .is_ok();
+            if writable {
+                self.pages
+                    .sync_write_revision(self.tracker.watch_revision());
+            }
+            self.pages
+                .allow_native(address, pointer, writable && !self.tracker.watched(pointer));
         }
+    }
+
+    fn refresh_write_watches(&self) -> Result<(), String> {
+        let next = self.monitors()?.start_unwatched_stores()?;
+        let mut current = self.write_watches.borrow_mut();
+        let unchanged = match (&*current, &next) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        if !unchanged {
+            self.pages.disable_writes();
+            *current = next;
+        }
+        Ok(())
+    }
+
+    fn outside_write_watches(&self, canonical: u64, bytes: usize) -> bool {
+        let mask = !(exclusive::WRITE_WATCH_PAGE - 1);
+        let first = canonical & mask;
+        let Some(last) = canonical
+            .checked_add(bytes as u64 - 1)
+            .map(|last| last & mask)
+        else {
+            return false;
+        };
+        self.write_watches.borrow().as_ref().is_some_and(|pages| {
+            if first == last {
+                !pages.contains(&first)
+            } else {
+                pages.range(first..=last).next().is_none()
+            }
+        })
     }
 
     fn ram(
@@ -179,6 +225,8 @@ impl State {
         let mut bytes = [0; 4];
         unsafe { memory::read_shared(pointer, &mut bytes) };
         self.tracker.watch_bytes(pointer, &bytes);
+        self.tracker.synchronize_native_watches();
+        unsafe { memory::read_shared(pointer, &mut bytes) };
         Ok(u32::from_le_bytes(bytes))
     }
 
@@ -199,8 +247,8 @@ impl State {
             let (b, pb) = self.ram(second, bytes - first, Some(access))?;
             unsafe {
                 if write {
-                    self.write_ram(a, pa, &value[..first])?;
-                    self.write_ram(b, pb, &value[first..bytes])?;
+                    self.write_guest_ram(a, pa, &value[..first])?;
+                    self.write_guest_ram(b, pb, &value[first..bytes])?;
                 } else {
                     memory::read_shared(a, &mut value[..first]);
                     memory::read_shared(b, &mut value[first..bytes]);
@@ -260,11 +308,13 @@ impl State {
         let (pointer, canonical) = self.ram(physical, bytes, Some(access))?;
         unsafe {
             if write {
-                self.write_ram(pointer, canonical, &value[..bytes])?;
+                self.write_guest_ram(pointer, canonical, &value[..bytes])?;
             } else {
                 memory::read_shared(pointer, &mut value[..bytes]);
-                self.cache_ram_read(address, physical, attribute);
             }
+        }
+        if !write || !self.invalidations.borrow().pending() {
+            self.cache_ram(address, physical, attribute, write);
         }
         Ok(())
     }
@@ -288,9 +338,27 @@ impl State {
         Ok(())
     }
 
+    unsafe fn write_guest_ram(
+        &self,
+        pointer: *mut u8,
+        physical: u64,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        if self.outside_write_watches(physical, bytes.len()) {
+            unsafe { self.store(pointer, bytes) };
+            Ok(())
+        } else {
+            unsafe { self.write_ram(pointer, physical, bytes) }
+        }
+    }
+
     unsafe fn store(&self, pointer: *mut u8, bytes: &[u8]) {
         unsafe { memory::write_shared(pointer, bytes) };
-        self.tracker.note_possible_write(pointer, bytes.len());
+        self.report_store(pointer, bytes.len());
+    }
+
+    fn report_store(&self, pointer: *mut u8, bytes: usize) {
+        self.tracker.note_possible_write(pointer, bytes);
         if self.invalidations.borrow().pending() {
             // A store to a descriptor can affect another data access in the
             // current block. Drop pointer translations before resuming it.
@@ -381,6 +449,7 @@ impl Core {
             .map_err(|_| "A64 exclusive monitors poisoned")?
             .register(64)?;
         let tlb_epoch = Cell::new(cluster.tlb_epoch.load(Ordering::Acquire));
+        tracker.enable_native_writes();
         let state = Box::new(State {
             jit: Cell::new(None),
             maps: RefCell::default(),
@@ -397,13 +466,17 @@ impl Core {
             pages,
             permission_state: Cell::new(4),
             code_descriptors: RefCell::default(),
+            write_watches: RefCell::default(),
         });
         let callbacks = ffi::Callbacks {
             data: (&*state as *const State).cast_mut().cast(),
             read_pages: state.pages.table(),
+            write_revision: state.pages.revision_word(),
+            watch_revision: state.tracker.watch_revision_word(),
             fetch: Self::fetch,
             read: Self::read,
             write: Self::write,
+            observe_write: Self::observe_write,
         };
         let jit = unsafe { ffi::dynarmic_a64_create(&callbacks) };
         let Some(jit) = NonNull::new(jit) else {
@@ -476,6 +549,19 @@ impl Core {
             Access::Write,
             state.transfer(address, width as usize, &mut bytes, true),
         )
+    }
+
+    unsafe extern "C" fn observe_write(data: *mut c_void, address: u64, bytes: u32) {
+        let state = unsafe { &*data.cast::<State>() };
+        let pointer = state
+            .pages
+            .native_write_pointer(address)
+            .expect("completed native write");
+        // The native store has already committed to shared RAM.
+        state.report_store(pointer, bytes as usize);
+        state
+            .pages
+            .sync_write_revision(state.tracker.watch_revision());
     }
 
     fn map(&self, address: u64, bytes: usize, region: Region) -> Result<(), String> {
@@ -948,6 +1034,7 @@ impl Cpu for Core {
         let budget = request
             .instructions
             .ok_or("missing Dynarmic A64 instruction budget")? as u64;
+        self.state.refresh_write_watches()?;
         self.write_register(Register::Pc, &request.begin.to_le_bytes())?;
         while self.state.count.get() < budget {
             if self.pause.load(Ordering::Acquire) != 0 {
@@ -1167,7 +1254,18 @@ mod tests {
     fn mapped_el1() -> Core {
         let core = Core::new(CodeTracker::default(), Arc::default()).unwrap();
         core.map_zeroed(0x8000, 0x2000, 3).unwrap();
-        core.map_zeroed(0x20_0000, 0x2000, 7).unwrap();
+        let ram = Rc::new(Backing::aligned_zeros(0x2000, 0x1000).unwrap());
+        core.map(
+            0x20_0000,
+            0x2000,
+            Region::Ram {
+                pointer: NonNull::new(ram.as_ptr()).unwrap(),
+                physical: 0x20_0000,
+                permissions: 7,
+                _allocation: Some(ram),
+            },
+        )
+        .unwrap();
         core.write_memory(0x8000, &0x9003_u64.to_le_bytes())
             .unwrap();
         core.write_memory(0x9000, &0x20_0405_u64.to_le_bytes())
@@ -1245,6 +1343,54 @@ mod tests {
         ));
         assert_eq!(read(&core, Register::X(2)), 53);
         assert_eq!(read(&core, Register::X(3)), 53);
+    }
+
+    #[test]
+    fn native_store_reports_a_page_watched_after_the_slot_was_installed() {
+        let core = mapped_el1();
+        // STR W0, [X1]; WFI. The destination becomes executable after warming
+        // the writable slot, so the next write must report its footprint.
+        code(&core, 0x20_0400, &[0xb9000020, 0xd503207f]);
+        code(&core, 0x20_1404, &[0xd503207f]);
+        core.state.monitors().unwrap().begin_write_watch_window();
+        write(&core, Register::X(1), 0x1400);
+        write(&core, Register::X(0), 0x52800543); // MOV W3, #42
+        run(&core, 0x400, 8);
+        assert!(core.state.pages.native_write_pointer(0x1400).is_some());
+        run(&core, 0x1400, 8);
+        assert_eq!(read(&core, Register::X(3)), 42);
+
+        write(&core, Register::X(0), 0x528006a3); // MOV W3, #53
+        run(&core, 0x400, 8);
+        assert!(core.state.invalidations.borrow().pending());
+        assert!(core.state.pages.native_write_pointer(0x1400).is_none());
+        run(&core, 0x1400, 8);
+        assert_eq!(read(&core, Register::X(3)), 53);
+        core.state.monitors().unwrap().end_write_watch_window();
+    }
+
+    #[test]
+    fn native_store_rechecks_physical_reservations_at_the_window_boundary() {
+        let core = mapped_el1();
+        code(&core, 0x20_0400, &[0xb9000020, 0xd503207f]);
+        core.state.monitors().unwrap().begin_write_watch_window();
+        write(&core, Register::X(1), 0x1400);
+        write(&core, Register::X(0), 42);
+        run(&core, 0x400, 8);
+        assert!(core.state.pages.native_write_pointer(0x1400).is_some());
+        let peer = {
+            let mut monitors = core.state.monitors().unwrap();
+            monitors.end_write_watch_window();
+            let peer = monitors.register(64).unwrap();
+            monitors.load(peer, 0x20_1400, 4);
+            monitors.begin_write_watch_window();
+            peer
+        };
+        run(&core, 0x400, 8);
+        assert!(core.state.pages.native_write_pointer(0x1400).is_none());
+        let mut monitors = core.state.monitors().unwrap();
+        assert!(monitors.reservation(peer).is_none());
+        monitors.end_write_watch_window();
     }
 
     #[test]

@@ -21,6 +21,8 @@ pub(super) struct Translations {
     cached: [[Cell<Option<Page>>; CACHE_ENTRIES]; 3],
     native: Backing,
     populated: RefCell<Vec<usize>>,
+    writable: RefCell<Vec<usize>>,
+    write_revision: Cell<u64>,
 }
 
 impl Translations {
@@ -30,6 +32,8 @@ impl Translations {
             cached: std::array::from_fn(|_| std::array::from_fn(|_| Cell::new(None))),
             native: Backing::aligned_zeros(PAGE_COUNT * std::mem::size_of::<usize>(), 0x1000)?,
             populated: RefCell::default(),
+            writable: RefCell::default(),
+            write_revision: Cell::new(0),
         })
     }
 
@@ -68,24 +72,55 @@ impl Translations {
         Ok((physical, attribute))
     }
 
-    pub(super) fn allow_native_read(&self, address: u64, pointer: *mut u8) {
+    pub(super) fn allow_native(&self, address: u64, pointer: *mut u8, write: bool) {
         if address >> ADDRESS_BITS != 0 || pointer.addr() & 1 != 0 {
             return;
         }
         let index = (address >> PAGE_BITS) as usize;
         // The stopped JIT and this callback run on the same host thread.
-        // The low bit keeps every write on the tracked slow path.
+        // The low bit keeps checked writes on the tracked slow path.
         let slot = unsafe { self.native.as_ptr().cast::<usize>().add(index) };
         unsafe {
-            if slot.read() == 0 {
+            let old = slot.read();
+            if old == 0 {
                 self.populated.borrow_mut().push(index);
             }
-            slot.write(pointer.addr() | 1);
+            if write && (old == 0 || old & 1 != 0) {
+                self.writable.borrow_mut().push(index);
+                slot.write(pointer.addr());
+            } else if old == 0 {
+                slot.write(pointer.addr() | 1);
+            }
+        }
+    }
+
+    pub(super) fn native_write_pointer(&self, address: u64) -> Option<*mut u8> {
+        let index = (address >> PAGE_BITS) as usize;
+        let base = unsafe { self.native.as_ptr().cast::<usize>().add(index).read() };
+        (base != 0 && base & 1 == 0)
+            .then(|| std::ptr::with_exposed_provenance_mut(base + (address & PAGE_MASK) as usize))
+    }
+
+    pub(super) fn revision_word(&self) -> *const u64 {
+        self.write_revision.as_ptr()
+    }
+
+    pub(super) fn sync_write_revision(&self, revision: u64) {
+        if self.write_revision.replace(revision) != revision {
+            self.disable_writes();
+        }
+    }
+
+    pub(super) fn disable_writes(&self) {
+        for index in self.writable.borrow_mut().drain(..) {
+            let slot = unsafe { self.native.as_ptr().cast::<usize>().add(index) };
+            unsafe { slot.write(slot.read() | 1) };
         }
     }
 
     pub(super) fn clear(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
+        self.writable.borrow_mut().clear();
         for index in self.populated.borrow_mut().drain(..) {
             unsafe { self.native.as_ptr().cast::<usize>().add(index).write(0) };
         }
