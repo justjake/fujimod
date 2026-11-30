@@ -1128,6 +1128,7 @@ impl Devices {
                 error_irqs,
                 output_channels: if dma.is_some() { vec![0, 1] } else { vec![] },
                 timing_output: true,
+                timing_without_link: true,
                 control: slvs::Control {
                     run_mask: 0x11,
                     run_value: 0,
