@@ -120,8 +120,18 @@ fn stroke_covers(point: [i64; 2], a: GridPoint, b: GridPoint, radius: i32) -> bo
     cross * cross <= radius_squared * i128::from(length_squared)
 }
 
-fn crossing_at_or_left(crossing: (i64, i64, i32), x: i64) -> bool {
-    i128::from(crossing.0) <= i128::from(x) * i128::from(crossing.1)
+fn add_sample_span(out: &mut [u32], samples: usize, start: usize, end: usize) {
+    let first = start / samples;
+    let last = (end - 1) / samples;
+    if first == last {
+        out[first] += (end - start) as u32;
+        return;
+    }
+    out[first] += (samples - start % samples) as u32;
+    for covered in &mut out[first + 1..last] {
+        *covered += samples as u32;
+    }
+    out[last] += ((end - 1) % samples + 1) as u32;
 }
 
 #[cfg(test)]
@@ -187,6 +197,16 @@ pub(super) fn coverage_row(input: &CoverageInput, y: usize) -> Vec<u32> {
         return out;
     }
 
+    // The supported fill grids have evenly spaced sample centers.
+    let step = match samples {
+        1 => 8,
+        2 => 4,
+        4 => 2,
+        _ => unreachable!("SMAPH fill uses 1, 2 or 4 samples per axis"),
+    };
+    let first_sample = sample_grid(x0, 0, samples);
+    let samples_per_pixel = samples as usize;
+    let sample_limit = out.len() * samples_per_pixel;
     for sy in 0..samples {
         let py = sample_grid(y, sy, samples);
         let mut crossings = Vec::<(i64, i64, i32)>::new();
@@ -210,21 +230,27 @@ pub(super) fn coverage_row(input: &CoverageInput, y: usize) -> Vec<u32> {
             (i128::from(a.0) * i128::from(b.1)).cmp(&(i128::from(b.0) * i128::from(a.1)))
         });
         let mut winding: i32 = crossings.iter().map(|crossing| crossing.2).sum();
-        let mut edge = 0;
-        for (n, covered) in out.iter_mut().enumerate() {
-            for sx in 0..samples {
-                let px = sample_grid(x0 + n, sx, samples);
-                while edge < crossings.len() && crossing_at_or_left(crossings[edge], px) {
-                    winding -= crossings[edge].2;
-                    edge += 1;
-                }
-                let inside = if input.nonzero {
-                    winding != 0
-                } else {
-                    winding & 1 != 0
-                };
-                *covered += u32::from(inside);
+        let mut start = 0;
+        for (numerator, denominator, direction) in crossings {
+            // Find the first sample at or right of this rational crossing.
+            let stride = denominator * step;
+            let relative = numerator - first_sample * denominator;
+            let end = (relative + stride - 1)
+                .div_euclid(stride)
+                .clamp(0, sample_limit as i64) as usize;
+            let inside = if input.nonzero {
+                winding != 0
+            } else {
+                winding & 1 != 0
+            };
+            if inside && start < end {
+                add_sample_span(&mut out, samples_per_pixel, start, end);
             }
+            if end == sample_limit {
+                break;
+            }
+            start = end;
+            winding -= direction;
         }
     }
     out

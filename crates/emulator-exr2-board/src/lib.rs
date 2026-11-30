@@ -75,6 +75,7 @@ fn consolidate_dma(
                 mappings: controller_mappings.clone(),
                 device: controller.take().unwrap(),
                 native_dependencies: vec![],
+                domain: None,
             });
         } else if selected.contains(&old_id) {
             remap[old_id] = remap[first];

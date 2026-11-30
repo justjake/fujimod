@@ -2,6 +2,7 @@
 //! while paused for one, this worker serves register/snapshot/stop RPCs.
 use super::{NativeExit, ffi, machine::Machine};
 use fujimod_emulator_cpu::{arm64::TranslationState, *};
+use std::num::NonZeroU64;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
@@ -21,7 +22,7 @@ pub enum Op {
     Snapshot,
     Restore(Box<Registers>),
     Interrupt(Interrupt, bool),
-    Run(Run, ExecutionPolicy, bool),
+    Run(Run, ExecutionPolicy, bool, Option<Arc<NativeCohort>>),
     RunToNativeExit,
     StepCodeWrite,
     Resume(bool),
@@ -44,6 +45,8 @@ pub struct FastWindow {
     pub end: u64,
     pub offset: u64,
     pub reads: Arc<[FastMmioRead]>,
+    pub permissions: u32,
+    pub shared: Option<Arc<dyn SharedMmio>>,
 }
 /// One decoded transfer of a trapped load/store, translated on the vCPU
 /// thread. `ram` marks a transfer that touches mapped RAM; the owner then
@@ -213,13 +216,44 @@ const SYSTEM: &[u16] = &[
     0xc080, 0xc082, 0xc100, 0xc101, 0xc102, 0xc200, 0xc201, 0xc208, 0xc288, 0xc289, 0xc290, 0xc300,
     0xc3a0, 0xc510, 0xc518, 0xc600, 0xc681, 0xc684, 0xc708, 0xd000, 0xde82, 0xde83, 0xe208,
 ];
+pub struct NativeCohort {
+    pub start: Arc<RunStart>,
+    members: Mutex<Vec<u64>>,
+}
+
+impl NativeCohort {
+    pub fn new(start: Arc<RunStart>) -> Self {
+        Self {
+            start,
+            members: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn add(&self, cpu: u64) {
+        self.members.lock().unwrap().push(cpu);
+    }
+
+    fn close(&self) -> Result<(), String> {
+        if self.start.close() {
+            let members = self.members.lock().unwrap();
+            unsafe {
+                ffi::check(
+                    ffi::hv_vcpus_exit(members.as_ptr(), members.len() as u32),
+                    "close vCPU cohort",
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Shared {
     pub(super) execution_counters: Option<ExecutionCounters>,
     pub stop: AtomicBool,
     pub native_active: AtomicBool,
     pub deadline: AtomicBool,
     pub progress: AtomicU64,
-    pub interactive_time_scale: AtomicU64,
+    interactive_time_scale_override: Option<u64>,
     pub limit: AtomicU64,
     /// Wall time the timer thread waits before it interrupts the vCPU again. The
     /// worker shrinks it to the execution budget still left after a preemption.
@@ -230,11 +264,13 @@ pub struct Shared {
     pub budget_generation: AtomicU64,
     pub budget_shutdown: AtomicBool,
     pub budget_timer_kqueue: AtomicI32,
-    pub budget_lock: Mutex<()>,
+    pub budget_lock: Mutex<Option<Arc<NativeCohort>>>,
     /// The owner's guest-clock anchor for the next run. Interactive runs
     /// evaluate clocked device reads at anchor + executed time.
-    pub guest_clock: Mutex<Option<Clock>>,
+    pub guest_clock: Mutex<Option<(Clock, NonZeroU64)>>,
     pub fast_counters: Mutex<Option<FastCounters>>,
+    pub interrupt_pins: Arc<InterruptPins>,
+    pub interrupt_registers: std::sync::OnceLock<Arc<dyn InterruptRegisterPort>>,
     /// PC and PSTATE as the worker hands control to its owner: before each
     /// event, run completion and command reply. They stay exact until the
     /// owner lets the vCPU execute again, so the owner reads them without a
@@ -302,13 +338,10 @@ impl Default for Shared {
             native_active: AtomicBool::new(false),
             deadline: AtomicBool::new(false),
             progress: AtomicU64::new(0),
-            interactive_time_scale: AtomicU64::new(
-                std::env::var("FUJIMOD_HVF_TIME_SCALE")
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .unwrap_or(1)
-                    .clamp(1, 16),
-            ),
+            interactive_time_scale_override: std::env::var("FUJIMOD_HVF_TIME_SCALE")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(|scale| scale.clamp(1, 16)),
             limit: AtomicU64::new(u64::MAX),
             wake_limit_ns: AtomicU64::new(u64::MAX),
             measured: AtomicBool::new(false),
@@ -317,9 +350,11 @@ impl Default for Shared {
             budget_generation: AtomicU64::new(0),
             budget_shutdown: AtomicBool::new(false),
             budget_timer_kqueue: AtomicI32::new(-1),
-            budget_lock: Mutex::new(()),
+            budget_lock: Mutex::new(None),
             guest_clock: Mutex::new(None),
             fast_counters: Mutex::new(None),
+            interrupt_pins: Arc::default(),
+            interrupt_registers: std::sync::OnceLock::new(),
             parked_pc: AtomicU64::new(0),
             parked_pstate: AtomicU64::new(0),
             parked_valid: AtomicBool::new(false),
@@ -411,9 +446,13 @@ impl Drop for BudgetTimer {
 pub struct BudgetRun(Arc<Shared>);
 
 impl BudgetRun {
-    pub fn start(shared: Arc<Shared>, scale: u64) -> Result<Self, String> {
+    fn start(
+        shared: Arc<Shared>,
+        scale: u64,
+        cohort: Option<Arc<NativeCohort>>,
+    ) -> Result<Self, String> {
         {
-            let _guard = shared
+            let mut active_cohort = shared
                 .budget_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -429,6 +468,7 @@ impl BudgetRun {
                 guest_to_host_wait_ns(shared.limit.load(Ordering::Acquire), scale),
                 Ordering::Release,
             );
+            *active_cohort = cohort;
             shared.budget_active.store(true, Ordering::Release);
             shared.budget_generation.fetch_add(1, Ordering::AcqRel);
         }
@@ -447,7 +487,7 @@ impl BudgetRun {
 
 impl Drop for BudgetRun {
     fn drop(&mut self) {
-        let _guard = self
+        let mut cohort = self
             .0
             .budget_lock
             .lock()
@@ -456,6 +496,7 @@ impl Drop for BudgetRun {
         // shutdown wakes the timer to replace or remove any pending event.
         self.0.budget_active.store(false, Ordering::Release);
         self.0.budget_generation.fetch_add(1, Ordering::AcqRel);
+        *cohort = None;
     }
 }
 
@@ -507,8 +548,16 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
     let mut armed_generation = None;
     let mut fired_generation = None;
     loop {
-        let (active, generation, limit_ns, start_ticks, deadline_reached, shutting_down) = {
-            let _guard = shared
+        let (
+            active,
+            generation,
+            limit_ns,
+            start_ticks,
+            deadline_reached,
+            shutting_down,
+            coordinated,
+        ) = {
+            let cohort = shared
                 .budget_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -519,6 +568,7 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 shared.budget_start_ticks.load(Ordering::Acquire),
                 shared.deadline.load(Ordering::Acquire),
                 shared.budget_shutdown.load(Ordering::Acquire),
+                cohort.is_some(),
             )
         };
         if shutting_down {
@@ -551,7 +601,9 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 ident: generation,
                 filter: ffi::EVFILT_TIMER,
                 flags: ffi::EV_ADD | ffi::EV_ENABLE | ffi::EV_ONESHOT,
-                fflags: ffi::NOTE_MACHTIME | ffi::NOTE_ABSOLUTE,
+                fflags: ffi::NOTE_MACHTIME
+                    | ffi::NOTE_ABSOLUTE
+                    | if coordinated { ffi::NOTE_CRITICAL } else { 0 },
                 data: mach_deadline(start_ticks, limit_ns, timebase).min(i64::MAX as u64) as i64,
                 udata: std::ptr::null_mut(),
             };
@@ -607,7 +659,7 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 armed_generation = None;
                 fired_generation = Some(fired);
             }
-            let _guard = shared
+            let cohort = shared
                 .budget_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -617,8 +669,12 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 && !shared.deadline.load(Ordering::Acquire)
             {
                 shared.deadline.store(true, Ordering::Release);
-                unsafe {
-                    let _ = ffi::hv_vcpus_exit(&cpu, 1);
+                if let Some(cohort) = &*cohort {
+                    let _ = cohort.close();
+                } else {
+                    unsafe {
+                        let _ = ffi::hv_vcpus_exit(&cpu, 1);
+                    }
                 }
             }
         } else if ready_events
@@ -1119,11 +1175,12 @@ impl Processor {
         Ok(())
     }
     fn snapshot(&self) -> Result<Registers, String> {
+        let (irq, fiq) = self.interrupt_levels();
         let mut out = Registers {
             core: [0; 35],
             vectors: [[0; 16]; 32],
             system: Vec::new(),
-            interrupts: self.interrupts,
+            interrupts: [irq, fiq],
             exclusive: self.vm.save_exclusive(self.monitor),
         };
         for (r, v) in out.core.iter_mut().enumerate() {
@@ -1159,17 +1216,30 @@ impl Processor {
             self.set_sys(r, v)?;
         }
         self.interrupts = state.interrupts;
+        if self.shared.interrupt_registers.get().is_some() {
+            self.shared
+                .interrupt_pins
+                .publish(state.interrupts[0], state.interrupts[1]);
+        }
         self.virtual_counter_floor = 0;
         self.vm.restore_exclusive(self.monitor, state.exclusive);
         Ok(())
     }
+    fn interrupt_levels(&self) -> (bool, bool) {
+        if self.shared.interrupt_registers.get().is_some() {
+            self.shared.interrupt_pins.levels()
+        } else {
+            (self.interrupts[0], self.interrupts[1])
+        }
+    }
     fn deliver_interrupt(&self) -> Result<(), String> {
-        if self.interrupts == [false; 2] {
+        let (irq_level, fiq_level) = self.interrupt_levels();
+        if !irq_level && !fiq_level {
             return Ok(());
         }
         let pstate = self.reg(ffi::PSTATE)? & !(1 << 21);
-        let fiq = self.interrupts[1] && pstate & (1 << 6) == 0;
-        let irq = self.interrupts[0] && pstate & (1 << 7) == 0;
+        let fiq = fiq_level && pstate & (1 << 6) == 0;
+        let irq = irq_level && pstate & (1 << 7) == 0;
         if !fiq && !irq {
             return Ok(());
         }
@@ -1193,9 +1263,7 @@ impl Processor {
     }
     fn paused(&mut self, commands: &mpsc::Receiver<Op>) -> Result<bool, String> {
         loop {
-            let op = commands
-                .recv()
-                .map_err(|_| "HVF owner disconnected in callback")?;
+            let op = handoff_recv(commands).map_err(|_| "HVF owner disconnected in callback")?;
             if let Op::Resume(handled) = op {
                 let _ = self.reply.send(Ok(Value::Empty));
                 return Ok(handled);
@@ -1234,6 +1302,7 @@ impl Processor {
         request: Run,
         policy: ExecutionPolicy,
         observe: bool,
+        start: Option<Arc<NativeCohort>>,
         events: &mpsc::SyncSender<Event>,
         commands: &mpsc::Receiver<Op>,
     ) -> Result<Exit, ExecutionError> {
@@ -1243,7 +1312,7 @@ impl Processor {
                 self.set_sys(ffi::MDSCR, mdscr | 1)?;
                 self.run_exact(request, observe, events, commands)
             }
-            ExecutionPolicy::Interactive => self.run_interactive(request, events, commands),
+            ExecutionPolicy::Interactive => self.run_interactive(request, start, events, commands),
         }
     }
     /// Decode a data abort's instruction where the vCPU state lives, so the
@@ -1418,7 +1487,7 @@ impl Processor {
         let Some(window) = at
             .checked_sub(1)
             .map(|index| &self.fast_windows[index])
-            .filter(|window| end <= window.end)
+            .filter(|window| end <= window.end && window.permissions & 1 != 0)
         else {
             return Ok(None);
         };
@@ -1437,6 +1506,81 @@ impl Processor {
             *histogram.entry((address, pc)).or_default() += 1;
         }
         Ok(value)
+    }
+
+    fn window_mmio(
+        &self,
+        access: &MmioAccess,
+        tick: Option<u64>,
+    ) -> Result<Option<bool>, ExecutionError> {
+        let (Some(tick), [transfer]) = (tick, access.transfers.as_slice()) else {
+            return Ok(None);
+        };
+        if access.failure.is_some() || access.simd || transfer.ram {
+            return Ok(None);
+        }
+        let address = transfer.physical;
+        let size = u32::from(transfer.size);
+        let index = self
+            .fast_windows
+            .partition_point(|window| window.base <= address);
+        let Some(window) = index.checked_sub(1).map(|index| &self.fast_windows[index]) else {
+            return Ok(None);
+        };
+        let permission = if access.load { 1 } else { 2 };
+        if address
+            .checked_add(u64::from(size))
+            .is_none_or(|end| end > window.end)
+            || window.permissions & permission == 0
+        {
+            return Ok(None);
+        }
+        let Some(port) = &window.shared else {
+            return Ok(None);
+        };
+        let value = (!access.load).then_some(transfer.store);
+        let offset = window.offset + (address - window.base);
+        let Some(result) = port.access_native(tick, offset, size, value) else {
+            return Ok(None);
+        };
+        let (word, stop) = result?;
+        if access.load {
+            self.write_mmio_load(transfer, word)?;
+        }
+        if let Some((register, value)) = access.writeback {
+            self.write(base_register(register), &value.to_le_bytes())?;
+        }
+        self.set_reg(ffi::PC, access.pc.wrapping_add(4))?;
+        Ok(Some(stop))
+    }
+
+    fn window_interrupt_register(&self, syndrome: u64) -> Result<Option<bool>, String> {
+        let Some(port) = self.shared.interrupt_registers.get() else {
+            return Ok(None);
+        };
+        let register = arm::SystemRegister::from_trap_syndrome(syndrome).encoding()?;
+        if !arm64::interrupt_controller_register(register) {
+            return Ok(None);
+        }
+        arm64::validate_framework_register_access(register, self.reg(ffi::PSTATE)?)?;
+        let rt = ((syndrome >> 5) & 31) as u32;
+        let read = syndrome & 1 != 0;
+        let value = if read {
+            None
+        } else if rt == 31 {
+            Some(0)
+        } else {
+            Some(self.reg(rt)?)
+        };
+        // HVF runs guest EL0/1 in the non-secure world.
+        let Some((word, stop)) = port.access(register, value, false, true)? else {
+            return Ok(Some(true));
+        };
+        if read && rt != 31 {
+            self.set_reg(rt, word)?;
+        }
+        self.set_reg(ffi::PC, self.reg(ffi::PC)?.wrapping_add(4))?;
+        Ok(Some(stop))
     }
 
     fn write_mmio_load(&self, transfer: &MmioTransfer, raw: u64) -> Result<(), String> {
@@ -1670,15 +1814,37 @@ impl Processor {
         }
         Ok(mach_nanoseconds(time, self.timebase))
     }
-    /// Progress is the vCPU's execution time plus the poll rounds it skipped.
+    /// Fixed windows charge worker CPU time so servicing a synchronous device
+    /// access advances the processor clock. A parked thread uses no CPU time.
+    fn interactive_time(&self, use_worker_clock: bool) -> Result<u64, ExecutionError> {
+        if use_worker_clock {
+            let elapsed = unsafe { ffi::clock_gettime_nsec_np(ffi::CLOCK_THREAD_CPUTIME_ID) };
+            if elapsed == 0 {
+                return Err(format!(
+                    "read HVF worker CPU time: {}",
+                    std::io::Error::last_os_error()
+                )
+                .into());
+            }
+            return Ok(elapsed);
+        }
+        self.exec_time()
+    }
+
+    /// Progress charges the execution clock and any proven skipped rounds.
     fn update_interactive_progress(
         &self,
         started: u64,
         scale: u64,
         skipped: u64,
+        use_worker_clock: bool,
     ) -> Result<u64, ExecutionError> {
-        let progress = host_to_guest_ns(self.exec_time()?.saturating_sub(started), scale)
-            .saturating_add(skipped);
+        let progress = host_to_guest_ns(
+            self.interactive_time(use_worker_clock)?
+                .saturating_sub(started),
+            scale,
+        )
+        .saturating_add(skipped);
         self.shared.progress.fetch_max(progress, Ordering::Relaxed);
         Ok(progress)
     }
@@ -1750,7 +1916,7 @@ impl Processor {
             self.poll = None;
             return Ok(None);
         };
-        if self.interrupts != [false; 2] {
+        if self.interrupt_levels() != (false, false) {
             self.poll = None;
             return Ok(None);
         }
@@ -1845,6 +2011,7 @@ impl Processor {
     fn run_interactive(
         &mut self,
         request: Run,
+        start: Option<Arc<NativeCohort>>,
         events: &mpsc::SyncSender<Event>,
         commands: &mpsc::Receiver<Op>,
     ) -> Result<Exit, ExecutionError> {
@@ -1868,12 +2035,15 @@ impl Processor {
         let limit = request.instructions.map(|n| n as u64).unwrap_or(u64::MAX);
         self.shared.limit.store(limit, Ordering::Release);
 
-        let started = self.exec_time()?;
-        // Cumulative vCPU execution time changes only across a native run.
+        // Synchronous MMIO uses the same worker as the guest instructions.
+        let use_worker_clock = self
+            .fast_windows
+            .iter()
+            .any(|window| window.shared.is_some());
         let mut progress = 0;
         let mut skipped = 0;
         self.poll = None;
-        let clock = *self
+        let window_clock = *self
             .shared
             .guest_clock
             .lock()
@@ -1883,25 +2053,41 @@ impl Processor {
             .fast_counters
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let scale = self.shared.interactive_time_scale.load(Ordering::Relaxed);
+        let (clock, window_scale) =
+            window_clock.map_or((None, 1), |(clock, scale)| (Some(clock), scale.get()));
+        let scale = self
+            .shared
+            .interactive_time_scale_override
+            .unwrap_or(window_scale);
+        self.disable_single_step()?;
+        if let Some(start) = &start {
+            start.start.arrive();
+        }
         let mut virtual_counter_offset = match (clock, counters) {
             (Some(clock), Some(counters)) => Some(self.anchor_virtual_counter(clock, counters)?),
             _ => None,
         };
-        let _budget =
-            BudgetRun::start(self.shared.clone(), scale).map_err(ExecutionError::Backend)?;
-        self.disable_single_step()?;
+        let started = self.interactive_time(use_worker_clock)?;
+        let _budget = BudgetRun::start(self.shared.clone(), scale, start.clone())
+            .map_err(ExecutionError::Backend)?;
         loop {
-            if self.shared.stop.load(Ordering::Acquire) {
+            if self.shared.stop.load(Ordering::Acquire)
+                || start.as_ref().is_some_and(|cohort| cohort.start.closed())
+            {
                 return Ok(Exit::Stopped);
             }
             if self.interactive_budget_spent(progress, scale)? {
+                if let Some(start) = &start {
+                    start.close()?;
+                }
                 return Ok(Exit::Stopped);
             }
 
             self.deliver_interrupt()?;
             self.shared.native_active.store(true, Ordering::Release);
-            if self.shared.stop.load(Ordering::Acquire) {
+            if self.shared.stop.load(Ordering::Acquire)
+                || start.as_ref().is_some_and(|cohort| cohort.start.closed())
+            {
                 self.shared.native_active.store(false, Ordering::Release);
                 return Ok(Exit::Stopped);
             }
@@ -1914,12 +2100,18 @@ impl Processor {
                 self.virtual_counter_floor =
                     unsafe { ffi::mach_absolute_time() }.wrapping_sub(offset);
             }
-            progress = self.update_interactive_progress(started, scale, skipped)?;
+            progress =
+                self.update_interactive_progress(started, scale, skipped, use_worker_clock)?;
             let exit = unsafe { *self.exit };
-            if self.shared.stop.load(Ordering::Acquire) {
+            if self.shared.stop.load(Ordering::Acquire)
+                || start.as_ref().is_some_and(|cohort| cohort.start.closed())
+            {
                 return Ok(Exit::Stopped);
             }
             if self.interactive_budget_spent(progress, scale)? {
+                if let Some(start) = &start {
+                    start.close()?;
+                }
                 return Ok(Exit::Stopped);
             }
             match exit.reason {
@@ -1946,6 +2138,14 @@ impl Processor {
                         && let (Some(clock), Some(counters)) = (clock, counters)
                         && self.fast_sysreg_read(trap.syndrome, clock, progress, counters)?
                     {
+                        continue;
+                    }
+                    if ec == 0x18
+                        && let Some(stop) = self.window_interrupt_register(trap.syndrome)?
+                    {
+                        if stop {
+                            return Ok(Exit::Stopped);
+                        }
                         continue;
                     }
                     let code_write = self.vm.is_code_write(trap);
@@ -1994,20 +2194,36 @@ impl Processor {
                             }
                             continue;
                         }
-                        Event::Mmio(trap, access.ok_or("HVF device read lost its access")?)
+                        let access = access.ok_or("HVF device read lost its access")?;
+                        if let Some(stop) = self.window_mmio(&access, tick)? {
+                            self.poll = None;
+                            if stop {
+                                return Ok(Exit::Stopped);
+                            }
+                            continue;
+                        }
+                        Event::Mmio(trap, access)
                     } else {
                         Event::Trap
                     };
                     // The owner may act on this callback: a round must
                     // start after it.
                     self.poll = None;
+                    if let Some(cohort) = &start {
+                        cohort.close()?;
+                    }
                     self.send_event(events, event, "HVF trap owner disconnected")?;
                     let handled = self.paused(commands)?;
                     if !handled {
                         return Ok(Exit::Trap(trap));
                     }
                     if code_write {
-                        progress = self.update_interactive_progress(started, scale, skipped)?;
+                        progress = self.update_interactive_progress(
+                            started,
+                            scale,
+                            skipped,
+                            use_worker_clock,
+                        )?;
                     }
                 }
                 2 => return Err("masked host virtual timer unexpectedly activated".into()),
@@ -2137,6 +2353,14 @@ pub fn serve(
     events: mpsc::SyncSender<Event>,
     ready: mpsc::Sender<Result<u64, String>>,
 ) {
+    // A camera core is never descheduled. Firmware rendezvous assume a
+    // spinning peer keeps pace, so a vCPU must not yield to background host
+    // work while it runs guest code.
+    let qos = unsafe { ffi::pthread_set_qos_class_self_np(ffi::QOS_CLASS_USER_INTERACTIVE, 0) };
+    if qos != 0 {
+        let _ = ready.send(Err(format!("set HVF vCPU QoS: {qos}")));
+        return;
+    }
     let mut p = match Processor::create(vm, shared, reply) {
         Ok(p) => p,
         Err(e) => {
@@ -2145,14 +2369,14 @@ pub fn serve(
         }
     };
     let _ = ready.send(Ok(p.cpu));
-    while let Ok(op) = commands.recv() {
+    while let Ok(op) = handoff_recv(&commands) {
         match op {
             Op::Shutdown => {
                 let _ = p.reply.send(Ok(Value::Empty));
                 break;
             }
-            Op::Run(request, policy, observe) => {
-                let result = p.run(request, policy, observe, &events, &commands);
+            Op::Run(request, policy, observe, start) => {
+                let result = p.run(request, policy, observe, start, &events, &commands);
                 p.publish_parked();
                 let _ = events.send(Event::Done(result));
                 p.shared.notify_run_wakeup();

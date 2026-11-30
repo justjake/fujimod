@@ -19,7 +19,7 @@ impl Samples {
             .unwrap()
             .get(channel)
             .copied()
-            .ok_or("analog channel is not connected".into())
+            .ok_or_else(|| "analog channel is not connected".into())
     }
     pub fn set(&self, channel: usize, value: u16) -> Result<(), String> {
         *self

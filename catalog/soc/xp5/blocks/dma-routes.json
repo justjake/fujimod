@@ -5,6 +5,7 @@
   "base": 4287685888,
   "size": 32,
   "kind": "address-window",
+  "domain": "m4",
   "device": {
     "model": "register_block",
     "idle_bits": [],

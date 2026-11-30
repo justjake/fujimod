@@ -33,6 +33,7 @@ pub type ClockedRead = Arc<dyn Fn(u64) -> Option<(u32, u64)> + Send + Sync>;
 pub enum FastReadValue {
     AtomicU16(Arc<AtomicU16>),
     AtomicU32(Arc<AtomicU32>),
+    ClockedU16(Arc<dyn Fn(u64) -> Option<u16> + Send + Sync>),
     /// The value at a guest tick and the first tick at which a scheduled
     /// event of the device may change it.
     ClockedU32(ClockedRead),
@@ -44,7 +45,7 @@ pub enum FastReadValue {
 impl FastReadValue {
     pub fn width(&self) -> u64 {
         match self {
-            Self::AtomicU16(_) => 2,
+            Self::AtomicU16(_) | Self::ClockedU16(_) => 2,
             _ => 4,
         }
     }
@@ -336,9 +337,25 @@ pub struct ReadValidity {
     pub countdown_expiry: Option<u64>,
 }
 
+/// Ownership of a device's state during a parallel execution window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeviceClass {
+    /// The executing core owns the device instance or bank.
+    CoreLocal,
+    /// Published reads can be evaluated at the accessing core's guest tick.
+    /// Writes and reads outside the published view still use device service.
+    TimeFunction,
+    /// Accesses require serialized device service.
+    #[default]
+    Shared,
+}
+
 /// A register-level device behind one or more address windows.
 pub trait Device: Send + std::any::Any {
     fn name(&self) -> &'static str;
+    fn class(&self) -> DeviceClass {
+        DeviceClass::Shared
+    }
     /// Host publication stamp, advanced only when `save()` would change.
     /// Devices without a stamp retain the serialized publication comparison.
     fn publication_generation(&self) -> Option<u64> {
@@ -451,6 +468,11 @@ pub trait Device: Send + std::any::Any {
     /// completion and other framework effects must use the ordinary callback.
     fn fast_reads(&self, _window_base: u64, _window_size: u64) -> Vec<FastReadWord> {
         Vec::new()
+    }
+    /// Publications for concurrent processor windows. Devices can use the
+    /// accessor's tick to decline a snapshot when a device deadline is due.
+    fn windowed_fast_reads(&self, window_base: u64, window_size: u64) -> Vec<FastReadWord> {
+        self.fast_reads(window_base, window_size)
     }
     /// Full typed mutable state, including pending operations and owned input
     /// parts. Unsupported models refuse; diagnostic `save()` is not a fallback.

@@ -91,6 +91,8 @@ unsafe extern "C" {
     pub fn dynarmic_destroy(inst: *mut DynarmicInstance);
     pub fn dynarmic_set_translation_context(inst: *mut DynarmicInstance, value: u32);
     pub fn dynarmic_observe_stores(inst: *mut DynarmicInstance, enabled: bool);
+    pub fn dynarmic_access_ticks_remaining(inst: *mut DynarmicInstance) -> u64;
+    pub fn dynarmic_halt_after_access(inst: *mut DynarmicInstance);
     pub fn dynarmic_set_store_guard(inst: *mut DynarmicInstance, guard: *const u8);
     pub fn dynarmic_read_gprs(inst: *mut DynarmicInstance, values: *mut u32);
     pub fn dynarmic_data_pages(inst: *mut DynarmicInstance) -> *mut *mut u8;

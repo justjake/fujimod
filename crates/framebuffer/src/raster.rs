@@ -65,7 +65,13 @@ pub struct Plane {
 #[derive(PartialEq)]
 pub struct Snapshot {
     plane: Plane,
-    rows: Vec<Vec<u8>>,
+    row_bytes: usize,
+    pixels: Vec<u8>,
+}
+impl Snapshot {
+    fn rows(&self) -> impl Iterator<Item = &[u8]> {
+        self.pixels.chunks_exact(self.row_bytes.max(1))
+    }
 }
 pub fn capture(
     mut read: impl FnMut(u64, usize) -> Result<Vec<u8>, String>,
@@ -73,10 +79,33 @@ pub fn capture(
     width: u32,
     height: u32,
 ) -> Result<Snapshot, String> {
+    capture_into(
+        |address, out| {
+            let bytes = read(address, out.len())?;
+            if bytes.len() != out.len() {
+                return Err("short scanout DMA row".into());
+            }
+            out.copy_from_slice(&bytes);
+            Ok(())
+        },
+        p,
+        width,
+        height,
+    )
+}
+
+/// Capture sampled rows into one owned buffer, reading directly into each row.
+pub fn capture_into(
+    mut read: impl FnMut(u64, &mut [u8]) -> Result<(), String>,
+    p: Plane,
+    width: u32,
+    height: u32,
+) -> Result<Snapshot, String> {
     if p.source_width == 0 || p.source_height == 0 || p.work_width == 0 || p.work_height == 0 {
         return Ok(Snapshot {
             plane: p,
-            rows: Vec::new(),
+            row_bytes: 0,
+            pixels: Vec::new(),
         });
     }
     if p.source_width > 8192
@@ -101,48 +130,75 @@ pub fn capture(
     if row_end as usize * bpp > p.stride as usize {
         return Err("OSD row exceeds programmed stride".into());
     }
-    let mut rows = Vec::new();
-    if p.source_width != 0
-        && p.source_height != 0
-        && p.work_width != 0
-        && p.work_height != 0
-        && width != 0
+    let rows = if width == 0 {
+        p.work_y..p.work_y
+    } else {
+        p.work_y..p.work_y.saturating_add(p.work_height).min(height)
+    };
+    let columns = (row_end - row_start) as usize;
+    let nv12 = matches!(p.order, PixelOrder::Nv12 { .. });
+    let row_bytes = columns * if nv12 { 2 } else { bpp };
+    let mut pixels = vec![0; rows.len() * row_bytes];
+    if !pixels.is_empty()
+        && !nv12
+        && row_start == 0
+        && row_bytes == p.stride as usize
+        && p.sampling
+            .map_or(p.source_height == p.work_height, |q| q[1] == 4096)
     {
-        for y in p.work_y..(p.work_y + p.work_height).min(height) {
-            let sy = p.source_y
-                + p.sampling.map_or_else(
-                    || (y - p.work_y) * p.source_height / p.work_height,
-                    |q| (y - p.work_y) * q[1] / 4096,
-                );
-            let address = p
-                .address
-                .checked_add(sy as u64 * p.stride as u64)
-                .and_then(|a| a.checked_add(row_start as u64 * bpp as u64))
-                .ok_or("OSD DMA overflow")?;
-            let columns = (row_end - row_start) as usize;
-            let row = read(address, columns * bpp)?;
-            if let PixelOrder::Nv12 { chroma_address } = p.order {
-                let address = chroma_address
-                    .checked_add(u64::from(sy / 2) * u64::from(p.stride))
-                    .and_then(|a| a.checked_add(u64::from(row_start)))
-                    .ok_or("chroma DMA overflow")?;
-                let chroma = read(address, columns)?;
-                if row.len() != columns || chroma.len() != columns {
-                    return Err("short NV12 DMA row".into());
-                }
-                // The compositor consumes a packed 4:2:2 row. Every pair in
-                // this row uses the chroma pair from its 2x2 source block.
-                let mut packed = Vec::with_capacity(columns * 2);
-                for (y, c) in row.as_chunks::<2>().0.iter().zip(chroma.as_chunks::<2>().0) {
-                    packed.extend_from_slice(&[y[0], y[1], c[0], c[1]]);
-                }
-                rows.push(packed);
-            } else {
-                rows.push(row);
-            }
+        let start = p
+            .address
+            .checked_add(u64::from(p.source_y) * u64::from(p.stride));
+        // A host may support each row but refuse a transfer across a bank boundary.
+        if let Some(start) = start
+            && read(start, &mut pixels).is_ok()
+        {
+            return Ok(Snapshot {
+                plane: p,
+                row_bytes,
+                pixels,
+            });
         }
     }
-    Ok(Snapshot { plane: p, rows })
+    let mut luma = vec![0; if nv12 { columns } else { 0 }];
+    let mut chroma = vec![0; luma.len()];
+    for (y, row) in rows.zip(pixels.chunks_exact_mut(row_bytes)) {
+        let sy = p.source_y
+            + p.sampling.map_or_else(
+                || (y - p.work_y) * p.source_height / p.work_height,
+                |q| (y - p.work_y) * q[1] / 4096,
+            );
+        let address = p
+            .address
+            .checked_add(sy as u64 * p.stride as u64)
+            .and_then(|a| a.checked_add(row_start as u64 * bpp as u64))
+            .ok_or("OSD DMA overflow")?;
+        if let PixelOrder::Nv12 { chroma_address } = p.order {
+            read(address, &mut luma)?;
+            let chroma_at = chroma_address
+                .checked_add(u64::from(sy / 2) * u64::from(p.stride))
+                .and_then(|a| a.checked_add(u64::from(row_start)))
+                .ok_or("chroma DMA overflow")?;
+            read(chroma_at, &mut chroma)?;
+            // The compositor consumes a packed 4:2:2 row. Every pair in
+            // this row uses the chroma pair from its 2x2 source block.
+            let pairs = luma
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(chroma.as_chunks::<2>().0);
+            for ((y, c), packed) in pairs.zip(row.as_chunks_mut::<4>().0) {
+                *packed = [y[0], y[1], c[0], c[1]];
+            }
+        } else {
+            read(address, row)?;
+        }
+    }
+    Ok(Snapshot {
+        plane: p,
+        row_bytes,
+        pixels,
+    })
 }
 /// Same nearest-neighbor pixels, alpha law and row order as live scanout.
 pub fn composite_snapshot(
@@ -158,7 +214,7 @@ pub fn composite_snapshot(
     let yuv = matches!(p.order, PixelOrder::YyCbCr | PixelOrder::Nv12 { .. });
     let shown_width = p.work_width.min(width) as usize;
     if yuv
-        && p.sampling.is_none()
+        && p.sampling.is_none_or(|q| q[0] == 4096)
         && p.source_x == 0
         && p.work_x == 0
         && p.work_y == 0
@@ -169,7 +225,7 @@ pub fn composite_snapshot(
         // Packed 4:2:2 pairs share chroma and replace both pixels at full
         // opacity. Unscaled scanout needs neither coordinate nor blend math.
         let mut previous: Option<(&[u8], &[u8])> = None;
-        for (row, output) in s.rows.iter().zip(rgba.chunks_exact_mut(width as usize * 4)) {
+        for (row, output) in s.rows().zip(rgba.chunks_exact_mut(width as usize * 4)) {
             let row = &row[..shown_width * 2];
             let output = &mut output[..shown_width * 4];
             if let Some((previous_row, pixels)) = previous
@@ -193,7 +249,7 @@ pub fn composite_snapshot(
         return Ok(());
     }
     let row_start = if yuv { p.source_x & !1 } else { p.source_x };
-    for (n, row) in s.rows.iter().enumerate() {
+    for (n, row) in s.rows().enumerate() {
         let y = p.work_y + n as u32;
         for x in p.work_x..(p.work_x + p.work_width).min(width) {
             let sx = p.sampling.map_or_else(
@@ -209,11 +265,17 @@ pub fn composite_snapshot(
                 p.order.rgba(&row[sx as usize * 4..sx as usize * 4 + 4])
             };
             let out = &mut rgba[(y as usize * width as usize + x as usize) * 4..][..4];
-            let a = c[3] as u32;
-            for n in 0..3 {
-                out[n] = ((c[n] as u32 * a + out[n] as u32 * (255 - a) + 127) / 255) as u8;
+            match c[3] {
+                0 => out[3] = 255,
+                255 => out.copy_from_slice(&c),
+                a => {
+                    let a = u32::from(a);
+                    for n in 0..3 {
+                        out[n] = ((c[n] as u32 * a + out[n] as u32 * (255 - a) + 127) / 255) as u8;
+                    }
+                    out[3] = 255;
+                }
             }
-            out[3] = 255;
         }
     }
     Ok(())
@@ -253,17 +315,70 @@ mod tests {
             work_height: 3,
             order: PixelOrder::YyCbCr,
         };
-        let read = |at: u64, bytes: usize| Ok(rows[at as usize / 8][..bytes].to_vec());
+        let read = |at: u64, bytes: usize| Ok(rows.as_flattened()[at as usize..][..bytes].to_vec());
         for (width, height) in [(2, 2), (3, 2), (4, 3), (6, 4)] {
             let mut fast = vec![64; (width * height * 4) as usize];
             let mut reference = fast.clone();
             composite(read, unscaled, width, height, &mut fast).unwrap();
             let sampled = Plane {
-                sampling: Some([4096, 4096]),
+                // These steps select the same pixels at the fixture's size
+                // while exercising the resampling path.
+                sampling: Some([4097, 4096]),
                 ..unscaled
             };
             composite(read, sampled, width, height, &mut reference).unwrap();
             assert_eq!(fast, reference);
         }
+    }
+
+    #[test]
+    fn dense_capture_can_fall_back_to_individual_dma_rows() {
+        let plane = Plane {
+            address: 0,
+            stride: 4,
+            source_x: 0,
+            source_y: 1,
+            source_width: 1,
+            source_height: 2,
+            sampling: Some([4096, 4096]),
+            work_x: 0,
+            work_y: 0,
+            work_width: 1,
+            work_height: 2,
+            order: PixelOrder::Bgra,
+        };
+        let pixels = [0, 0, 0, 0, 15, 30, 90, 255, 45, 120, 60, 128];
+        let read = |at: u64, out: &mut [u8]| {
+            out.copy_from_slice(&pixels[at as usize..][..out.len()]);
+            Ok(())
+        };
+        let mut reads = Vec::new();
+        let captured = capture_into(
+            |at, out| {
+                reads.push((at, out.len()));
+                read(at, out)
+            },
+            plane,
+            1,
+            2,
+        )
+        .unwrap();
+        assert_eq!(reads, [(4, 8)]);
+        let split = capture_into(
+            |at, out| {
+                if out.len() != 4 {
+                    return Err("transfer crosses memory bank".into());
+                }
+                read(at, out)
+            },
+            plane,
+            1,
+            2,
+        )
+        .unwrap();
+        assert!(captured == split);
+        let mut rgba = [10, 20, 30, 0, 30, 40, 50, 0];
+        composite_snapshot(&captured, 1, 2, &mut rgba).unwrap();
+        assert_eq!(rgba, [90, 30, 15, 255, 45, 80, 47, 255]);
     }
 }

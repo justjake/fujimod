@@ -51,7 +51,10 @@ Each entry has the card `path` in upper-case 8.3 names
 `processor` (a catalog processor name such as `EXR Processor II`) are that
 processor's SD boot files at the card root (`FFBOOT.BIN`, `FFSYS.BIN`,
 `FM_EXR2.BIN`) and are written only for its cameras; the others are optional
-files the user may leave out. Local development adds a card file directory
+files the user may leave out. Entries with a `firmware` (a `firmwares[].id`)
+belong to that body's own SD card, `card` naming which (`install` or
+`rescue`), and are never written for other cameras; one body's cards may share
+a path. Local development adds a card file directory
 (`card.json` and its assets) to the configured release with
 `FUJIMOD_CARD_FILES`.
 

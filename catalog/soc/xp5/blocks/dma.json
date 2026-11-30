@@ -5,6 +5,7 @@
   "base": 4287823872,
   "size": 32768,
   "kind": "dma",
+  "domain": "m4",
   "device": {
     "model": "general_dma",
     "companion_irq_base": 83,

@@ -1,12 +1,13 @@
 //! Logical exclusive monitors: native debug exits clear the host reservation.
 mod checkpoint;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU8, AtomicU64, Ordering},
 };
 
 pub type Shared = Arc<Mutex<Monitors>>;
+pub const WRITE_WATCH_PAGE: u64 = 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Owner(u64);
 impl Owner {
@@ -41,11 +42,39 @@ pub struct Monitors {
     /// stores natively while none is live reads one; it lowers its own guard,
     /// under this monitor's lock, only while no reservation is live.
     store_guards: Vec<Arc<AtomicU8>>,
+    observing_writes: bool,
+    window_writes: WindowWrites,
+}
+
+#[derive(Clone, Default)]
+struct WindowWrites {
+    active: bool,
+    armed: Arc<BTreeSet<u64>>,
+    requested: BTreeSet<u64>,
+}
+
+impl WindowWrites {
+    fn requires_watch(&mut self, address: u64, size: usize) -> bool {
+        let first = address / WRITE_WATCH_PAGE;
+        let last = address.saturating_add(size.saturating_sub(1) as u64) / WRITE_WATCH_PAGE;
+        let mut missing = false;
+        for page in first..=last {
+            let base = page * WRITE_WATCH_PAGE;
+            if !self.armed.contains(&base) {
+                self.requested.insert(base);
+                missing = true;
+            }
+        }
+        missing
+    }
 }
 #[derive(Clone)]
 struct Slot {
     granule: u64,
     reservation: Option<Reservation>,
+    // Older board checkpoints stored these processors' exclusives in the CPU.
+    legacy_optional: bool,
+    invalidates_on_write: bool,
 }
 impl Monitors {
     pub fn validate_checkpoint(&self, saved: &Self) -> Result<(), String> {
@@ -64,14 +93,19 @@ impl Monitors {
     }
     /// Whole-board restore also rolls memory back, unlike CPU-only restore.
     pub fn restore_checkpoint(&mut self, saved: &Self) -> Result<(), String> {
+        if self.window_writes.active {
+            return Err("exclusive checkpoint restore requires stopped processors".into());
+        }
         self.validate_checkpoint(saved)?;
         // The saved archive carries its own generation, which may collide with
         // one a live reader already cached an answer for. Move past both so a
         // restore always reads as a new reservation state.
         let next = self.reservations.max(saved.reservations).wrapping_add(1);
+        let window_writes = std::mem::take(&mut self.window_writes);
         let store_guards = std::mem::take(&mut self.store_guards);
         self.clone_from(saved);
         self.store_guards = store_guards;
+        self.window_writes = window_writes;
         self.reservations = next;
         self.raise_store_guards();
         Ok(())
@@ -79,6 +113,24 @@ impl Monitors {
     /// Register once at processor construction, so guest reservations never
     /// insert or remove map entries on the execution path.
     pub fn register(&mut self, granule: u64) -> Result<Owner, String> {
+        self.register_slot(granule, false, true)
+    }
+    /// Register a CPU that previously kept its monitor entirely in the engine.
+    /// Serialized engines can retain their native value comparison while the
+    /// domain checks the physical reservation and its width.
+    pub fn register_native(
+        &mut self,
+        granule: u64,
+        invalidates_on_write: bool,
+    ) -> Result<Owner, String> {
+        self.register_slot(granule, true, invalidates_on_write)
+    }
+    fn register_slot(
+        &mut self,
+        granule: u64,
+        legacy_optional: bool,
+        invalidates_on_write: bool,
+    ) -> Result<Owner, String> {
         if !(4..=2048).contains(&granule) || !granule.is_power_of_two() {
             return Err("invalid exclusive reservation granule".into());
         }
@@ -88,19 +140,30 @@ impl Monitors {
             Slot {
                 granule,
                 reservation: None,
+                legacy_optional,
+                invalidates_on_write,
             },
         );
         Ok(owner)
     }
     pub fn unregister(&mut self, core: Owner) {
-        self.cores.remove(&core);
-        self.bump_reservations();
+        if self
+            .cores
+            .remove(&core)
+            .is_some_and(|slot| slot.reservation.is_some())
+        {
+            self.bump_reservations();
+        }
     }
     pub fn reservation(&self, core: Owner) -> Option<Reservation> {
         self.cores.get(&core).and_then(|slot| slot.reservation)
     }
     pub fn active(&self) -> bool {
         self.live
+    }
+    /// Whether a write observer is needed to invalidate a reservation.
+    pub fn observes_writes(&self) -> bool {
+        self.observing_writes
     }
     /// Whether an owner other than `core` holds a reservation.
     pub fn active_except(&self, core: Owner) -> bool {
@@ -112,7 +175,7 @@ impl Monitors {
     /// overlaps any `[begin, end)` physical span.
     pub fn active_except_overlapping(&self, core: Owner, spans: &[(u64, u64)]) -> bool {
         self.cores.iter().any(|(owner, slot)| {
-            if *owner == core {
+            if *owner == core || !slot.invalidates_on_write {
                 return false;
             }
             let Some(r) = slot.reservation else {
@@ -127,14 +190,58 @@ impl Monitors {
         })
     }
     pub fn load(&mut self, core: Owner, address: u64, size: usize) {
+        // All supported reservation granules divide WRITE_WATCH_PAGE. A
+        // reservation starting on an unwatched page may fail its next store
+        // until the board arms the page with every processor stopped.
+        if self.window_writes.active && self.window_writes.requires_watch(address, size) {
+            self.clear(core);
+            return;
+        }
         self.cores
             .get_mut(&core)
             .expect("exclusive owner was not registered")
             .reservation = Some(Reservation { address, size });
         self.bump_reservations();
     }
+
+    /// Begin a window with all processors stopped. Every writer must install
+    /// the returned physical-page watches before running guest instructions.
+    /// Reservations restored from an archive are included in the first window.
+    pub fn begin_write_watch_window(&mut self) -> BTreeSet<u64> {
+        assert!(!self.window_writes.active);
+        for reservation in self.cores.values().filter_map(|slot| slot.reservation) {
+            self.window_writes
+                .requires_watch(reservation.address, reservation.size);
+        }
+        let requested = std::mem::take(&mut self.window_writes.requested);
+        if !requested.is_empty() {
+            Arc::make_mut(&mut self.window_writes.armed).extend(&requested);
+        }
+        self.window_writes.active = true;
+        requested
+    }
+
+    pub fn end_write_watch_window(&mut self) {
+        self.window_writes.active = false;
+    }
+
+    /// Return the active window's immutable watch set. A writer can skip
+    /// reporting stores outside it because reservations there fail until the
+    /// next barrier. Advance the epoch to invalidate CPU-only snapshots.
+    pub fn start_unwatched_stores(&mut self) -> Result<Option<Arc<BTreeSet<u64>>>, String> {
+        if !self.window_writes.active {
+            return Ok(None);
+        }
+        self.advance_epoch()?;
+        Ok(Some(self.window_writes.armed.clone()))
+    }
+
     fn bump_reservations(&mut self) {
         self.reservations = self.reservations.wrapping_add(1);
+        self.observing_writes = self
+            .cores
+            .values()
+            .any(|slot| slot.invalidates_on_write && slot.reservation.is_some());
         self.live = self.cores.values().any(|slot| slot.reservation.is_some());
         self.raise_store_guards();
     }
@@ -167,15 +274,14 @@ impl Monitors {
         self.reservations
     }
     pub fn store(&mut self, core: Owner, address: u64, size: usize) -> bool {
-        let cleared = self
+        let previous = self
             .cores
             .get_mut(&core)
-            .and_then(|slot| slot.reservation.take())
-            == Some(Reservation { address, size });
-        if cleared {
+            .and_then(|slot| slot.reservation.take());
+        if previous.is_some() {
             self.bump_reservations();
         }
-        cleared
+        previous == Some(Reservation { address, size })
     }
     pub fn clear(&mut self, core: Owner) {
         if let Some(slot) = self.cores.get_mut(&core)
@@ -198,14 +304,16 @@ impl Monitors {
                     .ok_or("exclusive write range overflow")
             })
             .transpose()?;
-        self.epoch = self
-            .epoch
-            .checked_add(1)
-            .ok_or("exclusive write epoch exhausted")?;
+        self.advance_epoch()?;
+        if range.is_some() && !self.observing_writes {
+            return Ok(());
+        }
         if let Some((address, end)) = range {
             let mut cleared = false;
             for slot in self.cores.values_mut() {
-                if let Some(r) = slot.reservation {
+                if slot.invalidates_on_write
+                    && let Some(r) = slot.reservation
+                {
                     let mask = slot.granule - 1;
                     let first = r.address & !mask;
                     let last = (r.address + r.size as u64 - 1) | mask;
@@ -220,10 +328,19 @@ impl Monitors {
             }
         } else {
             for slot in self.cores.values_mut() {
-                slot.reservation = None;
+                if slot.invalidates_on_write {
+                    slot.reservation = None;
+                }
             }
             self.bump_reservations();
         }
+        Ok(())
+    }
+    fn advance_epoch(&mut self) -> Result<(), String> {
+        self.epoch = self
+            .epoch
+            .checked_add(1)
+            .ok_or("exclusive write epoch exhausted")?;
         Ok(())
     }
     pub fn save(&self, core: Owner) -> Saved {
@@ -239,11 +356,7 @@ impl Monitors {
         if saved.epoch == self.epoch
             && let Some(r) = saved.reservation
         {
-            self.cores
-                .get_mut(&core)
-                .expect("exclusive owner was not registered")
-                .reservation = Some(r);
-            self.bump_reservations();
+            self.load(core, r.address, r.size);
         }
     }
 }

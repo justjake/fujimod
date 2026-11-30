@@ -282,6 +282,15 @@ impl BodyHardware {
                 ));
             }
         }
+        if let Some(linked) = self
+            .reset_inputs
+            .as_ref()
+            .and_then(|reset| reset.xp4_storage_dma_linked.as_ref())
+        {
+            linked
+                .validate()
+                .map_err(|error| format!("body {}: {error}", body.id))?;
+        }
         let connection = |id: &str| {
             body.connections
                 .iter()

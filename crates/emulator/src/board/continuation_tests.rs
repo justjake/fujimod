@@ -463,3 +463,17 @@ fn a_new_watch_set_replaces_the_retained_hooks() {
     assert_eq!(run(&mut board, 4, None), (20, false));
     assert_eq!(run(&mut board, 5, second), (2, true));
 }
+
+#[test]
+fn outputs_state_is_the_outputs_member_of_state_and_reads_every_device() {
+    let (board, _) = two_view_board();
+    assert_eq!(board.outputs_state(), board.state()["outputs"]);
+
+    board.read_set_begin().unwrap();
+    board.outputs_state();
+    let outputs = board.read_set_end().unwrap();
+    board.read_set_begin().unwrap();
+    board.state();
+    let whole = board.read_set_end().unwrap();
+    assert_eq!(outputs.devices, whole.devices);
+}

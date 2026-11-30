@@ -26,6 +26,33 @@ const REVIEW_STATES: { id: string; title: string; state: UnifiedState }[] = [
     }),
   },
   {
+    id: 'recipe-open',
+    title: 'Custom settings opened: the file as a grid of menu rows',
+    state: createInitialState({
+      collapsed: { ...ALL_OPEN, film: true },
+      recipe: { ...createInitialState().recipe, shadow: 4 },
+      focus: { kind: 'recipe', item: 'save' },
+    }),
+  },
+  {
+    id: 'setting-control',
+    title: "Setting control: the camera's menu as a sheet from the right",
+    state: createInitialState({
+      collapsed: { ...ALL_OPEN, film: true },
+      focus: { kind: 'recipe', item: 'control' },
+      control: { at: 2 },
+    }),
+  },
+  {
+    id: 'show-qr-code',
+    title: 'Show QR code (a stand-in pattern: the prototype has no encoder)',
+    state: createInitialState({
+      collapsed: { ...ALL_OPEN, film: true },
+      focus: { kind: 'recipe', item: 'share' },
+      qr: 'recipe',
+    }),
+  },
+  {
     id: 'film-expanded',
     title: 'Expanded film simulation well (Tone Curve ALL/R/G/B + LEICA X actions)',
     state: createInitialState({

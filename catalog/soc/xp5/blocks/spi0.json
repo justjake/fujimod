@@ -5,6 +5,7 @@
   "base": 4287692800,
   "size": 4096,
   "kind": "serial-controller",
+  "domain": "m4",
   "interrupts": [
     {
       "output": "irq",

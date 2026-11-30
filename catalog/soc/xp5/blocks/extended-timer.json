@@ -5,6 +5,7 @@
   "base": 4287664128,
   "size": 4096,
   "kind": "timer",
+  "domain": "m4",
   "device": {
     "model": "xp5_timer_extended",
     "basis": "extended timer bank feeding input capture"

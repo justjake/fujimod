@@ -399,6 +399,16 @@ impl Board {
             Self::Shared(session) => fujimod_emulator_xp4_board::shared::nor_medium(session),
         }
     }
+
+    /// The medium in the board's first SD card slot, as the run has left it.
+    pub fn card_medium(&self) -> Result<fujimod_emulator_devices::parts::sd_card::Card, String> {
+        match self {
+            Self::Shared(session) => match session.contacts.keys().next() {
+                Some(name) => session.card_medium(name),
+                None => fujimod_emulator_xp4_board::shared::card_medium(session, 0),
+            },
+        }
+    }
 }
 
 pub struct Started {
@@ -832,13 +842,7 @@ struct CardImage {
 
 impl CardImage {
     fn write_back(&self, board: &Board) -> Result<usize, String> {
-        let current = match board {
-            Board::Shared(session) => match session.contacts.keys().next() {
-                Some(name) => session.card_medium(name)?,
-                None => xp4::shared::card_medium(session, 0)?,
-            },
-        };
-        self.write_back_medium(&current)
+        self.write_back_medium(&board.card_medium()?)
     }
 
     fn write_back_medium(
@@ -976,6 +980,40 @@ mod tests {
             error,
             "CMD_NOWHERE has no declared GPIO contact, ADC band or dial step"
         );
+    }
+
+    #[test]
+    fn command_dial_step_schedules_a_shared_xp4_countdown_edge() {
+        let definition = serde_json::from_value(json!({
+            "ram_size": 65536,
+            "cores": 1,
+            "discovery": false,
+            "cbar": 0x2000_0000,
+            "countdown_timers": [0xfffc_1000u32, []],
+            "countdown_dials": [{
+                "name": "rear_command_dial",
+                "channel": 2,
+                "phase_ticks": 10,
+                "rest_phase": 0
+            }]
+        }))
+        .unwrap();
+        let (session, _) = xp4::shared::from_definition(
+            definition,
+            None,
+            Vec::new(),
+            Vec::new(),
+            RunEngine::Unicorn,
+        )
+        .unwrap();
+        let mut board = Board::Shared(Box::new(session));
+        let wire = KeyWire::resolve(&selection("xt3-511"), "CMD_RIGHT").unwrap();
+        board.key_input(&wire, false).unwrap();
+        let Board::Shared(session) = &board;
+        assert_eq!(session.board.next_device_deadline(), None);
+        board.key_input(&wire, true).unwrap();
+        let Board::Shared(session) = &board;
+        assert_eq!(session.board.next_device_deadline(), Some(10));
     }
 }
 

@@ -12,6 +12,7 @@ doctest = false
 name = "fujimod_emulator_devices"
 
 [dependencies]
+arc-swap.workspace = true
 fujimod-framebuffer.workspace = true
 fujimod-perf.workspace = true
 parking_lot = "0.12"

@@ -139,6 +139,7 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
   for (const file of input.card)
     if (
       file.processor === undefined &&
+      file.firmware === undefined &&
       !input.excluded.has(file.path) &&
       offered(file, input.cameras)
     )

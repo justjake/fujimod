@@ -389,6 +389,7 @@ impl RunHost {
             scene,
             output: Some(run_directory.clone()),
             mode,
+            execution_policy: policy,
             quantum: quantum_override.or_else(|| interactive_quantum(policy)),
             camera_settings,
             flash_seeds: Vec::new(),

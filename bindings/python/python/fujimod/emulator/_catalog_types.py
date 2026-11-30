@@ -1014,6 +1014,7 @@ class BlockDeviceVariant91(TypedDict, total=False):
     delay_ticks: Required[int]
     fixed_words: NotRequired[list[HardwareRegisterFixedWord]]
     irq_mask: NotRequired[CompletionIrqMask | None]
+    irq_pulse: NotRequired[bool]
     model: Required[Literal["completion"]]
     starts: NotRequired[list[CompletionStart]]
 
@@ -4045,6 +4046,7 @@ class HardwareReset(TypedDict, total=False):
     temperature_input: NotRequired[ResetTemperatureInput | None]
     usb_cable: NotRequired[ResetUsbCable | None]
     usb_phy_input: NotRequired[ResetUsbPhy | None]
+    xp4_storage_dma_linked: NotRequired[ResetXp4StorageDmaLinked | None]
     zone_statistics: NotRequired[ResetZoneStatistics | None]
 
 
@@ -5555,6 +5557,11 @@ class RequestConversion(TypedDict, total=False):
     target: Required[int]
 
 
+class RequestToken(TypedDict, total=False):
+    offset: Required[int]
+    value: Required[int]
+
+
 type RequestTransport = RequestTransportVariant0 | RequestTransportVariant1
 
 
@@ -6117,6 +6124,11 @@ class ResetWords(TypedDict, total=False):
     value: Required[int]
 
 
+class ResetXp4StorageDmaLinked(TypedDict, total=False):
+    basis: Required[str]
+    channels: Required[list[int]]
+
+
 class ResetZoneStatistics(TypedDict, total=False):
     basis: Required[str]
     buffers: NotRequired[list[ResetStatisticsBuffer]]
@@ -6193,6 +6205,7 @@ class RestartMechanism(TypedDict, total=False):
     request: NotRequired[int | None]
     request_conversion: NotRequired[RequestConversion | None]
     request_offset: NotRequired[int | None]
+    request_token: NotRequired[RequestToken | None]
     runtime_qualified: NotRequired[bool | None]
     sender: NotRequired[int | None]
     transport: NotRequired[RequestTransport | None]
@@ -7514,6 +7527,7 @@ class SocBlock(TypedDict, total=False):
     base: Required[int]
     clock_id: NotRequired[str | None]
     device: NotRequired[BlockDevice | None]
+    domain: NotRequired[str | None]
     evidence: NotRequired[list[Evidence]]
     id: Required[str]
     interrupts: NotRequired[list[SocBlockInterrupt]]

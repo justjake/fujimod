@@ -2519,6 +2519,11 @@
           ],
           "packet_bytes": 512,
           "transfer_ticks": 4
+        },
+        "window_analysis": {
+          "basis": "Declared window-analysis numerical law and clock.",
+          "profile": "declared-y16-window-gradients-and-local-tracking-unmeasured",
+          "ticks_per_window": 1000
         }
       },
       "dram_basis": "Declared catalog input.",
@@ -2528,6 +2533,8 @@
           "kernelinterrupts",
           "nandcontroller",
           "fujidecompressor",
+          "imagescaler",
+          "windowanalysis",
           "loadermemorydma",
           "usbcontrol",
           "powerdevices",
@@ -2557,6 +2564,8 @@
           "kernelinterrupts",
           "nandcontroller",
           "fujidecompressor",
+          "imagescaler",
+          "windowanalysis",
           "loadermemorydma",
           "powerdevices",
           "usbcontrol",
@@ -2600,6 +2609,24 @@
           {
             "kind": "FujiDecompressor",
             "name": "fujidecompressor",
+            "refs": {}
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "kind": "ImageScaler",
+            "name": "imagescaler",
+            "refs": {}
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "kind": "WindowAnalysisControl",
+            "name": "windowanalysis",
             "refs": {}
           },
           {

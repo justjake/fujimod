@@ -200,7 +200,7 @@ pub fn build(
     };
     let mut board = graph.build(
         factory::Options::new(engine).with_coherent_ranges(coherence),
-        Bus::from_graph(mode, devices)?,
+        Bus::from_graph(mode, devices)?.shared,
         Some(interrupts),
     )?;
     for core in 0..cores {

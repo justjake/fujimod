@@ -219,7 +219,7 @@ mod tests {
         );
         let mut graph = DeviceGraph::new();
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
-        let window=DeviceWindow {base:0xffd00000,size:0x1000,kind:"sdhci".into(),options:toml::from_str("[controller]\nbase=4291821568\nprotocol='sdhc'\ntransfer_ticks=4\nclock_ticks=2\nrca=1\nram_bytes=4294967296").unwrap()};
+        let window=DeviceWindow {base:0xffd00000,size:0x1000,kind:"sdhci".into(),domain:None,options:toml::from_str("[controller]\nbase=4291821568\nprotocol='sdhc'\ntransfer_ticks=4\nclock_ticks=2\nrca=1\nram_bytes=4294967296").unwrap()};
         register(&mut graph, &window, &mut media, &pins).unwrap();
         assert!(require_hosts(&media).is_ok());
         assert!(graph.at(0xffd00000).is_ok());
@@ -255,13 +255,14 @@ mod tests {
             base: 0xffd02000,
             size: 0x300,
             kind: "sdhci-uhs2".into(),
+            domain: None,
             options: toml::from_str("slot=4291821568\ncapabilities=34359738368\nclock_ticks=10")
                 .unwrap(),
         };
         register_uhs2(&mut graph, &port, &media).unwrap();
         assert!(graph.at(0xffd02224).is_ok());
         assert!(require_hosts(&media).unwrap_err().contains("no SD host"));
-        let host = DeviceWindow {base:0xffd00000,size:0x1e0,kind:"sdhci".into(),options:toml::from_str("[controller]\nbase=4291821568\nprotocol='sdhc'\ntransfer_ticks=4\nclock_ticks=2\nrca=1\nram_bytes=4294967296\ndram_alias=false\naddress_high=0xff90e7d8").unwrap()};
+        let host = DeviceWindow {base:0xffd00000,size:0x1e0,kind:"sdhci".into(),domain:None,options:toml::from_str("[controller]\nbase=4291821568\nprotocol='sdhc'\ntransfer_ticks=4\nclock_ticks=2\nrca=1\nram_bytes=4294967296\ndram_alias=false\naddress_high=0xff90e7d8").unwrap()};
         let pins = Pins::shared();
         register(&mut graph, &host, &mut media, &pins).unwrap();
         require_hosts(&media).unwrap();
@@ -289,6 +290,7 @@ mod tests {
             base: 0xffd00000,
             size: 0x1e0,
             kind: "sdhci".into(),
+            domain: None,
             options: toml::from_str(&format!(
                 "{detect}\n[controller]\nbase=4291821568\nprotocol='sdhc'\ntransfer_ticks=4\nclock_ticks=2\nrca=1\nram_bytes=4294967296"
             ))

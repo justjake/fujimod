@@ -4192,6 +4192,10 @@
               ],
               "description": "Interrupt-enable word, when declared."
             },
+            "irq_pulse": {
+              "description": "Pulse the interrupt line at each unmasked completion instead of holding it until\nthe acknowledgement: an edge-configured line whose driver has no acknowledge word.",
+              "type": "boolean"
+            },
             "model": {
               "const": "completion",
               "type": "string"
@@ -19220,6 +19224,17 @@
           ],
           "description": "Declared USB PHY programming-port state."
         },
+        "xp4_storage_dma_linked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4StorageDmaLinked"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 storage DMA channels that follow a linked descriptor list."
+        },
         "zone_statistics": {
           "anyOf": [
             {
@@ -22657,7 +22672,7 @@
     },
     "ParameterStorage": {
       "additionalProperties": false,
-      "description": "Persistent storage for the parameter record a sender takes. No document\npublishes one yet: an X-Processor 4 image's query output is smaller than the\nrecord, and no locator has placed the copy.",
+      "description": "Host-borrowed RAM the request stages the sender's parameter record in.\nThe query passes its address to the sender, which copies the record into\nthe queued message during the call; the bytes are restored afterwards when\nthe camera is still answering.",
       "properties": {
         "address": {
           "description": "Where the record is kept.",
@@ -26234,6 +26249,29 @@
       ],
       "type": "object"
     },
+    "RequestToken": {
+      "additionalProperties": false,
+      "description": "A word the stock caller writes into the sender's parameters besides the\nrequest and the deadline.",
+      "properties": {
+        "offset": {
+          "description": "Byte offset of the word in the parameters.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "The word.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "value"
+      ],
+      "type": "object"
+    },
     "RequestTransport": {
       "description": "How the host makes the camera call the sender.",
       "oneOf": [
@@ -29521,6 +29559,30 @@
       ],
       "type": "object"
     },
+    "ResetXp4StorageDmaLinked": {
+      "additionalProperties": false,
+      "description": "Storage DMA channels of the XP4 that follow a linked descriptor list\n(`+0x24` bit 0) the way an audio channel does, raising their interrupt at\nthe end of the list only. Read by the board option `storage_dma_linked`.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "channels": {
+          "description": "Storage DMA channels (0..15) that follow a linked descriptor list.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "channels"
+      ],
+      "type": "object"
+    },
     "ResetZoneStatistics": {
       "additionalProperties": false,
       "description": "Declared uniform scene the imaging statistics engine sums.",
@@ -30006,7 +30068,7 @@
               "type": "null"
             }
           ],
-          "description": "Persistent storage for the sender's parameter record. An X-Processor 4\ndocument publishes none, and `validate` refuses one until a locator\nproves where the record is kept."
+          "description": "Where an X-Processor 4 request stages the sender's parameter record for\nits one query, when the query output is smaller than the record."
         },
         "power_off": {
           "anyOf": [
@@ -30058,6 +30120,17 @@
             "integer",
             "null"
           ]
+        },
+        "request_token": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestToken"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The request token the stock caller places in the sender's parameters,\nwhere a message request carries one."
         },
         "runtime_qualified": {
           "description": "Whether a camera run confirmed the mechanism's runtime behavior. False\nstates that the request was located but the path never ran.",
@@ -35592,6 +35665,13 @@
             }
           ],
           "description": "Device model and its typed parameters, when declared."
+        },
+        "domain": {
+          "description": "Device domain that serves this block, when the design assigns one.\n\nA domain is a separate bus in the emulator; the shared board bus keeps\nevery block without this field.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "evidence": {
           "description": "How the block's facts were established.",

@@ -212,13 +212,37 @@ fn a_running_core_routes_device_loads_and_stores_through_stage1() {
 #[test]
 fn an_unmapped_device_va_refuses_without_a_bus_side_effect() {
     let (mut board, scratch) = translated_device_execution(&UNMAPPED_STORE_PROGRAM, false);
-    let failure = board
+    board
         .run_until(UNMAPPED_STORE_PROGRAM.len() as u64, 1)
+        .unwrap();
+    let sys = |name| {
+        board
+            .read_register(
+                0,
+                Register::Arm64System(arm64::system_register(name).unwrap()),
+            )
+            .unwrap()
+    };
+    // The store's level-3 translation fault enters the EL1 vector, which this
+    // guest leaves at VBAR_EL1 0 (current EL with SP_EL0).
+    assert_eq!(
+        (
+            board.read_register(0, Register::Pc).unwrap(),
+            sys("ESR_EL1"),
+            sys("FAR_EL1"),
+            sys("ELR_EL1"),
+        ),
+        (0, 0x25 << 26 | 1 << 25 | 1 << 6 | 0x07, 0x6_0000, 0x10008),
+    );
+    // Its vector page is unmapped too. The fetch fault there enters the
+    // SP_EL1 vector at 0x200, which faults at its own entry and is refused.
+    let failure = board
+        .run_until(UNMAPPED_STORE_PROGRAM.len() as u64 + 4, 1)
         .unwrap_err();
     assert_eq!(
         failure,
-        "CPU0 backend at PC 0x10008, LR 0x0, instruction 0xf9000022, \
-         X0 0x0: Unhandled CPU exception (UC_ERR_EXCEPTION)",
+        "CPU0 backend at PC 0x200, LR 0x0, instruction unavailable, X0 0x0: \
+         AArch64 prefetch abort at its own vector 0x200 (ESR 0x86000007)"
     );
     let scratch = scratch.lock().unwrap();
     assert!(

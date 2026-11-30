@@ -5,6 +5,7 @@
   "base": 4287721472,
   "size": 4096,
   "kind": "serial-controller",
+  "domain": "m4",
   "device": {
     "model": "pl022",
     "source_hz": 48000000,

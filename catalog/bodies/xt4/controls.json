@@ -131,7 +131,11 @@
       "default_function": "Delete the selected picture during playback.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DELETE"
+        }
       }
     },
     "diopter_adjustment_control": {
@@ -163,7 +167,11 @@
       "default_function": "Change the indicators shown in the viewfinder and LCD monitor or go back.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
       }
     },
     "drive_dial": {
@@ -326,7 +334,11 @@
       "default_function": "FACE DETECTION ON/OFF",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION"
+        }
       }
     },
     "fn2_button": {
@@ -342,7 +354,11 @@
       "default_function": "DRIVE SETTING",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION2"
+        }
       }
     },
     "focus_mode_selector": {
@@ -475,7 +491,11 @@
       "default_function": "Open menus and select or confirm highlighted items.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "EXE_M"
+        }
       }
     },
     "on_off_switch": {
@@ -522,7 +542,11 @@
       "default_function": "View pictures in playback.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_PLAY"
+        }
       }
     },
     "q_button": {
@@ -538,7 +562,11 @@
       "default_function": "QUICK MENU",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_Q"
+        }
       }
     },
     "rear_command_dial": {
@@ -573,7 +601,11 @@
       "default_function": "Move or highlight down; default function-button role is PERFORMANCE.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DOWN"
+        }
       }
     },
     "selector_left_button": {
@@ -589,7 +621,11 @@
       "default_function": "Move or highlight left; default function-button role is FILM SIMULATION.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "LEFT"
+        }
       }
     },
     "selector_right_button": {
@@ -605,7 +641,11 @@
       "default_function": "Move or highlight right; default function-button role is WHITE BALANCE.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "RIGHT"
+        }
       }
     },
     "selector_up_button": {
@@ -621,7 +661,11 @@
       "default_function": "Move or highlight up; default function-button role is PHOTOMETRY.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "UP"
+        }
       }
     },
     "sensitivity_dial": {
@@ -946,7 +990,11 @@
       "default_function": "Cycle through the viewfinder and LCD display modes.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "VIEW"
+        }
       }
     }
   }

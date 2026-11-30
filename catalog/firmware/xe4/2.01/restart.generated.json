@@ -98,6 +98,24 @@
       "sha256": "daaf40e0013355c9e04ea4847ef72fc7da79226ded37e3ddd783bb232663373e"
     },
     {
+      "name": "power_off",
+      "address": 35284232,
+      "size": 312,
+      "sha256": "f015e10a5055c4ab008ba40835a32427538e4551be1e1348a5a33079b636375e"
+    },
+    {
+      "name": "pre_cut",
+      "address": 35297724,
+      "size": 136,
+      "sha256": "d48b7104184f2eb83daa6b5f170f5569db8ca65340bca95b364d3061c2339501"
+    },
+    {
+      "name": "power_cut",
+      "address": 18626364,
+      "size": 216,
+      "sha256": "0bad94eb24219d7dd54e7fb17248633a1140b0c9bc36a957eed63f8abb04c393"
+    },
+    {
       "name": "deferred_timer_start",
       "address": 19320128,
       "size": 608,
@@ -186,9 +204,31 @@
       "pending_mode_address": 28243675,
       "menu_active_address": 27033160
     },
-    "power_off": null,
-    "parameter_storage": null,
+    "power_off": {
+      "entry": 35284232,
+      "halt": 35284376,
+      "power_cut": 18626364,
+      "request_deadline_offset": 8,
+      "alarm": {
+        "seconds": [
+          37
+        ],
+        "enable": 25,
+        "enable_value": 1
+      },
+      "deadline_parameter": null,
+      "rollover_parameter": null,
+      "fixed_interval": null
+    },
+    "parameter_storage": {
+      "address": 52623140,
+      "bytes": 12
+    },
     "runtime_qualified": false,
+    "request_token": {
+      "offset": 8,
+      "value": 16908289
+    },
     "deferred_timer": {
       "kind": "software-timer-callback-v1",
       "period_unit": "milliseconds",

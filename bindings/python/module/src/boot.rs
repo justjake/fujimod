@@ -124,6 +124,7 @@ impl Boot for CatalogBoot {
                     output: None,
                     mode,
                     quantum: inputs.quantum,
+                    execution_policy: Default::default(),
                     camera_settings: inputs.camera_settings,
                     flash_seeds: inputs.flash_seeds,
                 }),

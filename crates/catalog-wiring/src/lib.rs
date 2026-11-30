@@ -1212,6 +1212,49 @@ mod tests {
     }
 
     #[test]
+    fn xt4_buttons_press_their_active_low_gpio_contacts() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt4-212")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        for (control, key, port, pin) in [
+            ("menu_ok_button", "EXE_M", 7, 12),
+            ("selector_up_button", "UP", 7, 11),
+            ("selector_down_button", "DOWN", 7, 10),
+            ("selector_left_button", "LEFT", 7, 9),
+            ("selector_right_button", "RIGHT", 7, 8),
+            ("disp_back_button", "DISP_B", 9, 5),
+            ("q_button", "K_Q", 7, 14),
+            ("playback_button", "K_PLAY", 8, 6),
+            ("delete_button", "DELETE", 8, 5),
+            ("view_mode_button", "VIEW", 9, 3),
+            ("fn1_button", "FUNCTION", 0, 14),
+            ("fn2_button", "FUNCTION2", 6, 1),
+        ] {
+            let row = located
+                .controls
+                .iter()
+                .find(|row| row.id == control)
+                .unwrap_or_else(|| panic!("{control} is not located"));
+            assert_eq!(
+                row.action("press"),
+                Some(&[key.to_owned()][..]),
+                "{control}"
+            );
+            assert_eq!(
+                super::digital_key(&selection, key).unwrap(),
+                Some(super::DigitalKey {
+                    port,
+                    pin,
+                    active: false
+                }),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
     fn x70_menu_ok_is_one_calibrated_adc_band_reported_by_one_scanner_record() {
         let selection = ReferenceCatalog::bundled()
             .unwrap()

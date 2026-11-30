@@ -17,7 +17,99 @@
   },
   "defaults": null,
   "fields": [],
-  "profile": null,
-  "settings": {},
+  "profile": {
+    "header": {
+      "address": 30088584,
+      "size": 8,
+      "sha256": "09fa8b71aedaf8255b7bf1ad64a1183c8de81661c27036e5e5af32e4fa391e36"
+    },
+    "marker": 54,
+    "loader_offset": 344,
+    "power_register": 31,
+    "records": {
+      "settings": {
+        "block": 490,
+        "bytes": 65536,
+        "defaults": {
+          "address": 30371840,
+          "size": 63188,
+          "sha256": "1690e51f5d43ce6b073fc57ddfdcb24863bacc5fd2d984693b1c1d2f20aedc45"
+        },
+        "defaults_offset": 260,
+        "parity_offset": 63484,
+        "fields": [
+          {
+            "offset": 1300,
+            "bytes": [
+              8
+            ],
+            "basis": "Stock UI migration 0x13e7510 updates versions 0 through 7 and stores version 8 (0x13e75d8)."
+          },
+          {
+            "offset": 2448,
+            "bytes": [
+              1
+            ],
+            "basis": "UI_SETP_APP_INTRODUCTION_SET uses 1 for the completed state."
+          },
+          {
+            "offset": 2449,
+            "bytes": [
+              1
+            ],
+            "basis": "UI_SETP_POWER_OFF_TEMPERATURE_SET uses 1 for the completed state."
+          },
+          {
+            "offset": 2450,
+            "bytes": [
+              1
+            ],
+            "basis": "UI_SETP_PAIRING_SET uses 1 for the completed state."
+          },
+          {
+            "offset": 63480,
+            "bytes": [
+              1,
+              48
+            ],
+            "basis": "The stock writer at 0x15ac454 stamps the version bytes that the validator at 0x15ac9a8 checks."
+          }
+        ]
+      },
+      "system": {
+        "block": 484,
+        "bytes": 8192,
+        "defaults": {
+          "address": 30088592,
+          "size": 4096,
+          "sha256": "0d0edf736332a5bcf0da79d6316324718b4ffa78f4a89beae3b9046df61e812a"
+        },
+        "defaults_offset": 260,
+        "parity_offset": 7932,
+        "fields": []
+      }
+    },
+    "derived_fields": []
+  },
+  "settings": {
+    "setup": {
+      "store": "header",
+      "offset": 4,
+      "values": {
+        "done": [
+          14
+        ]
+      }
+    },
+    "language": {
+      "store": "settings",
+      "offset": 1435,
+      "values": {
+        "en": [
+          1
+        ]
+      }
+    }
+  },
   "sections": []
 }

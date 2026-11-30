@@ -25,6 +25,32 @@ export const GLASS: JSX.CSSProperties = {
   color: '#fff',
 };
 
+/* The editors' own sizes, for a dense column beside the picture: values and
+   options, labels and legends, fine print, and section headings. */
+/** Values and options in a row. */
+export const VALUE = 'text-[20px] leading-none';
+/** Labels beside controls, key legends and captions. */
+export const NOTE = 'text-[17px] leading-none';
+/** Scale numbers and second lines. */
+export const FINE = 'text-[15px] leading-none';
+/** Section headings: the smallest text, they only label. */
+export const HEAD = 'text-[14px] leading-none';
+
+/** The tab rail beside the column. */
+export const RAIL_SURFACE: JSX.CSSProperties = {
+  background: 'var(--m-rail, var(--m-column))',
+  'box-shadow': 'var(--m-rail-edge, var(--m-column-edge))',
+  'backdrop-filter': 'var(--m-column-blur, none)',
+  '-webkit-backdrop-filter': 'var(--m-column-blur, none)',
+  color: '#fff',
+};
+
+/** The mark on anything changed since it was opened or saved. */
+export const EDITED = 'var(--m-edit, var(--m-mark))';
+
+/** Focus on a small control (a tab, a chip, a cell), where a row's focus edge would not fit. */
+export const FOCUS_RING = 'var(--m-focus-ring, var(--m-focus-edge))';
+
 /** The column of rows down the left edge. */
 export const COLUMN: JSX.CSSProperties = {
   background: 'var(--m-column)',

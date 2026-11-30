@@ -370,7 +370,7 @@ fn declared_peer_dependencies_wake_without_periodic_deadlines() {
         effects: effects.clone(),
     }));
     graph.depend_on(target, vec![source]).unwrap();
-    let mut bus = Bus::from_graph(bus::Mode::Strict, graph).unwrap();
+    let mut bus = Bus::from_graph(bus::Mode::Strict, graph).unwrap().shared;
     assert_eq!(
         bus.changed_deadlines(0).collect::<Vec<_>>(),
         vec![(source, None), (target, None)]

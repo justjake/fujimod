@@ -186,7 +186,14 @@
       "menu_active_address": 24679884
     },
     "power_off": null,
-    "parameter_storage": null,
-    "runtime_qualified": false
+    "parameter_storage": {
+      "address": 45974336,
+      "bytes": 12
+    },
+    "runtime_qualified": false,
+    "request_token": {
+      "offset": 8,
+      "value": 16908289
+    }
   }
 }

@@ -243,6 +243,7 @@ impl Definition {
             dials: Default::default(),
             resources,
             engine,
+            execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
             interrupts: interrupts.map(Interrupts::open).transpose()?,
             aprofile,
             images: vec![],

@@ -48,6 +48,7 @@ pub struct Keyframe {
     owner: Weak<RefCell<State>>,
     processors: Vec<Box<dyn CpuSnapshot>>,
     devices: bus::Checkpoint,
+    domain: Option<domain::Checkpoint>,
     memory: memory::Checkpoint,
     decoders: decoder::Checkpoint,
     exclusive: Monitors,
@@ -76,6 +77,10 @@ impl Keyframe {
     }
     pub fn encoded_device_bytes(&self) -> usize {
         self.devices.encoded_bytes()
+            + self
+                .domain
+                .as_ref()
+                .map_or(0, domain::Checkpoint::encoded_bytes)
     }
     pub fn now(&self) -> u64 {
         self.saved.timeline.now()
@@ -112,6 +117,7 @@ impl State {
             interrupt_changed,
             released,
             release_state_changed: _,
+            pins_dirty: _,
             waiting,
             waiting_event,
             events,
@@ -159,6 +165,7 @@ impl State {
             access_histogram: _,
             store_observer: _,
             callback_service_time: _,
+            domain: _,
         } = self;
         Saved {
             execution_policy: *execution_policy,
@@ -184,7 +191,7 @@ impl State {
             outputs: outputs.clone(),
             mprofile: mprofile
                 .iter()
-                .map(|p| p.as_ref().map(|p| p.checkpoint()))
+                .map(|p| p.as_ref().map(|p| p.lock().checkpoint()))
                 .collect(),
             aprofile: aprofile.clone(),
             armv7a: armv7a.clone(),
@@ -226,7 +233,7 @@ impl State {
         self.outputs.clone_from(&saved.outputs);
         for (profile, saved) in self.mprofile.iter_mut().zip(&saved.mprofile) {
             if let (Some(profile), Some(saved)) = (profile, saved) {
-                profile.restore_checkpoint(saved);
+                profile.lock().restore_checkpoint(saved);
             }
         }
         self.aprofile.clone_from(&saved.aprofile);
@@ -276,6 +283,11 @@ impl Board {
         }
         // Refuse an unsupported device before copying any physical memory.
         let devices = state.bus.checkpoint(previous.map(|p| &p.devices))?;
+        let domain = state
+            .domain
+            .as_ref()
+            .map(|domain| domain.checkpoint(previous.and_then(|p| p.domain.as_ref())))
+            .transpose()?;
         state.memory.rearm(&self.cpus)?;
         let processors = self
             .cpus
@@ -289,6 +301,7 @@ impl Board {
             owner: Rc::downgrade(&self.state),
             processors,
             devices,
+            domain,
             memory,
             decoders: state.decoders.checkpoint(),
             exclusive: state
@@ -354,12 +367,17 @@ impl Board {
             return Err("keyframe execution wiring differs".into());
         }
         state.bus.validate_checkpoint(&saved.devices)?;
+        match (&state.domain, &saved.domain) {
+            (None, None) => (),
+            (Some(domain), Some(saved_domain)) => domain.validate_checkpoint(saved_domain)?,
+            _ => return Err("keyframe device domain differs".into()),
+        }
         state.memory.validate_checkpoint(&saved.memory)?;
         state.memory.rearm(&self.cpus)?;
         state.decoders.validate_checkpoint(&saved.decoders)?;
         for (profile, saved_profile) in state.mprofile.iter().zip(&saved.saved.mprofile) {
             if let (Some(profile), Some(saved_profile)) = (profile, saved_profile) {
-                profile.validate_checkpoint(saved_profile)?;
+                profile.lock().validate_checkpoint(saved_profile)?;
             }
         }
         for (profile, saved_profile) in state.aprofile.iter().zip(&saved.saved.aprofile) {
@@ -392,6 +410,10 @@ impl Board {
                 .map_err(|_| "exclusive monitors poisoned")?
                 .restore_checkpoint(&saved.exclusive)?;
             state.restore_state(&saved.saved)?;
+            if let (Some(mut domain), Some(saved_domain)) = (state.domain.take(), &saved.domain) {
+                domain.restore_checkpoint(saved_domain, &mut state.timeline)?;
+                state.domain = Some(domain);
+            }
             for (cpu, profile) in self.cpus.iter().zip(&state.aprofile) {
                 cpu.set_fast_counters(profile.as_ref().map(aprofile::Profile::fast_counters))?;
             }

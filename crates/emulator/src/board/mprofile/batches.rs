@@ -17,7 +17,7 @@ fn admit(
     if remaining == 0
         || s.scheduler_room(core) == 0
         || s.error.is_some()
-        || s.continuation.borrow().fired
+        || crate::board::continuation::lock(&s.continuation).fired
         || board.host_pause.get()
     {
         return Ok(Admission::Stop);
@@ -43,9 +43,11 @@ fn admit(
         return Ok(Admission::Stop);
     }
     let idle = settled && s.settled.idle == Some(core);
-    let profile = s.mprofile[core].as_mut().unwrap();
+    let mut profile = s.mprofile[core].as_ref().unwrap().lock();
     let redirected = profile.take_pending(cpu, pc, idle)?;
-    if profile.take_alias_write() {
+    let alias = profile.take_alias_write();
+    drop(profile);
+    if alias {
         s.code_run = RunCode::Unknown;
     }
     if redirected {
@@ -120,10 +122,12 @@ impl Board {
                 let MProfileObservation::Instruction { first, .. } = observation else {
                     return Ok(MProfileAction::Execute);
                 };
-                let profile = s.mprofile[core].as_mut().unwrap();
+                let mut profile = s.mprofile[core].as_ref().unwrap().lock();
                 let entry = profile.before_instruction(cpu, pc, first)?;
                 finish_slice = profile.take_stopped() || matches!(entry, Entry::Wait);
-                if profile.take_alias_write() {
+                let alias = profile.take_alias_write();
+                drop(profile);
+                if alias {
                     s.code_run = RunCode::Unknown;
                 }
                 if matches!(entry, Entry::Execute) {
@@ -166,12 +170,15 @@ impl Board {
                     s.mprofile[core]
                         .as_mut()
                         .unwrap()
+                        .lock()
                         .exception_return(cpu, target)?;
                 }
                 Exit::Trap(trap) if matches!(trap.syndrome, thumb::INVSTATE | thumb::NOCP) => {
-                    let profile = s.mprofile[core].as_mut().unwrap();
+                    let mut profile = s.mprofile[core].as_ref().unwrap().lock();
                     profile.usage_fault(cpu, trap.syndrome as u32, trap.virtual_address as u32)?;
-                    if profile.take_alias_write() {
+                    let alias = profile.take_alias_write();
+                    drop(profile);
+                    if alias {
                         s.code_run = RunCode::Unknown;
                     }
                 }

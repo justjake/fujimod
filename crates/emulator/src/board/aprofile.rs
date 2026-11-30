@@ -271,10 +271,16 @@ impl Profile {
             .min())
     }
     pub fn outputs(&self, now: u64) -> Result<[(u32, bool); 2], String> {
-        let count = self.config.clock.count(now)?;
+        let clock = self.config.clock;
         Ok([
-            (self.config.physical_irq, self.physical.asserted(count)),
-            (self.config.virtual_irq, self.virtual_timer.asserted(count)),
+            (
+                self.config.physical_irq,
+                self.physical.asserted_at(clock, now)?,
+            ),
+            (
+                self.config.virtual_irq,
+                self.virtual_timer.asserted_at(clock, now)?,
+            ),
         ])
     }
     pub fn state(&self, now: u64) -> Result<Value, String> {

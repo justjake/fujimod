@@ -164,6 +164,115 @@ fn samples(board: &Board, device: usize) -> Vec<(u64, u32)> {
         .unwrap()
 }
 
+#[cfg(all(
+    feature = "dynarmic",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
+    any(target_os = "linux", target_os = "macos")
+))]
+#[test]
+fn waiting_domain_services_a_local_deadline_beside_a_running_peer() {
+    use crate::board::{domain, memory::Memory, mprofile};
+    use fujimod_emulator_cpu::Model;
+
+    let peer = worker::spawn(worker::Config {
+        translation_cache_size_bytes: 1024 * 1024,
+        options: Default::default(),
+        memory: cpu_memory::Memory::default().shared(),
+    })
+    .unwrap();
+    let m4 = worker::spawn_mprofile_backend(|| {
+        Ok(Box::new(fujimod_emulator_cpu_dynarmic::Core::new(
+            Model::CortexM4,
+        )?))
+    })
+    .unwrap();
+    let backing = Backing::aligned_zeros(0x4000, 0x4000).unwrap();
+    for cpu in [&peer, &m4] {
+        unsafe {
+            cpu.map_physical(
+                0,
+                0,
+                0x4000,
+                7,
+                std::ptr::NonNull::new(backing.as_ptr()).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+    set(&peer, Register::Pc, 0x1000).unwrap();
+    set(&peer, Register::Pstate, 0xd3).unwrap();
+    let mut local = Bus::new(bus::Mode::Strict);
+    let device = local
+        .register(
+            0x8000000,
+            0x1000,
+            Box::new(DeadlineSample {
+                due: Some(24),
+                armed_at: None,
+                samples: Vec::new(),
+            }),
+        )
+        .unwrap();
+    let (shared, seed, slots) = domain::seed(
+        "m4",
+        bus::GraphBuses {
+            shared: Bus::new(bus::Mode::Strict),
+            domains: [("m4".into(), local)].into(),
+            slots: vec![bus::DeviceSlot {
+                domain: Some("m4".into()),
+                device,
+            }],
+            links: Vec::new(),
+        },
+    )
+    .unwrap();
+    let memory = Memory::new(vec![(0, backing)], vec![BusMapping::ram(0, 0x4000)]).unwrap();
+    let mut board = Board::new(
+        vec![Box::new(peer), Box::new(m4)],
+        shared,
+        Ratio::new(1, 1).unwrap(),
+        None,
+        vec![true, true],
+        memory,
+    )
+    .unwrap();
+    board.write_physical(0, &0x3000u32.to_le_bytes()).unwrap();
+    board.write_physical(4, &0x2001u32.to_le_bytes()).unwrap();
+    board
+        .write_physical(0x1000, &0xeaff_fffeu32.to_le_bytes())
+        .unwrap(); // b .
+    board
+        .configure_mprofile(
+            1,
+            mprofile::Config {
+                clock_hz: 1_000_000_000,
+                board_ticks_per_second: 1_000_000_000,
+                vector_base: 0,
+            },
+            vec![mprofile::MemoryView {
+                address: 0,
+                physical: 0,
+                size: 0x4000,
+            }],
+        )
+        .unwrap();
+    board.attach_domain(seed.unwrap(), slots, 1).unwrap();
+    board.adopt_domain_thread().unwrap();
+    board
+        .set_execution_policy(ExecutionPolicy::Interactive)
+        .unwrap();
+    board.state.borrow_mut().waiting[1] = true;
+
+    board.run_until(48, 4).unwrap();
+
+    assert_eq!(samples(&board, 0), [(24, 0)]);
+    assert!(board.interactive_windows.get() > 0);
+    let state = board.state.borrow();
+    assert_eq!(state.instructions[1], 0);
+    assert!(state.waiting[1]);
+    assert_eq!(state.timeline.now(), 48);
+}
+
 #[test]
 fn deadline_samples_policy_boundary_and_checkpoint_restores_the_observed_state() {
     for (policy, expected) in [
@@ -1078,6 +1187,7 @@ fn only_callbacks_failures_and_host_stops_pause_a_segment() {
         data_fault: false,
         thumb_settled: false,
         exit: None,
+        idle_accounted: 0,
     };
     // A core that used up its turn lets a descheduled peer run its own turn
     // instead of forfeiting it.

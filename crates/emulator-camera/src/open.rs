@@ -920,6 +920,7 @@ pub(crate) fn construct(
             application_plan: request.application_plan.clone(),
             cards,
             discovery: false,
+            execution_policy: request.policy,
             sd_card_transfer_ticks: first.transfer_ticks,
             card_layout: first.layout.clone(),
             card_initialization_fault: first.initialization_fault.clone(),

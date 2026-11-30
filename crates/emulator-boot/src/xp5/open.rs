@@ -520,6 +520,7 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
         base: 0xff90_e000,
         size: 4,
         kind: "boot-control".into(),
+        domain: None,
         options,
     });
     let mut fragment = rom_start::Fragment::bundled()?;
@@ -753,6 +754,7 @@ pub(crate) fn open_from(
     scene_override: Option<&Path>,
     run_directory: Option<&Path>,
     mode: Mode,
+    execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
     quantum_override: Option<usize>,
     rom: Option<&RomStart>,
     loader_cards: &[super::loader_card::LoaderCard],
@@ -1368,6 +1370,7 @@ pub(crate) fn open_from(
         dials,
         resources,
         engine: run.engine,
+        execution_policy,
         interrupts,
         aprofile,
         images,

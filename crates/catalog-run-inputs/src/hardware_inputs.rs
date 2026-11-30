@@ -1354,6 +1354,39 @@ pub struct StatisticsBuffer {
     pub light_words: Vec<u32>,
 }
 
+/// Storage DMA channels of the XP4 that follow a linked descriptor list
+/// (`+0x24` bit 0) the way an audio channel does, raising their interrupt at
+/// the end of the list only. Read by the board option `storage_dma_linked`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4StorageDmaLinked"))]
+pub struct Xp4StorageDmaLinked {
+    /// Declared basis.
+    pub basis: String,
+    /// Storage DMA channels (0..15) that follow a linked descriptor list.
+    pub channels: Vec<u64>,
+}
+
+impl Xp4StorageDmaLinked {
+    /// Refuse an empty basis or channel list, a repeated channel and a
+    /// channel outside the sixteen storage DMA channels.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.basis.trim().is_empty() || self.channels.is_empty() {
+            return Err("XP4 storage DMA linked channels require a basis and a channel".into());
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for &channel in &self.channels {
+            if channel >= 16 || !seen.insert(channel) {
+                return Err(format!(
+                    "XP4 storage DMA linked channel {channel} is repeated or not one of 0..15"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Declared hardware reset facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1435,6 +1468,9 @@ pub struct HardwareReset {
     /// Declared serial flash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial_flash: Option<SerialFlash>,
+    /// Declared XP4 storage DMA channels that follow a linked descriptor list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_storage_dma_linked: Option<Xp4StorageDmaLinked>,
     /// Declared shutter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutter: Option<ShutterInput>,
@@ -1476,3 +1512,23 @@ pub type PanelContract = (Vec<u64>, Vec<u64>, Vec<Option<u64>>, u64);
 
 /// Serial endpoint index, configuration, selection, read support and register inputs.
 pub type SerialEndpointInputs = (u64, u64, Vec<u64>, bool, Vec<Vec<u64>>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linked_storage_channels_refuse_repeats_out_of_range_and_empty_lists() {
+        let linked = |channels: Vec<u64>| Xp4StorageDmaLinked {
+            basis: "declared".into(),
+            channels,
+        };
+        assert!(linked(vec![1, 4]).validate().is_ok());
+        assert!(linked(vec![]).validate().is_err());
+        assert!(linked(vec![1, 1]).validate().is_err());
+        assert!(linked(vec![16]).validate().is_err());
+        let mut unexplained = linked(vec![1]);
+        unexplained.basis = " ".into();
+        assert!(unexplained.validate().is_err());
+    }
+}
