@@ -623,14 +623,6 @@ impl RunHost {
             phase,
             ..
         } = self;
-        if let Some(observer) = rec_observer
-            && let Some(readiness) = &configuration.reference.rec_readiness
-            && observer
-                .check(session, readiness)
-                .is_ok_and(|shooting| shooting)
-        {
-            *rec_observer = None;
-        }
         if limits.reached(session) || interrupted.load(Ordering::Acquire) {
             return Ok(false);
         }
@@ -690,10 +682,22 @@ impl RunHost {
             println!("{line}");
         }
         print_write_notes(&session.board, *ticks_per_second);
-        for frame in session.board.take_frames() {
-            if let Some(observer) = rec_observer {
+        let window_frames = session.board.take_frames();
+        if !window_frames.is_empty()
+            && let Some(observer) = rec_observer
+            && let Some(readiness) = &configuration.reference.rec_readiness
+            && observer.check(session, readiness).is_ok()
+        {
+            // A fixed-budget run can reach the screen on its last window.
+            // Check the readiness words at the boundary that published it.
+            for frame in &window_frames {
                 observer.frame(frame.output, &frame.rgba);
             }
+            if observer.note_shooting_screen(session) {
+                *rec_observer = None;
+            }
+        }
+        for frame in window_frames {
             let bank = frame.output;
             let modeled_sequence = frame.sequence;
             *latest_frame = Some(frame.clone());

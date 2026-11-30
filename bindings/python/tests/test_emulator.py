@@ -159,6 +159,10 @@ def test_board_runs_authored_program_and_releases_native_state() -> None:
         board.run(1)
         assert board.instructions == 1
         assert board.cpus[0].reg_read({"Arm32": {"R": 0}}) == 42
+        report = board.run_report()
+        assert report["instructions_by_core"] == [1]
+        assert report["first_frame"] is None
+        assert report["devices"] == []
     finally:
         board.close()
     assert board.closed

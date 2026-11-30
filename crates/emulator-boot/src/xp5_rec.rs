@@ -58,7 +58,7 @@ impl Observer {
         &mut self,
         session: &Session,
         readiness: &RecReadiness,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let at_rec = read(session, readiness.ui_mode)? == readiness.rec_ui_mode
             && read(session, readiness.system_mode)? == readiness.rec_system_mode
             && read(session, readiness.pending_mode)? == 0
@@ -70,11 +70,15 @@ impl Observer {
             self.held_since = None;
             self.drawn_output = None;
         }
+        Ok(())
+    }
+
+    pub(crate) fn note_shooting_screen(&self, session: &Session) -> bool {
         let shooting = self.drawn_output.is_some();
         if shooting {
             session.board.note_shooting_screen();
         }
-        Ok(shooting)
+        shooting
     }
 
     pub(crate) fn frame(&mut self, output: usize, rgba: &[u8]) {
@@ -134,6 +138,7 @@ pub fn to_rec(
     loop {
         let now = session.board.now();
         observer.check(session, readiness)?;
+        observer.note_shooting_screen(session);
         if let Some(output) = observer.settled_output(now, settle) {
             return report(session, readiness, "rec", Some(output));
         }
