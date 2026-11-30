@@ -1,4 +1,4 @@
-//! Linear DMA planes, Q12 sampling and straight-alpha pixel composition.
+//! Linear DMA planes, Q12 sampling and pixel composition.
 //! A register model must explicitly select a transport and its geometry.
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,6 +45,13 @@ impl PixelOrder {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Alpha {
+    #[default]
+    Straight,
+    Premultiplied,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {
     pub address: u64,
@@ -60,6 +67,7 @@ pub struct Plane {
     pub work_width: u32,
     pub work_height: u32,
     pub order: PixelOrder,
+    pub alpha: Alpha,
 }
 /// Rows captured at the existing scanout phase, before any host composition.
 #[derive(PartialEq)]
@@ -265,13 +273,27 @@ pub fn composite_snapshot(
                 p.order.rgba(&row[sx as usize * 4..sx as usize * 4 + 4])
             };
             let out = &mut rgba[(y as usize * width as usize + x as usize) * 4..][..4];
-            match c[3] {
-                0 => out[3] = 255,
-                255 => out.copy_from_slice(&c),
-                a => {
-                    let a = u32::from(a);
+            match p.alpha {
+                Alpha::Straight => match c[3] {
+                    0 => out[3] = 255,
+                    255 => out.copy_from_slice(&c),
+                    a => {
+                        let a = u32::from(a);
+                        for n in 0..3 {
+                            out[n] =
+                                ((c[n] as u32 * a + out[n] as u32 * (255 - a) + 127) / 255) as u8;
+                        }
+                        out[3] = 255;
+                    }
+                },
+                Alpha::Premultiplied => {
+                    let a = u32::from(c[3]);
+                    if a == 0 {
+                        continue;
+                    }
                     for n in 0..3 {
-                        out[n] = ((c[n] as u32 * a + out[n] as u32 * (255 - a) + 127) / 255) as u8;
+                        let background = out[n] as u32 * (255 - a) / 255;
+                        out[n] = (c[n] as u32 + background).min(255) as u8;
                     }
                     out[3] = 255;
                 }
@@ -295,6 +317,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn premultiplied_osd_is_transparent_at_zero_alpha_and_blends_once() {
+        let plane = Plane {
+            address: 0,
+            stride: 4,
+            source_x: 0,
+            source_y: 0,
+            source_width: 1,
+            source_height: 1,
+            sampling: None,
+            work_x: 0,
+            work_y: 0,
+            work_width: 1,
+            work_height: 1,
+            order: PixelOrder::Abgr,
+            alpha: Alpha::Premultiplied,
+        };
+        for (source, background, expected) in [
+            ([0, 3, 2, 1], [20, 100, 200, 10], [20, 100, 200, 10]),
+            ([0x80, 64, 64, 64], [20, 100, 200, 255], [73, 113, 163, 255]),
+            ([255, 3, 2, 1], [20, 100, 200, 255], [1, 2, 3, 255]),
+            ([32, 3, 2, 255], [20, 100, 200, 255], [255, 89, 177, 255]),
+        ] {
+            let mut pixel = background;
+            composite(|_, _| Ok(source.to_vec()), plane, 1, 1, &mut pixel).unwrap();
+            assert_eq!(pixel, expected, "source ABGR: {source:?}");
+        }
+    }
+
+    #[test]
     fn unscaled_opaque_yuv_matches_identity_sampling_with_clipping() {
         let rows = [
             [8, 235, 190, 64, 82, 120, 15, 218],
@@ -314,6 +365,7 @@ mod tests {
             work_width: 4,
             work_height: 3,
             order: PixelOrder::YyCbCr,
+            alpha: Alpha::Straight,
         };
         let read = |at: u64, bytes: usize| Ok(rows.as_flattened()[at as usize..][..bytes].to_vec());
         for (width, height) in [(2, 2), (3, 2), (4, 3), (6, 4)] {
@@ -346,6 +398,7 @@ mod tests {
             work_width: 1,
             work_height: 2,
             order: PixelOrder::Bgra,
+            alpha: Alpha::Straight,
         };
         let pixels = [0, 0, 0, 0, 15, 30, 90, 255, 45, 120, 60, 128];
         let read = |at: u64, out: &mut [u8]| {

@@ -8,6 +8,7 @@ use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::xp5::panel_clocks::Clocks;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_framebuffer::raster::{self, PixelOrder};
+pub use fujimod_framebuffer_xp5::ConvertedOsd;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -39,6 +40,8 @@ pub struct Config {
     pub period_ns: Option<u64>,
     /// Diagnostic transport overrides; converter transport is the default.
     pub raw_formats: [Option<PixelOrder>; 4],
+    /// Color order and alpha representation of converter publications.
+    pub converted_osd: ConvertedOsd,
 }
 struct DisplayFastView {
     regs: Vec<u32>,
@@ -51,6 +54,7 @@ pub struct Display {
     period_ns: Option<u64>,
     clocks: Clocks,
     formats: [Option<PixelOrder>; 4],
+    converted_osd: ConvertedOsd,
     needs_publication: bool,
     blank: Option<(u32, u32)>,
     input: Option<(u32, u32, Vec<raster::Snapshot>)>,
@@ -87,6 +91,7 @@ impl Display {
             fast_view,
             period_ns: config.period_ns,
             formats: config.raw_formats,
+            converted_osd: config.converted_osd,
             clocks,
             needs_publication: true,
             blank: None,
@@ -170,6 +175,7 @@ impl Display {
     fn scanout(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
         let decoder = fujimod_framebuffer_xp5::Decoder {
             bank: self.bank,
+            converted_osd: self.converted_osd,
             regs: &self.state.regs,
             formats: self.formats.map(|p| {
                 p.map_or(
@@ -656,6 +662,7 @@ mod tests {
             Config {
                 period_ns: Some(30_000_000),
                 raw_formats: [Some(PixelOrder::Bgra), None, None, None],
+                ..Default::default()
             },
         )
         .unwrap();

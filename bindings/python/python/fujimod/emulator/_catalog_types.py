@@ -579,6 +579,7 @@ class BlockDeviceVariant29(TypedDict, total=False):
 class BlockDeviceVariant3(TypedDict, total=False):
     basis: NotRequired[str | None]
     clear_bits: NotRequired[list[HardwareDisplayStatusBits]]
+    converted_osd: NotRequired[ConvertedOsd | None]
     frame_basis: NotRequired[str | None]
     handshake_ticks: NotRequired[int | None]
     model: Required[Literal["display"]]
@@ -905,6 +906,7 @@ class BlockDeviceVariant74(TypedDict, total=False):
 class BlockDeviceVariant75(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["renderer"]]
+    preserve_rgba8_pixmap_words: NotRequired[bool | None]
 
 
 class BlockDeviceVariant76(TypedDict, total=False):
@@ -2559,6 +2561,9 @@ type ControlRole = Literal["command_control"]
 
 
 type ControlSurface = Literal["top", "rear", "front", "bottom", "lens", "left", "right"]
+
+
+type ConvertedOsd = Literal["bgra8888_straight", "abgr8888_premultiplied"]
 
 
 class CoprocessorWrite(TypedDict, total=False):

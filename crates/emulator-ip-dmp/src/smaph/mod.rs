@@ -138,9 +138,10 @@ struct PendingHostRequest {
 /// as memory bytes A,B,G,R; the processor selects the readback law.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixmapReadback {
-    /// Rotates packed channels (RGBA8 to bytes B,G,R,A). The law the XPP and
-    /// XP5 boards assume; no camera measurement backs it.
+    /// Rotates packed channels (RGBA8 to bytes B,G,R,A).
     RotatesChannels,
+    /// Keeps RGBA8 words and rotates the packed 16-bit formats.
+    PreservesRgba8Words,
     /// Keeps each pixel word, so the pixmap holds the renderer's A,B,G,R
     /// bytes. On an X-T3 5.11 (camera runs 2026-11-11/12) a CPU word stored
     /// in the LCD pixmap shows with alpha in its lowest byte and red in its
@@ -1955,7 +1956,6 @@ impl State {
         }
         let input = cx.ram_bytes(source, count)?;
         let original = cx.ram_bytes(dest, destination_count)?;
-        let rotates = readback == PixmapReadback::RotatesChannels;
         let bytes = if let Some((width, height, pitch, native)) = shape {
             let mut bytes = original;
             // Control 2 uploads linear pixels into Morton tiles. Control 1
@@ -1974,13 +1974,13 @@ impl State {
                     };
                     if bpp == 4 {
                         let mut p = u32::from_le_bytes(input[i..i + 4].try_into().unwrap());
-                        if mode == 1 && !native && rotates {
+                        if mode == 1 && !native && readback == PixmapReadback::RotatesChannels {
                             p = p.rotate_right(8);
                         }
                         bytes[j..j + 4].copy_from_slice(&p.to_le_bytes());
                     } else {
                         let mut p = u16::from_le_bytes(input[i..i + 2].try_into().unwrap());
-                        if mode == 1 && !native && rotates {
+                        if mode == 1 && !native && readback != PixmapReadback::PreservesWords {
                             p = p.rotate_right(match format {
                                 3 => 1,
                                 4 => 4,
