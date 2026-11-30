@@ -1315,10 +1315,64 @@ fn exr2_construction_declares_the_xe2s_still_chain() {
 }
 
 #[test]
+fn exr2_construction_declares_the_xe2_still_chain() {
+    let prepared = prepare("xe2-411", &[]).unwrap();
+    let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
+    for output in ["image_output_0", "image_output_1"] {
+        assert_eq!(&model(&prepared, output)["memory_outputs"], readback);
+    }
+    let stream = &model(&prepared, "peripheral_29_warp")["stream"];
+    assert_eq!(
+        &model(&prepared, "peripheral_31_jpeg_encoder")["stream"],
+        stream
+    );
+    let wires = &prepared.devices_value["wires"];
+    assert_eq!(wires[readback.as_str().unwrap()], "memory-outputs");
+    assert_eq!(wires[stream.as_str().unwrap()], "stream");
+    for (name, line) in [
+        ("peripheral_26_prefilter", 49),
+        ("peripheral_27_raw_statistics", 50),
+        ("peripheral_28_still_processor", 61),
+        ("image_combination", 68),
+    ] {
+        assert_eq!(model(&prepared, name)["irq"]["line"], line, "{name}");
+    }
+    assert_eq!(
+        model(&prepared, "peripheral_28_still_processor")["options"]["cfa"],
+        model(&prepared, "peripheral_13_image_input")["options"]["cfa"]
+    );
+    // The X-E2 shares the X-E2S's shutter contacts, so its charge cam takes
+    // the same attached part and is released by comparator 0.
+    let cam = model(&prepared, "acquisition_contacts");
+    assert_eq!(cam["kind"], "contact-cam");
+    assert_eq!(cam["options"]["initial_run_ticks"], 525_000);
+    assert_eq!(cam["options"]["release_ticks"], 75_000);
+    let release = cam["release"].as_str().unwrap();
+    assert_eq!(
+        model(&prepared, "peripheral_13_image_input")["comparator_outputs"][0],
+        release
+    );
+    assert_eq!(wires[release], json!({"logic-level": false}));
+    // The still-prep drive mode 0x2c keeps sync, as on the X-E2S.
+    let input = model(&prepared, "peripheral_13_image_input");
+    assert_eq!(input["options"]["clock"]["gate_start_edges"], true);
+    assert_eq!(
+        input["sensor"]["controls"]["options"]["synced_modes"],
+        json!([0x2c])
+    );
+}
+
+#[test]
 fn exr2_construction_answers_its_face_detector_with_declared_results() {
+    for firmware in ["xe2-411", "xe2s-111"] {
+        face_results(firmware);
+    }
+}
+
+fn face_results(firmware: &str) {
     use fujimod_catalog_run_inputs::RunFaceResultProfile;
     let face = |profile: Option<RunFaceResultProfile>| {
-        let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
+        let mut resolved = ResolvedConfiguration::bundled(firmware).unwrap();
         resolved
             .configuration
             .preset
