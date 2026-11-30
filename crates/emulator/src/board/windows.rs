@@ -689,14 +689,16 @@ impl State {
         mut effects: Vec<(u64, parallel_bus::Effect)>,
         sources: Vec<usize>,
     ) -> Result<(), String> {
+        let mut consumed = Vec::new();
         effects.retain(|(_, effect)| match *effect {
             parallel_bus::Effect::Existing(_) => false,
             parallel_bus::Effect::Consumed(sequence) => {
-                self.timeline.cancel_event(sequence);
+                consumed.push(sequence);
                 false
             }
             _ => true,
         });
+        self.timeline.cancel_events(&mut consumed);
         effects.sort_by_key(|(at, _)| *at);
         self.refresh_deadlines()?;
         self.refresh_processors()?;

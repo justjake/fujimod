@@ -314,7 +314,7 @@ impl Window {
         earliest.store(next.map_or(u64::MAX, |(at, _, _)| at), Ordering::Release);
         let (at, index, token) = next.filter(|(at, _, _)| *at <= tick)?;
         if let Some((_, Effect::Existing(event))) = pending.effects[index].take() {
-            pending.push(at, Effect::Consumed(event.sequence));
+            pending.effects[index] = Some((at, Effect::Consumed(event.sequence)));
         }
         Some((at, token))
     }
