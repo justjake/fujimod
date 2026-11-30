@@ -359,17 +359,18 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         &execution,
         execution_policy.instructions_per_tick,
     );
-    let (plan, devices_value, scene) = if construction {
+    let (plan, devices_value, scene, sensor_rgb) = if construction {
         exr2::assemble(&resolved, scene_input)?
     } else {
-        x70::assemble(
+        let (plan, devices_value, scene) = x70::assemble(
             &resolved.reference,
             configuration,
             resolved.start,
             dram_address_space_limit_bytes,
             inputs.ok_or("native X70 boot requires declared startup inputs")?,
             scene_input,
-        )?
+        )?;
+        (plan, devices_value, scene, None)
     };
     plan.validate_reset_outputs(
         &execution
@@ -388,7 +389,7 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
             })
             .collect::<Vec<_>>(),
     )?;
-    let generated_assets = scene_input
+    let mut generated_assets = scene_input
         .generated_assets
         .iter()
         .map(|asset| {
@@ -399,6 +400,13 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    if let Some(rgb) = sensor_rgb {
+        generated_assets.push(Generated {
+            name: exr2::SENSOR_FRAMES.into(),
+            size: rgb.len(),
+            pattern: rgb,
+        });
+    }
     let mut core_indexes = BTreeMap::new();
     for (index, processor) in resolved.reference.soc.processors.iter().enumerate() {
         core_indexes.insert(processor.id.as_str(), index);
