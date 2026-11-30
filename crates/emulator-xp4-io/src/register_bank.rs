@@ -30,10 +30,15 @@ impl RegisterBank {
         })
     }
     fn owns(&self, address: u64, size: u64) -> bool {
-        let end = address + size;
-        self.windows
-            .iter()
-            .any(|&(lo, hi)| lo <= address && end <= hi)
+        let Some(end) = address.checked_add(size) else {
+            return false;
+        };
+        size != 0
+            && size <= 4 - (address & 3)
+            && self
+                .windows
+                .iter()
+                .any(|&(lo, hi)| lo <= address && end <= hi)
     }
 }
 
@@ -65,7 +70,7 @@ impl Device for RegisterBank {
         "xp4-register-bank"
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
-        if !(1..=4).contains(&size) || !self.owns(address, u64::from(size)) {
+        if !self.owns(address, u64::from(size)) {
             cx.unmodeled();
             return 0;
         }
@@ -77,7 +82,7 @@ impl Device for RegisterBank {
         (u64::from(word) >> shift) & ((1u64 << (u32::from(size) * 8)) - 1)
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
-        if !(1..=4).contains(&size) || !self.owns(address, u64::from(size)) {
+        if !self.owns(address, u64::from(size)) {
             cx.unmodeled();
             return;
         }
@@ -206,6 +211,16 @@ mod tests {
         let mut clock = Clock::default();
         let mut cx = Cx::new(&mut clock, 0, 0, 0);
         host.write(&mut cx, 0xfffc402e, 2, 0x0210);
+        assert!(!cx.is_unmodeled());
+
+        let mut crossing_write = Cx::new(&mut clock, 0, 0, 0);
+        host.write(&mut crossing_write, 0xfffc402e, 4, 1);
+        assert!(crossing_write.is_unmodeled());
+        let mut crossing_read = Cx::new(&mut clock, 0, 0, 0);
+        assert_eq!(host.read(&mut crossing_read, 0xfffc402e, 4), 0);
+        assert!(crossing_read.is_unmodeled());
+
+        let mut cx = Cx::new(&mut clock, 0, 0, 0);
         let saved = host.checkpoint().unwrap();
         let mut restored = RegisterBank::new(&windows).unwrap();
         restored.restore_checkpoint(&saved).unwrap();
