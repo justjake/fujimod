@@ -1636,7 +1636,7 @@ mod interactive_tests {
 
     #[cfg(not(target_os = "emscripten"))]
     #[test]
-    fn a_window_restores_ring_accounting_when_tracing_starts() {
+    fn a_window_honors_pauses_and_restores_ring_accounting_for_trace() {
         let raw = crate::test_support::library()
             .open(Model::ArmV8A, 1 << 20)
             .unwrap();
@@ -1668,13 +1668,24 @@ mod interactive_tests {
         assert_eq!(cpu.execution.accounting().counters().1, 0);
         assert_eq!(value(&cpu, Register::X(0)), 6);
 
+        let pause = cpu.execution.pause_requested.as_ref().unwrap();
+        pause.store(1, Ordering::Release);
+        run(&cpu, 0x1000, 9);
+        assert_eq!(cpu.instruction_progress(), Some(0));
+        assert_eq!(value(&cpu, Register::Pc), 0x1000);
+        assert_eq!(value(&cpu, Register::X(0)), 6);
+        pause.store(0, Ordering::Release);
+        run(&cpu, 0x1000, 9);
+        assert_eq!(cpu.instruction_progress(), Some(9));
+        assert_eq!(value(&cpu, Register::X(0)), 12);
+
         cpu.set_entry_trace(9).unwrap();
         run(&cpu, 0x1000, 9);
         assert_eq!(
             cpu.take_entries().unwrap(),
             [0x1000, 0x1004, 0x1008].repeat(3)
         );
-        assert_eq!(value(&cpu, Register::X(0)), 12);
+        assert_eq!(value(&cpu, Register::X(0)), 18);
         cpu.set_entry_trace(0).unwrap();
         cpu.set_execution_policy(ExecutionPolicy::Exact).unwrap();
         cpu.set_entry_trace(9).unwrap();
@@ -1683,7 +1694,7 @@ mod interactive_tests {
             cpu.take_entries().unwrap(),
             [0x1000, 0x1004, 0x1008].repeat(3)
         );
-        assert_eq!(value(&cpu, Register::X(0)), 18);
+        assert_eq!(value(&cpu, Register::X(0)), 24);
     }
 
     #[test]
