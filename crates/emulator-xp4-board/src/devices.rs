@@ -249,6 +249,15 @@ impl<T: Device> Device for Connected<T> {
     fn next_deadline(&self, now: u64) -> Option<u64> {
         self.0.lock().unwrap().next_deadline(now)
     }
+    fn observes_interrupt_controller(&self) -> bool {
+        self.0.lock().unwrap().observes_interrupt_controller()
+    }
+    fn interrupt_controller_accessed(&mut self, now: u64, quiet: &dyn Fn(u32) -> bool) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .interrupt_controller_accessed(now, quiet)
+    }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
         self.0
             .lock()

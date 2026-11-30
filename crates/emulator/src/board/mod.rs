@@ -4841,6 +4841,17 @@ impl State {
             && let Some(result) = g.access(core, address, size, value)
         {
             let result = result?;
+            // Models that skip no-op line drives re-check them against the
+            // controller's new state, after the events due before the access.
+            if let Some(g) = &self.interrupts
+                && self
+                    .bus
+                    .interrupt_controller_accessed(self.timeline.now(), &|line| {
+                        g.gic.spi_drive_is_quiet(line as usize)
+                    })
+            {
+                self.refresh_deadlines()?;
+            }
             self.push_pins(cpus)?;
             self.tighten(&*cpus[core], core)?;
             return Ok(result);
@@ -5394,6 +5405,16 @@ impl Host for Services<'_> {
             .ok_or_else(|| "SPI without interrupt controller".into())
             .and_then(|g| g.gic.pulse_spi(line as usize));
         self.remember(r);
+    }
+    fn irq_drive_is_quiet(&self, line: u32) -> bool {
+        // Deferred signals reach the controller later, in another state.
+        #[cfg(not(target_os = "emscripten"))]
+        if self.deferred_signals.is_some() {
+            return false;
+        }
+        self.interrupts
+            .as_ref()
+            .is_some_and(|g| g.gic.spi_drive_is_quiet(line as usize))
     }
     fn raise_irq(&mut self, cpu: usize, line: u32) -> Result<(), String> {
         #[cfg(not(target_os = "emscripten"))]

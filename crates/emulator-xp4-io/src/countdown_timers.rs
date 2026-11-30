@@ -36,6 +36,13 @@
 //! acknowledges the timer itself. That the line is an edge is inferred from
 //! the missing acknowledge (the kernel's interrupt rows for these lines use
 //! mode 3), not measured.
+//!
+//! An expiry whose pulse would leave the interrupt controller as it is (a
+//! level-configured line that is not pending, or an edge already pending) is
+//! no deadline: the channel counts on and its count reads exactly as before,
+//! and the board's report of the next guest access to the controller arms the
+//! expiry again once a pulse would change it. The bank's lines are its own, so
+//! only that access can change the answer.
 use crate::interval_timers::Counter;
 use fujimod_emulator_devices::parts::encoder_input::{EncoderInput, EncoderQueue};
 use fujimod_emulator_devices::{Cx, Device};
@@ -87,6 +94,10 @@ pub struct CountdownTimers {
     lines: [Option<u32>; CHANNELS],
     channels: [Channel; CHANNELS],
     dials: Vec<Dial>,
+    /// Interrupting channels whose pulse the controller last called a no-op.
+    /// Their expiries since then pulse nothing; not checkpointed, so a
+    /// restored bank pulses its next expiry and asks again.
+    quiet: [bool; CHANNELS],
 }
 
 impl CountdownTimers {
@@ -133,6 +144,7 @@ impl CountdownTimers {
             lines,
             channels: Default::default(),
             dials,
+            quiet: [false; CHANNELS],
         })
     }
     /// The edge queue of the dial wired to `channel`, filled by the session.
@@ -178,18 +190,22 @@ impl CountdownTimers {
     fn interrupting(&self, n: usize) -> bool {
         self.lines[n].is_some() && decoded(self.channels[n].control)
     }
-    /// Expire the channels due by now and pulse the lines of those that interrupt.
+    /// Expire the channels due by now and pulse the lines of those that
+    /// interrupt, unless the pulse was a no-op.
     fn expire(&mut self, cx: &mut Cx<'_>) {
         let now = cx.now();
         self.turn(now);
         for n in 0..CHANNELS {
-            if self.channels[n].counter.expire(now)
-                && self.interrupting(n)
-                && let Some(line) = self.lines[n]
-            {
+            let fired = self.channels[n].counter.expire(now);
+            let Some(line) = self.lines[n].filter(|_| self.interrupting(n)) else {
+                self.quiet[n] = false;
+                continue;
+            };
+            if fired && !self.quiet[n] {
                 cx.set_irq(line, true);
                 cx.set_irq(line, false);
             }
+            self.quiet[n] = cx.irq_drive_is_quiet(line);
         }
     }
 }
@@ -332,6 +348,9 @@ impl Device for CountdownTimers {
             }
             _ => cx.unmodeled(),
         }
+        for n in 0..CHANNELS {
+            self.quiet[n] &= self.interrupting(n);
+        }
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         self.expire(cx);
@@ -339,10 +358,32 @@ impl Device for CountdownTimers {
     fn event(&mut self, cx: &mut Cx<'_>, _token: u64) {
         self.expire(cx);
     }
-    fn next_deadline(&self, _now: u64) -> Option<u64> {
+    fn observes_interrupt_controller(&self) -> bool {
+        self.lines.iter().any(Option::is_some)
+    }
+    fn interrupt_controller_accessed(&mut self, now: u64, quiet: &dyn Fn(u32) -> bool) -> bool {
+        let mut changed = false;
+        for n in 0..CHANNELS {
+            let Some(line) = self.lines[n].filter(|_| self.interrupting(n)) else {
+                continue;
+            };
+            let quiet = quiet(line);
+            if quiet != self.quiet[n] {
+                if self.quiet[n] {
+                    // The expiries before this access pulsed nothing.
+                    self.channels[n].counter.expire(now);
+                }
+                self.quiet[n] = quiet;
+                changed = true;
+            }
+        }
+        changed
+    }
+    fn next_deadline(&self, now: u64) -> Option<u64> {
+        // A restored channel may hold an expiry its no-op pulses passed: due at once.
         (0..CHANNELS)
-            .filter(|&n| self.interrupting(n))
-            .filter_map(|n| self.channels[n].counter.next)
+            .filter(|&n| self.interrupting(n) && !self.quiet[n])
+            .filter_map(|n| self.channels[n].counter.next.map(|at| at.max(now)))
             .chain(
                 self.dials
                     .iter()
@@ -384,6 +425,7 @@ impl Device for CountdownTimers {
         let saved: SavedTimers = data.decode(self.name())?;
         self.validate_state(&saved)?;
         self.channels = saved.channels;
+        self.quiet = [false; CHANNELS];
         for (dial, saved) in self.dials.iter_mut().zip(saved.dials) {
             dial.phase = saved.phase;
             *dial.input.events.lock() = EncoderQueue {
@@ -435,6 +477,7 @@ impl Device for CountdownTimers {
             queue.events = events;
         }
         self.channels = channels;
+        self.quiet = [false; CHANNELS];
         Ok(())
     }
 }
@@ -448,6 +491,8 @@ mod tests {
     struct Lines {
         now: u64,
         edges: Vec<(u32, bool)>,
+        /// Lines whose pulse the controller would ignore.
+        quiet: Vec<u32>,
     }
     impl Host for Lines {
         fn now(&self) -> u64 {
@@ -456,6 +501,9 @@ mod tests {
         fn schedule(&mut self, _: usize, _: u64, _: u64) {}
         fn set_irq(&mut self, line: u32, level: bool) {
             self.edges.push((line, level));
+        }
+        fn irq_drive_is_quiet(&self, line: u32) -> bool {
+            self.quiet.contains(&line)
         }
         fn raise_irq(&mut self, _: usize, _: u32) -> Result<(), String> {
             Ok(())
@@ -519,6 +567,93 @@ mod tests {
                 .unwrap()
                 .restore(&saved)
                 .is_err()
+        );
+    }
+
+    /// Channel 7 of the stock boot: reload 49 on a line nothing listens to.
+    #[test]
+    fn a_channel_whose_pulse_is_a_no_op_waits_for_the_controller_and_counts_exactly() {
+        let start = |t: &mut CountdownTimers, host: &mut Lines| {
+            write(t, host, 0x2c, 0x19000);
+            write(t, host, 0x170, 49);
+            write(t, host, 0x174, 49);
+            write(t, host, 0, 0x10001 << 7);
+        };
+        // The eager bank takes every deadline; the lazy one sees a no-op pulse.
+        let mut eager = CountdownTimers::new(BASE, &[(7, 48)], &[]).unwrap();
+        let mut lazy = CountdownTimers::new(BASE, &[(7, 48)], &[]).unwrap();
+        let mut loud = Lines {
+            now: 1000,
+            ..Default::default()
+        };
+        let mut host = Lines {
+            now: 1000,
+            quiet: vec![48],
+            ..Default::default()
+        };
+        start(&mut eager, &mut loud);
+        start(&mut lazy, &mut host);
+        assert!(lazy.observes_interrupt_controller());
+        assert!(
+            !CountdownTimers::new(BASE, &[], &[])
+                .unwrap()
+                .observes_interrupt_controller()
+        );
+        assert_eq!(eager.next_deadline(1000), Some(1050));
+        assert_eq!(lazy.next_deadline(1000), None);
+        let run_to = |eager: &mut CountdownTimers, loud: &mut Lines, end: u64| {
+            while let Some(at) = eager.next_deadline(loud.now).filter(|&at| at <= end) {
+                loud.now = at;
+                eager.advance(&mut Cx::new(loud, 0, 0, 0));
+            }
+            loud.now = end;
+        };
+        for tick in [1003, 1049, 1050, 1051, 1377, 2000, 2049] {
+            run_to(&mut eager, &mut loud, tick);
+            host.now = tick;
+            assert_eq!(
+                read(&mut lazy, &mut host, 0x170),
+                read(&mut eager, &mut loud, 0x170)
+            );
+            assert_eq!(lazy.next_deadline(tick), None);
+        }
+        assert_eq!(loud.edges.len(), 2 * 20);
+        assert!(host.edges.is_empty());
+        // A controller change mid-period arms the next expiry, at the eager tick.
+        run_to(&mut eager, &mut loud, 2120);
+        host.quiet.clear();
+        assert!(lazy.interrupt_controller_accessed(2120, &|_| false));
+        assert!(!lazy.interrupt_controller_accessed(2120, &|_| false));
+        assert_eq!(lazy.next_deadline(2120), Some(2150));
+        assert_eq!(eager.next_deadline(2120), Some(2150));
+        run_to(&mut eager, &mut loud, 2150);
+        host.now = 2150;
+        lazy.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert_eq!(host.edges, vec![(48, true), (48, false)]);
+        assert_eq!(lazy.next_deadline(2150), Some(2200));
+        // Quiet again, then loud at an expiry tick: that expiry was the old state's.
+        assert!(lazy.interrupt_controller_accessed(2160, &|line| line == 48));
+        assert_eq!(lazy.next_deadline(2160), None);
+        run_to(&mut eager, &mut loud, 2200);
+        assert!(lazy.interrupt_controller_accessed(2200, &|_| false));
+        assert_eq!(lazy.next_deadline(2200), Some(2250));
+        assert_eq!(host.edges.len(), 2);
+        // A checkpoint keeps the missed expiry; the restored bank pulses it at once.
+        assert!(lazy.interrupt_controller_accessed(2210, &|line| line == 48));
+        let saved = lazy.checkpoint().unwrap();
+        let mut resumed = CountdownTimers::new(BASE, &[(7, 48)], &[]).unwrap();
+        resumed.restore_checkpoint(&saved).unwrap();
+        assert_eq!(resumed.checkpoint().unwrap().state(), saved.state());
+        assert_eq!(resumed.next_deadline(2390), Some(2390));
+        run_to(&mut eager, &mut loud, 2390);
+        host.now = 2390;
+        host.quiet = vec![48];
+        resumed.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert_eq!(host.edges.len(), 4);
+        assert_eq!(resumed.next_deadline(2390), None);
+        assert_eq!(
+            read(&mut resumed, &mut host, 0x170),
+            read(&mut eager, &mut loud, 0x170)
         );
     }
 

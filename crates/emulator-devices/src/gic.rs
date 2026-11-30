@@ -76,6 +76,12 @@ pub trait InterruptController: Send {
         self.set_spi(id, true)?;
         self.set_spi(id, false)
     }
+    /// Whether driving shared interrupt `id` high and then low would leave
+    /// every register and output as it is, so a model may skip the drive.
+    /// Default: never.
+    fn spi_drive_is_quiet(&self, _id: usize) -> bool {
+        false
+    }
     fn set_ppi(&mut self, core: usize, id: usize, high: bool) -> Result<(), String>;
     /// A guest CPU interface system-register access that trapped.
     fn system(&mut self, core: usize, register: u16, value: Option<u64>) -> Result<u64, String>;
