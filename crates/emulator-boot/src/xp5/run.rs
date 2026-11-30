@@ -687,7 +687,7 @@ impl RunHost {
         // A guest-time cadence goes quiet when the guest advances slowly; report on host time too.
         if Instant::now() >= *next_wall_status {
             phase.record("status", &session.board, None)?;
-            let state = session.board.state();
+            let state = session.board.status_observation()?;
             eprintln!(
                 "FUJIMOD XP5 status: {}",
                 shared_boot_summary(&state, &session.board, *policy)
@@ -696,7 +696,7 @@ impl RunHost {
         }
         if *status_every != Duration::ZERO && now >= *next_status {
             phase.record("status", &session.board, None)?;
-            let state = session.board.state();
+            let state = session.board.status_observation()?;
             eprintln!(
                 "FUJIMOD XP5 status: {}",
                 shared_boot_summary(&state, &session.board, *policy)
