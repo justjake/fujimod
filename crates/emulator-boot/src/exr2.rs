@@ -110,6 +110,11 @@ pub(super) fn assemble(
             "model": model,
         }));
     }
+    for node in &mut nodes {
+        if node["model"]["kind"] == "contact-cam" {
+            node["model"]["options"] = contact_cam(selection, board)?;
+        }
+    }
     // A run that declares a virtual card replaces any clock-only node with the
     // card host. The host owns the SDHCI clock and reset windows.
     if let Some(card) = virtual_card {
@@ -299,6 +304,53 @@ fn connect_sensor(
             u8::try_from(*value).map_err(|_| format!("body {body} initial RGB exceeds a byte"))
         })
         .collect()
+}
+
+/// The travel, pads and reset position of the body's one attached contact cam.
+fn contact_cam(selection: &ResolvedSelection, board: &BodyBoard) -> Result<Value, String> {
+    let body = &selection.body.id;
+    let ids = board
+        .attachments
+        .as_ref()
+        .and_then(|attachments| attachments.contact_cams.as_deref())
+        .unwrap_or_default();
+    let [id] = ids else {
+        return Err(format!(
+            "body {body} constructs a contact cam but attaches {} cams",
+            ids.len()
+        ));
+    };
+    let part = selection
+        .parts
+        .iter()
+        .find(|part| &part.id == id)
+        .ok_or_else(|| format!("body {body} contact cam {id} is not a selected part"))?;
+    let PartModel::ContactCam {
+        run_drive,
+        hold_drives,
+        release_drives,
+        positions,
+        latch_overrun_ticks,
+        release_ticks,
+    } = &part.model
+    else {
+        return Err(format!("part {id} is not a contact cam"));
+    };
+    let attachment = part
+        .attachment
+        .as_ref()
+        .ok_or_else(|| format!("contact cam {id} declares no attachment"))?;
+    Ok(json!({
+        "drive": attachment.drive_pins,
+        "contacts": attachment.contact_pins,
+        "run_drive": run_drive,
+        "hold_drives": hold_drives,
+        "release_drives": release_drives,
+        "positions": positions,
+        "initial_run_ticks": attachment.initial_position,
+        "latch_overrun_ticks": latch_overrun_ticks,
+        "release_ticks": release_ticks,
+    }))
 }
 
 /// Answer the body's face detector with the run's declared external results.

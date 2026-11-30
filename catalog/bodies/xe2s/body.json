@@ -167,7 +167,7 @@
                   }
                 },
                 {
-                  "edge": "rising",
+                  "edge": "both",
                   "outputs": [
                     {
                       "Core": {
@@ -187,7 +187,7 @@
                     {
                       "Core": {
                         "core": 0,
-                        "line": 17
+                        "line": 14
                       }
                     }
                   ],
@@ -197,6 +197,22 @@
                   }
                 }
               ]
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "serial_gpio"
+            ],
+            "name": "acquisition_contacts",
+            "windows": [],
+            "model": {
+              "kind": "contact-cam",
+              "gpio": "serial_gpio",
+              "release": "shutter_release"
             }
           },
           {
@@ -939,7 +955,15 @@
                 "line": 38
               },
               "memory_outputs": "capture_32_memory_outputs",
-              "parameters": "capture_16_parameters"
+              "parameters": "capture_16_parameters",
+              "comparator_outputs": [
+                "shutter_release",
+                null,
+                null,
+                null,
+                null,
+                null
+              ]
             }
           },
           {
@@ -2046,60 +2070,15 @@
           "image_outputs": "output-channels",
           "imaging_routes": "irq-routes",
           "release": "software-pulse",
+          "shutter_release": {
+            "logic-level": false
+          },
           "usb_cable": {
             "logic-level": false
           }
         }
       },
       "native_device_inputs": {
-        "acquisition_contacts": {
-          "kind": "contact-actuator",
-          "contacts": [
-            {
-              "port": 0,
-              "pin": 9
-            },
-            {
-              "port": 0,
-              "pin": 6
-            }
-          ],
-          "drive": [
-            {
-              "port": 1,
-              "pin": 1
-            },
-            {
-              "port": 1,
-              "pin": 2
-            }
-          ],
-          "initial_position": 0,
-          "positions": [
-            {
-              "contacts": [
-                true,
-                true
-              ],
-              "drive": 0
-            },
-            {
-              "contacts": [
-                false,
-                false
-              ],
-              "drive": 1
-            },
-            {
-              "contacts": [
-                true,
-                true
-              ],
-              "drive": 3
-            }
-          ],
-          "settle_ticks": 3000
-        },
         "adc": {
           "kind": "adc",
           "conversion_ticks": 4,
