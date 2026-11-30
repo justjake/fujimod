@@ -552,6 +552,36 @@ pub fn still_path_real() -> bool {
     })
 }
 
+/// The host scene's luminance relative to the sensor model's reference, from the
+/// `XT5_SCENE_EV` environment variable (stops, default 0): a picture holds relative levels
+/// only, so a scene meant to be as bright or as dim as a real one (a RAF's own scene, at the
+/// brightness the camera metered) declares it here. The sensor read-out and the metering
+/// statistics see the scene's linear levels times this factor, so the firmware's exposure and
+/// its brightness value follow it. Read once per process; a host input outside the run
+/// definition, like `XT5_SCENE`.
+pub fn scene_luminance() -> f64 {
+    use std::sync::OnceLock;
+    static LUMINANCE: OnceLock<f64> = OnceLock::new();
+    *LUMINANCE.get_or_init(|| {
+        let stops = std::env::var("XT5_SCENE_EV")
+            .ok()
+            .and_then(|v| scene_stops(&v));
+        if let Some(stops) = stops {
+            eprintln!("XT5_SCENE_EV: {stops:+.2} stops");
+        }
+        stops.map_or(1., f64::exp2)
+    })
+}
+
+/// An `XT5_SCENE_EV` value in stops: a finite number within ±30, else none (the reference).
+fn scene_stops(value: &str) -> Option<f64> {
+    value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && v.abs() <= 30.)
+}
+
 /// Whether the `XT5_MOVIE_PATH` environment variable selects the modelled movie data path
 /// (`real`): the H.264 encoder reads the guest Y/C planes instead of the host scene, and the
 /// movie develop chain writes the encoder input: in the YC modes (FHD) RIFP inline YC -> RESZ
@@ -904,6 +934,16 @@ pub fn half_422(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_stops_take_finite_values_within_thirty() {
+        assert_eq!(scene_stops(" -8.82 "), Some(-8.82));
+        assert_eq!(scene_stops("2"), Some(2.));
+        assert_eq!(scene_stops("31"), None);
+        assert_eq!(scene_stops("NaN"), None);
+        assert_eq!(scene_stops("bright"), None);
+    }
+
     /// The live-view exposure map is the identity at the reference, brightens linear levels
     /// in proportion above it and clips white.
     #[test]

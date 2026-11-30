@@ -708,7 +708,10 @@ impl Statistics {
         }
         let ae = matches!(planes, Planes::Ae);
         let relative = match &self.exposure {
-            Some(exposure) if !s.explicit => Some(exposure.lock().map_or(1., |e| e.relative())),
+            Some(exposure) if !s.explicit => Some(
+                exposure.lock().map_or(1., |e| e.relative())
+                    * fujimod_emulator_imaging::frame::scene_luminance(),
+            ),
             _ => None,
         };
         let focus = |frame: &dyn Fn(FocusFrame) -> Vec<u8>, size: usize| match relative {

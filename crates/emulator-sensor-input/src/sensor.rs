@@ -623,10 +623,13 @@ impl Sensor {
                 (width, height),
                 false,
                 readout.optical_black,
-                readout.daylight.map_or_else(
-                    || xtrans::Response::xt5(exposure),
-                    |levels| xtrans::Response::daylight(levels, exposure),
-                ),
+                {
+                    let lit = exposure * fujimod_emulator_imaging::frame::scene_luminance();
+                    readout.daylight.map_or_else(
+                        || xtrans::Response::xt5(lit),
+                        |levels| xtrans::Response::daylight(levels, lit),
+                    )
+                },
             )?;
             s.record_still_raw(StillRaw {
                 address,
@@ -722,7 +725,7 @@ impl Sensor {
             (width, lines),
             packed12,
             still.optical_black,
-            xtrans::Response::xt5(exposure),
+            xtrans::Response::xt5(exposure * fujimod_emulator_imaging::frame::scene_luminance()),
         )?;
         s.still_programmed = false;
         s.frames[still.channel] += 1;
