@@ -149,6 +149,16 @@ impl Board {
             epoch.set_fixed_clocks(end, budget, clocks)?;
             state.timeline.park(|_| false);
             state.parallel = Some(epoch);
+            if let Some(events) = &state.window_events {
+                let waiters = state
+                    .waiting_event
+                    .iter()
+                    .enumerate()
+                    .fold(0, |mask, (core, &waiting)| {
+                        mask | (u32::from(waiting) << core)
+                    });
+                events.begin(waiters);
+            }
             #[cfg(not(target_os = "emscripten"))]
             {
                 host_devices = state.bus.loop_window()
@@ -177,6 +187,12 @@ impl Board {
         #[cfg(not(target_os = "emscripten"))]
         drop(exclusive_window);
         let mut state = self.state.borrow_mut();
+        if let Some(events) = &state.window_events {
+            let pending = events.finish();
+            for (core, latched) in state.events.iter_mut().enumerate() {
+                *latched |= pending & (1 << core) != 0;
+            }
+        }
         let epoch = state.parallel.take().unwrap();
         #[cfg(not(target_os = "emscripten"))]
         let (worker_effects, sources) = if host_devices {
@@ -840,6 +856,75 @@ mod tests {
         assert_eq!(board.now(), 100);
         assert_eq!(board.instruction_counts(), [3, 1]);
         assert_eq!(board.interactive_window_count(), 1);
+    }
+
+    #[test]
+    fn fixed_window_events_wake_a_waiter_once() {
+        use factory::{Graph, MemoryMap, Options, Processor, Ram};
+        let mut board = Graph {
+            processors: (0..2)
+                .map(|core| Processor {
+                    model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
+                    registers: vec![],
+                    released: core == 0,
+                    parked_until_sgi: false,
+                    mprofile: None,
+                    rprofile: None,
+                })
+                .collect(),
+            ram: vec![Ram {
+                base: 0x4000,
+                size: 0x4000,
+            }],
+            dma_mappings: vec![memory::BusMapping::ram(0x4000, 0x4000)],
+            mappings: (0..2)
+                .map(|core| MemoryMap {
+                    core,
+                    address: 0x4000,
+                    physical: 0x4000,
+                    size: 0x4000,
+                    permissions: 7,
+                })
+                .collect(),
+            peripherals: vec![],
+            decoders: vec![],
+            instructions_per_tick: fujimod_emulator_cpu::timeline::Ratio::new(1, 1).unwrap(),
+        }
+        .build(
+            Options::new(RunEngine::Unicorn)
+                .with_translation_cache_size_bytes(1 << 20)
+                .with_parallel_windows(100)
+                .unwrap(),
+            Bus::new(bus::Mode::Strict),
+            None,
+        )
+        .unwrap();
+        board
+            .set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        const WFE: u32 = 0xd503_205f;
+        const WFI: u32 = 0xd503_207f;
+        const SEV: u32 = 0xd503_209f;
+        const SEVL: u32 = 0xd503_20bf;
+        const INC_X0: u32 = 0x9100_0400;
+        for (core, address, words) in [
+            (0, 0x4000, &[SEVL, WFE, WFE, INC_X0, WFE, INC_X0, WFI][..]),
+            (1, 0x4100, &[SEV, WFI][..]),
+        ] {
+            let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            board.write_physical(address, &bytes).unwrap();
+            set(board.cpu(core).unwrap(), Register::Pc, address).unwrap();
+        }
+        board.run_until(100, 100).unwrap();
+        assert_eq!(board.instruction_counts(), [3, 0]);
+        assert!(board.state.borrow().waiting_event[0]);
+        board.state.borrow_mut().released[1] = true;
+        board.run_until(300, 100).unwrap();
+        assert_eq!(board.instruction_counts(), [5, 2]);
+        assert_eq!(scalar(board.cpu(0).unwrap(), Register::X(0)).unwrap(), 1);
+        assert!(board.state.borrow().waiting_event[0]);
+        assert!(board.state.borrow().events[1]);
     }
 
     #[cfg(feature = "dynarmic")]

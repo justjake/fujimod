@@ -121,6 +121,7 @@ impl State {
             waiting,
             waiting_event,
             events,
+            window_events: _,
             pins,
             interrupt_delivery,
             instructions,
