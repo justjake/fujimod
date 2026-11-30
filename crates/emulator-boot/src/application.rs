@@ -628,7 +628,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         Mode::Strict
     };
     let body = &resolved.reference;
-    let board = match (body.soc.id.as_str(), document.board) {
+    let mut board = match (body.soc.id.as_str(), document.board) {
         ("xp4", Plan::Xp4 { registers, labels }) => {
             fujimod_emulator::board::factory::validate_engine(
                 engine,
@@ -759,8 +759,15 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         Some(RunInputs::Xp4(inputs)) => inputs.ticks_per_second,
         _ => 54_000_000,
     };
-    let Board::Shared(session) = &board;
+    let Board::Shared(session) = &mut board;
     session.board.set_report_tick_rate(ticks_per_second);
+    if mode == Mode::Strict
+        && let Some(readiness) = body.rec_readiness.clone()
+    {
+        session.board.observe_shooting_screen(move |board| {
+            crate::rec_observation::shooting_screen(board, &readiness)
+        });
+    }
     Ok(Started {
         board,
         card_image,

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://fujimod.com/schemas/rec-readiness.generated.schema.json",
+  "schema": 1,
+  "id": "xt20-211-rec-readiness",
+  "firmware_id": "xt20-211",
+  "firmware_sha256": "b37faf524e6e2c72410e615a48feff05d6d2236f73f5cc6027c25863d7d48fad",
+  "ui_mode": {
+    "address": 18673732,
+    "bytes": 1
+  },
+  "pending_mode": {
+    "address": 18673735,
+    "bytes": 1
+  },
+  "system_mode": {
+    "address": 18673737,
+    "bytes": 1
+  },
+  "menu_active": {
+    "address": 18067664,
+    "bytes": 4
+  },
+  "rec_ui_mode": 3,
+  "rec_system_mode": 1,
+  "settle_milliseconds": 0,
+  "identity_checks": [
+    {
+      "address": 13464712,
+      "size": 36,
+      "sha256": "3d104acd09fd9debf072488fdd3f75e8391d25e36f12b5eef1d5efb0bc138ce2"
+    },
+    {
+      "address": 23660892,
+      "size": 180,
+      "sha256": "6b2a5be4968f173fe60c0f6e6b51b92928241a3cc0cfd64a544e4e1c4df5dabe"
+    }
+  ]
+}

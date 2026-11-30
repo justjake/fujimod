@@ -1,10 +1,9 @@
 //! Where a firmware keeps the state that says its camera is at REC.
 //!
-//! An X-Processor 5 firmware enters REC before it draws the shooting screen,
-//! so an open watches the located UI mode, system mode, pending mode and menu
-//! flag, checks the stock code is intact, and waits until REC with a drawn
-//! screen has held for the settle time. Every address is located in the
-//! firmware; the host only reads them, never writes or substitutes them.
+//! Firmware can enter REC before it draws the shooting screen. The host
+//! observes the located UI mode, system mode, pending mode and menu flag,
+//! checks the stock code is intact and looks for a drawn frame. An automatic
+//! REC boot also waits for the configured settle time.
 use serde::{Deserialize, Serialize};
 
 pub const REC_READINESS_SCHEMA_URI: &str =

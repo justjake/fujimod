@@ -8,43 +8,12 @@
 //! the firmware's settle time. The host reads these words and frames; it
 //! writes and substitutes nothing.
 use crate::RecReport;
-use fujimod_catalog::rec_readiness::{RecReadiness, StateWord};
+use crate::rec_observation::{at_rec, drawn, read};
+use fujimod_catalog::rec_readiness::RecReadiness;
 use fujimod_emulator_session::Session;
-use sha2::{Digest, Sha256};
 
 /// Guest time between two observations.
 const OBSERVE_EVERY_MILLISECONDS: u64 = 10;
-
-fn read(session: &Session, word: StateWord) -> Result<u32, String> {
-    let mut bytes = [0; 4];
-    let width = usize::from(word.bytes);
-    session
-        .board
-        .read_physical(word.address, &mut bytes[..width])?;
-    Ok(u32::from_le_bytes(bytes))
-}
-
-fn intact(session: &Session, readiness: &RecReadiness) -> Result<bool, String> {
-    for check in &readiness.identity_checks {
-        let size = usize::try_from(check.size).map_err(|_| "identity check exceeds memory")?;
-        let mut bytes = vec![0; size];
-        session.board.read_physical(check.address, &mut bytes)?;
-        let digest: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        if digest != check.sha256 {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// A frame drawn by the firmware: more than one color.
-fn drawn(rgba: &[u8]) -> bool {
-    let (pixels, _) = rgba.as_chunks::<4>();
-    pixels.iter().any(|pixel| Some(pixel) != pixels.first())
-}
 
 /// Passive REC checks shared by automatic REC boots and fixed-budget runs.
 #[derive(Default)]
@@ -59,12 +28,7 @@ impl Observer {
         session: &Session,
         readiness: &RecReadiness,
     ) -> Result<(), String> {
-        let at_rec = read(session, readiness.ui_mode)? == readiness.rec_ui_mode
-            && read(session, readiness.system_mode)? == readiness.rec_system_mode
-            && read(session, readiness.pending_mode)? == 0
-            && read(session, readiness.menu_active)? == 0
-            && intact(session, readiness)?;
-        if at_rec {
+        if at_rec(&session.board, readiness)? {
             self.held_since.get_or_insert_with(|| session.board.now());
         } else {
             self.held_since = None;
@@ -101,14 +65,14 @@ fn report(
     status: &str,
     scanout: Option<usize>,
 ) -> Result<RecReport, String> {
-    let pending_mode = read(session, readiness.pending_mode)?;
-    let menu_active = read(session, readiness.menu_active)?;
+    let pending_mode = read(&session.board, readiness.pending_mode)?;
+    let menu_active = read(&session.board, readiness.menu_active)?;
     Ok(RecReport {
         status: status.into(),
         instructions: session.board.instruction_counts().iter().sum(),
         virtual_ticks: session.board.now(),
-        ui_mode: read(session, readiness.ui_mode)?,
-        system_mode: read(session, readiness.system_mode)?,
+        ui_mode: read(&session.board, readiness.ui_mode)?,
+        system_mode: read(&session.board, readiness.system_mode)?,
         menu_active,
         menu_node: 0,
         pending_mode,
