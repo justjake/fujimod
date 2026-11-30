@@ -948,6 +948,34 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..18d78f38a0aba9c585aa135cd96d4a77
          code.mov(tmp, cpsr);
          code.and_(tmp, 0x00000220);
          code.imul(tmp, tmp, 0x00900000);
+diff --git a/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp b/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
+index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..4cfceae68619375b2cf432809577ff954b774e9c 100644
+--- a/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
++++ b/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
+@@ -19,6 +19,7 @@
+ #include "dynarmic/backend/x64/emit_x64_memory.h"
+ #include "dynarmic/backend/x64/exclusive_monitor_friend.h"
+ #include "dynarmic/backend/x64/perf_map.h"
++#include "dynarmic/backend/x64/stack_layout.h"
+ #include "dynarmic/common/x64_disassemble.h"
+ #include "dynarmic/interface/exclusive_monitor.h"
+
+@@ -251,6 +252,15 @@ void A32EmitX64::EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak
+         code.jz(skip, code.T_NEAR);
+     }
+     EmitSetUpperLocationDescriptor(current_location, ctx.Location());
++    // Cycles are added at block end. Charge the instructions retired before
++    // this access; a Thumb prefix has no fixed width.
++    const A32::LocationDescriptor start{ctx.Location()};
++    if (conf.enable_cycle_counting && !start.SingleStepping() && !start.TFlag()) {
++        const auto prefix = (current_location.PC() - start.PC()) / 4;
++        if (prefix != 0) {
++            code.sub(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], static_cast<u32>(prefix));
++        }
++    }
+     code.mov(dword[r15 + offsetof(A32JitState, Reg) + sizeof(u32) * 15], current_location.PC());
+     code.ForceReturnFromRunCode();
+     code.L(skip);
 diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x64/a32_interface.cpp
 index d690aadade81594ccfa87c4ac515365cce7fe190..02c53db8cdb414342b66f5c6255673905760fe33 100644
 --- a/src/dynarmic/backend/x64/a32_interface.cpp
