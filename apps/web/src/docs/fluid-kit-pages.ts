@@ -997,6 +997,14 @@ Use \`to\` to start moving toward a target and \`retarget\` to update the target
 | \`Focal_FluidTransition_blurReplace(8.0f, 0.9f)\` | Fade, blur, and scale |
 | \`Focal_FluidTransition_move(0, 12)\` | Fade and move by 12 pixels along y |
 `,
+        examples: [
+          example(
+            'motion-glass',
+            'Blur Replace under glass',
+            'fluid-layout',
+            'blur-replace-under-glass',
+          ),
+        ],
       },
       {
         id: 'css',
