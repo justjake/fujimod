@@ -1308,7 +1308,10 @@ fn exr2_construction_declares_the_xe2s_still_chain() {
     // selection starts its frame at once.
     let input = model(&prepared, "peripheral_13_image_input");
     assert_eq!(input["options"]["clock"]["gate_start_edges"], true);
-    assert_eq!(input["sensor"]["controls"]["options"]["synced_modes"], json!([0x2c]));
+    assert_eq!(
+        input["sensor"]["controls"]["options"]["synced_modes"],
+        json!([0x2c])
+    );
 }
 
 #[test]
