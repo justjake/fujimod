@@ -62,6 +62,7 @@ impl DeviceSlot {
 }
 impl std::ops::Deref for DeviceSlot {
     type Target = dyn Device;
+    #[inline]
     fn deref(&self) -> &Self::Target {
         self.board
             .as_deref()
@@ -69,6 +70,7 @@ impl std::ops::Deref for DeviceSlot {
     }
 }
 impl std::ops::DerefMut for DeviceSlot {
+    #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.board
             .as_deref_mut()
