@@ -15,7 +15,7 @@ use fujimod_emulator_devices::{
 use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex, OnceLock, RwLock,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 type Model = Option<Box<dyn Device>>;
@@ -78,6 +78,7 @@ pub(super) struct WindowServices {
     current: RwLock<Option<Window>>,
     gic: OnceLock<SharedGic>,
     processor_memory: OnceLock<SharedMemory>,
+    clocked_poll_core: AtomicUsize,
 }
 
 struct Window {
@@ -153,6 +154,11 @@ fn overlay_write(address: u64, end: u64, out: &mut [u8], target: u64, bytes: &[u
     }
 }
 impl WindowServices {
+    pub(super) fn admit_clocked_polls(&self, core: Option<usize>) {
+        self.clocked_poll_core
+            .store(core.map_or(0, |core| core + 1), Ordering::Release);
+    }
+
     pub(super) fn install_processor_memory(&self, memory: SharedMemory) {
         assert!(self.processor_memory.set(memory).is_ok());
     }
@@ -343,6 +349,10 @@ pub(super) struct Port {
     pub(super) interrupts: bool,
 }
 impl SharedMmio for Port {
+    fn clocked_polls_are_isolated(&self) -> bool {
+        self.services.clocked_poll_core.load(Ordering::Acquire) == self.core + 1
+    }
+
     fn access_on(
         &self,
         cpu: &dyn Cpu,

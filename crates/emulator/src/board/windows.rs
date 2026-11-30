@@ -322,11 +322,15 @@ impl Board {
                 }
             }
         }
+        #[cfg(not(target_os = "emscripten"))]
+        let isolate_clocked_polls = host_devices && !allow_overlap && self.poll_loops.get();
         let result = loop {
             match self.run_window_processors(
                 native_time_scale,
                 #[cfg(not(target_os = "emscripten"))]
                 &mut early,
+                #[cfg(not(target_os = "emscripten"))]
+                isolate_clocked_polls,
             ) {
                 Ok(true) if !self.host_pause.get() => continue,
                 result => break result,
@@ -562,6 +566,7 @@ impl Board {
         &self,
         native_time_scale: NonZeroU64,
         #[cfg(not(target_os = "emscripten"))] early: &mut Option<EarlyRuns<'_>>,
+        #[cfg(not(target_os = "emscripten"))] isolate_clocked_polls: bool,
     ) -> Result<bool, String> {
         #[cfg(not(target_os = "emscripten"))]
         let sole_processor = {
@@ -705,6 +710,8 @@ impl Board {
         }
         let mut failure = None;
         let mut stopping = false;
+        #[cfg(not(target_os = "emscripten"))]
+        let mut poll_admitted = false;
         loop {
             let generation = self.run_wakeup.generation();
             let should_stop = boundary_change || failure.is_some() || {
@@ -715,6 +722,11 @@ impl Board {
                     || super::continuation::lock(&state.continuation).fired
             };
             if should_stop && !stopping {
+                #[cfg(not(target_os = "emscripten"))]
+                if poll_admitted {
+                    self.window_services.admit_clocked_polls(None);
+                    poll_admitted = false;
+                }
                 stopping = true;
                 for (cpu, &run) in self.cpus.iter().zip(&runs) {
                     if let Some(token) = run
@@ -899,12 +911,37 @@ impl Board {
                 }
             }
             first_dispatch = false;
+            #[cfg(not(target_os = "emscripten"))]
+            if isolate_clocked_polls
+                && made_progress
+                && !poll_admitted
+                && !stopping
+                && !boundary_change
+                && failure.is_none()
+                && !bounded.active()
+            {
+                // A completed peer stays parked for this pass. Workers with
+                // callbacks or more credit remain ineligible as peers.
+                let mut unfinished = completed.iter().enumerate().filter(|(_, done)| !**done);
+                if let Some((core, _)) = unfinished.next()
+                    && unfinished.next().is_none()
+                    && runs[core].is_some()
+                    && self.cpus[core].model() == Model::ArmV8A
+                {
+                    self.window_services.admit_clocked_polls(Some(core));
+                    poll_admitted = true;
+                }
+            }
             if let Some(start) = &start
                 && (failure.is_some() || boundary_change || stopping)
             {
                 start.release();
             }
             if runs.iter().all(Option::is_none) {
+                #[cfg(not(target_os = "emscripten"))]
+                if poll_admitted {
+                    self.window_services.admit_clocked_polls(None);
+                }
                 let error = self.state.borrow_mut().error.take();
                 return failure.or(error).map_or(Ok(boundary_change), Err);
             }

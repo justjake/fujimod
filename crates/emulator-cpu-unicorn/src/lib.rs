@@ -412,6 +412,7 @@ struct MmioMapping {
     callbacks: Mmio,
     fast_reads: Vec<FastMmioRead>,
     offset: u64,
+    clocked_poll: Option<ClockedPoll>,
 }
 thread_local! {
     static GUEST_CLOCK_TICK: Cell<Option<u64>> = const { Cell::new(None) };
@@ -463,7 +464,9 @@ struct MmioData {
     fast_reads: Vec<FastMmioRead>,
     inspection: Rc<Inspection>,
     offset: u64,
+    clocked_poll: Option<ClockedPoll>,
 }
+type ClockedPoll = Rc<dyn Fn(u64, u32, u64, u64)>;
 fn protection(access: Access) -> u32 {
     match access {
         Access::Read => 1,
@@ -491,7 +494,17 @@ unsafe extern "C" fn mmio_read(_: ffi::Engine, offset: u64, size: u32, data: *mu
         let policy = FAST_MMIO_READS.get();
         let tick = approximate_guest_tick();
         if let Some(value) = candidates.find_map(|read| match policy {
-            Some(true) => read.published_at(offset, size, tick),
+            Some(true) => {
+                if let Some(poll) = &context.clocked_poll {
+                    let (value, until) = read.published_held_at(offset, size, tick)?;
+                    if let Some(until) = until {
+                        poll(offset, size, value, until);
+                    }
+                    Some(value)
+                } else {
+                    read.published_at(offset, size, tick)
+                }
+            }
             Some(false) => None,
             None => read.read_at(offset, size, tick),
         }) {
@@ -761,6 +774,7 @@ impl Core {
         callbacks: Mmio,
         fast_reads: Vec<FastMmioRead>,
         offset: u64,
+        clocked_poll: Option<ClockedPoll>,
     ) -> Result<(), String> {
         self.check_tlbi_mutation()?;
         frozen::check(self.identity, address, bytes)?;
@@ -776,6 +790,7 @@ impl Core {
             fast_reads: by_register,
             inspection: self.inspection.clone(),
             offset,
+            clocked_poll: clocked_poll.clone(),
         });
         let pointer = (&mut *context as *mut MmioData).cast();
         self.check(unsafe {
@@ -798,6 +813,7 @@ impl Core {
                 callbacks,
                 fast_reads,
                 offset,
+                clocked_poll,
             },
         );
         Ok(())
@@ -862,6 +878,7 @@ impl Core {
                         mapping.callbacks,
                         mapping.fast_reads.clone(),
                         mapping.offset + fragment.begin - base,
+                        mapping.clocked_poll.clone(),
                     )?;
                 }
                 self.check(unsafe {
@@ -1332,7 +1349,7 @@ impl Cpu for Core {
         Ok(())
     }
     unsafe fn map_mmio(&self, address: u64, bytes: usize, callbacks: Mmio) -> Result<(), String> {
-        unsafe { self.map_io(address, bytes, callbacks, Vec::new(), 0) }
+        unsafe { self.map_io(address, bytes, callbacks, Vec::new(), 0, None) }
     }
     unsafe fn map_mmio_fast(
         &self,
@@ -1341,7 +1358,7 @@ impl Cpu for Core {
         callbacks: Mmio,
         fast_reads: Vec<FastMmioRead>,
     ) -> Result<(), String> {
-        unsafe { self.map_io(address, bytes, callbacks, fast_reads, 0) }
+        unsafe { self.map_io(address, bytes, callbacks, fast_reads, 0, None) }
     }
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String> {
         self.check_tlbi_mutation()?;

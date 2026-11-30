@@ -1,6 +1,62 @@
 use super::*;
+#[cfg(not(target_os = "emscripten"))]
+use fujimod_emulator_cpu::SharedMmio;
 use fujimod_emulator_cpu::memory::Backing;
 use std::any::Any;
+
+impl Core {
+    /// Map a worker's device with the owner as the source of poll isolation.
+    #[cfg(not(target_os = "emscripten"))]
+    pub(crate) unsafe fn map_window_mmio(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        reads: Vec<FastMmioRead>,
+        shared: Arc<dyn SharedMmio>,
+    ) -> Result<(), String> {
+        let e = &self.execution;
+        if e.a32
+            || e.clocked_polls.is_none()
+            || !reads.iter().any(FastMmioRead::has_clocked_deadline)
+        {
+            return unsafe { self.map_mmio_fast(address, bytes, callbacks, reads) };
+        }
+        let weak = Rc::downgrade(e);
+        let observe: crate::ClockedPoll = Rc::new(move |offset, size, value, until| {
+            if shared.clocked_polls_are_isolated()
+                && let Some(e) = weak.upgrade()
+                && let Some(polls) = &e.clocked_polls
+            {
+                e.guarded(|| {
+                    polls.read(&e, address + offset, size, value, until);
+                    Ok(())
+                });
+            }
+        });
+        unsafe { self.map_a64_mmio(address, bytes, callbacks, reads, Some(observe)) }
+    }
+
+    unsafe fn map_a64_mmio(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        reads: Vec<FastMmioRead>,
+        clocked_poll: Option<crate::ClockedPoll>,
+    ) -> Result<(), String> {
+        let e = &self.execution;
+        unsafe {
+            e.cpu
+                .map_io(address, bytes, callbacks, reads, 0, clocked_poll)?
+        };
+        if let Err(error) = e.device(address, bytes) {
+            e.cpu.unmap(address, bytes)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+}
 
 macro_rules! forward {
     ($(fn $name:ident(&self $(,$arg:ident:$ty:ty)*) -> $result:ty; )*) => {
@@ -287,12 +343,7 @@ impl Cpu for Core {
         if e.a32 {
             return unsafe { self.map_mmio(address, bytes, callbacks) };
         }
-        unsafe { e.cpu.map_mmio_fast(address, bytes, callbacks, reads)? };
-        if let Err(error) = e.device(address, bytes) {
-            e.cpu.unmap(address, bytes)?;
-            return Err(error);
-        }
-        Ok(())
+        unsafe { self.map_a64_mmio(address, bytes, callbacks, reads, None) }
     }
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String> {
         let e = &self.execution;
@@ -342,6 +393,14 @@ impl Cpu for Core {
                 && request.until.is_none()
                 && request.instructions.is_some(),
         );
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(polls) = &e.clocked_polls {
+            polls.begin(
+                e.policy.get() == ExecutionPolicy::Interactive
+                    && request.until.is_none()
+                    && request.instructions.is_some(),
+            );
+        }
         e.count.set(0);
         let accounting = if e.turn.borrow().is_some() {
             0
@@ -726,6 +785,12 @@ impl Cpu for Core {
         let p = &self.execution.proofs;
         p.report();
         if !self.execution.a32 {
+            #[cfg(not(target_os = "emscripten"))]
+            if let Some(polls) = &self.execution.clocked_polls
+                && polls.skipped.get() != 0
+            {
+                counters.insert("window_clocked_poll_instructions", polls.skipped.get());
+            }
             counters.insert("loop_candidate_entries", p.candidate_entries.get());
             counters.insert("loop_proofs_attempted", p.proofs_attempted.get());
             counters.insert("loop_poll_instructions", p.poll_instructions.get());
