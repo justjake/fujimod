@@ -132,7 +132,7 @@ Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`tr
         id: 'groups',
         title: 'Glass groups',
         content:
-          'Glass Group shares the backdrop filter, fill, volume shade, and rim across the merged outline in the SDK preview. The Backdrop switch isolates the filter. The Effects switch compares the full material with an opaque fill. The Quality slider changes the amount of work used for shading and blur. The Blob examples show how the shapes merge.',
+          'Glass Group shares one backdrop filter, fill, and rim across the merged outline. Split and Dock shows how a moving button separates from the bar and rejoins it. Pull It lets you stretch each pane with a finger or pointer. In Drops, the drop moves on its own and stays still when reduced motion is enabled. Split and Dock also lets you compare the effects and adjust their rendering quality.',
         examples: [
           example(
             'blur-dock',
@@ -140,8 +140,8 @@ Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`tr
             'fluid-glass',
             'two-children-sharing-one-surface',
           ),
-          example('blur-drops', 'Group: drops', 'fluid-blob', 'drag-a-drop-into-the-pill'),
-          example(undefined, 'Blob merge distance', 'fluid-blob', 'when-blobs-join'),
+          example('blur-stretch', 'Pull it', 'fluid-glass', 'pull-it'),
+          example(undefined, 'Drops', 'fluid-glass', 'drops'),
         ],
       },
       {
