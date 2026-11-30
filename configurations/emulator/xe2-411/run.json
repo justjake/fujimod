@@ -61,6 +61,7 @@
       "input_phase_profile": "xm1-150-phase2-ack-unmeasured",
       "input_event_profile": "xm1-150-configured-phase-clock-unmeasured",
       "input_event_ticks": 200000,
+      "sensor_frame_clock": "sensor",
       "pulse_timer_profile": "exr2-configured-interval-clocks-unmeasured",
       "auxiliary_control_profile": "stock-control3-bit0-clear-ack-unmeasured",
       "producer_stop_profile": "stock-idle-stop-handshakes-unmeasured",
