@@ -6,16 +6,6 @@
   "dram_bytes": 536870912,
   "hardware": {
     "board": {
-      "block_overrides": [
-        {
-          "block_id": "spi0",
-          "device": {
-            "model": "spi",
-            "parent_clock_ticks": 1,
-            "basis": "X-T4 2.12 configures serial channel n at 0xfff32000 + n * 0x1000 (0x0119f6f4) and reads channel 0 after REC once the GPIO inputs match a running X-T4. Its peer is not identified; the controller shifts the declared idle input line."
-          }
-        }
-      ],
       "dram_basis": "Declared catalog input."
     },
     "reset_inputs": {
@@ -229,6 +219,14 @@
         "bytes_per_second": 384000,
         "irq_at_end": true
       },
+      "xp4_still_develop": {
+        "basis": "X-T4 2.12 still capture: sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x47497fd0 with a pitch of 0x31e0, where live view writes 6240 x 86 strips on the same channel. The RECC still bands then read 2088 x 6256 regions from 0x47508380, line 36 and sample 24 of that frame, so the picture lies inside a margin of 24 samples and 36 lines; the colour filter sites follow the frame's DMA address. Any frame of 1024 lines or more is a still picture.",
+        "optical_black": [
+          24,
+          36
+        ],
+        "min_lines": 1024
+      },
       "gpio_interrupts": {
         "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link.",
         "routes": [
@@ -274,10 +272,6 @@
         ]
       },
       "spi_inputs": {
-        "0": {
-          "basis": "X-T4 2.12 reads serial channel 0 (0xfff32000) after REC once the GPIO inputs match a running X-T4; the peer is not identified, so its input line idles low like channels 3-5.",
-          "level": "low"
-        },
         "1": {
           "basis": "Declared catalog input.",
           "level": "low",
@@ -446,11 +440,6 @@
           "source": "firmware_update",
           "erased_tail": null,
           "seeds": []
-        },
-        {
-          "kind": "serial_line",
-          "block_id": "spi0",
-          "idle_high": false
         },
         {
           "kind": "serial_line",
@@ -624,13 +613,6 @@
           ],
           "operation": "reset",
           "ticks": 8
-        },
-        {
-          "kind": "parent_clock",
-          "block_ids": [
-            "spi0"
-          ],
-          "ticks_per_parent": 1
         },
         {
           "kind": "parent_clock",

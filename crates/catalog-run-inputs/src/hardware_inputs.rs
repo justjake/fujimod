@@ -1454,6 +1454,38 @@ impl Xp4StorageDmaAudio {
     }
 }
 
+/// The XP4 still develop from the sensor: a full-height sensor RAW DMA
+/// frame is the still picture, written from the host scene, and RECC
+/// develops its bands from the picture it recorded through the colour pages
+/// the firmware programs (film simulations among them). Read by the board
+/// options `imaging_still_scene` and the RECC and RESZ `still_engines` rows,
+/// only when the host selects the modelled still data path
+/// (`XT5_STILL_PATH=real`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4StillDevelop"))]
+pub struct Xp4StillDevelop {
+    /// Declared basis.
+    pub basis: String,
+    /// Optical black margin of the still read-out: samples on the left,
+    /// lines at the top.
+    pub optical_black: [u32; 2],
+    /// Fewest lines a sensor RAW DMA frame has to be a still picture;
+    /// shorter frames (live-view strips) keep the plain read-out.
+    pub min_lines: u32,
+}
+
+impl Xp4StillDevelop {
+    /// Refuse an empty basis and a zero line count.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.basis.trim().is_empty() || self.min_lines == 0 {
+            return Err("XP4 still develop requires a basis and a line count".into());
+        }
+        Ok(())
+    }
+}
+
 impl Xp4StorageDmaLinked {
     /// Refuse an empty basis or channel list, a repeated channel and a
     /// channel outside the sixteen storage DMA channels.
@@ -1560,6 +1592,9 @@ pub struct HardwareReset {
     /// Declared XP4 storage DMA channels that carry sound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_storage_dma_audio: Option<Xp4StorageDmaAudio>,
+    /// Declared XP4 still develop from the sensor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_still_develop: Option<Xp4StillDevelop>,
     /// Declared shutter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutter: Option<ShutterInput>,

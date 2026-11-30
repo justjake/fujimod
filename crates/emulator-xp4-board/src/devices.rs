@@ -292,6 +292,8 @@ pub struct Devices {
     /// Models whose deadline only their own accesses and their own due work
     /// change (X-Processor Pro register blocks).
     private_deadlines: BTreeSet<usize>,
+    /// The declared imaging sensor, for engines that develop its pictures.
+    sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
 }
 
 impl Devices {
@@ -830,7 +832,20 @@ impl Devices {
             model = model.computing()?;
         }
         if let Some(raw) = wiring.raw {
+            if wiring.raw_from_sensor {
+                return Err(format!(
+                    "{} declares both raw and raw_from_sensor",
+                    model.name()
+                ));
+            }
             model = model.developing(raw)?;
+        }
+        if wiring.raw_from_sensor {
+            let sensor = self
+                .sensor
+                .clone()
+                .ok_or("A RECC raw_from_sensor requires the imaging sensor")?;
+            model = model.developing_from_sensor(sensor)?;
         }
         if let Some(site) = wiring.file_raw_site {
             model = model.file_raw(site)?;
@@ -1008,6 +1023,7 @@ impl Devices {
         ibuf: Option<(u64, u32, u64, u64, u64, String)>,
         statistics_in_memory: bool,
         frame_start_pulse: Option<u32>,
+        still_scene: Option<crate::definition::ImagingStillScene>,
     ) -> Result<(), String> {
         use fujimod_emulator_sensor_input::{sensor, slvs};
         let (command_base, receiver_base, normal_irqs, error_irqs, timing_irqs, raw_dma_irqs) = map;
@@ -1050,6 +1066,15 @@ impl Devices {
                 standby: gates.1,
             },
         );
+        let sensor = match still_scene {
+            Some(scene) => sensor.with_scene_readout(sensor::SceneReadout {
+                scene: fujimod_emulator_imaging::frame::still_scene,
+                optical_black: scene.optical_black,
+                min_lines: scene.min_lines,
+            }),
+            None => sensor,
+        };
+        let shared_sensor = sensor.clone();
         let command = sensor::Command::new(command_base, sensor.clone(), command_ticks)?
             .with_retained_words();
         let mut receiver = slvs::Receiver::new(
@@ -1089,9 +1114,17 @@ impl Devices {
             } else {
                 Statistics::new(sram, bank_size as usize)?
             };
-            statistics.set_scene(
-                &serde_json::from_str(&scene).map_err(|e| format!("statistics scene: {e}"))?,
-            )?;
+            // With a still scene the metering sees that scene through the
+            // sensor exposure, so exposure and white balance follow the
+            // picture a capture develops; otherwise the declared uniform
+            // statistics scene.
+            if still_scene.is_some() {
+                statistics = statistics.with_sensor_scene(shared_sensor.exposure());
+            } else {
+                statistics.set_scene(
+                    &serde_json::from_str(&scene).map_err(|e| format!("statistics scene: {e}"))?,
+                )?;
+            }
             let input = InputBuffer::new(
                 Wiring {
                     base,
@@ -1143,6 +1176,7 @@ impl Devices {
             self.models.push(Some(model));
             self.windows.push((base, base + size, id));
         }
+        self.sensor = Some(shared_sensor);
         Ok(())
     }
     /// The device models as nodes of the shared board's device graph, in
@@ -1244,6 +1278,7 @@ impl Devices {
             carved: Vec::new(),
             serial_links: SerialLinks::default(),
             private_deadlines: BTreeSet::new(),
+            sensor: None,
         }
     }
     pub fn io_groups(&mut self, base: u64) -> Result<(), String> {
@@ -1467,6 +1502,7 @@ impl Devices {
             carved: Vec::new(),
             serial_links,
             private_deadlines: BTreeSet::new(),
+            sensor: None,
         };
         if let Some(pad) = pad {
             if devices
@@ -2190,6 +2226,7 @@ mod imaging_admission_tests {
                         (Some((0x59, 4)), Some((0, 1))),
                         None,
                         false,
+                        None,
                         None
                     )
                     .is_err()
@@ -2205,6 +2242,7 @@ mod imaging_admission_tests {
                     (Some((0x59, 4)), Some((0, 1))),
                     None,
                     false,
+                    None,
                     None,
                 )
                 .unwrap();
@@ -2223,7 +2261,8 @@ mod imaging_admission_tests {
                         (Some((0x59, 4)), Some((0, 1))),
                         None,
                         false,
-                        Some(line)
+                        Some(line),
+                        None
                     )
                     .is_err(),
                 "line {line}"
@@ -2245,6 +2284,7 @@ mod imaging_admission_tests {
                 None,
                 false,
                 pulse,
+                None,
             )
             .unwrap();
         let mut command = devices.models[0].take().unwrap();

@@ -851,14 +851,43 @@ impl Catalog {
                 "run_ticks": decoder.number("run_ticks")?}),
             );
         }
+        // A declared still develop, on the modelled still data path only: the
+        // full-height sensor frame is the scene, RECC develops it through the
+        // firmware's colour pages and RESZ scales the result.
+        let declared = &self.board["xp4_still_develop"];
+        let develop = declared.is_object() && fujimod_emulator_imaging::frame::still_path_real();
+        if develop {
+            out.insert(
+                "imaging_still_scene".into(),
+                json!({"optical_black": declared["optical_black"],
+                "min_lines": declared["min_lines"]}),
+            );
+        }
         let engines = self
             .with_device("still_engine")
             .into_iter()
             .map(|b| {
-                Ok(
-                    json!({"engine": b.field("engine")?, "base": b.base(), "irq": b.interrupt(None),
-                "run_ticks": b.number("run_ticks")?}),
-                )
+                let engine = b.field("engine")?;
+                let mut row = json!({"engine": engine, "base": b.base(), "irq": b.interrupt(None),
+                "run_ticks": b.number("run_ticks")?});
+                if develop && engine.as_str() == Some("recc") {
+                    for flag in [
+                        "raw_from_sensor",
+                        "firmware_color",
+                        "firmware_chroma_matrix",
+                        "firmware_luma_bands",
+                    ] {
+                        row[flag] = json!(true);
+                    }
+                    // The read-out writes the scene through the sensor's own
+                    // colour gains (green strongest, as raw), so the gains the
+                    // firmware programs apply in full: equal reference gains.
+                    row["firmware_white_balance"] = json!([1024, 1024, 1024]);
+                }
+                if develop && engine.as_str() == Some("resz") {
+                    row["compute"] = json!(true);
+                }
+                Ok(row)
             })
             .collect::<Result<Vec<_>, String>>()?;
         out.insert("still_engines".into(), json!(engines));
