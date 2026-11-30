@@ -126,6 +126,9 @@ pub struct ExposedFrame {
     pub focus_shift_mm: Option<f64>,
     pub view: Option<fujimod_emulator_imaging::scene::view::View>,
     pub(super) filtered: Option<Filtered>,
+    /// The sensor integrated behind a closed shutter for `exposure.seconds`:
+    /// no light reaches it, so samples read black plus charge noise.
+    closed: bool,
 }
 impl ExposedFrame {
     pub(super) fn noise_response(&self) -> NoiseResponse {
@@ -143,6 +146,7 @@ impl ExposedFrame {
             && (self.frame.noise.is_none() || self.response_scale == other.response_scale)
             && self.focus_shift_mm == other.focus_shift_mm
             && self.aperture_squared == other.aperture_squared
+            && self.closed == other.closed
             && match (&self.filtered, &other.filtered) {
                 (None, None) => true,
                 (Some(a), Some(b)) => a.same_pixels(b),
@@ -270,12 +274,33 @@ impl ExposedFrame {
             focus_shift_mm: None,
             view: None,
             filtered: None,
+            closed: false,
         })
+    }
+    /// The same integration with the shutter closed, as in a long-exposure
+    /// dark frame. Recorded RAW input has no radiance to withhold.
+    pub fn close_shutter(mut self) -> Result<Self, String> {
+        if matches!(self.frame.pixels, FramePixels::Raw16(_)) {
+            return Err("a closed-shutter exposure needs radiance input".into());
+        }
+        self.response_scale = [0.; 3];
+        self.signal = signal_table(self.response_scale);
+        self.response = [[0; 256]; 3];
+        self.filtered = None;
+        self.closed = true;
+        Ok(self)
+    }
+    pub fn shutter_closed(&self) -> bool {
+        self.closed
     }
     /// Counts per unit of mosaic radiance: sensor counts = radiance × seconds /
     /// f_number² × analog_gain, with aperture_squared = f_number².
     fn mosaic_gain(&self) -> f64 {
-        mosaic_gain(self.exposure, self.aperture_squared)
+        if self.closed {
+            0.
+        } else {
+            mosaic_gain(self.exposure, self.aperture_squared)
+        }
     }
     pub fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         let response: Vec<u16> = self.response.iter().flatten().copied().collect();
@@ -295,6 +320,7 @@ impl ExposedFrame {
                     }
                     _ => [self.frame.width, self.frame.height],
                 }),
+                self.closed,
             ),
         )?
         .with_children(vec![self.frame.checkpoint()?])
@@ -312,6 +338,7 @@ impl ExposedFrame {
             focus_shift_mm,
             view,
             filtered,
+            closed,
         ): (
             Exposure,
             f64,
@@ -321,6 +348,7 @@ impl ExposedFrame {
             Option<f64>,
             Option<fujimod_emulator_imaging::scene::view::View>,
             Option<[usize; 2]>,
+            bool,
         ) = saved.decode("exposed-frame")?;
         if !exposure.seconds.is_finite()
             || exposure.seconds <= 0.
@@ -335,6 +363,7 @@ impl ExposedFrame {
             || focus_shift_mm.is_some_and(|v| !v.is_finite())
             || saved.children().len() != 1
             || saved.blobs().len() != usize::from(filtered.is_some())
+            || closed && (response.iter().any(|v| *v != 0) || response_scale != [0.; 3])
         {
             return Err("invalid exposed-frame checkpoint response or geometry".into());
         }
@@ -367,6 +396,7 @@ impl ExposedFrame {
             focus_shift_mm,
             view,
             filtered,
+            closed,
         })
     }
     #[inline]
@@ -507,7 +537,8 @@ impl ExposedFrame {
     }
     pub fn physical_state(&self) -> serde_json::Value {
         let mut state = serde_json::json!({"exposure":self.exposure,"aperture_squared":self.aperture_squared,
-            "white_luminance":self.frame.white_luminance,"focus_shift_mm":self.focus_shift_mm});
+            "white_luminance":self.frame.white_luminance,"focus_shift_mm":self.focus_shift_mm,
+            "shutter_closed":self.closed});
         if let Some(noise) = self.frame.noise {
             state["noise"] = serde_json::json!(noise);
         }
@@ -518,7 +549,7 @@ impl ExposedFrame {
         serde_json::json!({"frame":self.frame.fingerprint(),"exposure":self.exposure,
             "aperture_squared":self.aperture_squared,"color_sample_weights":self.color_sample_weights,
             "focus_shift_mm":self.focus_shift_mm,"view":self.view,"response_scale":self.response_scale,
-            "filtered":self.filtered.as_ref().map(|pixels|fujimod_emulator_devices::state::bytes(&pixels.materialize())),
+            "shutter_closed":self.closed,"filtered":self.filtered.as_ref().map(|pixels|fujimod_emulator_devices::state::bytes(&pixels.materialize())),
             "sample_dimensions":self.sample_dimensions(),
             "response":fujimod_emulator_devices::state::words16(&response)})
     }
@@ -623,6 +654,16 @@ mod tests {
         dark.white_luminance /= 2.;
         frames.lock().unwrap().set_frame(dark);
         assert_eq!(shot().sample(0, 0, [1, 1])[0], base);
+        // The same integration behind a closed shutter reads black and keeps
+        // its time through a checkpoint.
+        let closed = shot().close_shutter().unwrap();
+        assert_eq!(closed.sample(0, 0, [1, 1]), [0; 3]);
+        assert_eq!(closed.exposure.seconds, 0.002);
+        let restored = ExposedFrame::from_checkpoint(&closed.checkpoint().unwrap()).unwrap();
+        assert!(restored.shutter_closed());
+        assert_eq!(restored.exposure, closed.exposure);
+        assert_eq!(restored.sample(0, 0, [1, 1]), [0; 3]);
+        assert!(!closed.same_samples(&shot()));
     }
 }
 
