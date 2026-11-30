@@ -27,6 +27,24 @@ execute_process(
         "${GIT_EXECUTABLE}" apply --no-index ${DYNARMIC_PATCHES}
     WORKING_DIRECTORY "${DYNARMIC_SOURCE}"
     COMMAND_ERROR_IS_FATAL ANY)
+# The copy keeps the pinned sources' modification times, and the patch gives
+# the files it changes new ones. A file the previous patch changed and this
+# one does not would go back to its older time, and the build would keep the
+# objects compiled from the patched text. Mark such files as changed.
+set(DYNARMIC_PATCHED_LIST "${CMAKE_CURRENT_BINARY_DIR}/dynarmic-patched-files.txt")
+set(DYNARMIC_PREVIOUSLY_PATCHED "")
+if(EXISTS "${DYNARMIC_PATCHED_LIST}")
+    file(STRINGS "${DYNARMIC_PATCHED_LIST}" DYNARMIC_PREVIOUSLY_PATCHED)
+endif()
+file(STRINGS "${DYNARMIC_PATCHES}" DYNARMIC_PATCHED REGEX "^diff --git a/")
+list(TRANSFORM DYNARMIC_PATCHED REPLACE "^diff --git a/([^ ]+) .*$" "\\1")
+foreach(path IN LISTS DYNARMIC_PREVIOUSLY_PATCHED)
+    if(NOT path IN_LIST DYNARMIC_PATCHED)
+        file(TOUCH_NOCREATE "${DYNARMIC_SOURCE}/${path}")
+    endif()
+endforeach()
+list(JOIN DYNARMIC_PATCHED "\n" DYNARMIC_PATCHED_TEXT)
+file(WRITE "${DYNARMIC_PATCHED_LIST}" "${DYNARMIC_PATCHED_TEXT}\n")
 add_subdirectory("${DYNARMIC_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/dynarmic")
 
 add_library(dynarmic_ffi STATIC csrc/dynarmic_ffi.cpp)
