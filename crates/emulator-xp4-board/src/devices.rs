@@ -397,6 +397,8 @@ impl Devices {
         let id = self.models.len();
         self.models.push(Some(Box::new(model)));
         self.windows.extend(ranges.map(|(a, b)| (a, b, id)));
+        // The conversion tick in its own state.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn power_spi(
@@ -753,6 +755,8 @@ impl Devices {
         self.windows
             .extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
         self.models.push(Some(Box::new(model)));
+        // It never has a deadline.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn request_acknowledgment(&mut self, ticks: u64) -> Result<(), String> {
@@ -833,6 +837,8 @@ impl Devices {
         self.windows
             .extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
         self.models.push(Some(Box::new(model)));
+        // The running job's completion tick in its own state.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn jpeg_decoder(&mut self, wiring: &crate::definition::JpegDecoder) -> Result<(), String> {
@@ -852,6 +858,8 @@ impl Devices {
         let id = self.models.len();
         self.windows.push((lo, hi, id));
         self.models.push(Some(Box::new(model)));
+        // The running job's completion tick in its own state.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn still_engine(&mut self, wiring: &crate::definition::StillEngine) -> Result<(), String> {
@@ -976,6 +984,8 @@ impl Devices {
         self.windows
             .extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
         self.models.push(Some(Box::new(model)));
+        // The running job's completion tick in its own state.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn pl011_uart(&mut self, wiring: &crate::definition::Pl011Uart) -> Result<(), String> {
@@ -1011,6 +1021,8 @@ impl Devices {
         self.windows
             .extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
         self.models.push(Some(Box::new(model)));
+        // The running job's completion tick in its own state.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn mali_v61(
@@ -1044,6 +1056,8 @@ impl Devices {
         let id = self.models.len();
         self.windows.push((base, base + 4, id));
         self.models.push(Some(Box::new(model)));
+        // It never has a deadline; the host's presence flag does not change that.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn movdc(
@@ -1408,6 +1422,8 @@ impl Devices {
             fujimod_emulator_devices::keyed_io::KeyedIoGroup::new(base),
         )));
         self.windows.push((base, end, id));
+        // It never has a deadline.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn decompressor(&mut self, base: u64, irq: u32) -> Result<(), String> {
@@ -1427,6 +1443,8 @@ impl Devices {
             fujimod_emulator_devices::lz_osd::Decompressor::new(base, irq, high, None),
         )));
         self.windows.push((base, end, id));
+        // The pending job's due tick in its own state.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     /// The in-body stabilizer controller behind an SPI controller: its input
