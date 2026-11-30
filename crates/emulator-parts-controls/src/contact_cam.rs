@@ -153,29 +153,9 @@ impl ContactCam {
             self.state.release_due = None;
             self.set_run(cx, 0)?;
         }
-        let level = self.release_level();
-        if level
-            && !self.state.release_level
-            && self
-                .state
-                .drive
-                .is_some_and(|d| self.options.release_drives.contains(&d))
-        {
-            if self.state.release_due.is_some() {
-                return Err("contact cam release input during its release".into());
-            }
-            // A cam away from its latch has nothing to release: X-E2S card 62
-            // fired the release with the cam charged and pin 6 stayed closed.
-            if self.state.run >= self.latch() {
-                self.state.release_due = Some(
-                    now.checked_add(self.options.release_ticks)
-                        .ok_or("contact cam deadline overflow")?,
-                );
-            }
-        }
-        self.state.release_level = level;
         let drive = self.drive()?;
-        if drive != self.state.drive {
+        let entered = drive != self.state.drive;
+        if entered {
             if let Some(code) = drive
                 && code != self.options.run_drive
                 && !self.options.hold_drives.contains(&code)
@@ -187,6 +167,27 @@ impl ContactCam {
             self.state.drive = drive;
             self.state.since = now;
         }
+        // The release input is a held level: it releases the latch when it
+        // rises under a release drive, or when the drive enters one while it
+        // is held (X-E2S card 62: comparator 0 fired under drive 3 and pin 6
+        // opened 5 ms after drive 0). A cam away from its latch has nothing
+        // to release: card 62 fired it with the cam charged and pin 6 stayed
+        // closed.
+        let level = self.release_level();
+        if level
+            && (!self.state.release_level || entered)
+            && drive.is_some_and(|d| self.options.release_drives.contains(&d))
+            && self.state.run >= self.latch()
+        {
+            if self.state.release_due.is_some() {
+                return Err("contact cam release input during its release".into());
+            }
+            self.state.release_due = Some(
+                now.checked_add(self.options.release_ticks)
+                    .ok_or("contact cam deadline overflow")?,
+            );
+        }
+        self.state.release_level = level;
         Ok(())
     }
     fn decoded_checkpoint(

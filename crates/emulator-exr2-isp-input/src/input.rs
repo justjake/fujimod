@@ -662,14 +662,22 @@ impl ImageInput {
         let opened: Vec<usize> = (0..2).filter(|&i| after[i] && !before[i]).collect();
         if opened.is_empty()
             || !self.uses_sensor_clock()
-            || !self.options.clock.as_ref().is_some_and(|c| c.gate_start_edges)
+            || !self
+                .options
+                .clock
+                .as_ref()
+                .is_some_and(|c| c.gate_start_edges)
             || self.wiring.sensor.as_ref().is_none_or(|s| s.syncing())
         {
             return Ok(());
         }
         let now = cx.now();
         let index = {
-            let edges = self.wiring.edges.lock().map_err(|_| "phase edges poisoned")?;
+            let edges = self
+                .wiring
+                .edges
+                .lock()
+                .map_err(|_| "phase edges poisoned")?;
             edges.iter().flatten().map(|e| e.index).max().unwrap_or(0)
         }
         .checked_add(1)

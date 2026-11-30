@@ -33063,6 +33063,15 @@
               },
               "type": "array"
             },
+            "counts_per_tick": {
+              "description": "Channel clock counts per guest tick (1 when absent).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "initial_phase": {
               "format": "uint64",
               "minimum": 0,

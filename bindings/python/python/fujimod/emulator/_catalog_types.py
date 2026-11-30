@@ -6855,6 +6855,7 @@ class RunNativeDeviceInputsVariant26(TypedDict, total=False):
 class RunNativeDeviceInputsVariant27(TypedDict, total=False):
     capture_channel: NotRequired[int | None]
     counter_channels: Required[list[int]]
+    counts_per_tick: NotRequired[int | None]
     initial_phase: Required[int]
     kind: Required[Literal["exr2-pulse"]]
     quadrature: Required[bool]
