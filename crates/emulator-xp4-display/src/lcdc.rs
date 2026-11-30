@@ -26,7 +26,8 @@ pub struct Lcdc {
     video: Option<Video>,
     state: State,
     /// The rows behind `state.last_image`, as captured at its scanout. Host
-    /// memory only: equal rows compose to the same image, so it is reused.
+    /// memory only: equal rows compose to the same image, so it is reused,
+    /// whichever buffer they were read from.
     input: Option<(u32, u32, Vec<Snapshot>)>,
 }
 impl Lcdc {
@@ -128,12 +129,14 @@ impl Lcdc {
         };
         let captured = planes
             .iter()
-            .map(|plane| raster::capture(|a, n| cx.ram_bytes(a, n), *plane, width, height))
+            .map(|plane| raster::capture_into(|a, out| cx.ram_read(a, out), *plane, width, height))
             .collect::<Result<Vec<_>, _>>()?;
-        let unchanged = self
-            .input
-            .as_ref()
-            .is_some_and(|(w, h, rows)| (*w, *h) == (width, height) && *rows == captured);
+        // Rotating scanout buffers often hold the same rows.
+        let unchanged = self.input.as_ref().is_some_and(|(w, h, rows)| {
+            (*w, *h) == (width, height)
+                && rows.len() == captured.len()
+                && rows.iter().zip(&captured).all(|(a, b)| a.composes_like(b))
+        });
         let rgba = match &self.state.last_image {
             Some((_, _, image)) if unchanged => image.clone(),
             _ => {
@@ -593,6 +596,35 @@ mod tests {
         h.now = 320;
         d.advance(&mut Cx::new(&mut h, 0, 0, 0));
         assert_eq!(h.images[3], h.images[2]);
+    }
+    #[test]
+    fn a_rotated_buffer_with_the_same_rows_reuses_the_image() {
+        let (mut d, mut h) = picture();
+        h.now = 80;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        // The guest flips to a second buffer holding the same pixels.
+        let pixels = h.ram[16..24].to_vec();
+        h.ram[32..40].copy_from_slice(&pixels);
+        for offset in [0x44, 0x4c] {
+            write(&mut d, &mut h, 0, offset, 32);
+        }
+        h.now = 160;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images[1], h.images[0]);
+        assert_eq!(h.outputs.last().unwrap()["source"], "0x20");
+        h.ram[32] = 44;
+        h.now = 240;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images[2].sequence, 2);
+        assert_ne!(h.images[2].rgba, h.images[0].rgba);
+        // Back to the first buffer, still unchanged since the first frame.
+        for offset in [0x44, 0x4c] {
+            write(&mut d, &mut h, 0, offset, 16);
+        }
+        h.now = 320;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images[3].sequence, 3);
+        assert_eq!(h.images[3].rgba, h.images[0].rgba);
     }
     #[test]
     fn unknown_layers_and_picture_modes_refuse() {

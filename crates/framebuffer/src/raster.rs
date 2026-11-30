@@ -80,6 +80,17 @@ impl Snapshot {
     fn rows(&self) -> impl Iterator<Item = &[u8]> {
         self.pixels.chunks_exact(self.row_bytes.max(1))
     }
+    /// Whether both snapshots compose to the same pixels: the same geometry,
+    /// format and captured bytes, wherever in memory the rows were read.
+    pub fn composes_like(&self, other: &Self) -> bool {
+        let unplaced = |s: &Self| Plane {
+            address: 0,
+            ..s.plane
+        };
+        unplaced(self) == unplaced(other)
+            && self.row_bytes == other.row_bytes
+            && self.pixels == other.pixels
+    }
 }
 pub fn capture(
     mut read: impl FnMut(u64, usize) -> Result<Vec<u8>, String>,
@@ -499,5 +510,49 @@ mod tests {
         let mut rgba = [10, 20, 30, 0, 30, 40, 50, 0];
         composite_snapshot(&captured, 1, 2, &mut rgba).unwrap();
         assert_eq!(rgba, [90, 30, 15, 255, 45, 80, 47, 255]);
+    }
+
+    #[test]
+    fn snapshots_compose_alike_wherever_their_rows_were_read() {
+        let plane = Plane {
+            address: 0,
+            stride: 4,
+            source_x: 0,
+            source_y: 0,
+            source_width: 1,
+            source_height: 1,
+            sampling: None,
+            work_x: 0,
+            work_y: 0,
+            work_width: 1,
+            work_height: 1,
+            order: PixelOrder::Bgra,
+            alpha: Alpha::Straight,
+        };
+        let memory = [15, 30, 90, 255, 15, 30, 90, 255, 15, 30, 91, 255];
+        let at = |address| {
+            let plane = Plane { address, ..plane };
+            capture_into(
+                |at, out| {
+                    out.copy_from_slice(&memory[at as usize..][..out.len()]);
+                    Ok(())
+                },
+                plane,
+                1,
+                1,
+            )
+            .unwrap()
+        };
+        assert!(at(0) != at(4));
+        assert!(at(0).composes_like(&at(4)));
+        assert!(!at(4).composes_like(&at(8)));
+        let other_order = Snapshot {
+            plane: Plane {
+                order: PixelOrder::Rgba,
+                ..at(0).plane
+            },
+            ..at(0)
+        };
+        assert!(!at(0).composes_like(&other_order));
     }
 }
