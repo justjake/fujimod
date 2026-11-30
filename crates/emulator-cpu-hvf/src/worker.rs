@@ -216,9 +216,51 @@ const SYSTEM: &[u16] = &[
     0xc080, 0xc082, 0xc100, 0xc101, 0xc102, 0xc200, 0xc201, 0xc208, 0xc288, 0xc289, 0xc290, 0xc300,
     0xc3a0, 0xc510, 0xc518, 0xc600, 0xc681, 0xc684, 0xc708, 0xd000, 0xde82, 0xde83, 0xe208,
 ];
+/// A Mach scheduling policy owned by the vCPU thread. Multicast peers
+/// need overlapping host execution to make progress through shared memory.
+struct RealtimeCohortWorker(u32);
+
+impl RealtimeCohortWorker {
+    fn enter(timebase: ffi::MachTimebaseInfo) -> Option<Self> {
+        let thread = unsafe { ffi::pthread_mach_thread_np(ffi::pthread_self()) };
+        // Reserve one native window with room for its entry and exit work.
+        let computation = u32::try_from(mach_deadline(0, 200_000, timebase)).ok()?;
+        let constraint = u32::try_from(mach_deadline(0, 300_000, timebase)).ok()?;
+        let policy = ffi::MachTimeConstraintPolicy {
+            period: 0,
+            computation,
+            constraint,
+            preemptible: 1,
+        };
+        let status = unsafe {
+            ffi::thread_policy_set(
+                thread,
+                ffi::THREAD_TIME_CONSTRAINT_POLICY,
+                std::ptr::from_ref(&policy).cast(),
+                (size_of::<ffi::MachTimeConstraintPolicy>() / size_of::<std::ffi::c_int>()) as u32,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        Some(Self(thread))
+    }
+}
+
+impl Drop for RealtimeCohortWorker {
+    fn drop(&mut self) {
+        unsafe {
+            ffi::thread_policy_set(self.0, ffi::THREAD_STANDARD_POLICY, std::ptr::null(), 0);
+            // The time-constraint policy clears the thread's QoS class.
+            ffi::pthread_set_qos_class_self_np(ffi::QOS_CLASS_USER_INTERACTIVE, 0);
+        }
+    }
+}
+
 pub struct NativeCohort {
     pub start: Arc<RunStart>,
     members: Mutex<Vec<u64>>,
+    reservation_unavailable: AtomicBool,
 }
 
 impl NativeCohort {
@@ -226,6 +268,7 @@ impl NativeCohort {
         Self {
             start,
             members: Mutex::new(Vec::new()),
+            reservation_unavailable: AtomicBool::new(false),
         }
     }
 
@@ -748,6 +791,7 @@ struct Processor {
     interrupts: [bool; 2],
     fast_windows: Vec<FastWindow>,
     timebase: ffi::MachTimebaseInfo,
+    cohort_reservation: Option<RealtimeCohortWorker>,
     /// Upper bound on the count a guest could have read in a previous run.
     virtual_counter_floor: u64,
     reply: mpsc::SyncSender<Result<Value, String>>,
@@ -833,6 +877,7 @@ impl Processor {
             interrupts: [false; 2],
             fast_windows: Vec::new(),
             timebase,
+            cohort_reservation: None,
             virtual_counter_floor: 0,
             reply,
             fast_read_histogram: std::cell::RefCell::new(
@@ -2060,8 +2105,21 @@ impl Processor {
             .interactive_time_scale_override
             .unwrap_or(window_scale);
         self.disable_single_step()?;
-        if let Some(start) = &start {
-            start.start.arrive();
+        if let Some(cohort) = &start {
+            if self.cohort_reservation.is_none() {
+                self.cohort_reservation = RealtimeCohortWorker::enter(self.timebase);
+            }
+            if self.cohort_reservation.is_none() {
+                cohort
+                    .reservation_unavailable
+                    .store(true, Ordering::Release);
+            }
+            cohort.start.arrive();
+            // A partially reserved group would let the promoted workers
+            // run ahead of peers with ordinary scheduling.
+            if cohort.reservation_unavailable.load(Ordering::Acquire) {
+                self.cohort_reservation = None;
+            }
         }
         let mut virtual_counter_offset = match (clock, counters) {
             (Some(clock), Some(counters)) => Some(self.anchor_virtual_counter(clock, counters)?),
@@ -2211,6 +2269,7 @@ impl Processor {
                     self.poll = None;
                     if let Some(cohort) = &start {
                         cohort.close()?;
+                        self.cohort_reservation = None;
                     }
                     self.send_event(events, event, "HVF trap owner disconnected")?;
                     let handled = self.paused(commands)?;
@@ -2369,7 +2428,18 @@ pub fn serve(
         }
     };
     let _ = ready.send(Ok(p.cpu));
-    while let Ok(op) = handoff_recv(&commands) {
+    loop {
+        // A reserved worker may reuse its reservation for the next cohort.
+        // Block in the channel so it consumes no reservation while idle.
+        let op = if p.cohort_reservation.is_some() {
+            commands.recv()
+        } else {
+            handoff_recv(&commands)
+        };
+        let Ok(op) = op else { break };
+        if !matches!(&op, Op::Run(_, ExecutionPolicy::Interactive, _, Some(_))) {
+            p.cohort_reservation = None;
+        }
         match op {
             Op::Shutdown => {
                 let _ = p.reply.send(Ok(Value::Empty));
