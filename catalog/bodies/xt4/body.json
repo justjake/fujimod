@@ -219,6 +219,16 @@
         },
         "jedec_id": 1727276
       },
+      "xp4_storage_dma_audio": {
+        "basis": "X-T4 2.12 in movie mode (STILL/MOVIE switch, pad 9.6 low) starts storage DMA channel 4 from the serial audio port 0 receive FIFO 0xfff4f000 into RAM in 0x1680-byte blocks (5760 bytes) on a linked descriptor list (+0x24 bit 0), and channel 8 sends a ring of the same block size to serial audio port 1 (0xfff78004): the X-T3 5.11 movie sound scheme (channel 7 is its playback send). Without this declaration channel 4 refuses its start (Unsupported XP4 DMA extent/repeat) about 120M instructions after the switch. With it the emulated camera stays in movie mode and both rings cycle. The byte rate is the X-T3's (48 kHz, two 32-bit slots, 384000 bytes/s) and the end-of-list interrupt is its driver's; neither is measured on the X-T4.",
+        "channels": [
+          4,
+          7,
+          8
+        ],
+        "bytes_per_second": 384000,
+        "irq_at_end": true
+      },
       "gpio_interrupts": {
         "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link.",
         "routes": [
@@ -350,16 +360,6 @@
       "temperature_input": {
         "basis": "Declared catalog input.",
         "millicelsius": 25000
-      },
-      "xp4_storage_dma_audio": {
-        "basis": "X-T4 2.12 in movie mode (STILL/MOVIE switch, pad 9.6 low) starts storage DMA channel 4 from the serial audio port 0 receive FIFO 0xfff4f000 into RAM in 0x1680-byte blocks (5760 bytes) on a linked descriptor list (+0x24 bit 0), and channel 8 sends a ring of the same block size to serial audio port 1 (0xfff78004): the X-T3 5.11 movie sound scheme (channel 7 is its playback send). Without this declaration channel 4 refuses its start (Unsupported XP4 DMA extent/repeat) about 120M instructions after the switch. With it the emulated camera stays in movie mode and both rings cycle. The byte rate is the X-T3's (48 kHz, two 32-bit slots, 384000 bytes/s) and the end-of-list interrupt is its driver's; neither is measured on the X-T4.",
-        "channels": [
-          4,
-          7,
-          8
-        ],
-        "bytes_per_second": 384000,
-        "irq_at_end": true
       }
     },
     "inputs": {
