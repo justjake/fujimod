@@ -1264,6 +1264,35 @@ fn exr2_construction_connects_the_declared_sensor_to_a_physical_scene() {
 }
 
 #[test]
+fn exr2_construction_declares_the_xe2s_still_chain() {
+    let prepared = prepare("xe2s-111", &[]).unwrap();
+    let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
+    for output in ["image_output_0", "image_output_1"] {
+        assert_eq!(&model(&prepared, output)["memory_outputs"], readback);
+    }
+    let stream = &model(&prepared, "peripheral_29_warp")["stream"];
+    assert_eq!(
+        &model(&prepared, "peripheral_31_jpeg_encoder")["stream"],
+        stream
+    );
+    let wires = &prepared.devices_value["wires"];
+    assert_eq!(wires[readback.as_str().unwrap()], "memory-outputs");
+    assert_eq!(wires[stream.as_str().unwrap()], "stream");
+    for (name, line) in [
+        ("peripheral_26_prefilter", 49),
+        ("peripheral_27_raw_statistics", 50),
+        ("peripheral_28_still_processor", 61),
+        ("image_combination", 68),
+    ] {
+        assert_eq!(model(&prepared, name)["irq"]["line"], line, "{name}");
+    }
+    assert_eq!(
+        model(&prepared, "peripheral_28_still_processor")["options"]["cfa"],
+        model(&prepared, "peripheral_13_image_input")["options"]["cfa"]
+    );
+}
+
+#[test]
 fn exr2_construction_answers_its_face_detector_with_declared_results() {
     use fujimod_catalog_run_inputs::RunFaceResultProfile;
     let face = |profile: Option<RunFaceResultProfile>| {
