@@ -1719,9 +1719,11 @@ impl Bus {
             value["state"] = w.device.save();
             value
         }).collect();
-        self.state_with_devices(Value::Array(devices))
+        let mut state = self.observation();
+        state["devices"] = Value::Array(devices);
+        state
     }
-    fn state_with_devices(&self, devices: Value) -> Value {
+    pub(super) fn observation(&self) -> Value {
         let mut frontier = self
             .unknown
             .iter()
@@ -1735,11 +1737,9 @@ impl Bus {
             })
             .collect::<Vec<_>>();
         frontier.sort_by_key(|r| r["first"].as_u64().unwrap());
-        let mut state = json!({"mode":self.mode.name(),
+        json!({"mode":self.mode.name(),
             "unmodeled":self.unknown.iter().filter(|(site,_)|site.kind=="unmodeled-mmio").map(|(site,r)|json!({"address":site.address,"pc":site.pc,"reads":r.reads,"writes":r.writes,"sizes":r.sizes,"cpus":r.cpus,"values":r.values,"values_omitted":r.values_omitted,"reasons":r.reasons})).collect::<Vec<_>>(),"discovery_shadow":self.shadow.iter().collect::<Vec<_>>(),
-            "continue_refusals":self.continue_refusals,"frontier":frontier});
-        state["devices"] = devices;
-        state
+            "continue_refusals":self.continue_refusals,"frontier":frontier})
     }
     pub fn finish(&mut self) -> Result<(), String> {
         self.pass = None;

@@ -111,6 +111,17 @@ impl Board {
         self.execution_observation(false)
     }
 
+    /// Execution and bus diagnostics for periodic status reporting.
+    /// Keep the same device observation dependencies as a full board report.
+    pub fn status_observation(&self) -> Result<serde_json::Value, String> {
+        let mut observation = self.execution_observation(false)?;
+        let state = self.state.try_borrow().map_err(|_| "board is executing")?;
+        self.track_all_devices(&state.bus);
+        observation["bus"] = state.bus.observation();
+        observation["discovery_callee_stubs"] = self.discovery_callee_stubs();
+        Ok(observation)
+    }
+
     pub fn inspect_device<T: Device, R>(
         &self,
         id: usize,
