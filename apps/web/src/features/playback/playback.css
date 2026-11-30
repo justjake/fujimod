@@ -502,6 +502,86 @@
   transform: translateY(1px);
 }
 
+/* Phones: the camera controls sit directly under the screen in a compact
+   deck (D-pad left, dials and keys right), so screen and controls share the
+   first view; the hint grid follows below. */
+@media (max-width: 640px) {
+  .playback-page .pb-lockup {
+    gap: 12px;
+  }
+  .playback-page .pb-screen-col {
+    display: contents;
+  }
+  .playback-page .pb-bezel {
+    order: 1;
+    flex: 1 1 100%;
+    padding: 8px;
+  }
+  .playback-page .pb-controls {
+    order: 2;
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'pad top'
+      'pad rear'
+      'pad qfn'
+      'pad bottom';
+    align-items: center;
+    gap: 6px 10px;
+    padding: 12px;
+    border-radius: 12px;
+  }
+  .playback-page .pb-hint {
+    order: 3;
+    flex: 1 1 100%;
+  }
+  .playback-page .pb-controls > :nth-child(1) {
+    grid-area: top;
+  }
+  .playback-page .pb-controls > :nth-child(2) {
+    grid-area: rear;
+  }
+  .playback-page .pb-controls > :nth-child(3) {
+    grid-area: qfn;
+  }
+  .playback-page .pb-controls > .pad {
+    grid-area: pad;
+    zoom: 0.8;
+  }
+  .playback-page .pb-controls > :nth-child(5) {
+    grid-area: bottom;
+  }
+  .playback-page .pb-controls .ctl-row {
+    flex-wrap: nowrap;
+    justify-content: center !important;
+    gap: 8px !important;
+  }
+  .playback-page .pb-controls .key,
+  .playback-page .pb-controls .key.small {
+    width: 42px;
+    height: 42px;
+    font-size: 11px;
+  }
+  .playback-page .pb-controls .dial-face button {
+    width: 34px;
+    height: 32px;
+    font-size: 15px;
+  }
+  .playback-page .pb-controls .dial-face button.push {
+    width: 44px;
+    font-size: 10px;
+  }
+  .playback-page .pb-controls .ctl-label {
+    font-size: 9.5px;
+    letter-spacing: 1px;
+    margin-top: 3px;
+  }
+  .playback-page .pb-controls .ctl-row:first-child .dial:not(:first-child) .ctl-label {
+    display: none;
+  }
+}
+
 @keyframes pbTourGlow {
   0%,
   100% {
@@ -763,6 +843,12 @@
   font-size: 18px;
   margin: 0 0 12px;
   letter-spacing: -0.01em;
+}
+
+.playback-page .pb-notes-lead {
+  margin: -4px 0 12px;
+  font-size: 13px;
+  color: var(--pb-muted);
 }
 
 .playback-page .pb-notes table + h2 {
@@ -1080,18 +1166,35 @@
   background: #1b1b1b;
   overflow: hidden;
 }
+/* Frame numbers on burst and reject grid thumbnails: a dark plate keeps
+   them legible on bright frames (snow, sand, sky). */
+.pb-screen .fnum {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.62);
+  font-size: 15px;
+  line-height: 20px;
+  white-space: nowrap;
+}
 .pb-screen .toast {
   position: absolute;
   left: 50%;
-  bottom: 52px;
+  /* Over the screen's own key-hint footer, so menu rows and thumbnails stay visible. */
+  bottom: 8px;
   transform: translate(-50%, 8px);
-  background: rgba(20, 20, 22, 0.92);
+  background: rgba(20, 20, 22, 0.97);
   border: 1px solid #3c3c3c;
   border-radius: 5px;
   padding: 6px 14px;
-  font-size: 16px;
+  font-size: 15px;
   letter-spacing: 0.2px;
-  max-width: 520px;
+  max-width: calc(100% - 32px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
   z-index: 50;
   opacity: 0;
