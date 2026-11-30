@@ -10,25 +10,43 @@ load_firmware = true
 # is the same either way; FUJIMOD_MPROFILE_INSTRUCTIONS in the environment turns it off.
 mprofile_block_execution = true
 
+# DRAM: four channels, declared as the loader's region table lists them. The loader stream
+# (stream-001402bc, at 0x881000) holds (base, size) pairs at 0xa10b08: 0 + 0x80000000,
+# 0x80000000 + 0x70000000, 0x100000000 + 0x80000000 and 0x180000000 + 0x80000000, with the
+# populated-channel mask 0xf (all four) at 0xa10b04; its walk 0x91c45c tests the mask (0x91c474)
+# and clips each region at 0xf0000000 (0x91c480), as the X-M5 and X-T5 loaders do. The main
+# firmware's table at 0x19e1a00 gives the same pairs. Channel 1 ends at the 0xf0000000 device
+# window (2 GiB behind it is a guess); installed capacity is not measured on a body.
+# Seen used: the pool mapper 0x157c410(0x20f, 0xdb, 0x80010000, 1) places 0x1b60000 bytes at
+# 0x80010000, which 0x9c8a0 cleans with DC CIVAC; the detection task's work memory
+# 0xeb000000 + 0x1400000 (0x3041cb8, stills) and 0xa8001000 + 0x1400000 (0x3091df8,
+# "recmvGetAiDetectMemArea", movie modes), both zero-filled by 0x30cfab0; a full shutter press
+# sends the still RAW frame (about 204 MB) to 0x1738171c0.
 [[ram]]
 base = 0
-size = 0x40000000 # Stock low Normal map; cfg0x7508000, frames0x8473000, RTOS pools.
+size = 0x80000000
 dram = true
 
-# Linux DRAM366MiB plus virtio/IPC/shared arenas through0x68000000.
-# 0x30c86b0 gives the explicit subranges; all SoC devices remain at0xfa/0xff.
 [[ram]]
-base = 0x40000000
-size = 0x28000000
+base = 0x80000000
+size = 0x70000000
 dram = true
 
-# The first DRAM region ends at 0xa8000000 on this body. The stock bus-drain helper 0x15b0d14
-# (run by every core after the 4-core barrier 0x15b0d7c) makes one discarded read per mask bit:
-# 0x1d46b88, 0xa8000000, 0x100000000, 0x180000000. Bit 1 is the end of the first region, as
-# 0x80000000 is on the X-H2S, 0x60000000 on the X-T5 and 0x68000000 on the X100VI; the drain
-# peripheral answers there. Seen in a run: the pool mapper 0x157c410(0x20f, 0xdb, 0x80010000, 1)
-# places 0x1b60000 bytes at 0x80010000, and 0x9c8a0 then cleans that range with DC CIVAC, which
-# needs RAM behind it. Installed capacity above 0xa8000000 is not measured.
+[[ram]]
+base = 0x100000000
+size = 0x80000000
+dram = true
+
+[[ram]]
+base = 0x180000000
+size = 0x80000000
+dram = true
+
+# Open: during a still capture the drain read of 0x100000000 (0x15b0b30) takes an exception on
+# core 0 (firmware's saved context at 0xeea30: type 2, ELR 0x9eda0, x0 0x100000000) and the
+# system tick stops, with a device window there and with memory there alike. The emulator
+# injects nothing, so the guest's own translation does not cover that address at that moment.
+
 # DRAM type in the boot hand-off block. The kernel entry copies 0x5ec bytes of hand-off data
 # from 0x18fd0 to 0xeeeb0 (0x9c308 -> 0x9cd2c); its last word, 0x195b0 -> 0xef490, is the DRAM
 # type the main firmware stores in its training record at the end of the serial flash
@@ -44,12 +62,6 @@ dram = true
 # it. Read from a GFX100RF 1.12 body in service mode: 0xef48c holds 0x2c5b1b, the JEDEC identity
 # of its serial NOR, and 0xef490 holds 0xff, the value preloaded here.
 
-# The DRAM limit and the three bus-drain ports come from catalog/bodies/gfx100rf/body.json.
-
-[[ram]]
-base = 0x68000000
-size = 0x40000000
-dram = true
 
 # DDR PHY register and firmware space, two PHYs of 0x1a0000 bytes (the X-T5 runner gives its DDR
 # PHY RAM the same extents: "DDR PHY register/firmware space").
@@ -73,36 +85,6 @@ size = 0x100000
 [[ram]]
 base = 0xff800000
 size = 0x40000
-
-# DRAM channels: the table at 0x19e1a00 (base, size pairs) gives 0 + 0x80000000,
-# 0x80000000 + 0x70000000, 0x100000000 + 0x80000000 and 0x180000000 + 0x80000000. The bus-drain
-# words (0x15b0d14) are the starts of the last two and 0xa8000000, which lies inside the second.
-# Everything up to 0xa8000000 is the [dram] table's region; the rest is declared here.
-#
-# 0xa8000000..0xf0000000, the rest of the second channel. Seen used: the detection task's work
-# memory 0xeb000000 + 0x1400000 (0x3041cb8, stills) and 0xa8001000 + 0x1400000 (0x3091df8,
-# "recmvGetAiDetectMemArea", movie modes), both zero-filled by 0x30cfab0. The drain word
-# 0xa8000000 is ordinary memory.
-[[ram]]
-base = 0xa8000000
-size = 0x48000000
-dram = true
-
-# Channels at 0x100000000 and 0x180000000. A full shutter press sends the still RAW frame
-# (about 204 MB) to 0x1738171c0. The drain words at their starts are ordinary memory.
-# Open: during a still capture the drain read of 0x100000000 (0x15b0b30) takes an exception on
-# core 0 (firmware's saved context at 0xeea30: type 2, ELR 0x9eda0, x0 0x100000000) and the
-# system tick stops, with a device window there and with memory there alike. The emulator
-# injects nothing, so the guest's own translation does not cover that address at that moment.
-[[ram]]
-base = 0x100000000
-size = 0x80000000
-dram = true
-
-[[ram]]
-base = 0x180000000
-size = 0x80000000
-dram = true
 
 # The bus-drain helper 0x15b0d14 (mask in w0, the X100VI and X-T5 shape) calls the word reader
 # 0x9eda0 on 0xa8000000 (bit 1), 0x100000000 (bit 2) and 0x180000000 (bit 3) and discards the
