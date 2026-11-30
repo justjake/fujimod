@@ -24,30 +24,31 @@ type Model = Option<Box<dyn Device>>;
 /// while every CPU is stopped and recovers it before observing the bus.
 pub(super) struct DeviceSlot {
     pub(super) board: Model,
-    pub(super) worker: Arc<WorkerDevice>,
+    pub(super) worker: Arc<Mutex<WorkerDevice>>,
 }
 pub(super) struct WorkerDevice {
-    pub(super) model: Mutex<Model>,
-    touched: AtomicBool,
+    model: Model,
+    touched: bool,
 }
 impl DeviceSlot {
     pub(super) fn new(model: Box<dyn Device>) -> Self {
         Self {
             board: Some(model),
-            worker: Arc::new(WorkerDevice {
-                model: Mutex::new(None),
-                touched: AtomicBool::new(false),
-            }),
+            worker: Arc::new(Mutex::new(WorkerDevice {
+                model: None,
+                touched: false,
+            })),
         }
     }
     pub(super) fn lend(&mut self) {
-        let mut slot = self.worker.model.lock().unwrap();
-        debug_assert!(slot.is_none());
-        *slot = self.board.take();
+        let mut slot = self.worker.lock().unwrap();
+        debug_assert!(slot.model.is_none());
+        slot.model = self.board.take();
     }
     pub(super) fn recover(&mut self) -> bool {
-        self.board = self.worker.model.lock().unwrap().take();
-        self.worker.touched.swap(false, Ordering::Relaxed)
+        let mut slot = self.worker.lock().unwrap();
+        self.board = slot.model.take();
+        std::mem::take(&mut slot.touched)
     }
 }
 impl std::ops::Deref for DeviceSlot {
@@ -69,7 +70,7 @@ impl std::ops::DerefMut for DeviceSlot {
 pub(super) struct Route {
     pub(super) mapping: Mapping,
     pub(super) id: usize,
-    pub(super) target: Arc<WorkerDevice>,
+    pub(super) target: Arc<Mutex<WorkerDevice>>,
 }
 #[derive(Default)]
 pub(super) struct WindowServices {
@@ -390,13 +391,14 @@ impl SharedMmio for Port {
             .find(|r| r.mapping.base <= address && end <= r.mapping.base + r.mapping.size)?;
         let window = self.services.current.read().unwrap();
         let window = window.as_ref()?;
-        let mut model = route.target.model.lock().unwrap();
+        let mut slot = route.target.lock().unwrap();
+        let WorkerDevice { model, touched } = &mut *slot;
         let model = model.as_deref_mut()?;
         if !matches!(size, 1 | 2 | 4 | 8) {
             return Some(Err("invalid worker MMIO access width".into()));
         }
         let mask = u64::MAX >> (64 - size * 8);
-        route.target.touched.store(true, Ordering::Relaxed);
+        *touched = true;
         while let Some((at, token)) = window.take_due(route.id, tick) {
             let mut host = AccessHost {
                 tick: at,
