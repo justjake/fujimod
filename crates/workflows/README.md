@@ -196,6 +196,10 @@ bytes of each requested page. The caller supplies the stock register reader
 `(page, output, event_mode, timeout)` and code checks that pin it; they are
 verified with the payload's checks before any callback is published. The
 `flash_backup` example reads them with `--execute --spare=REQUEST`.
+`flash::read_pages` reads the corrected main bytes of each requested page with
+one stock page-reader call per page and returns the pages whose call reported
+an ECC failure, so an erased neighbor in a burst cannot flag them. The example
+reads them with `--execute --pages=REQUEST`.
 
 JavaScript exposes `Session.prepareServiceSession`, `backupFlash` and
 `dumpState`; each holds the session lease for the complete workflow, including
