@@ -1494,6 +1494,46 @@ pub struct Xp4StillDevelop {
     /// subtracts the pedestal; absent, the statistics model's own count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statistics_cell_samples: Option<u32>,
+    /// Samples each colour statistics cell sums while the sensor reads out
+    /// the still picture (the shutter line of `sensor_exposure` is 0 or 1);
+    /// absent, `statistics_cell_samples`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still_statistics_cell_samples: Option<u32>,
+    /// How the sensor's registers set the exposure the read-out and the
+    /// metering statistics see; absent, the X-T5 gain-only law.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor_exposure: Option<Xp4SensorExposure>,
+    /// Level per sample of the optical-black statistics blocks the input
+    /// buffer writes at every frame (the firmware measures the still
+    /// read-out's black from them); absent, none are written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optical_black_level: Option<u32>,
+}
+
+/// How a still develop's sensor registers set its exposure: a frame of a
+/// known readout exposes its length less the shutter line, at the analog gain
+/// 4095 / (4095 - code); a frame whose shutter line is 0 or 1 is the still
+/// read-out, which the mechanical shutter times.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4SensorExposure"))]
+pub struct Xp4SensorExposure {
+    /// Register of the 12-bit gain code's bits 7..0 (the next holds bits 11..8).
+    pub gain_register: u16,
+    /// Register of the shutter line's low byte (the next holds the high byte).
+    pub shutter_register: u16,
+    /// Register whose value selects the readout.
+    pub readout_register: u16,
+    /// Frame length in lines of each known readout: [readout value, lines].
+    pub readout_lines: Vec<[u32; 2]>,
+    /// Exposed lines that integrate as long as the reference exposure.
+    pub reference_lines: u32,
+    /// Register the firmware writes when it programs the sensor; before it
+    /// has, a zero shutter line isn't a still read-out.
+    pub programmed_register: u16,
+    /// The still read-out's exposure in thousandths of the last live frame's.
+    pub still_permille: u32,
 }
 
 impl Xp4StillDevelop {
@@ -1512,6 +1552,22 @@ impl Xp4StillDevelop {
             || self.statistics_cell_samples.is_some_and(|n| n < 9)
         {
             return Err("XP4 still develop sensor levels and cell samples must be positive".into());
+        }
+        if self.still_statistics_cell_samples.is_some_and(|n| n < 9)
+            || self.optical_black_level == Some(0)
+        {
+            return Err("XP4 still develop still cells and optical black must be positive".into());
+        }
+        if let Some(law) = &self.sensor_exposure
+            && (law.readout_lines.is_empty()
+                || law
+                    .readout_lines
+                    .iter()
+                    .any(|&[mode, lines]| mode > 0xff || lines == 0)
+                || law.reference_lines == 0
+                || law.still_permille == 0)
+        {
+            return Err("XP4 sensor exposure needs readouts of 8-bit values and positive lines, reference lines and still exposure".into());
         }
         Ok(())
     }
