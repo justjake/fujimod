@@ -135,9 +135,9 @@ impl Board {
                 .mprofile
                 .iter()
                 .map(|profile| {
-                    profile
-                        .as_ref()
-                        .map_or(Ok(clock), |profile| profile.lock().window_clock(now))
+                    profile.as_ref().map_or(Ok(clock), |profile| {
+                        profile.lock().window_clock(now, native_time_scale)
+                    })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let mut epoch = interactive::Epoch::new(
