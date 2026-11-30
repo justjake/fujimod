@@ -31,7 +31,7 @@ test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and dispos
   try {
     expect(host.querySelector('h1')?.textContent).toBe('Fujimod Playback Demo');
     expect(host.querySelectorAll('.pb-hint .hs').length).toBe(12);
-    expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0409');
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
 
     // Open library with rear dial left button
     const rlButton = host.querySelector<HTMLButtonElement>('button[data-k="rl"]');
@@ -55,4 +55,70 @@ test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and dispos
     host.remove();
   }
   expect(host.childNodes.length).toBe(0);
+});
+
+test('Clickable hint bar and guided tour drive controls, pulse buttons, and track progress', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PlaybackDemo />, host);
+  flush();
+
+  try {
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('0/7');
+    expect(host.querySelector('.pb-tour-bar')).toBeTruthy();
+    // Opening on single photo 100-0378: step 1 highlights ▶ to reach the otter burst
+    expect(host.querySelectorAll('.pb-controls button.tour-target').length).toBe(1);
+    expect(host.querySelector('.pb-controls button[data-k="right"]')?.className).toContain(
+      'tour-target',
+    );
+
+    // Step right via hint bar onto the otter burst -> highlight shifts to ▲
+    const lrHint = host.querySelector<HTMLButtonElement>('.pb-hint button[data-h="lr"]');
+    lrHint?.click();
+    flush();
+    expect(host.querySelector('.pb-controls button[data-k="up"]')?.className).toContain(
+      'tour-target',
+    );
+
+    // Clicking ▲ ▼ hint opens the burst strip, pulses the up button, updates prompt, and checks off step 1
+    const udHint = host.querySelector<HTMLButtonElement>('.pb-hint button[data-h="ud"]');
+    expect(udHint?.disabled).toBe(false);
+    udHint?.click();
+    flush();
+    expect(host.querySelector('.pb-screen .strip')?.textContent).toContain('AF-L COMPARE');
+    expect(host.querySelector('.pb-controls button[data-k="up"]')?.className).toContain(
+      'is-pulsed',
+    );
+    expect(host.querySelector('.pb-tour-prompt')?.textContent).toContain('Strip open');
+    expect(host.querySelector('.pb-controls button[data-k="right"]')?.className).toContain(
+      'tour-target',
+    );
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('1/7');
+
+    // Clicking AF-L hint opens Compare and advances tour progress to 2/7
+    const aflHint = host.querySelector<HTMLButtonElement>('.pb-hint button[data-h="afl"]');
+    aflHint?.click();
+    flush();
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('COMPARE');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('2/7');
+
+    // First soft-reject shows one-time contextual toast
+    const eraseBtn = host.querySelector<HTMLButtonElement>('.pb-controls button[data-k="erase"]');
+    eraseBtn?.click();
+    flush();
+    expect(host.querySelector('.pb-screen .toast')?.textContent).toContain('SOFT-REJECTED');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('3/7');
+
+    // Dismissing the tour collapses the bar while keeping header toggle
+    const closeBtn = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close guided tour"]',
+    );
+    closeBtn?.click();
+    flush();
+    expect(host.querySelector('.pb-tour-bar')).toBeNull();
+    expect(host.querySelector('.pb-tour-toggle')?.getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    dispose();
+    host.remove();
+  }
 });
