@@ -151,12 +151,10 @@ impl Board {
             state.parallel = Some(epoch);
             #[cfg(not(target_os = "emscripten"))]
             {
-                // Keep clock writes and gated accesses on the board bus so
-                // they share the ordinary dispatch order and fault ledger.
                 host_devices = state.bus.loop_window()
-                    && !state.bus.has_clock_gates()
                     && state.device_guard.is_none()
-                    && !state.memory.watching_writes();
+                    && !state.memory.watching_writes()
+                    && state.bus.try_lend_worker_devices();
                 if host_devices {
                     self.window_services.begin(
                         state.memory.dma_view(),
@@ -165,7 +163,6 @@ impl Board {
                         state.timeline.device_events_through(end),
                         &state.mprofile,
                     );
-                    state.bus.lend_worker_devices();
                 }
             }
         }
