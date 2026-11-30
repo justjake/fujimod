@@ -1237,6 +1237,12 @@ impl CoreShared {
         }
     }
 
+    fn batch_access_progress(&self) -> Option<u64> {
+        let remaining = unsafe { ffi::dynarmic_access_ticks_remaining(self.inst.get()) };
+        let before = self.native_budget.get().checked_sub(remaining)?;
+        self.native_base.get().checked_add(before)?.checked_add(1)
+    }
+
     /// Serve a Thumb device access from inside a batch, where Dynarmic
     /// recorded its exact position: board callbacks see the same entry count
     /// and PC as in a single step. The batch stops after the instruction
@@ -1249,10 +1255,8 @@ impl CoreShared {
         size: usize,
         output: Option<u64>,
     ) -> Option<u64> {
-        let remaining = unsafe { ffi::dynarmic_access_ticks_remaining(self.inst.get()) };
-        let before = self.native_budget.get().checked_sub(remaining)?;
         self.access_progress
-            .set(Some(self.native_base.get() + before + 1));
+            .set(Some(self.batch_access_progress()?));
         self.batching.set(false);
         let value = self.access_at(address, size, output, None);
         self.batching.set(true);
@@ -1311,27 +1315,18 @@ impl CoreShared {
                         if let Some(reads) = reads.get(&page.mapped_base) {
                             let first = reads
                                 .partition_point(|read| read.register_offset < prepared.offset);
+                            let tick = self.guest_clock.get().and_then(|clock| {
+                                // Halfword and byte callbacks use the same
+                                // recorded entry position as ordinary MMIO.
+                                let entries = elapsed
+                                    .map(|elapsed| self.batch_entries.get().saturating_add(elapsed))
+                                    .or_else(|| self.batch_access_progress())?;
+                                clock.after(entries).ok().map(|clock| clock.now)
+                            });
                             if let Some(value) = reads[first..]
                                 .iter()
                                 .take_while(|read| read.register_offset == prepared.offset)
-                                .find_map(|read| {
-                                    read.read_at(
-                                        prepared.offset,
-                                        size as u32,
-                                        self.guest_clock
-                                            .get()
-                                            .and_then(|clock| {
-                                                clock
-                                                    .after(
-                                                        self.batch_entries
-                                                            .get()
-                                                            .saturating_add(elapsed?),
-                                                    )
-                                                    .ok()
-                                            })
-                                            .map(|clock| clock.now),
-                                    )
-                                })
+                                .find_map(|read| read.read_at(prepared.offset, size as u32, tick))
                             {
                                 return value;
                             }
@@ -2852,6 +2847,74 @@ impl Cpu for Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
+    fn thumb_halfword_reads_use_the_entry_tick_and_fall_back_at_the_deadline() {
+        unsafe fn fallback(_: u64, _: u32, _: *mut c_void) -> u64 {
+            0xabcd
+        }
+        unsafe fn write(_: u64, _: u32, _: u64, _: *mut c_void) {
+            unreachable!()
+        }
+
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        let ticks = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = ticks.clone();
+        let read = FastMmioRead::clocked_u16(
+            0,
+            Arc::new(move |tick| {
+                observed.lock().unwrap().push(tick);
+                (tick < 104).then_some(0x1234)
+            }),
+        );
+        read.set_enabled(true);
+        unsafe {
+            cpu.map_mmio_fast(
+                0x3000,
+                4096,
+                Mmio {
+                    read: fallback,
+                    write,
+                    data: std::ptr::null_mut(),
+                },
+                vec![read],
+            )
+            .unwrap();
+        }
+        // MOVS R3,#1; LDRH R0,[R1]; ADDS R3,#1; LDRH R2,[R1]; WFI.
+        let code = [0x2301u16, 0x8808, 0x3301, 0x880a, 0xbf30];
+        cpu.write_memory(
+            0x1000,
+            &code
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        cpu.set_reg(1, 0x3000);
+        cpu.set_guest_clock(Clock {
+            now: 100,
+            phase: 0,
+            ratio: timeline::Ratio::new(1, 1).unwrap(),
+        })
+        .unwrap();
+        cpu.run_mprofile_batch(
+            Run {
+                begin: 0x1001,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(8),
+            },
+            &mut |_| Ok(MProfileAction::Execute),
+        )
+        .unwrap();
+
+        assert_eq!(*ticks.lock().unwrap(), [102, 104]);
+        assert_eq!(cpu.reg(0), 0x1234);
+        assert_eq!(cpu.reg(2), 0xabcd);
+    }
 
     #[test]
     #[cfg(target_arch = "aarch64")]
