@@ -590,12 +590,14 @@ pub struct XppSd {
     pub reset_channel: Option<usize>,
 }
 
-/// An XP4 SD host with a freshly formatted card in its slot.
+/// An XP4 SD host with configurable initial card contacts.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SdHost {
     pub options: fujimod_emulator_xp4_io::sd::Options,
     pub card: fujimod_emulator_storage::fat::Options,
+    #[serde(default)]
+    pub card_absent: bool,
     #[serde(default)]
     pub irq: Option<u32>,
 }

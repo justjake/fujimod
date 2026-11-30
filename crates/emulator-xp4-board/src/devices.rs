@@ -601,6 +601,9 @@ impl Devices {
         {
             return Err("Overlapping XP4 SD host".into());
         }
+        if host.card_absent && (medium.is_some() || !files.is_empty()) {
+            return Err("An empty SD slot cannot be preloaded with media or files".into());
+        }
         let card = match medium {
             Some(mut card) => {
                 if !files.is_empty() {
@@ -617,7 +620,8 @@ impl Devices {
             }
             None => fujimod_emulator_storage::fat::format(&host.card, files)?,
         };
-        let contacts = fujimod_emulator_devices::parts::card_contacts::Contacts::new(true, false);
+        let contacts =
+            fujimod_emulator_devices::parts::card_contacts::Contacts::new(!host.card_absent, false);
         let model = fujimod_emulator_xp4_io::sd::Controller::new(
             host.options,
             card,
