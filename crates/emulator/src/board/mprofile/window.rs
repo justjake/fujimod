@@ -155,6 +155,9 @@ impl LocalMProfile for WindowProfile {
                 }
                 match profile.before_instruction(cpu, pc, first)? {
                     Entry::Execute => Ok(MProfileAction::Execute),
+                    // The controller has already updated the shared monitor,
+                    // memory and PC on this worker. Keep the current window.
+                    Entry::Exclusive => Ok(MProfileAction::EmulatedAndContinue),
                     entry => {
                         if matches!(entry, Entry::Wait) {
                             active.hint = Some(Hint::WaitForInterrupt);
