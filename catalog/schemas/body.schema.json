@@ -11143,6 +11143,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "synced_modes": {
+          "description": "Drive modes (register 0 bits 2..7) whose entry keeps sync.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "ticks_per_second": {
           "description": "Declared ticks per second.",
           "format": "uint64",
@@ -12869,6 +12879,10 @@
       "description": "Declared NativeImageInputInputsClock startup inputs and execution limits.",
       "properties": {
         "companion_secondary": {
+          "type": "boolean"
+        },
+        "gate_start_edges": {
+          "description": "A phase gate that turns on starts a sensor frame at once.",
           "type": "boolean"
         },
         "mode": {

@@ -942,6 +942,9 @@ pub struct NativeImageInputInputsClock {
     pub source: NativeImageInputInputsClockSource,
     pub secondary: bool,
     pub companion_secondary: bool,
+    /// A phase gate that turns on starts a sensor frame at once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gate_start_edges: bool,
 }
 
 /// Declared NativeImageInputInputs startup inputs and execution limits.

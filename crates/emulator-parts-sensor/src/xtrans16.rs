@@ -27,6 +27,10 @@ pub struct Options {
     /// receiver sees no frame edge for them.
     #[serde(default)]
     pub mode_change_frames: u8,
+    /// Drive modes (register 0 & 0xfc) entered without losing sync: no
+    /// frames are withheld after switching to them.
+    #[serde(default)]
+    pub synced_modes: Vec<u8>,
     /// Full preview field containing command 0B..0E's selected rows. Register
     /// 0A selects two-row (2) or four-row (3) window-count units.
     pub preview_field: Option<[usize; 2]>,
@@ -258,6 +262,9 @@ impl Sensor {
     }
 }
 impl Controls for Sensor {
+    fn syncing(&self) -> bool {
+        self.state.settling > 0
+    }
     fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         fujimod_emulator_devices::checkpoint::Checkpoint::encode(
             "xtrans16-controls",
@@ -329,7 +336,11 @@ impl Controls for Sensor {
                     self.state.first_curtain = None;
                     self.state.closed_seconds = None;
                     self.state.rolling_seconds = None;
-                    self.state.settling = self.options.mode_change_frames;
+                    self.state.settling = if self.options.synced_modes.contains(&(b[2] & 0xfc)) {
+                        0
+                    } else {
+                        self.options.mode_change_frames
+                    };
                 }
             }
             if b[1] == 1 && b[2] & 4 != 0 && self.state.registers[1] & 4 == 0 {
@@ -424,8 +435,10 @@ impl Controls for Sensor {
                 .frame_clock
                 .as_ref()
                 .ok_or("focal-plane curtains need the sensor frame clock")?;
+            // Curtains released together pass no light (X-E2S cards 46 and
+            // 62: comparators 0 and 1 started at point 0 fire on one edge).
             if tick <= first {
-                return Err("second curtain precedes the first".into());
+                return Ok(());
             }
             self.state.global_seconds =
                 Some((tick - first) as f64 / *tick_hz as f64 + curtains.light_offset_seconds);
@@ -464,6 +477,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: Some([2496, 3344]),
                 curtains: None,
             },
@@ -534,6 +548,7 @@ mod tests {
                         lines: scan,
                     }],
                     mode_change_frames: 0,
+                    synced_modes: vec![],
                     preview_field: None,
                     curtains: None,
                 },
@@ -613,6 +628,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -670,6 +686,7 @@ mod tests {
                     lines: 857,
                 }],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -720,6 +737,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -758,6 +776,7 @@ mod tests {
                     lines: 1000,
                 }],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -806,6 +825,7 @@ mod tests {
                 }),
                 rolling_references: vec![],
                 mode_change_frames: 2,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -858,6 +878,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 2,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -905,6 +926,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: Some(Curtains {
                     first_output: 0,
@@ -949,6 +971,14 @@ mod tests {
         sensor.comparator_edge(2, 10).unwrap();
         sensor.comparator_edge(1, 20).unwrap();
         assert_eq!(exposure.lock().unwrap().seconds, 0.);
+        // X-E2S cards 46 and 62: both comparators started at point 0 fire on
+        // one edge and pass no light; the next pair still exposes.
+        sensor.comparator_edge(0, 30).unwrap();
+        sensor.comparator_edge(1, 30).unwrap();
+        assert_eq!(exposure.lock().unwrap().seconds, 0.);
+        sensor.comparator_edge(0, 1000 + first).unwrap();
+        sensor.comparator_edge(1, 1000 + shots[1].1).unwrap();
+        assert!(exposure.lock().unwrap().seconds > 0.);
     }
     #[test]
     fn closed_shutter_global_reset_integrates_frame_periods() {

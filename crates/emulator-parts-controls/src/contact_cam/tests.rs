@@ -186,13 +186,27 @@ fn unobserved_motion_refuses() {
             .unwrap_err()
             .contains("past its release latch")
     );
-    let (mut m, mut gpio, _, release, mut h) = model();
+}
+#[test]
+fn release_away_from_the_latch_leaves_the_cam_charged() {
+    // X-E2S card 62: comparators 0 and 1 started at point 0 at the still-prep
+    // switch fired 1.3 ms later under drive 0 with the cam charged (pins 9 and
+    // 6 closed); pin 6 stayed closed until the later release at the latch.
+    let (mut m, mut gpio, pads, release, mut h) = model();
     drive(&mut gpio, &mut h, 0);
     tick(&mut m, &mut h).unwrap();
     release.drive(true);
-    assert!(
-        tick(&mut m, &mut h)
-            .unwrap_err()
-            .contains("outside its latch")
-    );
+    run_to(&mut m, &mut h, 20 * MS);
+    assert_eq!(contacts(&pads), (true, true));
+    assert_eq!(m.next_deadline(h.now), None);
+    release.drive(false);
+    tick(&mut m, &mut h).unwrap();
+    drive(&mut gpio, &mut h, 1);
+    run_to(&mut m, &mut h, 40 * MS);
+    assert_eq!(contacts(&pads), (false, true));
+    drive(&mut gpio, &mut h, 0);
+    tick(&mut m, &mut h).unwrap();
+    release.drive(true);
+    run_to(&mut m, &mut h, 47 * MS);
+    assert_eq!(contacts(&pads), (false, false));
 }
