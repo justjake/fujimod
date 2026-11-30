@@ -496,6 +496,9 @@ impl Devices {
         self.models.push(Some(Box::new(Connected(model.clone()))));
         self.adc = Some((id, model));
         self.windows.push((base, base + 0x48, id));
+        // Its conversion tick and queued dial edges. The host turns a dial or
+        // sets an input through the model on the stopped board.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
 
@@ -567,6 +570,8 @@ impl Devices {
         let id = self.models.len();
         self.models.push(Some(Box::new(model)));
         self.windows.push((base, base + 0x3000, id));
+        // The running job's completion tick, which only the renderer sets.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn lcdc(
@@ -918,6 +923,9 @@ impl Devices {
         self.windows
             .extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
         self.models.push(Some(Box::new(model)));
+        // The running job's completion tick; the sensor it may develop from
+        // does not move it.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn dsp(&mut self, wiring: &crate::definition::Dsp) -> Result<(), String> {
@@ -935,6 +943,8 @@ impl Devices {
         self.windows
             .extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
         self.models.push(Some(Box::new(model)));
+        // The running command's completion tick.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn face_detector(
