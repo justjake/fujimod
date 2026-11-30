@@ -109,6 +109,7 @@ unsafe extern "C" {
         vfp_enabled: bool,
     );
     pub fn dynarmic_set_native_loop_acceleration(inst: *mut DynarmicInstance, enabled: bool);
+    pub fn dynarmic_enable_thumb_access_fusion(inst: *mut DynarmicInstance);
     pub fn dynarmic_observe_stores(inst: *mut DynarmicInstance, enabled: bool);
     pub fn dynarmic_access_ticks_remaining(inst: *mut DynarmicInstance) -> u64;
     pub fn dynarmic_halt_after_access(inst: *mut DynarmicInstance);
