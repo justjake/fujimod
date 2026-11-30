@@ -253,7 +253,8 @@ impl Core {
         let room = 4096 - (start & 4095);
         if len <= room && start.is_multiple_of(4) && (!write || !shared.stores_observed()) {
             let inline = shared.inline_page(start).addr();
-            if inline != 0 && (!write || inline & 1 == 0) {
+            let native_store = inline & 1 == 0 && !shared.thumb_native_store_guard.get();
+            if inline != 0 && (!write || native_store) {
                 return;
             }
             if let Some(NativeAccess::Ram(pointer, _)) =
@@ -438,15 +439,20 @@ impl Core {
             .iter()
             .any(|(_, hook)| matches!(hook, Hook::Memory { write: true, .. }));
         let observe_stores = self.shared.settle_store_observation(write_hooks)?;
-        if self.shared.thumb_observe_stores.replace(observe_stores) != observe_stores {
-            // Native store entries consult this guard even for pages already
-            // cached as writable before the owner installed its observer.
-            unsafe { ffi::dynarmic_observe_stores(self.inst, observe_stores) };
-            if !observe_stores {
-                self.shared.clear_inline_pages();
-            }
+        let allow_shared_native_stores = self.shared.refresh_write_watches()?;
+        let guard_native_stores =
+            observe_stores || (self.shared.parallel_ram.get() && !allow_shared_native_stores);
+        if self
+            .shared
+            .thumb_native_store_guard
+            .replace(guard_native_stores)
+            != guard_native_stores
+        {
+            unsafe { ffi::dynarmic_observe_stores(self.inst, guard_native_stores) };
         }
-        self.shared.refresh_write_watches()?;
+        if self.shared.thumb_observe_stores.replace(observe_stores) && !observe_stores {
+            self.shared.clear_inline_pages();
+        }
         self.shared.before_run(!single_entry);
         let mut recheck = false;
         while remaining() != 0 {

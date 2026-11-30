@@ -272,6 +272,18 @@ impl Board {
     }
 
     fn run_window_processors(&self, native_time_scale: NonZeroU64) -> Result<bool, String> {
+        #[cfg(not(target_os = "emscripten"))]
+        let sole_processor = {
+            let state = self.state.borrow();
+            state
+                .released
+                .iter()
+                .zip(&state.waiting)
+                .filter(|(released, waiting)| **released && !**waiting)
+                .take(2)
+                .count()
+                == 1
+        };
         let contexts: Vec<_> = self
             .cpus
             .iter()
@@ -282,10 +294,9 @@ impl Board {
                     cpu: &**cpu,
                     core,
                     #[cfg(not(target_os = "emscripten"))]
-                    local: self
-                        .window_services
-                        .inputs(core)
-                        .map(|inputs| Arc::new(mprofile::window::WindowProfile::new(inputs))),
+                    local: self.window_services.inputs(core).map(|inputs| {
+                        Arc::new(mprofile::window::WindowProfile::new(inputs, sole_processor))
+                    }),
                 })
             })
             .collect();
