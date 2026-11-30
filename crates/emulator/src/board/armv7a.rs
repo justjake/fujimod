@@ -57,6 +57,14 @@ impl Profile {
             owner: Some(owner),
         }
     }
+    /// Take a keyframe's counter state. The monitor reservation owner is
+    /// processor wiring, not saved state: a portable keyframe carries none,
+    /// so this core keeps its own.
+    pub(super) fn restore_from(&mut self, saved: &Self) {
+        let owner = self.owner;
+        self.clone_from(saved);
+        self.owner = owner;
+    }
     fn cycles(&self, now: u64) -> u32 {
         if self.pmcr & 1 == 0 || !self.enabled {
             return self.counter;
@@ -396,6 +404,76 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+    /// A portable keyframe drops each core's monitor owner; a board that
+    /// imports it keeps executing exclusives with its own.
+    #[test]
+    fn exclusives_run_after_a_portable_keyframe_round_trip() {
+        let build = || {
+            let graph: factory::Graph = serde_json::from_value(json!({
+                "processors":[{"model":"cortex-a7", "released":true, "mprofile":null, "rprofile":null,
+                    "registers":[["Pc",0x1000],["Pstate",0xd3],[{"Arm32":{"R":2}},0x2000]]}],
+                "ram":[{"base":0,"size":0x4000}],
+                "mappings":[{"core":0,"address":0,"physical":0,"size":0x4000,"permissions":7}],
+                "dma_mappings":[{"address":0,"physical":0,"size":0x4000,"permissions":3}],
+                "peripherals":[],"decoders":[],"instructions_per_tick":[1,1]
+            }))
+            .unwrap();
+            let mut board = graph
+                .build(
+                    factory::Options::new(RunEngine::Unicorn)
+                        .with_translation_cache_size_bytes(1 << 20),
+                    Bus::new(Mode::Strict),
+                    None,
+                )
+                .unwrap();
+            let config = Config {
+                mpidr: 0x80000000,
+                configuration_base: 0xffff0000,
+                cycles_per_tick: 1,
+                cache_sizes: None,
+            };
+            board.configure_armv7a(0, config).unwrap();
+            // loop: LDREX r0,[r2]; ADD r0,r0,#1; STREX r4,r0,[r2]; B loop
+            let words: [u32; 4] = [0xe1920f9f, 0xe2800001, 0xe1824f90, 0xeafffffa];
+            board
+                .write_physical(
+                    0x1000,
+                    &words
+                        .into_iter()
+                        .flat_map(u32::to_le_bytes)
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap();
+            board
+        };
+        let count = |board: &Board| {
+            let mut bytes = [0; 4];
+            board.read_physical(0x2000, &mut bytes).unwrap();
+            u32::from_le_bytes(bytes)
+        };
+        let mut reference = build();
+        reference.run_for_instructions(80, 1).unwrap();
+        let mut board = build();
+        board.run_for_instructions(41, 1).unwrap();
+        let portable = board
+            .checkpoint(None)
+            .unwrap()
+            .export()
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let mut fresh = build();
+        let imported = fresh
+            .import_keyframe(
+                &fujimod_emulator_devices::checkpoint::Checkpoint::from_bytes(&portable).unwrap(),
+            )
+            .unwrap();
+        fresh.restore_keyframe(&imported).unwrap();
+        fresh.run_for_instructions(39, 1).unwrap();
+        assert!(count(&reference) >= 10);
+        assert_eq!(count(&fresh), count(&reference));
+        assert_eq!(fresh.instruction_counts(), reference.instruction_counts());
     }
     #[test]
     fn a_same_value_peer_store_fails_every_exclusive_width() {
