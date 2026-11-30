@@ -39,7 +39,7 @@ to select a backend explicitly.
 
 ## Native execution
 
-Use `json.loads(board.run_report())` to read the board's wall and guest
+Use `board.run_report()` to read the board's wall and guest
 timing, per-core instruction rates, observed boot milestones, and ranked
 device costs.
 

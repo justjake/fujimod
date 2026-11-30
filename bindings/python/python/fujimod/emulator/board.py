@@ -560,6 +560,11 @@ class Board:
         self._ensure_open()
         return _boot_report(json.loads(self._native.status()))
 
+    def run_report(self) -> dict[str, object]:
+        """Read board timing, observed boot milestones, and device costs."""
+        self._ensure_open()
+        return _json_object(json.loads(self._native.run_report()))
+
     def release_holds(self) -> None:
         """Release the boot controls held by a `run_to_rec=False` open.
 
