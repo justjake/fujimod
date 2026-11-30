@@ -468,6 +468,12 @@ pub struct StillEngine {
     /// chroma matrix.
     #[serde(default)]
     pub firmware_chroma_matrix: bool,
+    /// RECC with `firmware_color` only: it also owns the 3D lookup table's
+    /// pages (0xfff90000..0xfff99000) and passes its still bands through the
+    /// table when the firmware switches it on (opt-in, see `crate::still`).
+    /// Absent, the table is not applied.
+    #[serde(default)]
+    pub firmware_lut: bool,
 }
 
 /// The XP4 still DSP host interface: completion interrupt line and the

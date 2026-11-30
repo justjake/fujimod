@@ -265,8 +265,9 @@ fn byte(v: i32) -> u8 {
 /// channel gains, the 2x2 chroma matrix unless
 /// [`FirmwareColor::with_chroma_matrix`] reads the YCbCr page's, and the
 /// luma bands unless [`FirmwareColor::with_luma_bands`] reads the YCbCr
-/// page's. The pages' other units (brightness gain, chroma modes, 3D lookup
-/// table) are not applied.
+/// page's, and the 3D lookup table unless [`FirmwareColor::with_lut`] reads
+/// one that is switched on. The pages' other units (brightness gain, chroma
+/// modes) are not applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FirmwareColor {
     matrix: [[i32; 3]; 3],
@@ -282,6 +283,54 @@ pub struct FirmwareColor {
     /// The YCbCr page's Q10 2x2 chroma matrix (rows Cb, Cr), when
     /// [`Self::with_chroma_matrix`] reads one that is switched on.
     chroma: Option<[[i32; 2]; 2]>,
+    /// The 3D lookup table's nodes and conversion matrices, when
+    /// [`Self::with_lut`] reads a table that is switched on.
+    lut: Option<Lut>,
+}
+
+/// A 16 x 16 x 16 lookup table of 12-bit RGB nodes, node `r + 16 g + 256 b`
+/// at input `(r, g, b) * 273` of 4095, with the Q10 matrices that take a
+/// pixel to RGB before it and back to YCbCr after it.
+#[derive(Clone, Debug, PartialEq)]
+struct Lut {
+    nodes: Vec<[i64; 3]>,
+    to_rgb: [[i32; 3]; 3],
+    to_ycbcr: [[i32; 3]; 3],
+}
+
+/// The 3D lookup table's switch: bit 0 of its control page's first word.
+const LUT_SWITCH: u32 = 1;
+/// The control page's YCbCr to RGB (+0x04) and RGB to YCbCr (+0x1c)
+/// matrices, each three rows of two words like the tone page's matrix.
+const LUT_TO_RGB: u64 = 0x04;
+const LUT_TO_YCBCR: u64 = 0x1c;
+/// Nodes of the 3D lookup table per axis.
+const LUT_AXIS: usize = 16;
+
+impl Lut {
+    /// `rgb` (0..255 each) through the table, trilinear between the eight
+    /// nodes around it, back on the 0..255 scale (rounded).
+    fn apply(&self, rgb: [i64; 3]) -> [i64; 3] {
+        // Position on the node grid in 255ths of a node step: 0..=15 * 255.
+        let p = rgb.map(|v| v.clamp(0, 255) * (LUT_AXIS as i64 - 1));
+        let i = p.map(|v| (v / 255).min(LUT_AXIS as i64 - 2));
+        let f = std::array::from_fn::<i64, 3, _>(|c| p[c] - i[c] * 255);
+        let mut sum = [0i64; 3];
+        for corner in 0..8 {
+            let d = [corner & 1, corner >> 1 & 1, corner >> 2 & 1].map(i64::from);
+            let weight: i64 = (0..3)
+                .map(|c| if d[c] == 1 { f[c] } else { 255 - f[c] })
+                .product();
+            let index = (i[0] + d[0]) + 16 * (i[1] + d[1]) + 256 * (i[2] + d[2]);
+            let node = self.nodes[index as usize];
+            for c in 0..3 {
+                sum[c] += weight * node[c];
+            }
+        }
+        // weight sums to 255^3; nodes span 0..4095.
+        let scale = 255i64.pow(3) * 4095;
+        sum.map(|v| (v * 255 + scale / 2) / scale)
+    }
 }
 
 const TONE_MATRIX: u64 = 0x204;
@@ -360,7 +409,57 @@ impl FirmwareColor {
             ycbcr,
             white_balance: None,
             chroma: None,
+            lut: None,
         })
+    }
+    /// The same law with the 3D lookup table (opt-in), when bit 0 of its
+    /// control page's first word switches it on: after the luma bands the
+    /// pixel goes to RGB through the control page's YCbCr to RGB matrix,
+    /// through the table (trilinear) and back through its RGB to YCbCr
+    /// matrix.
+    ///
+    /// Read (X-T4 2.12): the switch, set only for the films that use a table
+    /// (Eterna Bleach Bypass and Sepia among the stock ones); the two
+    /// matrices, at +0x04 and +0x1c of the control page in the tone page's
+    /// matrix layout (three rows of two words, signed 13-bit Q10 halves; the
+    /// firmware programs the JFIF ones); and the node layout in `nodes`
+    /// (offsets from the table's first word): two words a node, R low and G
+    /// high in the first, B low in the second, 12 bits each (larger values
+    /// saturate), node index `r + 16 g + 256 b`, nodes spaced 273 of 4095.
+    /// Declared: the trilinear interpolation (tetrahedral is not told apart
+    /// on a colour chart), the place after the luma bands and the rounding.
+    /// A table switched on without its matrices refuses.
+    pub fn with_lut(
+        mut self,
+        nodes: &BTreeMap<u64, u32>,
+        control: &BTreeMap<u64, u32>,
+    ) -> Result<Self, String> {
+        let c = |o: u64| control.get(&o).copied().unwrap_or(0);
+        if c(0) & LUT_SWITCH == 0 {
+            self.lut = None;
+            return Ok(self);
+        }
+        let matrix = |base: u64| -> [[i32; 3]; 3] {
+            std::array::from_fn(|row| {
+                let o = base + 8 * row as u64;
+                [signed13(c(o)), signed13(c(o) >> 16), signed13(c(o + 4))]
+            })
+        };
+        let (to_rgb, to_ycbcr) = (matrix(LUT_TO_RGB), matrix(LUT_TO_YCBCR));
+        if to_rgb.iter().chain(&to_ycbcr).any(|row| row == &[0; 3]) {
+            return Err("the 3D lookup table is switched on without its matrices".into());
+        }
+        let w = |o: u64| nodes.get(&o).copied().unwrap_or(0);
+        let level = |v: u32| i64::from((v & 0xffff).min(4095));
+        let nodes = (0..LUT_AXIS.pow(3) as u64)
+            .map(|n| [level(w(8 * n)), level(w(8 * n) >> 16), level(w(8 * n + 4))])
+            .collect();
+        self.lut = Some(Lut {
+            nodes,
+            to_rgb,
+            to_ycbcr,
+        });
+        Ok(self)
     }
     /// The same law with the white balance of the tone page's channel gains
     /// (opt-in): each 14-bit linear level is first scaled by the Q12 factor
@@ -431,7 +530,7 @@ impl FirmwareColor {
         });
         let rgb: [i32; 3] =
             std::array::from_fn(|c| i32::from(self.curves[c][toned[c].clamp(0, 16383) as usize]));
-        let [y, mut cb, mut cr]: [i32; 3] = std::array::from_fn(|row| {
+        let [mut y, mut cb, mut cr]: [i32; 3] = std::array::from_fn(|row| {
             let m = self.ycbcr[row];
             (m[0] * rgb[0] + m[1] * rgb[1] + m[2] * rgb[2] + 512) >> 10
         });
@@ -444,6 +543,13 @@ impl FirmwareColor {
         if let Some(f) = self.luma_gain(y) {
             cb = (cb * f + 128) >> 8;
             cr = (cr * f + 128) >> 8;
+        }
+        if let Some(lut) = &self.lut {
+            let q10 =
+                |m: [i32; 3], v: [i32; 3]| (m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + 512) >> 10;
+            let rgb = lut.to_rgb.map(|row| i64::from(q10(row, [y, cb, cr])));
+            let rgb = lut.apply(rgb).map(|v| v as i32);
+            [y, cb, cr] = lut.to_ycbcr.map(|row| q10(row, rgb));
         }
         [y, cb + 128, cr + 128]
     }
@@ -952,6 +1058,103 @@ pub(crate) mod tests {
         let declared = develop(&raw, stride, lines, width, (2, 2), None).unwrap();
         assert_ne!(declared, out);
         assert!(develop_firmware(&raw, stride, lines, width + 8, (2, 2), &color).is_err());
+    }
+
+    /// The lookup table's control page as X-T4 2.12 programs it for Eterna
+    /// Bleach Bypass (the JFIF conversions), with switch word `switch`.
+    pub(crate) fn lut_control(switch: u32) -> BTreeMap<u64, u32> {
+        BTreeMap::from([
+            (0x00, switch),
+            (0x04, 0x400),
+            (0x08, 0x59c),
+            (0x0c, 0x1ea0_0400),
+            (0x10, 0x1d25),
+            (0x14, 0x0717_0400),
+            (0x1c, 0x0259_0132),
+            (0x20, 0x75),
+            (0x24, 0x1ead_1f53),
+            (0x28, 0x200),
+            (0x2c, 0x1e53_0200),
+            (0x30, 0x1fad),
+        ])
+    }
+
+    /// Lookup-table words: node `r + 16 g + 256 b` holds `node(r, g, b)`.
+    fn lut_words(node: impl Fn(u32, u32, u32) -> [u32; 3]) -> BTreeMap<u64, u32> {
+        let mut words = BTreeMap::new();
+        for n in 0..4096u32 {
+            let [r, g, b] = node(n % 16, n / 16 % 16, n / 256);
+            words.insert(8 * u64::from(n), r | g << 16);
+            words.insert(8 * u64::from(n) + 4, b);
+        }
+        words
+    }
+
+    #[test]
+    fn the_lut_follows_its_switch_keeps_the_identity_and_moves_colours_by_its_nodes() {
+        let (tone, ycbcr) = firmware_units();
+        let plain = FirmwareColor::from_words(&tone, &ycbcr).unwrap();
+        let on = lut_control(1);
+        let identity = lut_words(|r, g, b| [r * 273, g * 273, b * 273]);
+        // Switched off (or not programmed): the stage is left out.
+        assert_eq!(
+            plain.clone().with_lut(&identity, &lut_control(2)).unwrap(),
+            plain
+        );
+        assert_eq!(
+            plain.clone().with_lut(&identity, &BTreeMap::new()).unwrap(),
+            plain
+        );
+        let inputs = [
+            [0; 3],
+            [16383; 3],
+            [4096; 3],
+            [8192, 2048, 2048],
+            [2048, 2048, 8192],
+            [500, 900, 300],
+        ];
+        // The identity table changes a pixel by the YCbCr round trip only.
+        let same = plain.clone().with_lut(&identity, &on).unwrap();
+        for input in inputs {
+            let (a, b) = (plain.pixel(input), same.pixel(input));
+            assert!(
+                (0..3).all(|c| (a[c] - b[c]).abs() <= 2),
+                "{input:?}: {a:?} against {b:?}"
+            );
+        }
+        // A table that swaps red and blue swaps the Cb and Cr of a colour
+        // about their centre, roughly, and keeps a grey.
+        let swapped = plain
+            .clone()
+            .with_lut(&lut_words(|r, g, b| [b * 273, g * 273, r * 273]), &on)
+            .unwrap();
+        let grey = plain.pixel([4096; 3]);
+        let swapped_grey = swapped.pixel([4096; 3]);
+        assert!((0..3).all(|c| (grey[c] - swapped_grey[c]).abs() <= 2));
+        let red = plain.pixel([8192, 2048, 2048]);
+        let blue_now = swapped.pixel([8192, 2048, 2048]);
+        assert!(
+            red[2] > 160 && blue_now[1] > 160 && blue_now[2] < 140,
+            "{red:?} -> {blue_now:?}"
+        );
+        // Node values above 12 bits saturate; a table of 4095 everywhere is
+        // white.
+        let white = plain
+            .clone()
+            .with_lut(&lut_words(|_, _, _| [0xffff; 3]), &on)
+            .unwrap();
+        let p = white.pixel([500, 900, 300]);
+        assert!(
+            p[0] >= 253 && (p[1] - 128).abs() <= 2 && (p[2] - 128).abs() <= 2,
+            "{p:?}"
+        );
+        // Switched on without its matrices: refused.
+        assert!(
+            plain
+                .clone()
+                .with_lut(&identity, &BTreeMap::from([(0, 1)]))
+                .is_err()
+        );
     }
 
     #[test]

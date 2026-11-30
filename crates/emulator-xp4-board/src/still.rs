@@ -205,10 +205,13 @@
 //! on top) passes the chroma through the 2x2 chroma matrix the YCbCr page
 //! switches on (+0x200 bit 4, +0x238, +0x23c), and
 //! [`Engine::firmware_luma_bands`] (opt-in, on top) scales the chroma by the
-//! YCbCr page's luma bands (+0x258..+0x26c), all read when the pass ends
+//! YCbCr page's luma bands (+0x258..+0x26c), and [`Engine::firmware_lut`]
+//! (opt-in, on top) passes the pixel through the 3D lookup table of RECC's
+//! table pages (0xfff90000 nodes, 0xfff98000 switch) when its switch is on,
+//! all read when the pass ends
 //! ([`FirmwareColor::with_white_balance`],
 //! [`FirmwareColor::with_chroma_matrix`],
-//! [`FirmwareColor::with_luma_bands`]).
+//! [`FirmwareColor::with_luma_bands`], [`FirmwareColor::with_lut`]).
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_xpp::development::{
     FirmwareColor, YcLayout, develop, develop_firmware, scaled_line, size, step, y0l2_sample,
@@ -220,6 +223,10 @@ use std::collections::BTreeMap;
 
 /// One engine's register page.
 pub const WINDOW: u64 = 0x1000;
+/// RECC's 3D lookup table: its nodes from RECC + 0xe000 (0xfff90000, eight
+/// pages) and its control page at RECC + 0x16000 (0xfff98000).
+const LUT_NODES: u64 = 0xe000;
+const LUT_CONTROL: u64 = 0x16000;
 
 /// Which declared engine a wiring names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -805,6 +812,8 @@ pub struct Engine {
     firmware_luma_bands: bool,
     /// ... and with the YCbCr page's 2x2 chroma matrix.
     firmware_chroma_matrix: bool,
+    /// ... and with the 3D lookup table of its table pages.
+    firmware_lut: bool,
     /// RECC develops from the picture this sensor recorded instead of a
     /// declared RAW ([`Engine::developing_from_sensor`]).
     sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
@@ -829,6 +838,7 @@ impl Engine {
             firmware_white_balance: None,
             firmware_luma_bands: false,
             firmware_chroma_matrix: false,
+            firmware_lut: false,
             sensor: None,
             state: State::default(),
         })
@@ -943,6 +953,23 @@ impl Engine {
             ));
         }
         self.firmware_chroma_matrix = true;
+        Ok(self)
+    }
+    /// A firmware-color RECC also owns the 3D lookup table's pages, RECC +
+    /// 0xe000..+0x16000 (0xfff90000, the nodes) and +0x16000 (0xfff98000, its
+    /// switch and conversion words), and passes its still bands through the
+    /// table when the switch is on (opt-in, see the module notes).
+    pub fn firmware_lut(mut self) -> Result<Self, String> {
+        if !self.firmware_color {
+            return Err(format!(
+                "{} 3D lookup table needs the firmware color",
+                self.contract.name
+            ));
+        }
+        self.contract
+            .pages
+            .extend((LUT_NODES..=LUT_CONTROL).step_by(WINDOW as usize));
+        self.firmware_lut = true;
         Ok(self)
     }
     /// The words of the parameter page at `page`, by their offset in it.
@@ -1124,6 +1151,17 @@ impl Engine {
                     }
                     if self.firmware_luma_bands {
                         color = color.with_luma_bands(&ycbcr);
+                    }
+                    if self.firmware_lut {
+                        let nodes = self
+                            .state
+                            .words
+                            .range(LUT_NODES..LUT_CONTROL)
+                            .map(|(&o, &v)| (o - LUT_NODES, v))
+                            .collect();
+                        color = color
+                            .with_lut(&nodes, &self.page_words(LUT_CONTROL))
+                            .map_err(|e| format!("{name}: {e}"))?;
                     }
                     develop_firmware(&bytes, pitch, lines, width, phase, &color)?
                 } else {
@@ -2939,6 +2977,91 @@ mod tests {
             .firmware_white_balance([9149, 0, 9309])
             .err();
         assert!(error.is_some_and(|e| e.contains("is zero")));
+    }
+
+    /// The lookup table's control page as X-T4 2.12 programs it for Eterna
+    /// Bleach Bypass (the JFIF conversions), with switch word `switch`.
+    fn lut_control(switch: u32) -> BTreeMap<u64, u32> {
+        BTreeMap::from([
+            (0x00, switch),
+            (0x04, 0x400),
+            (0x08, 0x59c),
+            (0x0c, 0x1ea0_0400),
+            (0x10, 0x1d25),
+            (0x14, 0x0717_0400),
+            (0x1c, 0x0259_0132),
+            (0x20, 0x75),
+            (0x24, 0x1ead_1f53),
+            (0x28, 0x200),
+            (0x2c, 0x1e53_0200),
+            (0x30, 0x1fad),
+        ])
+    }
+
+    /// With the 3D lookup table, RECC owns the table pages and a band
+    /// develops through the table they hold when the pass ends, only while
+    /// its switch is on.
+    #[test]
+    fn a_recc_with_the_lut_develops_its_bands_through_the_table_it_holds() {
+        let raw = raw_samples();
+        let (tone, ycbcr) = color_pages();
+        let tone: BTreeMap<u64, u32> = tone.iter().copied().collect();
+        let ycbcr: BTreeMap<u64, u32> = ycbcr.iter().copied().collect();
+        // A table that swaps red and blue, node r + 16 g + 256 b.
+        let nodes: BTreeMap<u64, u32> = (0..4096u32)
+            .flat_map(|n| {
+                let (r, g, b) = (n % 16 * 273, n / 16 % 16 * 273, n / 256 * 273);
+                [(8 * u64::from(n), b | g << 16), (8 * u64::from(n) + 4, r)]
+            })
+            .collect();
+        let color = FirmwareColor::from_words(&tone, &ycbcr).unwrap();
+        let plain = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        let switched = lut_control(1);
+        let color = color.with_lut(&nodes, &switched).unwrap();
+        let swapped = develop_firmware(&raw[64 + 4..], 64, 6, 12, (0, 3), &color).unwrap();
+        assert_ne!(swapped, plain);
+        let with_lut = || firmware_color_recc().firmware_lut().unwrap();
+        assert!(
+            with_lut()
+                .windows()
+                .contains(&(RECC + 0xe000, RECC + 0xf000))
+        );
+        assert!(
+            with_lut()
+                .windows()
+                .contains(&(RECC + 0x16000, RECC + 0x17000))
+        );
+        assert!(
+            !firmware_color_recc()
+                .windows()
+                .contains(&(RECC + 0xe000, RECC + 0xf000))
+        );
+        // Switch on: the swapped band. Switch off, or the option absent: the
+        // plain firmware color.
+        for (mut e, switch, rows) in [(with_lut(), 1, &swapped), (with_lut(), 0, &plain)] {
+            let mut h = RecordingHost {
+                ram: vec![0; 0x2000],
+                ..Default::default()
+            };
+            h.ram[..16 * 64].copy_from_slice(&raw);
+            program_color_pages(&mut e, &mut h);
+            for (&o, &v) in &nodes {
+                let mut cx = Cx::new(&mut h, 0, 0, 0);
+                e.write(&mut cx, RECC + 0xe000 + o, 4, v.into());
+            }
+            for (o, v) in lut_control(switch) {
+                let mut cx = Cx::new(&mut h, 0, 0, 0);
+                e.write(&mut cx, RECC + 0x16000 + o, 4, v.into());
+            }
+            assert_eq!(recc_pass(&mut e, &mut h, &band(0)), None);
+            for (y, row) in rows.iter().enumerate() {
+                let at = 0x1000 + (2 + y) * 48 + 8;
+                assert_eq!(h.ram[at..at + 24], row[..], "band line {y}");
+            }
+        }
+        // The option needs the firmware color.
+        let error = developing_recc().firmware_lut().err();
+        assert!(error.is_some_and(|e| e.contains("needs the firmware color")));
     }
 
     /// With the luma bands, a band develops with the bands its YCbCr page
