@@ -138,6 +138,7 @@ impl State {
             mprofile,
             aprofile,
             armv7a,
+            send_events: _,
             armv7a_entries: _,
             entry_points: _,
             implementation_cluster,

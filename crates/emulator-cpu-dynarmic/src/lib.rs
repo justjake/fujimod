@@ -422,6 +422,8 @@ struct CoreShared {
     watched_installed: RefCell<Option<std::sync::Arc<[u32]>>>,
     rprofile: Option<rprofile::Profile>,
     exclusive: RefCell<Option<BoardExclusive>>,
+    /// SEVs the board lets this engine complete (`armv7a::SendEvents`).
+    send_events: RefCell<Option<Arc<armv7a::SendEvents>>>,
     observe_exclusive_stores: Cell<bool>,
     #[cfg(test)]
     inlined_exclusives: Cell<u64>,
@@ -2209,6 +2211,7 @@ impl Core {
             watched_installed: RefCell::new(None),
             rprofile: profile.map(rprofile::Profile::new).transpose()?,
             exclusive: RefCell::new(None),
+            send_events: RefCell::new(None),
             observe_exclusive_stores: Cell::new(false),
             #[cfg(test)]
             inlined_exclusives: Cell::new(0),
@@ -2666,6 +2669,14 @@ impl Cpu for Core {
         self.shared
             .exclusive
             .replace(Some(BoardExclusive { monitors, owner }));
+    }
+
+    fn set_armv7a_send_events(&self, events: Arc<armv7a::SendEvents>) -> bool {
+        if self.model == Model::CortexM4 || self.shared.rprofile.is_some() {
+            return false;
+        }
+        self.shared.send_events.replace(Some(events));
+        true
     }
 
     fn gate_store_hooks(&self, domain: Option<exclusive::Shared>) -> Result<bool, String> {
@@ -3438,6 +3449,23 @@ impl Cpu for Core {
                 && ((armv7a::framework_instruction(word) && !armv7a::mpidr_read(word))
                     || armv7a::exclusive_instruction(word))
             {
+                // An SEV nothing waits for only latches event registers,
+                // which the board does when the run returns.
+                if word == armv7a::SEV
+                    && self
+                        .shared
+                        .send_events
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|events| events.complete())
+                {
+                    unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
+                    self.last_progress.set(self.last_progress.get() + 1);
+                    // As a new run would: interrupts and context first.
+                    check_irq = true;
+                    check_context = true;
+                    continue;
+                }
                 return Ok(Exit::BeforeInstruction(word));
             }
             if let Some(next) = self
