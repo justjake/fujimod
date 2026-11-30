@@ -855,16 +855,16 @@ fn second_slot(
     body: &str,
     card: &crate::media::CardInsert,
 ) -> Result<(), String> {
-    if card.image.is_some() || !card.files.is_empty() {
+    if card.image.is_some() || !card.files.is_empty() || card.write_protected {
         return Err(
-            "a card in SD slot 2 is an empty card on XP4; images and files go in slot 1".into(),
+            "a card in SD slot 2 is an empty writable card on XP4; images and files go in slot 1"
+                .into(),
         );
     }
     let host = definition["sd_hosts"]
         .get_mut(1)
         .ok_or_else(|| format!("body {body} has one SD card slot, not slot 2"))?;
-    host["present"] = json!(card.present);
-    host["write_protected"] = json!(card.write_protected);
+    host["card_absent"] = json!(!card.present);
     Ok(())
 }
 
@@ -930,19 +930,13 @@ mod tests {
 
     #[test]
     fn a_run_card_for_slot_two_fills_the_second_sd_host_only() {
-        let hosts = || json!({"sd_hosts": [{"present": true}, {"present": false}]});
+        let hosts = || json!({"sd_hosts": [{"card_absent": false}, {"card_absent": true}]});
         let mut filled = hosts();
-        let card = crate::media::CardInsert {
-            write_protected: true,
-            ..Default::default()
-        };
+        let card = crate::media::CardInsert::default();
         second_slot(&mut filled, "xt3", &card).unwrap();
         assert_eq!(filled["sd_hosts"][0], hosts()["sd_hosts"][0]);
-        assert_eq!(
-            filled["sd_hosts"][1],
-            json!({"present": true, "write_protected": true})
-        );
-        let mut one = json!({"sd_hosts": [{"present": true}]});
+        assert_eq!(filled["sd_hosts"][1], json!({"card_absent": false}));
+        let mut one = json!({"sd_hosts": [{"card_absent": false}]});
         let error = second_slot(&mut one, "xe3", &card).unwrap_err();
         assert_eq!(error, "body xe3 has one SD card slot, not slot 2");
         let image = crate::media::CardInsert {
@@ -950,6 +944,11 @@ mod tests {
             ..Default::default()
         };
         assert!(second_slot(&mut hosts(), "xt3", &image).is_err());
+        let protected = crate::media::CardInsert {
+            write_protected: true,
+            ..Default::default()
+        };
+        assert!(second_slot(&mut hosts(), "xt3", &protected).is_err());
     }
 
     fn sector_of(file: &mut File, lba: u64) -> Vec<u8> {

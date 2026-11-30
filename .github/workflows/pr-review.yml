@@ -1,0 +1,20 @@
+name: PR review
+
+# Records that a review was submitted, so PR CI result (which runs main's
+# copy with the merge key) can land a pull request approved after its checks
+# passed. It runs no code and needs no permissions; a fork's review event gets
+# a read-only token anyway.
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  review:
+    name: Review submitted
+    if: github.event.review.state == 'approved' && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Approved ${{ github.event.pull_request.head.sha }}"

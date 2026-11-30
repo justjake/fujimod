@@ -1,5 +1,5 @@
 //! The M-profile controller and its processor run on the same host thread.
-use super::{Entry, Profile, SharedProfile, window_hint};
+use super::{Entry, Profile, ProfileSlot, window_hint};
 use fujimod_emulator_cpu::{
     Cpu, ExecutionError, Exit, Hint, LocalMProfile, MProfileAction, MProfileObservation, Register,
     Run, arm::thumb,
@@ -13,7 +13,7 @@ use std::{
 };
 
 struct Active {
-    profile: SharedProfile,
+    profile: ProfileSlot,
     hint: Option<Hint>,
 }
 
@@ -70,23 +70,25 @@ impl Inputs {
 }
 
 pub(in crate::board) struct WindowProfile {
-    profile: Mutex<Option<SharedProfile>>,
+    profile: Mutex<Option<ProfileSlot>>,
     inputs: Arc<Inputs>,
+    sole_processor: bool,
 }
 
 impl WindowProfile {
-    pub(in crate::board) fn new(inputs: Arc<Inputs>) -> Self {
+    pub(in crate::board) fn new(inputs: Arc<Inputs>, sole_processor: bool) -> Self {
         Self {
             profile: Mutex::new(None),
             inputs,
+            sole_processor,
         }
     }
 
-    pub(in crate::board) fn lend(&self, profile: SharedProfile) {
+    pub(in crate::board) fn lend(&self, profile: ProfileSlot) {
         assert!(self.profile.lock().unwrap().replace(profile).is_none());
     }
 
-    pub(in crate::board) fn recover(&self) -> Option<SharedProfile> {
+    pub(in crate::board) fn recover(&self) -> Option<ProfileSlot> {
         self.profile.lock().unwrap().take()
     }
 }
@@ -116,7 +118,8 @@ impl LocalMProfile for WindowProfile {
             self.lend(profile);
             return Err(error.into());
         }
-        ACTIVE.with(|active| {
+        cpu.set_window_sole_processor(self.sole_processor);
+        let result = ACTIVE.with(|active| {
             assert!(
                 active
                     .replace(Some(Active {
@@ -189,7 +192,9 @@ impl LocalMProfile for WindowProfile {
                 (Exit::Stopped, Some(hint)) => Exit::Hint(hint),
                 (exit, _) => exit,
             })
-        })
+        });
+        cpu.set_window_sole_processor(false);
+        result
     }
 }
 

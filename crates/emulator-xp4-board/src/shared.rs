@@ -21,11 +21,41 @@ const CYCLES_PER_TICK: u64 = 64;
 /// Register window of the XP4 interval timer.
 const TIMER_WINDOW: u64 = 0x50;
 
+/// Owned SPI peers to attach by controller base, separate from serializable board inputs.
+pub type OwnedSpiInputs = Vec<(u64, Box<dyn fujimod_emulator_xp4_io::spi::Input>)>;
+
 /// Build the XP4 board as a shared session. `graph` holds the processors
 /// and memory the run selected, its instruction rate per core; the
 /// definition's devices join it on the board bus. `record` is the
 /// definition the session reports.
 pub fn build(
+    graph: factory::Graph,
+    definition: Definition,
+    storage_image: Option<Vec<u8>>,
+    card_files: Vec<(String, Vec<u8>)>,
+    card_media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
+    mode: Mode,
+    engine: RunEngine,
+    record: serde_json::Value,
+    device_space: DeviceSpace,
+) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
+    build_with_spi_inputs(
+        graph,
+        definition,
+        storage_image,
+        card_files,
+        card_media,
+        mode,
+        engine,
+        record,
+        device_space,
+        Vec::new(),
+    )
+}
+
+/// Build a session with caller-owned SPI peers. A peer's base must not also
+/// be declared by the definition. The ordinary SPI and DMA paths own it.
+pub fn build_with_spi_inputs(
     mut graph: factory::Graph,
     mut definition: Definition,
     storage_image: Option<Vec<u8>>,
@@ -35,6 +65,7 @@ pub fn build(
     engine: RunEngine,
     record: serde_json::Value,
     device_space: DeviceSpace,
+    spi_inputs: OwnedSpiInputs,
 ) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
     let cores = graph.processors.len();
     if cores != definition.cores || !(1..=4).contains(&cores) {
@@ -104,7 +135,14 @@ pub fn build(
                 .map(|(index, dial)| (dial.name.clone(), DialRoute::Adc(index))),
         )
         .collect();
-    let built = device_build::build(definition, &memory, storage_image, card_files, card_media)?;
+    let built = device_build::build(
+        definition,
+        &memory,
+        storage_image,
+        card_files,
+        card_media,
+        spi_inputs,
+    )?;
     // Serial-flash execution is served by the controller's execute-in-place
     // pages, so the views the old engine mapped are not needed here.
     // The XP4 physical map is the identity on every core: each device
@@ -253,6 +291,25 @@ pub fn from_definition(
     card_media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
     engine: RunEngine,
 ) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
+    from_definition_with_spi_inputs(
+        definition,
+        storage_image,
+        card_files,
+        card_media,
+        engine,
+        Vec::new(),
+    )
+}
+
+/// Build a bare-definition session with caller-owned SPI peers.
+pub fn from_definition_with_spi_inputs(
+    definition: Definition,
+    storage_image: Option<Vec<u8>>,
+    card_files: Vec<(String, Vec<u8>)>,
+    card_media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
+    engine: RunEngine,
+    spi_inputs: OwnedSpiInputs,
+) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
     let cores = definition.cores;
     if definition.initial_registers.len() > cores {
         return Err("XP4 initial registers name more cores than the definition".into());
@@ -312,7 +369,7 @@ pub fn from_definition(
     };
     let record =
         serde_json::json!({"cores": cores, "ram_size": definition.ram_size, "mode": mode.name()});
-    build(
+    build_with_spi_inputs(
         graph,
         definition,
         storage_image,
@@ -322,6 +379,7 @@ pub fn from_definition(
         engine,
         record,
         DeviceSpace::Undeclared,
+        spi_inputs,
     )
 }
 

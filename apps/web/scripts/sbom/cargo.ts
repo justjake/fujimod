@@ -67,7 +67,9 @@ export function cargoComponents(root: string, builds: CargoTarget[]): Component[
       ...(build.noDefaultFeatures ? ['--no-default-features'] : []),
       ...(build.features?.length ? ['--features', build.features.join(',')] : []),
     ]);
-    let gitPackages: (CargoPackage & { manifest_path: string })[] | undefined;
+    let gitPackages:
+      | (CargoPackage & { manifest_path: string; license?: string | null })[]
+      | undefined;
     for (const line of new Set(
       tree
         .trim()
@@ -89,6 +91,8 @@ export function cargoComponents(root: string, builds: CargoTarget[]): Component[
       let source: string;
       let purl: string | undefined;
       let shippedVersion = version;
+      // Cargo resolves a workspace-inherited license for Git packages.
+      let resolvedLicense: string | undefined;
       if (location) {
         // Cargo reports Git URLs with an abbreviated revision in tree output.
         // Resolve the full revision and checkout location with Cargo itself.
@@ -102,7 +106,7 @@ export function cargoComponents(root: string, builds: CargoTarget[]): Component[
               '--filter-platform',
               build.target,
             ]),
-          ) as { packages: (CargoPackage & { manifest_path: string })[] }
+          ) as { packages: (CargoPackage & { manifest_path: string; license?: string | null })[] }
         ).packages;
         const [repository, commit] = location.split('#');
         const pkg = gitPackages.find(
@@ -118,6 +122,7 @@ export function cargoComponents(root: string, builds: CargoTarget[]): Component[
         directory = dirname(pkg.manifest_path);
         if (!linked.has(directory)) continue;
         shippedVersion = revision;
+        resolvedLicense = pkg.license ?? undefined;
         source = `${repository.split('?')[0].replace(/\.git$/, '')}/tree/${revision}`;
       } else {
         const sources = packages.filter(
@@ -140,7 +145,7 @@ export function cargoComponents(root: string, builds: CargoTarget[]): Component[
       }
       const pkg = (
         parse(readFileSync(join(directory, 'Cargo.toml'), 'utf8')) as {
-          package: { license?: string; 'license-file'?: string };
+          package: { license?: unknown; 'license-file'?: string };
         }
       ).package;
       const texts = licenseFiles(
@@ -154,7 +159,9 @@ export function cargoComponents(root: string, builds: CargoTarget[]): Component[
         version: shippedVersion,
         source,
         purl,
-        license: pkg.license ?? identifyLicense(texts[0], key),
+        license:
+          resolvedLicense ??
+          (typeof pkg.license === 'string' ? pkg.license : identifyLicense(texts[0], key)),
         texts,
         products: [build.product],
       });

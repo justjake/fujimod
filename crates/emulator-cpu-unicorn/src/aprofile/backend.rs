@@ -79,6 +79,9 @@ impl Cpu for Core {
                 }
                 e.cpu
                     .set_entry_exits(policy == ExecutionPolicy::Interactive)?;
+                e.set_coarse_window_guard(
+                    policy == ExecutionPolicy::Interactive && e.trace.borrow().is_none(),
+                )?;
             }
             e.cpu.invalidate_code(None)?;
             e.policy.set(policy);
@@ -125,6 +128,17 @@ impl Cpu for Core {
             );
         }
         self.execution.interrupt_registers.replace(Some(port));
+        Ok(())
+    }
+    fn set_window_events(
+        &self,
+        events: Arc<events::WindowEvents>,
+        core: usize,
+    ) -> Result<(), String> {
+        if self.execution.pending_interrupts.is_none() || self.execution.active.get() {
+            return Err("window events require a stopped A-profile window worker".into());
+        }
+        self.execution.window_events.replace(Some((events, core)));
         Ok(())
     }
     fn exception_entries(&self) -> Option<armv7a::Entries> {

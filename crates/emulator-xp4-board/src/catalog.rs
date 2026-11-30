@@ -448,7 +448,8 @@ impl Catalog {
                     "partition_start": c["format"]["partition_start"],
                     "sectors_per_cluster": c["format"]["sectors_per_cluster"], "label": c["format"]["label"]},
                 "irq": host.interrupt(None),
-                "present": card["present"].as_bool().unwrap_or(true)}));
+                // A slot the catalog declares empty boots with open contacts.
+                "card_absent": card["present"] == false}));
         }
         out.insert("sd_hosts".into(), json!(hosts));
         if let Some(command) = self.device("sensor_command") {
@@ -1349,11 +1350,11 @@ mod tests {
                 (
                     host["options"]["base"].as_u64().unwrap(),
                     host["irq"].as_u64().unwrap(),
-                    host["present"].as_bool().unwrap(),
+                    host["card_absent"].as_bool().unwrap(),
                 )
             })
             .collect();
-        assert_eq!(hosts, [(0xfffc_4000, 230, true), (0xfffc_8000, 237, false)]);
+        assert_eq!(hosts, [(0xfffc_4000, 230, false), (0xfffc_8000, 237, true)]);
         let storage = catalog.register_storage().unwrap();
         for (base, ..) in hosts {
             assert!(

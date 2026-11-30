@@ -311,6 +311,7 @@ struct State {
     parked_until_sgi: Vec<bool>,
     waiting_event: Vec<bool>,
     events: Vec<bool>,
+    window_events: Option<std::sync::Arc<fujimod_emulator_cpu::events::WindowEvents>>,
     pins: Vec<(bool, bool)>,
     interrupt_delivery: Vec<bool>,
     instructions: Vec<u64>,
@@ -324,7 +325,7 @@ struct State {
     console: Vec<String>,
     frames: std::collections::BTreeMap<usize, fujimod_emulator_devices::graphics::scanout::Frame>,
     outputs: std::collections::BTreeMap<usize, Value>,
-    mprofile: Vec<Option<mprofile::SharedProfile>>,
+    mprofile: Vec<Option<mprofile::ProfileSlot>>,
     aprofile: Vec<Option<aprofile::Profile>>,
     armv7a: Vec<Option<armv7a::Profile>>,
     // Observational, outside keyframes: IRQ and disabled-VFP entries the
@@ -793,10 +794,12 @@ impl Board {
         let at = self.state.borrow().timeline.processor_clock(core)?;
         let entries = self.cpus[core].instruction_progress().unwrap_or(0);
         let meta = domain::RemoteMeta::of(&domain);
-        let state = self.state.borrow();
-        let profile = state.mprofile[core]
-            .clone()
-            .ok_or("device domain has no M-profile controller")?;
+        let mut state = self.state.borrow_mut();
+        let (owner_profile, profile) = state.mprofile[core]
+            .take()
+            .ok_or("device domain has no M-profile controller")?
+            .share();
+        state.mprofile[core] = Some(owner_profile);
         let ram = domain::worker::SharedRam::view(&self.physical_memory, state.exclusive.clone());
         drop(state);
         let worker = domain::worker::WorkerDomain::new(*domain, ram, &windows, at, Some(profile));
@@ -1057,6 +1060,7 @@ impl Board {
             parked_until_sgi: vec![false; n],
             waiting_event: vec![false; n],
             events: vec![false; n],
+            window_events: None,
             pins: vec![(false, false); n],
             interrupt_delivery: vec![true; n],
             instructions,
@@ -1597,6 +1601,33 @@ impl Board {
         self.physical_memory
             .write_host(&self.cpus, &state.exclusive, address, bytes)
     }
+    /// Select, while every processor is stopped, the memory decoding in which
+    /// `address` of `core` reaches `physical`. A decoding that already does is
+    /// kept; a board that declares none refuses.
+    /// Whether a declared memory decoding maps `address` on `core` to
+    /// `physical`, or already does.
+    pub fn can_decode_to(&self, core: usize, address: u64, physical: u64) -> bool {
+        let state = self.state.borrow();
+        state.decoders.observed_physical(core, address, 1) == Some(physical)
+            || state
+                .decoders
+                .choice_mapping(core, address, physical)
+                .is_some()
+    }
+    pub fn decode_to(&self, core: usize, address: u64, physical: u64) -> Result<(), String> {
+        let mut state = self.state.borrow_mut();
+        if state.decoders.observed_physical(core, address, 1) == Some(physical) {
+            return Ok(());
+        }
+        let (decoder, choice) = state
+            .decoders
+            .choice_mapping(core, address, physical)
+            .ok_or_else(|| {
+                format!("no memory decoding maps core {core} address {address:#x} to {physical:#x}")
+            })?;
+        state.decoders.select(decoder, choice, true)?;
+        state.apply_memory(&self.cpus)
+    }
     pub fn write_memory(&self, core: usize, address: u64, bytes: &[u8]) -> Result<(), String> {
         self.cpu(core)?.write_memory(address, bytes)?;
         let mut state = self.state.borrow_mut();
@@ -1747,7 +1778,10 @@ impl Board {
             }),
         })?;
         let mut state = self.state.borrow_mut();
-        state.mprofile[core] = Some(mprofile::SharedProfile::new(profile));
+        state.mprofile[core] = Some(mprofile::ProfileSlot::new(
+            profile,
+            self.parallel_window_ticks.is_some(),
+        ));
         if !mprofile_batches(&*self.cpus[core]) {
             state.code_shadow[core] = Some(Default::default());
         }
@@ -3487,7 +3521,7 @@ impl State {
     }
     /// Whether a whole page at `address` is checked shared RAM of an
     /// M-profile processor.
-    fn code_page_checked(profile: &Option<mprofile::SharedProfile>, address: u64) -> bool {
+    fn code_page_checked(profile: &Option<mprofile::ProfileSlot>, address: u64) -> bool {
         profile
             .as_ref()
             .is_some_and(|profile| profile.lock().physical(address, 4096).is_ok())
@@ -3718,10 +3752,20 @@ impl State {
         match hint {
             Hint::WaitForInterrupt => {
                 self.waiting[core] = true;
+                if self.waiting_event[core]
+                    && let Some(events) = &self.window_events
+                {
+                    events.wake(core);
+                }
                 self.waiting_event[core] = false;
             }
             Hint::WaitForEvent => {
-                self.waiting[core] = !self.events[core];
+                let latched = self.events[core];
+                self.waiting[core] = self
+                    .window_events
+                    .as_ref()
+                    .filter(|events| events.active())
+                    .map_or(!latched, |events| events.wait(core, latched));
                 self.waiting_event[core] = self.waiting[core];
                 self.events[core] = false;
             }
@@ -3736,6 +3780,9 @@ impl State {
                         self.waiting_event[c] = false;
                         // An event that completes a waiting WFE is consumed by it.
                         self.events[c] = false;
+                        if let Some(events) = &self.window_events {
+                            events.wake(c);
+                        }
                     }
                 }
             }
@@ -4237,6 +4284,9 @@ impl State {
                     if self.waiting_event[core] {
                         self.waiting_event[core] = false;
                         self.events[core] = false;
+                        if let Some(events) = &self.window_events {
+                            events.wake(core);
+                        }
                     } else {
                         self.events[core] = true;
                     }
@@ -5016,7 +5066,7 @@ struct Services<'a> {
         fujimod_emulator_devices::graphics::scanout::Frame,
     >,
     outputs: &'a mut std::collections::BTreeMap<usize, Value>,
-    mprofile: &'a mut [Option<mprofile::SharedProfile>],
+    mprofile: &'a mut [Option<mprofile::ProfileSlot>],
     cpus: &'a [Rc<dyn Cpu>],
     exclusive: &'a fujimod_emulator_cpu::exclusive::Shared,
     code_run: &'a mut RunCode,
@@ -5778,7 +5828,7 @@ unsafe fn block_entered(block: fujimod_emulator_cpu::Block, data: *mut c_void) {
 }
 fn notify_memory(
     cpus: &[Rc<dyn Cpu>],
-    profiles: &[Option<mprofile::SharedProfile>],
+    profiles: &[Option<mprofile::ProfileSlot>],
     domain: &fujimod_emulator_cpu::exclusive::Shared,
     writer: usize,
     address: u64,

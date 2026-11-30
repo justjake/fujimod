@@ -16,6 +16,7 @@ pub(crate) fn build(
     storage_image: Option<Vec<u8>>,
     card_files: Vec<(String, Vec<u8>)>,
     card_media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
+    spi_inputs_owned: super::shared::OwnedSpiInputs,
 ) -> Result<Built, String> {
     let Definition {
         discovery,
@@ -623,6 +624,11 @@ pub(crate) fn build(
         devices
             .get_or_insert_with(devices::Devices::empty)
             .spi(base, miso)?;
+    }
+    for (base, input) in spi_inputs_owned {
+        devices
+            .get_or_insert_with(devices::Devices::empty)
+            .spi_input(base, input)?;
     }
     if let Some(config) = xp4_functional_system_control {
         devices

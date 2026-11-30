@@ -15,6 +15,7 @@ pub mod arm64;
 pub mod armv7a;
 pub mod code;
 pub mod domain;
+pub mod events;
 pub mod exclusive;
 pub mod loop_proof;
 pub mod loops;
@@ -838,6 +839,9 @@ pub struct Block {
     pub address: u64,
     pub bytes: u32,
     pub thumb: Option<bool>,
+    /// The backend proved that the translated block can only change local
+    /// registers and control flow.
+    pub local_only: bool,
 }
 /// The externally selected input phase used by optional guest block profiles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1131,6 +1135,9 @@ pub trait Cpu {
     fn set_guest_clock(&self, _clock: Clock) -> Result<(), String> {
         Err("backend does not consume a guest-clock anchor".into())
     }
+    /// The scheduler supplies `true` only while every peer is parked for
+    /// this run. The processor owner clears it when the run ends.
+    fn set_window_sole_processor(&self, _sole: bool) {}
     /// Anchor a fixed window. Backends that budget by native time can scale
     /// their progress independently of the board's device clock.
     fn set_window_guest_clock(
@@ -1187,6 +1194,13 @@ pub trait Cpu {
         _port: Arc<dyn InterruptRegisterPort>,
     ) -> Result<(), String> {
         Err("CPU worker does not support interrupt-controller registers".into())
+    }
+    fn set_window_events(
+        &self,
+        _events: Arc<events::WindowEvents>,
+        _core: usize,
+    ) -> Result<(), String> {
+        Err("CPU worker does not support window events".into())
     }
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String>;
     /// Read 4- or 8-byte registers at one stop, in order, as `read_register`
