@@ -303,6 +303,8 @@ impl Board {
         self.cpu(core)?
             .set_armv7a_exclusive_context(state.exclusive.clone(), owner);
         if state.execution_policy == ExecutionPolicy::Exact {
+            self.cpu(core)?
+                .set_armv7a_configuration_base(config.configuration_base);
             let events = std::sync::Arc::new(fujimod_emulator_cpu::armv7a::SendEvents::default());
             if self.cpu(core)?.set_armv7a_send_events(events.clone()) {
                 state.send_events[core] = Some(events);
@@ -494,6 +496,75 @@ mod tests {
     fn a_dynarmic_sev_latches_idle_cores_and_wakes_a_core_already_in_wfe() {
         check_send_event("dynarmic");
     }
+    #[test]
+    fn a_cbar_read_returns_the_wired_base_and_a_failed_condition_skips_it() {
+        check_cbar_read("unicorn");
+    }
+    #[cfg(all(
+        feature = "dynarmic",
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    #[test]
+    fn a_dynarmic_cbar_read_returns_the_wired_base_and_a_failed_condition_skips_it() {
+        check_cbar_read("dynarmic");
+    }
+    fn check_cbar_read(backend: &str) {
+        let graph: factory::Graph = serde_json::from_value(json!({
+            "processors":[{
+                "model":"cortex-a7", "cpu_backend":backend, "released":true,
+                "mprofile":null, "rprofile":null,
+                "registers":[["Pc",0x1000],["Pstate",0xd3],[{"Arm32":{"R":1}},0x5a],[{"Arm32":{"R":2}},0x3000]]
+            }],
+            "ram":[{"base":0,"size":0x4000}],
+            "mappings":[{"core":0,"address":0,"physical":0,"size":0x4000,"permissions":7}],
+            "dma_mappings":[{"address":0,"physical":0,"size":0x4000,"permissions":3}],
+            "peripherals":[],"decoders":[],"instructions_per_tick":[1,1]
+        }))
+        .unwrap();
+        let mut board = graph
+            .build(
+                factory::Options::new(RunEngine::Unicorn)
+                    .with_translation_cache_size_bytes(1 << 20),
+                Bus::new(Mode::Strict),
+                None,
+            )
+            .unwrap();
+        board.set_execution_policy(ExecutionPolicy::Exact).unwrap();
+        board
+            .configure_armv7a(
+                0,
+                Config {
+                    mpidr: 0x80000000,
+                    configuration_base: 0x3e008000,
+                    cycles_per_tick: 1,
+                    cache_sizes: None,
+                },
+            )
+            .unwrap();
+        // MOVS r0,#0; MRCNE CBAR into r1; MRC CBAR into r4; STR r4,[r2];
+        // STR r1,[r2,#4]; B .
+        let words: [u32; 6] = [
+            0xe3b00000, 0x1e9f1f10, 0xee9f4f10, 0xe5824000, 0xe5821004, 0xeafffffe,
+        ];
+        board
+            .write_physical(
+                0x1000,
+                &words
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        board.run_core(0, 5, 10).unwrap();
+        let mut bytes = [0; 8];
+        board.read_physical(0x3000, &mut bytes).unwrap();
+        let word =
+            |offset: usize| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+        assert_eq!(word(0), 0x3e008000, "{backend}");
+        assert_eq!(word(4), 0x5a, "{backend}: the failed condition left r1");
+        assert_eq!(board.instruction_counts(), [5], "{backend}");
+    }
     /// Core 0 sends events twice. The first finds no core waiting, so the
     /// engine completes it and core 1's first WFE takes the latched event;
     /// the second finds core 1 in its second WFE and wakes it.
@@ -552,15 +623,24 @@ mod tests {
                 &code(&[0xe320f002, 0xe320f002, 0xe2833001, 0xe5823000, 0xeafffffe]),
             )
             .unwrap();
-        let pc = |board: &Board, core: usize| scalar(board.cpu(core).unwrap(), Register::Pc).unwrap();
+        let pc =
+            |board: &Board, core: usize| scalar(board.cpu(core).unwrap(), Register::Pc).unwrap();
         board.run_core(0, 1, 10).unwrap();
         board.run_core(1, 2, 10).unwrap();
-        assert_eq!(pc(&board, 1), 0x2008, "{backend}: the latched event satisfies one WFE");
+        assert_eq!(
+            pc(&board, 1),
+            0x2008,
+            "{backend}: the latched event satisfies one WFE"
+        );
         board.run_core(0, 1, 10).unwrap();
         board.run_core(1, 3, 10).unwrap();
         let mut bytes = [0; 4];
         board.read_physical(0x3000, &mut bytes).unwrap();
-        assert_eq!(u32::from_le_bytes(bytes), 1, "{backend}: the SEV woke core 1");
+        assert_eq!(
+            u32::from_le_bytes(bytes),
+            1,
+            "{backend}: the SEV woke core 1"
+        );
         assert_eq!(board.instruction_counts(), [2, 5], "{backend}");
     }
     #[test]
