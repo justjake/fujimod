@@ -1278,7 +1278,7 @@ impl Devices {
     pub fn spi(&mut self, base: u64, miso: bool) -> Result<(), String> {
         self.spi_input(base, Box::new(fujimod_emulator_xp4_io::spi::FixedPin(miso)))
     }
-    fn spi_input(
+    pub(crate) fn spi_input(
         &mut self,
         base: u64,
         input: Box<dyn fujimod_emulator_xp4_io::spi::Input>,

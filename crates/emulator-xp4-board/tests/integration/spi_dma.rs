@@ -313,3 +313,128 @@ fn a_frame_resumes_from_a_snapshot_taken_mid_exchange() {
     }
     assert_eq!(session.device_state_json(), resumed.device_state_json());
 }
+
+/// A generic owned part whose reply depends on the transmitted byte.
+struct XorPeer(std::sync::Arc<std::sync::Mutex<Vec<(u16, u64)>>>);
+impl fujimod_emulator_xp4_io::spi::Input for XorPeer {
+    fn exchange(&mut self, bits: u32, tx: u16, tick: u64) -> Result<u16, String> {
+        if bits != 8 {
+            return Err("expected 8-bit words".into());
+        }
+        self.0.lock().unwrap().push((tx, tick));
+        Ok(tx ^ 0xa5)
+    }
+    fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        fujimod_emulator_devices::checkpoint::Checkpoint::encode(
+            "test-xor-peer",
+            &*self.0.lock().unwrap(),
+        )
+    }
+    fn validate_checkpoint(
+        &self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        let _: Vec<(u16, u64)> = data.decode("test-xor-peer")?;
+        Ok(())
+    }
+    fn restore_checkpoint(
+        &mut self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        *self.0.lock().unwrap() = data.decode("test-xor-peer")?;
+        Ok(())
+    }
+    fn save(&self) -> Value {
+        json!({"kind":"test-xor-peer"})
+    }
+    fn restore(&mut self, _: &Value) -> Result<(), String> {
+        Err("use typed checkpoint".into())
+    }
+}
+fn owned_board(
+    value: Value,
+    peers: fujimod_emulator_xp4_board::shared::OwnedSpiInputs,
+) -> Result<Board, String> {
+    let def = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    fujimod_emulator_xp4_board::shared::from_definition_with_spi_inputs(
+        def,
+        None,
+        vec![],
+        vec![],
+        fujimod_catalog_configuration::RunEngine::Unicorn,
+        peers,
+    )
+    .map(|(session, _)| Board(std::cell::RefCell::new(session)))
+}
+#[test]
+fn owned_spi_peer_is_used_by_board_dma_and_restored() {
+    let mut definition = input(false);
+    definition["spi_inputs"] = json!([]);
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let board = owned_board(
+        definition.clone(),
+        vec![(u64::from(SPI2), Box::new(XorPeer(calls.clone())))],
+    )
+    .unwrap();
+    board.write(TX_BUFFER, &[0x12, 0x34, 0x56, 0x78]).unwrap();
+    board.write(RX_BUFFER, &[0xaa; 4]).unwrap();
+    open(&board, 3);
+    frame(&board);
+    let (start, end) = exchange(&board);
+    let checkpoint = board.checkpoint().unwrap();
+    let resumed_calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let resumed = owned_board(
+        definition,
+        vec![(u64::from(SPI2), Box::new(XorPeer(resumed_calls.clone())))],
+    )
+    .unwrap();
+    resumed.restore(&checkpoint).unwrap();
+    for session in [&board, &resumed] {
+        session.run_until(end - 1).unwrap();
+        assert_eq!(bytes(session, RX_BUFFER), [0xaa; 4]);
+        session.run_until(end).unwrap();
+        assert_eq!(bytes(session, RX_BUFFER), [0xb7, 0x91, 0xf3, 0xdd]);
+        assert_eq!(rw(session, RX + 0x30), 1);
+        assert_eq!(rw(session, TX + 0x30), 1);
+        assert!(pending(session, RX_IRQ) && pending(session, TX_IRQ));
+        finish(session);
+    }
+    let expected: Vec<_> = [0x12, 0x34, 0x56, 0x78]
+        .into_iter()
+        .zip(1..)
+        .map(|(b, i)| (b, start + i * WORD_TICKS))
+        .collect();
+    assert_eq!(*calls.lock().unwrap(), expected);
+    assert_eq!(*resumed_calls.lock().unwrap(), expected);
+}
+#[test]
+fn owned_spi_peers_refuse_duplicate_or_invalid_controllers() {
+    let peer =
+        || Box::new(XorPeer(Default::default())) as Box<dyn fujimod_emulator_xp4_io::spi::Input>;
+    let err = owned_board(input(false), vec![(u64::from(SPI2), peer())])
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("Invalid or duplicate XP4 SPI controller"),
+        "{err}"
+    );
+    let mut definition = input(false);
+    definition["spi_inputs"] = json!([]);
+    let err = owned_board(
+        definition.clone(),
+        vec![(u64::from(SPI2), peer()), (u64::from(SPI2), peer())],
+    )
+    .err()
+    .unwrap();
+    assert!(
+        err.contains("Invalid or duplicate XP4 SPI controller"),
+        "{err}"
+    );
+    let err = owned_board(definition, vec![(u64::from(SPI2) + 1, peer())])
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("Invalid or duplicate XP4 SPI controller"),
+        "{err}"
+    );
+}
