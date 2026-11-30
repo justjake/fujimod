@@ -410,6 +410,9 @@ impl Core {
                     backing.pointer,
                 )
             } {
+                // Retain allocation if native protection rollback left a view.
+                *self.tcm_backings.borrow_mut() = Some(backings);
+                self.tcm_poisoned.set(true);
                 return Err(error);
             }
             mapped_instruction = true;
@@ -432,6 +435,9 @@ impl Core {
                         rollback_errors.join(", ")
                     ));
                 }
+                // Retain allocation if native protection rollback left a view.
+                *self.tcm_backings.borrow_mut() = Some(backings);
+                self.tcm_poisoned.set(true);
                 return Err(error);
             }
             mapped_data = true;
@@ -440,7 +446,7 @@ impl Core {
         let configured = self.check(unsafe {
             (self.api.uc_ctl)(
                 self.raw,
-                ffi::ctl(15, 4, 2),
+                ffi::ctl(15, 4, 1),
                 instruction_bytes as u32,
                 ARM946_ITCM_PRIVATE_PA,
                 data_bytes as u32,
