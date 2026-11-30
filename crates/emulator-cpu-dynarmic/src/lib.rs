@@ -2058,6 +2058,8 @@ pub struct Core {
     tightened: Cell<bool>,
     scheduler_hook: Cell<Option<HookId>>,
     board_owns_instructions: Cell<bool>,
+    /// The board's CBAR, answered here (`Cpu::set_armv7a_configuration_base`).
+    configuration_base: Cell<Option<u32>>,
     irq: Cell<bool>,
     exception_entries: Cell<armv7a::Entries>,
     loops: loops::Loops,
@@ -2246,6 +2248,7 @@ impl Core {
             tightened: Cell::new(false),
             scheduler_hook: Cell::new(None),
             board_owns_instructions: Cell::new(false),
+            configuration_base: Cell::new(None),
             irq: Cell::new(false),
             exception_entries: Cell::new(armv7a::Entries::default()),
             loops: loops::Loops::default(),
@@ -2586,6 +2589,14 @@ impl Cpu for Core {
         self.shared
             .exclusive
             .replace(Some(BoardExclusive { monitors, owner }));
+    }
+
+    fn set_armv7a_configuration_base(&self, base: u32) -> bool {
+        if self.model == Model::CortexM4 || self.shared.rprofile.is_some() {
+            return false;
+        }
+        self.configuration_base.set(Some(base));
+        true
     }
 
     fn set_armv7a_send_events(&self, events: Arc<armv7a::SendEvents>) -> bool {
@@ -3361,6 +3372,20 @@ impl Cpu for Core {
                 && ((armv7a::framework_instruction(word) && !armv7a::mpidr_read(word))
                     || armv7a::exclusive_instruction(word))
             {
+                // A CBAR read the board wired retires here with its answer.
+                if let Some(base) = self.configuration_base.get()
+                    && armv7a::cbar_read(word)
+                    && word >> 28 != 15
+                    && arm::condition_passes(word >> 28, cpsr)
+                {
+                    unsafe { ffi::dynarmic_set_reg(self.inst, (word >> 12) & 15, base) };
+                    unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
+                    self.last_progress.set(self.last_progress.get() + 1);
+                    // As a new run would: interrupts and context first.
+                    check_irq = true;
+                    check_context = true;
+                    continue;
+                }
                 // An SEV nothing waits for only latches event registers,
                 // which the board does when the run returns.
                 if word == armv7a::SEV

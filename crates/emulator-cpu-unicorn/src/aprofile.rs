@@ -107,6 +107,8 @@ struct Execution {
     board_mpidr: Cell<bool>,
     owner_interrupts: Cell<bool>,
     owner_aborts: Cell<bool>,
+    // The owner's CBAR, answered here (`Cpu::set_armv7a_configuration_base`).
+    configuration_base: Cell<Option<u32>>,
     // SEVs the owner lets the engine complete (`armv7a::SendEvents`).
     send_events: RefCell<Option<std::sync::Arc<armv7a::SendEvents>>>,
     // Newest entered instruction addresses, oldest first, while an owner
@@ -247,6 +249,7 @@ impl Core {
             board_mpidr: Cell::new(false),
             owner_interrupts: Cell::new(false),
             owner_aborts: Cell::new(false),
+            configuration_base: Cell::new(None),
             send_events: RefCell::new(None),
             trace: RefCell::new(None),
         });
@@ -1143,6 +1146,7 @@ impl Execution {
                 && !self.read_fast_counter(word)?
                 && !self.access_interrupt_register(address, word)?
                 && !self.complete_send_event(word)
+                && !self.read_configuration_base(word)?
             {
                 self.count.set(self.count.get() - 1);
                 self.exit.set(Some(Exit::BeforeInstruction(word)));
@@ -1233,6 +1237,21 @@ impl Execution {
             self.exit.set(Some(Exit::Stopped));
             self.cpu.stop()?;
         }
+        Ok(true)
+    }
+    /// An unconditional ARM-state CBAR read the owner wired: the replaced
+    /// instruction retires here with the owner's answer.
+    fn read_configuration_base(&self, word: u32) -> Result<bool, String> {
+        let Some(base) = self.configuration_base.get() else {
+            return Ok(false);
+        };
+        if !self.a32 || word >> 28 != 14 || !armv7a::cbar_read(word) {
+            return Ok(false);
+        }
+        self.cpu.write_register(
+            arm::CORE[((word >> 12) & 15) as usize],
+            &u64::from(base).to_le_bytes(),
+        )?;
         Ok(true)
     }
     /// An ARM-state SEV the owner lets the engine complete: the replaced

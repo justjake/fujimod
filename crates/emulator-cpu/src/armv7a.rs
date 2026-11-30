@@ -48,6 +48,11 @@ pub fn framework_instruction(word: u32) -> bool {
         || matches!(body, 0x0320_f002..=0x0320_f004)
 }
 
+/// MRC p15,4,Rt,c15,c0,0 (CBAR) into a core register, any condition.
+pub fn cbar_read(word: u32) -> bool {
+    word & 0x0fff_0fff == 0x0e9f_0f10 && (word >> 12) & 15 != 15
+}
+
 /// ARM-state CLREX instruction.
 pub const CLREX: u32 = 0xf57f_f01f;
 
