@@ -1,5 +1,5 @@
 //! Emulator-private converter -> LCDC transport. Primary contains unchanged
-//! linear native-pixmap bytes (32-bit ARGB / little-endian BGRA); secondary
+//! linear native-pixmap bytes in the producer's format; secondary
 //! contains this 32-byte header. No CPU-facing input format is changed.
 //! Display allocation and consumer behavior.
 const MAGIC: &[u8; 8] = b"X6OSD\0\x01\0";

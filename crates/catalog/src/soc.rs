@@ -83,6 +83,9 @@ pub enum BlockDevice {
         /// Video-plane packing, when specified.
         #[serde(default)]
         video_layout: Option<VideoLayout>,
+        /// Pixel order and alpha representation of converted OSD pixels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        converted_osd: Option<ConvertedOsd>,
         /// Pixel-clock ticks per pixel, when declared.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pixel_clock_ticks: Option<u64>,
@@ -679,6 +682,9 @@ pub enum BlockDevice {
     Renderer {
         /// Declared basis.
         basis: String,
+        /// Keep the renderer's RGBA8 words when reading back a linear pixmap.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preserve_rgba8_pixmap_words: Option<bool>,
     },
     /// Imaging PHY page.
     ImagingPhy {
@@ -1260,6 +1266,21 @@ pub enum GpioPadModel {
 pub enum PictureLayout {
     /// Straight-alpha, blue, green and red bytes, in memory order.
     Abgr8888Straight,
+}
+
+/// Pixel formats for a display controller's converted OSD.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+pub enum ConvertedOsd {
+    /// Blue, green, red and straight alpha, in memory order.
+    Bgra8888Straight,
+    /// Alpha, premultiplied blue, green and red, in memory order.
+    Abgr8888Premultiplied,
 }
 
 /// Video-plane pixel packing declared by a display controller.

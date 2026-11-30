@@ -341,6 +341,7 @@ impl Profile {
                         bank: output as usize,
                         regs: r,
                         formats: [Encoding::Unresolved; 4],
+                        converted_osd: Default::default(),
                     }
                     .planes(&mut *read)?;
                     let width = r[0x14 / 4] & 0x3fff;
