@@ -32,6 +32,10 @@ pub struct Node {
     pub mappings: Vec<Mapping>,
     pub device: Box<dyn Device>,
     pub native_dependencies: Vec<usize>,
+    /// The other nodes whose changes alone, besides this node's own, can
+    /// change its `next_deadline`, when the board declares them (see
+    /// [`DeviceGraph::deadline_inputs`]).
+    pub deadline_inputs: Option<Vec<usize>>,
     /// Device domain served by another bus, when the design assigns one.
     pub domain: Option<String>,
     pub clock_gates: Vec<ClockGate>,
@@ -69,6 +73,7 @@ impl DeviceGraph {
             mappings,
             device,
             native_dependencies: vec![],
+            deadline_inputs: None,
             domain: None,
             clock_gates: vec![],
         });
@@ -135,6 +140,24 @@ impl DeviceGraph {
         self.nodes[device].native_dependencies = sources;
         Ok(())
     }
+    /// Declare that `device`'s `next_deadline` reads only state that its own
+    /// callbacks and those of `sources` change, and that an absent or future
+    /// deadline stays the same as the clock advances toward it. A bus may
+    /// then reuse the deadline it last asked for until one of them changes.
+    /// State another model, the host or the CPU can change in other ways
+    /// (shared memory, pins, inputs set outside the bus) rules this out.
+    pub fn deadline_inputs(&mut self, device: usize, sources: Vec<usize>) -> Result<(), String> {
+        if device >= self.nodes.len()
+            || sources
+                .iter()
+                .any(|&s| s >= self.nodes.len() || s == device)
+            || sources.iter().copied().collect::<BTreeSet<_>>().len() != sources.len()
+        {
+            return Err("invalid device deadline inputs".into());
+        }
+        self.nodes[device].deadline_inputs = Some(sources);
+        Ok(())
+    }
 }
 
 /// Validate a whole node before adding any of its windows to a graph or bus.
@@ -184,6 +207,12 @@ mod tests {
         graph.depend_on(first, vec![source, second]).unwrap();
         assert!(graph.nodes[source].mappings.is_empty());
         assert_eq!(graph.nodes[first].native_dependencies, vec![source, second]);
+        assert!(graph.deadline_inputs(first, vec![first]).is_err());
+        assert!(graph.deadline_inputs(first, vec![second, second]).is_err());
+        assert!(graph.deadline_inputs(first, vec![3]).is_err());
+        assert_eq!(graph.nodes[first].deadline_inputs, None);
+        graph.deadline_inputs(first, vec![second]).unwrap();
+        assert_eq!(graph.nodes[first].deadline_inputs, Some(vec![second]));
         graph.assign_domain(0x1100, 0x100, "m4").unwrap();
         assert_eq!(graph.nodes[first].domain, None);
         assert_eq!(graph.nodes[second].domain.as_deref(), Some("m4"));

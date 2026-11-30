@@ -78,6 +78,7 @@ fn consolidate_dma(
                 mappings: controller_mappings.clone(),
                 device: controller.take().unwrap(),
                 native_dependencies: vec![],
+                deadline_inputs: None,
                 domain: None,
                 clock_gates: vec![],
             });
