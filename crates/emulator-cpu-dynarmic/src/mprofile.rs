@@ -93,6 +93,19 @@ pub(super) struct Registers {
 }
 
 impl Registers {
+    pub(super) fn native_fields(state: &Cell<Self>) -> ffi::DynarmicMProfileRegisters {
+        let registers = state.as_ptr();
+        // The JIT reads these fields on the same thread. The register bank
+        // is boxed and outlives the JIT, so the addresses stay valid.
+        unsafe {
+            ffi::DynarmicMProfileRegisters {
+                ipsr: std::ptr::addr_of!((*registers).ipsr),
+                control: std::ptr::addr_of!((*registers).control),
+                primask: std::ptr::addr_of!((*registers).primask),
+            }
+        }
+    }
+
     fn uses_psp(self) -> bool {
         self.ipsr == 0 && self.control & SPSEL != 0
     }
@@ -221,6 +234,14 @@ impl Core {
         // The first fetched halfword occupies the low bits.
         let first = instruction as u16;
         let second = (instruction >> 16) as u16;
+        if cfg!(target_arch = "aarch64")
+            && first == 0xf3ef
+            && second & 0xf000 == 0x8000
+            && !matches!((second >> 8) & 15, 13 | 15)
+            && matches!(second as u8, 5 | 16)
+        {
+            return ffi::ThumbBatchInstruction::SystemRead;
+        }
         let load = first & 0x0010 != 0;
         let base = first & 0xf;
         // Thumb-2 LDM/STM includes PUSH.W and POP.W. Loads to PC retain

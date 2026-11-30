@@ -1582,7 +1582,7 @@ pub struct Core {
     owned: RefCell<BTreeMap<u64, Backing>>,
     banks: RefCell<status::Banks>,
     fpexc: Cell<u32>,
-    mprofile: Cell<mprofile::Registers>,
+    mprofile: Box<Cell<mprofile::Registers>>,
 }
 
 impl Core {
@@ -1682,6 +1682,7 @@ impl Core {
         });
         let user_data = (&*shared as *const CoreShared as *mut CoreShared).cast();
 
+        let mprofile = Box::new(Cell::default());
         let cb = ffi::DynarmicCallbacks {
             user_data,
             inline_read32: if cfg!(all(target_arch = "aarch64", target_endian = "little")) {
@@ -1693,6 +1694,7 @@ impl Core {
             thumb_batch_instruction: Self::thumb_batch_instruction,
             guard_transfer: Self::guard_transfer,
             guard_thumb_transfer: Self::guard_thumb_transfer,
+            mprofile_registers: mprofile::Registers::native_fields(&mprofile),
             read_code: Self::read_code,
             read: Self::read,
             timed_read32: Self::timed_read32,
@@ -1733,7 +1735,7 @@ impl Core {
             owned: RefCell::new(BTreeMap::new()),
             banks: RefCell::new(status::Banks::default()),
             fpexc: Cell::new(0),
-            mprofile: Cell::default(),
+            mprofile,
         })
     }
 
