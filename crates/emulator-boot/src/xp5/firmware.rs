@@ -4,6 +4,7 @@
 //! the update, encoding, load address, size, SHA-256). The update must match the layout's digest,
 //! and every section is hash-checked before it is mapped.
 
+use crate::firmware_file::FirmwareBytes;
 use fujimod_firmware::{Encoding, Mapping};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -122,12 +123,12 @@ impl Firmware {
     /// Decode `firmware`'s bundled stream layout from `update`.
     pub fn from_update(
         firmware: &str,
-        update: Vec<u8>,
+        update: FirmwareBytes,
         load_sections: bool,
     ) -> Result<Self, String> {
         let layout: Layout = toml::from_str(super::manifest::bundled(firmware)?.streams)
             .map_err(|error| format!("{firmware} stream layout: {error}"))?;
-        let source_sha256 = sha256_hex(&update);
+        let (update, source_sha256) = update.into_parts();
         if source_sha256 != layout.update_sha256 {
             return Err(format!(
                 "update SHA-256 {source_sha256} is not the {firmware} update ({})",

@@ -615,7 +615,7 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
     Ok(Boot {
         resolved,
         files: Files {
-            update: boot::FirmwareFile::Bytes(files.update),
+            update: boot::FirmwareFile::Measured(files.update),
             boot_rom: files.boot_rom.map(boot::FirmwareFile::Bytes),
         },
         actions: Actions::from_list(&actions.0)?,
@@ -896,8 +896,6 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         screenshot: boot_options.path(&run_options.screenshot),
         dump: run_options.dump.clone(),
         hash: run_options.hash.clone(),
-        update: boot_options.files.update.clone(),
-        boot_rom: boot_options.files.boot_rom.clone(),
         cards: boot_options.named_cards(),
         keys: boot_options.actions.keys(),
         gpio,
@@ -927,6 +925,8 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         output: boot_options
             .path(&run_options.output)
             .ok_or("an XP5 run needs --output")?,
+        update: boot_options.files.update,
+        boot_rom: boot_options.files.boot_rom,
     };
     if gui {
         let room = fujimod_emulator_gui::Room::loopback()?;
