@@ -2894,6 +2894,45 @@
             1,
             2
           ],
+          "radiometry": {
+            "pixel_clock_hz": 33000000,
+            "rolling_references": [
+              {
+                "horizontal": 706,
+                "lines": 857,
+                "mode": 236,
+                "vertical": 9348
+              },
+              {
+                "horizontal": 734,
+                "lines": 1671,
+                "mode": 236,
+                "vertical": 1671
+              },
+              {
+                "horizontal": 737,
+                "lines": 820,
+                "mode": 236,
+                "vertical": 8955
+              },
+              {
+                "horizontal": 750,
+                "lines": 1760,
+                "mode": 236,
+                "vertical": 1760
+              }
+            ],
+            "mode_change_frames": 2,
+            "saturation_lux_seconds": 1.0,
+            "curtains": {
+              "first_output": 0,
+              "second_output": 1,
+              "light_offset_seconds": 0.00042
+            },
+            "shutter_output": 0,
+            "ticks_per_second": 12000000,
+            "white_luminance": 15.0
+          },
           "reference_white": [
             568,
             302,
@@ -2942,46 +2981,7 @@
             62,
             4992,
             3300
-          ],
-          "radiometry": {
-            "pixel_clock_hz": 33000000,
-            "rolling_references": [
-              {
-                "horizontal": 706,
-                "lines": 857,
-                "mode": 236,
-                "vertical": 9348
-              },
-              {
-                "horizontal": 734,
-                "lines": 1671,
-                "mode": 236,
-                "vertical": 1671
-              },
-              {
-                "horizontal": 737,
-                "lines": 820,
-                "mode": 236,
-                "vertical": 8955
-              },
-              {
-                "horizontal": 750,
-                "lines": 1760,
-                "mode": 236,
-                "vertical": 1760
-              }
-            ],
-            "mode_change_frames": 2,
-            "saturation_lux_seconds": 1.0,
-            "curtains": {
-              "first_output": 0,
-              "second_output": 1,
-              "light_offset_seconds": 0.00042
-            },
-            "shutter_output": 0,
-            "ticks_per_second": 12000000,
-            "white_luminance": 15.0
-          }
+          ]
         },
         "sensor_capture": {
           "cfa_origin": [
