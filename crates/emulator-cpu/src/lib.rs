@@ -1062,6 +1062,15 @@ pub struct BackingObserver {
 
 pub trait Cpu {
     fn identity(&self) -> Identity;
+    /// Configure private ARM946E-S instruction and data TCM banks before the
+    /// first guest instruction. Backends without this facility refuse.
+    fn configure_arm946_tcm(
+        &self,
+        _instruction_bytes: usize,
+        _data_bytes: usize,
+    ) -> Result<(), String> {
+        Err("backend does not support ARM946E-S TCM configuration".into())
+    }
     /// Start optional per-block guest instruction profiling. Backends without
     /// block entry observations may leave the profile unavailable.
     fn start_guest_profile(&self) -> Result<(), String> {

@@ -1739,6 +1739,19 @@ impl Board {
         s.with_host(&self.cpus, |_, host| host.raise_irq(core, line))?;
         s.refresh_deadlines()
     }
+    /// Configure private ARM946 TCM capacity before the first execution epoch.
+    pub fn configure_arm946_tcm(
+        &mut self,
+        core: usize,
+        instruction_bytes: usize,
+        data_bytes: usize,
+    ) -> Result<(), String> {
+        if !self.epoch_is_unexecuted() {
+            return Err("TCM capacity must be configured before execution".into());
+        }
+        self.cpu(core)?
+            .configure_arm946_tcm(instruction_bytes, data_bytes)
+    }
     pub fn set_core_irq(&mut self, core: usize, line: u32, high: bool) -> Result<(), String> {
         let mut s = self.state.borrow_mut();
         s.with_host(&self.cpus, |_, host| host.set_core_irq(core, line, high))?;

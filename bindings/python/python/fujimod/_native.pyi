@@ -532,6 +532,9 @@ class emulator:
         def select_memory(
             self, /, decoder: SupportsIndex, choice: SupportsIndex
         ) -> None: ...
+        def configure_arm946_tcm(
+            self, core: int, instruction_bytes: int, data_bytes: int
+        ) -> None: ...
         def set_core_irq(
             self, /, core: SupportsIndex, line: SupportsIndex, high: bool
         ) -> None: ...
