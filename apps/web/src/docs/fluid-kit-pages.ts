@@ -503,9 +503,101 @@ Release targeting checks up to eight snap points. Pair a scroll view with a hori
     title: 'Lift',
     sections: [
       {
+        id: 'start',
+        title: 'Get started',
+        content: `
+Include \`Lift.h\` and declare \`FOCAL_FLUID_LIFT\` where the target belongs. Supply a draw callback and the actions for its menu.
+
+\`\`\`c
+static const struct Focal_FluidLiftAction actions[] = {
+    {.label = "Copy"},
+    {.label = "Share"},
+    {.label = "Delete", .separator_before = 1, .destructive = 1},
+};
+
+FOCAL_FLUID_LIFT("photo", .width = 120, .height = 120,
+    .actions = actions, .count = 3, .glass_menu = 1,
+    .draw_target = draw_photo, .on_select = select_action, .context = photo);
+\`\`\`
+
+Hold the target and slide onto an action, or release on the target and tap an action afterward.
+`,
+      },
+      {
         id: 'examples',
         title: 'Examples',
-        examples: [example('lift-below', 'Menu below', 'fluid-lift', 'a-card-lifting-its-menu')],
+        examples: [
+          example('lift-below', 'Photos', 'fluid-lift', 'photos-lifted-from-a-grid'),
+          example('lift-message', 'A message', 'fluid-lift', 'a-message-lifted-with-reactions'),
+          example(undefined, 'An app icon', 'fluid-lift', 'an-app-icon-opening-its-menu'),
+        ],
+      },
+      {
+        id: 'options',
+        title: 'Options',
+        content: `
+| Field | Description |
+| --- | --- |
+| \`width\`, \`height\`, \`draw_target\` | Target size and Focal content callback. |
+| \`preview_width\`, \`preview_height\`, \`draw_preview\` | Optional alternate content and its own dimensions. |
+| \`actions\`, \`count\`, \`leading_actions\` | Labeled actions, including separators and disabled items. Leading actions share one row. |
+| \`menu_width\`, \`row_height\`, \`radius\` | Menu width, action height, and corner radius. |
+| \`delay_ms\`, \`scale\`, \`spring\` | Default hold of 500 ms, scale of 1.04, and a 0.42-second spring with 0.18 bounce. |
+| \`placement\` | Automatic, below, or above. Automatic prefers below and flips above when that side fits. |
+| \`dim\`, \`card\`, \`menu\`, \`glass_menu\` | Scrim, target and matte menu colors, and the Liquid Blur menu variant. |
+| \`on_open_change\`, \`on_highlight\`, \`on_select\` | Receive open state, the highlighted action (−1 outside), and the chosen index. |
+`,
+      },
+      {
+        id: 'api',
+        title: 'API',
+        content:
+          'Set `controlled` to own the open state. Declare `opened` on each layout pass and update it in `on_open_change`. With `immediate`, the change takes effect in the current pass.',
+      },
+      {
+        id: 'parts',
+        title: 'Parts',
+        content:
+          'The target stays in its original layout slot. Lift draws the copy or preview and menu above the page, with a scrim behind them. The action records define which rows can be chosen.',
+      },
+      {
+        id: 'composition',
+        title: 'Composition',
+        content:
+          'Declare Focal text, artwork, or other display layers in `draw_target`. Use `draw_preview` for content with a different size. Draw callbacks may be rendered in a separate overlay, so keep action state in the caller.',
+      },
+      {
+        id: 'hook',
+        title: 'The hook',
+        content:
+          '`Focal_FluidLiftPlace` calculates the menu and preview positions from the target and viewport. `Focal_FluidLiftSpring` returns the default motion values.',
+      },
+      {
+        id: 'how',
+        title: 'How it works',
+        content: `
+The initial hold opens the lift. Keep the same contact down and move over an enabled action to highlight it. Releasing there selects it. A stationary release leaves the menu open. Tap outside or press Back to dismiss it.
+
+The preview moves from its target to the available space on the screen and returns to the target as the menu closes. The menu uses Focal focus for movement and selection with arrow keys and Activate.
+`,
+      },
+      {
+        id: 'glass',
+        title: 'With Liquid Blur',
+        content:
+          'Set `glass_menu` to use the Liquid Blur surface for the menu. The highlight follows touch, pointer hover, and directional focus. The rest of the page is dimmed by the scrim.',
+      },
+      {
+        id: 'support',
+        title: 'Support',
+        content:
+          'The SDK previews run the Focal component in WebAssembly. The component uses native Focal long-press, layer, and focus APIs on camera.',
+      },
+      {
+        id: 'limitations',
+        title: 'Limitations',
+        content:
+          'The page shade dims the scene. Full-screen blur, custom action rendering, and menus that scroll past the viewport remain open.',
       },
     ],
     api: [{ name: 'Lift', component: 'fluid-lift' }],

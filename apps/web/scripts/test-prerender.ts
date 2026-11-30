@@ -244,6 +244,40 @@ try {
             ]),
           );
         }
+        if (route === '/docs/fluid-kit/lift/' && sdk) {
+          const sections = await page
+            .locator('.fluid-kit-section[id]')
+            .evaluateAll((items) => items.map((item) => item.id));
+          assert.deepEqual(sections, [
+            'start',
+            'examples',
+            'options',
+            'api',
+            'parts',
+            'composition',
+            'hook',
+            'how',
+            'glass',
+            'support',
+            'limitations',
+          ]);
+          const demos = await page
+            .locator('#examples iframe')
+            .evaluateAll((frames) =>
+              frames.map((frame) => [frame.getAttribute('title'), frame.getAttribute('src')]),
+            );
+          assert.deepEqual(
+            demos,
+            [
+              ['Photos', 'photos-lifted-from-a-grid'],
+              ['A message', 'a-message-lifted-with-reactions'],
+              ['An app icon', 'an-app-icon-opening-its-menu'],
+            ].map(([title, preview]) => [
+              title,
+              `/docs/sdk/focal/fluid-lift/${preview}/preview.html`,
+            ]),
+          );
+        }
         if (route === '/docs/fluid-kit/layout/' && sdk) {
           assert.deepEqual(
             await page
