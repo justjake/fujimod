@@ -2612,8 +2612,24 @@ mod tests {
     fn arm946_test_core() -> Core {
         let cpu = library().open(Model::Arm946Es, 1024 * 1024).unwrap();
         cpu.map_zeroed(0, 0x10000, 7).unwrap();
-        cpu.map_zeroed(0x10000, 0x1000, 7).unwrap();
+        cpu.map_zeroed(0x10000, 0x2000, 7).unwrap();
+        arm_words(&cpu, 0x11000, &[0xee01_cf10, 0xee09_cf11, 0xee09_cf31]);
         cpu
+    }
+
+    fn guest_cp15_write(
+        cpu: &Core,
+        selector: arm::Coprocessor,
+        value: u64,
+    ) -> Result<(), ExecutionError> {
+        let offset = match (selector.crn, selector.crm, selector.opc2) {
+            (1, 0, 0) => 0,
+            (9, 1, 0) => 4,
+            (9, 1, 1) => 8,
+            _ => panic!("unsupported test CP15 selector"),
+        };
+        set_reg(cpu, arm::CORE[12], value as u32);
+        run_arm(cpu, 0x11000 + offset, 1).map(|_| ())
     }
 
     #[test]
@@ -2653,11 +2669,9 @@ mod tests {
 
         // DTCM load mode at 0x28000000 accesses the external underlay. Guest
         // LDR/STR alternation distinguishes that underlay from private TCM.
-        cpu.coprocessor(cp15(9, 1, 0), Some(0x2800_0000 | (3 << 1)))
-            .unwrap();
+        guest_cp15_write(&cpu, cp15(9, 1, 0), 0x2800_0000 | (3 << 1)).unwrap();
         let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
-        cpu.coprocessor(cp15(1, 0, 0), Some((control & !0xf0000) | 0x30000))
-            .unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), (control & !0xf0000) | 0x30000).unwrap();
         set_reg(&cpu, arm::CORE[0], 0x2800_0000);
         set_reg(&cpu, arm::CORE[1], 0x11);
         run_arm(&cpu, 0x10000 + 24, 6).unwrap();
@@ -2673,8 +2687,7 @@ mod tests {
         // Clearing load mode exposes the private DTCM bank, independent of
         // the unchanged mapped external underlay.
         let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
-        cpu.coprocessor(cp15(1, 0, 0), Some((control & !0xf0000) | 0x10000))
-            .unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), (control & !0xf0000) | 0x10000).unwrap();
         set_reg(&cpu, arm::CORE[0], 0x2800_0000);
         run_arm(&cpu, 0x10000 + 20, 1).unwrap();
         assert_eq!(reg(&cpu, arm::CORE[2]), 0x22);
@@ -2684,8 +2697,7 @@ mod tests {
 
         // Relocate DTCM outside ITCM's fixed-zero region and test normal
         // private access, underlay visibility while disabled, and relocation.
-        cpu.coprocessor(cp15(9, 1, 0), Some(0x4000 | (3 << 1)))
-            .unwrap();
+        guest_cp15_write(&cpu, cp15(9, 1, 0), 0x4000 | (3 << 1)).unwrap();
         set_reg(&cpu, arm::CORE[0], 0x4100);
         set_reg(&cpu, arm::CORE[1], 0x55aa);
         run_arm(&cpu, 0x10000, 2).unwrap();
@@ -2694,20 +2706,17 @@ mod tests {
         // Disabling DTCM exposes its zeroed external underlay; re-enabling
         // reveals the private value again.
         let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
-        cpu.coprocessor(cp15(1, 0, 0), Some(control & !0x10000))
-            .unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), control & !0x10000).unwrap();
         run_arm(&cpu, 0x10000 + 8, 1).unwrap();
         assert_eq!(reg(&cpu, arm::CORE[2]), 0);
         let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
-        cpu.coprocessor(cp15(1, 0, 0), Some(control | 0x10000))
-            .unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), control | 0x10000).unwrap();
         run_arm(&cpu, 0x10000 + 8, 1).unwrap();
         assert_eq!(reg(&cpu, arm::CORE[2]), 0x55aa);
 
         // Move the DTCM region; its contents follow the private bank and the
         // former address once again reads the external underlay.
-        cpu.coprocessor(cp15(9, 1, 0), Some(0x8000 | (3 << 1)))
-            .unwrap();
+        guest_cp15_write(&cpu, cp15(9, 1, 0), 0x8000 | (3 << 1)).unwrap();
         set_reg(&cpu, arm::CORE[0], 0x4100);
         run_arm(&cpu, 0x10000 + 8, 1).unwrap();
         assert_eq!(reg(&cpu, arm::CORE[2]), 0);
@@ -2725,18 +2734,15 @@ mod tests {
         cpu.write_memory(0x100, &0x66u32.to_le_bytes()).unwrap();
         cpu.configure_arm946_tcm(4096, 0).unwrap();
         let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
-        cpu.coprocessor(cp15(1, 0, 0), Some((control & !0xf0000) | 0xc0000))
-            .unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), (control & !0xf0000) | 0xc0000).unwrap();
         set_reg(&cpu, arm::CORE[0], 0x100);
         run_arm(&cpu, 0x10000, 3).unwrap();
         assert_eq!(reg(&cpu, arm::CORE[2]), 0x66);
         cpu.write_memory(0x100, &0x99u32.to_le_bytes()).unwrap();
-        cpu.coprocessor(cp15(1, 0, 0), Some((control & !0xf0000) | 0x40000))
-            .unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), (control & !0xf0000) | 0x40000).unwrap();
         run_arm(&cpu, 0x10008, 1).unwrap();
         assert_eq!(reg(&cpu, arm::CORE[2]), 0x66);
-        cpu.coprocessor(cp15(1, 0, 0), Some(control & !0xf0000))
-            .unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), control & !0xf0000).unwrap();
         run_arm(&cpu, 0x10008, 1).unwrap();
         assert_eq!(reg(&cpu, arm::CORE[2]), 0x99);
     }
