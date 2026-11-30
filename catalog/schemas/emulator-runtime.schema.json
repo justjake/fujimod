@@ -85,6 +85,7 @@
               "model": {
                 "enum": [
                   "arm926ej-s",
+                  "arm946e-s",
                   "cortex-r5f",
                   "cortex-m4",
                   "armv8a",

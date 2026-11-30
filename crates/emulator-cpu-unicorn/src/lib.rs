@@ -176,6 +176,7 @@ impl Library {
         let (architecture, mode, id) = match model {
             Model::CortexR5F => (1, 0, 13i32),
             Model::Arm926EjS => (1, 0, 0),
+            Model::Arm946Es => (1, 0, 1),
             Model::CortexA7 => (1, 0, 14),
             Model::CortexM4 => (1, (1 << 4) | (1 << 5), 9),
             Model::ArmV8A => (2, 0, 1),
@@ -220,7 +221,7 @@ impl Library {
         })?;
         if matches!(
             model,
-            Model::CortexA7 | Model::Arm926EjS | Model::CortexM4 | Model::ArmV8A
+            Model::CortexA7 | Model::Arm926EjS | Model::Arm946Es | Model::CortexM4 | Model::ArmV8A
         ) {
             // UC_CTL_TLB_TYPE = 12, UC_TLB_CPU = 0 (pinned unicorn.h).
             // System emulation must apply the processor's MMU/MPU view.

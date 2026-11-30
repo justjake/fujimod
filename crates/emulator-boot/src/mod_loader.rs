@@ -94,9 +94,12 @@ impl Machine for BoardMachine<'_> {
             .iter()
             .enumerate()
             .filter(|(core, _)| {
-                self.0
-                    .cpu(*core)
-                    .is_ok_and(|cpu| matches!(cpu.model(), Model::Arm926EjS | Model::CortexA7 | Model::CortexR5F))
+                self.0.cpu(*core).is_ok_and(|cpu| {
+                    matches!(
+                        cpu.model(),
+                        Model::Arm926EjS | Model::Arm946Es | Model::CortexA7 | Model::CortexR5F
+                    )
+                })
             })
             .count()
     }
@@ -258,7 +261,9 @@ impl Loaded {
         let aarch64 = target.model == Model::ArmV8A;
         let (arch, abi, version) = match target.model {
             Model::ArmV8A => ("aarch64", "aapcs64-lp64-le", 2),
-            Model::Arm926EjS | Model::CortexR5F | Model::CortexA7 => ("arm32", "aapcs32-le", 1),
+            Model::Arm926EjS | Model::Arm946Es | Model::CortexR5F | Model::CortexA7 => {
+                ("arm32", "aapcs32-le", 1)
+            }
             Model::CortexM4 => return Err("mods require an application CPU".into()),
         };
         let identity_ok = manifest["mode"] == "emulator"

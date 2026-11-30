@@ -38,6 +38,8 @@ pub enum Model {
     CortexR5F,
     #[serde(rename = "arm926ej-s")]
     Arm926EjS,
+    #[serde(rename = "arm946e-s")]
+    Arm946Es,
     #[serde(rename = "cortex-a7")]
     CortexA7,
     #[serde(rename = "cortex-m4")]

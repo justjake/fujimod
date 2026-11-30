@@ -2401,6 +2401,7 @@ impl Board {
             let (pc, thumb) = match cpu.model() {
                 fujimod_emulator_cpu::Model::CortexM4 => (scalar(&**cpu, Register::Pc)?, true),
                 fujimod_emulator_cpu::Model::Arm926EjS
+                | fujimod_emulator_cpu::Model::Arm946Es
                 | fujimod_emulator_cpu::Model::CortexR5F
                 | fujimod_emulator_cpu::Model::CortexA7 => {
                     let mut values = [0; 2];
@@ -5195,13 +5196,14 @@ impl Host for Services<'_> {
         self.set_core_irq(cpu, line, true)
     }
     fn set_core_irq(&mut self, cpu: usize, line: u32, level: bool) -> Result<(), String> {
-        if self
-            .cpus
-            .get(cpu)
-            .is_some_and(|core| core.model() == fujimod_emulator_cpu::Model::Arm926EjS)
-        {
+        if self.cpus.get(cpu).is_some_and(|core| {
+            matches!(
+                core.model(),
+                fujimod_emulator_cpu::Model::Arm926EjS | fujimod_emulator_cpu::Model::Arm946Es
+            )
+        }) {
             if line != 0 {
-                return Err("ARM926 exposes IRQ input line 0 only".into());
+                return Err("ARM9 exposes IRQ input line 0 only".into());
             }
             *self.pins_dirty = true;
             self.pins[cpu].0 = level;
@@ -5409,8 +5411,10 @@ unsafe fn before(pc: u64, _: u32, data: *mut c_void) {
             cpu.stop()?;
             return Ok(());
         }
-        if cpu.model() == fujimod_emulator_cpu::Model::Arm926EjS
-            && s.pins[b.core].0
+        if matches!(
+            cpu.model(),
+            fujimod_emulator_cpu::Model::Arm926EjS | fujimod_emulator_cpu::Model::Arm946Es
+        ) && s.pins[b.core].0
             && fujimod_emulator_cpu::armv5::enter_irq(cpu)?
         {
             cpu.stop()?;
@@ -5439,7 +5443,10 @@ unsafe fn before(pc: u64, _: u32, data: *mut c_void) {
         if s.observe_entry(b.core, pc, cpu)? {
             return Ok(());
         }
-        if cpu.model() == fujimod_emulator_cpu::Model::Arm926EjS {
+        if matches!(
+            cpu.model(),
+            fujimod_emulator_cpu::Model::Arm926EjS | fujimod_emulator_cpu::Model::Arm946Es
+        ) {
             let cpsr = scalar(cpu, fujimod_emulator_cpu::arm::CPSR)? as u32;
             if cpsr & 0x20 == 0 {
                 let mut bytes = [0; 4];

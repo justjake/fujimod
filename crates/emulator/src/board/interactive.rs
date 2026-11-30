@@ -420,7 +420,7 @@ impl Board {
         let pc = scalar(&**cpu, Register::Pc)?;
         let begin = match cpu.model() {
             Model::CortexM4 => pc | 1,
-            Model::Arm926EjS | Model::CortexR5F | Model::CortexA7
+            Model::Arm926EjS | Model::Arm946Es | Model::CortexR5F | Model::CortexA7
                 if scalar(&**cpu, Register::Pstate)? & 0x20 != 0 =>
             {
                 pc | 1

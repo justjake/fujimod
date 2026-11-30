@@ -1,4 +1,4 @@
-//! ARM926EJ-S architectural helpers, independent of the execution backend.
+//! ARM926EJ-S and ARM946E-S architectural helpers, independent of the execution backend.
 //!
 //! WFI encoding and exception behavior follow ARM Architecture Reference
 //! Manual ARMv5TEJ and the ARM926EJ-S TRM:
@@ -11,7 +11,7 @@ const CPSR_I: u32 = 1 << 7;
 const CPSR_J: u32 = 1 << 24;
 const MODE_IRQ: u32 = 0x12;
 
-/// True for a condition-passing ARM926 `MCR p15, 0, Rd, c7, c0, 4` WFI.
+/// True for a condition-passing ARM9 `MCR p15, 0, Rd, c7, c0, 4` WFI.
 /// Rd is architecturally ignored here, but PC is rejected as unpredictable.
 /// WFI wakeup is independent of CPSR.I; that mask only blocks IRQ exception
 /// entry, which is handled separately by `enter_irq`.
@@ -27,7 +27,7 @@ pub fn is_wfi(word: u32, cpsr: u32) -> bool {
 ///
 /// Saves the complete old CPSR to SPSR_irq, sets IRQ mode and I, clears the
 /// ARM/Thumb and Jazelle state bits, preserves F and condition flags, sets
-/// LR_irq to old PC + 4, then vectors through the ARM926 high-vector control.
+/// LR_irq to old PC + 4, then vectors through the ARM9 high-vector control.
 pub fn enter_irq(cpu: &dyn Cpu) -> Result<bool, String> {
     let read = |register| {
         let mut bytes = [0; 8];

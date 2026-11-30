@@ -13,8 +13,12 @@ const LOW_VECTOR: u64 = 0x18;
 const HIGH_VECTOR: u64 = 0xffff_0018;
 
 fn arm926(code: &[u32], cpsr: u32, high_vectors: bool) -> Board {
+    arm9(Model::Arm926EjS, code, cpsr, high_vectors)
+}
+
+fn arm9(model: Model, code: &[u32], cpsr: u32, high_vectors: bool) -> Board {
     let library = Library::linked().unwrap();
-    let raw = library.open(Model::Arm926EjS, 1024 * 1024).unwrap();
+    let raw = library.open(model, 1024 * 1024).unwrap();
     let cpu: Box<dyn Cpu> = Box::new(raw);
     cpu.map_zeroed(RAM, RAM_SIZE, 7).unwrap();
     cpu.map_zeroed(0, 0x1000, 7).unwrap();
@@ -116,4 +120,35 @@ fn arm926_conditional_wfi_is_skipped_when_condition_fails() {
     board.run_until(4, QUANTUM).unwrap();
     assert_eq!(reg(&board, Register::Arm32(ArmRegister::R(1))), 1);
     assert!(reg(&board, Register::Pc) >= RAM + 8);
+}
+
+#[test]
+fn arm946_mpu_region_programming_and_irq_wakeup_execute_in_the_guest() {
+    // Program protection region 1, then execute the same architectural WFI.
+    let mut board = arm9(
+        Model::Arm946Es,
+        &[0xe3a0_3037, 0xee06_3f11, MCR_WFI, MOV_R1_1, LOOP],
+        0xd3,
+        false,
+    );
+    board.run_until(16, QUANTUM).unwrap();
+    assert_eq!(reg(&board, Register::Pc), RAM + 12);
+    assert_eq!(reg(&board, Register::Arm32(ArmRegister::R(1))), 0);
+    let region = Coprocessor {
+        cp: 15,
+        opc1: 0,
+        crn: 6,
+        crm: 1,
+        opc2: 0,
+        secure: 0,
+        wide: false,
+    };
+    assert_eq!(
+        board.cpu(0).unwrap().coprocessor(region, None).unwrap(),
+        0x37
+    );
+    board.set_core_irq(0, 0, true).unwrap();
+    board.run_until(32, QUANTUM).unwrap();
+    assert_eq!(reg(&board, Register::Arm32(ArmRegister::R(1))), 1);
+    assert_eq!(cpsr(&board) & 0x1f, 0x13);
 }
