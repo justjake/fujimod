@@ -617,7 +617,17 @@ mod tests {
             ),
             (&[37][..], 25, 1)
         );
-        for routine in [power_off.entry, power_off.power_cut] {
+        // The alarm boot cuts power again unless the deadline bit of the
+        // retained flags is set; the power-off pushes the mirror byte with the deadline.
+        let flag = power_off.boot_flag.as_ref().unwrap();
+        assert_eq!((flag.address, flag.mask), (0x01af_9c04, 0x20));
+        // Power-off, power cut, the parameter writer and the alarm-boot decision.
+        for routine in [
+            power_off.entry,
+            power_off.power_cut,
+            0x0127_8a0c,
+            0x0129_bdc0,
+        ] {
             assert!(
                 restart
                     .code_checks

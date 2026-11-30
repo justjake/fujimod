@@ -920,16 +920,21 @@ impl FirmwareRestart {
         if let Some(power_off) = &m.power_off {
             // The power-off arms the alarm with the seconds left until the
             // queued deadline, so it carries no fixed interval and none of the
-            // saved-deadline facts of a request restart.
+            // saved-deadline facts of a request restart. Its alarm boot may
+            // still need a retained flag bit to boot normally.
             if power_off.entry == 0 || power_off.halt == 0 || power_off.power_cut == 0 {
                 return fail("the power-off publishes its entry, halt and power cut");
             }
             if power_off.fixed_interval.is_some()
                 || power_off.deadline_parameter.is_some()
                 || power_off.rollover_parameter.is_some()
-                || power_off.boot_flag.is_some()
             {
                 return fail("a message power-off arms its alarm from the queued deadline alone");
+            }
+            if let Some(flag) = &power_off.boot_flag
+                && !flag.mask.is_power_of_two()
+            {
+                return fail("a boot flag is a single bit");
             }
             if power_off.request_deadline_offset != Some(deadline.payload_offset) {
                 return fail("the power-off reads the deadline the queue carries");

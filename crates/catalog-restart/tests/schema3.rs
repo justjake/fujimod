@@ -263,6 +263,24 @@ fn a_message_request_publishes_the_power_off_it_reaches() {
 }
 
 #[test]
+fn a_message_power_off_may_set_the_flag_its_alarm_boot_needs() {
+    let mut value = document();
+    value["mechanism"]["power_off"] = power_off();
+    value["mechanism"]["power_off"]["boot_flag"] = json!({"address": 0x01af_9c04u32, "mask": 0x20});
+    let restart = parse(&value);
+    restart.validate().unwrap();
+    let flag = restart
+        .mechanism
+        .power_off
+        .as_ref()
+        .unwrap()
+        .boot_flag
+        .as_ref()
+        .unwrap();
+    assert_eq!((flag.address, flag.mask), (0x01af_9c04, 0x20));
+}
+
+#[test]
 fn a_message_power_off_arms_its_alarm_from_the_queued_deadline_alone() {
     let refused = |path: &[&str], replacement: Value, reason: &str| {
         let mut value = document();
@@ -287,8 +305,13 @@ fn a_message_power_off_arms_its_alarm_from_the_queued_deadline_alone() {
     refused(&["rollover_parameter"], json!(5), "queued deadline alone");
     refused(
         &["boot_flag"],
-        json!({"address": 4096, "mask": 1}),
-        "queued deadline alone",
+        json!({"address": 4096, "mask": 0}),
+        "single bit",
+    );
+    refused(
+        &["boot_flag"],
+        json!({"address": 4096, "mask": 0x21}),
+        "single bit",
     );
     refused(
         &["request_deadline_offset"],

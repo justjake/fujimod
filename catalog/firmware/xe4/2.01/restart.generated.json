@@ -116,6 +116,18 @@
       "sha256": "0bad94eb24219d7dd54e7fb17248633a1140b0c9bc36a957eed63f8abb04c393"
     },
     {
+      "name": "parameter_writer",
+      "address": 19368460,
+      "size": 172,
+      "sha256": "0cefb7a6db0e67437c30bc9e652dbcdcf45872c5c6ba4bc8f53dd3d35f8f7e2c"
+    },
+    {
+      "name": "alarm_boot",
+      "address": 19512768,
+      "size": 776,
+      "sha256": "f43ef5154682248f53fab54cca4238cfc8904f31f84ac4ce1eeca222ffd28142"
+    },
+    {
       "name": "deferred_timer_start",
       "address": 19320128,
       "size": 608,
@@ -218,7 +230,11 @@
       },
       "deadline_parameter": null,
       "rollover_parameter": null,
-      "fixed_interval": null
+      "fixed_interval": null,
+      "boot_flag": {
+        "address": 28285956,
+        "mask": 32
+      }
     },
     "parameter_storage": {
       "address": 52623140,
