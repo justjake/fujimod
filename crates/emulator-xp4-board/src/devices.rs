@@ -1032,28 +1032,7 @@ impl Devices {
         }
         Ok(())
     }
-    pub fn imaging(
-        &mut self,
-        map: (u64, u64, Vec<u32>, Vec<u32>, Vec<u32>, Option<Vec<u32>>),
-        timing: (u64, u64, u64, u64),
-        gates: (Option<(u16, u8)>, Option<(u16, u8)>),
-        ibuf: Option<(u64, u32, u64, u64, u64, String)>,
-        statistics_in_memory: bool,
-        frame_start_pulse: Option<u32>,
-        still_scene: Option<crate::definition::ImagingStillScene>,
-    ) -> Result<(), String> {
-        self.imaging_with_single_read(
-            map,
-            timing,
-            gates,
-            ibuf,
-            statistics_in_memory,
-            frame_start_pulse,
-            still_scene,
-            false,
-        )
-    }
-    pub(crate) fn imaging_with_single_read(
+    pub(crate) fn imaging(
         &mut self,
         map: (u64, u64, Vec<u32>, Vec<u32>, Vec<u32>, Option<Vec<u32>>),
         timing: (u64, u64, u64, u64),
@@ -2273,7 +2252,8 @@ mod imaging_admission_tests {
                         None,
                         false,
                         None,
-                        None
+                        None,
+                        false,
                     )
                     .is_err()
             );
@@ -2290,6 +2270,7 @@ mod imaging_admission_tests {
                     false,
                     None,
                     None,
+                    false,
                 )
                 .unwrap();
             assert_eq!(devices.windows.len(), 2);
@@ -2308,7 +2289,8 @@ mod imaging_admission_tests {
                         None,
                         false,
                         Some(line),
-                        None
+                        None,
+                        false,
                     )
                     .is_err(),
                 "line {line}"
@@ -2331,6 +2313,7 @@ mod imaging_admission_tests {
                 false,
                 pulse,
                 None,
+                false,
             )
             .unwrap();
         let mut command = devices.models[0].take().unwrap();
