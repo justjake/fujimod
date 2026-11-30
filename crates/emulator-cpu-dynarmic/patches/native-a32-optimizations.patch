@@ -265,10 +265,10 @@ index 0693173028cf3afedb701c545b4cd2ff07073aed..e7704749614cb2658986bb9098c6e1a6
      }
 
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.cpp b/src/dynarmic/backend/arm64/emit_arm64.cpp
-index e5acfd9cdf57a6e2749925df10beba95562f54a6..5229baa491dfda9d579379fd313ad11193f43228 100644
+index 904971ba..7722ad90 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64.cpp
-@@ -77,36 +77,73 @@ void EmitIR<IR::Opcode::CallHostFunction>(oaknut::CodeGenerator& code, EmitConte
+@@ -79,36 +79,73 @@ void EmitIR<IR::Opcode::CallHostFunction>(oaknut::CodeGenerator& code, EmitConte
      const u64 function = args[0].GetImmediateU64();
      const auto inline_guard = function == reinterpret_cast<std::uintptr_t>(&fujimod_dynarmic_guard_transfer)
          ? DecodeGuardSpan(static_cast<u32>(args[2].GetImmediateU64())) : std::nullopt;
@@ -368,59 +368,65 @@ index e5acfd9cdf57a6e2749925df10beba95562f54a6..5229baa491dfda9d579379fd313ad111
 +        code.B(*done);
 +    });
  }
-
+ 
  template<>
-@@ -269,11 +306,18 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
-
+@@ -280,16 +317,24 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+ 
      ebi.entry_point = code.xptr<CodePtr>();
-
+ 
 +    if (const auto division = block.RestoringDivision()) {
 +        EmitA32RestoringDivision(code, ctx, *division);
 +    } else if (const auto counted_shift = block.CountedShift()) {
 +        EmitA32CountedShift(code, ctx, *counted_shift);
 +    }
 +
-     const A32::LocationDescriptor location{block.Location()};
-     const auto check_budget = [&](u64 cost) {
--        if (!conf.enable_cycle_counting || location.SingleStepping() || cost == 0) return;
-+        if (!conf.enable_cycle_counting || !conf.check_cycle_budget || location.SingleStepping()) return;
-         oaknut::Label fits;
--        code.CMP(Xticks, cost);
-+        // Zero-cost replay entries still need a positive budget before they can exit.
-+        code.CMP(Xticks, cost == 0 ? 1 : cost);
-         code.B(GE, fits);
-         code.MOV(Wscratch0, location.PC());
-         code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
-@@ -321,7 +365,6 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+     const auto location = block.Location();
+     const bool single_step = conf.guest_a64 ? A64::LocationDescriptor{location}.SingleStepping()
+                                             : A32::LocationDescriptor{location}.SingleStepping();
+     const auto check_entry = [&](u64 cost) {
+-        const bool budget = conf.enable_cycle_counting && !single_step && cost != 0;
++        const bool budget = conf.enable_cycle_counting && !single_step
++                         && (conf.guest_a64 ? cost != 0 : conf.check_cycle_budget);
+         const bool halt = conf.check_halt_at_block_entry && !single_step;
+         if (!budget && !halt) return;
+         oaknut::Label refused, fits;
+         if (budget) {
+-            code.CMP(Xticks, cost);
++            // A32 zero-cost replay entries still need a positive budget.
++            code.CMP(Xticks, cost == 0 ? 1 : cost);
+             if (halt) code.B(LT, refused);
+             else code.B(GE, fits);
          }
-
+@@ -349,7 +394,6 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+         }
+ 
          reg_alloc.UpdateAllUses();
 -        reg_alloc.AssertAllUnlocked();
-
+ 
          if (conf.very_verbose_debugging_output) {
              EmitVerboseDebuggingOutput(code, ctx);
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.h b/src/dynarmic/backend/arm64/emit_arm64.h
-index 21b9601b25893aa74644727e508c2ca9518d8287..07d813bcd21b08a16c8d7a84d170c41aaff1cc6b 100644
+index f0acc125..d1094a62 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64.h
 +++ b/src/dynarmic/backend/arm64/emit_arm64.h
 @@ -28,6 +28,8 @@ class FPCR;
  }  // namespace Dynarmic::FP
-
+ 
  namespace Dynarmic::IR {
 +struct A32RestoringDivision;
 +struct A32CountedShift;
  class Block;
  class Inst;
  enum class Cond;
-@@ -143,6 +145,7 @@ struct EmitConfig {
+@@ -149,6 +151,7 @@ struct EmitConfig {
      // Timing
      bool wall_clock_cntpct;
      bool enable_cycle_counting;
 +    bool check_cycle_budget = false;
-
-     // Endianness
-     bool always_little_endian;
-@@ -172,6 +175,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+     bool guest_a64 = false;
+     bool check_halt_at_block_entry = false;
+ 
+@@ -180,6 +183,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
  template<IR::Opcode op>
  void EmitIR(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
  void EmitRelocation(oaknut::CodeGenerator& code, EmitContext& ctx, LinkTarget link_target);
@@ -658,13 +664,13 @@ index 04395148c8ff0ec3637cb3b02151a46e835732d0..725daf2c21c8abca3649f44c60037389
  void EmitIR<IR::Opcode::ConditionalSelect64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 diff --git a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
-index 1b8f932f3c04fe28a1eb6cf90bba9492893992f5..c0d07decebe7b2fd50bf382048f6007a112ad0a2 100644
+index 0dd482d1..13465496 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
-@@ -407,6 +407,15 @@ CodePtr EmitMemoryStr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg X
+@@ -489,6 +489,15 @@ CodePtr EmitMemoryStr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg X
      return fastmem_location;
  }
-
+ 
 +static bool HasGuardedWordPage(const EmitContext& ctx, const IR::Inst* inst) {
 +    if (!ctx.guarded_words) {
 +        return false;
@@ -677,10 +683,10 @@ index 1b8f932f3c04fe28a1eb6cf90bba9492893992f5..c0d07decebe7b2fd50bf382048f6007a
  template<size_t bitsize>
  void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
-@@ -425,8 +434,13 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
-
+@@ -507,8 +516,13 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
+ 
      SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
-
+ 
 -    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
 -    EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 +    if (bitsize == 32 && !ordered && HasGuardedWordPage(ctx, inst)) {
@@ -690,10 +696,10 @@ index 1b8f932f3c04fe28a1eb6cf90bba9492893992f5..c0d07decebe7b2fd50bf382048f6007a
 +        const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
 +        EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 +    }
-
+ 
      ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
          code.l(*fallback);
-@@ -480,8 +494,13 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
+@@ -563,8 +577,13 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
          code.LDRB(Wscratch0, Xscratch0);
          code.CBNZ(Wscratch0, *fallback);
      }
@@ -706,9 +712,9 @@ index 1b8f932f3c04fe28a1eb6cf90bba9492893992f5..c0d07decebe7b2fd50bf382048f6007a
 +        const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, true);
 +        EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 +    }
-
-     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
-         code.l(*fallback);
+ 
+     if (ctx.conf.page_table_watch_revision != 0) {
+         const auto observed = GenSharedLabel();
 diff --git a/src/dynarmic/backend/arm64/emit_context.h b/src/dynarmic/backend/arm64/emit_context.h
 index 6bfc6f3cae09dcc4e723be7bc1156115015159e3..d5898aa958ff867c957c9ac80d73733a3f261093 100644
 --- a/src/dynarmic/backend/arm64/emit_context.h
