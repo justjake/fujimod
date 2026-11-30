@@ -90,6 +90,46 @@ fn decode(update: &[u8], section: &Section) -> Result<Region, String> {
     })
 }
 
+fn decode_sections(update: &[u8], sections: &[&Section]) -> Result<Vec<Region>, String> {
+    sections
+        .iter()
+        .map(|section| decode(update, section))
+        .collect()
+}
+
+fn decode_layout(
+    update: &[u8],
+    layout: &Layout,
+    parallel: bool,
+) -> Result<(Vec<Region>, Vec<Region>), String> {
+    let sections: Vec<_> = layout.sections.iter().chain(&layout.verification).collect();
+    let mut decoded = if parallel
+        && sections.len() > 1
+        && std::thread::available_parallelism().is_ok_and(|count| count.get() > 1)
+    {
+        let (first, second) = sections.split_at(sections.len() / 2);
+        let context = fujimod_perf::capture_context();
+        std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
+                fujimod_perf::run_on_worker(context, || decode_sections(update, second))
+            });
+            let Ok(worker) = worker else {
+                return decode_sections(update, &sections);
+            };
+            let first = decode_sections(update, first);
+            let second = worker.join();
+            // Report the first failing section in catalog order.
+            let mut decoded = first?;
+            decoded.extend(second.map_err(|_| "firmware decode worker panicked")??);
+            Ok(decoded)
+        })?
+    } else {
+        decode_sections(update, &sections)?
+    };
+    let verification = decoded.split_off(layout.sections.len());
+    Ok((decoded, verification))
+}
+
 impl Firmware {
     /// Verified original update payload for a declarative NOR flash-storage device.
     pub fn dat_payload(&self, origin: usize, xor: u8) -> Result<Vec<u8>, String> {
@@ -126,6 +166,15 @@ impl Firmware {
         update: FirmwareBytes,
         load_sections: bool,
     ) -> Result<Self, String> {
+        Self::from_update_with_parallel_decode(firmware, update, load_sections, false)
+    }
+
+    pub(super) fn from_update_with_parallel_decode(
+        firmware: &str,
+        update: FirmwareBytes,
+        load_sections: bool,
+        parallel_decode: bool,
+    ) -> Result<Self, String> {
         let layout: Layout = toml::from_str(super::manifest::bundled(firmware)?.streams)
             .map_err(|error| format!("{firmware} stream layout: {error}"))?;
         let (update, source_sha256) = update.into_parts();
@@ -135,16 +184,11 @@ impl Firmware {
                 layout.update_sha256
             ));
         }
-        let mut regions = Vec::new();
-        let mut verification_regions = Vec::new();
-        if load_sections {
-            for section in &layout.sections {
-                regions.push(decode(&update, section)?);
-            }
-            for section in &layout.verification {
-                verification_regions.push(decode(&update, section)?);
-            }
-        }
+        let (regions, verification_regions) = if load_sections {
+            decode_layout(&update, &layout, parallel_decode)?
+        } else {
+            (Vec::new(), Vec::new())
+        };
         Ok(Firmware {
             id: firmware.to_string(),
             source_sha256,
