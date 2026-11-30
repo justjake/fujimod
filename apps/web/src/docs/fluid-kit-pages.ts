@@ -131,8 +131,19 @@ Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`tr
       {
         id: 'accessibility',
         title: 'Accessibility',
-        content:
-          'Set `disabled_glass_effects` on the current theme’s material to disable translucency, glint, volume shading, or backdrop filtering. Set `reduced_motion` on the pane to retain the press highlight while disabling swell and stretch.',
+        content: `
+**Reduced transparency.** Panes and merged groups become opaque and stop filtering their backdrop when the browser reports this preference.
+
+**Increased contrast.** Panes and groups become opaque and draw a stronger edge.
+
+**Forced colors.** Outlines in the system text color are pending in the Focal renderer.
+
+**Reduced motion.** Glass keeps its press highlight and stops swelling and stretching. Morph switches states immediately. You can also set \`reduced_motion\` on a pane or \`immediate\` on Morph directly.
+
+**Keyboard.** Focal routes activation to the focused control. Holding Enter or Space to drive the glass highlight is pending.
+
+**Solid material.** Scope a persistent theme with \`FOCAL_THEME\` and set \`FOCAL_GLASS_TRANSLUCENCY | FOCAL_GLASS_BACKDROP\` in that theme’s \`disabled_glass_effects\` mask. Every pane and group inside that theme uses the solid material.
+`,
       },
       {
         id: 'press',
