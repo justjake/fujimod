@@ -1,5 +1,6 @@
 """Guide boundaries work for boards with and without CPU exit counters."""
 
+import pytest
 from fujimod import perf
 
 
@@ -16,7 +17,7 @@ class EmulatedBoard:
 
     class native:
         @staticmethod
-        def exit_counters():
+        def exit_counters() -> dict[str, int]:
             return {}
 
 
@@ -26,8 +27,10 @@ def test_end_guide_accepts_board_without_native_counters() -> None:
     assert isinstance(summary, dict)
 
 
-def test_snapshot_applies_counters_only_to_boards_that_have_them(monkeypatch) -> None:
-    calls = []
+def test_snapshot_applies_counters_only_to_boards_that_have_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[object] = []
     monkeypatch.setattr(perf._native, "set_cpu_counters", calls.append)
     perf.snapshot_counters(HardwareBoard())
     assert calls == []
