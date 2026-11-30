@@ -101,6 +101,8 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     flush();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('COMPARE');
     expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('2/7');
+    // The bar follows the viewer into the compare step
+    expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Side-by-side compare');
 
     // First soft-reject shows one-time contextual toast
     const eraseBtn = host.querySelector<HTMLButtonElement>('.pb-controls button[data-k="erase"]');
@@ -108,6 +110,7 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     flush();
     expect(host.querySelector('.pb-screen .toast')?.textContent).toContain('SOFT-REJECTED');
     expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('3/7');
+    expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Safe soft-rejects');
 
     // Dismissing the tour collapses the bar while keeping header toggle
     const closeBtn = host.querySelector<HTMLButtonElement>(
@@ -117,6 +120,42 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     flush();
     expect(host.querySelector('.pb-tour-bar')).toBeNull();
     expect(host.querySelector('.pb-tour-toggle')?.getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+test('Guided tour moves on to the next unfinished step after leaving a finished one', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PlaybackDemo />, host);
+  flush();
+  const press = (k: string) => {
+    host.querySelector<HTMLButtonElement>(`.pb-controls button[data-k="${k}"]`)?.click();
+    flush();
+  };
+  const title = () => host.querySelector('.pb-tour-title')?.textContent;
+
+  try {
+    expect(title()).toBe('Grouped bursts');
+    press('right');
+    press('up');
+    // Step 1 is done; the bar stays while the strip is open
+    expect(title()).toBe('Grouped bursts');
+    expect(host.querySelector('.pb-tour-prompt')?.textContent).toContain('Strip open');
+    press('down');
+    // Closing the strip leaves step 1, so the bar shows step 2 and its target
+    expect(title()).toBe('Side-by-side compare');
+    expect(host.querySelector('.pb-controls button[data-k="afl"]')?.className).toContain(
+      'tour-target',
+    );
+    // Entering the Library out of order shows that step, not the stale step 2 prompt
+    press('rl');
+    expect(title()).toBe('Library & Calendar');
+    expect(host.querySelector('.pb-controls button[data-k="up"]')?.className).not.toContain(
+      'tour-target',
+    );
   } finally {
     dispose();
     host.remove();
