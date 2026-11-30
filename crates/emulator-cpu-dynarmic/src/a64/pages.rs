@@ -1,0 +1,93 @@
+use super::*;
+
+// Keep the native table sparse. Backing reserves zeroed virtual memory and
+// pages are committed only where a checked guest access publishes a pointer.
+const ADDRESS_BITS: u32 = 36;
+const PAGE_BITS: u32 = 12;
+const PAGE_MASK: u64 = (1 << PAGE_BITS) - 1;
+const PAGE_COUNT: usize = 1 << (ADDRESS_BITS - PAGE_BITS);
+const CACHE_ENTRIES: usize = 64;
+
+#[derive(Clone, Copy)]
+struct Page {
+    generation: u64,
+    virtual_base: u64,
+    physical_base: u64,
+    attribute: Option<u8>,
+}
+
+pub(super) struct Translations {
+    generation: Cell<u64>,
+    cached: [[Cell<Option<Page>>; CACHE_ENTRIES]; 3],
+    native: Backing,
+    populated: RefCell<Vec<usize>>,
+}
+
+impl Translations {
+    pub(super) fn new() -> Result<Self, String> {
+        Ok(Self {
+            generation: Cell::new(1),
+            cached: std::array::from_fn(|_| std::array::from_fn(|_| Cell::new(None))),
+            native: Backing::aligned_zeros(PAGE_COUNT * std::mem::size_of::<usize>(), 0x1000)?,
+            populated: RefCell::default(),
+        })
+    }
+
+    pub(super) fn table(&self) -> *mut *mut c_void {
+        self.native.as_ptr().cast()
+    }
+
+    pub(super) fn translate(
+        &self,
+        address: u64,
+        access: Access,
+        walk: impl FnOnce() -> Result<(u64, Option<u8>), String>,
+    ) -> Result<(u64, Option<u8>), String> {
+        let kind = match access {
+            Access::Read => 0,
+            Access::Write => 1,
+            Access::Fetch => 2,
+        };
+        let page = address & !PAGE_MASK;
+        let index = ((page >> PAGE_BITS) as usize) % CACHE_ENTRIES;
+        let generation = self.generation.get();
+        let slot = &self.cached[kind][index];
+        if let Some(entry) = slot
+            .get()
+            .filter(|entry| entry.virtual_base == page && entry.generation == generation)
+        {
+            return Ok((entry.physical_base | (address & PAGE_MASK), entry.attribute));
+        }
+        let (physical, attribute) = walk()?;
+        slot.set(Some(Page {
+            generation,
+            virtual_base: page,
+            physical_base: physical & !PAGE_MASK,
+            attribute,
+        }));
+        Ok((physical, attribute))
+    }
+
+    pub(super) fn allow_native_read(&self, address: u64, pointer: *mut u8) {
+        if address >> ADDRESS_BITS != 0 || pointer.addr() & 1 != 0 {
+            return;
+        }
+        let index = (address >> PAGE_BITS) as usize;
+        // The stopped JIT and this callback run on the same host thread.
+        // The low bit keeps every write on the tracked slow path.
+        let slot = unsafe { self.native.as_ptr().cast::<usize>().add(index) };
+        unsafe {
+            if slot.read() == 0 {
+                self.populated.borrow_mut().push(index);
+            }
+            slot.write(pointer.addr() | 1);
+        }
+    }
+
+    pub(super) fn clear(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        for index in self.populated.borrow_mut().drain(..) {
+            unsafe { self.native.as_ptr().cast::<usize>().add(index).write(0) };
+        }
+    }
+}
