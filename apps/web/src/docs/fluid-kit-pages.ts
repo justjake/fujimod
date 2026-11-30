@@ -1,4 +1,5 @@
 export const fluidKitRoot = '/docs/fluid-kit/';
+export const fluidKitPlayground = fluidKitRoot + 'playground/';
 export const fluidKitUpstream = 'https://fluidkit.mogilnikov.dev';
 
 type Example = {

@@ -12,6 +12,7 @@ import { siteRoutes } from './prerender.ts';
 import { readSdkDocs, sdkDocsPath } from './sdk-docs.ts';
 import { manualChapters, manualMenuRows, manualPageAt } from '../src/docs/manual-data.ts';
 import { manualMenus, manualPagePath, manualRoot } from '../src/docs/manual-routes.ts';
+import { fluidKitPlayground } from '../src/docs/fluid-kit-pages.ts';
 import { textPagePath } from '../src/text/routes.ts';
 import { errorPages } from '../src/error-pages/routes.ts';
 import credits from '../src/text/credits.generated.json' with { type: 'json' };
@@ -86,6 +87,16 @@ try {
         assert.equal((await page.goto(base + route))?.status(), 200);
         const header = page.locator('.site-header');
         assert.equal(await header.count(), 1);
+        if (route === fluidKitPlayground) {
+          assert.equal(
+            await page.getByRole('heading', { name: 'Playground', level: 1 }).count(),
+            1,
+          );
+          const cases = page.getByRole('combobox', { name: 'Example' });
+          assert.equal(await cases.locator('optgroup').count(), 7);
+          assert.equal(await cases.locator('option').count(), 52);
+          assert.equal(await cases.inputValue(), 'blur-dock');
+        }
         if (route === '/docs/fluid-kit/core/') {
           assert.deepEqual(
             await page
@@ -713,6 +724,28 @@ try {
       await touchPage.touchscreen.tap(4, 4);
       await touchPage.locator('.catalog-card.on').waitFor({ state: 'detached' });
       if (sdk) {
+        await touchPage.goto(base + fluidKitPlayground + '#layout-pill');
+        const layoutCase = touchPage.locator('#layout-pill iframe');
+        await layoutCase.scrollIntoViewIfNeeded();
+        await layoutCase
+          .contentFrame()
+          .locator('#status[data-state="ready"]')
+          .waitFor({ state: 'attached' });
+        const cases = touchPage.getByRole('combobox', { name: 'Example' });
+        assert.equal(await cases.inputValue(), 'layout-pill');
+        await cases.selectOption('motion-glass');
+        await touchPage.waitForURL('**/#motion-glass');
+        const motionCase = touchPage.locator('#motion-glass iframe');
+        await motionCase.scrollIntoViewIfNeeded();
+        await motionCase
+          .contentFrame()
+          .locator('#status[data-state="ready"]')
+          .waitFor({ state: 'attached' });
+        assert.equal(await touchPage.locator('.fluid-kit-playground iframe').count(), 1);
+        await touchPage.goBack();
+        await layoutCase.waitFor();
+        assert.equal(await cases.inputValue(), 'layout-pill');
+
         await touchPage.goto(base + '/docs/fluid-kit/lift/#examples');
         const demo = touchPage.locator('iframe[title="A message"]');
         await demo.scrollIntoViewIfNeeded();
