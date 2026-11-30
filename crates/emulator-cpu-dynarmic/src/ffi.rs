@@ -147,6 +147,7 @@ unsafe extern "C" {
         control: *mut DynarmicMemoryControl,
     );
     pub fn dynarmic_stop(inst: *mut DynarmicInstance);
+    pub fn dynarmic_set_watched_pcs(inst: *mut DynarmicInstance, pcs: *const u32, count: usize);
     pub fn dynarmic_clear_cache(inst: *mut DynarmicInstance);
     pub fn dynarmic_invalidate_cache(inst: *mut DynarmicInstance, vaddr: u32, length: usize);
     pub fn dynarmic_get_reg(inst: *mut DynarmicInstance, reg: u32) -> u32;

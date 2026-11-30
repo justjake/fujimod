@@ -90,6 +90,7 @@ void dynarmic_abort_access(DynarmicInstance* inst);
 void dynarmic_memory_control(DynarmicInstance* inst, DynarmicMemoryControl* control);
 void dynarmic_stop(DynarmicInstance* inst);
 
+void dynarmic_set_watched_pcs(DynarmicInstance* inst, const uint32_t* pcs, size_t count);
 void dynarmic_clear_cache(DynarmicInstance* inst);
 void dynarmic_invalidate_cache(DynarmicInstance* inst, uint32_t vaddr, size_t length);
 
