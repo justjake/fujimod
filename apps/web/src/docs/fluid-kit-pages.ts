@@ -718,7 +718,7 @@ FOCAL_FLUID_LAYOUT(.items = reminders, .count = 3,
     .draw = draw_reminder, .context = reminders_state);
 \`\`\`
 
-When state changes, pass the new keys and heights in the next layout pass. Layout springs the surviving items from their current positions into the new arrangement.
+When state changes, pass the new keys in the next layout pass. Give an item a \`height\` or set \`row_height\` for uniform rows. Leave both at zero to measure content that declares its own height, such as a section with wrapping text.
 `,
       },
       {
@@ -734,16 +734,22 @@ When state changes, pass the new keys and heights in the next layout pass. Layou
         id: 'moving',
         title: 'How it moves',
         content: `
-The layout matches old and new items by key. Reordered items carry their velocity into the new target. New keys enter with the configured transition. A departing key holds its last box while it fades, and can reenter from its current presentation if it returns before the exit finishes.
+**From where it was drawn.** Layout matches old and new items by key. A second change carries the items’ current positions and velocities into their new targets.
 
-Width and height change through real layout. In Settings, each section has a fixed-size header, and the growing content pushes the other sections and the battery label down.
+**Positions, then sizes.** Width and height change through real layout. Fit-height content is measured at its target width and clipped to the animated box. In Settings, adding the description increases the section’s measured height. The later sections and the battery label follow it. Set \`instant_size\` to apply dimensions immediately while positions keep moving.
+
+**In and out.** New items use the configured entry transition. A departing item draws at its last position and can reenter from its current presentation if its key returns before the exit finishes.
+
+**What it touches.** Layout owns each item’s outer box, opacity, and scale. Child components keep their own layers and can apply their own effects.
+
+**What it sees.** Each layout pass receives the current keys, column count, and explicit heights. Focal also measures fit-height children during placement. Call \`Focal_relayout\` after changing the state that declares or sizes your items. Use \`immediate\` to apply a change without motion.
 `,
       },
       {
         id: 'morph',
         title: 'Layout or Morph?',
         content:
-          'Use Layout when a list or grid changes and surviving items keep their keys. Use [Morph](/docs/fluid-kit/morph/) to carry a surface between states with different content.',
+          'Use Layout when a list or grid changes and surviving items keep their keys. Use [Morph](/docs/fluid-kit/morph/) to carry a surface between states with different content. An expanding list can use Layout for the rows and Morph for the content inside each row.',
       },
       {
         id: 'performance',
@@ -757,11 +763,13 @@ Width and height change through real layout. In Settings, each section has a fix
         content: `
 | Field | Description |
 | --- | --- |
-| \`items\`, \`count\` | Up to 12 items in display order. Each can override the row height. |
-| \`width\`, \`row_height\`, \`columns\`, \`gap\` | Width in pixels, default row height, equal-width columns, and spacing. One column makes a list. |
+| \`items\`, \`count\` | Up to 12 items in display order. Each can specify a height. |
+| \`width\`, \`row_height\`, \`columns\`, \`gap\` | Width in pixels, default row height, equal-width columns, and spacing. An item with neither height set fits its content. One column makes a list. |
 | \`spring\` | Movement spring. The default is the snappy preset. |
 | \`enter\`, \`exit\` | Transition values for opacity, scale, and x/y offsets. The default fades and scales to 0.96. Pass an empty transition to skip it. |
+| \`instant_size\` | Apply sizes immediately and still spring positions. |
 | \`immediate\` | Apply positions and sizes in the current pass. |
+| \`on_start\`, \`on_rest\` | Called with \`context\` when motion starts from rest and when all tracks finish. |
 | \`draw\`, \`context\` | Callback for each key, its current dimensions, and whether it is departing. |
 `,
       },
@@ -781,7 +789,7 @@ Width and height change through real layout. In Settings, each section has a fix
         id: 'composition',
         title: 'Composition',
         content:
-          'Build item content from regular Focal components. Use the supplied width and height for its bounds and omit input controls when `departing` is set. Wrap the layout in Glass to use it inside a pane.',
+          'Build item content from regular Focal components. Use the supplied width and height for explicitly sized items. For a fit-height item, the callback receives a height of zero and declares content that sizes itself. Omit input controls when `departing` is set. Wrap the layout in Glass to use it inside a pane.',
       },
       {
         id: 'hook',
