@@ -12,6 +12,7 @@ typedef struct DynarmicA64 DynarmicA64;
 
 typedef struct {
     void* user_data;
+    uint32_t* halt_word;
     void** read_pages;
     const uint64_t* write_revision;
     const void* watch_revision;
@@ -31,6 +32,7 @@ typedef enum {
     DYNARMIC_A64_FETCH_ABORT,
     DYNARMIC_A64_DATA_ABORT,
     DYNARMIC_A64_RECHECK_INTERRUPTS,
+    DYNARMIC_A64_ASYNC_BOUNDARY,
     DYNARMIC_A64_UNSUPPORTED,
 } DynarmicA64Exit;
 

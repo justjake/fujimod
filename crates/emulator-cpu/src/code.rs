@@ -1,5 +1,6 @@
 //! Code tracking by host backing address, shared by CPU backends.
 
+use crate::RunExitSignal;
 use std::ptr;
 use std::sync::{
     Arc, Weak,
@@ -137,6 +138,7 @@ struct Queue {
     next: AtomicUsize,
     pending: AtomicBool,
     overflow: AtomicBool,
+    exit: Option<Arc<RunExitSignal>>,
 }
 
 impl Queue {
@@ -151,7 +153,13 @@ impl Queue {
         } else {
             self.overflow.store(true, Release);
         }
-        self.pending.store(true, Release);
+        if let Some(exit) = &self.exit {
+            if !self.pending.swap(true, Release) {
+                exit.request();
+            }
+        } else {
+            self.pending.store(true, Release);
+        }
     }
 }
 
@@ -211,12 +219,17 @@ pub struct CodeTracker(Arc<WatchedPages>);
 
 impl CodeTracker {
     pub fn subscribe(&self) -> Invalidations {
+        self.subscribe_with_exit(None)
+    }
+
+    pub fn subscribe_with_exit(&self, exit: Option<Arc<RunExitSignal>>) -> Invalidations {
         let queue = Arc::new(Queue {
             slots: (0..QUEUE_SIZE).map(|_| AtomicUsize::new(0)).collect(),
             ready: [const { AtomicU64::new(0) }; QUEUE_SIZE / 64],
             next: AtomicUsize::new(0),
             pending: AtomicBool::new(false),
             overflow: AtomicBool::new(false),
+            exit,
         });
         self.0.subscribers.insert(Arc::downgrade(&queue), |_| false);
         Invalidations(queue)

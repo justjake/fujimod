@@ -5,6 +5,7 @@ pub enum Raw {}
 #[repr(C)]
 pub struct Callbacks {
     pub data: *mut c_void,
+    pub halt_word: *mut u32,
     pub read_pages: *mut *mut c_void,
     pub write_revision: *const u64,
     pub watch_revision: *const std::sync::atomic::AtomicU64,
@@ -23,6 +24,8 @@ pub const SEND_LOCAL_EVENT: u32 = 5;
 pub const FETCH_ABORT: u32 = 6;
 pub const DATA_ABORT: u32 = 7;
 pub const RECHECK_INTERRUPTS: u32 = 8;
+pub const ASYNC_BOUNDARY: u32 = 9;
+pub const ASYNC_HALT_MASK: u32 = 0x0200_0000;
 
 #[repr(C)]
 #[derive(Default)]
