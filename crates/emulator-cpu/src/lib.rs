@@ -132,9 +132,9 @@ pub enum RunStatus {
 }
 #[derive(Default)]
 struct WakeupState {
-    generation: Mutex<u64>,
-    /// The generation, for waiters that spin before blocking.
     published: std::sync::atomic::AtomicU64,
+    waiters: std::sync::atomic::AtomicUsize,
+    gate: Mutex<()>,
     changed: Condvar,
 }
 /// How long a thread waiting for its peer's answer spins before it blocks.
@@ -184,16 +184,18 @@ impl RunWakeup {
         self.0.published.load(std::sync::atomic::Ordering::Acquire)
     }
     pub fn notify(&self) {
-        let mut generation = self
-            .0
-            .generation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *generation = generation.wrapping_add(1);
-        self.0
-            .published
-            .store(*generation, std::sync::atomic::Ordering::Release);
-        self.0.changed.notify_all();
+        self.0.published.fetch_add(1, Ordering::SeqCst);
+        // The waiter registers before rechecking the generation. With both
+        // pairs sequentially consistent, it must see the publication if
+        // the publisher saw no waiters.
+        if self.0.waiters.load(Ordering::SeqCst) != 0 {
+            let _gate = self
+                .0
+                .gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.0.changed.notify_all();
+        }
     }
     pub fn wait_for_change(&self, observed: u64) {
         let spin = handoff_spin();
@@ -208,18 +210,20 @@ impl RunWakeup {
                 }
             }
         }
-        let mut generation = self
+        let mut gate = self
             .0
-            .generation
+            .gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while *generation == observed {
-            generation = self
+        self.0.waiters.fetch_add(1, Ordering::SeqCst);
+        while self.0.published.load(Ordering::SeqCst) == observed {
+            gate = self
                 .0
                 .changed
-                .wait(generation)
+                .wait(gate)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
+        self.0.waiters.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -305,6 +309,47 @@ mod run_wakeup_tests {
             assert_eq!(await_changed.recv_timeout(timeout).unwrap(), observed + 1);
         }
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn concurrent_publishers_release_every_waiter() {
+        let wakeup = RunWakeup::default();
+        let start = Arc::new(std::sync::Barrier::new(5));
+        let (finished, results) = mpsc::channel();
+        let waiters: Vec<_> = (0..2)
+            .map(|_| {
+                let reader = wakeup.clone();
+                let start = start.clone();
+                let finished = finished.clone();
+                std::thread::spawn(move || {
+                    let observed = reader.generation();
+                    start.wait();
+                    reader.wait_for_change(observed);
+                    finished.send(reader.generation()).unwrap();
+                })
+            })
+            .collect();
+        let publishers: Vec<_> = (0..2)
+            .map(|_| {
+                let publisher = wakeup.clone();
+                let start = start.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    publisher.notify();
+                })
+            })
+            .collect();
+        start.wait();
+        for publisher in publishers {
+            publisher.join().unwrap();
+        }
+        assert_eq!(wakeup.generation(), 2);
+        for _ in 0..2 {
+            assert!(results.recv_timeout(Duration::from_secs(3)).unwrap() > 0);
+        }
+        for waiter in waiters {
+            waiter.join().unwrap();
+        }
     }
 }
 /// Instruction accounting behavior selected by the execution owner.
