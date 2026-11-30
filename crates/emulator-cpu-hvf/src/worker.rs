@@ -1312,7 +1312,17 @@ impl Processor {
                 self.set_sys(ffi::MDSCR, mdscr | 1)?;
                 self.run_exact(request, observe, events, commands)
             }
-            ExecutionPolicy::Interactive => self.run_interactive(request, start, events, commands),
+            ExecutionPolicy::Interactive => {
+                let result = self.run_interactive(request, start.clone(), events, commands);
+                // A finished worker cannot be readmitted in the same native cohort.
+                match start {
+                    Some(start) => {
+                        let closed = start.close();
+                        result.and_then(|exit| closed.map(|()| exit).map_err(Into::into))
+                    }
+                    None => result,
+                }
+            }
         }
     }
     /// Decode a data abort's instruction where the vCPU state lives, so the
