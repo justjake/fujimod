@@ -6,7 +6,7 @@ use fujimod_emulator_xp4_io::adc::Adc;
 use fujimod_emulator_xp4_io::spi::Spi;
 use fujimod_emulator_xp4_storage::serial_link::{self, SerialLinks};
 use fujimod_emulator_xp4_storage::storage::{self, DmaController, SerialFlashController};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 /// A declared SPI controller as the XP4 DMA engine sees it: channels whose
@@ -289,6 +289,9 @@ pub struct Devices {
     /// Declared SPI controllers the XP4 DMA engine can move words through,
     /// whichever of the two is declared first.
     serial_links: SerialLinks,
+    /// Models whose deadline only their own accesses and their own due work
+    /// change (X-Processor Pro register blocks).
+    private_deadlines: BTreeSet<usize>,
 }
 
 impl Devices {
@@ -1214,9 +1217,13 @@ impl Devices {
         }
         // XP4 models share state through ports they do not declare (the
         // serial-flash controller and its DMA, the imaging chain), and this
-        // board re-checks every model's deadline after any device access.
+        // board re-checks every model's deadline after any device access,
+        // except the deadlines no other model can change.
         let count = graph.nodes.len();
         for device in 0..count {
+            if self.private_deadlines.contains(&device) {
+                continue;
+            }
             graph.depend_on(
                 device,
                 (0..count).filter(|&source| source != device).collect(),
@@ -1236,6 +1243,7 @@ impl Devices {
             usb_presence: None,
             carved: Vec::new(),
             serial_links: SerialLinks::default(),
+            private_deadlines: BTreeSet::new(),
         }
     }
     pub fn io_groups(&mut self, base: u64) -> Result<(), String> {
@@ -1458,6 +1466,7 @@ impl Devices {
             ],
             carved: Vec::new(),
             serial_links,
+            private_deadlines: BTreeSet::new(),
         };
         if let Some(pad) = pad {
             if devices
@@ -1906,6 +1915,11 @@ impl Devices {
         let id = self.models.len();
         self.models.push(Some(Box::new(model)));
         self.windows.push((block.base, end, id));
+        // A block's deadline is its job or frame instant. Only its own
+        // register writes start or stop them and only its own due work moves
+        // them; a DMA store into an audio window changes words, not the
+        // deadline. Another model's access cannot change it.
+        self.private_deadlines.insert(id);
         Ok(())
     }
     pub fn xpp_statistics(
@@ -2289,6 +2303,32 @@ mod graph_tests {
         assert_eq!(graph.at(0xfff10000).unwrap(), 0);
         assert_eq!(graph.at(0xfff32024).unwrap(), 1);
         assert!(graph.at(0xfff32028).is_err());
+    }
+
+    #[test]
+    fn register_blocks_wake_other_models_but_no_access_wakes_them() {
+        let mut devices = Devices::empty();
+        devices.io_groups(0xfff10000).unwrap();
+        devices
+            .xpp_register_block(
+                crate::definition::XppRegisterBlock {
+                    base: 0xfff71000,
+                    size: 0x1000,
+                    idle: vec![],
+                    frames: None,
+                    job: None,
+                    fixed: vec![],
+                    commands: vec![],
+                    audio_converter: false,
+                },
+                None,
+            )
+            .unwrap();
+        devices.spi(0xfff32000, true).unwrap();
+        let (graph, _) = devices.into_graph().unwrap();
+        assert_eq!(graph.nodes[0].native_dependencies, vec![1, 2]);
+        assert!(graph.nodes[1].native_dependencies.is_empty());
+        assert_eq!(graph.nodes[2].native_dependencies, vec![0, 1]);
     }
 
     #[test]
