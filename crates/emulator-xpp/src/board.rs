@@ -1520,13 +1520,16 @@ pub fn build(
                     None,
                 )),
             )?,
+            // An X-T20 2.11's OSD planes hold the renderer's RGBA8 words
+            // unchanged (memory bytes A,B,G,R, straight alpha; camera read
+            // 2026-12-03). The packed 16-bit formats keep their rotation.
             Model::Renderer { base, irq } => devices.register(
                 base,
                 0x3000,
                 Box::new(fujimod_emulator_ip_dmp::smaph::Renderer::new(
                     base,
                     irq,
-                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::RotatesChannels,
+                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::PreservesRgba8Words,
                 )?),
             )?,
             Model::Shutter {
