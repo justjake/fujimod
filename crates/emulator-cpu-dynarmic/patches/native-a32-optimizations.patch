@@ -236,7 +236,7 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
  IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
      IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
 
-@@ -232,6 +292,7 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
+@@ -232,9 +292,12 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
      if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
          Optimization::A32ConstantMemoryReads(ir_block, conf.callbacks);
          Optimization::ConstantPropagation(ir_block);
@@ -244,7 +244,12 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
          Optimization::DeadCodeElimination(ir_block);
      }
      Optimization::IdentityRemovalPass(ir_block);
-@@ -247,12 +308,21 @@ void A32AddressSpace::ClearCache() {
+     Optimization::NamingPass(ir_block);
++#ifndef NDEBUG
+     Optimization::VerificationPass(ir_block);
++#endif
+
+@@ -247,12 +310,21 @@ void A32AddressSpace::ClearCache() {
      AddressSpace::ClearCache();
  }
 
@@ -268,7 +273,7 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
          if (cached.descriptor == bits) {
              cached.entry = nullptr;
          }
-@@ -261,12 +331,16 @@ void A32AddressSpace::InvalidateCacheRanges(const boost::icl::interval_set<u32>&
+@@ -261,12 +333,16 @@ void A32AddressSpace::InvalidateCacheRanges(const boost::icl::interval_set<u32>&
  }
 
  CodePtr A32AddressSpace::LookupForDispatch(IR::LocationDescriptor descriptor) {
@@ -290,7 +295,7 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
      return entry;
  }
 
-@@ -307,6 +381,18 @@ void A32AddressSpace::EmitPrelude() {
+@@ -307,6 +383,18 @@ void A32AddressSpace::EmitPrelude() {
      prelude_info.add_ticks = EmitCallTrampoline<&A32::UserCallbacks::AddTicks>(code, conf.callbacks);
      prelude_info.get_ticks_remaining = EmitCallTrampoline<&A32::UserCallbacks::GetTicksRemaining>(code, conf.callbacks);
 
@@ -309,7 +314,7 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
      oaknut::Label return_from_run_code, l_return_to_dispatcher;
 
      prelude_info.run_code = code.xptr<PreludeInfo::RunCodeFuncType>();
-@@ -336,11 +422,7 @@ void A32AddressSpace::EmitPrelude() {
+@@ -336,11 +424,7 @@ void A32AddressSpace::EmitPrelude() {
              code.STR(Xticks, SP, offsetof(StackLayout, cycles_to_run));
          }
 
@@ -322,7 +327,7 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
 
          code.LDAR(Wscratch0, Xhalt);
          code.CBNZ(Wscratch0, return_from_run_code);
-@@ -374,11 +456,7 @@ void A32AddressSpace::EmitPrelude() {
+@@ -374,11 +458,7 @@ void A32AddressSpace::EmitPrelude() {
              code.STR(Xticks, SP, offsetof(StackLayout, cycles_to_run));
          }
 
@@ -335,7 +340,7 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
 
          oaknut::Label step_hr_loop;
          code.l(step_hr_loop);
-@@ -407,10 +485,15 @@ void A32AddressSpace::EmitPrelude() {
+@@ -407,10 +487,15 @@ void A32AddressSpace::EmitPrelude() {
              static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
              static_assert(sizeof(DispatchEntry) == 16 && offsetof(DispatchEntry, entry) == 8);
              oaknut::Label miss;
@@ -354,7 +359,7 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
              code.ADD(Xscratch0, Xscratch0, Xscratch2, LSL, 4);
              code.LDP(Xscratch2, X19, Xscratch0, 0);
              code.CMP(Xscratch1, Xscratch2);
-@@ -447,8 +530,13 @@ void A32AddressSpace::EmitPrelude() {
+@@ -447,8 +532,13 @@ void A32AddressSpace::EmitPrelude() {
              code.BL(prelude_info.add_ticks);
          }
 
@@ -368,7 +373,7 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
 
          oaknut::Label exit_hr_loop;
          code.l(exit_hr_loop);
-@@ -505,6 +593,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
+@@ -505,6 +595,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
 
          .wall_clock_cntpct = conf.wall_clock_cntpct,
          .enable_cycle_counting = conf.enable_cycle_counting,
@@ -376,7 +381,7 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
 
          .always_little_endian = conf.always_little_endian,
          .thumb_only = conf.thumb_only,
-@@ -528,7 +617,15 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
+@@ -528,7 +619,15 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
  void A32AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo&) {
      const A32::LocationDescriptor descriptor{block.Location()};
      const A32::LocationDescriptor end_location{block.EndLocation()};
