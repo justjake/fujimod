@@ -1,11 +1,13 @@
 //! Panel pixel-clock registers and frequency selection.
 //! Only the four display PLL banks are owned here. Request/lock latency
 //! is an explicit50us scheduling assumption; frequencies use guest N/D.
+use fujimod_emulator_devices::bus::FastReadWord;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::xp5::panel_clocks::Clocks;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_xp5_io::clocks::BANKS;
 use serde_json::Value;
+use std::sync::Arc;
 
 const BASES: [u64; 4] = [0xffa11000, 0xffa12000, 0xffa13000, 0xffa14000];
 
@@ -58,7 +60,7 @@ impl PanelPll {
             if reset.idle_status & 1 != 0 {
                 return Err("panel PLL idle status must not set the busy bit".into());
             }
-            let mut s = clocks.0.lock().unwrap();
+            let mut s = clocks.lock();
             let pll = &mut s.plls[index];
             pll.n = reset.n;
             pll.fraction = reset.fraction;
@@ -92,7 +94,7 @@ impl Device for PanelPll {
             cx.unmodeled();
             return 0;
         }
-        let p = self.clocks.0.lock().unwrap().plls[self.index];
+        let p = self.clocks.lock().plls[self.index];
         if let Some(i) = self.divider(o) {
             return p.dividers[i] as u64;
         }
@@ -113,7 +115,7 @@ impl Device for PanelPll {
             cx.unmodeled();
             return;
         }
-        let mut s = self.clocks.0.lock().unwrap();
+        let mut s = self.clocks.lock();
         let p = &mut s.plls[self.index];
         if let Some(i) = self.divider(o) {
             if p.request != 0 || v > 0x1ff {
@@ -129,21 +131,38 @@ impl Device for PanelPll {
             0x80 if p.request == 0 && matches!(v, 2 | 3 | 5 | 6) => {
                 p.request = v as u32;
                 p.generation += 1;
-                cx.schedule(cx.now() + 50_000, p.generation);
+                let deadline = cx.now() + 50_000;
+                cx.schedule(deadline, p.generation);
+                self.clocks.publish_request(self.index, p.request, deadline);
             }
             0 | 8 | 0x80 => cx.fail("invalid/busy panel PLL programming"),
             _ => cx.unmodeled(),
         }
     }
     fn event(&mut self, _: &mut Cx<'_>, token: u64) {
-        let mut s = self.clocks.0.lock().unwrap();
+        let mut s = self.clocks.lock();
         let p = &mut s.plls[self.index];
         if token == p.generation {
+            self.clocks.publish_request(self.index, 0, 0);
             p.request = 0;
         }
     }
+    fn fast_reads(&self, window_base: u64, window_size: u64) -> Vec<FastReadWord> {
+        let address = BASES[self.index] + 0x80;
+        if address < window_base || address + 4 > window_base.saturating_add(window_size) {
+            return Vec::new();
+        }
+        let clocks = self.clocks.clone();
+        let index = self.index;
+        // At the deadline the ordinary access path dispatches the lock event.
+        vec![FastReadWord::clocked_u32(
+            address - window_base,
+            Arc::new(move |tick| clocks.published_request(index, tick)),
+        )]
+    }
+
     fn checkpoint(&self) -> Result<Checkpoint, String> {
-        let clocks = self.clocks.0.lock().unwrap();
+        let clocks = self.clocks.lock();
         Checkpoint::encode(self.name(), &(clocks.plls[self.index], clocks.selector))
     }
     fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
@@ -157,13 +176,15 @@ impl Device for PanelPll {
     fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
         let (pll, selector) = saved.decode(self.name())?;
-        let mut clocks = self.clocks.0.lock().unwrap();
+        let mut clocks = self.clocks.lock();
+        // The scheduled event in the restored timeline owns the deadline.
+        self.clocks.publish_request(self.index, 0, 0);
         clocks.plls[self.index] = pll;
         clocks.selector = selector;
         Ok(())
     }
     fn save(&self) -> Value {
-        let s = self.clocks.0.lock().unwrap();
+        let s = self.clocks.lock();
         serde_json::json!({"pll":s.plls[self.index],"selector":s.selector})
     }
     fn restore(&mut self, v: &Value) -> Result<(), String> {
@@ -173,7 +194,8 @@ impl Device for PanelPll {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .ok_or("invalid PLL selector checkpoint")?;
-        let mut s = self.clocks.0.lock().unwrap();
+        let mut s = self.clocks.lock();
+        self.clocks.publish_request(self.index, 0, 0);
         s.plls[self.index] = pll;
         s.selector = selector;
         Ok(())
@@ -202,6 +224,14 @@ mod tests {
         assert_eq!(pll.read(&mut cx, 0xffa11044, 4), 2);
         assert_eq!(pll.read(&mut cx, 0xffa11048, 4), 3);
         let saved = pll.save();
+        let words = pll.fast_reads(0xffa11000, 0x1000);
+        assert_eq!(words[0].offset, 0x80);
+        let fujimod_emulator_devices::bus::FastReadValue::ClockedU32(request) = &words[0].value
+        else {
+            panic!("panel request must have a deadline");
+        };
+        assert_eq!(request(50_699), Some((3, 50_700)));
+        assert_eq!(request(50_700), None);
         for _ in 0..32 {
             assert_eq!(pll.read(&mut cx, 0xffa110f0, 4), 1);
         }
@@ -220,6 +250,7 @@ mod tests {
         host.now = 50_700;
         let mut restored = PanelPll::new(0xffa11000, clocks.clone(), Options::default()).unwrap();
         restored.restore(&saved).unwrap();
+        assert_eq!(request(700), None);
         restored.event(&mut Cx::new(&mut host, 0, 0, 2), 1);
         assert_eq!(
             restored.read(&mut Cx::new(&mut host, 0, 0, 2), 0xffa110f0, 4),
