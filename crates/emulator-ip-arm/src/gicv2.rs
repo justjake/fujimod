@@ -121,6 +121,17 @@ impl Gic {
             }
         }
     }
+    /// Whether driving `line` high and then low changes nothing: the line is
+    /// low and pending exactly when it is edge-triggered, so the rise latches
+    /// nothing new or the fall withdraws what the rise pended. Every change
+    /// to the registers refreshes `eligible`, so the drive's own refreshes
+    /// leave it as it is too.
+    pub fn drive_is_quiet(&self, line: usize) -> bool {
+        line >= 32
+            && line < self.lines
+            && !self.levels[line]
+            && self.pending[0][line] == (self.config[line / 16] & (2 << (line % 16 * 2)) != 0)
+    }
     pub fn pulse(&mut self, line: usize) {
         if line < self.lines && line >= 32 && !self.pending[0][line] {
             self.pending[0][line] = true;
@@ -462,6 +473,9 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
         self.pulse(id);
         Ok(())
     }
+    fn spi_drive_is_quiet(&self, id: usize) -> bool {
+        self.drive_is_quiet(id)
+    }
     fn set_ppi(&mut self, _core: usize, _id: usize, _high: bool) -> Result<(), String> {
         Err("GICv2 private level inputs are not modeled".into())
     }
@@ -661,6 +675,41 @@ mod tests {
         g.set_line(83, true);
         g.access(0, true, 0x288, 4, true, 1 << 19).unwrap();
         assert_eq!(g.next_irq(0), None);
+    }
+    #[test]
+    fn a_drive_is_quiet_when_rising_and_falling_changes_no_register() {
+        let mut g = Gic::new(1, 128);
+        g.access(0, true, 0, 4, true, 1).unwrap();
+        g.access(0, false, 0, 4, true, 1).unwrap();
+        g.access(0, false, 4, 4, true, 255).unwrap();
+        g.access(0, true, 0x104, 4, true, 1 << 16).unwrap();
+        let drive = |g: &mut Gic| {
+            g.set_line(48, true);
+            g.set_line(48, false);
+        };
+        // A level line that is not pending: the fall withdraws what the rise pended.
+        assert!(g.drive_is_quiet(48));
+        let before = g.save();
+        drive(&mut g);
+        assert_eq!(g.save(), before);
+        // Pended by software, the fall clears it; held high, the fall is a change.
+        g.access(0, true, 0x204, 4, true, 1 << 16).unwrap();
+        assert!(!g.drive_is_quiet(48));
+        g.access(0, true, 0x284, 4, true, 1 << 16).unwrap();
+        g.set_line(48, true);
+        assert!(!g.drive_is_quiet(48));
+        g.set_line(48, false);
+        // An edge line latches the first pulse and no other until acknowledged.
+        g.access(0, true, 0xc0c, 4, true, 2).unwrap();
+        assert!(!g.drive_is_quiet(48));
+        drive(&mut g);
+        assert!(g.drive_is_quiet(48));
+        let before = g.save();
+        drive(&mut g);
+        assert_eq!(g.save(), before);
+        assert_eq!(g.access(0, false, 12, 4, false, 0).unwrap(), 48);
+        assert!(!g.drive_is_quiet(48));
+        assert!(!g.drive_is_quiet(20) && !g.drive_is_quiet(128));
     }
     #[test]
     fn checkpoint_preserves_active_irq_and_deferred_sgi_sources() {

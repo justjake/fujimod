@@ -136,6 +136,11 @@ pub trait Host {
         self.set_irq(line, true);
         self.set_irq(line, false);
     }
+    /// Whether `set_irq(line, true)` then `set_irq(line, false)` would leave
+    /// the interrupt controller exactly as it is. Default: never.
+    fn irq_drive_is_quiet(&self, _line: u32) -> bool {
+        false
+    }
     /// Latch interrupt `line` for core `cpu` (per-core controllers, X70).
     fn raise_irq(&mut self, cpu: usize, line: u32) -> Result<(), String>;
     /// Drive a level input on a particular processor's interrupt controller.
@@ -250,6 +255,9 @@ impl<'a> Cx<'a> {
     }
     pub fn pulse_irq(&mut self, line: u32) {
         self.host.pulse_irq(line);
+    }
+    pub fn irq_drive_is_quiet(&self, line: u32) -> bool {
+        self.host.irq_drive_is_quiet(line)
     }
     pub fn raise_irq(&mut self, cpu: usize, line: u32) -> Result<(), String> {
         self.host.raise_irq(cpu, line)
@@ -538,6 +546,19 @@ pub trait Device: Send + std::any::Any {
     /// A future or absent `next_deadline(now)` stays identical as the clock
     /// advances toward that deadline, until the device or its inputs change.
     fn future_deadline_is_stable(&self) -> bool {
+        false
+    }
+    /// Whether the model keeps state that `Cx::irq_drive_is_quiet` answered,
+    /// so the board reports guest accesses to the interrupt controller with
+    /// `interrupt_controller_accessed`.
+    fn observes_interrupt_controller(&self) -> bool {
+        false
+    }
+    /// A guest access to the interrupt controller completed at `now`, after
+    /// every device event due by then. `quiet` answers as
+    /// `Cx::irq_drive_is_quiet` now does. Returns whether `next_deadline`
+    /// may have changed.
+    fn interrupt_controller_accessed(&mut self, _now: u64, _quiet: &dyn Fn(u32) -> bool) -> bool {
         false
     }
     /// A read of `size` bytes at `address` (absolute, so one model can own

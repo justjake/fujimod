@@ -177,6 +177,8 @@ pub struct Bus {
     /// Devices whose change also wakes a dependent on another bus.
     external_sources: BTreeSet<usize>,
     external_wakes: BTreeSet<usize>,
+    /// Devices told about guest accesses to the interrupt controller.
+    interrupt_observers: Vec<usize>,
 }
 
 /// The shared bus and the buses of the device domains the graph selects.
@@ -560,17 +562,19 @@ impl Bus {
         let mut domains = BTreeMap::new();
         for (domain, indices) in groups {
             let domain = domain.ok_or("graph node without a domain")?;
-            domains.insert(
-                domain.clone(),
-                Self::from_nodes(
-                    mode,
-                    &mut nodes,
-                    indices,
-                    &mut names,
-                    Some(domain),
-                    &mut slots,
-                )?,
-            );
+            let bus = Self::from_nodes(
+                mode,
+                &mut nodes,
+                indices,
+                &mut names,
+                Some(domain.clone()),
+                &mut slots,
+            )?;
+            // The board reports interrupt-controller accesses to the shared bus only.
+            if !bus.interrupt_observers.is_empty() {
+                return Err("a device domain cannot observe the interrupt controller".into());
+            }
+            domains.insert(domain, bus);
         }
         let slots = slots
             .into_iter()
@@ -652,6 +656,7 @@ impl Bus {
             pass: None,
             external_sources: BTreeSet::new(),
             external_wakes: BTreeSet::new(),
+            interrupt_observers: vec![],
         }
     }
     fn perf_device_id(&self, local: usize) -> u16 {
@@ -667,6 +672,27 @@ impl Bus {
     /// Mark devices whose changes must wake an explicit dependent in another bus.
     pub fn external_sources(&mut self, sources: impl IntoIterator<Item = usize>) {
         self.external_sources.extend(sources);
+    }
+    /// Tell the observing devices that a guest access to the interrupt
+    /// controller completed at `now`; returns whether a deadline may have
+    /// changed. Only the observers are touched: nothing else saw a change.
+    pub(super) fn interrupt_controller_accessed(
+        &mut self,
+        now: u64,
+        quiet: &dyn Fn(u32) -> bool,
+    ) -> bool {
+        let mut changed = false;
+        for index in 0..self.interrupt_observers.len() {
+            let id = self.interrupt_observers[index];
+            if self.windows[id]
+                .device
+                .interrupt_controller_accessed(now, quiet)
+            {
+                self.touch(id);
+                changed = true;
+            }
+        }
+        changed
     }
     pub(super) fn has_external_wakes(&self) -> bool {
         !self.external_wakes.is_empty()
@@ -977,6 +1003,9 @@ impl Bus {
     }
     fn insert(&mut self, mappings: Vec<Mapping>, device: Box<dyn Device>) -> usize {
         let id = self.windows.len();
+        if device.observes_interrupt_controller() {
+            self.interrupt_observers.push(id);
+        }
         for m in &mappings {
             for page in m.base >> 12..=(m.base + m.size - 1) >> 12 {
                 let candidates = &mut self
