@@ -1,9 +1,11 @@
 import { createSignal, For, onSettled, Show } from 'solid-js';
 import { PlaybackEngine } from './engine';
+import { hintSlotKey, TOUR_STEPS, type TourStepId } from './tour';
 import {
   HINT_SLOTS,
   type GridHeadsMode,
   type GridSpacing,
+  type HintSlotId,
   type HudStyleMode,
   type KeyCode,
   type LayoutMode,
@@ -104,8 +106,47 @@ export function PlaybackDemo() {
   let screenEl: HTMLDivElement | undefined;
   let eraseHoldTimer: ReturnType<typeof setTimeout> | undefined;
   let eraseLongFired = false;
+  let hintEraseHoldTimer: ReturnType<typeof setTimeout> | undefined;
+  let hintEraseLongFired = false;
+  let pulseTimer: ReturnType<typeof setTimeout> | undefined;
+  let tourSeqTimers: ReturnType<typeof setTimeout>[] = [];
+  let tourCleanup: (() => void) | null = null;
 
-  const engine = new PlaybackEngine(96, (next) => setSnap(next));
+  const [tourOpen, setTourOpen] = createSignal(true);
+  const [tourIdx, setTourIdx] = createSignal(0);
+  const [tourPlaying, setTourPlaying] = createSignal(false);
+  const [tourCaption, setTourCaption] = createSignal<string | null>(null);
+  const [doneIds, setDoneIds] = createSignal<readonly TourStepId[]>([]);
+  const [pulsedKey, setPulsedKey] = createSignal<KeyCode | null>(null);
+
+  const stopTourPlayback = () => {
+    for (const timer of tourSeqTimers) clearTimeout(timer);
+    tourSeqTimers = [];
+    if (tourCleanup) {
+      const fn = tourCleanup;
+      tourCleanup = null;
+      fn();
+    }
+    setTourPlaying(false);
+    setTourCaption(null);
+  };
+
+  const syncTourProgress = (next: UiSnapshot) => {
+    const prev = doneIds();
+    const newlyDone: TourStepId[] = [];
+    for (const step of TOUR_STEPS) {
+      if (!prev.includes(step.id) && step.done(next)) {
+        newlyDone.push(step.id);
+      }
+    }
+    if (!newlyDone.length) return;
+    setDoneIds([...prev, ...newlyDone]);
+  };
+
+  const engine = new PlaybackEngine(96, (next) => {
+    setSnap(next);
+    syncTourProgress(next);
+  });
   const [snap, setSnap] = createSignal<UiSnapshot>(engine.snapshot());
   const [scale, setScale] = createSignal(1);
 
@@ -113,6 +154,16 @@ export function PlaybackDemo() {
     if (!boxEl) return;
     const width = boxEl.clientWidth;
     if (width > 0) setScale(width / 720);
+  };
+
+  const pulseButton = (k: KeyCode) => {
+    const visualKey: KeyCode = k === 'eraseLong' ? 'erase' : k;
+    setPulsedKey(visualKey);
+    if (pulseTimer) clearTimeout(pulseTimer);
+    pulseTimer = setTimeout(() => {
+      pulseTimer = undefined;
+      setPulsedKey(null);
+    }, 360);
   };
 
   onSettled(() => {
@@ -131,6 +182,9 @@ export function PlaybackDemo() {
     return () => {
       observer?.disconnect();
       if (eraseHoldTimer) clearTimeout(eraseHoldTimer);
+      if (hintEraseHoldTimer) clearTimeout(hintEraseHoldTimer);
+      if (pulseTimer) clearTimeout(pulseTimer);
+      stopTourPlayback();
       engine.unmount();
     };
   });
@@ -159,7 +213,9 @@ export function PlaybackDemo() {
     return undefined;
   };
 
-  const pressKey = (k: KeyCode) => {
+  const pressKey = (k: KeyCode, withPulse = false, fromTour = false) => {
+    if (!fromTour && tourPlaying()) stopTourPlayback();
+    if (withPulse) pulseButton(k);
     engine.press(k);
   };
 
@@ -170,16 +226,427 @@ export function PlaybackDemo() {
     }
   };
 
+  const clearHintEraseHold = () => {
+    if (hintEraseHoldTimer) {
+      clearTimeout(hintEraseHoldTimer);
+      hintEraseHoldTimer = undefined;
+    }
+  };
+
   const blurAnd = (event: MouseEvent, fn: () => void) => {
     if (event.currentTarget instanceof HTMLElement) event.currentTarget.blur();
     fn();
+  };
+
+  const currentStep = () => TOUR_STEPS[tourIdx()] ?? TOUR_STEPS[0];
+  const allTourDone = () => doneIds().length >= TOUR_STEPS.length;
+  const currentStepDone = () => doneIds().includes(currentStep().id);
+
+  const ctlClass = (base: string, k: KeyCode) => {
+    const parts = [base];
+    if (pulsedKey() === k) parts.push('is-pulsed');
+    if (
+      tourOpen() &&
+      !tourPlaying() &&
+      !allTourDone() &&
+      currentStep().targets(snap()).includes(k)
+    ) {
+      parts.push('tour-target');
+    }
+    return parts.filter(Boolean).join(' ');
+  };
+
+  const stepTour = (delta: number) => {
+    stopTourPlayback();
+    setTourIdx((i) => (i + delta + TOUR_STEPS.length) % TOUR_STEPS.length);
+  };
+
+  const runTourDemo = (id: TourStepId) => {
+    if (tourPlaying()) {
+      stopTourPlayback();
+      return;
+    }
+    stopTourPlayback();
+    setTourPlaying(true);
+
+    const TOUR_PACE = 1.5;
+    let t = 0;
+    const step = (delayMs: number, fn: () => void) => {
+      t += Math.round(delayMs * TOUR_PACE);
+      const handle = setTimeout(fn, t);
+      tourSeqTimers.push(handle);
+    };
+    const key = (delayMs: number, k: KeyCode, caption?: string) => {
+      step(delayMs, () => {
+        if (caption) setTourCaption(caption);
+        pressKey(k, true, true);
+      });
+    };
+    const finish = (delayMs: number) => {
+      step(delayMs, () => {
+        tourSeqTimers = [];
+        tourCleanup = null;
+        setTourPlaying(false);
+        setTourCaption(null);
+      });
+    };
+
+    const startPhoto = engine.st.photo;
+    const restoreStart = () => engine.focusPhoto(startPhoto);
+    const ensureSingle = () => {
+      if (engine.st.view !== 'single' || engine.st.disp !== 0 || engine.st.inGroup) {
+        engine.focusPhoto(engine.st.photo);
+      }
+    };
+    const scrollSteps = (delta: number, caption?: string) => {
+      const count = Math.abs(delta);
+      if (!count) return;
+      const dir: KeyCode = delta > 0 ? 'right' : 'left';
+      const perStep = count <= 2 ? 420 : count <= 4 ? 320 : 240;
+      for (let i = 0; i < count; i++) {
+        key(i === 0 ? 480 : perStep, dir, i === 0 ? caption : undefined);
+      }
+    };
+    const scrollToScene = (prefix: string, caption: string) => {
+      ensureSingle();
+      const delta = engine.stepsToScene(prefix);
+      if (delta === 0) {
+        setTourCaption(caption);
+      } else if (Math.abs(delta) > 10) {
+        setTourCaption(caption);
+        engine.focusScene(prefix);
+      } else {
+        scrollSteps(delta, caption);
+      }
+    };
+    const scrollBackHome = (delayMs: number) => {
+      step(delayMs, () => {
+        ensureSingle();
+        const delta = engine.stepsToPhoto(startPhoto);
+        if (delta === 0 || Math.abs(delta) > 10) {
+          if (delta !== 0) restoreStart();
+          const endHandle = setTimeout(() => {
+            tourSeqTimers = [];
+            tourCleanup = null;
+            setTourPlaying(false);
+            setTourCaption(null);
+          }, 500);
+          tourSeqTimers.push(endHandle);
+          return;
+        }
+        setTourCaption('Scrolling back to where we began…');
+        const count = Math.abs(delta);
+        const dir: KeyCode = delta > 0 ? 'right' : 'left';
+        const perStep = Math.round((count <= 2 ? 380 : count <= 4 ? 280 : 210) * TOUR_PACE);
+        for (let i = 0; i < count; i++) {
+          const handle = setTimeout(
+            () => pressKey(dir, true, true),
+            Math.round(320 * TOUR_PACE) + i * perStep,
+          );
+          tourSeqTimers.push(handle);
+        }
+        const endHandle = setTimeout(
+          () => {
+            tourSeqTimers = [];
+            tourCleanup = null;
+            setTourPlaying(false);
+            setTourCaption(null);
+          },
+          Math.round(650 * TOUR_PACE) + count * perStep,
+        );
+        tourSeqTimers.push(endHandle);
+      });
+    };
+
+    switch (id) {
+      case 'burst':
+        tourCleanup = restoreStart;
+        scrollToScene('ot', 'Scrolling to the 5-frame river otter burst…');
+        key(900, 'up', 'Press ▲ to open the bottom burst strip.');
+        key(1500, 'right', 'Step through burst frames with ◀ ▶.');
+        key(1100, 'right');
+        key(1300, 'ael', 'Tap AE-L to pick a keeper (green dot).');
+        key(1500, 'fn', 'Tap Fn to set the stack’s cover key frame.');
+        key(1600, 'ael', 'Tap AE-L again to toggle the pick off.');
+        key(1100, 'left');
+        key(900, 'left');
+        key(900, 'fn');
+        key(1100, 'down', 'Press ▼ to close the strip.');
+        key(1100, 'ok', 'Press OK on a collapsed stack for the full burst grid.');
+        key(1500, 'right', 'Browse all frames at once with the selector.');
+        key(1700, 'back', 'Press DISP/BACK to close the burst grid.');
+        scrollBackHome(1000);
+        break;
+      case 'compare':
+        tourCleanup = restoreStart;
+        scrollToScene('pb', 'Scrolling to the 12-frame pebble splash burst…');
+        key(950, 'afl', 'Press AF-L to compare two burst frames side-by-side.');
+        key(1800, 'fr', 'Turn FRONT dial to swap the comparison frame.');
+        key(1300, 'fr');
+        key(1500, 'rr', 'Turn REAR right to zoom both frames together (2×)…');
+        key(1300, 'rr', '…and 4× linked zoom.');
+        key(1400, 'left', 'Pan both frames in sync with arrows or touch drag.');
+        key(1000, 'right');
+        key(1100, 'up');
+        key(1400, 'afl', 'Press AF-L to unlink pan and adjust one side independently.');
+        key(1500, 'afl', 'Press AF-L again to re-link.');
+        key(1400, 'back', 'Press DISP/BACK to return to the photo.');
+        scrollBackHome(950);
+        break;
+      case 'qgroup':
+        tourCleanup = restoreStart;
+        scrollToScene('iv', 'Scrolling to the 8-frame sunset interval stack…');
+        key(950, 'q', 'Press Q on a stack for Group Quick Actions.');
+        key(1700, 'down', 'Step down through Protect, RAW Conversion, and Load Recipe…');
+        key(550, 'down');
+        key(550, 'down');
+        key(1400, 'ok', 'Open LOAD RECIPE TO SHOOT to save Velvia Sunset to any C1–C7 slot.');
+        key(2100, 'back', 'Press DISP/BACK to cancel back to Q.');
+        key(
+          1100,
+          'down',
+          'Group actions also include Set Key Frame, Compare Picks, and Mark Others Reject.',
+        );
+        key(550, 'down');
+        key(550, 'down');
+        key(1700, 'back', 'Close Q, then open the strip to see Frame vs. Group scope.');
+        key(1000, 'up');
+        key(1100, 'q', 'Opening Q inside a stack shows THIS FRAME…');
+        key(1700, 'fr', '…turn FRONT dial to switch live between THIS FRAME and THIS GROUP.');
+        key(1900, 'back', 'Press DISP/BACK and ▼ to return cleanly.');
+        key(900, 'down');
+        scrollBackHome(950);
+        break;
+      case 'recipe':
+        tourCleanup = restoreStart;
+        scrollToScene('ol', 'Scrolling to the 5-frame skateboard burst…');
+        key(950, 'back', 'Press DISP/BACK once for Clean view (no HUD).');
+        key(1400, 'back', 'Press DISP/BACK again for Histogram, focus point & Recipe.');
+        key(2000, 'ok', 'Press OK to switch to the CAMERA tab.');
+        key(1800, 'ok', 'Press OK again for the FILE tab.');
+        key(1800, 'up', '▲ still opens the burst strip right from Histogram view.');
+        key(1700, 'down', '▼ closes the strip…');
+        key(1100, 'back', '…and DISP/BACK returns to Standard view.');
+        scrollBackHome(950);
+        break;
+      case 'library':
+        tourCleanup = restoreStart;
+        ensureSingle();
+        setTourCaption('Zooming out from single view…');
+        key(1100, 'rl', 'Turn REAR left to open the Library (4 per row, grouped by session).');
+        key(2600, 'rl', 'Turn REAR left for a denser 6-per-row grid.');
+        key(2400, 'rl', 'Turn REAR left again for the 9-per-row contact sheet.');
+        key(2500, 'rr', 'Turn REAR right to zoom back in (6 per row)…');
+        key(2100, 'rr', '…and back to 4 per row.');
+        key(2100, 'fn', 'Press Fn to fan out all 56 frames in Flat view…');
+        key(2900, 'fn', '…and Fn again to collapse bursts smoothly back into stacks.');
+        key(2400, 'fr', 'Turn FRONT right for the Picks tab.');
+        key(2500, 'fr', 'Turn FRONT right again for the visual Calendar view.');
+        key(2800, 'fr', 'One more click opens the Playback Menu.');
+        key(2500, 'back', 'Press DISP/BACK to return to the photo.');
+        finish(900);
+        break;
+      case 'rejects': {
+        const markedByDemo: { rejected: boolean }[] = [];
+        const markCurrentRejected = (caption: string) => {
+          setTourCaption(caption);
+          const before = engine.st.photo;
+          const wasRejected = before?.rejected ?? false;
+          pressKey('erase', true, true);
+          if (before && !wasRejected && before.rejected) {
+            markedByDemo.push(before);
+          }
+        };
+        const restoreDemoRejects = () => {
+          for (const p of markedByDemo) p.rejected = false;
+          markedByDemo.length = 0;
+        };
+        tourCleanup = () => {
+          restoreDemoRejects();
+          restoreStart();
+        };
+
+        scrollToScene('pb', 'Scrolling to the pebble burst to show safe culling across shots…');
+        key(1000, 'up', 'Open the 12-frame pebble burst strip with ▲.');
+        key(1300, 'left');
+        step(1200, () =>
+          markCurrentRejected('Tap ERASE to soft-reject a burst frame — nothing is deleted yet.'),
+        );
+        key(2100, 'down', 'Close the strip and move to a single portrait.');
+        key(1100, 'left');
+        step(1400, () =>
+          markCurrentRejected('Tap ERASE to soft-reject this single portrait as well.'),
+        );
+        key(2100, 'left', 'Move to another burst (5-frame skateboard sequence)…');
+        key(1300, 'up', 'Open its strip with ▲…');
+        key(1200, 'left');
+        step(1200, () => markCurrentRejected('…and soft-reject a frame from this burst too.'));
+        key(2200, 'eraseLong', 'Hold ERASE for the Erase menu (safely defaults to CANCEL).');
+        key(2100, 'up', 'Move up to ERASE REJECTS…');
+        key(1600, 'ok', 'Press OK for the confirmation sheet.');
+        key(1700, 'down', 'Choose REVIEW REJECTS…');
+        key(
+          1500,
+          'ok',
+          'Dedicated Reject Review grid — collects rejects from all bursts & photos.',
+        );
+        key(3000, 'erase', 'Tap ERASE right in the review grid to rescue (un-reject) a frame…');
+        key(1500, 'back', 'Close Reject Review without deleting.');
+        step(900, () => {
+          restoreDemoRejects();
+        });
+        scrollBackHome(400);
+        break;
+      }
+      case 'styles': {
+        const prevTheme = engine.OPT.theme;
+        const prevHud = engine.OPT.hudStyle;
+        tourCleanup = () => {
+          engine.setOption('theme', prevTheme);
+          engine.setOption('hudStyle', prevHud);
+          restoreStart();
+        };
+        scrollToScene('dg', 'Scrolling to the coastal dock-dive scene for HUD & theme styles…');
+        step(1000, () => {
+          setTourCaption('Photo HUD — Soft shadow (default).');
+          engine.setOption('hudStyle', 'soft');
+        });
+        step(2100, () => {
+          setTourCaption('Photo HUD — Crisp outline.');
+          engine.setOption('hudStyle', 'outline');
+        });
+        step(2100, () => {
+          setTourCaption('Photo HUD — Tight pills.');
+          engine.setOption('hudStyle', 'pills');
+        });
+        step(2100, () => {
+          setTourCaption('Photo HUD — Gradient scrim.');
+          engine.setOption('hudStyle', 'scrim');
+        });
+        step(2100, () => {
+          engine.setOption('hudStyle', prevHud);
+          setTourCaption('Q menu — Fuji dark theme.');
+          engine.setOption('theme', 'fuji');
+          pressKey('q', true, true);
+        });
+        step(2300, () => {
+          setTourCaption('Q menu — Focal theme.');
+          engine.setOption('theme', 'default');
+        });
+        step(2300, () => {
+          setTourCaption('Q menu — Glass theme (translucent frosted panels).');
+          engine.setOption('theme', 'glass');
+        });
+        step(2500, () => {
+          pressKey('back', true, true);
+        });
+        step(1000, () => {
+          setTourCaption('Library grid — Fuji dark theme.');
+          engine.setOption('theme', 'fuji');
+          pressKey('rl', true, true);
+        });
+        step(2300, () => {
+          setTourCaption('Library grid — Focal theme.');
+          engine.setOption('theme', 'default');
+        });
+        step(2300, () => {
+          setTourCaption('Library grid — Glass theme.');
+          engine.setOption('theme', 'glass');
+        });
+        step(2500, () => {
+          setTourCaption('Restoring your original theme and HUD.');
+          engine.setOption('theme', prevTheme);
+          engine.setOption('hudStyle', prevHud);
+          pressKey('back', true, true);
+        });
+        scrollBackHome(800);
+        break;
+      }
+    }
+  };
+
+  const triggerHintSlot = (id: HintSlotId) => {
+    const label = snap().hints[id];
+    if (!label) return;
+    const key = hintSlotKey(id, snap());
+    pressKey(key, true);
   };
 
   return (
     <>
       <header class="pb-header">
         <h1>Fujimod Playback Demo</h1>
+        <button
+          type="button"
+          class={`pb-tour-toggle${allTourDone() ? ' done' : ''}${tourOpen() ? ' active' : ''}`}
+          aria-expanded={tourOpen() ? 'true' : 'false'}
+          onClick={(e) =>
+            blurAnd(e, () => {
+              stopTourPlayback();
+              setTourOpen((v) => !v);
+            })
+          }
+        >
+          <span class="pb-tour-dot" aria-hidden="true">
+            {allTourDone() ? '✓' : ''}
+          </span>
+          <span>
+            {allTourDone()
+              ? `Tour complete · ${TOUR_STEPS.length}/${TOUR_STEPS.length}`
+              : `Guided tour · ${doneIds().length}/${TOUR_STEPS.length}`}
+          </span>
+        </button>
       </header>
+
+      <Show when={tourOpen()}>
+        <div class="pb-tour-bar" role="region" aria-label="Guided tour">
+          <div class="pb-tour-main">
+            <span class={`pb-tour-badge${currentStepDone() ? ' done' : ''}`}>
+              {currentStepDone() ? '✓' : `${tourIdx() + 1}/${TOUR_STEPS.length}`}
+            </span>
+            <strong class="pb-tour-title">{currentStep().title}</strong>
+            <span class="pb-tour-prompt">{tourCaption() ?? currentStep().prompt(snap())}</span>
+          </div>
+          <div class="pb-tour-actions">
+            <button
+              type="button"
+              class={`pb-tour-try${tourPlaying() ? ' playing' : ''}`}
+              onClick={(e) => blurAnd(e, () => runTourDemo(currentStep().id))}
+            >
+              {tourPlaying() ? 'Stop' : 'Show me'}
+            </button>
+            <button
+              type="button"
+              class="pb-tour-nav"
+              aria-label="Previous tip"
+              onClick={(e) => blurAnd(e, () => stepTour(-1))}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              class={`pb-tour-nav${currentStepDone() && !tourPlaying() && !allTourDone() ? ' next-ready' : ''}`}
+              aria-label="Next tip"
+              onClick={(e) => blurAnd(e, () => stepTour(1))}
+            >
+              ›
+            </button>
+            <button
+              type="button"
+              class="pb-tour-nav"
+              aria-label="Close guided tour"
+              onClick={(e) =>
+                blurAnd(e, () => {
+                  stopTourPlayback();
+                  setTourOpen(false);
+                })
+              }
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      </Show>
 
       <div class="pb-lockup">
         <div class="pb-screen-col">
@@ -199,11 +666,42 @@ export function PlaybackDemo() {
             <For each={HINT_SLOTS}>
               {([id, keyLabel]) => {
                 const label = () => snap().hints[id] ?? '';
+                const isErase = id === 'erase';
                 return (
-                  <div class={`hs${label() ? '' : ' off'}`} data-h={id}>
+                  <button
+                    type="button"
+                    class={`hs${label() ? '' : ' off'}`}
+                    data-h={id}
+                    disabled={!label()}
+                    onPointerDown={
+                      isErase
+                        ? () => {
+                            if (!label()) return;
+                            hintEraseLongFired = false;
+                            clearHintEraseHold();
+                            hintEraseHoldTimer = setTimeout(() => {
+                              hintEraseLongFired = true;
+                              pressKey('eraseLong', true);
+                            }, 550);
+                          }
+                        : undefined
+                    }
+                    onPointerUp={isErase ? clearHintEraseHold : undefined}
+                    onPointerLeave={isErase ? clearHintEraseHold : undefined}
+                    onPointerCancel={isErase ? clearHintEraseHold : undefined}
+                    onClick={(e) =>
+                      blurAnd(e, () => {
+                        if (isErase && hintEraseLongFired) {
+                          hintEraseLongFired = false;
+                          return;
+                        }
+                        triggerHintSlot(id);
+                      })
+                    }
+                  >
                     <kbd>{keyLabel}</kbd>
                     <span>{label()}</span>
-                  </div>
+                  </button>
                 );
               }}
             </For>
@@ -216,6 +714,7 @@ export function PlaybackDemo() {
               <div class="dial-face">
                 <button
                   type="button"
+                  class={ctlClass('', 'fl')}
                   data-k="fl"
                   aria-label="Front dial left"
                   onClick={() => pressKey('fl')}
@@ -224,6 +723,7 @@ export function PlaybackDemo() {
                 </button>
                 <button
                   type="button"
+                  class={ctlClass('', 'fr')}
                   data-k="fr"
                   aria-label="Front dial right"
                   onClick={() => pressKey('fr')}
@@ -234,13 +734,23 @@ export function PlaybackDemo() {
               <div class="ctl-label">FRONT DIAL</div>
             </div>
             <div class="dial">
-              <button type="button" class="key small" data-k="afl" onClick={() => pressKey('afl')}>
+              <button
+                type="button"
+                class={ctlClass('key small', 'afl')}
+                data-k="afl"
+                onClick={() => pressKey('afl')}
+              >
                 AF-L
               </button>
               <div class="ctl-label">&nbsp;</div>
             </div>
             <div class="dial">
-              <button type="button" class="key small" data-k="ael" onClick={() => pressKey('ael')}>
+              <button
+                type="button"
+                class={ctlClass('key small', 'ael')}
+                data-k="ael"
+                onClick={() => pressKey('ael')}
+              >
                 AE-L
               </button>
               <div class="ctl-label">&nbsp;</div>
@@ -252,6 +762,7 @@ export function PlaybackDemo() {
               <div class="dial-face">
                 <button
                   type="button"
+                  class={ctlClass('', 'rl')}
                   data-k="rl"
                   aria-label="Rear dial left"
                   onClick={() => pressKey('rl')}
@@ -260,7 +771,7 @@ export function PlaybackDemo() {
                 </button>
                 <button
                   type="button"
-                  class="push"
+                  class={ctlClass('push', 'rp')}
                   data-k="rp"
                   aria-label="Rear dial push"
                   onClick={() => pressKey('rp')}
@@ -269,6 +780,7 @@ export function PlaybackDemo() {
                 </button>
                 <button
                   type="button"
+                  class={ctlClass('', 'rr')}
                   data-k="rr"
                   aria-label="Rear dial right"
                   onClick={() => pressKey('rr')}
@@ -281,10 +793,20 @@ export function PlaybackDemo() {
           </div>
 
           <div class="ctl-row" style={{ 'justify-content': 'center', gap: '28px' }}>
-            <button type="button" class="key" data-k="q" onClick={() => pressKey('q')}>
+            <button
+              type="button"
+              class={ctlClass('key', 'q')}
+              data-k="q"
+              onClick={() => pressKey('q')}
+            >
               Q
             </button>
-            <button type="button" class="key" data-k="fn" onClick={() => pressKey('fn')}>
+            <button
+              type="button"
+              class={ctlClass('key', 'fn')}
+              data-k="fn"
+              onClick={() => pressKey('fn')}
+            >
               Fn
             </button>
           </div>
@@ -292,7 +814,7 @@ export function PlaybackDemo() {
           <div class="pad">
             <button
               type="button"
-              class="u"
+              class={ctlClass('u', 'up')}
               data-k="up"
               aria-label="Up"
               onClick={() => pressKey('up')}
@@ -301,21 +823,26 @@ export function PlaybackDemo() {
             </button>
             <button
               type="button"
-              class="l"
+              class={ctlClass('l', 'left')}
               data-k="left"
               aria-label="Left"
               onClick={() => pressKey('left')}
             >
               ◀
             </button>
-            <button type="button" class="ok" data-k="ok" onClick={() => pressKey('ok')}>
+            <button
+              type="button"
+              class={ctlClass('ok', 'ok')}
+              data-k="ok"
+              onClick={() => pressKey('ok')}
+            >
               MENU
               <br />
               OK
             </button>
             <button
               type="button"
-              class="r"
+              class={ctlClass('r', 'right')}
               data-k="right"
               aria-label="Right"
               onClick={() => pressKey('right')}
@@ -324,7 +851,7 @@ export function PlaybackDemo() {
             </button>
             <button
               type="button"
-              class="d"
+              class={ctlClass('d', 'down')}
               data-k="down"
               aria-label="Down"
               onClick={() => pressKey('down')}
@@ -336,7 +863,7 @@ export function PlaybackDemo() {
           <div class="ctl-row" style={{ 'justify-content': 'center', gap: '22px' }}>
             <button
               type="button"
-              class="key"
+              class={ctlClass('key', 'play')}
               data-k="play"
               aria-label="Playback"
               onClick={() => pressKey('play')}
@@ -345,7 +872,7 @@ export function PlaybackDemo() {
             </button>
             <button
               type="button"
-              class="key red"
+              class={ctlClass('key red', 'erase')}
               data-k="erase"
               aria-label="Erase"
               onPointerDown={() => {
@@ -370,7 +897,12 @@ export function PlaybackDemo() {
             >
               ERASE
             </button>
-            <button type="button" class="key" data-k="back" onClick={() => pressKey('back')}>
+            <button
+              type="button"
+              class={ctlClass('key', 'back')}
+              data-k="back"
+              onClick={() => pressKey('back')}
+            >
               DISP
               <br />
               BACK
@@ -633,37 +1165,53 @@ export function PlaybackDemo() {
           <h2>Things to try</h2>
           <ol>
             <li>
-              Press <kbd>▲</kbd> on a stack to step frames in the strip (<kbd>▼</kbd> closes), or{' '}
-              <kbd>OK</kbd> for the full group grid.
+              <strong>Grouped bursts, brackets &amp; intervals:</strong> Press <kbd>▶</kbd> to step
+              onto a burst, bracket, or interval stack, then press <kbd>▲</kbd> to step through
+              frames in the bottom strip (<kbd>▼</kbd> closes it) or <kbd>OK</kbd> for the full
+              group grid.
             </li>
             <li>
-              <kbd>DISP/BACK</kbd> cycles Standard → Clean → Histogram/Info (<kbd>OK</kbd> switches{' '}
-              <em>RECIPE / CAMERA / FILE</em>).
+              <strong>Fast, safe culling:</strong> Press <kbd>AE-L</kbd> to pick keepers and{' '}
+              <kbd>ERASE</kbd> to soft-reject misses — nothing is deleted yet, and pressing again
+              undoes. On a collapsed stack, the first press opens the stack so you never cull a
+              hidden frame by mistake.
             </li>
             <li>
-              <kbd>AE-L</kbd> picks and <kbd>ERASE</kbd> soft-rejects (press again to undo). First
-              press on a collapsed stack opens it first.
+              <strong>Side-by-side compare &amp; linked zoom:</strong> Press <kbd>AF-L</kbd> to
+              compare frames side-by-side. Turn the rear dial (<kbd>[</kbd> / <kbd>]</kbd>) to zoom
+              both frames up to 8×, drag or use arrows to pan in sync, turn the front dial (
+              <kbd>,</kbd> / <kbd>.</kbd>) to swap frames, or press <kbd>AF-L</kbd> again to unlink.
             </li>
             <li>
-              <kbd>Q</kbd> opens quick actions. Turn the front dial (<kbd>,</kbd> <kbd>.</kbd>) or
-              tap <em>FRAME / GROUP</em> to switch scopes, reject unpicked frames, or save a recipe
-              to <kbd>C1–C7</kbd>.
+              <strong>Group &amp; frame Q quick actions:</strong> Press <kbd>Q</kbd> for actions.
+              Inside a burst, turn the front dial (<kbd>,</kbd> / <kbd>.</kbd>) or tap{' '}
+              <em>FRAME / GROUP</em> to switch scopes — batch-rate, reject all unpicked frames in
+              one step, or save a photo&apos;s recipe straight into any <kbd>C1–C7</kbd> custom
+              slot.
             </li>
             <li>
-              <kbd>AF-L</kbd> compares frames side-by-side (up to 8× zoom with linked pan; front
-              dial swaps frames).
+              <strong>Histogram, focus point &amp; recipe sheet:</strong> Press <kbd>DISP/BACK</kbd>{' '}
+              to cycle Standard → Clean → Histogram/Info. In Histogram view, press <kbd>OK</kbd> (or
+              tap the tabs) to inspect full <em>RECIPE</em>, <em>CAMERA</em>, and <em>FILE</em>{' '}
+              details while <kbd>▲</kbd> / <kbd>▼</kbd> still opens the group strip.
             </li>
             <li>
-              <kbd>Fn</kbd> toggles stacked vs. flat view; inside a group, it sets the cover key
-              frame.
+              <strong>Stacked vs. flat view &amp; cover frames:</strong> Press <kbd>Fn</kbd> outside
+              a group (or tap <em>STACKED</em>) to expand all 56 frames flat or collapse sequences
+              back into stacks. Inside a group, <kbd>Fn</kbd> sets the current frame as the cover
+              key frame.
             </li>
             <li>
-              Rear dial left (<kbd>[</kbd>) opens the Library (3 · 4 · 6 · 9 per row). Front dial (
-              <kbd>,</kbd> <kbd>.</kbd>) switches All, Picks, Calendar, and Menu.
+              <strong>Library, grid zoom, sessions &amp; Calendar:</strong> Turn the rear dial left
+              (<kbd>[</kbd>) for the Library across 4 grid sizes (3 · 4 · 6 · 9 per row), or turn
+              the front dial in single view to jump between sessions. In the Library, the front dial
+              switches <em>All</em>, <em>Picks</em>, <em>Calendar</em>, and <em>Playback Menu</em>.
             </li>
             <li>
-              Hold <kbd>ERASE</kbd> (or long-press) for the erase menu and <em>ERASE REJECTS</em>{' '}
-              review grid.
+              <strong>Reject review before deleting:</strong> Hold <kbd>ERASE</kbd> (or long-press a
+              photo) for the erase menu, then choose <em>ERASE REJECTS</em> →{' '}
+              <em>REVIEW REJECTS</em> to inspect every rejected frame in a dedicated grid and rescue
+              any keepers before clearing them.
             </li>
           </ol>
         </section>
@@ -748,6 +1296,9 @@ export function PlaybackDemo() {
         class="pb-reset"
         onClick={(e) =>
           blurAnd(e, () => {
+            stopTourPlayback();
+            setDoneIds([]);
+            setTourIdx(0);
             engine.reset();
             requestAnimationFrame(updateScale);
           })

@@ -93,7 +93,7 @@ export function sceneHtml(p: Photo, style: string): string {
     const dx = p.dx ?? 0;
     const dy = p.dy ?? 0;
     const m = Math.max(Math.abs(dx), Math.abs(dy)) ? 1 + Math.max(Math.abs(dx), Math.abs(dy)) : 0;
-    return `<div class="scene" style="${style};filter:${photoFilter(p)}"><img src="/features/playback/img/${p.img}.webp" alt="" draggable="false" style="position:absolute;left:${dx - m}%;top:${dy - m}%;width:${100 + 2 * m}%;height:${100 + 2 * m}%;object-fit:cover;display:block"></div>`;
+    return `<div class="scene" style="${style};filter:${photoFilter(p)}"><img src="/features/playback/img/${p.img}.webp" alt="" draggable="false" decoding="sync" style="position:absolute;left:${dx - m}%;top:${dy - m}%;width:${100 + 2 * m}%;height:${100 + 2 * m}%;object-fit:cover;display:block"></div>`;
   }
   return `<div class="scene" style="${style};filter:${photoFilter(p)}">${FALLBACK_SCENES[p.scene](p)}</div>`;
 }
