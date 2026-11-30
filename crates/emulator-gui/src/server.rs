@@ -270,9 +270,9 @@ impl Viewer {
         self.pending_releases.extend(held);
     }
 
-    /// The control catalog, once the session's controls are connected.
+    /// The body catalog, which also identifies cameras without a wired panel.
     fn catalog(&mut self, session: &Session) -> Result<Option<String>, String> {
-        if self.catalog.is_none() && session.control_state().is_ok() {
+        if self.catalog.is_none() {
             let firmware = identity(session, "firmware_id");
             let selection = fujimod_catalog::reference::ReferenceCatalog::bundled()?
                 .resolve_firmware(&firmware)?;
@@ -434,17 +434,21 @@ impl Viewer {
     }
 
     fn publish_state(&mut self, session: &Session) {
+        if self.controllers.is_empty() {
+            return;
+        }
         let Ok(Some(catalog)) = self.catalog(session) else {
             return;
         };
-        let Ok(state) = session.control_state() else {
-            return;
-        };
+        let (inputs, positions) = session
+            .control_state()
+            .map(|state| (state.inputs, state.positions))
+            .unwrap_or_default();
         let Ok(serialized) = (Event::State {
             // A native session has no cold power-off; the firmware reads the power switch.
             powered_on: true,
-            inputs: state.inputs,
-            positions: state.positions,
+            inputs,
+            positions,
         })
         .json() else {
             return;
@@ -509,8 +513,11 @@ impl Viewer {
     ) -> Result<Value, String> {
         match action {
             "boot" => {
-                let state = session.control_state()?;
-                serde_json::to_value(state.inputs).map_err(|error| error.to_string())
+                let inputs = session
+                    .control_state()
+                    .map(|state| state.inputs)
+                    .unwrap_or_default();
+                serde_json::to_value(inputs).map_err(|error| error.to_string())
             }
             "press" => {
                 let id = string(&args, "id")?;

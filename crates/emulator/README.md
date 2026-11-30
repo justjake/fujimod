@@ -88,6 +88,30 @@ returns a stopped report while retaining the session for inspection. No Python
 runtime is required. The Python package exposes the same construction through
 `fujimod.emulator.Board.from_inputs`.
 
+## Trace application-startup hardware accesses
+
+Use a bounded MMIO trace to identify the guest instruction that issued each
+access. On X-S10, the power controller uses the SPI1 data register:
+
+```sh
+fujimod-emulator boot --camera xs10.json --seconds 8 \
+  --bus-trace spi1.json --bus-range 0xfff33008:4 --firmware-images images
+```
+
+The output path must be new. Each transaction includes the guest CPU and PC,
+physical address, width, value, virtual tick and acceptance. The trace is saved
+if device execution stops with an error, including when an asynchronous SPI
+exchange fails after its FIFO write completed. The report includes the stop
+error and the number of transactions beyond the limit (65,536 by default).
+Use `--bus-trace-limit` to change that limit. Ranges take a start address and
+byte length in decimal or hexadecimal, and can be combined with commas.
+
+`--firmware-images` writes the application startup record's verified firmware
+images to an empty destination created by the command. The file name is the
+hexadecimal load address. To inspect an X-S10 SPI write at `0x5ac20`, load
+`00040000.bin` at `0x40000` in an ARM32 disassembler and seek to `0x5ac20`.
+These files are decoded from the caller's DAT and should stay local.
+
 ## Generic SDHC embedding
 
 `fujimod_emulator_ip::sdhci::host::SdHost` takes `Options` and `Wiring { card, contacts, irq }`; `SdHost::new_polled` accepts an unconnected interrupt output. Register base, protocol, transfer and clock ticks, RCA, and RAM extent are caller inputs. `Card` bounds sector access and dirty storage; the host bounds DMA and PIO transfers and supports multi-block data CRC faults through `inject_data_fault`.

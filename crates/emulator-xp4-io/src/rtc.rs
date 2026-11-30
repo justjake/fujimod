@@ -154,8 +154,12 @@ impl StagedClock {
             Ok(self.counter.counter(tick)? as u16)
         } else if register == c.read_high {
             Ok((self.counter.counter(tick)? >> 16) as u16)
+        } else if register == c.stage_low {
+            Ok(self.staged as u16)
+        } else if register == c.stage_high {
+            Ok((self.staged >> 16) as u16)
         } else {
-            Err("Staged RTC staging-register readback is not modeled".into())
+            Err(format!("Staged RTC register{register} is not modeled"))
         }
     }
     pub fn write(&mut self, register: u8, value: u16, tick: u64) -> Result<(), String> {
@@ -255,6 +259,8 @@ mod tests {
         clock.write(104, 0x1234, 5).unwrap();
         clock.write(100, 0x202, 30).unwrap();
         assert_eq!(clock.read(101, 40).unwrap(), 0x5679);
+        assert_eq!(clock.read(103, 40).unwrap(), 0x5678);
+        assert_eq!(clock.read(104, 40).unwrap(), 0x1234);
         assert_eq!(clock.read(102, 40).unwrap(), 0x1234);
         assert_eq!(clock.read(100, 30).unwrap(), 0x202);
         assert_eq!(clock.read(100, 32).unwrap(), 0x202);

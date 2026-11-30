@@ -218,9 +218,11 @@ impl Input for ChecksumPowerSerial {
                     if let Some(rtc) = s.rtc.as_mut().filter(|r| r.config.owns(register)) {
                         if register == rtc.config.control && value == rtc.retained_control_value() {
                             if s.retained_registers.is_empty()
-                                || s.retained_written != s.retained_registers
+                                || s.retained_registers.iter().any(|word| {
+                                    !s.inputs.contains_key(word) && !s.stored.contains_key(word)
+                                })
                             {
-                                return Err("Retained control commit requires fresh writes to every declared word".into());
+                                return Err("Retained control commit requires an initial or written value for every declared word".into());
                             }
                             rtc.commit_retained(value, tick)?;
                             s.retained_written.clear();
@@ -557,6 +559,61 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn retained_commit_uses_reset_values_or_previously_stored_words() {
+        let pins = Pins::new([0; 16]);
+        let mut gpio = Gpio::new(BASE, pins.clone()).unwrap();
+        let rtc = StagedConfig {
+            control: 100,
+            read_low: 101,
+            read_high: 102,
+            stage_low: 103,
+            stage_high: 104,
+            commit_value: 0x202,
+            valid_mask: 2,
+            retained_valid_mask: 1,
+            strobe: crate::rtc::StrobeWindow {
+                mask: 0x200,
+                set_through_ticks: 2,
+                clear_from_ticks: 5,
+            },
+            initial_control: 0,
+            initial_seconds: 0,
+            ticks_per_second: 10,
+        };
+        let mut peer = ChecksumPowerSerial::new(
+            pins,
+            12,
+            5,
+            true,
+            false,
+            [(14, 0x11)].into(),
+            vec![],
+            Some(rtc),
+            vec![14, 65],
+            None,
+        )
+        .unwrap();
+        let write = |peer: &mut ChecksumPowerSerial, register: u16, value, tick| {
+            for byte in packet(0x80 | register, value) {
+                peer.exchange(8, byte, tick)?;
+            }
+            Ok::<(), String>(())
+        };
+        select(&mut gpio, true);
+        write(&mut peer, 103, 0x5678, 0).unwrap();
+        write(&mut peer, 104, 0x1234, 0).unwrap();
+        write(&mut peer, 100, 0x202, 0).unwrap();
+        assert!(write(&mut peer, 100, 3, 10).is_err());
+        select(&mut gpio, false);
+        select(&mut gpio, true);
+        write(&mut peer, 65, 8, 10).unwrap();
+        write(&mut peer, 100, 3, 10).unwrap();
+        let checkpoint = peer.checkpoint().unwrap();
+        peer.restore_checkpoint(&checkpoint).unwrap();
+        write(&mut peer, 100, 3, 20).unwrap();
     }
 
     #[test]
