@@ -208,6 +208,13 @@ impl Cpu for Core {
     fn set_armv7a_owner_exclusives(&self, on: bool) -> Result<(), String> {
         self.set_owner_exclusives(on)
     }
+    fn set_armv7a_configuration_base(&self, base: u32) -> bool {
+        if !self.execution.a32 {
+            return false;
+        }
+        self.execution.configuration_base.set(Some(base));
+        true
+    }
     fn set_armv7a_send_events(&self, events: std::sync::Arc<armv7a::SendEvents>) -> bool {
         if !self.execution.a32 {
             return false;
