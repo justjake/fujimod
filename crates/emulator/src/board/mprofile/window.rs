@@ -1,5 +1,5 @@
 //! The M-profile controller and its processor run on the same host thread.
-use super::{Entry, Profile, SharedProfile, window_hint};
+use super::{Entry, Profile, ProfileSlot, window_hint};
 use fujimod_emulator_cpu::{
     Cpu, ExecutionError, Exit, Hint, LocalMProfile, MProfileAction, MProfileObservation, Register,
     Run, arm::thumb,
@@ -13,7 +13,7 @@ use std::{
 };
 
 struct Active {
-    profile: SharedProfile,
+    profile: ProfileSlot,
     hint: Option<Hint>,
 }
 
@@ -70,7 +70,7 @@ impl Inputs {
 }
 
 pub(in crate::board) struct WindowProfile {
-    profile: Mutex<Option<SharedProfile>>,
+    profile: Mutex<Option<ProfileSlot>>,
     inputs: Arc<Inputs>,
     sole_processor: bool,
 }
@@ -84,11 +84,11 @@ impl WindowProfile {
         }
     }
 
-    pub(in crate::board) fn lend(&self, profile: SharedProfile) {
+    pub(in crate::board) fn lend(&self, profile: ProfileSlot) {
         assert!(self.profile.lock().unwrap().replace(profile).is_none());
     }
 
-    pub(in crate::board) fn recover(&self) -> Option<SharedProfile> {
+    pub(in crate::board) fn recover(&self) -> Option<ProfileSlot> {
         self.profile.lock().unwrap().take()
     }
 }

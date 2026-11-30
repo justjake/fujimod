@@ -325,7 +325,7 @@ struct State {
     console: Vec<String>,
     frames: std::collections::BTreeMap<usize, fujimod_emulator_devices::graphics::scanout::Frame>,
     outputs: std::collections::BTreeMap<usize, Value>,
-    mprofile: Vec<Option<mprofile::SharedProfile>>,
+    mprofile: Vec<Option<mprofile::ProfileSlot>>,
     aprofile: Vec<Option<aprofile::Profile>>,
     armv7a: Vec<Option<armv7a::Profile>>,
     // Observational, outside keyframes: IRQ and disabled-VFP entries the
@@ -794,10 +794,12 @@ impl Board {
         let at = self.state.borrow().timeline.processor_clock(core)?;
         let entries = self.cpus[core].instruction_progress().unwrap_or(0);
         let meta = domain::RemoteMeta::of(&domain);
-        let state = self.state.borrow();
-        let profile = state.mprofile[core]
-            .clone()
-            .ok_or("device domain has no M-profile controller")?;
+        let mut state = self.state.borrow_mut();
+        let (owner_profile, profile) = state.mprofile[core]
+            .take()
+            .ok_or("device domain has no M-profile controller")?
+            .share();
+        state.mprofile[core] = Some(owner_profile);
         let ram = domain::worker::SharedRam::view(&self.physical_memory, state.exclusive.clone());
         drop(state);
         let worker = domain::worker::WorkerDomain::new(*domain, ram, &windows, at, Some(profile));
@@ -1749,7 +1751,10 @@ impl Board {
             }),
         })?;
         let mut state = self.state.borrow_mut();
-        state.mprofile[core] = Some(mprofile::SharedProfile::new(profile));
+        state.mprofile[core] = Some(mprofile::ProfileSlot::new(
+            profile,
+            self.parallel_window_ticks.is_some(),
+        ));
         if !mprofile_batches(&*self.cpus[core]) {
             state.code_shadow[core] = Some(Default::default());
         }
@@ -3489,7 +3494,7 @@ impl State {
     }
     /// Whether a whole page at `address` is checked shared RAM of an
     /// M-profile processor.
-    fn code_page_checked(profile: &Option<mprofile::SharedProfile>, address: u64) -> bool {
+    fn code_page_checked(profile: &Option<mprofile::ProfileSlot>, address: u64) -> bool {
         profile
             .as_ref()
             .is_some_and(|profile| profile.lock().physical(address, 4096).is_ok())
@@ -5034,7 +5039,7 @@ struct Services<'a> {
         fujimod_emulator_devices::graphics::scanout::Frame,
     >,
     outputs: &'a mut std::collections::BTreeMap<usize, Value>,
-    mprofile: &'a mut [Option<mprofile::SharedProfile>],
+    mprofile: &'a mut [Option<mprofile::ProfileSlot>],
     cpus: &'a [Rc<dyn Cpu>],
     exclusive: &'a fujimod_emulator_cpu::exclusive::Shared,
     code_run: &'a mut RunCode,
@@ -5796,7 +5801,7 @@ unsafe fn block_entered(block: fujimod_emulator_cpu::Block, data: *mut c_void) {
 }
 fn notify_memory(
     cpus: &[Rc<dyn Cpu>],
-    profiles: &[Option<mprofile::SharedProfile>],
+    profiles: &[Option<mprofile::ProfileSlot>],
     domain: &fujimod_emulator_cpu::exclusive::Shared,
     writer: usize,
     address: u64,

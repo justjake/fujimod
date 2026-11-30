@@ -6,7 +6,7 @@
 //! device list back to the owner for the duration of one call.
 use super::{Domain, PendingEffect, Proxy, Side};
 use crate::board::memory::{BusMapping, Memory};
-use crate::board::mprofile::{Entry, SharedProfile};
+use crate::board::mprofile::{Entry, ProfileSlot};
 use fujimod_emulator_cpu::domain::{
     DomainAccess, DomainReport, DomainService, DomainWake, DomainWindow,
 };
@@ -188,7 +188,7 @@ pub(super) struct WorkerSide {
     pending: Vec<PendingEffect>,
     proxy_at: Option<u64>,
     failure: Option<String>,
-    profile: Option<SharedProfile>,
+    profile: Option<ProfileSlot>,
     core: usize,
     irq_changed: bool,
 }
@@ -323,7 +323,7 @@ impl WorkerDomain {
         ram: SharedRam,
         windows: &[DomainWindow],
         at: Clock,
-        profile: Option<SharedProfile>,
+        profile: Option<ProfileSlot>,
     ) -> Self {
         let core = domain.core();
         Self {
