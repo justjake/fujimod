@@ -2749,17 +2749,28 @@ mod tests {
 
     #[test]
     fn arm946_tcm_absent_bank_does_not_create_a_guest_alias() {
-        let cpu = arm946_test_core();
-        arm_words(&cpu, 0x10000, &[0xe5902000]); // ldr r2, [r0]
-        cpu.configure_arm946_tcm(0, 4096).unwrap();
-        set_reg(&cpu, arm::CORE[0], 0x2800_0000);
-        assert!(matches!(
-            run_arm(&cpu, 0x10000, 1),
-            Err(ExecutionError::Memory {
-                fault: Fault::ReadUnmapped,
-                ..
-            })
-        ));
+        for data_bytes in [0, 4096] {
+            let cpu = arm946_test_core();
+            arm_words(&cpu, 0x10000, &[0xe5902000]);
+            cpu.configure_arm946_tcm(0, data_bytes).unwrap();
+            guest_cp15_write(&cpu, cp15(9, 1, 0), 0x2800_0006).unwrap();
+            let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
+            guest_cp15_write(&cpu, cp15(1, 0, 0), (control & !0xf0000) | 0x10000).unwrap();
+            set_reg(&cpu, arm::CORE[0], 0x2800_0000);
+            let result = run_arm(&cpu, 0x10000, 1);
+            if data_bytes == 0 {
+                assert!(matches!(
+                    result,
+                    Err(ExecutionError::Memory {
+                        fault: Fault::ReadUnmapped,
+                        ..
+                    })
+                ));
+            } else {
+                result.unwrap();
+                assert_eq!(reg(&cpu, arm::CORE[2]), 0);
+            }
+        }
     }
 
     #[test]
