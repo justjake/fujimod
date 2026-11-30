@@ -866,8 +866,8 @@
               "channels": "image_outputs",
               "frames": "live_image",
               "irq": 44,
-              "routes": "imaging_routes",
-              "memory_outputs": "capture_32_memory_outputs"
+              "memory_outputs": "capture_32_memory_outputs",
+              "routes": "imaging_routes"
             }
           },
           {
@@ -892,8 +892,8 @@
               "channels": "image_outputs",
               "frames": "live_image",
               "irq": 45,
-              "routes": "imaging_routes",
-              "memory_outputs": "capture_32_memory_outputs"
+              "memory_outputs": "capture_32_memory_outputs",
+              "routes": "imaging_routes"
             }
           },
           {
@@ -932,6 +932,8 @@
             "model": {
               "kind": "image-input",
               "edges": "capture_13_phase_edges",
+              "memory_outputs": "capture_32_memory_outputs",
+              "parameters": "capture_16_parameters",
               "phase_irqs": [
                 {
                   "core": 0,
@@ -954,8 +956,6 @@
                 "core": 0,
                 "line": 38
               },
-              "memory_outputs": "capture_32_memory_outputs",
-              "parameters": "capture_16_parameters",
               "comparator_outputs": [
                 "shutter_release",
                 null,
