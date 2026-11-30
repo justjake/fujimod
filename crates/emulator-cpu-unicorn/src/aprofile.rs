@@ -49,6 +49,7 @@ struct Execution {
     pause_requested: Option<Arc<AtomicU32>>,
     turn: RefCell<Option<RunTurn>>,
     clock: Cell<Option<Clock>>,
+    publish_clock_at_block: Cell<bool>,
     fast_counters: Cell<Option<FastCounters>>,
     interrupt_registers: RefCell<Option<Arc<dyn InterruptRegisterPort>>>,
     window_events: RefCell<Option<(Arc<events::WindowEvents>, usize)>>,
@@ -182,6 +183,7 @@ impl Core {
             pause_requested,
             turn: RefCell::new(None),
             clock: Cell::new(None),
+            publish_clock_at_block: Cell::new(true),
             fast_counters: Cell::new(None),
             interrupt_registers: RefCell::new(None),
             window_events: RefCell::new(None),
@@ -241,6 +243,14 @@ impl Core {
         });
         let owner: Rc<dyn CodeOwner> = e.clone();
         e.id.set(e.memory.register(Rc::downgrade(&owner)));
+        if e.pending_interrupts.is_some() {
+            let execution = Rc::downgrade(&e);
+            e.cpu.set_fast_mmio_clock(Rc::new(move || {
+                let execution = execution.upgrade()?;
+                let (entries, clock) = execution.progress().zip(execution.clock.get())?;
+                clock.after(entries).ok().map(|clock| clock.now)
+            }));
+        }
         let data = Rc::as_ptr(&e).cast_mut().cast();
         unsafe {
             let r = &mut *record.as_ptr();
@@ -954,7 +964,9 @@ impl Execution {
         #[cfg(test)]
         self.block_callbacks.set(self.block_callbacks.get() + 1);
         self.settle(0, true)?;
-        self.update_guest_tick()?;
+        if self.publish_clock_at_block.get() {
+            self.update_guest_tick()?;
+        }
         self.publish()?;
         self.at_block.set(true);
         let result = self.enter(b);
@@ -1311,11 +1323,9 @@ impl Execution {
         Ok(())
     }
     fn device(&self, address: u64, bytes: usize) -> Result<(), String> {
-        let data = if self.pending_interrupts.is_some() {
-            (self as *const Self).cast_mut().cast()
-        } else {
-            std::ptr::null_mut()
-        };
+        if self.pending_interrupts.is_some() {
+            return Ok(());
+        }
         let hook = unsafe {
             self.cpu.install_hook(Hook::Memory {
                 range: HookRange::Inclusive {
@@ -1325,7 +1335,7 @@ impl Execution {
                 read: true,
                 write: true,
                 callback: device,
-                data,
+                data: std::ptr::null_mut(),
             })
         }?;
         self.devices.borrow_mut().insert(address, (bytes, hook));
@@ -1414,23 +1424,7 @@ unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
         e.cpu.stop()
     })
 }
-unsafe fn device(access: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
-    if access != Access::Read || data.is_null() {
-        return;
-    }
-    // The hook lives on this execution's engine and runs before its MMIO
-    // callback. Native block admission can bypass the board's block hook,
-    // so clocked reads need a fresh tick at the actual access.
-    let execution = unsafe { &*data.cast::<Execution>() };
-    if execution.policy.get() == ExecutionPolicy::Interactive {
-        let tick = execution
-            .progress()
-            .zip(execution.clock.get())
-            .and_then(|(entries, clock)| clock.after(entries).ok())
-            .map(|clock| clock.now);
-        crate::GuestClockTickScope::publish(tick);
-    }
-}
+unsafe fn device(_: Access, _: u64, _: i32, _: i64, _: *mut c_void) {}
 /// Host-only diagnostic: with `FUJIMOD_ACCESS_HISTOGRAM` set, count the
 /// stores that reach an A-profile processor's code-write hook by processor
 /// and 4 KiB page, and print the most frequent pages on request.
