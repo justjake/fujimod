@@ -7841,6 +7841,7 @@ class Xp4LensMount(TypedDict, total=False):
     ready_connection_id: Required[str]
     sense_connection_ids: Required[list[str]]
     supply_connection_ids: Required[list[str]]
+    supply_data_only: NotRequired[bool]
 
 
 class Xt20TouchPanelInput(TypedDict, total=False):
