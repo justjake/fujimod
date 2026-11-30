@@ -844,6 +844,9 @@ pub struct NativeExr2PulseInputs {
     pub quadrature: bool,
     pub initial_phase: u64,
     pub capture_channel: Option<u64>,
+    /// Channel clock counts per guest tick (1 when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts_per_tick: Option<u64>,
 }
 
 /// Declared NativeFe80ProcessingInputs startup inputs and execution limits.

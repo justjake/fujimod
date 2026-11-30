@@ -16,6 +16,7 @@ fn unit(quadrature: bool) -> PulseUnit {
             quadrature,
             initial_phase: 0,
             capture_channel: (!quadrature).then_some(1),
+            counts_per_tick: 1,
         },
         Wiring { irqs },
     )
@@ -116,6 +117,7 @@ fn channel_eleven_counts_through_the_high_input_route() {
             quadrature: false,
             initial_phase: 0,
             capture_channel: None,
+            counts_per_tick: 1,
         },
         Wiring { irqs },
     )

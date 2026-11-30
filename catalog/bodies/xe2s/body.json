@@ -2435,7 +2435,8 @@
           ],
           "quadrature": false,
           "initial_phase": 0,
-          "capture_channel": null
+          "capture_channel": null,
+          "counts_per_tick": 2
         },
         "release": {
           "kind": "core-release",
