@@ -1045,6 +1045,33 @@ See [Motion](/docs/fluid-kit/motion/#springs) for the named presets.
           'Attach tap and pan recognizers with `Focal_Gesture_attach`. The gesture arena resolves which recognizer owns the touch. A pan that wins consumes the gesture so releasing over a button does not also trigger its tap.',
       },
       {
+        id: 'react',
+        title: 'React',
+        content: `
+The React adapter uses \`renderPart\` and \`mergeProps\` to compose parts, \`useAttach\` to attach an engine to an element, and \`useControllable\` and \`useSettings\` to update it. In Focal, a component composes child layers directly and gives an engine a stable keyed record through \`FOCAL_STATE\`. Use \`Focal_onCleanup\` for resources that outlive a layout pass.
+
+[React helpers and spinner example](${fluidKitUpstream}/core?framework=react#react)
+`,
+      },
+      {
+        id: 'vue',
+        title: 'Vue',
+        content: `
+The Vue adapter composes a slot with \`renderPart\`, connects an engine through \`attachRef\` and \`elementOf\`, and applies new options with \`watchSettings\`. In Focal, a draw callback supplies custom part content, and each layout pass passes the current props to the same keyed component.
+
+[Vue helpers and spinner example](${fluidKitUpstream}/core?framework=vue#vue)
+`,
+      },
+      {
+        id: 'svelte',
+        title: 'Svelte',
+        content: `
+The Svelte adapter uses \`PartProps\` and \`mergeProps\` to compose snippets, \`elementRef\` to capture an attached element, and \`syncSettings\` to update an engine. In Focal, children draw into an explicitly owned layer and the parent passes changed settings and callback context through its props.
+
+[Svelte helpers and spinner example](${fluidKitUpstream}/core?framework=svelte#svelte)
+`,
+      },
+      {
         id: 'contract',
         title: 'Contract',
         content:

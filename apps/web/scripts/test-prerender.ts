@@ -86,6 +86,14 @@ try {
         assert.equal((await page.goto(base + route))?.status(), 200);
         const header = page.locator('.site-header');
         assert.equal(await header.count(), 1);
+        if (route === '/docs/fluid-kit/core/') {
+          assert.deepEqual(
+            await page
+              .locator('.fluid-kit-section[id]')
+              .evaluateAll((sections) => sections.map((section) => section.id)),
+            ['packages', 'spring', 'box', 'clicks', 'react', 'vue', 'svelte', 'contract'],
+          );
+        }
         if (route === '/docs/fluid-kit/blur/' && sdk) {
           assert.deepEqual(
             await page
