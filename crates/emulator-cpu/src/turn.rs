@@ -4,7 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Default)]
+#[repr(align(128))]
 pub struct RunCohort {
+    // Keep the grant word off the cache line with the Arc's reference counts,
+    // which the board and workers update when starting or joining turns.
     // Low bits hold the ready mask. The upper word names the owner plus one.
     // Zero in the upper word represents an idle cohort.
     state: AtomicU64,
