@@ -1151,7 +1151,8 @@
               }
             ],
             "model": {
-              "kind": "face-detector"
+              "kind": "face-detector",
+              "routes": "imaging_routes"
             }
           },
           {

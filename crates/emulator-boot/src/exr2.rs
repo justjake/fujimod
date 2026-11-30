@@ -11,7 +11,7 @@ use fujimod_catalog::profiles::{BodyBoard, Radiometry};
 use fujimod_catalog::reference::PartModel;
 use fujimod_catalog_configuration::{Exr2RunScene, RunVirtualCard};
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_catalog_run_inputs::RunSensorFrameClock;
+use fujimod_catalog_run_inputs::{RunFaceResultProfile, RunSensorFrameClock};
 use fujimod_emulator_exr2_plan::{BootEntry, Model, Plan};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -140,6 +140,11 @@ pub(super) fn assemble(
         }
     }
 
+    if let Some(profile) =
+        preset.and_then(|preset| preset.factory_options.face_result_profile.as_ref())
+    {
+        declare_face_results(&mut nodes, profile);
+    }
     let browser = configuration.browser_camera.is_some();
     let sensor_clock = preset.and_then(|preset| preset.factory_options.sensor_frame_clock.as_ref());
     let initial_rgb = match sensor_clock {
@@ -296,6 +301,25 @@ fn connect_sensor(
         .collect()
 }
 
+/// Answer the body's face detector with the run's declared external results.
+/// A configuration-mode detector completes its own ordered requests with empty
+/// results; any other declared result replaces the detector bank. A
+/// construction that models no face detector has no request to answer.
+fn declare_face_results(nodes: &mut [Value], profile: &RunFaceResultProfile) {
+    let Some(node) = nodes
+        .iter_mut()
+        .find(|node| node["model"]["kind"] == "face-detector")
+    else {
+        return;
+    };
+    let model = &mut node["model"];
+    if *profile == RunFaceResultProfile::Empty && model["options"]["mode"] == "configuration" {
+        model["options"]["results"] = json!(profile);
+    } else {
+        *model = json!({"kind": "face-results", "profile": profile, "routes": model["routes"]});
+    }
+}
+
 /// The one construction node of a model kind.
 fn node_named<'a>(nodes: &'a mut [Value], kind: &str, body: &str) -> Result<&'a mut Value, String> {
     let mut matching = nodes
@@ -304,7 +328,7 @@ fn node_named<'a>(nodes: &'a mut [Value], kind: &str, body: &str) -> Result<&'a 
     match (matching.next(), matching.next()) {
         (Some(node), None) => Ok(node),
         _ => Err(format!(
-            "body {body} sensor connection needs exactly one {kind} node"
+            "body {body} construction needs exactly one {kind} node"
         )),
     }
 }

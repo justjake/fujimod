@@ -1262,3 +1262,32 @@ fn exr2_construction_connects_the_declared_sensor_to_a_physical_scene() {
         "exposure"
     );
 }
+
+#[test]
+fn exr2_construction_answers_its_face_detector_with_declared_results() {
+    use fujimod_catalog_run_inputs::RunFaceResultProfile;
+    let face = |profile: Option<RunFaceResultProfile>| {
+        let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
+        resolved
+            .configuration
+            .preset
+            .as_mut()
+            .unwrap()
+            .factory_options
+            .face_result_profile = profile;
+        model(&prepared(resolved).unwrap(), "face_detector").clone()
+    };
+    let passive = face(None);
+    assert_eq!(passive["kind"], "face-detector");
+    assert_eq!(passive["options"]["mode"], "configuration");
+    assert!(passive["options"].get("results").is_none());
+    assert_eq!(
+        face(Some(RunFaceResultProfile::Empty))["options"]["results"],
+        "empty"
+    );
+    let boxed = face(Some(RunFaceResultProfile::Box64x20));
+    assert_eq!(
+        (&boxed["kind"], &boxed["profile"]),
+        (&json!("face-results"), &json!("box64x20"))
+    );
+}

@@ -7718,6 +7718,13 @@
             "kind": {
               "const": "face-detector",
               "type": "string"
+            },
+            "routes": {
+              "description": "IRQ routes that carry declared external results' completions.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

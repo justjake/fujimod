@@ -883,6 +883,24 @@
               "rom",
               "loader"
             ],
+            "dependencies": [],
+            "name": "face_detector",
+            "windows": [
+              {
+                "base": 4294000640,
+                "size": 4096
+              }
+            ],
+            "model": {
+              "kind": "face-detector",
+              "routes": "imaging_routes"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
             "dependencies": [
               "peripheral_16_parameters"
             ],
@@ -1897,6 +1915,10 @@
           ],
           "phase_ticks": 120000,
           "rest_phase": 3
+        },
+        "face_detector": {
+          "kind": "face-detector",
+          "mode": "configuration"
         },
         "graphics": {
           "kind": "vector-gpu",
