@@ -4,6 +4,8 @@
     any(target_os = "linux", target_os = "macos")
 ))]
 
+#[cfg(all(feature = "a64-system", target_arch = "aarch64"))]
+pub mod a64;
 mod ffi;
 mod loops;
 mod mprofile;

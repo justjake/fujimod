@@ -7,6 +7,10 @@ set(DYNARMIC_TESTS OFF CACHE BOOL "")
 set(DYNARMIC_USE_BUNDLED_EXTERNALS ON CACHE BOOL "")
 set(DYNARMIC_WARNINGS_AS_ERRORS OFF CACHE BOOL "")
 set(DYNARMIC_FRONTENDS A32 CACHE STRING "")
+option(FUJIMOD_DYNARMIC_A64 "Build the experimental A64 adapter" OFF)
+if (FUJIMOD_DYNARMIC_A64 AND NOT "A64" IN_LIST DYNARMIC_FRONTENDS)
+    list(APPEND DYNARMIC_FRONTENDS A64)
+endif()
 # Apply the embedder changes to an out-of-tree copy of the pinned sources.
 # This keeps recursive submodule checkouts unchanged on developer and CI hosts.
 find_package(Git REQUIRED)
@@ -26,6 +30,9 @@ execute_process(
 add_subdirectory("${DYNARMIC_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/dynarmic")
 
 add_library(dynarmic_ffi STATIC csrc/dynarmic_ffi.cpp)
+if (FUJIMOD_DYNARMIC_A64)
+    target_sources(dynarmic_ffi PRIVATE csrc/a64_ffi.cpp)
+endif()
 target_compile_features(dynarmic_ffi PRIVATE cxx_std_20)
 # The adapter includes Dynarmic IR headers, which include Boost. Dynarmic
 # keeps its Boost dependency private, so the adapter names it itself; on

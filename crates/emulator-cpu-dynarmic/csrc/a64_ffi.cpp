@@ -1,0 +1,230 @@
+#include "a64_ffi.h"
+
+#include <algorithm>
+#include <array>
+#include <memory>
+#include <optional>
+
+#include "dynarmic/interface/A64/a64.h"
+#include "dynarmic/interface/A64/system_state.h"
+#include "dynarmic/interface/exclusive_monitor.h"
+
+using Dynarmic::A64::Exception;
+using Dynarmic::A64::Jit;
+using Dynarmic::A64::Vector;
+using Dynarmic::HaltReason;
+
+struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
+    const DynarmicA64Callbacks callbacks;
+    Dynarmic::A64::SystemState system;
+    Dynarmic::ExclusiveMonitor monitor{1};
+    Jit jit;
+    DynarmicA64Run outcome{};
+    uint64_t budget = 0;
+    uint64_t invocation_start = 0;
+    uint64_t invocation_budget = 0;
+    bool unretired_callback = false;
+
+    explicit DynarmicA64(DynarmicA64Callbacks callbacks_) : callbacks(callbacks_), jit(config()) {}
+
+    Dynarmic::A64::UserConfig config() {
+        Dynarmic::A64::UserConfig config{this};
+        config.global_monitor = &monitor;
+        config.hook_system_instructions = true;
+        config.hook_hint_instructions = true;
+        config.check_halt_on_memory_access = true;
+        config.track_memory_access = true;
+        return config;
+    }
+
+    std::optional<uint32_t> MemoryReadCode(uint64_t address) override {
+        uint32_t word;
+        if (!callbacks.fetch(callbacks.user_data, address, &word)) {
+            return std::nullopt;
+        }
+        return word;
+    }
+
+    uint64_t Progress(uint64_t remaining) const {
+        return invocation_start + invocation_budget - remaining;
+    }
+
+    Vector Access(uint64_t address, uint32_t bytes, std::optional<Vector> store = std::nullopt) {
+        Vector value{};
+        const auto at = jit.GetMemoryAccessPosition();
+        if (!at || at->ticks_remaining > invocation_budget) {
+            Stop(DYNARMIC_A64_UNSUPPORTED, jit.GetPC());
+            jit.HaltExecution(HaltReason::MemoryAbort);
+            return value;
+        }
+        const auto retired = Progress(at->ticks_remaining);
+        const auto ok = store ? callbacks.write(callbacks.user_data, address, bytes, at->pc, retired, store->data())
+                              : callbacks.read(callbacks.user_data, address, bytes, at->pc, retired, value.data());
+        if (!ok) {
+            Stop(DYNARMIC_A64_DATA_ABORT, at->pc);
+            jit.HaltExecution(HaltReason::MemoryAbort);
+        }
+        return value;
+    }
+
+    uint8_t MemoryRead8(uint64_t address) override { return static_cast<uint8_t>(Access(address, 1)[0]); }
+    uint16_t MemoryRead16(uint64_t address) override { return static_cast<uint16_t>(Access(address, 2)[0]); }
+    uint32_t MemoryRead32(uint64_t address) override { return static_cast<uint32_t>(Access(address, 4)[0]); }
+    uint64_t MemoryRead64(uint64_t address) override { return Access(address, 8)[0]; }
+    Vector MemoryRead128(uint64_t address) override { return Access(address, 16); }
+
+    void MemoryWrite8(uint64_t address, uint8_t value) override { Access(address, 1, Vector{value, 0}); }
+    void MemoryWrite16(uint64_t address, uint16_t value) override { Access(address, 2, Vector{value, 0}); }
+    void MemoryWrite32(uint64_t address, uint32_t value) override { Access(address, 4, Vector{value, 0}); }
+    void MemoryWrite64(uint64_t address, uint64_t value) override { Access(address, 8, Vector{value, 0}); }
+    void MemoryWrite128(uint64_t address, Vector value) override { Access(address, 16, value); }
+
+    void InterpreterFallback(uint64_t pc, size_t) override {
+        unretired_callback = true;
+        Stop(DYNARMIC_A64_UNSUPPORTED, pc);
+    }
+    void CallSVC(uint32_t) override {
+        unretired_callback = true;
+        Stop(DYNARMIC_A64_UNSUPPORTED, jit.GetPC() - 4);
+    }
+    void ExceptionRaised(uint64_t pc, Exception exception) override {
+        switch (exception) {
+        case Exception::SystemInstruction: {
+            const auto word = MemoryReadCode(pc);
+            if (!word) {
+                jit.SetPC(pc);
+                unretired_callback = true;
+                Stop(DYNARMIC_A64_FETCH_ABORT, pc);
+                break;
+            }
+            const auto pstate = system.Pstate(jit);
+            if (system.Execute(jit, *word)) {
+                // A mask change or ERET can admit an interrupt before the
+                // next instruction. The owner decides which pin to take.
+                if (pstate != system.Pstate(jit) || *word == 0xd69f03e0) {
+                    Stop(DYNARMIC_A64_RECHECK_INTERRUPTS, pc);
+                }
+                break;
+            }
+            jit.SetPC(pc);
+            unretired_callback = true;
+            Stop(DYNARMIC_A64_SYSTEM, pc, *word);
+            break;
+        }
+        case Exception::WaitForInterrupt: Stop(DYNARMIC_A64_WAIT_IRQ, pc); break;
+        case Exception::WaitForEvent: Stop(DYNARMIC_A64_WAIT_EVENT, pc); break;
+        case Exception::SendEvent: Stop(DYNARMIC_A64_SEND_EVENT, pc); break;
+        case Exception::SendEventLocal: Stop(DYNARMIC_A64_SEND_LOCAL_EVENT, pc); break;
+        case Exception::Yield: Stop(DYNARMIC_A64_STOPPED, pc); break;
+        case Exception::NoExecuteFault:
+            jit.SetPC(pc);
+            unretired_callback = true;
+            Stop(DYNARMIC_A64_FETCH_ABORT, pc);
+            break;
+        default:
+            jit.SetPC(pc);
+            unretired_callback = true;
+            Stop(DYNARMIC_A64_UNSUPPORTED, pc);
+            break;
+        }
+    }
+
+    void AddTicks(uint64_t count) override { outcome.retired += count; }
+    uint64_t GetTicksRemaining() override { return budget > outcome.retired ? budget - outcome.retired : 0; }
+    uint64_t GetCNTPCT() override { return outcome.retired; }
+
+    void Stop(DynarmicA64Exit reason, uint64_t pc, uint32_t instruction = 0) {
+        outcome.reason = reason;
+        outcome.pc = pc;
+        outcome.instruction = instruction;
+        jit.HaltExecution(HaltReason::UserDefined1);
+    }
+
+    DynarmicA64Run Run(uint64_t ticks) {
+        outcome = {};
+        unretired_callback = false;
+        budget = ticks;
+        while (GetTicksRemaining() != 0) {
+            invocation_start = outcome.retired;
+            invocation_budget = GetTicksRemaining();
+            const auto halt = jit.Run();
+            if (!!halt || outcome.reason != DYNARMIC_A64_STOPPED || outcome.retired == budget) {
+                break;
+            }
+            if (outcome.retired == invocation_start) {
+                // A whole translated block did not fit the remaining grant.
+                invocation_budget = 1;
+                const auto step = jit.Step();
+                if (!!(step & ~HaltReason::Step) || outcome.retired == invocation_start) {
+                    break;
+                }
+            }
+        }
+        if (unretired_callback) {
+            // Dynarmic debits the exception callback as one instruction.
+            // These exits leave the affected instruction for the owner.
+            if (outcome.retired != 0) --outcome.retired;
+        }
+        if (outcome.reason == DYNARMIC_A64_STOPPED) {
+            outcome.pc = jit.GetPC();
+        }
+        return outcome;
+    }
+};
+
+DynarmicA64* dynarmic_a64_create(const DynarmicA64Callbacks* callbacks) {
+    try {
+        return new DynarmicA64(*callbacks);
+    } catch (...) {
+        return nullptr;
+    }
+}
+void dynarmic_a64_destroy(DynarmicA64* instance) { delete instance; }
+void dynarmic_a64_run(DynarmicA64* instance, uint64_t budget, DynarmicA64Run* run) { *run = instance->Run(budget); }
+void dynarmic_a64_stop(DynarmicA64* instance) { instance->jit.HaltExecution(HaltReason::UserDefined1); }
+void dynarmic_a64_clear_cache(DynarmicA64* instance) { instance->jit.ClearCache(); }
+void dynarmic_a64_invalidate(DynarmicA64* instance, uint64_t address, size_t length) {
+    if (length) instance->jit.InvalidateCacheRange(address, length);
+}
+
+uint64_t dynarmic_a64_get_reg(const DynarmicA64* instance, uint32_t index) {
+    if (index < 31) return instance->jit.GetRegister(index);
+    switch (index) {
+    case 31: return instance->jit.GetSP();
+    case 32: return instance->jit.GetPC();
+    case 33: return instance->system.Pstate(instance->jit);
+    case 34: return instance->jit.GetFpcr();
+    case 35: return instance->jit.GetFpsr();
+    default: return 0;
+    }
+}
+bool dynarmic_a64_set_reg(DynarmicA64* instance, uint32_t index, uint64_t value) {
+    if (index < 31) {
+        instance->jit.SetRegister(index, value);
+        return true;
+    }
+    switch (index) {
+    case 31: instance->jit.SetSP(value); return true;
+    case 32: instance->jit.SetPC(value); return true;
+    case 33: return value <= UINT32_MAX && instance->system.SetPstate(instance->jit, static_cast<uint32_t>(value));
+    case 34: instance->jit.SetFpcr(static_cast<uint32_t>(value)); return true;
+    case 35: instance->jit.SetFpsr(static_cast<uint32_t>(value)); return true;
+    default: return false;
+    }
+}
+void dynarmic_a64_get_vector(const DynarmicA64* instance, uint32_t index, uint64_t value[2]) {
+    const auto vector = instance->jit.GetVector(index);
+    std::copy(vector.begin(), vector.end(), value);
+}
+void dynarmic_a64_set_vector(DynarmicA64* instance, uint32_t index, const uint64_t value[2]) {
+    instance->jit.SetVector(index, {value[0], value[1]});
+}
+bool dynarmic_a64_get_system(const DynarmicA64* instance, uint16_t encoding, uint64_t* value) {
+    const auto result = instance->system.Read(instance->jit, encoding);
+    if (!result) return false;
+    *value = *result;
+    return true;
+}
+bool dynarmic_a64_set_system(DynarmicA64* instance, uint16_t encoding, uint64_t value) {
+    return instance->system.Write(instance->jit, encoding, value);
+}

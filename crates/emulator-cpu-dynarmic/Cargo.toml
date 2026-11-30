@@ -10,6 +10,7 @@ license.workspace = true
 
 [features]
 jit = ["dep:cmake"]
+a64-system = ["jit"]
 
 [dependencies]
 fujimod-emulator-cpu.workspace = true
