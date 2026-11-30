@@ -959,7 +959,7 @@ impl Bus {
         self.mark(id);
     }
     fn mark(&mut self, id: usize) {
-        if self.external_sources.contains(&id) {
+        if !self.external_sources.is_empty() && self.external_sources.contains(&id) {
             self.external_wakes.insert(id);
         }
         if !self.dirty[id] {
@@ -1614,32 +1614,38 @@ impl Bus {
             self.pass_deadlines.fill((0, None));
             self.wake_generation = 1;
         }
+        let generation = self.wake_generation;
         self.wake_queue.push(source);
-        self.visited[source] = self.wake_generation;
-        let now = host.now();
+        self.visited[source] = generation;
+        let start = host.now();
+        // Only advancing a dependent can move the host clock: ask it again
+        // after each advance instead of for every dependent.
+        let mut now = start;
         let mut quiet = true;
         while let Some(source) = self.wake_queue.pop() {
             for index in 0..self.dependents[source].len() {
                 let id = self.dependents[source][index];
-                if self.visited[id] == self.wake_generation {
+                if self.visited[id] == generation {
                     continue;
                 }
-                self.visited[id] = self.wake_generation;
+                self.visited[id] = generation;
                 self.mark(id);
-                let deadline = self.deadline(id, host.now());
-                if !deadline.is_some_and(|t| t <= host.now()) {
-                    self.pass_deadlines[id] = (self.wake_generation, deadline);
+                let deadline = self.deadline(id, now);
+                if !deadline.is_some_and(|t| t <= now) {
+                    self.pass_deadlines[id] = (generation, deadline);
                 } else {
                     quiet = false;
-                    if !self.advance_dependency(host, id)? {
+                    let advanced = self.advance_dependency(host, id)?;
+                    now = host.now();
+                    if !advanced {
                         continue;
                     }
                     self.wake_queue.push(id);
                 }
             }
         }
-        if quiet && host.now() == now {
-            self.pass = Some((self.wake_generation, now));
+        if quiet && now == start {
+            self.pass = Some((generation, start));
         }
         Ok(())
     }
@@ -1652,11 +1658,17 @@ impl Bus {
         if self.touched.len() * 4 >= self.dirty.len() {
             // A wake of many dependents (XP4 boards make every model depend on
             // every other) marks most nodes: collect the marks in node order
-            // with one pass over the flags instead of sorting them.
-            self.touched.clear();
-            let dirty = &self.dirty;
-            self.touched
-                .extend((0..dirty.len()).filter(|&id| dirty[id]));
+            // with one pass over the flags instead of sorting them. Each node
+            // is written and kept only when marked, without a branch per flag.
+            let (touched, dirty) = (&mut self.touched, &self.dirty);
+            touched.clear();
+            touched.resize(dirty.len(), 0);
+            let mut marked = 0;
+            for (id, &flag) in dirty.iter().enumerate() {
+                touched[marked] = id;
+                marked += usize::from(flag);
+            }
+            touched.truncate(marked);
         } else {
             self.touched.sort_unstable();
         }
