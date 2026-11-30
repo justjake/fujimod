@@ -6,9 +6,31 @@ runs the real boot ROM, NAND loader and firmware with strict native device
 models. Unsupported hardware stops execution and remains visible in the JSON
 report.
 
+## Build on Linux or macOS
+
+Install the platform's C/C++ development tools (the Xcode Command Line Tools
+on macOS) and initialize the repository's submodules. From the repository root,
+run `mise install`, then build with your own Fujifilm X-T5 4.31 update
+(`FWUP0030.DAT`):
+
 ```sh
-cargo build --locked --release -p fujimod-emulator-cli --bin fujimod-emulator
-target/release/fujimod-emulator boot --screenshot /path/to/lcd.png --camera '{
+mise run emulator-build /path/to/FWUP0030.DAT
+```
+
+You can also set `FUJIMOD_PGO_TRAINING_UPDATE` and run `mise run emulator-build`.
+The task builds an instrumented executable, runs two Interactive boots with
+Unicorn and Dynarmic, and merges the resulting Rust profiles with the toolchain's
+`llvm-profdata`. The optimized executable is `target/release-emulator/fujimod-emulator`
+(under `CARGO_TARGET_DIR` if set). The update is read locally for the training runs.
+The finished executable can boot any supported camera with its own inputs.
+
+For quick development rebuilds, use
+`cargo build --locked --release -p fujimod-emulator-cli --features dynarmic`.
+
+## Boot a camera
+
+```sh
+target/release-emulator/fujimod-emulator boot --screenshot /path/to/lcd.png --camera '{
   "body": "x70",
   "firmware": "1.10",
   "firmware_files": {"update": "/path/to/FPUPDATE.DAT", "boot_rom": "/path/to/bootrom.bin"}
