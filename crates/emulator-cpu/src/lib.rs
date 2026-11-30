@@ -1134,6 +1134,9 @@ pub trait Cpu {
     fn set_guest_clock(&self, _clock: Clock) -> Result<(), String> {
         Err("backend does not consume a guest-clock anchor".into())
     }
+    /// The scheduler supplies `true` only while every peer is parked for
+    /// this run. The processor owner clears it when the run ends.
+    fn set_window_sole_processor(&self, _sole: bool) {}
     /// Anchor a fixed window. Backends that budget by native time can scale
     /// their progress independently of the board's device clock.
     fn set_window_guest_clock(

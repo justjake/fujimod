@@ -241,6 +241,7 @@ struct NativeReadWindow {
 struct CoreShared {
     thumb_only: bool,
     thumb_observe_stores: Cell<bool>,
+    thumb_native_store_guard: Cell<bool>,
     /// The JIT's shared store guard: raised by `store_gate`'s monitors while a
     /// reservation is live, so native stores reach the store hooks again.
     store_guard: std::sync::Arc<std::sync::atomic::AtomicU8>,
@@ -252,6 +253,7 @@ struct CoreShared {
     parallel_ram: Cell<bool>,
     parallel_domain: RefCell<Option<exclusive::Shared>>,
     sole_code_translator: Cell<bool>,
+    sole_window_processor: Cell<bool>,
     window_write_pages: RefCell<Option<Arc<BTreeSet<u64>>>>,
     guest_clock: Cell<Option<Clock>>,
     batch_entries: Cell<u64>,
@@ -586,14 +588,17 @@ impl CoreShared {
         }
     }
 
-    fn refresh_write_watches(&self) -> Result<(), String> {
-        if !self.sole_code_translator.get() {
-            return Ok(());
+    fn refresh_write_watches(&self) -> Result<bool, String> {
+        if !self.sole_code_translator.get() && !self.sole_window_processor.get() {
+            // With peers running, the native store guard protects the tags
+            // already cached from sole windows. Loads may keep using them.
+            return Ok(false);
         }
         let domain = self.parallel_domain.borrow();
+        let Some(domain) = domain.as_ref() else {
+            return Ok(false);
+        };
         let next = domain
-            .as_ref()
-            .unwrap()
             .lock()
             .map_err(|_| "exclusive monitors poisoned")?
             .start_unwatched_stores()?;
@@ -607,7 +612,7 @@ impl CoreShared {
             self.clear_inline_pages();
             *cached = next;
         }
-        Ok(())
+        Ok(cached.is_some())
     }
 
     fn mapping_changed(&self) {
@@ -1574,6 +1579,7 @@ impl Core {
         let shared = Box::new(CoreShared {
             thumb_only,
             thumb_observe_stores: Cell::new(false),
+            thumb_native_store_guard: Cell::new(false),
             store_guard: Default::default(),
             store_gate: RefCell::new(None),
             thumb_stack_rejected: Cell::new(false),
@@ -1582,6 +1588,7 @@ impl Core {
             parallel_ram: Cell::new(false),
             parallel_domain: RefCell::default(),
             sole_code_translator: Cell::new(false),
+            sole_window_processor: Cell::new(false),
             window_write_pages: RefCell::default(),
             guest_clock: Cell::new(None),
             batch_entries: Cell::new(0),
@@ -2018,6 +2025,10 @@ impl Cpu for Core {
     fn set_guest_clock(&self, clock: Clock) -> Result<(), String> {
         self.shared.guest_clock.set(Some(clock));
         Ok(())
+    }
+
+    fn set_window_sole_processor(&self, sole: bool) {
+        self.shared.sole_window_processor.set(sole);
     }
 
     fn supports_projected_device_reads(&self) -> bool {
@@ -2847,6 +2858,60 @@ impl Cpu for Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
+    fn a_peer_can_join_without_flushing_the_thumb_ram_entry() {
+        const DATA: u32 = 0x3000;
+        const RESERVED: u64 = 0x5000;
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        let monitors = exclusive::Shared::default();
+        let owner = monitors.lock().unwrap().register(64).unwrap();
+        cpu.enable_parallel_ram(monitors.clone(), false);
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        cpu.map_zeroed(u64::from(DATA), 0x1000, 3).unwrap();
+        // str r1, [r0]; b 0x1000
+        cpu.write_memory(0x1000, &[0x01, 0x60, 0xfd, 0xe7]).unwrap();
+        cpu.set_reg(0, DATA);
+        cpu.set_reg(1, 47);
+        let run = |sole| {
+            cpu.set_window_sole_processor(sole);
+            cpu.run_mprofile_batch(
+                Run {
+                    begin: 0x1001,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(8),
+                },
+                &mut |_| Ok(MProfileAction::Execute),
+            )
+            .unwrap();
+        };
+        {
+            let mut monitors = monitors.lock().unwrap();
+            monitors.load(owner, RESERVED, 4);
+            assert_eq!(
+                monitors.begin_write_watch_window(),
+                BTreeSet::from([RESERVED])
+            );
+        }
+        run(true);
+        let cached = cpu.shared.inline_page(DATA);
+        assert_eq!(cached.addr() & 1, 0);
+        assert!(!cached.is_null());
+        let saved = monitors.lock().unwrap().save(owner);
+        run(false);
+        assert_eq!(cpu.shared.inline_page(DATA), cached);
+        {
+            let mut monitors = monitors.lock().unwrap();
+            // The same-value store had to be reported while peers could run.
+            monitors.restore(owner, saved);
+            assert_eq!(monitors.reservation(owner), None);
+        }
+        run(true);
+        assert_eq!(cpu.shared.inline_page(DATA), cached);
+        monitors.lock().unwrap().end_write_watch_window();
+    }
 
     #[test]
     #[cfg(target_arch = "aarch64")]
