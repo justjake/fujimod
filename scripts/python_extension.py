@@ -233,10 +233,12 @@ def main() -> None:
     parser.add_argument(
         "--no-dynarmic", action="store_true", help="build with Unicorn only"
     )
-    parser.add_argument("--no-pgo", action="store_true", help="build without a profile")
+    parser.add_argument(
+        "--pgo", action="store_true", help="build with ThinLTO and the host PGO profile"
+    )
     args = parser.parse_args()
-    target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
-    if not args.no_pgo:
+    if args.pgo:
+        target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
         toolchain = Toolchain.detect()
         profile = load_profile(toolchain, target)
         if profile is not None:

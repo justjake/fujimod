@@ -173,7 +173,7 @@ def cargo_environment(
 
 
 def compile_emulator(
-    host: str,
+    host: str | None,
     target: Path,
     profile_flag: str | None,
     unicorn_profile_generate: Path | None = None,
@@ -181,17 +181,17 @@ def compile_emulator(
     *,
     include_extension: bool = False,
 ) -> Path:
+    profile_options = (
+        ["--target", host, "--profile", PROFILE] if host is not None else ["--release"]
+    )
     subprocess.run(
         [
             "cargo",
             "build",
             "--locked",
-            "--target",
-            host,
             "--target-dir",
             str(target),
-            "--profile",
-            PROFILE,
+            *profile_options,
             "-p",
             "fujimod-emulator-cli",
             "--bin",
@@ -206,7 +206,8 @@ def compile_emulator(
         ),
         check=True,
     )
-    return target / host / PROFILE / BINARY
+    directory = target / host / PROFILE if host is not None else target / "release"
+    return directory / BINARY
 
 
 def sign_for_hypervisor(binary: Path) -> None:
@@ -434,11 +435,11 @@ def train(
         return write_bundle(toolchain, output, merged, native_profile)
 
 
-def build(target: Path, *, use_pgo: bool = True) -> Path:
+def build(target: Path, *, use_pgo: bool = False) -> Path:
     toolchain = Toolchain.detect()
     profile = load_profile(toolchain, target) if use_pgo else None
     binary = compile_emulator(
-        toolchain.host,
+        toolchain.host if profile else None,
         target,
         profile.rust_flag if profile else None,
         unicorn_profile_use=profile.unicorn if profile else None,
@@ -456,7 +457,9 @@ def build(target: Path, *, use_pgo: bool = True) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--no-pgo", action="store_true", help="build without a profile")
+    parser.add_argument(
+        "--pgo", action="store_true", help="build with ThinLTO and the host PGO profile"
+    )
     commands = parser.add_subparsers(dest="command")
     training = commands.add_parser("train", help="train a profile from local firmware")
     training.add_argument("fleet", type=Path, help="training fleet JSON")
@@ -484,7 +487,7 @@ def main() -> None:
                 digest = hashlib.file_digest(data, "sha256").hexdigest()
             print(f"{bundle}  {bundle.stat().st_size} bytes  SHA-256 {digest}")
         else:
-            print(f"Built {build(target, use_pgo=not args.no_pgo)}")
+            print(f"Built {build(target, use_pgo=args.pgo)}")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"Emulator build failed: {error}") from error
 

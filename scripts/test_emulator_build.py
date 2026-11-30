@@ -1,9 +1,12 @@
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import emulator_build
 import emulator_profiles
 import pytest
+import python_extension
 
 
 @pytest.fixture
@@ -120,11 +123,18 @@ def test_collect_keeps_only_accepted_boots_from_the_complete_fleet(
 
 
 @pytest.mark.parametrize(
-    ("has_profile", "build_passes"), [(False, True), (True, True), (True, False)]
+    ("use_pgo", "has_profile", "build_passes"),
+    [
+        (False, False, True),
+        (True, False, True),
+        (True, True, True),
+        (True, True, False),
+    ],
 )
 def test_only_a_completed_build_replaces_the_installed_emulator(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    use_pgo: bool,
     has_profile: bool,
     build_passes: bool,
 ) -> None:
@@ -136,8 +146,15 @@ def test_only_a_completed_build_replaces_the_installed_emulator(
     profile = emulator_profiles.Profile(tmp_path / "profile") if has_profile else None
     builds = 0
 
+    def load_profile(
+        host: emulator_profiles.Toolchain, work: Path
+    ) -> emulator_profiles.Profile | None:
+        assert use_pgo
+        assert host == toolchain and work == target
+        return profile
+
     def compile_emulator(
-        host: str,
+        host: str | None,
         work: Path,
         flag: str | None,
         *,
@@ -145,13 +162,13 @@ def test_only_a_completed_build_replaces_the_installed_emulator(
     ) -> Path:
         nonlocal builds
         builds += 1
-        assert host == toolchain.host and work == target
+        assert host == (toolchain.host if profile else None) and work == target
         assert flag == (profile.rust_flag if profile else None)
         assert unicorn_profile_use is None
         if not build_passes:
             raise ValueError("compile failed")
         artifact = work / "emulator"
-        artifact.write_text("optimized build")
+        artifact.write_text("new build")
         return artifact
 
     def sign(binary: Path) -> None:
@@ -159,19 +176,63 @@ def test_only_a_completed_build_replaces_the_installed_emulator(
         binary.write_text(binary.read_text() + ", signed")
 
     monkeypatch.setattr(emulator_profiles.Toolchain, "detect", lambda: toolchain)
-    monkeypatch.setattr(
-        emulator_build, "load_profile", lambda _toolchain, _target: profile
-    )
+    monkeypatch.setattr(emulator_build, "load_profile", load_profile)
     monkeypatch.setattr(emulator_build, "compile_emulator", compile_emulator)
     monkeypatch.setattr(emulator_build, "sign_for_hypervisor", sign)
     if build_passes:
-        assert emulator_build.build(target) == destination
-        assert destination.read_text() == "optimized build, signed"
+        result = (
+            emulator_build.build(target, use_pgo=True)
+            if use_pgo
+            else emulator_build.build(target)
+        )
+        assert result == destination
+        assert destination.read_text() == "new build, signed"
     else:
         with pytest.raises(ValueError, match="compile failed"):
-            emulator_build.build(target)
+            emulator_build.build(target, use_pgo=True)
         assert destination.read_text() == "previous build"
     assert builds == 1
+
+
+def test_python_development_build_reuses_the_release_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    artifact = Path("/target/release/lib_native.dylib")
+
+    def run(
+        command: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str] | None,
+        check: bool,
+        stdout: int,
+        text: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        assert command == [
+            "cargo",
+            "build",
+            "--locked",
+            "--release",
+            "--manifest-path",
+            "bindings/python/module/Cargo.toml",
+            "--lib",
+            "--message-format=json-render-diagnostics",
+        ]
+        assert cwd == python_extension.ROOT
+        assert env is None and check and stdout == subprocess.PIPE and text
+        message = {
+            "reason": "compiler-artifact",
+            "target": {"crate_types": ["cdylib"]},
+            "filenames": [str(artifact)],
+        }
+        return subprocess.CompletedProcess(command, 0, json.dumps(message))
+
+    installed: list[Path] = []
+    monkeypatch.setattr(sys, "argv", ["python_extension.py"])
+    monkeypatch.setattr(python_extension.subprocess, "run", run)
+    monkeypatch.setattr(python_extension, "install", installed.append)
+    python_extension.main()
+    assert installed == [artifact]
 
 
 def test_profile_loads_only_compatible_materialized_bundles(
@@ -181,9 +242,6 @@ def test_profile_loads_only_compatible_materialized_bundles(
     bundles = tmp_path / "bundles"
     target = tmp_path / "target"
     monkeypatch.setattr(emulator_profiles, "PROFILE_DIR", bundles)
-    assert emulator_profiles.load_profile(toolchain, target) is None
-    bundles.mkdir()
-    toolchain.bundle(bundles).write_text("version https://git-lfs.github.com/spec/v1\n")
     assert emulator_profiles.load_profile(toolchain, target) is None
 
     rust = tmp_path / "merged.profdata"
@@ -204,3 +262,53 @@ def test_profile_loads_only_compatible_materialized_bundles(
     assert emulator_profiles.write_bundle(toolchain, bundles, rust, native) == bundle
     second = emulator_profiles.load_profile(toolchain, target)
     assert second is not None and second.rust_flag != first.rust_flag
+
+
+@pytest.mark.parametrize(
+    "pull_result", ["loaded", "command-error", "missing", "pointer"]
+)
+def test_profile_pointer_fetches_only_the_host_bundle(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    pull_result: str,
+) -> None:
+    toolchain = emulator_profiles.Toolchain("aarch64-apple-darwin", "23.1.3")
+    bundles = tmp_path / "crates/emulator/profiles"
+    rust = tmp_path / "merged.profdata"
+    rust.write_bytes(b"llvm profile")
+    bundle = emulator_profiles.write_bundle(toolchain, bundles, rust, None)
+    data = bundle.read_bytes()
+    bundle.write_bytes(emulator_profiles.LFS_POINTER_HEADER + b"\n")
+    relative = bundle.relative_to(tmp_path).as_posix()
+    pulls = 0
+
+    def pull(
+        args: list[str], *, cwd: Path, stdout: int, stderr: int, check: bool
+    ) -> None:
+        nonlocal pulls
+        pulls += 1
+        assert args == ["git", "lfs", "pull", f"--include={relative}", "--exclude="]
+        assert cwd == tmp_path
+        assert stdout == stderr == subprocess.DEVNULL and check
+        if pull_result == "command-error":
+            raise subprocess.CalledProcessError(1, args)
+        if pull_result == "missing":
+            raise FileNotFoundError("git")
+        if pull_result == "loaded":
+            bundle.write_bytes(data)
+
+    monkeypatch.setattr(emulator_profiles, "ROOT", tmp_path)
+    monkeypatch.setattr(emulator_profiles, "PROFILE_DIR", bundles)
+    monkeypatch.setattr(emulator_profiles.subprocess, "run", pull)
+    profile = emulator_profiles.load_profile(toolchain, tmp_path / "target")
+    assert pulls == 1
+    if pull_result == "loaded":
+        assert profile is not None
+        assert (profile.directory / "rust.profdata").read_bytes() == b"llvm profile"
+        assert not capsys.readouterr().err
+    else:
+        assert profile is None
+        assert capsys.readouterr().err.splitlines() == [
+            f"warning: could not fetch the Git LFS profile {relative}. Building unprofiled."
+        ]
