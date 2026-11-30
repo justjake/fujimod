@@ -755,9 +755,7 @@ void dynarmic_destroy(DynarmicInstance* inst) {
 
 void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value, bool vfp_enabled) {
     inst->vfp_enabled = vfp_enabled;
-#if defined(__aarch64__)
     inst->jit->SetTranslationContext(value);
-#endif
 }
 
 void dynarmic_set_native_loop_acceleration(DynarmicInstance* inst, bool enabled) {

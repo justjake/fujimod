@@ -1013,7 +1013,7 @@ impl CoreShared {
             if self.mmu_context.replace(Some(context)) != Some(context) {
                 self.clear_inline_pages();
                 self.control_flushes.set(self.control_flushes.get() + 1);
-                let position = if cfg!(target_arch = "aarch64") {
+                let position = {
                     let mut contexts = self.contexts.borrow_mut();
                     let position =
                         contexts
@@ -1029,9 +1029,6 @@ impl CoreShared {
                                 id
                             });
                     position as u32
-                } else {
-                    recycle_contexts = true;
-                    0
                 };
                 unsafe {
                     ffi::dynarmic_set_translation_context(self.inst.get(), position, vfp_enabled)
@@ -5352,10 +5349,67 @@ mod tests {
         run(20);
         cpu.coprocessor(cp(1), Some(0x0080_1000)).unwrap();
         run(24);
-        if cfg!(target_arch = "aarch64") {
-            assert_eq!(cpu.shared.contexts.borrow().len(), 2);
-            assert_eq!(cpu.shared.control_flushes.get(), 3);
+        assert_eq!(cpu.shared.contexts.borrow().len(), 2);
+        assert_eq!(cpu.shared.control_flushes.get(), 3);
+    }
+
+    #[test]
+    fn cpsr_reads_and_writes_keep_the_translation_context() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0, 0x102000, 7).unwrap();
+        for (address, word) in [
+            (0x1000, 0xe280_0001u32), // add r0, r0, #1
+            (0x1004, 0xeaff_ffff),    // b 0x1008
+            (0x1008, 0xe280_0001),    // add r0, r0, #1
+            (0x100c, 0xeaff_fffb),    // b 0x1000
+            // The same virtual addresses with translation on.
+            (0x101000, 0xe10f_1000), // mrs r1, cpsr
+            (0x101004, 0xe128_f002), // msr cpsr_f, r2
+            (0x101008, 0xe280_0005), // add r0, r0, #5
+            (0x10100c, 0xeaff_fffb), // b 0x1000
+            (0x4000, 0x0010_0c02),
+            (0x8000, 0x0010_0c02),
+        ] {
+            cpu.write_memory(address, &word.to_le_bytes()).unwrap();
         }
+        cpu.write_register(arm::CORE[2], &0x2000_0000u32.to_le_bytes())
+            .unwrap();
+        let cp = |crn| arm::Coprocessor {
+            cp: 15,
+            crn,
+            crm: 0,
+            opc1: 0,
+            opc2: 0,
+            secure: 0,
+            wide: false,
+        };
+        let run = |expected| {
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(8),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(8));
+            assert_eq!(cpu.reg(0), expected);
+        };
+        // The untranslated code at 0x1008 stays compiled in the first
+        // context.
+        run(4);
+        cpu.coprocessor(cp(2), Some(0x4000)).unwrap();
+        cpu.coprocessor(cp(3), Some(1)).unwrap();
+        cpu.coprocessor(cp(1), Some(0x0080_0001)).unwrap();
+        run(14);
+        // A third context sets a higher context bit. The CPSR write must
+        // keep it, and a CPSR read must not see it.
+        cpu.coprocessor(cp(2), Some(0x8000)).unwrap();
+        run(24);
+        assert_eq!(cpu.shared.contexts.borrow().len(), 3);
+        let cpsr = unsafe { ffi::dynarmic_get_cpsr(cpu.inst) };
+        assert_eq!(cpu.reg(1), cpsr);
+        assert_eq!(cpsr & 0xf000_0220, 0x2000_0000);
     }
 
     #[cfg(target_arch = "aarch64")]
@@ -6597,9 +6651,7 @@ mod tests {
             core.read_register(arm::CORE[0], &mut bytes).unwrap();
             assert_eq!(u32::from_le_bytes(bytes), expected);
         }
-        if cfg!(target_arch = "aarch64") {
-            assert_eq!(core.shared.contexts.borrow().len(), 2);
-        }
+        assert_eq!(core.shared.contexts.borrow().len(), 2);
         assert_eq!(core.shared.memory_flushes.get(), 0);
 
         // Rewrite a live table entry without changing TTBR, then return to
@@ -6615,9 +6667,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(unsafe { ffi::dynarmic_get_reg(core.inst, 0) }, 120);
-        if cfg!(target_arch = "aarch64") {
-            assert_eq!(core.shared.contexts.borrow().len(), 2);
-        }
+        assert_eq!(core.shared.contexts.borrow().len(), 2);
         assert_eq!(core.shared.memory_flushes.get(), 1);
     }
     #[test]

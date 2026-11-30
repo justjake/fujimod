@@ -913,11 +913,59 @@ index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c
          break;
      case RWType::Write:
          reg = T{reg_alloc.RealizeWriteImpl<kind>(write_value)};
+diff --git a/src/dynarmic/backend/x64/a32_emit_x64.cpp b/src/dynarmic/backend/x64/a32_emit_x64.cpp
+index c852ac05b01ee18cd8f0615883f030df05e1a17e..18d78f38a0aba9c585aa135cd96d4a77caea712e 100644
+--- a/src/dynarmic/backend/x64/a32_emit_x64.cpp
++++ b/src/dynarmic/backend/x64/a32_emit_x64.cpp
+@@ -412,6 +412,7 @@ void A32EmitX64::EmitA32GetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+         code.pdep(result, result, tmp);
+     } else {
+         code.mov(result, dword[r15 + offsetof(A32JitState, upper_location_descriptor)]);
++        code.and_(result, 0b11);
+         code.imul(result, result, 0x120);
+         code.and_(result, 0x00000220);
+
+@@ -479,10 +480,11 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+     if (code.HasHostFeature(HostFeature::FastBMI2)) {
+         // cpsr_et and cpsr_ge
+         static_assert(offsetof(A32JitState, upper_location_descriptor) + 4 == offsetof(A32JitState, cpsr_ge));
+-        // This mask is 0x7FFF0000, because we do not want the MSB to be sign extended to the upper dword.
++        // This mask is 0x7FFF00F8, because we do not want the MSB to be sign extended to the upper dword.
+         static_assert((A32::LocationDescriptor::FPSCR_MODE_MASK & ~0x7FFF0000) == 0);
++        static_assert(A32::LocationDescriptor::TRANSLATION_CONTEXT_MASK == 0xF8);
+
+-        code.and_(qword[r15 + offsetof(A32JitState, upper_location_descriptor)], u32(0x7FFF0000));
++        code.and_(qword[r15 + offsetof(A32JitState, upper_location_descriptor)], u32(0x7FFF00F8));
+         code.mov(tmp, 0x000f0220);
+         code.pext(cpsr, cpsr, tmp);
+         code.mov(tmp.cvt64(), 0x01010101'00000003ull);
+@@ -494,7 +496,7 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+         code.xor_(tmp.cvt64(), tmp2.cvt64());
+         code.or_(qword[r15 + offsetof(A32JitState, upper_location_descriptor)], tmp.cvt64());
+     } else {
+-        code.and_(dword[r15 + offsetof(A32JitState, upper_location_descriptor)], u32(0xFFFF0000));
++        code.and_(dword[r15 + offsetof(A32JitState, upper_location_descriptor)], u32(0xFFFF00F8));
+         code.mov(tmp, cpsr);
+         code.and_(tmp, 0x00000220);
+         code.imul(tmp, tmp, 0x00900000);
 diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x64/a32_interface.cpp
-index d690aadade81594ccfa87c4ac515365cce7fe190..1ed09f42e2a26005f7d318ad8a21cfe39a70e330 100644
+index d690aadade81594ccfa87c4ac515365cce7fe190..02c53db8cdb414342b66f5c6255673905760fe33 100644
 --- a/src/dynarmic/backend/x64/a32_interface.cpp
 +++ b/src/dynarmic/backend/x64/a32_interface.cpp
-@@ -216,8 +216,13 @@ private:
+@@ -165,6 +165,12 @@ struct Jit::Impl {
+         return jit_state.SetCpsr(value);
+     }
+
++    void SetTranslationContext(std::uint32_t value) {
++        const auto mask = A32::LocationDescriptor::TRANSLATION_CONTEXT_MASK;
++        jit_state.upper_location_descriptor =
++            (jit_state.upper_location_descriptor & ~mask) | ((value << 3) & mask);
++    }
++
+     u32 Fpscr() const {
+         return jit_state.Fpscr();
+     }
+@@ -216,8 +222,13 @@ private:
          IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
          Optimization::PolyfillPass(ir_block, polyfill_options);
          Optimization::NamingPass(ir_block);
@@ -933,6 +981,30 @@ index d690aadade81594ccfa87c4ac515365cce7fe190..1ed09f42e2a26005f7d318ad8a21cfe3
              Optimization::DeadCodeElimination(ir_block);
          }
          if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
+@@ -324,6 +335,10 @@ void Jit::SetCpsr(std::uint32_t value) {
+     impl->SetCpsr(value);
+ }
+
++void Jit::SetTranslationContext(std::uint32_t value) {
++    impl->SetTranslationContext(value);
++}
++
+ std::uint32_t Jit::Fpscr() const {
+     return impl->Fpscr();
+ }
+diff --git a/src/dynarmic/backend/x64/a32_jitstate.cpp b/src/dynarmic/backend/x64/a32_jitstate.cpp
+index 2e201c1cc46d17951741ff2cfbcfdeac6041c6f2..ae50e39bdf54c0b0b5d5cbac907a0197a1324cf4 100644
+--- a/src/dynarmic/backend/x64/a32_jitstate.cpp
++++ b/src/dynarmic/backend/x64/a32_jitstate.cpp
+@@ -86,7 +86,7 @@ void A32JitState::SetCpsr(u32 cpsr) {
+     cpsr_ge |= mcl::bit::get_bit<17>(cpsr) ? 0x0000FF00 : 0;
+     cpsr_ge |= mcl::bit::get_bit<16>(cpsr) ? 0x000000FF : 0;
+
+-    upper_location_descriptor &= 0xFFFF0000;
++    upper_location_descriptor &= 0xFFFF0000 | A32::LocationDescriptor::TRANSLATION_CONTEXT_MASK;
+     // E flag, T flag
+     upper_location_descriptor |= mcl::bit::get_bit<9>(cpsr) ? 2 : 0;
+     upper_location_descriptor |= mcl::bit::get_bit<5>(cpsr) ? 1 : 0;
 diff --git a/src/dynarmic/backend/x64/emit_x64.h b/src/dynarmic/backend/x64/emit_x64.h
 index 5a46f04ee6f81ce6528af0bb43fc92c88c4fe913..99232c52eb3327bbd80f2806f4f7e8b3da1ea093 100644
 --- a/src/dynarmic/backend/x64/emit_x64.h
