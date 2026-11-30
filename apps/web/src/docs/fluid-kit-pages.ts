@@ -108,7 +108,7 @@ Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`tr
         id: 'theming',
         title: 'Theming',
         content:
-          'Focal does not read a web `data-theme` attribute or system color scheme. The pane and group take an explicit `dark` value and resolve their material from it. Use `FOCAL_THEME(theme)` to scope the surrounding Focal component tree to the selected theme; keep the glass `dark` value consistent with that theme. Glass label text uses the material contrast color unless `label_color` is supplied.',
+          'Focal does not read a web `data-theme` attribute or system color scheme. The pane and group take an explicit `dark` value and resolve their material from it. Use `FOCAL_THEME(theme)` to scope the surrounding Focal component tree to the selected theme; keep the glass `dark` value consistent with that theme. Glass label text uses the material contrast color unless `label_color` is supplied. Set the material’s rendering quality with `Focal_Material_setGlassQuality(&theme.material, quality)`. The value ranges from 0 to 1 and defaults to 1. Lower quality uses fewer blur samples and shading bands. Motion, geometry, and the effect switches are independent of this setting.',
       },
       {
         id: 'tailwind',
@@ -132,7 +132,7 @@ Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`tr
         id: 'groups',
         title: 'Glass groups',
         content:
-          'Glass Group shares the backdrop filter, fill, volume shade, and rim across the merged outline in the SDK preview. The Backdrop switch isolates the filter. The Effects switch compares the full material with an opaque fill. The Blob examples show how the shapes merge.',
+          'Glass Group shares the backdrop filter, fill, volume shade, and rim across the merged outline in the SDK preview. The Backdrop switch isolates the filter. The Effects switch compares the full material with an opaque fill. The Quality slider changes the amount of work used for shading and blur. The Blob examples show how the shapes merge.',
         examples: [
           example(
             'blur-dock',
