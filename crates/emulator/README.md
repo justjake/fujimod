@@ -20,9 +20,10 @@ mise run emulator-build /path/to/FWUP0030.DAT
 You can also set `FUJIMOD_PGO_TRAINING_UPDATE` and run `mise run emulator-build`.
 The task builds an instrumented executable, runs two Interactive boots with
 Dynarmic on the Cortex-M4, and merges the Rust profiles with the toolchain's
-`llvm-profdata`. Apple Silicon uses Hypervisor for the A53s and signs the
-training and optimized executables with the Hypervisor entitlement. Other hosts
-use Unicorn. If the automatic Hypervisor training cannot complete two boots,
+`llvm-profdata`. Native Linux builds using GCC also train the Unicorn C
+archive on the same boots. Apple Silicon uses Hypervisor for the A53s and signs
+the training and optimized executables with the Hypervisor entitlement. Other
+hosts use Unicorn. If the automatic Hypervisor training cannot complete two boots,
 the task builds and signs the ThinLTO executable. Pass `--training-engine
 hypervisor` to require HVF-trained PGO or `--training-engine unicorn` to use
 Unicorn for training on Apple Silicon.
