@@ -9,6 +9,8 @@ struct State {
     channels: [[u32; 14]; 8],
     generation: [u64; 8],
     start: u32,
+    #[serde(default)]
+    started_at: [u64; 8],
     busy: u32,
     enabled: u32,
     pending: u32,
@@ -44,6 +46,15 @@ impl Dma {
     }
     fn irq(&self, cx: &mut Cx<'_>) {
         cx.set_irq(225, self.state.pending != 0);
+    }
+    fn started_by(&self, tick: u64) -> u32 {
+        self.state
+            .started_at
+            .iter()
+            .enumerate()
+            .fold(self.state.start, |start, (channel, &at)| {
+                start & !(u32::from(at > tick) << channel)
+            })
     }
     /// The NOR controller's completion flag; the NAND boot path polls the DMA
     /// pending register directly and has no controller handshake to notify.
@@ -173,7 +184,7 @@ impl Device for Dma {
         }
         match o {
             0 => 1,
-            4 => self.state.start as u64,
+            4 => self.started_by(cx.now()) as u64,
             8 => self.state.busy as u64,
             0xc => self.state.mode as u64,
             0x10 => self.state.global as u64,
@@ -234,7 +245,11 @@ impl Device for Dma {
                         cx.log(&format!("flash storage DMA ignored disabled requests{disabled:#x}, enabled{:#x}, vcpu{}", self.state.enabled, cx.cpu));
                     }
                 }
-                let v = v & self.state.enabled;
+                // Workers can reach the controller out of guest-time order.
+                // A write can clear only requests that had started at its tick.
+                let now = cx.now();
+                let future = self.state.start & !self.started_by(now);
+                let v = (v & self.state.enabled) | future;
                 for c in 0..8 {
                     let bit = 1 << c;
                     if v & bit != 0 && self.state.start & bit == 0 {
@@ -246,9 +261,10 @@ impl Device for Dma {
                         if self.touches_flash(c) {
                             self.set_controller_complete(false);
                         }
+                        self.state.started_at[c] = now;
                         self.state.generation[c] += 1;
                         // Timing is an explicit functional approximation, not measured silicon latency.
-                        cx.schedule(cx.now() + 1000, (self.state.generation[c] << 3) | c as u64);
+                        cx.schedule(now + 1000, (self.state.generation[c] << 3) | c as u64);
                     } else if v & bit == 0 && self.state.start & bit != 0 {
                         self.state.busy &= !bit;
                         self.state.generation[c] += 1;
@@ -450,6 +466,45 @@ mod tests {
             }
         }
         wr(bus, h, 0x10, 3);
+    }
+    #[test]
+    fn an_older_start_write_preserves_a_request_from_a_later_tick() {
+        let storage = std::sync::Arc::new(std::sync::Mutex::new(
+            flash_storage::Storage::new((0..32).collect()).unwrap(),
+        ));
+        let mut bus = TestBus::default();
+        bus.register(
+            BASE,
+            0x1000,
+            Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage))),
+        )
+        .unwrap();
+        let mut h = RecordingHost {
+            ram: vec![0xff; 64],
+            ..RecordingHost::default()
+        };
+        setup_two_channels(&mut bus, &mut h);
+        wr(&mut bus, &mut h, 0x20, 0x30003);
+        wr(&mut bus, &mut h, 4, 1);
+        let (device, at, token) = h.events[0];
+        h.now = at;
+        bus.event(&mut Cx::new(&mut h, 0, 0, device), device, token)
+            .unwrap();
+
+        h.now = 3_000;
+        bus.write(&mut Cx::new(&mut h, 1, 0, 0), BASE + 4, 4, 3)
+            .unwrap();
+        h.now = 2_900;
+        let observed = rd(&mut bus, &mut h, 4);
+        wr(&mut bus, &mut h, 4, 1);
+
+        let (device, at, token) = h.events[1];
+        h.now = at;
+        bus.event(&mut Cx::new(&mut h, 0, 0, device), device, token)
+            .unwrap();
+        assert_eq!(&h.ram[24..28], &[4, 5, 6, 7]);
+        assert_eq!(observed, 1);
+        assert_eq!(rd(&mut bus, &mut h, 0x18), 3);
     }
     #[test]
     fn two_core_stop_rmw_replay_does_not_restart_disabled_channels() {
