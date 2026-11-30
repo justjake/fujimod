@@ -312,7 +312,12 @@ static void draw_state(void *context, int state, struct Focal_FluidMorphSlots *s
 In the Sort menu, the icon moves into the heading and the selected label moves into its row. Pick another order to see its label travel back into the pill. In Corner menu, the plus travels into New Tab. In Upward, the play icon travels into the transport controls and becomes Pause.
 `,
         examples: [
-          example('morph-capsule', 'Sort menu', 'fluid-morph', 'a-sort-pill-moving-into-its-menu'),
+          example(
+            'morph-capsule',
+            'Capsule with a label',
+            'fluid-morph',
+            'a-sort-pill-moving-into-its-menu',
+          ),
         ],
       },
       {
@@ -437,7 +442,12 @@ Set \`vertical\` for a menu. Each row fits the track width, and \`height\` sets 
         id: 'examples',
         title: 'Examples',
         examples: [
-          example('indicator-menu', 'A menu', 'fluid-indicator', 'a-menu-with-a-moving-highlight'),
+          example(
+            'indicator-menu',
+            'Menu: separator and disabled',
+            'fluid-indicator',
+            'a-menu-with-a-moving-highlight',
+          ),
           example(
             'indicator-tabs',
             'Tabs',
@@ -725,8 +735,28 @@ Hold the target and slide onto an action, or release on the target and tap an ac
         id: 'examples',
         title: 'Examples',
         examples: [
-          example('lift-below', 'Photos', 'fluid-lift', 'photos-lifted-from-a-grid'),
+          example('lift-below', 'Menu below', 'fluid-lift', 'menu-below'),
+          example('lift-above', 'Menu above', 'fluid-lift', 'menu-above'),
+          example('lift-edges', 'At the edges', 'fluid-lift', 'at-the-edges'),
+          example('lift-tall', 'Moved up for its menu', 'fluid-lift', 'moved-up-for-its-menu'),
           example('lift-message', 'A message', 'fluid-lift', 'a-message-lifted-with-reactions'),
+          example('lift-preview', 'A bigger preview', 'fluid-lift', 'a-bigger-preview'),
+          example('lift-keys', 'From the keyboard', 'fluid-lift', 'from-the-keyboard'),
+          example(
+            'lift-page-scrolls',
+            "The page scrolls while it's open",
+            'fluid-lift',
+            'the-page-scrolls-while-it-s-open',
+          ),
+          example('lift-live', 'A copy changes nothing', 'fluid-lift', 'a-copy-changes-nothing'),
+          example('lift-one-at-a-time', 'One at a time', 'fluid-lift', 'one-at-a-time'),
+          example(
+            'lift-scrolled',
+            'In a scrolled list',
+            'fluid-lift',
+            'a-row-lifted-from-a-scrolling-list',
+          ),
+          example(undefined, 'Photos', 'fluid-lift', 'photos-lifted-from-a-grid'),
           example(undefined, 'An app icon', 'fluid-lift', 'an-app-icon-opening-its-menu'),
         ],
       },
@@ -740,7 +770,7 @@ Hold the target and slide onto an action, or release on the target and tap an ac
 | \`preview_width\`, \`preview_height\`, \`draw_preview\` | Optional alternate content and its own dimensions. |
 | \`actions\`, \`count\`, \`leading_actions\` | Actions with labels, separators, and disabled states. Leading actions share one row. |
 | \`draw_action\` | Optional Focal content inside each action. It receives the index and whether the action is highlighted. |
-| \`menu_width\`, \`row_height\`, \`radius\` | Menu width, action height, and corner radius. |
+| \`menu_width\`, \`row_height\`, \`radius\` | Menu width, action height, and target corner radius. |
 | \`delay_ms\`, \`scale\`, \`spring\` | Default hold of 500 ms, scale of 1.04, and a 0.42-second spring with 0.18 bounce. |
 | \`placement\` | Automatic, below, or above. Automatic prefers below and flips above when that side fits. |
 | \`dim\`, \`card\`, \`menu\`, \`glass_menu\` | Scrim, target and matte menu colors, and the Liquid Blur menu variant. |
@@ -1042,7 +1072,7 @@ Use \`to\` to start moving toward a target and \`retarget\` to update the target
           example(undefined, 'Spring curves', 'fluid-motion', 'springs-settling-on-their-targets'),
           example(
             'motion-curve',
-            'Spring and sampled easing',
+            'The CSS spring is the spring',
             'fluid-motion',
             'spring-and-sampled-easing',
           ),
@@ -1062,12 +1092,11 @@ Use \`to\` to start moving toward a target and \`retarget\` to update the target
 | \`Focal_FluidTransition_move(0, 12)\` | Fade and move by 12 pixels along y |
 `,
         examples: [
-          example(
-            'motion-glass',
-            'Blur Replace under glass',
-            'fluid-layout',
-            'blur-replace-under-glass',
-          ),
+          example('motion-popover', 'Popover in and out', 'fluid-motion', 'motion-popover'),
+          example('motion-dialog', 'Dialog in and out', 'fluid-motion', 'motion-dialog'),
+          example('motion-hidden', 'Hidden and shown', 'fluid-motion', 'motion-hidden'),
+          example('motion-glass', 'Blur under glass', 'fluid-layout', 'blur-replace-under-glass'),
+          example('motion-turn', 'Coming in, sent on', 'fluid-motion', 'coming-in-sent-on'),
         ],
       },
       {
