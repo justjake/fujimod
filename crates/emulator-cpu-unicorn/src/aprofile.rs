@@ -2363,6 +2363,72 @@ mod interactive_tests {
 
     unsafe fn write(_: u64, _: u32, _: u64, _: *mut c_void) {}
 
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn native_load_pairs_keep_ram_values_mmio_accesses_and_faults() {
+        let cpu = core();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        cpu.map_zeroed(0x8000, 0x1000, 7).unwrap();
+        let code = [0xa940_0801u32, 0xa900_0861]; // ldp x1,x2,[x0]; stp x1,x2,[x3]
+        let image: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+        cpu.write_memory(0x1000, &image).unwrap();
+        for (address, data) in [(0x8000, 0x1234u64), (0x8008, 0x5678), (0x8ff8, 0x9abc)] {
+            cpu.write_memory(address, &data.to_le_bytes()).unwrap();
+        }
+        let reads = Cell::new(0u32);
+        unsafe {
+            cpu.map_mmio(
+                0x9000,
+                0x1000,
+                Mmio {
+                    read,
+                    write,
+                    data: (&raw const reads).cast_mut().cast(),
+                },
+            )
+        }
+        .unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.raw().set_entry_exits(true).unwrap();
+        cpu.raw()
+            .check(unsafe { crate::ffi::uc_embedder_set_a64_coarse_guard(cpu.raw().raw, true) })
+            .unwrap();
+
+        set_x(&cpu, 0, 0x8000);
+        set_x(&cpu, 3, 0x8100);
+        run(&cpu, 0x1000, 2);
+        run(&cpu, 0x1000, 2); // Repeat with the RAM translation armed.
+        for (address, data) in [(0x8100, 0x1234), (0x8108, 0x5678)] {
+            let mut bytes = [0; 8];
+            cpu.read_memory(address, &mut bytes).unwrap();
+            assert_eq!(u64::from_le_bytes(bytes), data);
+        }
+
+        set_x(&cpu, 0, 0x8ff8);
+        run(&cpu, 0x1000, 1);
+        assert_eq!(value(&cpu, Register::X(1)), 0x9abc);
+        // The bus presents the 64-bit MMIO read as two 32-bit reads.
+        assert_eq!(value(&cpu, Register::X(2)), 0x002a_0000_002a);
+        assert_eq!(reads.get(), 2);
+
+        set_x(&cpu, 0, 0x9ff8);
+        set_x(&cpu, 1, 0x1234);
+        set_x(&cpu, 2, 0x5678);
+        assert!(
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1),
+            })
+            .is_err()
+        );
+        assert_eq!(reads.get(), 4);
+        assert_eq!(value(&cpu, Register::X(1)), 0x1234);
+        assert_eq!(value(&cpu, Register::X(2)), 0x5678);
+    }
+
     #[test]
     fn fast_reads_use_interactive_clock_and_exact_reads_use_device() {
         let cpu = core();
