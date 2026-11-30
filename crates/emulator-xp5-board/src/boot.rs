@@ -10,8 +10,8 @@ use fujimod_catalog::{
     reference::{AProfileState, ConnectionSignal, ProcessorModel, ResolvedSelection, SocBlockKind},
     soc::BlockDevice,
 };
-use fujimod_catalog_configuration::RunEngine;
 use fujimod_catalog_configuration::application::ApplicationRunScene;
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::aprofile::generic_timer;
 use fujimod_emulator::board::{
@@ -20,7 +20,7 @@ use fujimod_emulator::board::{
     domain::{DomainAttachment, DomainSeed},
     factory,
 };
-use fujimod_emulator_cpu::{Register, arm64};
+use fujimod_emulator_cpu::{ExecutionPolicy, Register, arm64};
 use fujimod_emulator_devices::{
     gic::SecurityStates,
     graph::{DeviceGraph, DeviceWindow},
@@ -2776,6 +2776,22 @@ fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(),
     Ok(())
 }
 
+/// Select the XP5 companion backend before assembling its processor graph.
+pub fn companion_backend(
+    configured: Option<RunCpuBackend>,
+    engine: RunEngine,
+    policy: ExecutionPolicy,
+    mode: Mode,
+) -> RunCpuBackend {
+    configured.unwrap_or_else(|| {
+        if policy == ExecutionPolicy::Interactive && mode == Mode::Strict {
+            factory::fixed_window_companion_backend(engine)
+        } else {
+            RunCpuBackend::default()
+        }
+    })
+}
+
 /// Open a caller-described XP5 board using FujiMod's standard bus, CPU factory
 /// and session, with the inputs that drive its keys and GPIO pins. Firmware
 /// selection and byte identity policy belong to caller.
@@ -3607,5 +3623,54 @@ mod completion_tests {
         let acknowledged = stub(0xffd2_7000);
         assert!(!acknowledged.options.contains_key("irq_pulse"));
         assert!(acknowledged.options.contains_key("ack"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn companion_backend_defaults_only_for_interactive_hvf() {
+        use super::{ExecutionPolicy, Mode, RunCpuBackend, RunEngine, companion_backend};
+
+        let expected = super::factory::fixed_window_companion_backend(RunEngine::Hypervisor);
+        for (configured, engine, policy, mode, backend) in [
+            (
+                None,
+                RunEngine::Hypervisor,
+                ExecutionPolicy::Interactive,
+                Mode::Strict,
+                expected,
+            ),
+            (
+                Some(RunCpuBackend::Unicorn),
+                RunEngine::Hypervisor,
+                ExecutionPolicy::Interactive,
+                Mode::Strict,
+                RunCpuBackend::Unicorn,
+            ),
+            (
+                None,
+                RunEngine::Hypervisor,
+                ExecutionPolicy::Exact,
+                Mode::Strict,
+                RunCpuBackend::Unicorn,
+            ),
+            (
+                None,
+                RunEngine::Hypervisor,
+                ExecutionPolicy::Interactive,
+                Mode::Discovery,
+                RunCpuBackend::Unicorn,
+            ),
+            (
+                None,
+                RunEngine::Unicorn,
+                ExecutionPolicy::Interactive,
+                Mode::Strict,
+                RunCpuBackend::Unicorn,
+            ),
+        ] {
+            assert_eq!(companion_backend(configured, engine, policy, mode), backend);
+        }
     }
 }

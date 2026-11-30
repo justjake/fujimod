@@ -502,6 +502,20 @@ fn dynarmic_unavailable() -> String {
         .into()
 }
 
+/// The companion backend that can join Apple Silicon HVF's fixed windows.
+pub fn fixed_window_companion_backend(engine: RunEngine) -> RunCpuBackend {
+    if cfg!(all(
+        feature = "dynarmic",
+        target_os = "macos",
+        target_arch = "aarch64"
+    )) && engine == RunEngine::Hypervisor
+    {
+        RunCpuBackend::Dynarmic
+    } else {
+        RunCpuBackend::default()
+    }
+}
+
 impl Graph {
     /// Whether the declared processors can run in fixed windows on this host.
     pub fn supports_parallel_windows(&self) -> bool {
