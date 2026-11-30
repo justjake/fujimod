@@ -1,5 +1,6 @@
 //! Eight-byte sensor command packets fetched by programmed DMA.
 //! Completion is scheduled; stock code owns its busy polls, cleanup and retries.
+use fujimod_emulator_devices::bus::ReadValidity;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_imaging::exposure::{Exposure, ExposureHandle};
@@ -1036,6 +1037,14 @@ impl Command {
         cx.schedule(at, self.state.generation);
         Ok(())
     }
+
+    fn next_completion(&self) -> Option<u64> {
+        self.state
+            .deadline
+            .into_iter()
+            .chain(self.state.channels.values().copied())
+            .min()
+    }
 }
 impl Device for Command {
     fn future_deadline_is_stable(&self) -> bool {
@@ -1043,6 +1052,20 @@ impl Device for Command {
     }
     fn name(&self) -> &'static str {
         "imaging-sensor"
+    }
+    fn projected_value_until(&self, address: u64, size: u8) -> Option<ReadValidity> {
+        if size != 4 || address.checked_sub(self.base) != Some(0x204) {
+            return None;
+        }
+        // An ordinary read would settle both command and channel completions.
+        Some(ReadValidity {
+            before: self.next_completion().unwrap_or(u64::MAX),
+            countdown_expiry: None,
+        })
+    }
+    fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
+        let validity = self.projected_value_until(address, size)?;
+        (now < validity.before).then(|| u64::from(self.reg(0x204)))
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         let o = address.wrapping_sub(self.base);
@@ -1184,11 +1207,7 @@ impl Device for Command {
         }
     }
     fn next_deadline(&self, _: u64) -> Option<u64> {
-        self.state
-            .deadline
-            .into_iter()
-            .chain(self.state.channels.values().copied())
-            .min()
+        self.next_completion()
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         let now = cx.now();
@@ -2145,6 +2164,49 @@ mod tests {
         let mut cx = Cx::new(&mut host, 1, 0, 0);
         command.read(&mut cx, 0xff948220, 4);
         assert!(cx.is_unmodeled());
+    }
+    #[test]
+    fn command_busy_projection_stops_at_each_due_completion() {
+        let base = 0xfff6c000;
+        let busy = base + 0x204;
+        let mut command = Command::new(base, Sensor::new(None, gates((0x51, 8))), 17).unwrap();
+        let mut host = RecordingHost {
+            ram_base: 0x1000,
+            ram: vec![0x81, 0, 0x51, 8, 0, 0, 0, 0, 0x81, 0, 0, 4, 0, 0, 0, 0],
+            ..Default::default()
+        };
+        assert_eq!(command.read_without_advance(busy, 4, 0), Some(0));
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        for (offset, value) in [
+            (0x284, 1),
+            (0x208, 0x10402),
+            (0x210, 0x1000),
+            (0x218, 8),
+            (0x204, 1),
+        ] {
+            command.write(&mut cx, base + offset, 4, value);
+            assert!(cx.refusal().is_none());
+        }
+
+        for (before, due, busy_after) in [(16, 17, 1), (33, 34, 0)] {
+            let saved = command.save();
+            host.now = before;
+            let validity = command.projected_value_until(busy, 4).unwrap();
+            assert_eq!(validity.before, due);
+            assert_eq!(validity.countdown_expiry, None);
+            assert_eq!(command.read_without_advance(busy, 4, before), Some(1));
+            assert_eq!(command.read(&mut Cx::new(&mut host, 0, 0, 0), busy, 4), 1);
+            assert_eq!(command.save(), saved);
+            assert_eq!(command.read_without_advance(busy, 4, due), None);
+
+            host.now = due;
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            assert_eq!(command.read(&mut cx, busy, 4), busy_after);
+            assert!(cx.refusal().is_none());
+        }
+        assert_eq!(command.read_without_advance(busy, 4, 34), Some(0));
+        assert_eq!(command.read_without_advance(busy, 2, 34), None);
+        assert_eq!(command.read_without_advance(busy + 4, 4, 34), None);
     }
     #[test]
     fn trigger_channel_start_bit_clears_after_the_command_latency() {
