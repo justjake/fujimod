@@ -959,9 +959,18 @@ impl Bus {
         self.mark(id);
     }
     fn mark(&mut self, id: usize) {
+        self.note_external(id);
+        self.mark_local(id);
+    }
+    /// A model on another bus consumes this node's state: the relay owes it
+    /// a wake.
+    fn note_external(&mut self, id: usize) {
         if self.external_sources.contains(&id) {
             self.external_wakes.insert(id);
         }
+    }
+    /// Refresh this node's deadline without waking models on other buses.
+    fn mark_local(&mut self, id: usize) {
         if !self.dirty[id] {
             self.dirty[id] = true;
             self.touched.push(id);
@@ -1552,12 +1561,16 @@ impl Bus {
         if device >= self.len() {
             return Err("external dependency targets absent device".into());
         }
-        self.touch(device);
+        // The wake itself changes nothing here: refresh the dependent's
+        // deadline, but owe the other bus a wake only for an effect it ran.
+        self.pass = None;
+        self.mark_local(device);
         if self
             .deadline(device, host.now())
             .is_some_and(|at| at <= host.now())
+            && self.advance_dependency(host, device)?
         {
-            self.advance_dependency(host, device)?;
+            self.note_external(device);
         }
         self.wake_dependents(host, device)
     }
@@ -1625,7 +1638,7 @@ impl Bus {
                     continue;
                 }
                 self.visited[id] = self.wake_generation;
-                self.mark(id);
+                self.mark_local(id);
                 let deadline = self.deadline(id, host.now());
                 if !deadline.is_some_and(|t| t <= host.now()) {
                     self.pass_deadlines[id] = (self.wake_generation, deadline);
@@ -1634,6 +1647,7 @@ impl Bus {
                     if !self.advance_dependency(host, id)? {
                         continue;
                     }
+                    self.note_external(id);
                     self.wake_queue.push(id);
                 }
             }
@@ -2020,6 +2034,46 @@ mod tests {
         assert_eq!(shared.take_external_wakes(), [0]);
         assert!(shared.contains(0x2000, 4));
         assert!(!shared.contains(0x1000, 4));
+    }
+
+    #[test]
+    fn a_quiet_cross_domain_wake_does_not_echo_back_across_the_link() {
+        // Two models that consume each other's state across a domain
+        // boundary (an SPI controller and the peer on its lines) wake each
+        // other through the relay. A wake that changes nothing on this bus
+        // must not owe the other bus a wake, or the relay passes the same
+        // wake back and forth until its pass bound on every board turn.
+        struct Peer(bool);
+        impl Device for Peer {
+            fn name(&self) -> &'static str {
+                "peer"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+            fn next_deadline(&self, now: u64) -> Option<u64> {
+                self.0.then_some(now)
+            }
+            fn advance(&mut self, _: &mut Cx<'_>) {
+                self.0 = false;
+            }
+        }
+        let mut graph = fujimod_emulator_devices::graph::DeviceGraph::new();
+        let domain = graph.register(0x1000, 0x10, Box::new(Peer(false))).unwrap();
+        let shared = graph.register(0x2000, 0x10, Box::new(Peer(false))).unwrap();
+        graph.assign_domain(0x1000, 0x10, "m4").unwrap();
+        graph.depend_on(domain, vec![shared]).unwrap();
+        graph.depend_on(shared, vec![domain]).unwrap();
+        let buses = Bus::from_graph(Mode::Strict, graph).unwrap();
+        let (mut bus, _seed, _slots) = crate::board::domain::seed("m4", buses).unwrap();
+        bus.take_external_wakes();
+        bus.wake_external_dependent(&mut Services, 0).unwrap();
+        assert!(bus.take_external_wakes().is_empty());
+        // A wake that runs the model's due effect still reaches the other bus.
+        bus.device_mut::<Peer>(0).unwrap().0 = true;
+        bus.wake_external_dependent(&mut Services, 0).unwrap();
+        assert_eq!(bus.take_external_wakes(), [0]);
     }
 
     struct Register(u64);
