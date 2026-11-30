@@ -5394,7 +5394,7 @@ unsafe fn before(pc: u64, _: u32, data: *mut c_void) {
             }
             match entry {
                 mprofile::Entry::Redirect => return Ok(()),
-                mprofile::Entry::Emulated => (),
+                mprofile::Entry::Emulated | mprofile::Entry::Exclusive => (),
                 mprofile::Entry::Wait => s.waiting[b.core] = true,
                 mprofile::Entry::Execute => (),
             }
@@ -5707,7 +5707,7 @@ unsafe fn block_entered(block: fujimod_emulator_cpu::Block, data: *mut c_void) {
                 s.blocks[core].as_mut().unwrap().resume = true;
                 return cpu.stop();
             }
-            mprofile::Entry::Emulated => (),
+            mprofile::Entry::Emulated | mprofile::Entry::Exclusive => (),
             mprofile::Entry::Wait => s.waiting[core] = true,
             mprofile::Entry::Execute => (),
         }

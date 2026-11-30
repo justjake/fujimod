@@ -532,6 +532,11 @@ impl Core {
                         self.last_progress.set(self.last_progress.get() + 1);
                         break;
                     }
+                    MProfileAction::EmulatedAndContinue => {
+                        self.last_progress.set(self.last_progress.get() + 1);
+                        recheck = true;
+                        continue;
+                    }
                     MProfileAction::Stop => break,
                     MProfileAction::Execute => (),
                 }

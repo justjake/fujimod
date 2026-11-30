@@ -2849,6 +2849,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn thumb_batch_continues_after_the_controller_retires_an_instruction() {
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        // MOVS R0,#3; LDREX R1,[R0]; ADDS R0,#2; B to itself.
+        let program = [0x2003u16, 0xe850, 0x1f00, 0x3002, 0xe7fe];
+        let program: Vec<_> = program.into_iter().flat_map(u16::to_le_bytes).collect();
+        cpu.write_memory(0x1000, &program).unwrap();
+
+        let mut retired = 0;
+        let mut rechecked = false;
+        let exit = cpu
+            .run_mprofile_batch(
+                Run {
+                    begin: 0x1001,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(3),
+                },
+                &mut |observation| match observation {
+                    MProfileObservation::Instruction { pc, first } => {
+                        assert_eq!((pc, first), (0x1002, 0xe850));
+                        cpu.set_reg(1, 42);
+                        cpu.set_reg(15, pc + 4);
+                        retired += 1;
+                        Ok(MProfileAction::EmulatedAndContinue)
+                    }
+                    MProfileObservation::Recheck { pc } => {
+                        assert_eq!(pc, 0x1006);
+                        rechecked = true;
+                        Ok(MProfileAction::Execute)
+                    }
+                },
+            )
+            .unwrap();
+
+        assert!(matches!(exit, Exit::Stopped));
+        assert_eq!(retired, 1);
+        assert!(rechecked);
+        assert_eq!(cpu.instruction_progress(), Some(3));
+        assert_eq!(cpu.reg(15), 0x1008);
+        assert_eq!(cpu.reg(0), 5);
+        assert_eq!(cpu.reg(1), 42);
+    }
+
+    #[test]
     #[cfg(target_arch = "aarch64")]
     fn thumb_halfword_reads_use_the_entry_tick_and_fall_back_at_the_deadline() {
         unsafe fn fallback(_: u64, _: u32, _: *mut c_void) -> u64 {

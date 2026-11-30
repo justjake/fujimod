@@ -729,6 +729,8 @@ pub enum MProfileAction {
     Stop,
     /// End the batch and count the instruction already emulated by the owner.
     Emulated,
+    /// Count the controller-emulated instruction and resume at the current PC.
+    EmulatedAndContinue,
 }
 
 pub type MProfileObserver<'a> =

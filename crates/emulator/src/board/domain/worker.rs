@@ -597,7 +597,7 @@ impl DomainService for WorkerDomain {
                 self.waiting = true;
                 Ok(MProfileAction::Emulated)
             }
-            Entry::Emulated => Ok(MProfileAction::Emulated),
+            Entry::Emulated | Entry::Exclusive => Ok(MProfileAction::Emulated),
             Entry::Redirect => Ok(MProfileAction::Stop),
             Entry::Execute => Ok(MProfileAction::Execute),
         }

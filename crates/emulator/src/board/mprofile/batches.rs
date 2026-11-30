@@ -124,7 +124,7 @@ impl Board {
                 };
                 let mut profile = s.mprofile[core].as_ref().unwrap().lock();
                 let entry = profile.before_instruction(cpu, pc, first)?;
-                finish_slice = profile.take_stopped() || matches!(entry, Entry::Wait);
+                finish_slice = matches!(entry, Entry::Exclusive | Entry::Wait);
                 let alias = profile.take_alias_write();
                 drop(profile);
                 if alias {

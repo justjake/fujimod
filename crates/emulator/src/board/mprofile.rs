@@ -96,6 +96,7 @@ pub(super) enum Entry {
     Execute,
     Redirect,
     Emulated,
+    Exclusive,
     Wait,
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -479,8 +480,6 @@ impl Profile {
             arm::thumb::advance_it(cpsr),
         )?;
         set(cpu, Register::Pc, (pc as u32).wrapping_add(4) | 1)?;
-        self.stopped = true;
-        cpu.stop()?;
         Ok(())
     }
     pub fn reset(&mut self, cpu: &dyn Cpu) -> Result<(), String> {
@@ -594,7 +593,14 @@ impl Profile {
                 u16::from_le_bytes(bytes)
             }
         };
-        self.before_instruction(cpu, pc, word)
+        let entry = self.before_instruction(cpu, pc, word)?;
+        if matches!(entry, Entry::Exclusive) {
+            // The instruction-hook path reports exclusive accesses as
+            // scheduling boundaries to its owner.
+            self.stopped = true;
+            cpu.stop()?;
+        }
+        Ok(entry)
     }
 
     pub(super) fn take_pending(
@@ -693,6 +699,7 @@ impl Profile {
             let suffix = u16::from_le_bytes(bytes);
             if let Some(instruction) = arm::thumb::exclusive::decode(word, suffix)? {
                 self.exclusive(cpu, pc, instruction)?;
+                return Ok(Entry::Exclusive);
             } else {
                 handled = false;
             }
