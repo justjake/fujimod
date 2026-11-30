@@ -1547,8 +1547,9 @@ mod tests {
             branch(setup.base, address, false).unwrap()
         );
         let at = 0x9000 + XE5.sd_request;
+        // The X-E5 loader reads the image by extents and fills zero runs: request ABI 3.
         let expected = [
-            1u64,
+            3u64,
             ram.len() as u64,
             crate::xp4::crc32(&ram).into(),
             100,
@@ -1556,6 +1557,11 @@ mod tests {
         ]
         .map(u64::to_le_bytes);
         assert_eq!(&stage[at..at + 40], expected.as_flattened());
+        let runs = zero_runs(&ram);
+        assert_eq!(
+            u64::from_le_bytes(stage[at + 48..at + 56].try_into().unwrap()),
+            runs.len() as u64
+        );
         assert_eq!(files[1].bytes, ram);
 
         setup.host_variants.push(HostVariant {
