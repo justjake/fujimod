@@ -135,9 +135,20 @@ impl Translations {
         self.write_revision.as_ptr()
     }
 
-    pub(super) fn sync_write_revision(&self, revision: u64) {
+    pub(super) fn sync_write_revision(&self, tracker: &CodeTracker) {
+        let revision = tracker.watch_revision();
         if self.write_revision.replace(revision) != revision {
-            self.disable_writes();
+            let table = self.native.as_ptr().cast::<usize>();
+            self.writable.borrow_mut().retain(|&index| {
+                let slot = unsafe { table.add(index) };
+                let base = unsafe { slot.read() };
+                if tracker.watched(std::ptr::without_provenance(base)) {
+                    unsafe { slot.write(base | 1) };
+                    false
+                } else {
+                    true
+                }
+            });
         }
     }
 

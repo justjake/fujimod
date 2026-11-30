@@ -1522,6 +1522,10 @@ pub trait Cpu {
     fn supports_instruction_grants(&self) -> bool {
         false
     }
+    /// Recommended counted grant size for this backend, in guest instructions.
+    fn instruction_grant_hint(&self) -> Option<std::num::NonZeroU64> {
+        None
+    }
     /// Wake a running native backend after the owner publishes a pause.
     fn run_exit_signal(&self) -> Option<Arc<RunExitSignal>> {
         None

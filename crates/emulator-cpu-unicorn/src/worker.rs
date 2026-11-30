@@ -17,6 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::marker::PhantomData;
+use std::num::NonZeroU64;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -66,6 +67,7 @@ pub struct CpuWorker {
     domain_anchor: Cell<Option<DomainAnchor>>,
     reports_worker_writes: bool,
     external_instruction_grants: bool,
+    instruction_grant_hint: Option<NonZeroU64>,
     run_exit: Option<Arc<RunExitSignal>>,
     board_exclusives: bool,
     pending_interrupts: Option<Arc<InterruptPins>>,
@@ -337,6 +339,7 @@ struct Ready {
     domain_response: Receiver<DomainResponse>,
     reports_worker_writes: bool,
     instruction_grants: bool,
+    instruction_grant_hint: Option<NonZeroU64>,
     run_exit: Option<Arc<RunExitSignal>>,
     identity: Identity,
     features: Features,
@@ -435,6 +438,7 @@ fn spawn_engine(
                 domain_anchor: Cell::new(None),
                 reports_worker_writes: ready.reports_worker_writes,
                 external_instruction_grants: ready.instruction_grants,
+                instruction_grant_hint: ready.instruction_grant_hint,
                 run_exit: ready.run_exit,
                 board_exclusives,
                 pending_interrupts,
@@ -1776,6 +1780,7 @@ fn serve(
             domain_response,
             reports_worker_writes: cpu.reports_exclusive_writes(),
             instruction_grants: cpu.supports_instruction_grants(),
+            instruction_grant_hint: cpu.instruction_grant_hint(),
             run_exit: cpu.run_exit_signal(),
             identity: cpu.identity(),
             features: cpu.features(),
@@ -3097,6 +3102,9 @@ impl Cpu for CpuWorker {
         } else {
             self.pending_interrupts.is_some()
         }
+    }
+    fn instruction_grant_hint(&self) -> Option<NonZeroU64> {
+        self.instruction_grant_hint
     }
     fn start_turn(&self, request: Run, turn: RunTurn) -> Result<RunToken, ExecutionError> {
         if !self.supports_instruction_grants() {
