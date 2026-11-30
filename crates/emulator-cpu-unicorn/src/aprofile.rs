@@ -1058,29 +1058,17 @@ impl Execution {
                     room = room.min(available);
                 }
             } else {
-                let mut spin = 0;
-                loop {
-                    let available = turn.credit(retired, block);
-                    if available != 0 {
-                        room = room.min(available);
-                        break;
-                    }
-                    if self
-                        .pause_requested
+                let available = turn.wait_for_credit(retired, block, || {
+                    self.pause_requested
                         .as_ref()
                         .is_some_and(|stop| stop.load(Ordering::Acquire) != 0)
-                    {
-                        self.stopped.set(true);
-                        self.reset();
-                        return self.cpu.stop();
-                    }
-                    if spin == 64 {
-                        std::thread::yield_now();
-                        spin = 0;
-                    }
-                    spin += 1;
-                    std::hint::spin_loop();
+                });
+                if available == 0 {
+                    self.stopped.set(true);
+                    self.reset();
+                    return self.cpu.stop();
                 }
+                room = room.min(available);
             }
         }
         if n > room {

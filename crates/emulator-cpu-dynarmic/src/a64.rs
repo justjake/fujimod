@@ -424,6 +424,7 @@ pub struct Core {
     window_events: RefCell<Option<(Arc<events::WindowEvents>, usize)>>,
     pause: Arc<AtomicU32>,
     barrier: Cell<Option<(unsafe fn(*mut c_void), *mut c_void)>>,
+    turn: RefCell<Option<RunTurn>>,
 }
 
 impl Core {
@@ -492,6 +493,7 @@ impl Core {
             window_events: RefCell::default(),
             pause,
             barrier: Cell::new(None),
+            turn: RefCell::default(),
         })
     }
 
@@ -1023,6 +1025,18 @@ impl Cpu for Core {
         Ok(())
     }
 
+    fn supports_instruction_grants(&self) -> bool {
+        true
+    }
+
+    fn run_with_turn(&self, request: Run, turn: RunTurn) -> Result<Exit, ExecutionError> {
+        turn.join();
+        self.turn.replace(Some(turn));
+        let result = self.run(request);
+        self.turn.borrow_mut().take();
+        result
+    }
+
     fn run(&self, request: Run) -> Result<Exit, ExecutionError> {
         self.state.count.set(0);
         if request.instructions == Some(0) || request.until == Some(request.begin) {
@@ -1037,7 +1051,16 @@ impl Cpu for Core {
         self.state.refresh_write_watches()?;
         self.write_register(Register::Pc, &request.begin.to_le_bytes())?;
         while self.state.count.get() < budget {
-            if self.pause.load(Ordering::Acquire) != 0 {
+            let base = self.state.count.get();
+            let paused = || self.pause.load(Ordering::Acquire) != 0;
+            let credit = if paused() {
+                0
+            } else if let Some(turn) = self.turn.borrow().as_ref() {
+                turn.wait_for_credit(base, 1, paused)
+            } else {
+                budget - base
+            };
+            if credit == 0 {
                 if let Some((callback, data)) = self.barrier.get() {
                     unsafe { callback(data) };
                 }
@@ -1060,12 +1083,11 @@ impl Cpu for Core {
             if self.state.permission_state.replace(permissions) != permissions {
                 self.invalidate_translation()?;
             }
-            let base = self.state.count.get();
             self.state.run_base.set(base);
             let mut result = ffi::Run::default();
             // Admit short grants so foreign-thread pause requests, broadcast
             // TLBI, peer code invalidation and interrupts reach this worker.
-            let grant = (budget - base).min(512);
+            let grant = (budget - base).min(credit).min(512);
             unsafe { ffi::dynarmic_a64_run(self.state.jit(), grant, &mut result) };
             self.state.count.set(base + result.retired);
             match result.reason {
@@ -1506,6 +1528,28 @@ mod tests {
         // retire a prefix of a linked block to reach the exact boundary.
         code(&core, 0x20_0400, &[0x11000400, 0x11000400, 0x17fffffe]);
         assert!(matches!(run(&core, 0x400, 1025), Exit::Stopped));
+        assert_eq!(core.instruction_progress(), Some(1025));
+        assert_eq!(read(&core, Register::X(0)), 684);
+        assert_eq!(read(&core, Register::Pc), 0x408);
+    }
+
+    #[test]
+    fn a_counted_turn_preserves_the_guest_budget_across_credit_changes() {
+        let core = mapped_el1();
+        code(&core, 0x20_0400, &[0x11000400, 0x11000400, 0x17fffffe]);
+        let cohort = Arc::new(RunCohort::default());
+        let result = core
+            .run_with_turn(
+                Run {
+                    begin: 0x400,
+                    instructions: Some(1025),
+                    watchdog_us: 0,
+                    until: None,
+                },
+                cohort.turn(0, 53),
+            )
+            .unwrap();
+        assert!(matches!(result, Exit::Stopped));
         assert_eq!(core.instruction_progress(), Some(1025));
         assert_eq!(read(&core, Register::X(0)), 684);
         assert_eq!(read(&core, Register::Pc), 0x408);
