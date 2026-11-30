@@ -664,6 +664,49 @@ try {
       await touchPage.screenshot({ path: resolve(hoverProof, `${type.name()}-touch.png`) });
       await touchPage.touchscreen.tap(4, 4);
       await touchPage.locator('.catalog-card.on').waitFor({ state: 'detached' });
+      if (sdk) {
+        await touchPage.goto(base + '/docs/fluid-kit/lift/#examples');
+        const demo = touchPage.locator('iframe[title="A message"]');
+        await demo.scrollIntoViewIfNeeded();
+        const frame = demo.contentFrame();
+        await frame.locator('#status[data-state="ready"]').waitFor({ state: 'attached' });
+        const canvas = frame.locator('canvas');
+        const box = await canvas.boundingBox();
+        const element = await canvas.elementHandle();
+        const preview = await element.ownerFrame();
+        assert.ok(box && preview);
+        const sample = (node: Element) => {
+          const canvas = node as HTMLCanvasElement;
+          const gl = canvas.getContext('webgl');
+          if (!gl) throw new Error('Lift preview has no WebGL context');
+          const pixel = new Uint8Array(4);
+          gl.readPixels(8, canvas.height - 9, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+          return pixel[0];
+        };
+        const idleRed = await element.evaluate(sample);
+        assert.ok(idleRed > 50, 'Lift photo backdrop renders');
+        await touchPage.mouse.move(
+          box.x + (box.width * 164) / 440,
+          box.y + (box.height * 152) / 400,
+        );
+        await touchPage.mouse.down();
+        // Idle geometry can stay unchanged for the entire hold; the scrim must appear before up.
+        await preview.waitForFunction(
+          ({ canvas, threshold }) => {
+            const gl = canvas.getContext('webgl');
+            if (!gl) return false;
+            const pixel = new Uint8Array(4);
+            gl.readPixels(8, canvas.height - 9, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+            return pixel[0] < threshold;
+          },
+          {
+            canvas: element as import('playwright').ElementHandle<HTMLCanvasElement>,
+            threshold: idleRed - 12,
+          },
+          { timeout: 5000 },
+        );
+        await touchPage.mouse.up();
+      }
       await touch.close();
       const context = await browser.newContext();
       const preview = await context.newPage();
