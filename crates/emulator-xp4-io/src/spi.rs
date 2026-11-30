@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 
 pub trait Input: Send {
+    fn next_deadline(&self) -> Option<u64> { None }
+    fn advance(&mut self, _tick:u64) {}
     fn exchange(&mut self, bits: u32, tx: u16, tick: u64) -> Result<u16, String>;
     fn checkpoint(&self) -> Result<Checkpoint, String>;
     fn validate_checkpoint(&self, data: &Checkpoint) -> Result<(), String>;
@@ -59,6 +61,7 @@ pub struct DmaExchange {
 }
 pub struct Spi {
     base: u64,
+    panel_run_bit3: bool,
     input: Box<dyn Input>,
     control: u32,
     enable: u32,
@@ -78,6 +81,7 @@ impl Spi {
     pub fn new(base: u64, input: Box<dyn Input>) -> Self {
         Self {
             base,
+            panel_run_bit3: false,
             input,
             control: 0,
             enable: 0,
@@ -188,11 +192,21 @@ impl Spi {
         self.exchange = None;
         Ok(())
     }
+    /// Select the observed GFX panel polling run bit on SPI5 only.
+    pub fn with_gfx_panel_run_bit3(mut self) -> Result<Self, String> {
+        if self.base != 0xfff37000 { return Err("GFX panel run bit requires SPI5".into()); }
+        self.panel_run_bit3 = true;
+        Ok(self
+        )
+    }
+    fn running(&self, enable: u32) -> bool {
+        enable & 2 != 0 || (self.panel_run_bit3 && enable & 8 != 0)
+    }
     fn start(&mut self, cx: &mut Cx<'_>) {
         self.start_at(cx, cx.now());
     }
     fn start_at(&mut self, cx: &mut Cx<'_>, now: u64) {
-        if self.pending.is_some() || self.enable & 2 == 0 {
+        if self.pending.is_some() || !self.running(self.enable) {
             return;
         }
         let Some(word) = self.tx.pop_front() else {
@@ -277,11 +291,11 @@ impl Spi {
                 if value & !0xb != 0 {
                     return Err("XP4 slave SPI is not modeled".into());
                 }
-                if self.pending.is_some() && value & 2 != 0 && value != self.enable {
+                if self.pending.is_some() && self.running(value) && value != self.enable {
                     return Err("XP4 SPI mode change while shifting".into());
                 }
                 self.enable = value;
-                if value & 2 == 0 {
+                if !self.running(value) {
                     self.pending = None;
                     self.tx.clear();
                     self.generation += 1;
@@ -338,6 +352,8 @@ impl Spi {
 #[serde(deny_unknown_fields)]
 struct SpiState<T> {
     base: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    panel_run_bit3: bool,
     input: T,
     control: u32,
     enable: u32,
@@ -361,6 +377,7 @@ impl Spi {
     fn capture<T>(&self, input: T) -> SpiState<T> {
         SpiState {
             base: self.base,
+            panel_run_bit3: self.panel_run_bit3,
             input,
             control: self.control,
             enable: self.enable,
@@ -376,7 +393,7 @@ impl Spi {
     }
 
     fn validate<T>(&self, state: &SpiState<T>) -> Result<(), String> {
-        if state.base != self.base
+        if state.base != self.base || state.panel_run_bit3 != self.panel_run_bit3
             || state.control & !0xffcf != 0
             || state.enable & !0xb != 0
             || state.tx.len() > 8
@@ -384,7 +401,7 @@ impl Spi {
             || state.causes & !1 != 0
             || state.pending.is_some_and(|(_, token, _, bits)| {
                 token != state.generation
-                    || state.enable & 2 == 0
+                    || !self.running(state.enable)
                     || state.divider == 0
                     || bits != (state.control & 15) + 1
             })
@@ -463,8 +480,9 @@ impl Device for Spi {
             }
     }
     fn next_deadline(&self, _now: u64) -> Option<u64> {
-        self.pending.map(|p| p.0)
+        self.pending.map(|p| p.0).into_iter().chain(self.input.next_deadline()).min()
     }
+    fn advance(&mut self, cx: &mut Cx<'_>) { self.input.advance(cx.now()); }
     fn event(&mut self, cx: &mut Cx<'_>, token: u64) {
         let Some((at, generation, tx, bits)) = self.pending else {
             return;
@@ -604,6 +622,30 @@ mod tests {
         assert_eq!(m.next_deadline(32), None);
         assert_eq!(h.records.len(), 1);
         (m.save(), h.records)
+    }
+    #[test]
+    fn gfx_panel_bit3_is_opt_in_for_spi5_and_obeys_pin_and_disabled_controls() {
+        assert!(Spi::new(0xfff36000, Box::new(FixedPin(false))).with_gfx_panel_run_bit3().is_err());
+        for pin in [false, true] {
+            for enabled in [false, true] {
+                let base = 0xfff37000;
+                let mut m = Spi::new(base, Box::new(FixedPin(pin))).with_gfx_panel_run_bit3().unwrap();
+                let mut h = Clock::default();
+                for (o, v) in [(0, 0xcf), (0x10, 18), (4, if enabled { 8 } else { 0 }), (8, 0x1b40)] {
+                    let mut cx = Cx::new(&mut h, 0, 0, 0);
+                    m.write(&mut cx, base + o, 4, v);
+                    assert_eq!(cx.refusal(), None);
+                }
+                if enabled {
+                    assert_eq!(m.next_deadline(0), Some(288));
+                    h.now = 288; m.event(&mut Cx::new(&mut h, 0, 0, 0), 1);
+                    assert_eq!(m.read(&mut Cx::new(&mut h, 0, 0, 0), base + 8, 4), if pin { 0xffff } else { 0 });
+                } else { assert_eq!(m.next_deadline(0), None); assert!(m.rx.is_empty()); }
+            }
+        }
+        let normal = Spi::new(0xfff37000, Box::new(FixedPin(false)));
+        let selected = Spi::new(0xfff37000, Box::new(FixedPin(false))).with_gfx_panel_run_bit3().unwrap();
+        assert!(normal.validate_checkpoint(&selected.checkpoint().unwrap()).is_err());
     }
     #[test]
     fn pin_sampling_fifo_deadlines_and_cancel_ignore_program_state() {

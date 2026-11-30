@@ -29,8 +29,11 @@ pub(crate) fn build(
         storage_strict_backing,
         storage_erased_ranges,
         standalone_dma,
+        xp4_dotlcd,
         storage_dma_routes,
         spi_inputs,
+        gfx_early_bis_peer,
+        gfx_panel_spi_run_bit3,
         control_requests,
         request_acknowledgment_ticks,
         xp4_functional_system_control,
@@ -70,6 +73,7 @@ pub(crate) fn build(
         dmp,
         adc,
         gpio,
+        gpio_pad_readback,
         gpio_base,
         gpio_interrupts,
         temperature,
@@ -81,9 +85,23 @@ pub(crate) fn build(
         checksum_power_spi,
         imaging,
         movdc,
+        gfx_movdc_sparse,
         sd_clocks,
         sd_hosts,
         register_banks,
+        gfx_output_selector,
+        gfx100s_memory_bank_control,
+        gfx100s_imaging_setup_source_initial,
+        xp4_pulse_output_config,
+        xp4_output_config,
+        gfx100s_sensor_output_slots,
+        gfx100s_sensor_command_single_read,
+        gfx100s_audio_port1,
+        gfx100s_audio_port0_reset,
+        gfx100s_e6_geometry,
+        gfx100s_table_upload,
+        gfx100s_frontend_tables,
+        gfx100s_e6_control_initial,
         countdown_timers,
         countdown_dials,
         jpeg_encoder,
@@ -95,6 +113,13 @@ pub(crate) fn build(
         pl011_uarts,
         mali_v61,
         usb_condition,
+        hdmi_input_word,
+        hdmi_control_initial,
+        hdmi_offline_initial,
+        gfx_frontend_reset_ticks,
+        gfx_frontend_context_words,
+        gfx_frontend_74_reset_ticks,
+        gfx_frontend_readback,
         usb,
         usb_phy,
         xpp_boot,
@@ -131,6 +156,9 @@ pub(crate) fn build(
         }
         None => None,
     };
+    if xp4_dotlcd.is_some() && storage_jedec.is_none() {
+        return Err("Dot-LCD requires the XP4 storage DMA".into());
+    }
     if standalone_dma.is_some() && (storage_jedec.is_some() || xpp_storage.is_some()) {
         return Err("Standalone XP4 DMA cannot be combined with a storage controller".into());
     }
@@ -191,6 +219,7 @@ pub(crate) fn build(
             storage_strict_backing,
             storage_erased_ranges,
             storage_dma_audio,
+            xp4_dotlcd,
         )?;
         Some(devices)
     } else if let Some(storage) = xpp_storage {
@@ -476,6 +505,9 @@ pub(crate) fn build(
             .get_or_insert_with(devices::Devices::empty)
             .adc(inputs, sample_ticks)?;
     }
+    if gfx100s_sensor_command_single_read && imaging.is_none() {
+        return Err("GFX sensor single-read needs imaging".into());
+    }
     if let Some((map, timing, read_gate, ibuf)) = imaging {
         // The statistics banks are guest memory when a declared memory
         // region holds them (the boot ROM start keeps its SRAM there).
@@ -486,12 +518,12 @@ pub(crate) fn build(
         });
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .imaging(map, timing, read_gate, ibuf, statistics_in_memory)?;
+            .imaging(map, timing, read_gate, ibuf, statistics_in_memory, gfx100s_sensor_command_single_read)?;
     }
-    if !movdc.is_empty() {
-        devices
-            .get_or_insert_with(devices::Devices::empty)
-            .movdc(movdc)?;
+    if gfx_movdc_sparse {
+        devices.get_or_insert_with(devices::Devices::empty).gfx_movdc_sparse(movdc)?;
+    } else if !movdc.is_empty() {
+        devices.get_or_insert_with(devices::Devices::empty).movdc(movdc)?;
     }
     if let Some((base, irq)) = dmp {
         devices
@@ -507,13 +539,17 @@ pub(crate) fn build(
             video.as_deref(),
         )?;
     }
+    if let Some(initial) = gfx_output_selector {
+        devices.get_or_insert_with(devices::Devices::empty).gfx_output_selector(initial)?;
+    }
     if let Some(inputs) = gpio {
         devices.get_or_insert_with(devices::Devices::empty).gpio(
             gpio_base.unwrap_or(0xfff41000),
             inputs,
             gpio_interrupts,
+            gpio_pad_readback,
         )?;
-    } else if !gpio_interrupts.is_empty() {
+    } else if !gpio_interrupts.is_empty() || gpio_pad_readback.is_some() {
         return Err("GPIO interrupts require GPIO wiring".into());
     }
     if let Some(keys) = xpp_key_lines {
@@ -577,10 +613,21 @@ pub(crate) fn build(
             .get_or_insert_with(devices::Devices::empty)
             .stabilizer_link(config)?;
     }
+    if gfx_panel_spi_run_bit3 && !spi_inputs.iter().any(|(base, _)| *base == 0xfff37000) {
+        return Err("GFX panel SPI5 input is required".into());
+    }
+    if gfx_early_bis_peer.is_some() && !spi_inputs.iter().any(|(base, low)| *base == 0xfff34000 && !*low) {
+        return Err("GFX early BIS requires declared SPI2 fixed-low selection".into());
+    }
+    let mut gfx_early_bis_peer = gfx_early_bis_peer;
     for (base, miso) in spi_inputs {
+        if base == 0xfff34000 && gfx_early_bis_peer.is_some() {
+            devices.get_or_insert_with(devices::Devices::empty).gfx_early_bis_peer(gfx_early_bis_peer.take().unwrap())?;
+            continue;
+        }
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .spi(base, miso)?;
+            .spi_with_panel_option(base, miso, gfx_panel_spi_run_bit3 && base == 0xfff37000)?;
     }
     if let Some(config) = xp4_functional_system_control {
         devices
@@ -602,6 +649,39 @@ pub(crate) fn build(
         devices
             .get_or_insert_with(devices::Devices::empty)
             .sd_clocks(&sd_clocks)?;
+    }
+    if let Some(source_initial) = gfx100s_imaging_setup_source_initial {
+        devices.get_or_insert_with(devices::Devices::empty).gfx100s_imaging_setup(source_initial)?;
+    }
+    if gfx100s_e6_geometry {
+        devices.get_or_insert_with(devices::Devices::empty).gfx100s_e6_geometry()?;
+    }
+    if gfx100s_table_upload {
+        devices.get_or_insert_with(devices::Devices::empty).gfx100s_table_upload()?;
+    }
+    if gfx100s_frontend_tables {
+        devices.get_or_insert_with(devices::Devices::empty).gfx100s_frontend_tables()?;
+    }
+    if let Some(initial) = gfx100s_e6_control_initial {
+        devices.get_or_insert_with(devices::Devices::empty).gfx100s_e6_control(initial)?;
+    }
+    if let Some(reset) = gfx100s_audio_port0_reset {
+        devices.get_or_insert_with(devices::Devices::empty).gfx100s_audio_port0_reset(reset)?;
+    }
+    if let Some((setup, reset)) = gfx100s_audio_port1 {
+        devices.get_or_insert_with(devices::Devices::empty).gfx100s_audio_port1(setup, reset)?;
+    }
+    if gfx100s_sensor_output_slots {
+        devices.get_or_insert_with(devices::Devices::empty).gfx100s_sensor_output_slots()?;
+    }
+    if let Some(config) = xp4_output_config {
+        devices.get_or_insert_with(devices::Devices::empty).output_config(config)?;
+    }
+    if xp4_pulse_output_config {
+        devices.get_or_insert_with(devices::Devices::empty).pulse_output_config()?;
+    }
+    if gfx100s_memory_bank_control {
+        devices.get_or_insert_with(devices::Devices::empty).gfx100s_memory_bank_control()?;
     }
     if !register_banks.is_empty() {
         devices
@@ -654,6 +734,25 @@ pub(crate) fn build(
         devices
             .get_or_insert_with(devices::Devices::empty)
             .mali_v61(options)?;
+    }
+    if gfx_frontend_readback {
+        devices.get_or_insert_with(devices::Devices::empty).gfx_frontend_readback()?;
+    }
+    if let Some(delay) = gfx_frontend_74_reset_ticks { devices.get_or_insert_with(devices::Devices::empty).gfx_frontend_74(delay)?; }
+    if !gfx_frontend_context_words.is_empty() {
+        devices.get_or_insert_with(devices::Devices::empty).gfx_frontend_context(gfx_frontend_context_words)?;
+    }
+    if let Some(value) = gfx_frontend_reset_ticks {
+        devices.get_or_insert_with(devices::Devices::empty).gfx_frontend_reset(value)?;
+    }
+    if let Some(value) = hdmi_offline_initial {
+        devices.get_or_insert_with(devices::Devices::empty).hdmi_offline(value)?;
+    }
+    if let Some(value) = hdmi_control_initial {
+        devices.get_or_insert_with(devices::Devices::empty).hdmi_control(value)?;
+    }
+    if let Some(value) = hdmi_input_word {
+        devices.get_or_insert_with(devices::Devices::empty).hdmi_input(value)?;
     }
     if let Some((base, present)) = usb_condition {
         devices

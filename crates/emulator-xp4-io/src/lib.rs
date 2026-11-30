@@ -12,8 +12,16 @@ pub mod requests;
 pub mod rtc;
 pub mod sd;
 pub mod spi;
+pub mod gfx100s_bis;
 pub mod stabilizer_link;
 pub mod temperature;
+pub mod context_sink;
+pub mod movdc_context;
+pub mod frontend_reset;
+pub mod frontend_readback;
+pub mod hdmi_control;
+pub mod hdmi_offline;
+pub mod hdmi_input;
 pub mod usb_condition;
 pub mod usb_phy;
 

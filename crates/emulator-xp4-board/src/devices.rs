@@ -305,6 +305,7 @@ impl Devices {
         base: u64,
         inputs: [u16; 16],
         interrupts: Vec<fujimod_emulator_devices::parts::gpio::InputIrq>,
+        pad_readback: Option<[u16; 16]>,
     ) -> Result<(), String> {
         let end = base + 0x400;
         let carved: Vec<(u64, u64)> = self
@@ -322,6 +323,7 @@ impl Devices {
             return Err("Overlapping GPIO wiring".into());
         }
         let pins = fujimod_emulator_ip::socionext::gpio::Pins::new(inputs);
+        pins.lock().unwrap().set_pad_readback(pad_readback);
         let id = self.models.len();
         self.models.push(Some(Box::new(
             fujimod_emulator_ip::socionext::gpio::Gpio::new(base, pins.clone())?
@@ -637,6 +639,134 @@ impl Devices {
         self.models.push(Some(Box::new(model)));
         Ok(())
     }
+    pub fn gfx100s_memory_bank_control(&mut self) -> Result<(), String> {
+        use fujimod_emulator_xp4_system::memory_bank_control::{IndexedResumeControl, WORDS};
+        if WORDS.iter().any(|&word| self.windows.iter().any(|&(lo, hi, _)| word < hi && lo < word + 4)) {
+            return Err("Overlapping GFX memory-bank control word".into());
+        }
+        let id = self.models.len();
+        self.windows.extend(WORDS.map(|word| (word, word + 4, id)));
+        self.models.push(Some(Box::new(IndexedResumeControl::default())));
+        Ok(())
+    }
+    pub fn gfx_output_selector(&mut self, initial: u32) -> Result<(), String> {
+        use fujimod_emulator_xp4_system::output_selector::{OutputSelector, ADDRESS};
+        if self.windows.iter().any(|&(lo, hi, _)| ADDRESS < hi && lo < ADDRESS + 4) {
+            return Err("Overlapping output selector".into());
+        }
+        let id = self.models.len();
+        self.models.push(Some(Box::new(OutputSelector::new(initial))));
+        self.windows.push((ADDRESS, ADDRESS + 4, id));
+        Ok(())
+    }
+    pub fn gfx100s_e6_geometry(&mut self) -> Result<(), String> {
+        use crate::gfx100s_e6_geometry::{E6Geometry, WORDS};
+        if WORDS.iter().any(|&address| {
+            self.windows.iter().any(|&(lo, hi, _)| address < hi && lo < address + 4)
+        }) {
+            return Err("Overlapping GFX100S E6 geometry word".into());
+        }
+        let id = self.models.len();
+        self.models.push(Some(Box::new(E6Geometry::default())));
+        self.windows.extend(WORDS.map(|word| (word, word + 4, id)));
+        Ok(())
+    }
+
+    pub fn gfx100s_table_upload(&mut self) -> Result<(), String> {
+        use crate::gfx100s_table_upload::{TableUpload, WINDOWS};
+        if WINDOWS.iter().any(|&(first, end)| {
+            self.windows.iter().any(|&(lo, hi, _)| first < hi && lo < end)
+        }) {
+            return Err("Overlapping GFX100S table upload window".into());
+        }
+        let id = self.models.len();
+        self.models.push(Some(Box::new(TableUpload::default())));
+        self.windows.extend(WINDOWS.map(|(first, end)| (first, end, id)));
+        Ok(())
+    }
+
+    pub fn gfx100s_frontend_tables(&mut self) -> Result<(), String> {
+        use crate::gfx100s_table_upload::{FrontendTables, FRONTEND_WINDOWS};
+        if FRONTEND_WINDOWS.iter().any(|&(start, end)| {
+            self.windows.iter().any(|&(lo, hi, _)| start < hi && lo < end)
+        }) {
+            return Err("Overlapping GFX100S frontend table window".into());
+        }
+        let id = self.models.len();
+        self.models.push(Some(Box::new(FrontendTables::default())));
+        self.windows.extend(FRONTEND_WINDOWS.map(|(start, end)| (start, end, id)));
+        Ok(())
+    }
+
+    pub fn gfx100s_e6_control(&mut self, initial: u32) -> Result<(), String> {
+        use crate::gfx100s_e6_control::{E6Control, WORD};
+        if self.windows.iter().any(|&(lo, hi, _)| WORD < hi && lo < WORD + 4) {
+            return Err("Overlapping GFX100S E6 control word".into());
+        }
+        let id = self.models.len();
+        self.models.push(Some(Box::new(E6Control::new(initial))));
+        self.windows.push((WORD, WORD + 4, id));
+        Ok(())
+    }
+
+    pub fn gfx100s_audio_port0_reset(&mut self, config: crate::audio_reset::AudioResetConfig) -> Result<(), String> {
+        use crate::audio_reset::{AudioReset, ADDRESSES};
+        let word = ADDRESSES[0];
+        if self.windows.iter().any(|&(lo, hi, _)| word < hi && lo < word + 4) {
+            return Err("Overlapping GFX audio port 0 reset".into());
+        }
+        let model = AudioReset::new(config)?;
+        let id = self.models.len();
+        self.windows.push((word, word + 4, id));
+        self.models.push(Some(Box::new(model)));
+        Ok(())
+    }
+    pub fn gfx100s_audio_port1(&mut self, config: crate::audio_port1_setup::AudioPort1SetupConfig, reset: crate::audio_reset::AudioResetConfig) -> Result<(), String> {
+        use crate::audio_port1_setup::{AudioPort1Setup, SETUP_WORDS};
+        use crate::audio_reset::ADDRESSES;
+        let words = SETUP_WORDS.into_iter().chain([ADDRESSES[1]]);
+        if words.clone().any(|word| self.windows.iter().any(|&(lo, hi, _)| word < hi && lo < word + 4)) {
+            return Err("Overlapping GFX audio port 1 word".into());
+        }
+        let model = AudioPort1Setup::new(config, reset)?;
+        let id = self.models.len();
+        self.windows.extend(words.map(|word| (word, word + 4, id)));
+        self.models.push(Some(Box::new(model)));
+        Ok(())
+    }
+    pub fn gfx100s_sensor_output_slots(&mut self) -> Result<(), String> {
+        use crate::gfx100s_sensor_output_slots::{windows, SensorOutputSlots};
+        let ranges = windows();
+        if ranges.iter().any(|&(start, end)| self.windows.iter().any(|&(lo, hi, _)| start < hi && lo < end)) {
+            return Err("Overlapping GFX sensor output slots".into());
+        }
+        let id = self.models.len();
+        self.windows.extend(ranges.into_iter().map(|(start, end)| (start, end, id)));
+        self.models.push(Some(Box::new(SensorOutputSlots::default())));
+        Ok(())
+    }
+    pub fn gfx100s_imaging_setup(&mut self, source_initial: u32) -> Result<(), String> {
+        use fujimod_emulator_xp4_system::imaging_setup::{ImagingSetup, WORDS};
+        if WORDS.iter().any(|&word| self.windows.iter().any(|&(lo, hi, _)| word < hi && lo < word + 4)) {
+            return Err("Overlapping GFX imaging setup word".into());
+        }
+        let model = ImagingSetup::new(source_initial)?;
+        let id = self.models.len();
+        self.windows.extend(WORDS.map(|word| (word, word + 4, id)));
+        self.models.push(Some(Box::new(model)));
+        Ok(())
+    }
+    pub fn pulse_output_config(&mut self) -> Result<(), String> {
+        use crate::pulse_output_config::{BASE, END, PulseOutputConfig};
+        let windows = [(BASE, BASE + 4), (BASE + 0x10, BASE + 0x50), (BASE + 0x100, END)];
+        if windows.iter().any(|&(start, end)| self.windows.iter().any(|&(lo, hi, _)| start < hi && lo < end)) {
+            return Err("Overlapping XP4 pulse-output configuration".into());
+        }
+        let id = self.models.len();
+        self.windows.extend(windows.into_iter().map(|(start, end)| (start, end, id)));
+        self.models.push(Some(Box::new(PulseOutputConfig::default())));
+        Ok(())
+    }
     pub fn register_banks(&mut self, windows: Vec<(u64, u64)>) -> Result<(), String> {
         if windows
             .iter()
@@ -882,6 +1012,67 @@ impl Devices {
         self.models.push(Some(Box::new(model)));
         Ok(())
     }
+    pub fn output_config(&mut self, config: crate::output_config::OutputConfigDefinition) -> Result<(), String> {
+        let base = crate::output_config::BASE;
+        if self.windows.iter().any(|&(lo,hi,_)| base < hi && lo < base+24) {return Err("Overlapping XP4 output configuration wiring".into());}
+        let model = crate::output_config::OutputConfig::new(config)?;
+        let id = self.models.len(); self.models.push(Some(Box::new(model))); self.windows.push((base,base+24,id)); Ok(())
+    }
+    pub fn gfx_frontend_readback(&mut self) -> Result<(),String> {
+        let lo=fujimod_emulator_xp4_io::frontend_readback::BASE;let hi=lo+8;
+        if self.windows.iter().any(|&(a,b,_)|lo<b && a<hi) {return Err("Overlapping GFX frontend readback".into());}
+        let id=self.models.len();self.windows.push((lo,hi,id));self.models.push(Some(Box::new(fujimod_emulator_xp4_io::frontend_readback::FrontendReadback::new())));Ok(())
+    }
+    pub fn gfx_frontend_74(&mut self, delay:u64)->Result<(),String> {
+        use crate::imaging_frontend_74::{BASE,STATUS,ImagingFrontend74};
+        let words=[BASE,STATUS];
+        if words.iter().any(|&lo| self.windows.iter().any(|&(a,b,_)|lo<b && a<lo+4)) {return Err("Overlapping GFX frontend 74".into());}
+        let model=ImagingFrontend74::new(delay)?;let id=self.models.len();
+        self.windows.extend(words.into_iter().map(|lo|(lo,lo+4,id)));self.models.push(Some(Box::new(model)));Ok(())
+    }
+    pub fn gfx_frontend_context(&mut self, addresses:Vec<u64>) -> Result<(),String> {
+        if addresses.iter().any(|&a| !(0xfff50008..0xfff51000).contains(&a)) {return Err("Invalid GFX frontend context word".into());}
+        let model=fujimod_emulator_xp4_io::context_sink::ContextSink::new(&addresses)?;
+        let ranges=model.ranges();
+        if ranges.iter().any(|&(lo,hi)| self.windows.iter().any(|&(a,b,_)| lo<b && a<hi)) {return Err("Overlapping GFX frontend context".into());}
+        let id=self.models.len(); self.windows.extend(ranges.into_iter().map(|(lo,hi)|(lo,hi,id)));self.models.push(Some(Box::new(model)));Ok(())
+    }
+    pub fn gfx_frontend_reset(&mut self, delay:u64) -> Result<(),String> {
+        let base=fujimod_emulator_xp4_io::frontend_reset::ADDRESS;
+        if self.windows.iter().any(|&(lo,hi,_)| base<hi && lo<base+4) {return Err("Overlapping GFX frontend reset".into());}
+        let id=self.models.len(); self.windows.push((base,base+4,id));
+        self.models.push(Some(Box::new(fujimod_emulator_xp4_io::frontend_reset::FrontendReset::new(delay)))); Ok(())
+    }
+    pub fn hdmi_offline(&mut self, initial: u32) -> Result<(), String> {
+        let (lo, hi) = (0xfff7b000, 0xfff7c000);
+        if self.windows.iter().any(|&(a, b, _)| lo < b && a < hi) {
+            return Err("Overlapping XP4 HDMI disconnected window".into());
+        }
+        let id = self.models.len();
+        self.windows.push((lo, hi, id));
+        self.models.push(Some(Box::new(fujimod_emulator_xp4_io::hdmi_offline::HdmiOffline::new(initial))));
+        Ok(())
+    }
+    pub fn hdmi_control(&mut self, initial: u32) -> Result<(), String> {
+        use fujimod_emulator_xp4_io::hdmi_control::{HdmiControl, ADDRESS};
+        if self.windows.iter().any(|&(lo, hi, _)| ADDRESS < hi && lo < ADDRESS + 4) {
+            return Err("Overlapping XP4 HDMI control".into());
+        }
+        let id = self.models.len();
+        self.windows.push((ADDRESS, ADDRESS + 4, id));
+        self.models.push(Some(Box::new(HdmiControl::new(initial))));
+        Ok(())
+    }
+    pub fn hdmi_input(&mut self, value: u32) -> Result<(), String> {
+        use fujimod_emulator_xp4_io::hdmi_input::{HdmiInput, ADDRESS};
+        if self.windows.iter().any(|&(lo, hi, _)| ADDRESS < hi && lo < ADDRESS + 4) {
+            return Err("Overlapping XP4 HDMI input".into());
+        }
+        let id = self.models.len();
+        self.windows.push((ADDRESS, ADDRESS + 4, id));
+        self.models.push(Some(Box::new(HdmiInput(value))));
+        Ok(())
+    }
     pub fn usb_condition(&mut self, base: u64, present: bool) -> Result<(), String> {
         if self
             .windows
@@ -896,6 +1087,28 @@ impl Devices {
         self.windows.push((base, base + 4, id));
         self.models.push(Some(Box::new(model)));
         Ok(())
+    }
+    pub fn gfx_movdc_sparse(&mut self, outputs: Vec<(u64,u32,u64,u64,u8)>) -> Result<(),String> {
+        use fujimod_emulator_xp4_display::movdc::Movdc;
+        use fujimod_emulator_xp4_io::movdc_context::MovdcContext;
+        if outputs.len()!=2 || outputs[0].0!=0xfff72000 || outputs[1].0!=0xfff73000 || outputs[0].1!=107 || outputs[1].1!=108 || outputs.iter().any(|&(_,_,reset,period,_)|reset!=8 || period!=1_000_000) || outputs[0].4!=outputs[1].4 {
+            return Err("GFX MOVDC requires both explicit processed-input scenarios".into());
+        }
+        let functional=[0u64,4,8,0x18,0xc0,0xc4,0xc8,0xcc,0xd0,0xd4,0xd8,0xdc];
+        let mut observed=Vec::new();
+        for base in [0xfff72000u64,0xfff73000] {
+            observed.extend([0x0cu64,0x10,0x14,0x1c,0x20,0x24,0x28,0x2c,0x30,0x34,0x38].map(|o|base+o));
+            observed.extend((0x40u64..=0xb8).step_by(4).map(|o|base+o));
+            observed.extend([0xe4u64,0x100,0x104].map(|o|base+o));
+        }
+        let sink=MovdcContext::new(&observed)?;let sink_ranges=sink.ranges();
+        let mut ranges=sink_ranges.clone();for (base,_,_,_,_) in &outputs {ranges.extend(functional.map(|o|(base+o,base+o+4)));}
+        if ranges.iter().any(|&(lo,hi)|self.windows.iter().any(|&(a,b,_)|lo<b&&a<hi)) {return Err("Overlapping GFX sparse MOVDC".into());}
+        for (base,irq,reset,period,luma) in outputs {
+            let model=Movdc::new(base,irq,reset,period,luma)?;let id=self.models.len();
+            self.windows.extend(functional.map(|o|(base+o,base+o+4,id)));self.models.push(Some(Box::new(model)));
+        }
+        let id=self.models.len();self.windows.extend(sink_ranges.into_iter().map(|(lo,hi)|(lo,hi,id)));self.models.push(Some(Box::new(sink)));Ok(())
     }
     pub fn movdc(&mut self, outputs: Vec<(u64, u32, u64, u64, u8)>) -> Result<(), String> {
         for (base, irq, reset, period, luma) in outputs {
@@ -921,6 +1134,7 @@ impl Devices {
         read_gate: (u16, u8),
         ibuf: Option<(u64, u32, u64, u64, u64, String)>,
         statistics_in_memory: bool,
+        gfx100s_single_read: bool,
     ) -> Result<(), String> {
         use fujimod_emulator_sensor_input::{sensor, slvs};
         let (command_base, receiver_base, normal_irqs, error_irqs, timing_irqs, raw_dma_irqs) = map;
@@ -958,6 +1172,7 @@ impl Devices {
         );
         let command = sensor::Command::new(command_base, sensor.clone(), command_ticks)?
             .with_retained_words();
+        let command = if gfx100s_single_read { command.with_gfx100s_single_read() } else { command };
         let mut receiver = slvs::Receiver::new(
             sensor,
             slvs::Wiring {
@@ -1201,13 +1416,22 @@ impl Devices {
         self.spi_input(base, Box::new(link))
     }
     pub fn spi(&mut self, base: u64, miso: bool) -> Result<(), String> {
-        self.spi_input(base, Box::new(fujimod_emulator_xp4_io::spi::FixedPin(miso)))
+        self.spi_with_panel_option(base, miso, false)
+    }
+    pub fn gfx_early_bis_peer(&mut self, config: fujimod_emulator_xp4_io::gfx100s_bis::BoardConfig) -> Result<(), String> {
+        self.spi_input_option(0xfff34000, Box::new(config.open()?), false)
+    }
+    pub fn spi_with_panel_option(&mut self, base: u64, miso: bool, panel: bool) -> Result<(), String> {
+        self.spi_input_option(base, Box::new(fujimod_emulator_xp4_io::spi::FixedPin(miso)), panel)
     }
     fn spi_input(
         &mut self,
         base: u64,
         input: Box<dyn fujimod_emulator_xp4_io::spi::Input>,
     ) -> Result<(), String> {
+        self.spi_input_option(base, input, false)
+    }
+    fn spi_input_option(&mut self, base: u64, input: Box<dyn fujimod_emulator_xp4_io::spi::Input>, panel: bool) -> Result<(), String> {
         if !(0xfff32000..=0xfff38000).contains(&base)
             || base & 0xfff != 0
             || self
@@ -1218,7 +1442,9 @@ impl Devices {
             return Err("Invalid or duplicate XP4 SPI controller".into());
         }
         // The MMIO model and the DMA engine's link share one controller.
-        let spi = Arc::new(Mutex::new(Spi::new(base, input)));
+        let mut spi = Spi::new(base, input);
+        if panel { spi = spi.with_gfx_panel_run_bit3()?; }
+        let spi = Arc::new(Mutex::new(spi));
         let data_register = spi
             .lock()
             .map_err(|_| "XP4 SPI lock poisoned")?
@@ -1272,6 +1498,7 @@ impl Devices {
         strict_backing: bool,
         erased_ranges: Vec<storage::ErasedRange>,
         audio: Option<storage::AudioPacing>,
+        panel: Option<fujimod_emulator_xp4_storage::dotlcd::Config>,
     ) -> Result<Self, String> {
         let routes: [u32; 16] = routes
             .try_into()
@@ -1315,6 +1542,8 @@ impl Devices {
         let mut dma = DmaController::new(port.clone(), routes)
             .with_audio(audio)?
             .with_serial_links(serial_links.clone());
+        let panel = panel.map(fujimod_emulator_xp4_storage::dotlcd::DotLcd::new).transpose()?;
+        if let Some(model) = &panel { dma = dma.with_panel(model.shared.clone()); }
         if let Some(input) = receiver_input {
             if input.address < 0xff000000 {
                 return Err("Discovery transmit receiver requires a peripheral destination".into());
@@ -1352,6 +1581,15 @@ impl Devices {
             carved: Vec::new(),
             serial_links,
         };
+        if let Some(panel) = panel {
+            if [(0xfff30000, 0xfff300a4), (0xfff310a0, 0xfff310a4)].iter()
+                .any(|&(start, end)| devices.windows.iter().any(|&(lo, hi, _)| start < hi && lo < end)) {
+                return Err("Overlapping XP4 dot-LCD wiring".into());
+            }
+            let id = devices.models.len();
+            devices.models.push(Some(Box::new(panel)));
+            devices.windows.extend([(0xfff30000, 0xfff300a4, id), (0xfff310a0, 0xfff310a4, id)]);
+        }
         if let Some(pad) = pad {
             if devices
                 .windows
@@ -2063,7 +2301,7 @@ mod imaging_admission_tests {
             let mut devices = Devices::empty();
             assert!(
                 devices
-                    .imaging(map(raw_dma), (100, 50, 10, 8), (0x59, 4), None, false)
+                    .imaging(map(raw_dma), (100, 50, 10, 8), (0x59, 4), None, false, false)
                     .is_err()
             );
             assert!(devices.models.is_empty() && devices.windows.is_empty());
@@ -2071,7 +2309,7 @@ mod imaging_admission_tests {
         for raw_dma in [None, Some(vec![97, 98])] {
             let mut devices = Devices::empty();
             devices
-                .imaging(map(raw_dma), (100, 50, 10, 8), (0x59, 4), None, false)
+                .imaging(map(raw_dma), (100, 50, 10, 8), (0x59, 4), None, false, false)
                 .unwrap();
             assert_eq!(devices.windows.len(), 2);
         }

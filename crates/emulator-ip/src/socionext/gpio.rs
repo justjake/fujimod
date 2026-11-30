@@ -36,6 +36,8 @@ pub struct Pins {
     regs: [[u32; 8]; 16],
     inputs: [u16; 16],
     changes: [[u64; 16]; 16],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pad_readback: Option<[u16; 16]>,
     /// Peer-driven input changes not yet applied, in tick order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending: Vec<InputChange>,
@@ -50,9 +52,13 @@ impl Pins {
             regs: [[0; 8]; 16],
             inputs,
             changes: [[0; 16]; 16],
+            pad_readback: None,
             pending: Vec::new(),
             watchers: Vec::new(),
         }))
+    }
+    pub fn set_pad_readback(&mut self, masks: Option<[u16; 16]>) {
+        self.pad_readback = masks;
     }
     /// Connects a peer that follows output changes.
     pub fn watch(&mut self, watcher: SharedWatcher) {
@@ -241,7 +247,10 @@ impl Device for Gpio {
         }
         self.settle(cx);
         let pins = self.pins.lock().unwrap();
-        if r == 5 {
+        if r == 0 && let Some(masks) = pins.pad_readback {
+            let inputs = u32::from(masks[p]) & !pins.regs[p][1];
+            u64::from((pins.regs[p][0] & !inputs) | (u32::from(pins.inputs[p]) & inputs))
+        } else if r == 5 {
             u64::from(pins.inputs[p])
         } else {
             u64::from(pins.regs[p][r])
@@ -334,6 +343,9 @@ impl Device for Gpio {
         saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
     ) -> Result<(), String> {
         let (base, pins, previous): (u64, Pins, Vec<bool>) = saved.decode(self.name())?;
+        if pins.pad_readback != self.pins.lock().map_err(|_| "GPIO pins poisoned")?.pad_readback {
+            return Err("GPIO input pad readback wiring differs".into());
+        }
         if base != self.base {
             return Err("GPIO checkpoint base differs".into());
         }
@@ -368,6 +380,30 @@ impl Device for Gpio {
 mod tests {
     use super::*;
     use fujimod_emulator_devices::test_host::{TestHost, read, write};
+    #[test]
+    fn configured_input_pads_follow_the_external_level_only_in_input_direction() {
+        let base = 0xfff41000;
+        let port = base + 10 * 64;
+        let mut levels = [0; 16];
+        levels[10] = 0x111;
+        let pins = Pins::new(levels);
+        let mut gpio = Gpio::new(base, pins.clone()).unwrap();
+        let old = gpio.checkpoint().unwrap();
+        let mut masks = [0; 16];
+        masks[10] = 0x110;
+        pins.lock().unwrap().set_pad_readback(Some(masks));
+        let mut host = TestHost::new();
+        assert_eq!(read(&mut gpio, &mut host, port), 0x110);
+        write(&mut gpio, &mut host, port + 4, 0x00100010);
+        assert_eq!(read(&mut gpio, &mut host, port), 0x100);
+        write(&mut gpio, &mut host, port, 0x00100010);
+        assert_eq!(read(&mut gpio, &mut host, port), 0x110);
+        assert_eq!(read(&mut gpio, &mut host, port + 20), 0x111);
+        assert!(gpio.validate_checkpoint(&old).is_err());
+        let saved = gpio.checkpoint().unwrap();
+        gpio.restore_checkpoint(&saved).unwrap();
+    }
+
     #[test]
     fn relocated_masks_input_status_and_checkpoints_preserve_shared_peer_handles() {
         for base in [0x10000, 0xfff0c000, 0xfff41000] {

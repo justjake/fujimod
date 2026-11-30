@@ -58,6 +58,16 @@ pub struct StagedConfig {
     pub commit_value: u16,
     pub valid_mask: u16,
     pub retained_valid_mask: u16,
+    /// Optional subset of stored words required for retained validity.
+    /// Omission preserves the legacy requirement for every stored word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_commit_registers: Option<Vec<u8>>,
+    /// Permit reading each staging half only after it has been written.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub staged_readback: bool,
+    /// Permit an unchanged retained-valid control write with no fresh group writes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retained_idempotent_write: bool,
     pub strobe: StrobeWindow,
     pub initial_control: u16,
     pub initial_seconds: u32,
@@ -116,8 +126,13 @@ pub struct StagedClock {
     pub counter: Counter,
     staged: u32,
     halves: u8,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    staged_written: u8,
     committed: bool,
     control_written: u16,
+}
+fn is_zero(value: &u8) -> bool {
+    *value == 0
 }
 impl StagedClock {
     pub fn new(config: StagedConfig) -> Result<Self, String> {
@@ -128,6 +143,7 @@ impl StagedClock {
             config,
             staged: 0,
             halves: 0,
+            staged_written: 0,
             committed: false,
             control_written,
         })
@@ -154,8 +170,12 @@ impl StagedClock {
             Ok(self.counter.counter(tick)? as u16)
         } else if register == c.read_high {
             Ok((self.counter.counter(tick)? >> 16) as u16)
+        } else if c.staged_readback && register == c.stage_low && self.staged_written & 1 != 0 {
+            Ok(self.staged as u16)
+        } else if c.staged_readback && register == c.stage_high && self.staged_written & 2 != 0 {
+            Ok((self.staged >> 16) as u16)
         } else {
-            Err("Staged RTC staging-register readback is not modeled".into())
+            Err("Staged RTC staging-register readback is not modeled or not yet written".into())
         }
     }
     pub fn write(&mut self, register: u8, value: u16, tick: u64) -> Result<(), String> {
@@ -163,9 +183,15 @@ impl StagedClock {
         if register == c.stage_low {
             self.staged = self.staged & 0xffff0000 | u32::from(value);
             self.halves |= 1;
+            if c.staged_readback {
+                self.staged_written |= 1;
+            }
         } else if register == c.stage_high {
             self.staged = self.staged & 0xffff | u32::from(value) << 16;
             self.halves |= 2;
+            if c.staged_readback {
+                self.staged_written |= 2;
+            }
         } else if register == c.control
             && value == c.commit_value | (self.control_written & c.retained_valid_mask)
         {
@@ -187,6 +213,9 @@ impl StagedClock {
     pub fn retained_control_value(&self) -> u16 {
         self.config.valid_mask | self.config.retained_valid_mask
     }
+    pub fn retained_already_valid(&self) -> bool {
+        self.committed && self.control_written == self.retained_control_value()
+    }
     pub fn commit_retained(&mut self, value: u16, tick: u64) -> Result<(), String> {
         let elapsed = tick
             .checked_sub(self.counter.anchor)
@@ -206,6 +235,12 @@ impl StagedClock {
         if self.config != current.config
             || self.counter.ticks_per_second != self.config.ticks_per_second
             || self.halves > 3
+            || self.staged_written > 3
+            || (!self.config.staged_readback && self.staged_written != 0)
+            || (self.config.staged_readback
+                && (self.halves & !self.staged_written != 0
+                    || (self.staged_written & 1 == 0 && self.staged as u16 != 0)
+                    || (self.staged_written & 2 == 0 && (self.staged >> 16) != 0)))
             || self.counter.running != self.committed
             || (!self.committed && self.control_written != self.config.initial_control)
             || (self.committed
@@ -235,6 +270,9 @@ mod tests {
             commit_value: 0x202,
             valid_mask: 2,
             retained_valid_mask: 1,
+            retained_commit_registers: None,
+            staged_readback: false,
+            retained_idempotent_write: false,
             strobe: StrobeWindow {
                 mask: 0x200,
                 set_through_ticks: 2,
@@ -297,6 +335,48 @@ mod tests {
             resumed
                 .validate_restore(&StagedClock::new(other).unwrap())
                 .is_err()
+        );
+    }
+    #[test]
+    fn optional_staged_readback_requires_writes_and_survives_commit_and_restore() {
+        let mut cfg = config();
+        cfg.staged_readback = true;
+        let mut clock = StagedClock::new(cfg.clone()).unwrap();
+        assert!(clock.read(103, 0).is_err());
+        assert!(clock.read(104, 0).is_err());
+        clock.write(103, 0x2280, 0).unwrap();
+        assert_eq!(clock.read(103, 0).unwrap(), 0x2280);
+        assert!(clock.read(104, 0).is_err());
+        clock.write(104, 0x2781, 0).unwrap();
+        clock.write(100, 0x202, 10).unwrap();
+        assert_eq!(clock.read(103, 50).unwrap(), 0x2280);
+        assert_eq!(clock.read(104, 50).unwrap(), 0x2781);
+        assert_eq!(clock.read(101, 50).unwrap(), 0x2284);
+        let saved = serde_json::to_value(&clock).unwrap();
+        let mut resumed: StagedClock = serde_json::from_value(saved.clone()).unwrap();
+        resumed.validate_restore(&clock).unwrap();
+        resumed.write(103, 0, 50).unwrap();
+        assert_eq!(resumed.read(103, 50).unwrap(), 0);
+        assert_eq!(resumed.read(104, 50).unwrap(), 0x2781);
+        let mut bad = saved.clone();
+        bad["staged_written"] = 4.into();
+        let invalid: StagedClock = serde_json::from_value(bad).unwrap();
+        assert!(invalid.validate_restore(&clock).is_err());
+        let mut wrong = cfg;
+        wrong.staged_readback = false;
+        assert!(
+            clock
+                .validate_restore(&StagedClock::new(wrong).unwrap())
+                .is_err()
+        );
+        let mut old = StagedClock::new(config()).unwrap();
+        old.write(103, 0x2280, 0).unwrap();
+        assert!(old.read(103, 0).is_err());
+        assert!(
+            serde_json::to_value(old)
+                .unwrap()
+                .get("staged_written")
+                .is_none()
         );
     }
     #[test]

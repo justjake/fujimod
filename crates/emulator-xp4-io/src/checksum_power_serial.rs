@@ -78,6 +78,20 @@ impl ChecksumPowerSerial {
                     .into(),
             );
         }
+        if let Some(group) = rtc
+            .as_ref()
+            .and_then(|r| r.retained_commit_registers.as_ref())
+        {
+            let selected: BTreeSet<_> = group.iter().copied().collect();
+            if selected.is_empty()
+                || selected.len() != group.len()
+                || !selected.is_subset(&retained)
+            {
+                return Err(
+                    "Retained commit group requires unique declared stored registers".into(),
+                );
+            }
+        }
         let rtc = rtc.map(StagedClock::new).transpose()?;
         Ok(Self {
             pins,
@@ -185,13 +199,25 @@ impl Input for ChecksumPowerSerial {
                     let value = u16::from_be_bytes([s.frame[1], s.frame[2]]);
                     if let Some(rtc) = s.rtc.as_mut().filter(|r| r.config.owns(register)) {
                         if register == rtc.config.control && value == rtc.retained_control_value() {
-                            if s.retained_registers.is_empty()
-                                || s.retained_written != s.retained_registers
+                            let group: BTreeSet<u8> = rtc
+                                .config
+                                .retained_commit_registers
+                                .as_ref()
+                                .map(|v| v.iter().copied().collect())
+                                .unwrap_or_else(|| s.retained_registers.clone());
+                            let fresh = group.intersection(&s.retained_written).count();
+                            let idempotent = rtc.config.retained_idempotent_write
+                                && fresh == 0
+                                && rtc.retained_already_valid();
+                            if group.is_empty()
+                                || (!group.is_subset(&s.retained_written) && !idempotent)
                             {
                                 return Err("Retained control commit requires fresh writes to every declared word".into());
                             }
                             rtc.commit_retained(value, tick)?;
-                            s.retained_written.clear();
+                            for register in group {
+                                s.retained_written.remove(&register);
+                            }
                         } else {
                             rtc.write(register, value, tick)?;
                         }
@@ -453,6 +479,170 @@ mod tests {
     }
 
     #[test]
+    fn retained_commit_subset_uses_fresh_group_writes_and_preserves_other_registers() {
+        fn packet(register: u8, write: bool, value: u16) -> [u16; 4] {
+            let h = u16::from(register) | if write { 128 } else { 0 };
+            let a = value >> 8;
+            let b = value & 255;
+            [h, a, b, !(h + a + b) & 255]
+        }
+        fn transfer(
+            peer: &mut ChecksumPowerSerial,
+            bytes: [u16; 4],
+            tick: u64,
+        ) -> Result<Vec<u16>, String> {
+            bytes
+                .into_iter()
+                .map(|b| peer.exchange(8, b, tick))
+                .collect()
+        }
+        let rtc = StagedConfig {
+            control: 39,
+            read_low: 101,
+            read_high: 102,
+            stage_low: 103,
+            stage_high: 104,
+            commit_value: 0x202,
+            valid_mask: 2,
+            retained_valid_mask: 1,
+            retained_commit_registers: Some(vec![31, 32, 33, 34]),
+            staged_readback: true,
+            retained_idempotent_write: true,
+            strobe: crate::rtc::StrobeWindow {
+                mask: 0x200,
+                set_through_ticks: 2,
+                clear_from_ticks: 5,
+            },
+            initial_control: 0,
+            initial_seconds: 0,
+            ticks_per_second: 10,
+        };
+        let pins = Pins::new([0; 16]);
+        let mut gpio = Gpio::new(BASE, pins.clone()).unwrap();
+        let regs = vec![2, 17, 18, 31, 32, 33, 34];
+        for bad in [vec![], vec![31, 31], vec![31, 19], vec![128]] {
+            let mut invalid = rtc.clone();
+            invalid.retained_commit_registers = Some(bad);
+            assert!(
+                ChecksumPowerSerial::new(
+                    pins.clone(),
+                    12,
+                    5,
+                    true,
+                    false,
+                    BTreeMap::new(),
+                    vec![],
+                    Some(invalid),
+                    regs.clone()
+                )
+                .is_err()
+            );
+        }
+        let mut peer = ChecksumPowerSerial::new(
+            pins.clone(),
+            12,
+            5,
+            true,
+            false,
+            BTreeMap::new(),
+            vec![],
+            Some(rtc.clone()),
+            regs.clone(),
+        )
+        .unwrap();
+        select(&mut gpio, true);
+        for (r, v) in [
+            (2, 0x1234),
+            (31, 0),
+            (32, 1),
+            (33, 2),
+            (17, 0x9876),
+            (18, 0xabcd),
+        ] {
+            transfer(&mut peer, packet(r, true, v), 0).unwrap();
+            let reply = transfer(&mut peer, packet(r, false, 0), 0).unwrap();
+            assert_eq!((reply[1] << 8) | reply[2], v);
+        }
+        // A calendar load is independent of stored-register writes.
+        transfer(&mut peer, packet(103, true, 0x1234), 0).unwrap();
+        transfer(&mut peer, packet(104, true, 0), 0).unwrap();
+        transfer(&mut peer, packet(39, true, 0x202), 0).unwrap();
+        let low = transfer(&mut peer, packet(103, false, 0), 40).unwrap();
+        let high = transfer(&mut peer, packet(104, false, 0), 40).unwrap();
+        let running = transfer(&mut peer, packet(101, false, 0), 40).unwrap();
+        assert_eq!((low[1] << 8) | low[2], 0x1234);
+        assert_eq!((high[1] << 8) | high[2], 0);
+        assert_eq!((running[1] << 8) | running[2], 0x1238);
+        let before = peer.save();
+        assert!(transfer(&mut peer, packet(39, true, 3), 5).is_err());
+        select(&mut gpio, false);
+        select(&mut gpio, true);
+        transfer(&mut peer, packet(34, true, 3), 5).unwrap();
+        let ready = peer.save();
+        transfer(&mut peer, packet(39, true, 3), 5).unwrap();
+        assert_eq!(
+            peer.save()["retained_written"],
+            serde_json::json!([2, 17, 18])
+        );
+        let stable_after_commit = peer.save();
+        assert_eq!(packet(39, true, 3), [0xa7, 0, 3, 0x55]);
+        transfer(&mut peer, packet(39, true, 3), 6).unwrap();
+        assert_eq!(peer.save()["rtc"], stable_after_commit["rtc"]);
+        assert_eq!(
+            peer.save()["retained_written"],
+            stable_after_commit["retained_written"]
+        );
+        let committed = peer.save();
+        peer.restore(&committed).unwrap();
+        transfer(&mut peer, packet(39, true, 3), 7).unwrap();
+        transfer(&mut peer, packet(31, true, 0), 7).unwrap();
+        assert!(transfer(&mut peer, packet(39, true, 3), 7).is_err());
+        select(&mut gpio, false);
+        select(&mut gpio, true);
+        peer.restore(&ready).unwrap();
+        transfer(&mut peer, packet(39, true, 3), 5).unwrap();
+        let reply = transfer(&mut peer, packet(39, false, 0), 5).unwrap();
+        assert_eq!((reply[1] << 8) | reply[2], 3);
+        let mut wrong = before.clone();
+        wrong["rtc"]["config"]["retained_commit_registers"] = serde_json::json!([31]);
+        let stable = peer.save();
+        assert!(peer.restore(&wrong).is_err());
+        assert_eq!(peer.save(), stable);
+        // A new calendar commit remains independent and preserves retained validity.
+        transfer(&mut peer, packet(103, true, 0x2222), 10).unwrap();
+        transfer(&mut peer, packet(104, true, 0), 10).unwrap();
+        transfer(&mut peer, packet(39, true, 0x203), 10).unwrap();
+        let reply = transfer(&mut peer, packet(101, false, 0), 10).unwrap();
+        assert_eq!((reply[1] << 8) | reply[2], 0x2222);
+        // Omitted option preserves the strict duplicate-commit refusal.
+        let pins2 = Pins::new([0; 16]);
+        let mut gpio2 = Gpio::new(BASE, pins2.clone()).unwrap();
+        let mut strict_cfg = rtc;
+        strict_cfg.retained_idempotent_write = false;
+        let mut strict = ChecksumPowerSerial::new(
+            pins2,
+            12,
+            5,
+            true,
+            false,
+            BTreeMap::new(),
+            vec![],
+            Some(strict_cfg),
+            regs,
+        )
+        .unwrap();
+        select(&mut gpio2, true);
+        for r in [31, 32, 33, 34] {
+            transfer(&mut strict, packet(r, true, 0), 0).unwrap();
+        }
+        transfer(&mut strict, packet(103, true, 0), 0).unwrap();
+        transfer(&mut strict, packet(104, true, 0), 0).unwrap();
+        transfer(&mut strict, packet(39, true, 0x202), 0).unwrap();
+        transfer(&mut strict, packet(39, true, 3), 5).unwrap();
+        assert!(transfer(&mut strict, packet(39, true, 3), 6).is_err());
+    }
+
+    #[test]
     fn stored_register_configuration_refuses_duplicates_and_command_overlap() {
         for (retained, disables) in [
             (vec![65, 65], vec![]),
@@ -483,6 +673,9 @@ mod tests {
             commit_value: 0x202,
             valid_mask: 2,
             retained_valid_mask: 1,
+            retained_commit_registers: None,
+            staged_readback: false,
+            retained_idempotent_write: false,
             strobe: crate::rtc::StrobeWindow {
                 mask: 0x200,
                 set_through_ticks: 2,

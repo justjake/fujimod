@@ -85,9 +85,17 @@ pub struct Definition {
     #[serde(default)]
     pub standalone_dma: Option<StandaloneDma>,
     #[serde(default)]
+    pub xp4_dotlcd: Option<fujimod_emulator_xp4_storage::dotlcd::Config>,
+    #[serde(default)]
     pub storage_dma_routes: Vec<u32>,
     #[serde(default)]
     pub spi_inputs: Vec<(u64, bool)>,
+    /// Explicit GFX original-comparator startup peer, mutually exclusive with other SPI2 peers.
+    #[serde(default)]
+    pub gfx_early_bis_peer: Option<fujimod_emulator_xp4_io::gfx100s_bis::BoardConfig>,
+    /// Opt-in GFX panel SPI5 polling run-bit interpretation.
+    #[serde(default)]
+    pub gfx_panel_spi_run_bit3: bool,
     #[serde(default)]
     pub control_requests: Vec<(u64, u64)>,
     /// Optional unmeasured delay for the single-word XP4 request acknowledgment.
@@ -204,6 +212,8 @@ pub struct Definition {
     pub adc: Option<([u16; 12], u64)>,
     #[serde(default)]
     pub gpio: Option<[u16; 16]>,
+    #[serde(default)]
+    pub gpio_pad_readback: Option<[u16; 16]>,
     /// GPIO bank base; the XP4 0xfff41000 when absent.
     #[serde(default)]
     pub gpio_base: Option<u64>,
@@ -251,6 +261,9 @@ pub struct Definition {
     )>,
     #[serde(default)]
     pub movdc: Vec<(u64, u32, u64, u64, u8)>,
+    /// GFX scenario: sparse functional MOVDC plus write-only observed configuration.
+    #[serde(default)]
+    pub gfx_movdc_sparse: bool,
     #[serde(default)]
     pub sd_clocks: Vec<(u64, u64)>,
     /// SD hosts with the card in their slot; each owns its page, clock halfword included.
@@ -259,9 +272,58 @@ pub struct Definition {
     /// Card-controller register windows, each excluding its clock halfword.
     #[serde(default)]
     pub register_banks: Vec<(u64, u64)>,
+    #[serde(default)]
+    pub gfx_output_selector: Option<u32>,
+    /// Admit observed GFX bank writes and indexed resume; physical effects remain unknown.
+    #[serde(default)]
+    pub gfx100s_memory_bank_control: bool,
+    #[serde(default)]
+    pub gfx100s_imaging_setup_source_initial: Option<u32>,
+    #[serde(default)]
+    pub xp4_pulse_output_config: bool,
+    /// Explicit bounded output-configuration handshake scenario.
+    #[serde(default)]
+    pub xp4_output_config: Option<crate::output_config::OutputConfigDefinition>,
+    #[serde(default)]
+    pub gfx100s_sensor_output_slots: bool,
+    #[serde(default)]
+    pub gfx100s_sensor_command_single_read: bool,
+    #[serde(default)]
+    pub gfx100s_audio_port1: Option<(crate::audio_port1_setup::AudioPort1SetupConfig, crate::audio_reset::AudioResetConfig)>,
+    #[serde(default)]
+    pub gfx100s_audio_port0_reset: Option<crate::audio_reset::AudioResetConfig>,
+    #[serde(default)]
+    pub gfx100s_e6_geometry: bool,
+    #[serde(default)]
+    pub gfx100s_table_upload: bool,
+    #[serde(default)]
+    pub gfx100s_frontend_tables: bool,
+    #[serde(default)]
+    pub gfx100s_e6_control_initial: Option<u32>,
     /// The USB condition register `(base, cable present)`, when declared.
     #[serde(default)]
     pub usb_condition: Option<(u64, bool)>,
+    /// Explicit GFX HDMI connector input word; absent leaves the access unmapped.
+    #[serde(default)]
+    pub hdmi_input_word: Option<u32>,
+    /// Initial value of the first HDMI control word, absent until declared.
+    #[serde(default)]
+    pub hdmi_control_initial: Option<u32>,
+    /// Explicit common initial configuration word for the disconnected fixture.
+    #[serde(default)]
+    pub hdmi_offline_initial: Option<u32>,
+    /// Reconstructed frontend reset acknowledgment delay; zero means never ready.
+    #[serde(default)]
+    pub gfx_frontend_reset_ticks: Option<u64>,
+    /// Exact diagnostic frontend word addresses, writes only.
+    #[serde(default)]
+    pub gfx_frontend_context_words: Vec<u64>,
+    /// Fixed frontend 74 diagnostic reset delay.
+    #[serde(default)]
+    pub gfx_frontend_74_reset_ticks: Option<u64>,
+    /// Independent write-before-read frontend field pair.
+    #[serde(default)]
+    pub gfx_frontend_readback: bool,
     /// The countdown timer bank `(base, [(channel, interrupt line)])`, when declared.
     #[serde(default)]
     pub countdown_timers: Option<(u64, Vec<(usize, u32)>)>,

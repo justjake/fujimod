@@ -725,6 +725,7 @@ pub struct Command {
     pub sensor: Sensor,
     latency_ticks: u64,
     retain_unmodeled: bool,
+    gfx100s_single_read: bool,
     /// End (exclusive) of the window offsets that retain words when `retain_unmodeled` is set.
     retain_limit: u64,
     /// The last `sensor exposure:` line's content and the lines logged so far.
@@ -741,6 +742,7 @@ impl Command {
             sensor,
             latency_ticks,
             retain_unmodeled: false,
+            gfx100s_single_read: false,
             retain_limit: 0x244,
             exposure_log: (String::new(), 0),
         })
@@ -806,6 +808,11 @@ impl Command {
         self.retain_limit = 0x1000;
         self
     }
+    /// Admit the explicitly selected single-read descriptor form.
+    pub fn with_gfx100s_single_read(mut self) -> Self {
+        self.gfx100s_single_read = true;
+        self
+    }
     fn reg(&self, o: u64) -> u32 {
         self.state.registers.get(&o).copied().unwrap_or(0)
     }
@@ -820,7 +827,9 @@ impl Command {
             return Err("sensor command submitted while busy".into());
         }
         let format = self.reg(0x208);
-        if format & 0x7fffff00 != 0x10400
+        let gfx_read = self.gfx100s_single_read && format == 0x30401;
+        if (!gfx_read && format & 0x7fffff00 != 0x10400)
+            || (gfx_read && (self.reg(0x20c) != 0 || self.reg(0x210) & 7 != 0))
             || self.reg(0x21c) != 0
             || self.reg(0x214) != 0
             || self.reg(0x218) != 8
@@ -837,7 +846,13 @@ impl Command {
         let mut packets = Vec::with_capacity(count);
         for bytes in bytes.as_chunks::<8>().0 {
             let packet: [u8; 8] = *bytes;
-            if !matches!(packet[0], 0x81 | 0x82) {
+            if gfx_read {
+                if packet[0] != 0x82 || packet[3..] != [0; 5] {
+                    return Err("unsupported GFX single-read packet".into());
+                }
+            } else if self.gfx100s_single_read && packet[0] == 0x82 {
+                return Err("GFX register read requires its single-read descriptor".into());
+            } else if !matches!(packet[0], 0x81 | 0x82) {
                 return Err(format!("unsupported sensor opcode {:02x}", packet[0]));
             }
             packets.push(packet);
@@ -1957,6 +1972,145 @@ mod tests {
             let mut cx = Cx::new(&mut host, 1, 0, 0);
             command.write(&mut cx, 0xff948000 + o, 4, 1);
             assert!(cx.is_unmodeled(), "{o:#x} write");
+        }
+    }
+}
+
+#[cfg(test)]
+mod gfx100s_read_tests {
+    use super::*;
+    use fujimod_emulator_devices::test_host::recording::RecordingHost;
+
+    const BASE: u64 = 0xfff6c000;
+    const SOURCE: u64 = 0x028f2000;
+    const PACKET: [u8; 8] = [0x82, 0, 1, 0, 0, 0, 0, 0];
+
+    fn fixture(enabled: bool) -> (Command, RecordingHost) {
+        let sensor = Sensor::new(None, (0x4f, 8));
+        let c = Command::new(BASE, sensor, 5400).unwrap();
+        let mut d = if enabled {
+            c.with_gfx100s_single_read()
+        } else {
+            c
+        };
+        let mut h = RecordingHost {
+            ram: PACKET.to_vec(),
+            ram_base: SOURCE,
+            ..Default::default()
+        };
+        for (off, v) in [
+            (0x208, 0x30401),
+            (0x20c, 0),
+            (0x210, SOURCE),
+            (0x214, 0),
+            (0x218, 8),
+            (0x21c, 0),
+        ] {
+            d.write(&mut Cx::new(&mut h, 1, 0x5af98, 0), BASE + off, 4, v);
+        }
+        (d, h)
+    }
+
+    fn submit(d: &mut Command, h: &mut RecordingHost) -> Option<String> {
+        let mut cx = Cx::new(h, 1, 0x5af98, 0);
+        d.write(&mut cx, BASE + 0x204, 4, 1);
+        cx.take_refusal()
+    }
+
+    #[test]
+    fn actual_gfx_single_read_uses_existing_gate_timing_and_eight_response_lanes() {
+        let (mut d, mut h) = fixture(true);
+        let bytes = [0xaf, 0x10, 0, 2, 1, 0x5b, 0, 0xca];
+        {
+            let mut s = d.sensor.0.lock().unwrap();
+            s.registers.insert(0x4f, 8);
+            for (i, v) in bytes.iter().copied().enumerate().filter(|(i, _)| *i != 2) {
+                s.registers.insert(i as u16 + 1, v);
+            }
+        }
+        assert_eq!(submit(&mut d, &mut h), None);
+        assert_eq!(h.events, [(0, 5400, 1)]);
+        h.ram.fill(0xff); // the engine snapshots exactly eight bytes on submit
+        h.now = 5399;
+        assert_eq!(d.read(&mut Cx::new(&mut h, 1, 0, 0), BASE + 0x204, 4), 1);
+        assert_eq!(d.state.response, [0; 8]);
+        h.now = 5400;
+        assert_eq!(d.read(&mut Cx::new(&mut h, 1, 0, 0), BASE + 0x204, 4), 0);
+        for (i, v) in bytes.into_iter().enumerate() {
+            assert_eq!(
+                d.read(
+                    &mut Cx::new(&mut h, 1, 0, 0),
+                    BASE + 0x240 - 4 * i as u64,
+                    4
+                ),
+                u64::from(v) << 16
+            );
+        }
+        let s = d.sensor.0.lock().unwrap();
+        assert!(!s.registers.contains_key(&3));
+        assert_eq!((s.commands, s.reads, s.writes, s.frames), (1, 1, 0, [0, 0]));
+        assert!(h.irqs.is_empty() && h.core_irqs.is_empty());
+    }
+
+    #[test]
+    fn gated_reader_refuses_before_publishing_a_response() {
+        for gate in [None, Some(0), Some(4)] {
+            let (mut d, mut h) = fixture(true);
+            if let Some(v) = gate {
+                d.sensor.0.lock().unwrap().registers.insert(0x4f, v);
+            }
+            assert_eq!(submit(&mut d, &mut h), None);
+            h.now = 5400;
+            let mut cx = Cx::new(&mut h, 1, 0, 0);
+            d.advance(&mut cx);
+            assert!(cx.refusal().unwrap().contains("gate is closed"));
+            assert_eq!(d.state.response, [0; 8]);
+            assert_eq!(d.sensor.0.lock().unwrap().reads, 0);
+        }
+    }
+
+    #[test]
+    fn baseline_neighbors_bad_geometry_packet_and_ram_extent_refuse_before_scheduling() {
+        let (mut strict, mut host) = fixture(false);
+        assert!(
+            submit(&mut strict, &mut host)
+                .unwrap()
+                .contains("unsupported sensor command DMA descriptor")
+        );
+        for (offset, v) in [
+            (0x208, 0x30400),
+            (0x208, 0x30402),
+            (0x208, 0x20401),
+            (0x208, 0x30501),
+            (0x208, 0x80030401),
+            (0x208, 0x10401),
+            (0x20c, 1),
+            (0x210, SOURCE + 1),
+            (0x214, 1),
+            (0x218, 7),
+            (0x218, 9),
+            (0x21c, 1),
+        ] {
+            let (mut d, mut h) = fixture(true);
+            d.write(&mut Cx::new(&mut h, 1, 0, 0), BASE + offset, 4, v);
+            let before = d.save();
+            assert!(submit(&mut d, &mut h).is_some());
+            assert_eq!(d.save(), before);
+            assert!(h.events.is_empty());
+        }
+        for (i, v) in [(0, 0x81), (0, 0x83), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1)] {
+            let (mut d, mut h) = fixture(true);
+            h.ram[i] = v;
+            let before = d.save();
+            assert!(submit(&mut d, &mut h).is_some());
+            assert_eq!(d.save(), before);
+            assert!(h.events.is_empty());
+        }
+        for n in [0, 1, 7, 8, 9] {
+            let (mut d, mut h) = fixture(true);
+            h.ram.resize(n, 0xa5);
+            assert_eq!(submit(&mut d, &mut h).is_none(), n >= 8);
+            assert_eq!(h.events.is_empty(), n < 8);
         }
     }
 }

@@ -55,6 +55,82 @@ impl AddressBytes {
         }
     }
 }
+/// Candidate virtual 12-bit family-common level sensor; sample is explicit
+/// signed 12-bit counts at +/-2g, not an assertion of physical identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LevelProfile {
+    pub address: u8,
+    pub sample_counts: [i16; 3],
+}
+const LEVEL_REGS: [u8; 25] = [
+    0x0e, 0x0f, 0x11, 0x15, 0x17, 0x18, 0x1d, 0x1f, 0x20, 0x21, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
+    0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31,
+];
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LevelState {
+    registers: BTreeMap<u8, u8>,
+}
+impl LevelState {
+    fn new() -> Self {
+        Self {
+            registers: LEVEL_REGS
+                .into_iter()
+                .map(|r| (r, if r == 0x11 { 0x80 } else { 0 }))
+                .collect(),
+        }
+    }
+    fn check_write(&self, r: u8, v: u8) -> Result<(), String> {
+        let old = *self
+            .registers
+            .get(&r)
+            .ok_or("Unsupported level register write")?;
+        let active = self.registers[&0x2a] & 1 != 0;
+        if active && ((r == 0x2a && (old ^ v) & !1 != 0) || (r != 0x2a && old != v)) {
+            return Err("Level configuration change requires standby".into());
+        }
+        if r != 0x2a && r != 0x11 && v != 0 {
+            return Err("Nonzero level feature configuration is not modeled".into());
+        }
+        if r == 0x11 && v & !0x80 != 0 {
+            return Err("Level orientation feature is not modeled".into());
+        }
+        if r == 0x2a && v & 2 != 0 {
+            return Err("Level fast-read mode is not modeled".into());
+        }
+        if r == 0x2b && v & 0xc0 != 0 {
+            return Err("Level reset/self-test is not modeled".into());
+        }
+        Ok(())
+    }
+    fn valid(&self) -> bool {
+        self.registers.keys().copied().eq(LEVEL_REGS)
+            && self
+                .registers
+                .iter()
+                .all(|(&r, &v)| r == 0x2a || (r == 0x11 && v & !0x80 == 0) || (r != 0x11 && v == 0))
+            && self.registers[&0x2a] & 2 == 0
+    }
+    fn read(&self, p: &LevelProfile, r: u8) -> Result<u8, String> {
+        if (1..=6).contains(&r) {
+            if self.registers[&0x2a] & 1 == 0 {
+                return Err("Level sample unavailable in standby".into());
+            }
+            let n = usize::from((r - 1) / 2);
+            let word = (p.sample_counts[n] as u16) << 4;
+            return Ok(if r & 1 == 1 {
+                (word >> 8) as u8
+            } else {
+                word as u8
+            });
+        }
+        self.registers
+            .get(&r)
+            .copied()
+            .ok_or("Unsupported level register read".into())
+    }
+}
 /// Explicit synthetic register-file protocol: the first write bytes select a
 /// pointer; later writes and reads increment it. Only declared cells exist.
 /// At most 128 byte values may be declared or checkpointed.
@@ -74,6 +150,8 @@ pub enum Peer {
     /// Touch chip with 16-bit register addresses; it also owns the input-ready
     /// interrupt named by its profile.
     Touch(TouchProfile),
+    /// Explicit 12-bit, +/-2g family candidate with unknown identity.
+    Level(LevelProfile),
 }
 impl Peer {
     fn address7(&self) -> Option<u8> {
@@ -81,6 +159,7 @@ impl Peer {
             Self::Empty => None,
             Self::Register(p) => Some(p.address),
             Self::Touch(p) => Some(p.address),
+            Self::Level(p) => Some(p.address),
         }
     }
 }
@@ -97,16 +176,20 @@ struct Transport {
     /// Chip state for a `Peer::Touch`; it keeps its own pointer and phase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     touch: Option<TouchChip>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level: Option<LevelState>,
 }
 impl Transport {
     fn address(&mut self, byte: u8) -> bool {
         self.selected = match (&self.peer, &mut self.touch) {
             (Peer::Register(p), _) => p.address == byte >> 1,
             (Peer::Touch(_), Some(chip)) => chip.address(byte),
+            (Peer::Level(p), _) => p.address == byte >> 1,
             _ => false,
         };
-        self.expect_pointer =
-            matches!(self.peer, Peer::Register(_)) && self.selected && byte & 1 == 0;
+        self.expect_pointer = matches!(self.peer, Peer::Register(_) | Peer::Level(_))
+            && self.selected
+            && byte & 1 == 0;
         self.pointer_high = None;
         self.selected
     }
@@ -117,6 +200,19 @@ impl Transport {
             } else {
                 Err("No selected I2C peer".into())
             };
+        }
+        if let (Peer::Level(_), Some(level)) = (&self.peer, &self.level) {
+            if !self.selected {
+                return Err("No selected I2C peer".into());
+            }
+            if self.expect_pointer {
+                return if (1..=6).contains(&byte) || LEVEL_REGS.contains(&byte) {
+                    Ok(())
+                } else {
+                    Err("Unsupported level pointer".into())
+                };
+            }
+            return level.check_write(self.pointer.ok_or("Level pointer missing")? as u8, byte);
         }
         let Peer::Register(p) = &self.peer else {
             return Err("No selected I2C peer".into());
@@ -142,6 +238,17 @@ impl Transport {
     fn write(&mut self, byte: u8) -> Result<(), String> {
         if let Some(chip) = &mut self.touch {
             return chip.write(byte);
+        }
+        if let Some(level) = &mut self.level {
+            if self.expect_pointer {
+                self.pointer = Some(u16::from(byte));
+                self.expect_pointer = false;
+            } else {
+                let r = self.pointer.unwrap() as u8;
+                level.registers.insert(r, byte);
+                self.pointer = Some(u16::from(r.wrapping_add(1)));
+            }
+            return Ok(());
         }
         self.write_register(byte);
         Ok(())
@@ -169,6 +276,11 @@ impl Transport {
         if let (Peer::Touch(_), Some(chip), true) = (&self.peer, &self.touch, self.selected) {
             return chip.peek_read();
         }
+        if let (Peer::Level(p), Some(level), true, Some(r)) =
+            (&self.peer, &self.level, self.selected, self.pointer)
+        {
+            return level.read(p, r as u8);
+        }
         if self.selected
             && let Peer::Register(p) = &self.peer
             && let Some(v) = self.pointer.and_then(|a| p.registers.get(&a))
@@ -190,6 +302,9 @@ impl Transport {
     fn consume(&mut self) -> Result<Option<u8>, String> {
         if let Some(chip) = &mut self.touch {
             return chip.read().map(Some);
+        }
+        if self.level.is_some() {
+            self.pointer = self.pointer.map(|r| u16::from((r as u8).wrapping_add(1)));
         }
         if let Peer::Register(p) = &self.peer {
             self.pointer = self
@@ -287,6 +402,11 @@ impl ByteI2c {
         {
             return Err("Invalid synthetic I2C peer address or register count".into());
         }
+        if let Peer::Level(p) = &peer
+            && (p.address != 0x1d || p.sample_counts.iter().any(|x| !(-2048..=2047).contains(x)))
+        {
+            return Err("Invalid level candidate address or sample".into());
+        }
         let touch = match &peer {
             Peer::Touch(p) if !(32..512).contains(&p.input_ready_irq) => {
                 return Err("Invalid touch chip input-ready interrupt".into());
@@ -317,6 +437,11 @@ impl ByteI2c {
                 expect_pointer: false,
                 pointer_high: None,
                 touch,
+                level: if matches!(peer, Peer::Level(_)) {
+                    Some(LevelState::new())
+                } else {
+                    None
+                },
             },
         };
         Ok(Self {
@@ -510,6 +635,9 @@ impl ByteI2c {
         {
             return Err("Invalid byte I2C checkpoint register bits".into());
         }
+        if matches!(self.initial_peer, Peer::Level(_)) != s.transport.level.is_some() {
+            return Err("Invalid byte I2C level state presence".into());
+        }
         match (&self.initial_peer, &s.transport.peer) {
             (Peer::Empty, Peer::Empty)
                 if s.transport.pointer.is_none()
@@ -528,6 +656,12 @@ impl ByteI2c {
                             *key == pointer || Transport::next(a.address_bytes, *key) == pointer
                         })
                     }) => {}
+            (Peer::Level(a), Peer::Level(b))
+                if a == b
+                    && s.transport.level.as_ref().is_some_and(|v| v.valid())
+                    && s.transport.pointer_high.is_none()
+                    && s.transport.pointer.is_none_or(|r| r <= 255)
+                    && s.transport.touch.is_none() => {}
             (Peer::Touch(a), Peer::Touch(b))
                 if a == b
                     && s.transport
@@ -548,7 +682,8 @@ impl ByteI2c {
             .as_ref()
             .is_some_and(|p| p.operation == Operation::Stop);
         if s.transport.selected && s.transport.peer.address7().is_none()
-            || s.transport.expect_pointer && !matches!(s.transport.peer, Peer::Register(_))
+            || s.transport.expect_pointer
+                && !matches!(s.transport.peer, Peer::Register(_) | Peer::Level(_))
             || s.transport.selected
                 != matches!(s.phase, Phase::Read | Phase::Write | Phase::ReadEnded)
             || s.transport.expect_pointer && (!s.transport.selected || s.phase != Phase::Write)
