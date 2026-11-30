@@ -1,5 +1,5 @@
 diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
-index 9fbcbaf7f75a1f95922a0d01644fb6c3a41c8431..5f8220b9f5f11561ed4cd43862dd55e6da131033 100644
+index fc2279ee35d31cda8fc958658db4d40e3170b009..130cbb7e480b41cd588e95b900340e85f8498bae 100644
 --- a/src/dynarmic/backend/arm64/a32_address_space.cpp
 +++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
 @@ -3,6 +3,9 @@
@@ -173,7 +173,7 @@ index 9fbcbaf7f75a1f95922a0d01644fb6c3a41c8431..5f8220b9f5f11561ed4cd43862dd55e6
 
          oaknut::Label exit_hr_loop;
          code.l(exit_hr_loop);
-@@ -502,6 +577,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
+@@ -505,6 +580,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
 
          .wall_clock_cntpct = conf.wall_clock_cntpct,
          .enable_cycle_counting = conf.enable_cycle_counting,
@@ -181,7 +181,7 @@ index 9fbcbaf7f75a1f95922a0d01644fb6c3a41c8431..5f8220b9f5f11561ed4cd43862dd55e6
 
          .always_little_endian = conf.always_little_endian,
          .thumb_only = conf.thumb_only,
-@@ -525,7 +601,15 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
+@@ -528,7 +604,15 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
  void A32AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo&) {
      const A32::LocationDescriptor descriptor{block.Location()};
      const A32::LocationDescriptor end_location{block.EndLocation()};
@@ -219,10 +219,10 @@ index 86f6f284d8847e1858d5ed75f9406c53e3705db2..85801d8826c0f3d9e76cfc6fb535d6da
      }
  };
 diff --git a/src/dynarmic/backend/arm64/a32_interface.cpp b/src/dynarmic/backend/arm64/a32_interface.cpp
-index 0693173028cf3afedb701c545b4cd2ff07073aed..e7704749614cb2658986bb9098c6e1a6c4227717 100644
+index 2f912daff0a32d20a27bbc9fa9877c20475daf9f..56f74e48e8e3fb9c348140c8c26d2bea16729167 100644
 --- a/src/dynarmic/backend/arm64/a32_interface.cpp
 +++ b/src/dynarmic/backend/arm64/a32_interface.cpp
-@@ -144,25 +144,25 @@ struct Jit::Impl final {
+@@ -148,25 +148,25 @@ struct Jit::Impl final {
 
  private:
      void PerformRequestedCacheInvalidation(HaltReason hr) {
@@ -311,7 +311,7 @@ index 3bab07eaafc1496b03c723a772bdc00e8a24aabf..8fa9f87cdad61e51d7b567cc2e2372f5
      ExceptionHandler exception_handler;
      FastmemManager fastmem_manager;
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.cpp b/src/dynarmic/backend/arm64/emit_arm64.cpp
-index 904971ba..7722ad90 100644
+index a3998a5d43ac822b97a9946886e751a1d7425e1a..94ba86133c08127fea057d3407453e81d69980dd 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64.cpp
 @@ -79,36 +79,73 @@ void EmitIR<IR::Opcode::CallHostFunction>(oaknut::CodeGenerator& code, EmitConte
@@ -414,12 +414,12 @@ index 904971ba..7722ad90 100644
 +        code.B(*done);
 +    });
  }
- 
+
  template<>
 @@ -280,6 +317,12 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
- 
+
      ebi.entry_point = code.xptr<CodePtr>();
- 
+
 +    if (const auto division = block.RestoringDivision()) {
 +        EmitA32RestoringDivision(code, ctx, *division);
 +    } else if (const auto counted_shift = block.CountedShift()) {
@@ -429,7 +429,8 @@ index 904971ba..7722ad90 100644
      const auto location = block.Location();
      const bool single_step = conf.guest_a64 ? A64::LocationDescriptor{location}.SingleStepping()
                                              : A32::LocationDescriptor{location}.SingleStepping();
-@@ -314,14 +320,16 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+@@ -304,7 +347,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+     // Reject linked nonlocal targets before they can retire any instructions.
      const bool check_local = supports_local && ebi.local_instructions == 0;
      const auto check_entry = [&](u64 cost, bool local_guard) {
 -        const bool budget = conf.enable_cycle_counting && !single_step && cost != 0;
@@ -438,7 +439,7 @@ index 904971ba..7722ad90 100644
          const bool halt = conf.check_halt_at_block_entry && !single_step;
          if (!budget && !halt && !local_guard) return;
          oaknut::Label refused, fits;
-         if (local_guard) {
+@@ -312,7 +356,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
              code.CBNZ(Xfastmem.toW(), refused);
          }
          if (budget) {
@@ -448,36 +449,36 @@ index 904971ba..7722ad90 100644
              if (halt) code.B(LT, refused);
              else code.B(GE, fits);
          }
-@@ -349,7 +394,6 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+@@ -372,7 +417,6 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
          }
- 
+
          reg_alloc.UpdateAllUses();
 -        reg_alloc.AssertAllUnlocked();
- 
+
          if (conf.very_verbose_debugging_output) {
              EmitVerboseDebuggingOutput(code, ctx);
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.h b/src/dynarmic/backend/arm64/emit_arm64.h
-index f0acc125..d1094a62 100644
+index 8c4ada5d10345db155aca57a19f5aec7b61c7a5b..565634a7b933481929ba6fe4425a79cb464d211e 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64.h
 +++ b/src/dynarmic/backend/arm64/emit_arm64.h
 @@ -28,6 +28,8 @@ class FPCR;
  }  // namespace Dynarmic::FP
- 
+
  namespace Dynarmic::IR {
 +struct A32RestoringDivision;
 +struct A32CountedShift;
  class Block;
  class Inst;
  enum class Cond;
-@@ -149,6 +151,7 @@ struct EmitConfig {
+@@ -152,6 +154,7 @@ struct EmitConfig {
      // Timing
      bool wall_clock_cntpct;
      bool enable_cycle_counting;
 +    bool check_cycle_budget = false;
      bool guest_a64 = false;
      bool check_halt_at_block_entry = false;
- 
-@@ -180,6 +183,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+
+@@ -183,6 +186,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
  template<IR::Opcode op>
  void EmitIR(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
  void EmitRelocation(oaknut::CodeGenerator& code, EmitContext& ctx, LinkTarget link_target);
@@ -487,7 +488,7 @@ index f0acc125..d1094a62 100644
  oaknut::Label EmitA32Cond(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Cond cond);
  oaknut::Label EmitA64Cond(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Cond cond);
 diff --git a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
-index 985fc83bf9d4d54e8b1e35b7cb1f8094685c01dc..57fe32a850dd396bc148119d86e2a1bf9ea44237 100644
+index 025aaf24d0525d933fb4ea07f051474df0649cea..096f6d3375aac9d8f51ee70823625e6bb71f74b9 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
 @@ -6,8 +6,12 @@
@@ -673,7 +674,7 @@ index 985fc83bf9d4d54e8b1e35b7cb1f8094685c01dc..57fe32a850dd396bc148119d86e2a1bf
  void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::LinkBlockFast terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
      EmitA32Terminal(code, ctx, IR::Term::LinkBlock{terminal.next}, initial_location, is_single_step);
  }
-@@ -397,6 +528,12 @@ void EmitIR<IR::Opcode::A32SetCpsr>(oaknut::CodeGenerator& code, EmitContext& ct
+@@ -410,6 +541,12 @@ void EmitIR<IR::Opcode::A32SetCpsr>(oaknut::CodeGenerator& code, EmitContext& ct
  template<>
  void EmitIR<IR::Opcode::A32SetCpsrNZCV>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
@@ -715,13 +716,13 @@ index 04395148c8ff0ec3637cb3b02151a46e835732d0..725daf2c21c8abca3649f44c60037389
  void EmitIR<IR::Opcode::ConditionalSelect64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 diff --git a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
-index 0dd482d1..13465496 100644
+index 0745efe0b9574dca8d739441954983bf14c4264c..afbc11ba5009eff9b0764fa7b8ac7432e76587e5 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
-@@ -489,6 +489,15 @@ CodePtr EmitMemoryStr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg X
+@@ -500,6 +500,15 @@ CodePtr EmitMemoryStr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg X
      return fastmem_location;
  }
- 
+
 +static bool HasGuardedWordPage(const EmitContext& ctx, const IR::Inst* inst) {
 +    if (!ctx.guarded_words) {
 +        return false;
@@ -734,10 +735,10 @@ index 0dd482d1..13465496 100644
  template<size_t bitsize>
  void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
-@@ -507,8 +516,13 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
- 
+@@ -518,8 +527,13 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
+
      SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
- 
+
 -    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
 -    EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 +    if (bitsize == 32 && !ordered && HasGuardedWordPage(ctx, inst)) {
@@ -747,10 +748,10 @@ index 0dd482d1..13465496 100644
 +        const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
 +        EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 +    }
- 
+
      ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
          code.l(*fallback);
-@@ -572,8 +586,13 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
+@@ -574,8 +588,13 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
      }
      const bool release_for_watch = bitsize <= 64 && ctx.conf.page_table_watch_revision != 0
                                  && !ctx.conf.absolute_offset_page_table;
@@ -763,7 +764,7 @@ index 0dd482d1..13465496 100644
 +        const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, true, release_for_watch);
 +        EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered || release_for_watch);
 +    }
- 
+
      if (ctx.conf.page_table_watch_revision != 0) {
          const auto observed = GenSharedLabel();
 diff --git a/src/dynarmic/backend/arm64/emit_context.h b/src/dynarmic/backend/arm64/emit_context.h
@@ -912,6 +913,26 @@ index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c
          break;
      case RWType::Write:
          reg = T{reg_alloc.RealizeWriteImpl<kind>(write_value)};
+diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x64/a32_interface.cpp
+index d690aadade81594ccfa87c4ac515365cce7fe190..1ed09f42e2a26005f7d318ad8a21cfe39a70e330 100644
+--- a/src/dynarmic/backend/x64/a32_interface.cpp
++++ b/src/dynarmic/backend/x64/a32_interface.cpp
+@@ -216,8 +216,13 @@ private:
+         IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
+         Optimization::PolyfillPass(ir_block, polyfill_options);
+         Optimization::NamingPass(ir_block);
+-        if (conf.HasOptimization(OptimizationFlag::GetSetElimination) && !conf.check_halt_on_memory_access) {
+-            Optimization::A32GetSetElimination(ir_block, {.convert_nz_to_nzc = true});
++        if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
++            // A halt on a memory access leaves the block there. Keep guest
++            // state committed at every access so the exit sees it exactly.
++            Optimization::A32GetSetElimination(ir_block, {
++                .preserve_memory_access_state = conf.check_halt_on_memory_access,
++                .convert_nz_to_nzc = true,
++            });
+             Optimization::DeadCodeElimination(ir_block);
+         }
+         if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
 diff --git a/src/dynarmic/backend/x64/emit_x64.h b/src/dynarmic/backend/x64/emit_x64.h
 index 5a46f04ee6f81ce6528af0bb43fc92c88c4fe913..99232c52eb3327bbd80f2806f4f7e8b3da1ea093 100644
 --- a/src/dynarmic/backend/x64/emit_x64.h
@@ -1361,7 +1382,7 @@ index cf7d0e64bc7dc8edf8c32d2b0a1f28fcd3c59dc8..d175acd9c4bd3c6676af176e6d4db071
       * Generates the masks and shifts for each argument.
       * A '-' in a bitstring indicates that we don't care about that value.
 diff --git a/src/dynarmic/ir/basic_block.h b/src/dynarmic/ir/basic_block.h
-index 18d7fadae59a18d237cdd420008db2e7bdecf7c3..de2a86ffb0cb33238d98812a41b23fd5a2a28cf1 100644
+index 863d06aafdaed5427d60ee2525156344f9056c01..d564503c2e8cb8729e52e52e09f49ad66152e3ae 100644
 --- a/src/dynarmic/ir/basic_block.h
 +++ b/src/dynarmic/ir/basic_block.h
 @@ -27,6 +27,20 @@ namespace Dynarmic::IR {
@@ -1385,7 +1406,7 @@ index 18d7fadae59a18d237cdd420008db2e7bdecf7c3..de2a86ffb0cb33238d98812a41b23fd5
  /**
   * A basic block. It consists of zero or more instructions followed by exactly one terminal.
   * Note that this is a linear IR and not a pure tree-based IR: i.e.: there is an ordering to
-@@ -139,6 +153,11 @@ public:
+@@ -143,6 +157,11 @@ public:
      /// Gets an immutable reference to the cycle count for this basic block.
      const size_t& CycleCount() const;
 
@@ -1397,7 +1418,7 @@ index 18d7fadae59a18d237cdd420008db2e7bdecf7c3..de2a86ffb0cb33238d98812a41b23fd5
  private:
      /// Description of the starting location of this block
      LocationDescriptor location;
-@@ -160,6 +179,8 @@ private:
+@@ -165,6 +184,8 @@ private:
 
      /// Number of cycles this block takes to execute.
      size_t cycle_count = 0;
@@ -1471,10 +1492,10 @@ index 88a52d4f1d1298f736a002ca3a3900e5530bb420..3e31965122e429df69cb8e1c9dde332b
 
  std::string GetNameOf(Opcode op) {
 diff --git a/src/dynarmic/ir/opcodes.inc b/src/dynarmic/ir/opcodes.inc
-index dd060e0a993a95b0ffe8a6e2be253d2069c8bc88..5ee216b5137139d2c426e7d3915d89179f11a998 100644
+index 8c456c2aba7701371ec3dcb2f0c192e4c2e81298..a8c7c2037ac525297eb1080c97446757baea4778 100644
 --- a/src/dynarmic/ir/opcodes.inc
 +++ b/src/dynarmic/ir/opcodes.inc
-@@ -106,6 +106,7 @@ OPCODE(IsZero32,                                            U1,             U32
+@@ -108,6 +108,7 @@ OPCODE(IsZero32,                                            U1,             U32
  OPCODE(IsZero64,                                            U1,             U64                                                             )
  OPCODE(TestBit,                                             U1,             U64,            U8                                              )
  OPCODE(ConditionalSelect32,                                 U32,            Cond,           U32,            U32                             )
@@ -1590,7 +1611,7 @@ diff --git a/src/dynarmic/ir/value.h b/src/dynarmic/ir/value.h
 index 8f70110a8d52c15fc8d64f3eae28c1a2bdae181d..040c4f9d42df77c6d9ef4c2a110676bef692bf2c 100644
 --- a/src/dynarmic/ir/value.h
 +++ b/src/dynarmic/ir/value.h
-@@ -56,6 +56,6 @@ public:
+@@ -56,7 +56,7 @@ public:
      static Value EmptyNZCVImmediateMarker();
 
      bool IsIdentity() const;
@@ -1598,3 +1619,4 @@ index 8f70110a8d52c15fc8d64f3eae28c1a2bdae181d..040c4f9d42df77c6d9ef4c2a110676be
 +    bool IsEmpty() const { return type == Type::Void; }
      bool IsImmediate() const;
      Type GetType() const;
+
