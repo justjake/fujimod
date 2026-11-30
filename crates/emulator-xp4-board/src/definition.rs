@@ -590,7 +590,7 @@ pub struct XppSd {
     pub reset_channel: Option<usize>,
 }
 
-/// An XP4 SD host with a freshly formatted card in its slot.
+/// An XP4 SD host with a freshly formatted card for its slot.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SdHost {
@@ -598,6 +598,16 @@ pub struct SdHost {
     pub card: fujimod_emulator_storage::fat::Options,
     #[serde(default)]
     pub irq: Option<u32>,
+    /// Whether the card is in the slot at power-on. Omitted, true.
+    #[serde(default = "card_present")]
+    pub present: bool,
+    /// Whether the card's write-protect contact is asserted. Omitted, false.
+    #[serde(default)]
+    pub write_protected: bool,
+}
+
+fn card_present() -> bool {
+    true
 }
 
 /// X-Processor Pro imaging frame sync: register base, the address of the

@@ -617,7 +617,10 @@ impl Devices {
             }
             None => fujimod_emulator_storage::fat::format(&host.card, files)?,
         };
-        let contacts = fujimod_emulator_devices::parts::card_contacts::Contacts::new(true, false);
+        let contacts = fujimod_emulator_devices::parts::card_contacts::Contacts::new(
+            host.present,
+            host.write_protected,
+        );
         let model = fujimod_emulator_xp4_io::sd::Controller::new(
             host.options,
             card,

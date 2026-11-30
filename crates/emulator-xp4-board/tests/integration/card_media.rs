@@ -70,3 +70,25 @@ fn undeclared_host_capacity_mismatch_and_double_source_refuse() {
             .is_err()
     );
 }
+
+#[test]
+fn a_host_declared_empty_reports_no_card_until_its_slot_is_filled() {
+    let slot = |fields: Value| {
+        let mut v = definition(0x800000);
+        for (key, value) in fields.as_object().unwrap() {
+            v["sd_hosts"][0][key] = value.clone();
+        }
+        let card = &open(v, vec![], vec![]).unwrap().state("xp4-sd")["host"]["card"];
+        (card["present"].clone(), card["protected"].clone())
+    };
+    // An omitted `present` keeps the card in its slot, as before.
+    assert_eq!(slot(json!({})), (json!(true), json!(false)));
+    assert_eq!(
+        slot(json!({"present": false})),
+        (json!(false), json!(false))
+    );
+    assert_eq!(
+        slot(json!({"present": true, "write_protected": true})),
+        (json!(true), json!(true))
+    );
+}

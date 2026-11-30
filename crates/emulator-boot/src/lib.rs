@@ -1077,12 +1077,13 @@ pub fn open_request(
             flash_seeds: Vec::new(),
         }),
         StartupPath::Application => {
-            if let Some(slot) = cards.keys().find(|slot| **slot != 1) {
+            if let Some(slot) = cards.keys().find(|slot| !matches!(slot, 1 | 2)) {
                 return Err(format!(
-                    "body {} has one SD card slot, not slot {slot}",
+                    "body {} has SD card slots 1 and 2 at most, not slot {slot}",
                     resolved.reference.body.id
                 ));
             }
+            let second_card = cards.remove(&2);
             let card = cards.remove(&1).unwrap_or_default();
             if !card.present || card.write_protected {
                 return Err(
@@ -1096,6 +1097,7 @@ pub fn open_request(
                 quantum: None,
                 card_image: card.image,
                 card_files: card.files,
+                second_card,
                 camera_settings: request.camera_settings,
             })
         }

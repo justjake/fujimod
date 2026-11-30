@@ -78,7 +78,7 @@
         },
         {
           "card": {
-            "basis": "Declared, not measured: a second empty 8 GiB SDHC card with high speed, in the same FAT32 layout as the slot 1 card, so the second SD host (sd-host-1) has a card to report and initialize. The X-T3 has two SD card slots (storage_slots); which physical slot this host serves is not measured, and the emulated host does not model UHS-I or UHS-II modes.",
+            "basis": "Declared, not measured: the card a run puts in the second SD host (sd-host-1), an empty 8 GiB SDHC card with high speed in the same FAT32 layout as the slot 1 card. The slot is empty at power-on; a run's sd_card_2 card fills it. The X-T3 has two SD card slots (storage_slots); which physical slot this host serves is not measured, and the emulated host does not model UHS-I or UHS-II modes.",
             "format": {
               "filesystem": "fat32",
               "label": "CAMERA",
@@ -89,7 +89,8 @@
             "rca": 1,
             "sectors": 16777216
           },
-          "host_base": 4294737920
+          "host_base": 4294737920,
+          "present": false
         }
       ],
       "kernel_unit": "kernel",

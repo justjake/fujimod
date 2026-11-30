@@ -447,7 +447,8 @@ impl Catalog {
                 "card": {"sectors": c["sectors"], "max_dirty_sectors": 1u64 << 21,
                     "partition_start": c["format"]["partition_start"],
                     "sectors_per_cluster": c["format"]["sectors_per_cluster"], "label": c["format"]["label"]},
-                "irq": host.interrupt(None)}));
+                "irq": host.interrupt(None),
+                "present": card["present"].as_bool().unwrap_or(true)}));
         }
         out.insert("sd_hosts".into(), json!(hosts));
         if let Some(command) = self.device("sensor_command") {
@@ -1334,13 +1335,13 @@ mod tests {
         assert_eq!(fields["storage_dma_linked"], json!([1]));
     }
 
-    /// Both X-T3 SD card slots: each declared card builds its own SD host
-    /// with that host's status interrupt, in declaration order.
+    /// Both X-T3 SD hosts are built, each with its own status interrupt; the
+    /// second slot is empty at power-on until a run puts its slot 2 card in.
     #[test]
-    fn xt3_builds_an_sd_host_for_each_declared_card() {
+    fn xt3_builds_both_sd_hosts_with_the_second_slot_empty() {
         let catalog = xt3();
         let fields = catalog.body_fields().unwrap();
-        let hosts: Vec<(u64, u64)> = fields["sd_hosts"]
+        let hosts: Vec<(u64, u64, bool)> = fields["sd_hosts"]
             .as_array()
             .unwrap()
             .iter()
@@ -1348,12 +1349,13 @@ mod tests {
                 (
                     host["options"]["base"].as_u64().unwrap(),
                     host["irq"].as_u64().unwrap(),
+                    host["present"].as_bool().unwrap(),
                 )
             })
             .collect();
-        assert_eq!(hosts, [(0xfffc_4000, 230), (0xfffc_8000, 237)]);
+        assert_eq!(hosts, [(0xfffc_4000, 230, true), (0xfffc_8000, 237, false)]);
         let storage = catalog.register_storage().unwrap();
-        for (base, _) in hosts {
+        for (base, ..) in hosts {
             assert!(
                 !storage
                     .iter()
