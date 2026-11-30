@@ -2594,7 +2594,7 @@ mod tests {
         cpu.write_register(register, &value.to_le_bytes()).unwrap();
     }
 
-    fn run_arm(cpu: &Core, address: u64, instructions: u64) -> Result<Exit, ExecutionError> {
+    fn run_arm(cpu: &Core, address: u64, instructions: usize) -> Result<Exit, ExecutionError> {
         cpu.run(Run {
             begin: address,
             until: None,
@@ -2649,7 +2649,7 @@ mod tests {
         // LDR/STR alternation distinguishes that underlay from private TCM.
         cpu.coprocessor(cp15(9, 1, 0), Some(0x2800_0000 | (3 << 1)))
             .unwrap();
-        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap() as u32;
+        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
         cpu.coprocessor(cp15(1, 0, 0), Some((control & !0xf0000) | 0x30000))
             .unwrap();
         set_reg(&cpu, arm::CORE[0], 0x2800_0000);
@@ -2666,7 +2666,7 @@ mod tests {
 
         // Clearing load mode exposes the private DTCM bank, independent of
         // the unchanged mapped external underlay.
-        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap() as u32;
+        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
         cpu.coprocessor(cp15(1, 0, 0), Some((control & !0xf0000) | 0x10000))
             .unwrap();
         set_reg(&cpu, arm::CORE[0], 0x2800_0000);
@@ -2687,12 +2687,12 @@ mod tests {
 
         // Disabling DTCM exposes its zeroed external underlay; re-enabling
         // reveals the private value again.
-        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap() as u32;
+        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
         cpu.coprocessor(cp15(1, 0, 0), Some(control & !0x10000))
             .unwrap();
         run_arm(&cpu, 0x10000 + 8, 1).unwrap();
         assert_eq!(reg(&cpu, arm::CORE[2]), 0);
-        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap() as u32;
+        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
         cpu.coprocessor(cp15(1, 0, 0), Some(control | 0x10000))
             .unwrap();
         run_arm(&cpu, 0x10000 + 8, 1).unwrap();
@@ -2718,7 +2718,7 @@ mod tests {
         arm_words(&cpu, 0x10000, &[0xe5901000, 0xe5801000, 0xe5902000]);
         cpu.write_memory(0x100, &0x66u32.to_le_bytes()).unwrap();
         cpu.configure_arm946_tcm(4096, 0).unwrap();
-        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap() as u32;
+        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
         cpu.coprocessor(cp15(1, 0, 0), Some((control & !0xf0000) | 0xc0000))
             .unwrap();
         set_reg(&cpu, arm::CORE[0], 0x100);
