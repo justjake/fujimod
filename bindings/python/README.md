@@ -19,9 +19,8 @@ It compiles `fujimod._native`, checks that it loads, replaces
 `python/fujimod/_native.abi3.so` and puts `python/` on the environment's
 path. Rerun it after Rust changes.
 
-The extension uses ThinLTO and PGO when the shared native profile is available.
-Without a compatible profile, it uses Cargo's release profile. Pass
-`--no-pgo` to select the release profile for quick development builds.
+The extension defaults to Cargo's incremental release profile. Pass
+`--pgo` for ThinLTO and PGO with a compatible shared native profile.
 The [native build instructions](../../crates/emulator/README.md#refresh-a-profile)
 describe how to refresh the profile for both frontends.
 

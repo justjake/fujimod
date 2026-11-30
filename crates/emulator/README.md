@@ -15,13 +15,17 @@ the repository root.
 mise run emulator-build
 ```
 
-The CLI and `uv run --locked python scripts/python_extension.py` use the same
-profile from `crates/emulator/profiles/<host>.tar.zst`. Git LFS supplies the
-bundles for macOS arm64 and Linux arm64 and x86-64. A build performs one Cargo
-compile and needs no training firmware. A missing bundle, LFS pointer or
-incompatible LLVM version gives a plain build. Pass `--no-pgo` to select a plain
-build explicitly. The CLI is installed at `target/release-emulator/fujimod-emulator`,
-relative to `CARGO_TARGET_DIR` when set.
+The CLI and `uv run --locked python scripts/python_extension.py` use Cargo's
+incremental release profile for development builds. The CLI is installed at
+`target/release-emulator/fujimod-emulator`, under `CARGO_TARGET_DIR` when set.
+
+Run `mise run emulator-build -- --pgo` or add `--pgo` to the Python command
+for ThinLTO with the shared profile from `crates/emulator/profiles/<host>.tar.zst`.
+Git LFS supplies bundles for macOS arm64 and Linux arm64. An optimized build
+fetches its bundle if the checkout has only a pointer. If that fetch fails,
+the build warns and uses the incremental release profile. A missing or
+incompatible bundle also uses the incremental release profile, including on
+Linux x86-64. Each build invokes Cargo once and needs no training firmware.
 
 ## Refresh a profile
 
@@ -68,9 +72,6 @@ to collect Unicorn's C counters, which are used by compatible GCC builds. The
 compilers can reuse counters from functions whose control flow still matches
 after source changes. Training replaces the candidate only after the entire
 fleet passes.
-
-For quick development rebuilds, use
-`cargo build --locked --release -p fujimod-emulator-cli --features dynarmic`.
 
 ## Boot a camera
 

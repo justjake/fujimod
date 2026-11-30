@@ -79,7 +79,7 @@ description = "CI: build the Rust tests once with the ci profile into an archive
 run = "mkdir -p target/nextest && cargo nextest archive --cargo-profile ci --workspace --exclude fujimod-emulator-gui-app --all-features --locked --archive-file target/nextest/rust-tests.tar.zst"
 
 [tasks.emulator-build]
-description = "Build the native emulator with the checked-in host profile when available"
+description = "Build the native emulator (pass --pgo for ThinLTO and PGO)"
 run = "uv run --locked python scripts/emulator_build.py"
 
 [tasks.emulator-pgo-train]

@@ -3,6 +3,7 @@
 import hashlib
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ RUST_PROFILE = "rust.profdata"
 LLVM_VERSION = "llvm-version"
 UNICORN_DIR = "unicorn"
 GCC_VERSION = "gcc-version"
+LFS_POINTER_HEADER = b"version https://git-lfs.github.com/spec/v1"
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 
 
 @dataclass(frozen=True)
@@ -114,13 +117,38 @@ def _unpack(bundle: tarfile.TarFile, directory: Path) -> None:
             shutil.copyfileobj(file, output)
 
 
+def _read_bundle(bundle: Path) -> bytes:
+    data = bundle.read_bytes()
+    if not data.startswith((LFS_POINTER_HEADER + b"\n", LFS_POINTER_HEADER + b"\r\n")):
+        return data
+
+    path = bundle.relative_to(ROOT).as_posix()
+    try:
+        subprocess.run(
+            ["git", "lfs", "pull", f"--include={path}", "--exclude="],
+            cwd=ROOT,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        data = bundle.read_bytes()
+        if data.startswith(ZSTD_MAGIC):
+            return data
+    except OSError, subprocess.CalledProcessError:
+        pass
+    print(
+        f"warning: could not fetch the Git LFS profile {path}. Building unprofiled.",
+        file=sys.stderr,
+    )
+    return b""
+
+
 def load_profile(toolchain: Toolchain, target: Path) -> Profile | None:
     if toolchain.host not in PROFILE_HOSTS:
         return None
     try:
-        data = toolchain.bundle(PROFILE_DIR).read_bytes()
-        # Clones that skipped Git LFS still can build without a profile.
-        if not data.startswith(b"\x28\xb5\x2f\xfd"):
+        data = _read_bundle(toolchain.bundle(PROFILE_DIR))
+        if not data.startswith(ZSTD_MAGIC):
             return None
         cache = target / "emulator-profiles"
         # The path is part of Cargo's fingerprint, so refreshing the profile
