@@ -367,6 +367,13 @@ pub struct Definition {
 pub struct ImagingStillScene {
     pub optical_black: (u32, u32),
     pub min_lines: u32,
+    /// The sensor's daylight white balance (green, red, blue levels) when it isn't the X-T5
+    /// model's: the colour response the read-out and the metering statistics see.
+    #[serde(default)]
+    pub sensor_daylight: Option<[u16; 3]>,
+    /// Samples each colour statistics cell sums, split over the X-Trans sites.
+    #[serde(default)]
+    pub statistics_cell_samples: Option<u32>,
 }
 
 /// A command dial whose quadrature phases drive a countdown timer channel's

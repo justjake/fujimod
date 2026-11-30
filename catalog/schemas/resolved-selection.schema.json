@@ -29729,6 +29729,30 @@
           "maxItems": 2,
           "minItems": 2,
           "type": "array"
+        },
+        "sensor_daylight": {
+          "description": "The sensor's daylight white balance (green, red, blue levels, as the\nbody's RAF WB_GRBLevelsStandard daylight entry); absent, the X-T5\nsensor model's colour response.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "statistics_cell_samples": {
+          "description": "Samples each colour statistics cell sums (split 2 : 5 : 2 over the\nred, green and blue X-Trans sites), as the firmware counts them when it\nsubtracts the pedestal; absent, the statistics model's own count.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

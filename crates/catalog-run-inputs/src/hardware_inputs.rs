@@ -1484,6 +1484,16 @@ pub struct Xp4StillDevelop {
     /// reads back from a RAF file (RAW CONVERSION); absent, such bands refuse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_site: Option<[u8; 2]>,
+    /// The sensor's daylight white balance (green, red, blue levels, as the
+    /// body's RAF WB_GRBLevelsStandard daylight entry); absent, the X-T5
+    /// sensor model's colour response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor_daylight: Option<[u16; 3]>,
+    /// Samples each colour statistics cell sums (split 2 : 5 : 2 over the
+    /// red, green and blue X-Trans sites), as the firmware counts them when it
+    /// subtracts the pedestal; absent, the statistics model's own count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statistics_cell_samples: Option<u32>,
 }
 
 impl Xp4StillDevelop {
@@ -1497,6 +1507,11 @@ impl Xp4StillDevelop {
             .is_some_and(|site| site.iter().any(|&v| v >= 6))
         {
             return Err("XP4 still develop file site must lie in the 6 x 6 X-Trans tile".into());
+        }
+        if self.sensor_daylight.is_some_and(|l| l.contains(&0))
+            || self.statistics_cell_samples.is_some_and(|n| n < 9)
+        {
+            return Err("XP4 still develop sensor levels and cell samples must be positive".into());
         }
         Ok(())
     }

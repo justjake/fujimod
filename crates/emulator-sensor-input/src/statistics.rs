@@ -504,10 +504,9 @@ impl Scene {
         }
     }
     /// [`Scene::sensor`] of the host scene (`XT5_SCENE`; an 18% grey card, sRGB 118, when none
-    /// is set) at `columns * 8` x `rows * 8` pixels, at relative exposure `exposure`.
-    fn host(columns: usize, rows: usize, exposure: f64) -> Result<Self, String> {
+    /// is set) at `columns * 8` x `rows * 8` pixels, through `response`.
+    fn host(columns: usize, rows: usize, response: xtrans::Response) -> Result<Self, String> {
         let (width, height) = (columns * 8, rows * 8);
-        let response = xtrans::Response::xt5(exposure);
         let Some(scene) = fujimod_emulator_imaging::frame::host_scene() else {
             return Ok(Self::sensor(
                 width,
@@ -583,6 +582,11 @@ pub struct Statistics {
     /// The sensor exposure: measure the host scene through the sensor response
     /// ([`Statistics::with_sensor_scene`]).
     exposure: Option<ExposureHandle>,
+    /// The sensor's daylight white balance when it isn't the X-T5 model's
+    /// ([`Statistics::with_sensor_response`]).
+    daylight: Option<[u16; 3]>,
+    /// Samples one statistics cell sums ([`Statistics::with_sensor_response`]).
+    cell_samples: Option<u32>,
 }
 impl Statistics {
     /// Statistics whose SRAM is plain guest memory rather than a device window.
@@ -618,6 +622,8 @@ impl Statistics {
             bank_size,
             in_memory: false,
             exposure: None,
+            daylight: None,
+            cell_samples: None,
         })
     }
 
@@ -625,6 +631,26 @@ impl Statistics {
     /// holds at each completion (see the module notes).
     pub fn with_sensor_scene(mut self, exposure: ExposureHandle) -> Self {
         self.exposure = Some(exposure);
+        self
+    }
+
+    /// The sensor scene of another body: its daylight white balance `daylight` (green, red,
+    /// blue levels; [`xtrans::Response::daylight`]) instead of the X-T5 model's, and the samples
+    /// `cell_samples` each colour cell sums, split over the X-Trans sites (2 red, 5 green and 2
+    /// blue in 9), instead of [`Scene`]'s uniform count.
+    ///
+    /// X-T4 2.12 subtracts the pedestal from each colour cell as 1024 times such a count:
+    /// 0x23d1c28 (the AWB's copy of the planes) subtracts 1024 x 168 from red and blue and
+    /// 1024 x 420 from green, the counts 0x22a9fb8 splits from a 63 x 96 cell at an eighth of
+    /// its samples (756). Cells summed over another count shift every cell's colour by the
+    /// pedestal left in it, and the AWB then misjudges the scene.
+    pub fn with_sensor_response(
+        mut self,
+        daylight: Option<[u16; 3]>,
+        cell_samples: Option<u32>,
+    ) -> Self {
+        self.daylight = daylight;
+        self.cell_samples = cell_samples;
         self
     }
 
@@ -659,7 +685,17 @@ impl Statistics {
             (Planes::FocusLevels, _) => focus(&|f| f.levels, 0x400)?,
             (Planes::FocusSums, _) => focus(&|f| f.sums, 0x400)?,
             (Planes::FocusFilters, _) => focus(&|f| f.filters, 0x1000)?,
-            (_, Some(relative)) => Scene::host(columns, rows, relative)?.planes(columns, rows, ae),
+            (_, Some(relative)) => {
+                let response = self.daylight.map_or_else(
+                    || xtrans::Response::xt5(relative),
+                    |levels| xtrans::Response::daylight(levels, relative),
+                );
+                let mut scene = Scene::host(columns, rows, response)?;
+                if let Some(samples) = self.cell_samples {
+                    scene.ae_cell_area = samples;
+                }
+                scene.planes(columns, rows, ae || self.cell_samples.is_some())
+            }
             (_, None) => s.scene.planes(columns, rows, ae),
         };
         if matches!(planes, Planes::Rgb | Planes::Ae) {
@@ -821,6 +857,31 @@ mod tests {
             [1024, 2048, 3072, 2048]
         );
         assert_eq!(word(&bytes, 0, 7, 6), 0);
+    }
+    /// Another body's sensor: an X-T4 grey card measured at the firmware's count (756 samples a
+    /// cell) leaves exactly the signal after the firmware subtracts 1024 x 168 / 420 / 168, in
+    /// the X-T4's daylight ratios.
+    #[test]
+    fn firmware_counted_cells_leave_the_signal_after_the_pedestal() {
+        let grey = vec![118u8; 16 * 16 * 3];
+        let mut scene = Scene::sensor(
+            16,
+            16,
+            &grey,
+            xtrans::Response::daylight([302, 617, 486], 1.),
+        );
+        scene.ae_cell_area = 756;
+        let bytes = scene.planes(16, 16, true);
+        let signal = |plane: usize, count: u32| {
+            f64::from(word(&bytes, plane, 3, 3) - 1024 * count) / f64::from(count)
+        };
+        let (r, g, b) = (signal(0, 168), signal(1, 420), signal(2, 168));
+        assert!(
+            (g - xtrans::srgb_to_linear(118) * xtrans::XT5_SCENE_WHITE).abs() < 1.,
+            "{g}"
+        );
+        assert!((r / g - 302. / 617.).abs() < 2e-3, "{}", r / g);
+        assert!((b / g - 302. / 486.).abs() < 2e-3, "{}", b / g);
     }
     #[test]
     fn ae_xtrans_counts_include_black_pedestal() {
