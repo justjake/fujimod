@@ -19,6 +19,8 @@ pub(super) struct WindowTicks {
     pub standard: u64,
     pub parked: u64,
     pub parked_native_time_scale: NonZeroU64,
+    #[cfg(not(target_os = "emscripten"))]
+    pub overlap_settlement: bool,
 }
 
 fn poll_for_window_progress(wakeup: &fujimod_emulator_cpu::RunWakeup, generation: u64) {
@@ -45,15 +47,6 @@ enum WindowRun {
     Independent,
     Counted(RunTurn),
     Coordinated(Arc<RunStart>),
-}
-
-#[cfg(not(target_os = "emscripten"))]
-pub(super) fn overlap_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    cfg!(all(target_os = "macos", target_arch = "aarch64"))
-        && *ENABLED.get_or_init(|| {
-            std::env::var_os("FUJIMOD_XP5_OVERLAP_SETTLEMENT").is_some_and(|value| value == "1")
-        })
 }
 
 #[cfg(not(target_os = "emscripten"))]

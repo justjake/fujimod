@@ -2784,9 +2784,15 @@ pub fn open(
 ) -> Result<(fujimod_emulator_session::Session, crate::session::Inputs), String> {
     let policy = options.execution_policy;
     let mut factory_options = factory::Options::new(options.engine);
+    let hvf = options.engine == RunEngine::Hypervisor;
+    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
     let parallel_windows = options.mode == Mode::Strict
         && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
-        && std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS").as_deref() == Ok("1");
+        && match window_setting.as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => hvf && options.processors.supports_parallel_windows(),
+        };
     if parallel_windows {
         let ticks_per_second = options
             .aprofile
@@ -2796,7 +2802,7 @@ pub fn open(
             .clock
             .ticks_per_second;
         let standard = ticks_per_second / 10_000;
-        factory_options = if options.engine == RunEngine::Hypervisor {
+        factory_options = if hvf {
             factory_options.with_parallel_window_timing(
                 standard,
                 ticks_per_second / 2_000,
@@ -2805,6 +2811,13 @@ pub fn open(
         } else {
             factory_options.with_parallel_windows(standard)?
         };
+        #[cfg(not(target_os = "emscripten"))]
+        if hvf {
+            factory_options = factory_options.with_overlapping_settlement(
+                std::env::var_os("FUJIMOD_XP5_OVERLAP_SETTLEMENT").as_deref()
+                    != Some(std::ffi::OsStr::new("0")),
+            );
+        }
     }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;

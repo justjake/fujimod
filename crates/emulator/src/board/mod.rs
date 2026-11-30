@@ -2173,7 +2173,7 @@ impl Board {
                 };
                 drop(s);
                 #[cfg(not(target_os = "emscripten"))]
-                let allow_overlap = windows::overlap_enabled()
+                let allow_overlap = widths.overlap_settlement
                     && instruction_limit.is_none_or(|limit| limit == u64::MAX)
                     && pause_after.is_none();
                 self.run_fixed_window(
