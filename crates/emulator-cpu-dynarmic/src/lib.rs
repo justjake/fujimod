@@ -1042,8 +1042,16 @@ impl CoreShared {
                     .map(|profile| profile.mpu.borrow().region_registers()),
                 vfp_enabled,
             };
-            if self.mmu_context.replace(Some(context)) != Some(context) {
-                self.clear_inline_pages();
+            let previous = self.mmu_context.replace(Some(context));
+            if previous != Some(context) {
+                // VFP access keys the translated code only. The guest's lazy
+                // VFP switches leave every page translation as it was.
+                if previous.is_none_or(|previous| {
+                    previous.control != context.control
+                        || previous.protection_regions != context.protection_regions
+                }) {
+                    self.clear_inline_pages();
+                }
                 self.control_flushes.set(self.control_flushes.get() + 1);
                 let position = {
                     let mut contexts = self.contexts.borrow_mut();
@@ -6673,6 +6681,54 @@ mod tests {
         assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } >> 28, 2);
         cpu.read_memory(ram, &mut output).unwrap();
         assert_eq!(u16::from_le_bytes(output), 0x8002);
+    }
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
+    fn a_vfp_enable_change_keeps_inline_pages() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 0x3000, 7).unwrap();
+        cpu.coprocessor(
+            arm::Coprocessor {
+                cp: 15,
+                crn: 1,
+                crm: 0,
+                opc1: 0,
+                opc2: 2,
+                secure: 0,
+                wide: false,
+            },
+            Some(0x0050_0000),
+        )
+        .unwrap();
+        cpu.set_cpsr(0xd3).unwrap();
+        cpu.write_memory(0x1000, &0xe580_1000u32.to_le_bytes()) // str r1, [r0]
+            .unwrap();
+        cpu.write_memory(0x1004, &0xeaff_fffeu32.to_le_bytes()) // b .
+            .unwrap();
+        cpu.set_reg(0, 0x3000);
+        let run = |begin, count| {
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(count),
+            })
+            .unwrap();
+        };
+        run(0x1000, 2);
+        let inline = cpu.shared.inline_page(0x3000);
+        assert!(!inline.is_null());
+        let flushes = cpu.shared.control_flushes.get();
+        cpu.set_fpexc(1 << 30).unwrap();
+        run(0x1004, 2);
+        assert_eq!(cpu.shared.control_flushes.get(), flushes + 1);
+        assert_eq!(cpu.shared.inline_page(0x3000), inline);
+        // Leaving the privileged mode changes page permissions.
+        cpu.set_cpsr(0xd0).unwrap();
+        run(0x1004, 2);
+        assert!(cpu.shared.inline_page(0x3000).is_null());
     }
 
     #[test]
