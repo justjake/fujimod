@@ -302,8 +302,15 @@ Both directions use springs for center X, center Y, width, height, and progress.
       {
         id: 'layout',
         title: 'How it works',
-        content:
-          'The shape animates from the current center and size, keeping its velocity when redirected. State content is laid out at its own dimensions and clipped by the moving shape. A separate spring mixes corners, surfaces, and content. Matched elements interpolate position and size and crossfade between their two copies.',
+        content: `
+**Shape.** The shape animates from its current center and size and carries its velocity into a redirect. When shrinking from rest, the shape holds for 12% of the width spring’s duration while the contents start to fade. The default hold is 28.8 ms.
+
+**Contents.** The smaller state’s content stays at its own position. The larger state’s content rides the center of the shape, fading and scaling as it appears or leaves. The shape clips both.
+
+**Surface.** The two fills blend over the first 60% of travel from the smaller state. Corners follow eased progress, so they settle independently of any remaining size motion.
+
+**Shared elements.** The shape’s current width and height drive each matched element’s location and size. The new copy begins to come in while the old one is still visible, then the old copy fades over it.
+`,
       },
       {
         id: 'top-layer',
