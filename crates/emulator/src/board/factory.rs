@@ -103,15 +103,11 @@ impl Options {
         }
     }
 
-    /// Use the experimental A64 engine for fixed Interactive windows.
+    /// Use the A64 engine for fixed Interactive windows.
     pub fn with_dynarmic_a64(mut self) -> Result<Self, String> {
-        if !cfg!(all(
-            feature = "dynarmic-a64",
-            target_arch = "aarch64",
-            any(target_os = "macos", target_os = "linux")
-        )) {
+        if !dynarmic_a64_available() {
             return Err(
-                "Dynarmic A64 requires the dynarmic-a64 feature on ARM64 Linux or macOS".into(),
+                "Dynarmic A64 requires an ARM64 Linux or macOS build with A64 support".into(),
             );
         }
         if self.parallel_window_ticks.is_none()
@@ -268,9 +264,11 @@ pub fn validate_engine(
 
 pub(super) struct Engines {
     #[cfg(all(
-        feature = "dynarmic-a64",
         target_arch = "aarch64",
-        any(target_os = "macos", target_os = "linux")
+        any(
+            all(target_os = "linux", feature = "dynarmic"),
+            all(target_os = "macos", feature = "dynarmic-a64")
+        )
     ))]
     a64_cluster: Option<fujimod_emulator_cpu_dynarmic::a64::Cluster>,
     unicorn: Option<Library>,
@@ -366,9 +364,11 @@ impl Engines {
         }
         Ok(Self {
             #[cfg(all(
-                feature = "dynarmic-a64",
                 target_arch = "aarch64",
-                any(target_os = "macos", target_os = "linux")
+                any(
+                    all(target_os = "linux", feature = "dynarmic"),
+                    all(target_os = "macos", feature = "dynarmic-a64")
+                )
             ))]
             a64_cluster: options.dynarmic_a64.then(|| {
                 fujimod_emulator_cpu_dynarmic::a64::Cluster::new(_shared_memory.exclusive_domain())
@@ -400,9 +400,11 @@ impl Engines {
     ) -> Result<Box<dyn Cpu>, String> {
         let model = processor.model;
         #[cfg(all(
-            feature = "dynarmic-a64",
             target_arch = "aarch64",
-            any(target_os = "macos", target_os = "linux")
+            any(
+                all(target_os = "linux", feature = "dynarmic"),
+                all(target_os = "macos", feature = "dynarmic-a64")
+            )
         ))]
         if let Some(cluster) = self.a64_cluster.as_ref().filter(|_| model == Model::ArmV8A) {
             let cluster = cluster.clone();
@@ -603,6 +605,17 @@ pub const fn dynarmic_available() -> bool {
         feature = "dynarmic",
         any(target_arch = "aarch64", target_arch = "x86_64"),
         any(target_os = "linux", target_os = "macos")
+    ))
+}
+
+/// ARM64 Linux builds with Dynarmic include A64 system execution.
+pub const fn dynarmic_a64_available() -> bool {
+    cfg!(all(
+        target_arch = "aarch64",
+        any(
+            all(target_os = "linux", feature = "dynarmic"),
+            all(target_os = "macos", feature = "dynarmic-a64")
+        )
     ))
 }
 
@@ -898,6 +911,7 @@ impl Graph {
         };
         let shared_memory = fujimod_emulator_cpu_unicorn::memory::SharedMemory::default();
         let engines = Engines::new(&self, &options, &ram, &shared_memory)?;
+        ram.checkpoint_all_pages = options.dynarmic_a64;
         ram.all_code_writers_report = true;
         ram.window_dma_tracking =
             options.parallel_window_ticks.is_some() && options.engine == RunEngine::Unicorn;

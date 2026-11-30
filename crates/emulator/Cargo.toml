@@ -49,6 +49,9 @@ fujimod-emulator-cpu-hvf = { path = "../emulator-cpu-hvf" }
 [target.'cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "linux", target_os = "macos")))'.dependencies]
 fujimod-emulator-cpu-dynarmic = { workspace = true, optional = true }
 
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dependencies]
+fujimod-emulator-cpu-dynarmic = { workspace = true, optional = true, features = ["a64-system"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

@@ -99,6 +99,7 @@ pub struct Memory {
     regions: Vec<(u64, Arc<Backing>)>,
     mappings: RefCell<Vec<BusMapping>>,
     trackers: Vec<fujimod_emulator_cpu::memory::pages::Tracker>,
+    pub(super) checkpoint_all_pages: bool,
     coherence: Option<CoherenceDomain>,
     pub(super) code_tracker: fujimod_emulator_cpu::code::CodeTracker,
     pub(super) all_code_writers_report: bool,
@@ -271,9 +272,15 @@ impl Memory {
             .zip(&self.trackers)
             .filter_map(|((_, b), t)| t.observer(NonNull::new(b.as_ptr()).unwrap()))
             .collect::<Vec<_>>();
-        for cpu in cpus {
-            unsafe {
-                cpu.observe_backings(&ranges)?;
+        if self.checkpoint_all_pages {
+            // Native stores leave the bitmap untouched. Scan at the stopped
+            // boundary, so peers also avoid recording writes into this bitmap.
+            for range in &ranges {
+                unsafe { range.mark_all()? };
+            }
+        } else {
+            for cpu in cpus {
+                unsafe { cpu.observe_backings(&ranges)? };
             }
         }
         Ok(())
@@ -283,7 +290,7 @@ impl Memory {
     /// untouched. Boards whose processors cannot be observed keep reading
     /// every page at their first keyframe.
     pub(super) fn track_from_fill(&self, cpus: &[Rc<dyn Cpu>], fill: u8) {
-        if self.rearm(cpus).is_ok() {
+        if !self.checkpoint_all_pages && self.rearm(cpus).is_ok() {
             for tracker in &self.trackers {
                 tracker.assume_uniform(fill);
             }

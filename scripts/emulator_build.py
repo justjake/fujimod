@@ -143,6 +143,8 @@ def train(
     env["FUJIMOD_UNICORN_WORKERS"] = "0"
     native = run / "unicorn-profile"
     if unicorn_profile is not None:
+        # GCC training has to execute Unicorn when the A53 defaults to Dynarmic.
+        env["FUJIMOD_XP5_DYNARMIC_A64"] = "0"
         # GCC merges the new counters into this copy at exit. Each attempt
         # starts with only the counts from previously accepted boots.
         shutil.copytree(unicorn_profile, native)

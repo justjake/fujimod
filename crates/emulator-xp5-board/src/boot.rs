@@ -2846,13 +2846,19 @@ pub fn open(
     let policy = options.execution_policy;
     let mut factory_options = factory::Options::new(options.engine);
     let hvf = options.engine == RunEngine::Hypervisor;
+    let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
+    let a64 = match a64_setting.as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => cfg!(target_os = "linux") && !hvf && factory::dynarmic_a64_available(),
+    };
     let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
     let parallel_windows = options.mode == Mode::Strict
         && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
         && match window_setting.as_deref() {
             Ok("1") => true,
             Ok("0") => false,
-            _ => hvf && options.processors.supports_parallel_windows(),
+            _ => (hvf || a64) && options.processors.supports_parallel_windows(),
         };
     if parallel_windows {
         let ticks_per_second = options
@@ -2902,11 +2908,7 @@ pub fn open(
         .processors
         .iter()
         .position(|processor| processor.model == fujimod_emulator_cpu::Model::CortexM4);
-    if parallel_windows
-        && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
-        && std::env::var_os("FUJIMOD_XP5_DYNARMIC_A64").as_deref()
-            == Some(std::ffi::OsStr::new("1"))
-    {
+    if parallel_windows && a64 {
         factory_options = factory_options.with_dynarmic_a64()?;
     }
     let attachment = match domain {
