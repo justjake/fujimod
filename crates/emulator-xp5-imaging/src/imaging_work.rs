@@ -329,11 +329,13 @@ impl Work {
                     chroma_stride: stride,
                 }
             };
-            // XT5_SCENE (a host input outside the checkpoint) replaces the flat source.
+            // XT5_SCENE (a host input outside the checkpoint) replaces the flat source, as
+            // bright as XT5_SCENE_EV declares it.
             let exposure = self
                 .exposure
                 .as_ref()
-                .map_or(1., |e| e.lock().map_or(1., |e| e.relative()));
+                .map_or(1., |e| e.lock().map_or(1., |e| e.relative()))
+                * frame::scene_luminance();
             if !frame::paint_scene_exposed(
                 cx,
                 address,
