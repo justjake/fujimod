@@ -247,6 +247,8 @@ struct CoreShared {
     store_guard: std::sync::Arc<std::sync::atomic::AtomicU8>,
     store_gate: RefCell<Option<exclusive::Shared>>,
     thumb_transfer_rejected: Cell<bool>,
+    #[cfg(test)]
+    thumb_ram_store_callbacks: Cell<u64>,
     thumb_fast_reads: RefCell<HashMap<u64, Vec<FastMmioRead>>>,
     /// Device regions a Thumb batch serves without leaving translated code.
     inline_devices: RefCell<Vec<InlineDevice>>,
@@ -304,6 +306,7 @@ struct CoreShared {
     transfer: Cell<Option<GuardedTransfer>>,
     native_generation: Cell<u64>,
     direct_pages: Cell<*mut *mut u8>,
+    direct_code_watches: Cell<*mut *const u64>,
     touched_pages: RefCell<Vec<u32>>,
 
     native_pages: [Cell<Option<NativePage>>; 24],
@@ -895,8 +898,10 @@ impl CoreShared {
         };
         let within = (address & 4095) as usize;
         let backing_page = unsafe { ptr.as_ptr().add(offset) };
+        let watches = self.direct_code_watches.get();
+        let pointer_mask = if watches.is_null() { 1 } else { 3 };
         if permissions & 1 == 0
-            || backing_page.addr() & 1 != 0
+            || backing_page.addr() & pointer_mask != 0
             || unsafe { backing_page.add(within) } != pointer
         {
             return;
@@ -904,12 +909,25 @@ impl CoreShared {
         let write_allowed = permissions & 2 != 0
             && !self.thumb_observe_stores.get()
             && self.inline_writes_allowed(backing_page, canonical_base + offset as u64)
-            && !self.code_tracker.watched(pointer)
             && (access == Access::Write
                 || self.walk(address, Access::Write).ok().and_then(Result::ok) == Some(physical));
         let page = address >> 12;
         let slot = unsafe { self.direct_pages.get().add(page as usize) };
-        let tagged = backing_page.map_addr(|p| p | usize::from(!write_allowed));
+        let tag = if !write_allowed {
+            1
+        } else if let Some(words) = self.code_tracker.watched_words(pointer) {
+            if self.sole_code_translator.get() && !watches.is_null() {
+                // No peer can add code watches during native execution.
+                // Keep this page read-only for whole-transfer preflight.
+                unsafe { watches.add(page as usize).write(words.as_ptr().cast()) };
+                3
+            } else {
+                1
+            }
+        } else {
+            0
+        };
+        let tagged = backing_page.map_addr(|p| p | tag);
         unsafe { slot.write(tagged) };
         self.touched_pages.borrow_mut().push(page);
     }
@@ -1319,6 +1337,9 @@ impl CoreShared {
                             self.install_inline_page(address, pointer, access);
                         }
                         if let Some(value) = output {
+                            #[cfg(test)]
+                            self.thumb_ram_store_callbacks
+                                .set(self.thumb_ram_store_callbacks.get() + 1);
                             unsafe { self.store_ram(pointer, &value.to_le_bytes()[..size], false) };
                             if self.parallel_ram.get() {
                                 self.note_guest_store(canonical, size);
@@ -1598,6 +1619,8 @@ impl Core {
             store_guard: Default::default(),
             store_gate: RefCell::new(None),
             thumb_transfer_rejected: Cell::new(false),
+            #[cfg(test)]
+            thumb_ram_store_callbacks: Cell::new(0),
             thumb_fast_reads: RefCell::default(),
             inline_devices: RefCell::default(),
             parallel_ram: Cell::new(false),
@@ -1649,6 +1672,7 @@ impl Core {
             transfer: Cell::new(None),
             native_generation: Cell::new(0),
             direct_pages: Cell::new(std::ptr::null_mut()),
+            direct_code_watches: Cell::new(std::ptr::null_mut()),
             touched_pages: RefCell::new(Vec::with_capacity(16)),
 
             native_pages: Default::default(),
@@ -1684,6 +1708,9 @@ impl Core {
         shared
             .direct_pages
             .set(unsafe { ffi::dynarmic_data_pages(inst) });
+        shared
+            .direct_code_watches
+            .set(unsafe { ffi::dynarmic_code_watch_pages(inst) });
         unsafe { ffi::dynarmic_set_cpsr(inst, 0xd3 | (u32::from(thumb_only) << 5)) };
 
         Ok(Self {
@@ -3289,6 +3316,64 @@ mod tests {
         run(0x1001);
         run(0x5001);
         assert_eq!(cpu.reg(0), 9);
+        monitors.lock().unwrap().end_write_watch_window();
+    }
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
+    fn mprofile_native_stores_consult_new_word_watches_in_an_existing_alias() {
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        let monitors = exclusive::Shared::default();
+        cpu.enable_parallel_ram(monitors.clone(), true);
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+
+        let backing = Backing::aligned_zeros(0x1000, 0x1000).unwrap();
+        for (address, permissions) in [(0x3000, 3), (0x5000, 5)] {
+            unsafe {
+                cpu.map_physical(
+                    address,
+                    0xa000,
+                    0x1000,
+                    permissions,
+                    NonNull::new(backing.as_ptr()).unwrap(),
+                )
+                .unwrap();
+            }
+        }
+        // str r1,[r0]; b 0x1000.
+        cpu.write_memory(0x1000, &[0x01, 0x60, 0xfd, 0xe7]).unwrap();
+        cpu.write_memory(0x3000, &[0xfe, 0xe7]).unwrap(); // b .
+        let run = |begin, instructions| {
+            cpu.run_mprofile_batch(
+                Run {
+                    begin,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(instructions),
+                },
+                &mut |_| Ok(MProfileAction::Execute),
+            )
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(instructions as u64));
+        };
+
+        monitors.lock().unwrap().begin_write_watch_window();
+        run(0x5001, 8);
+        cpu.set_reg(0, 0x3100);
+        cpu.set_reg(1, 0xe7fe_2201); // movs r2,#1; b .
+        run(0x1001, 8);
+        let inline = cpu.shared.inline_page(0x3100);
+        assert_eq!(inline.addr() & 3, 3);
+        assert_eq!(cpu.shared.thumb_ram_store_callbacks.get(), 1);
+
+        run(0x5101, 8); // Adds words to the existing backing-page bitmap.
+        assert_eq!(cpu.reg(2), 1);
+        // Use the same cached virtual page and store through its writable alias.
+        assert_eq!(cpu.shared.inline_page(0x3100), inline);
+        cpu.set_reg(1, 0xe7fe_2209);
+        run(0x1001, 8);
+        run(0x5101, 8);
+        assert_eq!(cpu.reg(2), 9);
         monitors.lock().unwrap().end_write_watch_window();
     }
 

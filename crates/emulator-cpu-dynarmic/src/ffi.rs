@@ -96,6 +96,7 @@ unsafe extern "C" {
     pub fn dynarmic_set_store_guard(inst: *mut DynarmicInstance, guard: *const u8);
     pub fn dynarmic_read_gprs(inst: *mut DynarmicInstance, values: *mut u32);
     pub fn dynarmic_data_pages(inst: *mut DynarmicInstance) -> *mut *mut u8;
+    pub fn dynarmic_code_watch_pages(inst: *mut DynarmicInstance) -> *mut *const u64;
     pub fn dynarmic_run(
         inst: *mut DynarmicInstance,
         budget: u64,

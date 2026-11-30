@@ -66,6 +66,7 @@ void dynarmic_halt_after_access(DynarmicInstance* inst);
 void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard);
 void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values);
 uint8_t** dynarmic_data_pages(DynarmicInstance* inst);
+const uint64_t** dynarmic_code_watch_pages(DynarmicInstance* inst);
 DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_t* executed);
 DynarmicExitReason dynarmic_step(DynarmicInstance* inst, uint64_t* executed);
 void dynarmic_abort_access(DynarmicInstance* inst);

@@ -278,6 +278,14 @@ impl CodeTracker {
         self.page(pointer.addr() & !(PAGE - 1)).is_some()
     }
 
+    /// The live bitmap of watched words in the backing page containing
+    /// `pointer`. Bit i covers bytes 4*i through 4*i+3. Pages remain alive
+    /// while a clone of this tracker is held.
+    pub fn watched_words(&self, pointer: *const u8) -> Option<&[AtomicU64]> {
+        self.page(pointer.addr() & !(PAGE - 1))
+            .map(|page| page.watched.as_slice())
+    }
+
     pub fn watches_pages(&self, pointer: *const u8, count: usize) -> bool {
         spans(pointer.addr(), count).any(|(page, _, _)| self.page(page).is_some())
     }
