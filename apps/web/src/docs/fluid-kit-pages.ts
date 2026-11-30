@@ -268,6 +268,7 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
             'fluid-morph',
             'a-glass-toolbar-button-opening-its-menu',
           ),
+          example('morph-squircle', 'Squircles', 'fluid-morph', 'squircles'),
         ],
       },
       {
@@ -310,6 +311,7 @@ In the Sort menu, the icon moves into the heading and the selected label moves i
 | --- | --- |
 | \`states\`, \`state_count\`, \`state\` | Stable list of state positions and sizes and the selected index. A zero width or height fits that axis to content. |
 | \`radius\`, \`has_corners\`, \`corners\` | Use a uniform state radius, or enable four independent radii ordered clockwise from the top left. |
+| \`has_corner_shape\`, \`corner_shape\` | Set a superellipse exponent where the renderer supports shaped clips. Use 1 for a round corner and 2 for a squircle. |
 | \`width\`, \`height\` | The footprint shared by all state boxes. |
 | \`grow\`, \`shrink\` | Spring overrides. Leave a channel's duration at zero to use the default. |
 | \`on_start\`, \`on_progress\`, \`on_rest\` | Observe departures, each frame, and arrival. |
@@ -357,7 +359,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
 
 **Contents.** The smaller state’s content stays at its own position. The larger state’s content rides the center of the shape, fading and scaling as it appears or leaves. In the SDK previews, it also blurs as it leaves and sharpens as it arrives. The shape clips both.
 
-**Surface.** The two fills blend over the first 60% of travel from the smaller state. Each corner follows eased progress between its fitted endpoint radii. The moving box scales all four radii proportionally when a side becomes too short.
+**Surface.** The two fills blend over the first 60% of travel from the smaller state. Each corner follows eased progress between its fitted endpoint radii. The moving box scales all four radii proportionally when a side becomes too short. In the Squircles example, the same progress drives the corner shape and clips the moving glass and its contents together.
 
 **Shared elements.** The shape’s current width and height drive each matched element’s location and size. The new copy begins to come in while the old one is still visible, then the old copy fades over it.
 `,
@@ -384,7 +386,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'limitations',
         title: 'Limitations',
         content:
-          'State positions and explicit boxes use local Focal coordinates. Morph measures the first eight match indices when their boxes are omitted. The renderer limits each radius to half the shorter side. CSS corner shapes, camera foreground blur, and automatic glass group placement remain open.',
+          'State positions and explicit boxes use local Focal coordinates. Morph measures the first eight match indices when their boxes are omitted. Shaped clips run in the SDK previews. Camera shaped clips, camera foreground blur, and automatic glass group placement remain open.',
       },
     ],
     api: [{ name: 'Morph', component: 'fluid-morph' }],
