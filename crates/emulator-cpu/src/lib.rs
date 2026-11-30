@@ -132,9 +132,9 @@ pub enum RunStatus {
 }
 #[derive(Default)]
 struct WakeupState {
-    published: std::sync::atomic::AtomicU64,
-    waiters: std::sync::atomic::AtomicUsize,
-    gate: Mutex<()>,
+    // The low bit reflects whether any thread has registered to wait.
+    published: AtomicU64,
+    waiters: Mutex<usize>,
     changed: Condvar,
 }
 /// How long a thread waiting for its peer's answer spins before it blocks.
@@ -181,17 +181,15 @@ pub fn handoff_recv<T>(
 pub struct RunWakeup(Arc<WakeupState>);
 impl RunWakeup {
     pub fn generation(&self) -> u64 {
-        self.0.published.load(std::sync::atomic::Ordering::Acquire)
+        self.0.published.load(Ordering::Acquire) >> 1
     }
     pub fn notify(&self) {
-        self.0.published.fetch_add(1, Ordering::SeqCst);
-        // The waiter registers before rechecking the generation. With both
-        // pairs sequentially consistent, it must see the publication if
-        // the publisher saw no waiters.
-        if self.0.waiters.load(Ordering::SeqCst) != 0 {
-            let _gate = self
+        // A publisher sees the registration bit or precedes the waiter's
+        // recheck in the same atomic word's modification order.
+        if self.0.published.fetch_add(2, Ordering::Release) & 1 != 0 {
+            let _waiters = self
                 .0
-                .gate
+                .waiters
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.0.changed.notify_all();
@@ -203,27 +201,33 @@ impl RunWakeup {
             let started = std::time::Instant::now();
             while started.elapsed() < spin {
                 for _ in 0..64 {
-                    if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
+                    if self.generation() != observed {
                         return;
                     }
                     std::hint::spin_loop();
                 }
             }
         }
-        let mut gate = self
+        let mut waiters = self
             .0
-            .gate
+            .waiters
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.0.waiters.fetch_add(1, Ordering::SeqCst);
-        while self.0.published.load(Ordering::SeqCst) == observed {
-            gate = self
+        *waiters += 1;
+        if *waiters == 1 {
+            self.0.published.fetch_or(1, Ordering::Relaxed);
+        }
+        while self.generation() == observed {
+            waiters = self
                 .0
                 .changed
-                .wait(gate)
+                .wait(waiters)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        self.0.waiters.fetch_sub(1, Ordering::SeqCst);
+        *waiters -= 1;
+        if *waiters == 0 {
+            self.0.published.fetch_and(!1, Ordering::Relaxed);
+        }
     }
 }
 
