@@ -330,6 +330,8 @@ struct State {
     mprofile: Vec<Option<mprofile::ProfileSlot>>,
     aprofile: Vec<Option<aprofile::Profile>>,
     armv7a: Vec<Option<armv7a::Profile>>,
+    /// ARMv7-A engines that complete an SEV nothing waits for themselves.
+    send_events: Vec<Option<std::sync::Arc<fujimod_emulator_cpu::armv7a::SendEvents>>>,
     // Observational, outside keyframes: IRQ and disabled-VFP entries the
     // board performed on ARMv7-A cores.
     armv7a_entries: Vec<fujimod_emulator_cpu::armv7a::Entries>,
@@ -1095,6 +1097,7 @@ impl Board {
             mprofile: (0..n).map(|_| None).collect(),
             aprofile: (0..n).map(|_| None).collect(),
             armv7a: (0..n).map(|_| None).collect(),
+            send_events: (0..n).map(|_| None).collect(),
             armv7a_entries: vec![Default::default(); n],
             entry_points: (0..n).map(|_| Vec::new()).collect(),
             implementation_cluster: Default::default(),
@@ -2547,6 +2550,12 @@ impl Board {
                 }));
             }
             let native_mprofile = mprofile_batches(&**cpu) && !threaded_mprofile;
+            {
+                let s = self.state.borrow();
+                if let Some(events) = &s.send_events[core] {
+                    events.allow(s.send_event_is_quiet());
+                }
+            }
             let mut result = if native_mprofile {
                 self.run_mprofile_batches(core, budget as u64)
             } else {
@@ -2641,6 +2650,14 @@ impl Board {
             engine_guard.stop();
             engine_guard.set_instructions(cpu.instruction_progress().unwrap_or(0));
             let mut s = self.state.borrow_mut();
+            // SEVs the engine completed latched every event register; no
+            // processor waited for one, so none wakes.
+            if s.send_events[core]
+                .as_ref()
+                .is_some_and(|events| events.take())
+            {
+                s.hint(core, fujimod_emulator_cpu::Hint::SendEvent);
+            }
             s.active_slice = None;
             s.mprofile_loops.end_run();
             use fujimod_emulator_cpu::{ExecutionError, Fault};
@@ -3881,6 +3898,15 @@ impl State {
             sum.checked_add(*n)
                 .ok_or_else(|| "board instruction count overflow".into())
         })
+    }
+    /// Whether an SEV now would only latch event registers: no processor
+    /// waits in WFE and no window shares events, so a run's SEVs may complete
+    /// in the engine and be latched when it returns.
+    fn send_event_is_quiet(&self) -> bool {
+        self.execution_policy == ExecutionPolicy::Exact
+            && self.parallel.is_none()
+            && self.window_events.is_none()
+            && !self.waiting_event.contains(&true)
     }
     fn hint(&mut self, core: usize, hint: fujimod_emulator_cpu::Hint) {
         use fujimod_emulator_cpu::Hint;

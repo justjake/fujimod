@@ -302,6 +302,12 @@ impl Board {
             .register(64)?;
         self.cpu(core)?
             .set_armv7a_exclusive_context(state.exclusive.clone(), owner);
+        if state.execution_policy == ExecutionPolicy::Exact {
+            let events = std::sync::Arc::new(fujimod_emulator_cpu::armv7a::SendEvents::default());
+            if self.cpu(core)?.set_armv7a_send_events(events.clone()) {
+                state.send_events[core] = Some(events);
+            }
+        }
         state.armv7a[core] = Some(Profile::new(config, owner));
         Ok(())
     }
@@ -474,6 +480,88 @@ mod tests {
         assert!(count(&reference) >= 10);
         assert_eq!(count(&fresh), count(&reference));
         assert_eq!(fresh.instruction_counts(), reference.instruction_counts());
+    }
+    #[test]
+    fn an_sev_latches_idle_cores_and_wakes_a_core_already_in_wfe() {
+        check_send_event("unicorn");
+    }
+    #[cfg(all(
+        feature = "dynarmic",
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    #[test]
+    fn a_dynarmic_sev_latches_idle_cores_and_wakes_a_core_already_in_wfe() {
+        check_send_event("dynarmic");
+    }
+    /// Core 0 sends events twice. The first finds no core waiting, so the
+    /// engine completes it and core 1's first WFE takes the latched event;
+    /// the second finds core 1 in its second WFE and wakes it.
+    fn check_send_event(backend: &str) {
+        let processors: Vec<_> = (0..2)
+            .map(|core| {
+                json!({
+                    "model":"cortex-a7", "cpu_backend":backend, "released":true,
+                    "mprofile":null, "rprofile":null,
+                    "registers":[["Pc",0x1000+core*0x1000],["Pstate",0xd3],[{"Arm32":{"R":2}},0x3000]]
+                })
+            })
+            .collect();
+        let graph: factory::Graph = serde_json::from_value(json!({
+            "processors":processors,"ram":[{"base":0,"size":0x4000}],
+            "mappings":(0..2).map(|core|json!({"core":core,"address":0,"physical":0,"size":0x4000,"permissions":7})).collect::<Vec<_>>(),
+            "dma_mappings":[{"address":0,"physical":0,"size":0x4000,"permissions":3}],
+            "peripherals":[],"decoders":[],"instructions_per_tick":[1,1]
+        }))
+        .unwrap();
+        let mut board = graph
+            .build(
+                factory::Options::new(RunEngine::Unicorn)
+                    .with_translation_cache_size_bytes(1 << 20),
+                Bus::new(Mode::Strict),
+                None,
+            )
+            .unwrap();
+        board.set_execution_policy(ExecutionPolicy::Exact).unwrap();
+        for core in 0..2 {
+            board
+                .configure_armv7a(
+                    core,
+                    Config {
+                        mpidr: 0x80000000 | core as u32,
+                        configuration_base: 0xffff0000,
+                        cycles_per_tick: 1,
+                        cache_sizes: None,
+                    },
+                )
+                .unwrap();
+        }
+        let code = |words: &[u32]| {
+            words
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect::<Vec<_>>()
+        };
+        // Core 0: SEV; SEV; B .  Core 1: WFE; WFE; ADD r3,r3,#1; STR r3,[r2]; B .
+        board
+            .write_physical(0x1000, &code(&[0xe320f004, 0xe320f004, 0xeafffffe]))
+            .unwrap();
+        board
+            .write_physical(
+                0x2000,
+                &code(&[0xe320f002, 0xe320f002, 0xe2833001, 0xe5823000, 0xeafffffe]),
+            )
+            .unwrap();
+        let pc = |board: &Board, core: usize| scalar(board.cpu(core).unwrap(), Register::Pc).unwrap();
+        board.run_core(0, 1, 10).unwrap();
+        board.run_core(1, 2, 10).unwrap();
+        assert_eq!(pc(&board, 1), 0x2008, "{backend}: the latched event satisfies one WFE");
+        board.run_core(0, 1, 10).unwrap();
+        board.run_core(1, 3, 10).unwrap();
+        let mut bytes = [0; 4];
+        board.read_physical(0x3000, &mut bytes).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes), 1, "{backend}: the SEV woke core 1");
+        assert_eq!(board.instruction_counts(), [2, 5], "{backend}");
     }
     #[test]
     fn a_same_value_peer_store_fails_every_exclusive_width() {
