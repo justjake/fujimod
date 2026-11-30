@@ -50,6 +50,9 @@ impl Imported {
 }
 pub(super) fn capture(cpu: &Core, context: &Context) -> Result<Architecture, String> {
     match cpu.model {
+        Model::Arm926EjS | Model::Arm946Es => {
+            Err("portable ARM9 architectural snapshots are not supported".into())
+        }
         Model::CortexR5F => Ok(Architecture::CortexR5f(r5::State::capture(cpu, context)?)),
         Model::CortexA7 => Ok(Architecture::CortexA7(a7::State::capture(cpu, context)?)),
         Model::ArmV8A => Ok(Architecture::ArmV8A(aarch64::State::capture(cpu, context)?)),

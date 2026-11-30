@@ -515,6 +515,8 @@ pub fn assemble_with_starts(
 
 fn processor_model(model: Model) -> &'static str {
     match model {
+        Model::Arm926EjS => "arm926ej-s",
+        Model::Arm946Es => "arm946e-s",
         Model::CortexR5F => "cortex-r5f",
         Model::CortexA7 => "cortex-a7",
         Model::CortexM4 => "cortex-m4",
