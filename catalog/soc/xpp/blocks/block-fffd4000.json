@@ -5,6 +5,12 @@
   "base": 4294787072,
   "size": 4096,
   "kind": "address-window",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 142
+    }
+  ],
   "device": {
     "model": "register_block",
     "idle_bits": [

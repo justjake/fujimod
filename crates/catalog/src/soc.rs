@@ -1011,6 +1011,10 @@ pub struct BlockRegisterBlockJob {
     /// Status bit the job sets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<crate::profiles::RegisterIdleBits>,
+    /// Separate write-to-clear bit for `status`, when writing `status` itself
+    /// does not clear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear: Option<crate::profiles::RegisterIdleBits>,
     /// Stop bit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<crate::profiles::RegisterIdleBits>,

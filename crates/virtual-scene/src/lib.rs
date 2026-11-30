@@ -141,7 +141,73 @@ pub fn output(
     height: u64,
     stride: Option<u64>,
 ) -> Result<Vec<u8>, SceneError> {
-    output_rgb(scene, crop, width, height, stride, |x, y| rgb(scene, x, y))
+    validate_crop(scene, crop)?;
+    dimension(width)?;
+    dimension(height)?;
+    if !width.is_multiple_of(2) {
+        return Err(SceneError::Invalid("YYCbCr output width must be even"));
+    }
+    let row_bytes = width
+        .checked_mul(2)
+        .ok_or(SceneError::Invalid("row size overflow"))?;
+    let stride = stride.unwrap_or(row_bytes);
+    if stride < row_bytes {
+        return Err(SceneError::Invalid(
+            "stride must contain the complete packed row",
+        ));
+    }
+    let length = stride
+        .checked_mul(height)
+        .filter(|&n| n <= MAX_OUTPUT_BYTES)
+        .ok_or(SceneError::Invalid(
+            "output span must be at most 64MiB without overflow",
+        ))?;
+    let length = usize::try_from(length)
+        .map_err(|_| SceneError::Invalid("output span is not addressable"))?;
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(length)
+        .map_err(|_| SceneError::Allocation)?;
+    result.resize(length, 0);
+    let pairs = (width / 2) as usize;
+    let sx_pairs: Vec<(u64, u64)> = (0..pairs)
+        .map(|i| {
+            let x = (i as u64) * 2;
+            (
+                crop.x + (2 * x + 1) * crop.width / (2 * width),
+                crop.x + (2 * (x + 1) + 1) * crop.width / (2 * width),
+            )
+        })
+        .collect();
+    let phase = scene.frame % 1024;
+    let sq_base = 448 + phase * 3 % 192;
+    let mut cached: [Option<Vec<u8>>; 6] = [None, None, None, None, None, None];
+    let row_len = row_bytes as usize;
+    for y in 0..height {
+        let sy = crop.y + (2 * y + 1) * crop.height / (2 * height);
+        let v = sy * 768 / scene.height;
+        let half = usize::from(v >= 384);
+        let sq_y = (v + 768 - sq_base) % 768;
+        let sq_class = if sq_y >= 128 {
+            0
+        } else if sq_y < 8 || sq_y >= 120 {
+            1
+        } else {
+            2
+        };
+        let class = half * 3 + sq_class;
+        let row = cached[class].get_or_insert_with(|| {
+            let mut buf = vec![0u8; row_len];
+            for (i, &(sx0, sx1)) in sx_pairs.iter().enumerate() {
+                let word = pair(rgb(scene, sx0, sy), rgb(scene, sx1, sy));
+                buf[i * 4..i * 4 + 4].copy_from_slice(&word);
+            }
+            buf
+        });
+        let offset = (y * stride) as usize;
+        result[offset..offset + row_len].copy_from_slice(row);
+    }
+    Ok(result)
 }
 
 pub fn output_rgb(

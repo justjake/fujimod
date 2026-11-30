@@ -1,0 +1,35 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "block-fff70000",
+  "base": 4294377472,
+  "size": 4096,
+  "kind": "address-window",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 123
+    }
+  ],
+  "device": {
+    "model": "register_block",
+    "idle_bits": [
+      {
+        "mask": 1,
+        "offset": 0
+      }
+    ],
+    "job": {
+      "start": {
+        "mask": 1,
+        "offset": 4
+      },
+      "status": {
+        "mask": 1,
+        "offset": 264
+      },
+      "ticks": 144000
+    },
+    "basis": "Unit at 0xfff70000 of X-T2 4.41 (0x015ba264, 0x015ba348, 0x015ba62c..0x015bb858): 0x015ba62c writes 0 to +0x00 and polls +0x00 until bit 0 reads 1; 0x015bb368 starts by setting +0x04 bit 0; resource 0x33 in table 0xefd560 routes to GIC 123 (ISR 0x015ba348 clears +0x108 by writing 1). +0x00 bit 0 is declared idle. No DMA or data is modeled."
+  }
+}

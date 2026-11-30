@@ -148,6 +148,9 @@ pub fn film(
     if (0x300..0x318).step_by(4).all(|o| live(o) == 0) {
         return Err("Still development before the color unit was programmed".into());
     }
+    let still = still.filter(|_| {
+        !(still_word(0x200) & 1 != 0 && (0x21c..0x2cc).step_by(4).all(|o| still_word(o) == 0))
+    });
     if still.is_some() && (0x21c..0x2cc).step_by(4).all(|o| still_word(o) == 0) {
         return Err("Still development before the still tone unit was programmed".into());
     }
@@ -546,35 +549,131 @@ fn develop_with(
         u32::from(crate::imaging::BLACK),
         u32::from(crate::imaging::WHITE),
     );
-    // White-balanced 14-bit linear level.
-    let factors = film.map_or([1 << 12; 3], |(_, factors)| factors);
-    let level = |c: usize, s: u16| {
-        let linear = (u32::from(s).saturating_sub(black) * 16383 / (white - black)) as u16;
-        balanced(linear, factors[c])
-    };
-    let mut pixels = film.map(|(film, _)| FilmPixels::new(film));
     let pairs = width.div_ceil(2);
+    let sample_interior = |y: isize, x: isize| -> u16 {
+        let i = (y as usize) * stride + 2 * (x as usize);
+        u16::from_le_bytes([raw[i], raw[i + 1]])
+    };
+    let build_level_lut = |factors: [u32; 3]| -> [Vec<u16>; 3] {
+        let range = white - black;
+        std::array::from_fn(|c| {
+            (0..=65535u32)
+                .map(|s| {
+                    let linear = (s.saturating_sub(black) * 16383 / range) as u16;
+                    balanced(linear, factors[c])
+                })
+                .collect()
+        })
+    };
+    if let Some((film, factors)) = film {
+        let lut = build_level_lut(factors);
+        let mut pixels = FilmPixels::new(film);
+        return Ok((0..lines)
+            .map(|y| {
+                let row = &offsets[(y + phase.0) % 6];
+                let interior_y = y >= 2 && y + 2 < lines;
+                let mut line = Vec::with_capacity(4 * pairs);
+                for pair in 0..pairs {
+                    let mut out = [[0u8; 3]; 2];
+                    let interior = interior_y && pair >= 1 && 2 * pair + 3 < width;
+                    for (i, pixel) in out.iter_mut().enumerate() {
+                        let x = (2 * pair + i).min(width - 1);
+                        let site = &row[(x + phase.1) % 6];
+                        let rgb = if interior {
+                            [
+                                sample_interior(y as isize + site[0].0 as isize, x as isize + site[0].1 as isize),
+                                sample_interior(y as isize + site[1].0 as isize, x as isize + site[1].1 as isize),
+                                sample_interior(y as isize + site[2].0 as isize, x as isize + site[2].1 as isize),
+                            ]
+                        } else {
+                            [
+                                sample(y as i64 + site[0].0, x as i64 + site[0].1),
+                                sample(y as i64 + site[1].0, x as i64 + site[1].1),
+                                sample(y as i64 + site[2].0, x as i64 + site[2].1),
+                            ]
+                        };
+                        let levels = [
+                            lut[0][usize::from(rgb[0])],
+                            lut[1][usize::from(rgb[1])],
+                            lut[2][usize::from(rgb[2])],
+                        ];
+                        *pixel = pixels.develop(levels);
+                    }
+                    line.extend_from_slice(&Film::pack(out[0], out[1]));
+                }
+                line
+            })
+            .collect());
+    }
+    if let Some(color) = firmware {
+        let lut = build_level_lut([1 << 12; 3]);
+        return Ok((0..lines)
+            .map(|y| {
+                let row = &offsets[(y + phase.0) % 6];
+                let interior_y = y >= 2 && y + 2 < lines;
+                let mut line = Vec::with_capacity(4 * pairs);
+                for pair in 0..pairs {
+                    let mut out = [[0; 3]; 2];
+                    let interior = interior_y && pair >= 1 && 2 * pair + 3 < width;
+                    for (i, pixel) in out.iter_mut().enumerate() {
+                        let x = (2 * pair + i).min(width - 1);
+                        let site = &row[(x + phase.1) % 6];
+                        let rgb = if interior {
+                            [
+                                sample_interior(y as isize + site[0].0 as isize, x as isize + site[0].1 as isize),
+                                sample_interior(y as isize + site[1].0 as isize, x as isize + site[1].1 as isize),
+                                sample_interior(y as isize + site[2].0 as isize, x as isize + site[2].1 as isize),
+                            ]
+                        } else {
+                            [
+                                sample(y as i64 + site[0].0, x as i64 + site[0].1),
+                                sample(y as i64 + site[1].0, x as i64 + site[1].1),
+                                sample(y as i64 + site[2].0, x as i64 + site[2].1),
+                            ]
+                        };
+                        let levels = [
+                            lut[0][usize::from(rgb[0])],
+                            lut[1][usize::from(rgb[1])],
+                            lut[2][usize::from(rgb[2])],
+                        ];
+                        *pixel = color.pixel(levels);
+                    }
+                    line.extend_from_slice(&[
+                        byte(out[0][0]),
+                        byte(out[1][0]),
+                        byte((out[0][1] + out[1][1] + 1) >> 1),
+                        byte((out[0][2] + out[1][2] + 1) >> 1),
+                    ]);
+                }
+                line
+            })
+            .collect());
+    }
     Ok((0..lines)
         .map(|y| {
             let row = &offsets[(y + phase.0) % 6];
+            let interior_y = y >= 2 && y + 2 < lines;
             let mut line = Vec::with_capacity(4 * pairs);
             for pair in 0..pairs {
                 let mut out = [[0; 3]; 2];
+                let interior = interior_y && pair >= 1 && 2 * pair + 3 < width;
                 for (i, pixel) in out.iter_mut().enumerate() {
                     let x = (2 * pair + i).min(width - 1);
                     let site = &row[(x + phase.1) % 6];
-                    let rgb = [0, 1, 2].map(|c| sample(y as i64 + site[c].0, x as i64 + site[c].1));
-                    let levels = [level(0, rgb[0]), level(1, rgb[1]), level(2, rgb[2])];
-                    *pixel = match (pixels.as_mut(), firmware) {
-                        (Some(pixels), _) => pixels.develop(levels).map(i32::from),
-                        (None, Some(color)) => color.pixel(levels),
-                        (None, None) => ycbcr(rgb.map(|s| response[usize::from(s)])),
+                    let rgb = if interior {
+                        [
+                            sample_interior(y as isize + site[0].0 as isize, x as isize + site[0].1 as isize),
+                            sample_interior(y as isize + site[1].0 as isize, x as isize + site[1].1 as isize),
+                            sample_interior(y as isize + site[2].0 as isize, x as isize + site[2].1 as isize),
+                        ]
+                    } else {
+                        [
+                            sample(y as i64 + site[0].0, x as i64 + site[0].1),
+                            sample(y as i64 + site[1].0, x as i64 + site[1].1),
+                            sample(y as i64 + site[2].0, x as i64 + site[2].1),
+                        ]
                     };
-                }
-                if pixels.is_some() {
-                    let [a, b] = out.map(|p| p.map(|v| v as u8));
-                    line.extend_from_slice(&Film::pack(a, b));
-                    continue;
+                    *pixel = ycbcr(rgb.map(|s| response[usize::from(s)]));
                 }
                 line.extend_from_slice(&[
                     byte(out[0][0]),
