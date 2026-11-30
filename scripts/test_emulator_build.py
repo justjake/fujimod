@@ -44,12 +44,15 @@ def test_training_reads_the_report_and_requires_enough_frames(
 
 
 @pytest.mark.parametrize(
-    ("host", "training_engine", "expected_engine"),
+    ("host", "training_engine", "expected_engine", "incomplete"),
     [
-        ("aarch64-unknown-linux-gnu", None, "unicorn"),
-        ("x86_64-apple-darwin", None, "unicorn"),
-        ("aarch64-apple-darwin", None, "hypervisor"),
-        ("aarch64-apple-darwin", "unicorn", "unicorn"),
+        ("aarch64-unknown-linux-gnu", None, "unicorn", False),
+        ("aarch64-unknown-linux-gnu", None, "unicorn", True),
+        ("x86_64-apple-darwin", None, "unicorn", False),
+        ("aarch64-apple-darwin", None, "hypervisor", False),
+        ("aarch64-apple-darwin", None, "hypervisor", True),
+        ("aarch64-apple-darwin", "hypervisor", "hypervisor", True),
+        ("aarch64-apple-darwin", "unicorn", "unicorn", False),
     ],
 )
 def test_build_signs_hvf_binaries_and_publishes_only_the_final_binary(
@@ -58,6 +61,7 @@ def test_build_signs_hvf_binaries_and_publishes_only_the_final_binary(
     host: str,
     training_engine: str | None,
     expected_engine: str,
+    incomplete: bool,
 ) -> None:
     target = tmp_path / "target directory"
     destination = target / "release-emulator/fujimod-emulator"
@@ -68,6 +72,7 @@ def test_build_signs_hvf_binaries_and_publishes_only_the_final_binary(
     tool.parent.mkdir(parents=True)
     tool.touch()
     signed: list[str] = []
+    compiled: list[str] = []
 
     def rustc(command: list[str], *, text: bool, cwd: Path) -> str:
         assert text and cwd == emulator_build.ROOT
@@ -101,6 +106,7 @@ def test_build_signs_hvf_binaries_and_publishes_only_the_final_binary(
             signed.append(binary.read_text())
             return
         if command[0] == tool:
+            assert not incomplete
             _, merge, option, output, *profiles = command
             assert (merge, option) == ("merge", "-o")
             assert [Path(path).parent.name for path in profiles] == ["run-2", "run-3"]
@@ -111,14 +117,19 @@ def test_build_signs_hvf_binaries_and_publishes_only_the_final_binary(
         stage = Path(command[command.index("--target-dir") + 1])
         binary = stage / host / "release-emulator/fujimod-emulator"
         flags = env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+        compiled.append(stage.name)
         assert destination.read_text() == "previous build"
-        assert flags[:-1] == ["-Ctarget-cpu=native"]
+        assert flags[0] == "-Ctarget-cpu=native"
         if stage.name == "instrumented":
-            assert flags[-1] == f"-Cprofile-generate={stage.parent}"
+            assert flags[1:] == [f"-Cprofile-generate={stage.parent}"]
         else:
             merged = stage.parent / "merged.profdata"
-            assert flags[-1] == f"-Cprofile-use={merged}"
-            assert merged.read_text() == "merged profiles"
+            if incomplete:
+                assert flags[1:] == []
+                assert not merged.exists()
+            else:
+                assert flags[1:] == [f"-Cprofile-use={merged}"]
+                assert merged.read_text() == "merged profiles"
             assert not (stage.parent / "instrumented").exists()
         binary.parent.mkdir(parents=True)
         binary.write_text(stage.name)
@@ -136,7 +147,7 @@ def test_build_signs_hvf_binaries_and_publishes_only_the_final_binary(
         run.mkdir()
         raw = run / "rust.profraw"
         raw.touch()
-        if run.name == "run-1":
+        if incomplete or run.name == "run-1":
             raise ValueError("incomplete boot")
         return [raw]
 
@@ -150,6 +161,17 @@ def test_build_signs_hvf_binaries_and_publishes_only_the_final_binary(
     monkeypatch.setattr(emulator_build, "training_camera", training_camera)
     monkeypatch.setenv("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-cpu=native")
 
+    automatic_hvf = expected_engine == "hypervisor" and training_engine is None
+    if incomplete and not automatic_hvf:
+        with pytest.raises(ValueError, match="must complete twice"):
+            emulator_build.build(
+                tmp_path / "FWUP0030.DAT", target, training_engine=training_engine
+            )
+        assert compiled == ["instrumented"]
+        assert signed == (["instrumented"] if expected_engine == "hypervisor" else [])
+        assert destination.read_text() == "previous build"
+        return
+
     assert (
         emulator_build.build(
             tmp_path / "FWUP0030.DAT", target, training_engine=training_engine
@@ -159,5 +181,6 @@ def test_build_signs_hvf_binaries_and_publishes_only_the_final_binary(
     assert signed == (
         ["instrumented", "optimized"] if expected_engine == "hypervisor" else []
     )
+    assert compiled == ["instrumented", "optimized"]
     assert destination.read_text() == "optimized"
     assert sorted(target.iterdir()) == [destination.parent]
