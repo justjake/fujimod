@@ -6144,6 +6144,7 @@ class ResetWords(TypedDict, total=False):
 
 class ResetXp4StillDevelop(TypedDict, total=False):
     basis: Required[str]
+    file_site: NotRequired[list[int] | None]
     min_lines: Required[int]
     optical_black: Required[list[int]]
 

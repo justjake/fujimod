@@ -871,19 +871,22 @@ impl Catalog {
                 let mut row = json!({"engine": engine, "base": b.base(), "irq": b.interrupt(None),
                 "run_ticks": b.number("run_ticks")?});
                 if develop && engine.as_str() == Some("recc") {
+                    if declared["file_site"].is_array() {
+                        row["file_raw_site"] = declared["file_site"].clone();
+                    }
                     for flag in [
                         "raw_from_sensor",
                         "firmware_color",
                         "firmware_chroma_matrix",
                         "firmware_luma_bands",
                         "firmware_lut",
+                        "firmware_tone_gain",
+                        "firmware_shared_stage",
+                        "firmware_absolute_gains",
+                        "firmware_lens_shading",
                     ] {
                         row[flag] = json!(true);
                     }
-                    // The read-out writes the scene through the sensor's own
-                    // colour gains (green strongest, as raw), so the gains the
-                    // firmware programs apply in full: equal reference gains.
-                    row["firmware_white_balance"] = json!([1024, 1024, 1024]);
                 }
                 if develop && engine.as_str() == Some("resz") {
                     row["compute"] = json!(true);
@@ -891,15 +894,20 @@ impl Catalog {
                 Ok(row)
             })
             .collect::<Result<Vec<_>, String>>()?;
-        // A developing RECC owns the 3D lookup table's pages (RECC +
-        // 0xe000..+0x17000), which are otherwise plain register storage.
+        // A developing RECC owns the shared stage's page (RECC + 0x8000) and
+        // the 3D lookup table's pages (RECC + 0xe000..+0x17000), which are
+        // otherwise plain register storage.
         if let Some(recc) = engines
             .iter()
             .find(|e| develop && e["engine"] == "recc")
             .and_then(|e| e["base"].as_u64())
+            && let Some(banks) = out.get_mut("register_banks").and_then(Value::as_array_mut)
         {
-            let (lo, hi) = (recc + 0xe000, recc + 0x17000);
-            if let Some(banks) = out.get_mut("register_banks").and_then(Value::as_array_mut) {
+            // The shared stage's page (RECC + 0x8000) and the table pages.
+            for (lo, hi) in [
+                (recc + 0x8000, recc + 0x9000),
+                (recc + 0xe000, recc + 0x17000),
+            ] {
                 let mut kept = Vec::new();
                 for bank in banks.drain(..) {
                     let (a, b) = (bank[0].as_u64().unwrap_or(0), bank[1].as_u64().unwrap_or(0));

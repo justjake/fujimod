@@ -1474,6 +1474,10 @@ pub struct Xp4StillDevelop {
     /// Fewest lines a sensor RAW DMA frame has to be a still picture;
     /// shorter frames (live-view strips) keep the plain read-out.
     pub min_lines: u32,
+    /// X-Trans site (line, sample) of the first sample of a RAW the firmware
+    /// reads back from a RAF file (RAW CONVERSION); absent, such bands refuse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_site: Option<[u8; 2]>,
 }
 
 impl Xp4StillDevelop {
@@ -1481,6 +1485,12 @@ impl Xp4StillDevelop {
     pub fn validate(&self) -> Result<(), String> {
         if self.basis.trim().is_empty() || self.min_lines == 0 {
             return Err("XP4 still develop requires a basis and a line count".into());
+        }
+        if self
+            .file_site
+            .is_some_and(|site| site.iter().any(|&v| v >= 6))
+        {
+            return Err("XP4 still develop file site must lie in the 6 x 6 X-Trans tile".into());
         }
         Ok(())
     }

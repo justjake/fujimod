@@ -209,6 +209,12 @@
         },
         "jedec_id": 1727276
       },
+      "xp4_storage_dma_linked": {
+        "basis": "X-T4 2.12 RAW CONVERSION from playback (Q, then Q to create) starts storage DMA channel 1 with +0x24 bit 0 set: a linked list of descriptors at 0x02d8c340, each holding the six words an audio list holds (+0x10..+0x24), reading 8-byte words from a fixed source, as the X-T3's does. Without this declaration the channel refuses the start (Unsupported XP4 DMA extent/repeat). The list is the firmware's; no transfer time is measured.",
+        "channels": [
+          1
+        ]
+      },
       "xp4_storage_dma_audio": {
         "basis": "X-T4 2.12 in movie mode (STILL/MOVIE switch, pad 9.6 low) starts storage DMA channel 4 from the serial audio port 0 receive FIFO 0xfff4f000 into RAM in 0x1680-byte blocks (5760 bytes) on a linked descriptor list (+0x24 bit 0), and channel 8 sends a ring of the same block size to serial audio port 1 (0xfff78004): the X-T3 5.11 movie sound scheme (channel 7 is its playback send). Without this declaration channel 4 refuses its start (Unsupported XP4 DMA extent/repeat) about 120M instructions after the switch. With it the emulated camera stays in movie mode and both rings cycle. The byte rate is the X-T3's (48 kHz, two 32-bit slots, 384000 bytes/s) and the end-of-list interrupt is its driver's; neither is measured on the X-T4.",
         "channels": [
@@ -220,12 +226,16 @@
         "irq_at_end": true
       },
       "xp4_still_develop": {
-        "basis": "X-T4 2.12 still capture: sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x47497fd0 with a pitch of 0x31e0, where live view writes 6240 x 86 strips on the same channel. The RECC still bands then read 2088 x 6256 regions from 0x47508380, line 36 and sample 24 of that frame, so the picture lies inside a margin of 24 samples and 36 lines; the colour filter sites follow the frame's DMA address. Any frame of 1024 lines or more is a still picture.",
+        "basis": "X-T4 2.12 still capture: sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x47497fd0 with a pitch of 0x31e0, where live view writes 6240 x 86 strips on the same channel. The RECC still bands then read 2088 x 6256 regions from 0x47508380, line 36 and sample 24 of that frame, so the picture lies inside a margin of 24 samples and 36 lines; the colour filter sites follow the frame's DMA address. Any frame of 1024 lines or more is a still picture. RAW CONVERSION reads a RAF's samples back into a buffer from the RAF's sixth line (the buffer's first samples equal that line's), and RECC develops it from the buffer's start (mode 0x621000); the colour filter site there is line 0, sample 0 of the RECC tile, the site that develops the conversion with the camera's own colours.",
         "optical_black": [
           24,
           36
         ],
-        "min_lines": 1024
+        "min_lines": 1024,
+        "file_site": [
+          0,
+          0
+        ]
       },
       "gpio_interrupts": {
         "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link.",
