@@ -107,6 +107,7 @@ public:
     explicit UserCallbacksImpl(DynarmicCallbacks cb, DynarmicInstance* inst)
         : callbacks(cb), instance(inst) {}
 
+    static void WritePrimask(std::uint64_t, std::uint64_t, std::uint64_t);
     static void GuardTransfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
         const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
         self->callbacks.guard_transfer(self->callbacks.user_data, word, base);
@@ -285,6 +286,21 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
                 ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
                 return false;
             }
+            if (kind == THUMB_BATCH_PRIMASK_WRITE) {
+                if (!entry || ir.current_location.IT().IsInITBlock()) return end_block();
+                const auto value = wide ? ir.GetRegister(static_cast<Reg>(first & 15))
+                                        : ir.Imm32((first >> 4) & 1);
+                const auto next = ir.current_location.AdvancePC(wide ? 4 : 2);
+                // A mask change returns to the observer at the next instruction.
+                ir.BranchWritePC(ir.Imm32(next.PC()));
+                ir.CallHostFunction(&UserCallbacksImpl::WritePrimask,
+                    ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.ZeroExtendWordToLong(value),
+                    ir.Imm64(0));
+                ir.current_location = next;
+                ir.block.CycleCount()++;
+                ir.SetTerm(Dynarmic::IR::Term::CheckHalt{Dynarmic::IR::Term::LinkBlock{next}});
+                return false;
+            }
             const bool multiple = kind == THUMB_BATCH_MULTI_ACCESS;
             const bool access = multiple || kind == THUMB_BATCH_SINGLE_ACCESS;
             if (kind == THUMB_BATCH_OBSERVE || (access && !entry)
@@ -379,6 +395,17 @@ std::optional<std::uint32_t> UserCallbacksImpl::ReadCheckedCode(VAddr address) {
         return word;
     }
     return std::nullopt;
+}
+
+void UserCallbacksImpl::WritePrimask(std::uint64_t self, std::uint64_t value, std::uint64_t) {
+    auto& callbacks = *reinterpret_cast<UserCallbacksImpl*>(self);
+    const auto& registers = callbacks.callbacks.mprofile_registers;
+    if (*registers.ipsr == 0 && (*registers.control & 1) != 0) return;
+    const auto mask = static_cast<std::uint32_t>(value) & 1;
+    if (*registers.primask == mask) return;
+    *registers.primask = mask;
+    callbacks.instance->exit_reason = DYNARMIC_EXIT_REASON_MPROFILE_RECHECK;
+    callbacks.instance->jit->HaltExecution(Dynarmic::HaltReason::UserDefined2);
 }
 
 void UserCallbacksImpl::InterpreterFallback(VAddr, size_t) {
