@@ -47,6 +47,28 @@ function PreviewControls(props: { sendKey: (key: string) => void }) {
   );
 }
 
+export function FocalPreviewFrame(props: {
+  preview: FocalPreview;
+  title: string;
+  onFrame?: (element: HTMLIFrameElement) => void;
+}) {
+  return (
+    <div
+      class="sdk-preview-screen"
+      style={{ 'aspect-ratio': `${props.preview.width} / ${props.preview.height}` }}
+    >
+      <iframe
+        ref={(element) => props.onFrame?.(element)}
+        src={props.preview.page}
+        title={props.title}
+        width={props.preview.width}
+        height={props.preview.height}
+        loading="lazy"
+      />
+    </div>
+  );
+}
+
 /** A FocalUI preview running in Wasm, scaled to the surrounding column. */
 export default function FocalUIPreview(props: { preview: FocalPreview; title?: string }) {
   const title = () => props.title ?? props.preview.title;
@@ -102,21 +124,13 @@ export default function FocalUIPreview(props: { preview: FocalPreview; title?: s
         when={view() === 'source'}
         fallback={
           <div class="sdk-preview-stage">
-            <div
-              class="sdk-preview-screen"
-              style={{ 'aspect-ratio': `${props.preview.width} / ${props.preview.height}` }}
-            >
-              <iframe
-                ref={(element) => {
-                  frame = element;
-                }}
-                src={props.preview.page}
-                title={title()}
-                width={props.preview.width}
-                height={props.preview.height}
-                loading="lazy"
-              />
-            </div>
+            <FocalPreviewFrame
+              preview={props.preview}
+              title={title()}
+              onFrame={(element) => {
+                frame = element;
+              }}
+            />
             <Show when={showControls()}>
               <PreviewControls sendKey={sendKey} />
             </Show>

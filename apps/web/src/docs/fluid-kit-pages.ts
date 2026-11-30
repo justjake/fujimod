@@ -13,6 +13,7 @@ type Section = {
   title: string;
   content?: string;
   examples?: readonly Example[];
+  tiles?: boolean;
 };
 
 type Page = {
@@ -65,6 +66,7 @@ The upstream web package has optional press and group scripts. Focal handles tho
       {
         id: 'classes',
         title: 'Classes',
+        tiles: true,
         content: `
 In Focal, \`FOCAL_FLUID_GLASS\` provides the material that upstream calls \`lb\`. Set the fields in \`Focal_FluidGlassProps.variants\` to combine its variants.
 
@@ -78,19 +80,29 @@ In Focal, \`FOCAL_FLUID_GLASS\` provides the material that upstream calls \`lb\`
 Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`transparency\` and \`depth\` to adjust the material. A zero numeric field uses its default. Use \`opaque\` for a solid fill or \`flat\` to remove depth. See the [Glass API](/docs/sdk/focal/components/fluid-glass/#api).
 `,
         examples: [
-          example(
-            'blur-variants',
-            'Clear, tinted, interactive',
-            'fluid-glass',
-            'tinted-clear-and-plain-glass',
-          ),
-        ],
+          'lb',
+          'lb-clear',
+          'lb-tinted',
+          'lb-lens',
+          'lb-highlight',
+          'lb-swell',
+          'lb-stretch',
+          'lb-interactive',
+        ].map((name) => example(undefined, name, 'fluid-glass', name)),
       },
       {
         id: 'layers',
         title: 'Layers',
         content:
           'In the SDK preview, Glass blurs and saturates the scene already drawn behind it, then paints the tint, volume shading, rims, and edge. The Backdrop toggle changes only the filter. Wrap the pane in `FOCAL_DROP_SHADOW` to add a drop shadow.',
+        examples: [
+          example(
+            'blur-variants',
+            'Backdrop and quality',
+            'fluid-glass',
+            'tinted-clear-and-plain-glass',
+          ),
+        ],
       },
       {
         id: 'customize',

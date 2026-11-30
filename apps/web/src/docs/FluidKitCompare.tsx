@@ -2,7 +2,7 @@ import { For, Show } from 'solid-js';
 import { getRequestEvent } from '@solidjs/web';
 import { SiteFrame } from '../ui/SiteFrame';
 import { DocsLayout } from './DocsLayout';
-import FocalUIPreview from './FocalUIPreview';
+import FocalUIPreview, { FocalPreviewFrame } from './FocalUIPreview';
 import { Markdown } from './Markdown';
 import { focalComponents } from './sdk-data';
 import {
@@ -55,14 +55,32 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
                 return (
                   <Show when={preview}>
                     {(found) => (
-                      <div class="fluid-kit-example" id={example.caseId ?? example.preview}>
-                        <FocalUIPreview preview={found()} title={example.title} />
-                        <Show when={example.caseId}>
-                          {(caseId) => (
-                            <a href={fluidKitUpstream + '/playground/#' + caseId()}>
-                              Try the upstream example
-                            </a>
-                          )}
+                      <div
+                        class={section.tiles ? 'fluid-kit-tile' : 'fluid-kit-example'}
+                        id={example.caseId ?? example.preview}
+                      >
+                        <Show
+                          when={section.tiles}
+                          fallback={
+                            <>
+                              <FocalUIPreview preview={found()} title={example.title} />
+                              <Show when={example.caseId}>
+                                {(caseId) => (
+                                  <a href={fluidKitUpstream + '/playground/#' + caseId()}>
+                                    Try the upstream example
+                                  </a>
+                                )}
+                              </Show>
+                            </>
+                          }
+                        >
+                          <div>
+                            <h3>
+                              <code>{example.title}</code>
+                            </h3>
+                            <p>{found().description}</p>
+                          </div>
+                          <FocalPreviewFrame preview={found()} title={example.title} />
                         </Show>
                       </div>
                     )}
