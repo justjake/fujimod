@@ -6,6 +6,31 @@ import emulator_build
 import pytest
 
 
+def test_training_reads_the_report_after_device_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = tmp_path / "run"
+    raw = run / "test.profraw"
+
+    def boot(
+        command: list[str], **_options: object
+    ) -> subprocess.CompletedProcess[str]:
+        display = run / "frames/display-ff9a0000"
+        display.mkdir(parents=True)
+        (display / "bank1-000001.png").touch()
+        (display / "bank1-000002.png").touch()
+        raw.touch()
+        return subprocess.CompletedProcess(
+            command,
+            0,
+            "display bank1 frame1 960x640\n{\n"
+            '  "now": 2000000000,\n  "stop_reason": "guest-time-limit"\n}\n',
+        )
+
+    monkeypatch.setattr(subprocess, "run", boot)
+    assert emulator_build.train(tmp_path / "emulator", "camera", run) == [raw]
+
+
 @pytest.mark.parametrize("host", ["aarch64-unknown-linux-gnu", "aarch64-apple-darwin"])
 def test_build_uses_matching_llvm_tools_and_publishes_only_the_final_binary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str

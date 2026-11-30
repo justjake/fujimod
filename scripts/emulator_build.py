@@ -124,7 +124,8 @@ def train(binary: Path, camera: str, run: Path) -> list[Path]:
         stdout=subprocess.PIPE,
         text=True,
     )
-    report = json.loads(result.stdout)
+    # The CLI writes device messages before its final pretty-printed report.
+    report = json.loads(result.stdout[result.stdout.rfind("\n{") + 1 :])
     if report["stop_reason"] != "guest-time-limit" or report["now"] != 2_000_000_000:
         raise ValueError(
             f"Training stopped at tick {report['now']} ({report['stop_reason']})"
