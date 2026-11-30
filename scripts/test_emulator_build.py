@@ -34,6 +34,7 @@ def test_training_reads_the_report_and_requires_enough_frames(
             env = _options["env"]
             assert isinstance(env, dict)
             assert "GCOV_PREFIX" not in env and "GCOV_PREFIX_STRIP" not in env
+            assert env["FUJIMOD_XP5_DYNARMIC_A64"] == "0"
             profile = Path(env["FUJIMOD_UNICORN_GCOV_DIR"]) / "profile.gcda"
             assert profile == run / "unicorn-profile/profile.gcda"
             assert profile.read_text() == "accepted counts"
