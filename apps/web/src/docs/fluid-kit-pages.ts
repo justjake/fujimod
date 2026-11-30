@@ -98,14 +98,23 @@ Animate \`variants.lens\` from 0 to 1 to remove the blur. Animate \`variants.tra
         id: 'layers',
         title: 'Layers',
         content:
-          'In the SDK preview, Glass blurs and saturates the scene already drawn behind it, then paints the tint, volume shading, rims, and edge. The Backdrop toggle changes only the filter. Wrap the pane in `FOCAL_DROP_SHADOW` to add a drop shadow.',
+          'In the SDK preview, Glass blurs and saturates the scene already drawn behind it, then paints the tint, volume shading, rims, and edge. A fixed pane declared after `Focal_ScrollView_endContent()` filters the rows moving beneath it. Wrap the pane in `FOCAL_DROP_SHADOW` to add a drop shadow.',
         examples: [
           example(
             'blur-variants',
-            'Backdrop and quality',
+            'Clear, tinted, interactive',
             'fluid-glass',
-            'tinted-clear-and-plain-glass',
+            'clear-tinted-interactive',
           ),
+          example('blur-lens', 'Lens', 'fluid-glass', 'lens-transition'),
+          example(
+            'blur-scroll',
+            'Glass over scrolling content',
+            'fluid-glass',
+            'glass-over-scrolling-content',
+          ),
+          example('blur-clipped', 'Under a rounded clip', 'fluid-glass', 'under-a-rounded-clip'),
+          example(undefined, 'Backdrop and quality', 'fluid-glass', 'tinted-clear-and-plain-glass'),
         ],
       },
       {
@@ -159,16 +168,19 @@ Animate \`variants.lens\` from 0 to 1 to remove the blur. Animate \`variants.tra
         id: 'groups',
         title: 'Glass groups',
         content:
-          'Glass Group shares one backdrop filter, fill, and rim across the merged outline. Split and Dock shows how a moving button separates from the bar and rejoins it. Pull It lets you stretch each pane with a finger or pointer. In Drops, the drop moves on its own and stays still when reduced motion is enabled. Split and Dock also lets you compare the effects and adjust their rendering quality.',
+          'Glass Group shares one backdrop filter, fill, and rim across the merged outline. Use the merge distance to control when nearby panes join. In the playground examples, drag either drop or stretch a toolbar pane, then release to see it spring back. The animated Drops tile runs on its own when reduced motion is off.',
         examples: [
+          example('blur-dock', 'Group: split and dock', 'fluid-glass', 'group-split-and-dock'),
+          example('blur-stretch', 'Group: stretch', 'fluid-glass', 'group-stretch'),
+          example('blur-drops', 'Group: drops', 'fluid-glass', 'drag-the-drops'),
+          example(undefined, 'Pull it', 'fluid-glass', 'pull-it'),
+          example(undefined, 'Drops', 'fluid-glass', 'drops'),
           example(
-            'blur-dock',
-            'Group: split and dock',
+            undefined,
+            'Group effects and quality',
             'fluid-glass',
             'two-children-sharing-one-surface',
           ),
-          example('blur-stretch', 'Pull it', 'fluid-glass', 'pull-it'),
-          example(undefined, 'Drops', 'fluid-glass', 'drops'),
         ],
       },
       {
@@ -176,6 +188,7 @@ Animate \`variants.lens\` from 0 to 1 to remove the blur. Animate \`variants.tra
         title: 'Scroll edges',
         content:
           'Set `edge` on `Focal_ScrollViewStyle` to fade the contents at the scroll view boundaries; set `horizontal` for the x axis. `FOCAL_FLUID_EDGE_DEFAULT` supplies the default distances and strength. The fade belongs to the scrolling view and does not require a glass pane. See [Scroll Edge](/docs/fluid-kit/edge/).',
+        examples: [example('blur-edge', 'Scroll edges', 'fluid-edge', 'scroll-edges')],
       },
       {
         id: 'components',
@@ -256,16 +269,16 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
             'fluid-morph',
             'a-solid-pill-opening-into-glass',
           ),
-          example(undefined, 'Share from a glass toolbar', 'fluid-morph', 'share-from-a-glass-toolbar'),
+          example(
+            undefined,
+            'Share from a glass toolbar',
+            'fluid-morph',
+            'share-from-a-glass-toolbar',
+          ),
           example('morph-corner', 'Corner menu', 'fluid-morph', 'corner-menu'),
           example('morph-upward', 'Upward', 'fluid-morph', 'upward'),
           example('morph-field', 'Into a field', 'fluid-morph', 'into-a-field'),
-          example(
-            'morph-group',
-            'In a group',
-            'fluid-morph',
-            'a-menu-melting-out-of-the-dock',
-          ),
+          example('morph-group', 'In a group', 'fluid-morph', 'a-menu-melting-out-of-the-dock'),
           example(
             'morph-over-group',
             'Over the group',
@@ -917,7 +930,7 @@ The vertical list fades at its top and bottom, while the horizontal chips fade a
 The sheet in [Drag](/docs/fluid-kit/drag/#examples) uses the same fade on the list below its title.
 `,
         examples: [
-          example('blur-edge', 'A list and a row of chips', 'fluid-edge', 'list-and-chips'),
+          example(undefined, 'A list and a row of chips', 'fluid-edge', 'list-and-chips'),
           example(undefined, 'Under a sheet title', 'fluid-drag', 'a-sheet-with-a-list-inside'),
         ],
       },
