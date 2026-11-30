@@ -1,4 +1,5 @@
 //! A group of CPU workers that execute short, nonoverlapping grants.
+use super::RunStart;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +23,7 @@ impl RunCohort {
             entries,
             joined: Cell::new(false),
             end: Cell::new(None),
+            start: Cell::new(None),
         }
     }
 
@@ -45,14 +47,24 @@ pub struct RunTurn {
     entries: u64,
     joined: Cell<bool>,
     end: Cell<Option<u64>>,
+    start: Cell<Option<Arc<RunStart>>>,
 }
 
 impl RunTurn {
+    /// Register this worker before releasing its peers to take their first grant.
+    pub fn with_start(mut self, start: Arc<RunStart>) -> Self {
+        *self.start.get_mut() = Some(start);
+        self
+    }
+
     pub fn join(&self) {
         assert!(!self.joined.replace(true));
         self.cohort
             .state
             .fetch_or(1 << self.core, Ordering::Release);
+        if let Some(start) = self.start.take() {
+            start.arrive();
+        }
     }
 
     #[allow(deprecated)] // AtomicU64::fetch_update is available on the workspace MSRV.
@@ -140,6 +152,28 @@ impl Drop for RunTurn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synchronized_turns_join_the_cohort_before_they_can_take_credit() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let cohort = Arc::new(RunCohort::default());
+        let start = Arc::new(RunStart::new(2));
+        let first = cohort.turn(0, 8).with_start(start.clone());
+        let (entered, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            first.join();
+            first.leave();
+            first.join();
+            entered.send(()).unwrap();
+        });
+        assert!(result.recv_timeout(Duration::from_millis(10)).is_err());
+        let second = cohort.turn(1, 8).with_start(start);
+        second.join();
+        result.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+    }
 
     #[test]
     fn a_grant_passes_before_shortening_a_block_and_on_worker_exit() {
