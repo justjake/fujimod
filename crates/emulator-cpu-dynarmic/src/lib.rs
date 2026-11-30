@@ -2353,13 +2353,20 @@ impl Drop for Core {
 
 pub struct SnapshotData {
     owner: Identity,
+    state: MProfileState,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct MProfileState {
     regs: [u32; 16],
     cpsr: u32,
     fpscr: u32,
     banks: status::Banks,
     fpexc: u32,
-    mprofile: Option<mprofile::Snapshot>,
+    mprofile: mprofile::Snapshot,
 }
+
+const MPROFILE_SNAPSHOT_FORMAT: &[u8] = b"dynarmic-m4-v1\0";
 
 impl Snapshot for SnapshotData {
     fn owner(&self) -> Identity {
@@ -2367,6 +2374,10 @@ impl Snapshot for SnapshotData {
     }
     fn as_any(&self) -> &dyn Any {
         self
+    }
+    fn export(&self) -> Result<Vec<u8>, String> {
+        postcard::to_extend(&self.state, MPROFILE_SNAPSHOT_FORMAT.to_vec())
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -3316,12 +3327,14 @@ impl Cpu for Core {
         let fpscr = unsafe { ffi::dynarmic_get_fpscr(self.inst) };
         Ok(Box::new(SnapshotData {
             owner: self.identity,
-            regs,
-            cpsr,
-            fpscr,
-            banks: self.banks.borrow().clone(),
-            fpexc: self.fpexc.get(),
-            mprofile: (self.model == Model::CortexM4).then(|| self.snapshot_mprofile()),
+            state: MProfileState {
+                regs,
+                cpsr,
+                fpscr,
+                banks: self.banks.borrow().clone(),
+                fpexc: self.fpexc.get(),
+                mprofile: self.snapshot_mprofile(),
+            },
         }))
     }
 
@@ -3332,10 +3345,11 @@ impl Cpu for Core {
         if snapshot.owner() != self.identity {
             return Err("Dynarmic CPU snapshot belongs to another processor".into());
         }
-        let state = snapshot
+        let state = &snapshot
             .as_any()
             .downcast_ref::<SnapshotData>()
-            .ok_or("invalid snapshot type")?;
+            .ok_or("invalid snapshot type")?
+            .state;
         *self.banks.borrow_mut() = state.banks.clone();
         self.fpexc.set(state.fpexc);
         for (i, &val) in state.regs.iter().enumerate() {
@@ -3345,15 +3359,26 @@ impl Cpu for Core {
             ffi::dynarmic_set_cpsr(self.inst, state.cpsr);
             ffi::dynarmic_set_fpscr(self.inst, state.fpscr);
         }
-        if let Some(mprofile) = &state.mprofile {
-            self.restore_mprofile(mprofile);
-        }
-        Ok(())
+        self.restore_mprofile(&state.mprofile);
+        self.invalidate_code(None)
     }
 
     fn import_snapshot(&self, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
         if self.model == Model::CortexM4 {
-            return Err("Cortex-M4 snapshots cannot be imported".into());
+            let bytes = bytes
+                .strip_prefix(MPROFILE_SNAPSHOT_FORMAT)
+                .ok_or("expected a Dynarmic Cortex-M4 snapshot")?;
+            let (state, rest): (MProfileState, _) =
+                postcard::take_from_bytes(bytes).map_err(|error| error.to_string())?;
+            status::bank(state.cpsr)?;
+            state.mprofile.validate()?;
+            if !rest.is_empty() || state.fpexc & !0x4000_0000 != 0 || state.regs[15] & 1 != 0 {
+                return Err("invalid Dynarmic Cortex-M4 snapshot state".into());
+            }
+            return Ok(Box::new(SnapshotData {
+                owner: self.identity,
+                state,
+            }));
         }
         snapshot::Saved::import(self, bytes)
     }

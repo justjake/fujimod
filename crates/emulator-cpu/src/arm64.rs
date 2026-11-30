@@ -1,6 +1,8 @@
 //! AArch64 architectural mechanisms, independent of a host execution backend.
 use super::{Access, Register};
 
+pub mod checkpoint;
+
 /// Resolve a register name used by AArch64 sessions or their ARM32 companions.
 pub fn register(name: &str) -> Result<Register, String> {
     match name {

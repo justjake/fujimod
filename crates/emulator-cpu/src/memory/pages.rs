@@ -10,6 +10,28 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+impl BackingObserver {
+    /// Conservatively include the whole backing in the next stopped capture.
+    ///
+    /// # Safety
+    /// The observer's bitmap and optional summary must cover the backing.
+    pub unsafe fn mark_all(&self) -> Result<(), String> {
+        let page = 1usize
+            .checked_shl(self.page_shift)
+            .ok_or("backing observer page shift exceeds target")?;
+        let words = self.bytes.div_ceil(page).div_ceil(64);
+        for index in 0..words {
+            unsafe { &*self.bitmap.as_ptr().add(index) }.fetch_or(u64::MAX, Ordering::Relaxed);
+        }
+        if let Some(summary) = self.summary {
+            for index in 0..words.div_ceil(64) {
+                unsafe { &*summary.as_ptr().add(index) }.fetch_or(u64::MAX, Ordering::Relaxed);
+            }
+        }
+        Ok(())
+    }
+}
+
 pub const PAGE_BYTES: usize = 4096;
 type Page = [u8; PAGE_BYTES];
 #[derive(Clone, Debug)]

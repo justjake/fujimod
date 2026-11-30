@@ -1,4 +1,5 @@
 //! A64 EL1 execution using Dynarmic and the board's physical address space.
+mod checkpoint;
 mod ffi;
 mod pages;
 mod system;
@@ -676,6 +677,9 @@ impl Core {
     }
 
     fn system_read(&self, encoding: u16) -> Result<u64, String> {
+        if encoding == 0xc000 {
+            return Ok(0x410fd034); // MIDR_EL1
+        }
         let mut value = 0;
         if unsafe { ffi::dynarmic_a64_get_system(self.state.jit(), encoding, &mut value) } {
             return Ok(value);
@@ -686,11 +690,7 @@ impl Core {
             .get(&encoding)
             .copied()
             .or_else(|| {
-                matches!(
-                    encoding,
-                    SCTLR | 0xc082 | 0xc005 | TTBR0 | TTBR1 | TCR | MAIR
-                )
-                .then_some(0)
+                (encoding == 0xc005 || arm64::checkpoint::SYSTEM.contains(&encoding)).then_some(0)
             })
             .ok_or_else(|| format!("unsupported Dynarmic A64 system register {encoding:#06x}"))
     }
@@ -962,7 +962,9 @@ impl Cpu for Core {
             return self.system_write(r.encoding()?, value);
         }
         let (id, expected) = scalar(register)?;
-        if width < expected || !unsafe { ffi::dynarmic_a64_set_reg(jit, id, value) } {
+        if (width < expected && register != Register::Pstate)
+            || !unsafe { ffi::dynarmic_a64_set_reg(jit, id, value) }
+        {
             return Err(format!(
                 "invalid A64 register value {register:?}={value:#x}"
             ));
@@ -1300,10 +1302,25 @@ impl Cpu for Core {
         self.stop()
     }
     fn snapshot(&self, _: Option<&dyn Snapshot>) -> Result<Box<dyn Snapshot>, String> {
-        Err("Dynarmic A64 checkpoint support is pending".into())
+        checkpoint::Saved::capture(self)
     }
-    fn restore(&self, _: &dyn Snapshot) -> Result<(), String> {
-        Err("Dynarmic A64 checkpoint support is pending".into())
+    fn import_snapshot(&self, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
+        checkpoint::Saved::import(self, bytes)
+    }
+    fn restore(&self, snapshot: &dyn Snapshot) -> Result<(), String> {
+        checkpoint::Saved::restore(self, snapshot)
+    }
+    fn checkpoint_backings(&self) -> Result<Vec<(NonNull<u8>, usize)>, String> {
+        Ok(self
+            .state
+            .maps
+            .borrow()
+            .iter()
+            .filter_map(|(&start, mapping)| match &mapping.region {
+                Region::Ram { pointer, .. } => Some((*pointer, (mapping.end - start) as usize)),
+                Region::Mmio { .. } => None,
+            })
+            .collect())
     }
     unsafe fn install_hook(&self, hook: Hook) -> Result<HookId, String> {
         if let Hook::Synchronization { callback, data } = hook
@@ -1344,11 +1361,12 @@ impl Cpu for Core {
     }
 
     unsafe fn observe_backings(&self, ranges: &[BackingObserver]) -> Result<(), String> {
-        if ranges.is_empty() {
-            Ok(())
-        } else {
-            Err("Dynarmic A64 backing observation is pending".into())
+        // Direct native stores have no dirty-page callback. At the stopped
+        // checkpoint boundary, scan conservatively and reuse equal pages.
+        for range in ranges {
+            unsafe { range.mark_all()? };
         }
+        Ok(())
     }
 
     fn watch_stores(&self, _: u64, _: u64) -> Result<(), String> {
@@ -1427,6 +1445,58 @@ mod tests {
         write(&core, sys(SCTLR), 1);
         assert_eq!(core.translate(0x400, Access::Fetch).unwrap(), 0x20_0400);
         core
+    }
+
+    #[test]
+    fn portable_a64_checkpoint_restores_banked_and_vector_state() {
+        let source = mapped_el1();
+        write(&source, Register::Pstate, 0x3c5);
+        write(&source, Register::Sp, 0x1800);
+        write(&source, sys(0xc208), 0x1700);
+        write(&source, sys(0xc200), 4);
+        write(&source, sys(0xc201), 0x400);
+        write(&source, sys(0xc005), 0x8000_0003);
+        write(&source, Register::Pc, 0x500);
+        source.write_register(Register::V(31), &[0x5a; 16]).unwrap();
+        source.set_interrupt(Interrupt::Fiq, true).unwrap();
+        let checkpoint = source.snapshot(None).unwrap();
+        let bytes = checkpoint.export().unwrap();
+
+        let target = mapped_el1();
+        assert!(target.restore(checkpoint.as_ref()).is_err());
+        assert!(target.import_snapshot(&bytes[..bytes.len() - 1]).is_err());
+        let imported = target.import_snapshot(&bytes).unwrap();
+        target.restore(imported.as_ref()).unwrap();
+        assert_eq!(target.snapshot(None).unwrap().export().unwrap(), bytes);
+        assert_eq!(read(&target, Register::Sp), 0x1800);
+        assert_eq!(read(&target, sys(0xc208)), 0x1700);
+        assert_eq!(read(&target, sys(0xc005)), 0x8000_0003);
+        assert_eq!(target.pins.levels(), (false, true));
+    }
+
+    #[test]
+    fn checkpoint_captures_native_stores_without_store_callbacks() {
+        let core = mapped_el1();
+        let tracker = memory::pages::Tracker::new(0x2000);
+        let pointer = core.backing_pointer(0x20_0000, 0x2000).unwrap();
+        let observer = [tracker.observer(pointer).unwrap()];
+        unsafe { core.observe_backings(&observer).unwrap() };
+        tracker.assume_uniform(0);
+        code(&core, 0x20_0400, &[0xb9000020, 0xd503207f]); // STR W0, [X1]; WFI
+        write(&core, Register::X(1), 0x1400);
+        core.state.monitors().unwrap().begin_write_watch_window();
+        write(&core, Register::X(0), 42);
+        run(&core, 0x400, 8);
+        assert!(core.state.pages.native_write_pointer(0x1400).is_some());
+        unsafe { core.observe_backings(&observer).unwrap() };
+        let before = unsafe { tracker.capture(pointer.as_ptr()) };
+        write(&core, Register::X(0), 57);
+        run(&core, 0x400, 8);
+        unsafe { core.observe_backings(&observer).unwrap() };
+        let after = unsafe { tracker.capture(pointer.as_ptr()) };
+        assert_eq!(before.page(1).unwrap()[0x400], 42);
+        assert_eq!(after.page(1).unwrap()[0x400], 57);
+        core.state.monitors().unwrap().end_write_watch_window();
     }
 
     #[test]
