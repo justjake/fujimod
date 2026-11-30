@@ -19,10 +19,13 @@ mise run emulator-build /path/to/FWUP0030.DAT
 
 You can also set `FUJIMOD_PGO_TRAINING_UPDATE` and run `mise run emulator-build`.
 The task builds an instrumented executable, runs two Interactive boots with
-Unicorn and Dynarmic, and merges the resulting Rust profiles with the toolchain's
-`llvm-profdata`. The optimized executable is `target/release-emulator/fujimod-emulator`
-(under `CARGO_TARGET_DIR` if set). The update is read locally for the training runs.
-The finished executable can boot any supported camera with its own inputs.
+Dynarmic on the Cortex-M4, and merges the Rust profiles with the toolchain's
+`llvm-profdata`. Apple Silicon uses Hypervisor for the A53s and signs the
+training and optimized executables with the Hypervisor entitlement. Other hosts
+use Unicorn. Pass `--training-engine unicorn` to select Unicorn on Apple Silicon.
+The optimized executable is `target/release-emulator/fujimod-emulator` (under
+`CARGO_TARGET_DIR` if set). The update is read locally for training. The finished
+executable can boot any supported camera with its own inputs.
 
 For quick development rebuilds, use
 `cargo build --locked --release -p fujimod-emulator-cli --features dynarmic`.

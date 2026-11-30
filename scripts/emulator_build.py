@@ -67,7 +67,7 @@ def compile_emulator(host: str, target: Path, profile_flag: str) -> Path:
     return target / host / PROFILE / BINARY
 
 
-def training_camera(update: Path) -> str:
+def training_camera(update: Path, *, engine: str) -> str:
     manifest_path = ROOT / "catalog/firmware/xt5/4.31/firmware.json"
     manifest = json.loads(manifest_path.read_text())
     expected = manifest["update"]
@@ -82,14 +82,32 @@ def training_camera(update: Path) -> str:
     return json.dumps({
         "body": manifest["body_id"],
         "firmware": manifest["version"],
-        "engine": "unicorn",
+        "engine": engine,
         "execution_policy": "interactive",
         "settings": {"language": "en", "setup": "done"},
         "firmware_files": {"update": str(update)},
     })
 
 
-def train(binary: Path, camera: str, run: Path) -> list[Path]:
+def sign_for_hypervisor(binary: Path) -> None:
+    entitlements = ROOT / "crates/emulator-cli/entitlements.plist"
+    subprocess.run(
+        [
+            "codesign",
+            "--sign",
+            "-",
+            "--force",
+            "--entitlements",
+            str(entitlements),
+            str(binary),
+        ],
+        check=True,
+    )
+
+
+def train(
+    binary: Path, camera: str, run: Path, *, minimum_frames: int = 2
+) -> list[Path]:
     run.mkdir()
     # Isolate the training run from emulator debugging and tuning overrides.
     env = {
@@ -130,29 +148,54 @@ def train(binary: Path, camera: str, run: Path) -> list[Path]:
         raise ValueError(
             f"Training stopped at tick {report['now']} ({report['stop_reason']})"
         )
-    if len(list((run / "frames").glob("display-*/bank1-*.png"))) < 2:
-        raise ValueError("Training did not progress past the first bank 1 frame")
+    frames = len(list((run / "frames").glob("display-*/bank1-*.png")))
+    if frames < minimum_frames:
+        raise ValueError(
+            f"Training produced {frames} bank 1 frames, expected at least {minimum_frames}"
+        )
     raw = sorted(run.glob("*.profraw"))
     if not raw:
         raise ValueError("Training produced no Rust profiles")
     return raw
 
 
-def build(update: Path, target: Path) -> Path:
-    camera = training_camera(update)
+def build(update: Path, target: Path, *, training_engine: str | None = None) -> Path:
     host, profdata = native_toolchain()
+    apple_silicon = host == "aarch64-apple-darwin"
+    engine = training_engine or ("hypervisor" if apple_silicon else "unicorn")
+    use_hypervisor = engine == "hypervisor"
+    if use_hypervisor and not apple_silicon:
+        raise ValueError("Hypervisor training requires Apple Silicon")
+    camera = training_camera(update, engine=engine)
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".emulator-pgo-", dir=target) as scratch:
         work = Path(scratch)
         instrumented = work / "instrumented"
         print(f"Building the instrumented emulator for {host}", flush=True)
         binary = compile_emulator(host, instrumented, f"-Cprofile-generate={work}")
+        if use_hypervisor:
+            sign_for_hypervisor(binary)
+        # A windowed HVF boot can reach the guest limit at the third display
+        # frame while initialization is still in progress. Train on boots
+        # that reach a later frame and allow retries for host scheduling.
+        minimum_frames = 4 if use_hypervisor else 2
+        attempts = 5 if use_hypervisor else 3
         profiles = []
         completed = 0
-        for attempt in range(1, 4):
-            print(f"Training the emulator on X-T5 4.31 (attempt {attempt})", flush=True)
+        for attempt in range(1, attempts + 1):
+            print(
+                f"Training the emulator on X-T5 4.31 with {engine} (attempt {attempt})",
+                flush=True,
+            )
             try:
-                profiles.extend(train(binary, camera, work / f"run-{attempt}"))
+                profiles.extend(
+                    train(
+                        binary,
+                        camera,
+                        work / f"run-{attempt}",
+                        minimum_frames=minimum_frames,
+                    )
+                )
             except (
                 ValueError,
                 subprocess.CalledProcessError,
@@ -175,6 +218,8 @@ def build(update: Path, target: Path) -> Path:
         optimized = compile_emulator(
             host, work / "optimized", f"-Cprofile-use={merged}"
         )
+        if use_hypervisor:
+            sign_for_hypervisor(optimized)
         destination = target / PROFILE / BINARY
         destination.parent.mkdir(parents=True, exist_ok=True)
         optimized.replace(destination)
@@ -190,6 +235,11 @@ def main() -> None:
         default=os.environ.get(TRAINING_UPDATE_ENV),
         help=f"X-T5 4.31 firmware update DAT (defaults to ${TRAINING_UPDATE_ENV})",
     )
+    parser.add_argument(
+        "--training-engine",
+        choices=("unicorn", "hypervisor"),
+        help="engine for training boots (defaults to Hypervisor on Apple Silicon and Unicorn elsewhere)",
+    )
     args = parser.parse_args()
     if sys.platform not in {"linux", "darwin"}:
         parser.error("Native PGO builds are supported on Linux and macOS")
@@ -197,7 +247,9 @@ def main() -> None:
         parser.error(f"Supply the X-T5 4.31 update path or set {TRAINING_UPDATE_ENV}")
     target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     try:
-        binary = build(args.training_update.resolve(), target)
+        binary = build(
+            args.training_update.resolve(), target, training_engine=args.training_engine
+        )
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"Emulator build failed: {error}") from error
     print(f"Built {binary}")

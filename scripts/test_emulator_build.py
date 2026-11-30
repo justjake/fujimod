@@ -6,8 +6,12 @@ import emulator_build
 import pytest
 
 
-def test_training_reads_the_report_after_device_messages(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("frame_count", "minimum_frames"), [(2, 2), (3, 4), (4, 4)])
+def test_training_reads_the_report_and_requires_enough_frames(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    frame_count: int,
+    minimum_frames: int,
 ) -> None:
     run = tmp_path / "run"
     raw = run / "test.profraw"
@@ -17,8 +21,8 @@ def test_training_reads_the_report_after_device_messages(
     ) -> subprocess.CompletedProcess[str]:
         display = run / "frames/display-ff9a0000"
         display.mkdir(parents=True)
-        (display / "bank1-000001.png").touch()
-        (display / "bank1-000002.png").touch()
+        for number in range(1, frame_count + 1):
+            (display / f"bank1-{number:06d}.png").touch()
         raw.touch()
         return subprocess.CompletedProcess(
             command,
@@ -28,12 +32,32 @@ def test_training_reads_the_report_after_device_messages(
         )
 
     monkeypatch.setattr(subprocess, "run", boot)
-    assert emulator_build.train(tmp_path / "emulator", "camera", run) == [raw]
+    if frame_count < minimum_frames:
+        with pytest.raises(ValueError, match="expected at least"):
+            emulator_build.train(
+                tmp_path / "emulator", "camera", run, minimum_frames=minimum_frames
+            )
+    else:
+        assert emulator_build.train(
+            tmp_path / "emulator", "camera", run, minimum_frames=minimum_frames
+        ) == [raw]
 
 
-@pytest.mark.parametrize("host", ["aarch64-unknown-linux-gnu", "aarch64-apple-darwin"])
-def test_build_uses_matching_llvm_tools_and_publishes_only_the_final_binary(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
+@pytest.mark.parametrize(
+    ("host", "training_engine", "expected_engine"),
+    [
+        ("aarch64-unknown-linux-gnu", None, "unicorn"),
+        ("x86_64-apple-darwin", None, "unicorn"),
+        ("aarch64-apple-darwin", None, "hypervisor"),
+        ("aarch64-apple-darwin", "unicorn", "unicorn"),
+    ],
+)
+def test_build_signs_hvf_binaries_and_publishes_only_the_final_binary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    host: str,
+    training_engine: str | None,
+    expected_engine: str,
 ) -> None:
     target = tmp_path / "target directory"
     destination = target / "release-emulator/fujimod-emulator"
@@ -43,6 +67,7 @@ def test_build_uses_matching_llvm_tools_and_publishes_only_the_final_binary(
     tool = libdir.parent / "bin/llvm-profdata"
     tool.parent.mkdir(parents=True)
     tool.touch()
+    signed: list[str] = []
 
     def rustc(command: list[str], *, text: bool, cwd: Path) -> str:
         assert text and cwd == emulator_build.ROOT
@@ -59,6 +84,22 @@ def test_build_uses_matching_llvm_tools_and_publishes_only_the_final_binary(
         env: dict[str, str] | None = None,
     ) -> None:
         assert check
+        if command[0] == "codesign":
+            assert command[:5] == [
+                "codesign",
+                "--sign",
+                "-",
+                "--force",
+                "--entitlements",
+            ]
+            assert (
+                Path(command[5])
+                == emulator_build.ROOT / "crates/emulator-cli/entitlements.plist"
+            )
+            binary = Path(command[6])
+            assert destination.read_text() == "previous build"
+            signed.append(binary.read_text())
+            return
         if command[0] == tool:
             _, merge, option, output, *profiles = command
             assert (merge, option) == ("merge", "-o")
@@ -82,8 +123,16 @@ def test_build_uses_matching_llvm_tools_and_publishes_only_the_final_binary(
         binary.parent.mkdir(parents=True)
         binary.write_text(stage.name)
 
-    def train(binary: Path, camera: str, run: Path) -> list[Path]:
+    def train(
+        binary: Path, camera: str, run: Path, *, minimum_frames: int
+    ) -> list[Path]:
         assert binary.read_text() == "instrumented" and camera == "training camera"
+        if expected_engine == "hypervisor":
+            assert signed == ["instrumented"]
+            assert minimum_frames == 4
+        else:
+            assert signed == []
+            assert minimum_frames == 2
         run.mkdir()
         raw = run / "rust.profraw"
         raw.touch()
@@ -91,8 +140,8 @@ def test_build_uses_matching_llvm_tools_and_publishes_only_the_final_binary(
             raise ValueError("incomplete boot")
         return [raw]
 
-    def training_camera(update: Path) -> str:
-        assert update == tmp_path / "FWUP0030.DAT"
+    def training_camera(update: Path, *, engine: str) -> str:
+        assert update == tmp_path / "FWUP0030.DAT" and engine == expected_engine
         return "training camera"
 
     monkeypatch.setattr(subprocess, "check_output", rustc)
@@ -101,6 +150,14 @@ def test_build_uses_matching_llvm_tools_and_publishes_only_the_final_binary(
     monkeypatch.setattr(emulator_build, "training_camera", training_camera)
     monkeypatch.setenv("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-cpu=native")
 
-    assert emulator_build.build(tmp_path / "FWUP0030.DAT", target) == destination
+    assert (
+        emulator_build.build(
+            tmp_path / "FWUP0030.DAT", target, training_engine=training_engine
+        )
+        == destination
+    )
+    assert signed == (
+        ["instrumented", "optimized"] if expected_engine == "hypervisor" else []
+    )
     assert destination.read_text() == "optimized"
     assert sorted(target.iterdir()) == [destination.parent]
