@@ -1,35 +1,53 @@
 # Native emulator
 
 `fujimod-emulator` runs catalog hardware models with caller-selected firmware
-and inputs. The catalog boot command currently supports **X70 / x70-110**. It
-runs the real boot ROM, NAND loader and firmware with strict native device
-models. Unsupported hardware stops execution and remains visible in the JSON
+and inputs. Native camera startup supports EXR II, X-Processor Pro, XP4, and
+XP5. Unsupported hardware stops execution and remains visible in the JSON
 report.
 
 ## Build on Linux or macOS
 
 Install the platform's C/C++ development tools (the Xcode Command Line Tools
-on macOS) and initialize the repository's submodules. From the repository root,
-run `mise install`, then build with your own Fujifilm X-T5 4.31 update
-(`FWUP0030.DAT`):
+on macOS), initialize the recursive submodules, and run `mise install` from
+the repository root. Name a local training fleet when building with PGO.
 
 ```sh
-mise run emulator-build /path/to/FWUP0030.DAT
+mise run emulator-build -- /path/to/training-fleet.json
 ```
 
-You can also set `FUJIMOD_PGO_TRAINING_UPDATE` and run `mise run emulator-build`.
-The task builds an instrumented executable, runs two Interactive boots with
-Dynarmic on the Cortex-M4, and merges the Rust profiles with the toolchain's
-`llvm-profdata`. Native Linux builds using GCC also train the Unicorn C
-archive on the same boots. Apple Silicon uses Hypervisor for the A53s and signs
-the training and optimized executables with the Hypervisor entitlement. Other
-hosts use Unicorn. If the automatic Hypervisor training cannot complete two boots,
-the task builds and signs the ThinLTO executable. Pass `--training-engine
-hypervisor` to require HVF-trained PGO or `--training-engine unicorn` to use
-Unicorn for training on Apple Silicon.
-The optimized executable is `target/release-emulator/fujimod-emulator` (under
-`CARGO_TARGET_DIR` if set). The update is read locally for training. The finished
-executable can boot any supported camera with its own inputs.
+The task also accepts `FUJIMOD_PGO_TRAINING_FLEET`. The JSON array must cover
+every native startup family. Each entry's `camera` field names a camera JSON
+file relative to the fleet manifest. Name the firmware inputs in each camera
+file. Its input paths resolve from that camera file's directory.
+
+| Startup family | Additional entry fields | Pass check |
+| --- | --- | --- |
+| EXR II | None | A fresh catalog camera open reaches REC. |
+| X-Processor Pro and XP4 | `instructions` and `shooting_frames` | The application run reaches its instruction limit and produces a verified shooting frame. |
+| XP5 | `seconds` and `shooting_frames` | The run reaches its guest-time limit and produces a verified shooting frame. |
+
+Use a positive integer for each budget. Where a shooting-frame check is
+required, `shooting_frames` is an array of SHA-256 hashes of the decoded RGBA
+pixels, with one hash per approved screenshot. Verify the shooting screen in a
+normal run before adding its hash. To compute it from an exported frame, run
+this command from the repository root.
+
+```sh
+uv run --locked python -c 'import hashlib, sys; from PIL import Image; print(hashlib.sha256(Image.open(sys.argv[1]).convert("RGBA").tobytes()).hexdigest())' frame.png
+```
+
+Use the same firmware, scene and startup inputs in training that produced
+the verified frame. Firmware and ROM files stay local. The build trains on
+two passing boots per camera using the default native CPU backends. On Apple
+Silicon, XP5 uses HVF for the A53s and the build signs both executables with
+the Hypervisor entitlement. Linux uses the usual Unicorn A53 engine. Pass
+`--training-engine unicorn` to select Unicorn A53s on Apple Silicon.
+
+The task merges the accepted Rust profiles with the toolchain's
+`llvm-profdata`. Native Linux builds with GCC also collect Unicorn C profiles.
+A failed workload leaves the installed binary intact. The optimized
+executable is `target/release-emulator/fujimod-emulator`, relative to
+`CARGO_TARGET_DIR` when set.
 
 For quick development rebuilds, use
 `cargo build --locked --release -p fujimod-emulator-cli --features dynarmic`.
