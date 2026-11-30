@@ -853,7 +853,10 @@ impl Board {
                 let admission = if cpu.model() != Model::ArmV8A {
                     WindowRun::Independent
                 } else if let Some(turns) = &turns {
-                    let turn = turns.turn(core, SOFTWARE_INTERRUPT_GRANT);
+                    let grant = cpu
+                        .instruction_grant_hint()
+                        .map_or(SOFTWARE_INTERRUPT_GRANT, NonZeroU64::get);
+                    let turn = turns.turn(core, grant);
                     WindowRun::Counted(
                         if let Some(start) = start.as_ref().filter(|_| first_dispatch) {
                             turn.with_start(start.clone())

@@ -138,8 +138,7 @@ impl State {
                     .ram(physical & !0xfff, 0x1000, Some(Access::Write))
                     .is_ok();
             if writable {
-                self.pages
-                    .sync_write_revision(self.tracker.watch_revision());
+                self.pages.sync_write_revision(&self.tracker);
             }
             self.pages
                 .allow_native(address, pointer, writable && !self.tracker.watched(pointer));
@@ -618,9 +617,7 @@ impl Core {
             .expect("completed native write");
         // The native store has already committed to shared RAM.
         state.report_store(pointer, bytes as usize);
-        state
-            .pages
-            .sync_write_revision(state.tracker.watch_revision());
+        state.pages.sync_write_revision(&state.tracker);
     }
 
     unsafe extern "C" fn exclusive(
@@ -1134,6 +1131,14 @@ impl Cpu for Core {
         true
     }
 
+    fn instruction_grant_hint(&self) -> Option<std::num::NonZeroU64> {
+        // On Linux this amortizes a native grant handoff across linked blocks.
+        #[cfg(target_os = "linux")]
+        return std::num::NonZeroU64::new(1024);
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
     fn run_exit_signal(&self) -> Option<Arc<RunExitSignal>> {
         Some(self.state.run_exit.clone())
     }
@@ -1524,6 +1529,10 @@ mod tests {
         core.state.monitors().unwrap().begin_write_watch_window();
         write(&core, Register::X(1), 0x1400);
         write(&core, Register::X(0), 0x52800543); // MOV W3, #42
+        run(&core, 0x400, 8);
+        assert!(core.state.pages.native_write_pointer(0x1400).is_some());
+        let unrelated = Backing::aligned_zeros(0x1000, 0x1000).unwrap();
+        core.state.tracker.watch_bytes(unrelated.as_ptr(), &[0; 4]);
         run(&core, 0x400, 8);
         assert!(core.state.pages.native_write_pointer(0x1400).is_some());
         run(&core, 0x1400, 8);
