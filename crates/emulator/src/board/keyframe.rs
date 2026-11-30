@@ -165,6 +165,7 @@ impl State {
             // proof leaves no architectural trace to restore.
             mprofile_loops: _,
             // Host-only diagnostics; not part of a keyframe.
+            run_timing: _,
             access_histogram: _,
             store_observer: _,
             callback_service_time: _,

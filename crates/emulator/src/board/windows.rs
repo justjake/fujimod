@@ -1208,6 +1208,11 @@ mod tests {
         assert_eq!(board.now(), 100);
         assert_eq!(board.instruction_counts(), [3, 1]);
         assert_eq!(board.interactive_window_count(), 1);
+        let report = board.run_report().unwrap();
+        assert_eq!(report.devices.len(), 1);
+        assert_eq!(report.devices[0].base, Some(PORT));
+        assert_eq!(report.devices[0].accesses, 1);
+        assert_eq!(report.devices[0].samples, 1);
     }
 
     #[test]

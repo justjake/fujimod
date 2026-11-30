@@ -1786,6 +1786,7 @@ fn open_prepared_epoch(
         options = options.with_epoch(tick, counts);
     }
     let mut board = graph.build(options, bus, None)?;
+    board.set_report_tick_rate(EXR2_TICKS_PER_SECOND);
     for controller in built.core_interrupts {
         board.configure_core_interrupts(
             controller.core,
@@ -1864,6 +1865,12 @@ fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecRepo
             .transpose()?
             .unwrap_or(0)
             != 0;
+    let scanout_instance = presented_instances(&session.scanout_state(&o.scanout)?)
+        .into_iter()
+        .next();
+    if scanout_instance.is_some() {
+        session.board.note_first_frame();
+    }
     Ok(RecReport {
         status: "running".into(),
         instructions: session.board.instruction_counts().iter().sum(),
@@ -1876,9 +1883,7 @@ fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecRepo
         pending,
         setup_presses: presses,
         translation_cache_size_bytes: session.board.translation_cache_size_bytes(),
-        scanout_instance: presented_instances(&session.scanout_state(&o.scanout)?)
-            .into_iter()
-            .next(),
+        scanout_instance,
         failure: None,
         discovery_callee_stubs: session.board.discovery_callee_stubs(),
     })
@@ -2199,6 +2204,7 @@ fn to_rec_inner(
             && presented
         {
             report.status = "rec".into();
+            session.board.note_shooting_screen();
             return Ok(report);
         }
         let result = if driver.automatic_setup
@@ -2312,6 +2318,7 @@ pub fn status(session: &Session) -> Result<RecReport, String> {
         && !report.pending
         && presented
     {
+        session.board.note_shooting_screen();
         "rec"
     } else if report.failure.is_some() {
         "stopped"

@@ -496,20 +496,15 @@ impl Started {
             |_, _| Ok(()),
         )?;
         let (instructions, now) = self.progress();
-        let state = match &self.board {
-            Board::Shared(session) => session.board.state(),
-        };
-        let stubs = match &self.board {
-            Board::Shared(session) => session.board.discovery_callee_stubs(),
-        };
-        let mut result = json!({
+        let Board::Shared(session) = &self.board;
+        Ok(json!({
             "engine": self.engine,
             "instructions": instructions,
             "now": now,
-            "discovery_callee_stubs": stubs,
-        });
-        result["state"] = state;
-        Ok(result)
+            "discovery_callee_stubs": session.board.discovery_callee_stubs(),
+            "run_report": session.board.run_report()?,
+            "state": session.board.state(),
+        }))
     }
 }
 
@@ -764,6 +759,8 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         Some(RunInputs::Xp4(inputs)) => inputs.ticks_per_second,
         _ => 54_000_000,
     };
+    let Board::Shared(session) = &board;
+    session.board.set_report_tick_rate(ticks_per_second);
     Ok(Started {
         board,
         card_image,

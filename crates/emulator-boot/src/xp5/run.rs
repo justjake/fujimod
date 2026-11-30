@@ -268,6 +268,7 @@ pub struct RunHost {
     watch_after: Option<(u64, u64)>,
     frames: Vec<Frame>,
     latest_frame: Option<Frame>,
+    rec_observer: Option<crate::xp5_rec::Observer>,
     phase: super::phase::PhaseRecorder,
 }
 
@@ -535,6 +536,8 @@ impl RunHost {
         let limits =
             crate::host::Limits::new(&session, instruction_limit, limit, ticks_per_second)?
                 .with_wall(wall_seconds);
+        let rec_observer = (!discovery && configuration.reference.rec_readiness.is_some())
+            .then(crate::xp5_rec::Observer::default);
         eprintln!(
             "FUJIMOD XP5 session configuration={configuration_id} firmware={} policy={} quantum={quantum} run={}",
             firmware.id,
@@ -582,6 +585,7 @@ impl RunHost {
             watch_after,
             frames: Vec::new(),
             latest_frame: None,
+            rec_observer,
             phase,
         })
     }
@@ -591,6 +595,7 @@ impl RunHost {
     /// spent, the run was interrupted, or the board went quiescent.
     pub fn step(&mut self) -> Result<bool, String> {
         let Self {
+            configuration,
             session,
             inputs,
             outputs,
@@ -607,6 +612,7 @@ impl RunHost {
             next_wall_status,
             frames,
             latest_frame,
+            rec_observer,
             timed_gpio,
             hdmi_connect_at,
             timed_pokes,
@@ -617,6 +623,14 @@ impl RunHost {
             phase,
             ..
         } = self;
+        if let Some(observer) = rec_observer
+            && let Some(readiness) = &configuration.reference.rec_readiness
+            && observer
+                .check(session, readiness)
+                .is_ok_and(|shooting| shooting)
+        {
+            *rec_observer = None;
+        }
         if limits.reached(session) || interrupted.load(Ordering::Acquire) {
             return Ok(false);
         }
@@ -677,6 +691,9 @@ impl RunHost {
         }
         print_write_notes(&session.board, *ticks_per_second);
         for frame in session.board.take_frames() {
+            if let Some(observer) = rec_observer {
+                observer.frame(frame.output, &frame.rgba);
+            }
             let bank = frame.output;
             let modeled_sequence = frame.sequence;
             *latest_frame = Some(frame.clone());
@@ -881,6 +898,7 @@ impl RunHost {
             "instructions": session.board.instruction_counts(),
             "now": session.board.now(),
             "stop_reason": stop_reason.name(),
+            "run_report": session.board.run_report()?,
             "discovery_callee_stubs": session.board.discovery_callee_stubs(),
             "run_directory": run_directory,
             "state": shared_boot_summary(&state, &session.board, policy),

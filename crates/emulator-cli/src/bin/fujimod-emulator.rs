@@ -858,6 +858,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     }
     let mut receipt = serde_json::to_value(&report).map_err(|error| error.to_string())?;
     receipt["cpu_backend"] = serde_json::json!(cpu_backend);
+    receipt["run_report"] = serde_json::json!(session.board.run_report()?);
     if let Some(loaded) = loaded_mod {
         receipt["mod"] = loaded.report(&boot::mod_loader::BoardMachine(&session.board));
     }
@@ -1267,6 +1268,7 @@ fn run_open(arguments: Arguments) -> Result<Outcome, String> {
         "rec_unobserved": opened.rec_unobserved,
         "cached": opened.cached,
         "wall_seconds": started.elapsed().as_secs_f64(),
+        "run_report": opened.session().board.run_report()?,
     });
     if arguments.gui {
         let selection = opened.resolved.reference.clone();

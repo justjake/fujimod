@@ -535,6 +535,10 @@ impl Service {
         self.read_domain(|domain| domain.bus().clock_faults())
     }
 
+    pub(super) fn device_costs(&self) -> Result<Vec<super::run_report::DeviceCost>, String> {
+        self.read_domain(|domain| domain.bus().device_costs(Some(domain.name())))
+    }
+
     pub(super) fn runtime_state(&self) -> Value {
         self.read_domain(Domain::runtime_state)
             .unwrap_or_else(|error| serde_json::json!({"error": error}))

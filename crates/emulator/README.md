@@ -119,6 +119,19 @@ or execution frontier, and 1 for invalid inputs or screenshot errors. A requeste
 PNG captures the currently composed LCD without advancing the guest. Input
 files are read only; firmware-written settings remain in the session's medium.
 
+The `run_report` in the native CLI receipt records time spent in the board
+scheduler, guest time, wall time per guest second, and instruction counts and
+rates for each core. The first presented frame and the observed shooting screen
+each have a guest and wall timestamp. A milestone is null until the runner
+observes it. A camera without a REC observer can still report its first frame.
+
+The report ranks devices by estimated service time. It counts mapped accesses
+serviced by the board or its device workers and times one in every 1,024 on
+each path. Reads completed inside a CPU engine incur no board service.
+Set `FUJIMOD_DEVICE_COSTS=0` before opening a board to disable device sampling
+for overhead comparisons. `FUJIMOD_ACCESS_HISTOGRAM` remains opt-in for
+per-register detail.
+
 Rust embedding uses `fujimod_emulator_boot::{Options, open, to_rec, screenshot}`;
 set `Options.configuration_id` and `Options.overlays` to select the run.
 `open` returns an unexecuted `fujimod_emulator_session::Session`; its `board` owns execution and
