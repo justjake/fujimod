@@ -518,7 +518,7 @@ pub(crate) fn build(
         });
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .imaging_with_single_read(
+            .imaging(
                 map,
                 timing,
                 gates,
