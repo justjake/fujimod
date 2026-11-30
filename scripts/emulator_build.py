@@ -1,4 +1,4 @@
-"""Build the native emulator with a fresh Rust PGO profile."""
+"""Build the native emulator with fresh profiles from two X-T5 boots."""
 
 import argparse
 import hashlib
@@ -35,8 +35,22 @@ def native_toolchain() -> tuple[str, Path]:
     return host, profdata
 
 
-def compile_emulator(host: str, target: Path, profile_flag: str | None) -> Path:
+def compile_emulator(
+    host: str,
+    target: Path,
+    profile_flag: str | None,
+    *,
+    unicorn_profile_generate: Path | None = None,
+    unicorn_profile_use: Path | None = None,
+) -> Path:
     env = os.environ.copy()
+    for key, profile in (
+        ("FUJIMOD_UNICORN_GCC_PROFILE_GENERATE", unicorn_profile_generate),
+        ("FUJIMOD_UNICORN_GCC_PROFILE_USE", unicorn_profile_use),
+    ):
+        env.pop(key, None)
+        if profile is not None:
+            env[key] = str(profile)
     if profile_flag is not None:
         # Explicit --target keeps the PGO flag off build scripts and proc macros.
         flags = env.get("CARGO_ENCODED_RUSTFLAGS", "").split("\x1f")
@@ -110,7 +124,12 @@ def sign_for_hypervisor(binary: Path) -> None:
 
 
 def train(
-    binary: Path, camera: str, run: Path, *, minimum_frames: int = 2
+    binary: Path,
+    camera: str,
+    run: Path,
+    *,
+    minimum_frames: int = 2,
+    unicorn_profile: Path | None = None,
 ) -> list[Path]:
     run.mkdir()
     # Isolate the training run from emulator debugging and tuning overrides.
@@ -122,6 +141,14 @@ def train(
     env["LLVM_PROFILE_FILE"] = str(run / "%m-%p.profraw")
     env["FUJIMOD_XP5_PARALLEL_WINDOWS"] = "1"
     env["FUJIMOD_UNICORN_WORKERS"] = "0"
+    native = run / "unicorn-profile"
+    if unicorn_profile is not None:
+        # GCC merges the new counters into this copy at exit. Each attempt
+        # starts with only the counts from previously accepted boots.
+        shutil.copytree(unicorn_profile, native)
+        env.pop("GCOV_PREFIX", None)
+        env.pop("GCOV_PREFIX_STRIP", None)
+        env["FUJIMOD_UNICORN_GCOV_DIR"] = str(native)
     result = subprocess.run(
         [
             str(binary),
@@ -160,6 +187,8 @@ def train(
     raw = sorted(run.glob("*.profraw"))
     if not raw:
         raise ValueError("Training produced no Rust profiles")
+    if unicorn_profile is not None and not any(native.glob("*.gcda")):
+        raise ValueError("Training produced no Unicorn GCC profiles")
     return raw
 
 
@@ -175,8 +204,15 @@ def build(update: Path, target: Path, *, training_engine: str | None = None) -> 
     with tempfile.TemporaryDirectory(prefix=".emulator-pgo-", dir=target) as scratch:
         work = Path(scratch)
         instrumented = work / "instrumented"
+        native = work / "unicorn-profile"
         print(f"Building the instrumented emulator for {host}", flush=True)
-        binary = compile_emulator(host, instrumented, f"-Cprofile-generate={work}")
+        binary = compile_emulator(
+            host,
+            instrumented,
+            f"-Cprofile-generate={work}",
+            unicorn_profile_generate=native if "-linux-" in host else None,
+        )
+        unicorn_profile = native if native.is_dir() else None
         if use_hypervisor:
             sign_for_hypervisor(binary)
         # A windowed HVF boot can reach the guest limit at the third display
@@ -187,6 +223,7 @@ def build(update: Path, target: Path, *, training_engine: str | None = None) -> 
         profiles = []
         completed = 0
         for attempt in range(1, attempts + 1):
+            run = work / f"run-{attempt}"
             print(
                 f"Training the emulator on X-T5 4.31 with {engine} (attempt {attempt})",
                 flush=True,
@@ -196,8 +233,9 @@ def build(update: Path, target: Path, *, training_engine: str | None = None) -> 
                     train(
                         binary,
                         camera,
-                        work / f"run-{attempt}",
+                        run,
                         minimum_frames=minimum_frames,
+                        unicorn_profile=unicorn_profile,
                     )
                 )
             except (
@@ -208,6 +246,8 @@ def build(update: Path, target: Path, *, training_engine: str | None = None) -> 
                 print(f"Training attempt {attempt} failed: {error}", file=sys.stderr)
                 continue
             completed += 1
+            if unicorn_profile is not None:
+                unicorn_profile = run / "unicorn-profile"
             if completed == 2:
                 break
         profile_flag = None
@@ -227,9 +267,16 @@ def build(update: Path, target: Path, *, training_engine: str | None = None) -> 
             )
         # Release the first build's artifacts before starting the second build.
         shutil.rmtree(instrumented)
-        optimization = "PGO" if profile_flag is not None else "ThinLTO"
+        optimization = "Rust PGO" if profile_flag is not None else "ThinLTO"
+        if unicorn_profile is not None:
+            optimization += " and Unicorn GCC PGO"
         print(f"Building the {optimization} emulator for {host}", flush=True)
-        optimized = compile_emulator(host, work / "optimized", profile_flag)
+        optimized = compile_emulator(
+            host,
+            work / "optimized",
+            profile_flag,
+            unicorn_profile_use=unicorn_profile,
+        )
         if use_hypervisor:
             sign_for_hypervisor(optimized)
         destination = target / PROFILE / BINARY
