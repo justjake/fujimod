@@ -19,19 +19,28 @@ pub fn register(constructors: &mut Constructors) {
 
 fn nand(builder: Builder<'_>, model: Model) -> Result<Built, String> {
     let Builder { resources, .. } = builder;
-    let Model::Nand { options, medium } = model else {
+    let Model::Nand {
+        options,
+        medium,
+        clock_gate,
+    } = model
+    else {
         return Err("constructor called for another model kind".into());
     };
     Ok(Built::Device({
         let options: crate::nand::Options = decode(options)?;
-        Box::new(nand::NandController::new(
+        let controller = nand::NandController::new(
             options,
             resources
                 .inputs
                 .nands
                 .remove(&medium)
                 .ok_or_else(|| format!("missing NAND input {medium}"))?,
-        )?)
+        )?;
+        Box::new(match clock_gate {
+            Some(clock) => controller.with_clock_gate(resources.clock(&clock)?.nand_gate()),
+            None => controller,
+        })
     }))
 }
 
