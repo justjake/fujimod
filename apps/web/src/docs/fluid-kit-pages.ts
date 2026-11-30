@@ -257,6 +257,8 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
             'a-solid-pill-opening-into-glass',
           ),
           example(undefined, 'Share from a glass toolbar', 'fluid-morph', 'share-from-a-glass-toolbar'),
+          example('morph-corner', 'Corner menu', 'fluid-morph', 'corner-menu'),
+          example('morph-upward', 'Upward', 'fluid-morph', 'upward'),
           example(
             'morph-group',
             'In a group',
@@ -293,7 +295,7 @@ static void draw_state(void *context, int state, struct Focal_FluidMorphSlots *s
 }
 \`\`\`
 
-In the Sort menu, the icon moves into the heading and the selected label moves into its row. Pick another order to see its label travel back into the pill.
+In the Sort menu, the icon moves into the heading and the selected label moves into its row. Pick another order to see its label travel back into the pill. In Corner menu, the plus travels into New Tab. In Upward, the play icon travels into the transport controls and becomes Pause.
 `,
         examples: [
           example('morph-capsule', 'Sort menu', 'fluid-morph', 'a-sort-pill-moving-into-its-menu'),
