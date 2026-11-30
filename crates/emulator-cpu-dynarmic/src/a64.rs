@@ -210,15 +210,26 @@ impl State {
                     let word = u64::from_le_bytes(value[..8].try_into().unwrap());
                     (callbacks.write)(offset, bytes as u32, word, callbacks.data);
                 } else {
-                    let tick = self
-                        .clock
-                        .get()
-                        .map(|clock| clock.after(self.count.get()))
-                        .transpose()?
-                        .map(|clock| clock.now);
-                    let word = fast_reads
-                        .iter()
-                        .find_map(|read| read.published_at(offset, bytes as u32, tick))
+                    let first = fast_reads.partition_point(|read| read.register_offset < offset);
+                    let candidates = &fast_reads[first..];
+                    let published = if candidates
+                        .first()
+                        .is_some_and(|read| read.register_offset == offset)
+                    {
+                        let tick = self
+                            .clock
+                            .get()
+                            .map(|clock| clock.after(self.count.get()))
+                            .transpose()?
+                            .map(|clock| clock.now);
+                        candidates
+                            .iter()
+                            .take_while(|read| read.register_offset == offset)
+                            .find_map(|read| read.published_at(offset, bytes as u32, tick))
+                    } else {
+                        None
+                    };
+                    let word = published
                         .unwrap_or_else(|| (callbacks.read)(offset, bytes as u32, callbacks.data));
                     value[..8].copy_from_slice(&word.to_le_bytes());
                 }
@@ -845,8 +856,10 @@ impl Cpu for Core {
         address: u64,
         bytes: usize,
         callbacks: Mmio,
-        fast_reads: Vec<FastMmioRead>,
+        mut fast_reads: Vec<FastMmioRead>,
     ) -> Result<(), String> {
+        // Keep the resolution order of duplicate publications at one offset.
+        fast_reads.sort_by_key(|read| read.register_offset);
         self.map(
             address,
             bytes,
