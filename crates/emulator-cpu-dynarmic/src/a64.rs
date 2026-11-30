@@ -1013,6 +1013,9 @@ impl Cpu for Core {
         unsafe { ffi::dynarmic_a64_stop(self.state.jit()) };
         Ok(())
     }
+    fn stop_after_current_block(&self) -> Result<(), String> {
+        self.stop()
+    }
     fn snapshot(&self, _: Option<&dyn Snapshot>) -> Result<Box<dyn Snapshot>, String> {
         Err("Dynarmic A64 checkpoint support is pending".into())
     }
