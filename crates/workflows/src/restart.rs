@@ -597,45 +597,16 @@ mod tests {
     }
 
     #[test]
-    fn the_x_e4_document_publishes_its_power_off_and_record_staging() {
+    fn the_x_e4_document_withholds_its_power_off_and_keeps_record_staging() {
         let restart: FirmwareRestart = serde_json::from_str(include_str!(
             "../../../catalog/firmware/xe4/2.01/restart.generated.json"
         ))
         .unwrap();
         restart.validate().unwrap();
-        let power_off = restart.mechanism.power_off.as_ref().unwrap();
-        assert_eq!(
-            (power_off.entry, power_off.halt, power_off.power_cut),
-            (0x021a_6508, 0x021a_6598, 0x011c_373c)
-        );
-        assert_eq!(power_off.request_deadline_offset, Some(8));
-        assert_eq!(
-            (
-                &power_off.alarm.seconds[..],
-                power_off.alarm.enable,
-                power_off.alarm.enable_value
-            ),
-            (&[37][..], 25, 1)
-        );
-        // The alarm boot cuts power again unless the deadline bit of the
-        // retained flags is set; the power-off pushes the mirror byte with the deadline.
-        let flag = power_off.boot_flag.as_ref().unwrap();
-        assert_eq!((flag.address, flag.mask), (0x01af_9c04, 0x20));
-        // Power-off, power cut, the parameter writer and the alarm-boot decision.
-        for routine in [
-            power_off.entry,
-            power_off.power_cut,
-            0x0127_8a0c,
-            0x0129_bdc0,
-        ] {
-            assert!(
-                restart
-                    .code_checks
-                    .iter()
-                    .any(|check| check.address == routine),
-                "{routine:#x} is not checked"
-            );
-        }
+        // Its only alarm boot resumes interval timer shooting, which can press
+        // the shutter, so the located power-off is withheld.
+        assert!(restart.mechanism.power_off.is_none());
+        assert_eq!(restart.mechanism.runtime_qualified, Some(false));
         // The record goes whole into the FF80 data-window state with the stock token.
         assert_eq!(staging(&restart).unwrap(), (0x0322_f724, 12));
         let expected: Vec<u8> = [0x86, WAKE_DEADLINE, 0x0102_0001]
@@ -643,6 +614,16 @@ mod tests {
             .flat_map(u32::to_le_bytes)
             .collect();
         assert_eq!(parameters(&restart).unwrap(), expected);
+        let (mut session, script) = opened(vec![fujimod_usb::testing::Exchange::Read {
+            maximum: 8,
+            data: vec![0; 8],
+        }]);
+        let result = block_on(request(&mut session, &restart, limits(), false));
+        assert!(
+            matches!(&result, Err(BulkError::Check(message)) if message.contains("power-off")),
+            "{result:?}"
+        );
+        assert_eq!(script.remaining(), 1, "no camera I/O before the refusal");
     }
 
     #[test]
