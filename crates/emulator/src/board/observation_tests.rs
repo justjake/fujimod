@@ -217,15 +217,23 @@ fn instruction_points_take_thumb_entries_in_interworking_form() {
     let mut board = a7_board();
     // Thumb: nop; nop; b .; nop at CODE.
     words(&board, CODE, &[0xbf00_bf00, 0xbf00_e7fe]);
-    let mut points = board.instruction_points_begin(0, vec![CODE + 1, CODE + 2]).unwrap();
+    let mut points = board
+        .instruction_points_begin(0, vec![CODE + 1, CODE + 2])
+        .unwrap();
     let cpsr = Register::Arm32(arm::Register::Cpsr);
-    let state = board.read_register(0, cpsr).unwrap();
-    board.write_register(0, cpsr, state | 0x20).unwrap();
-    board.write_register(0, Register::Pc, CODE).unwrap();
+    // Bit 0 of a PC write enters Thumb state.
+    board.write_register(0, Register::Pc, CODE + 1).unwrap();
     board.run_for_instructions(8, 1).unwrap();
     assert_eq!(points.event(), Some(CODE + 1));
+    assert_eq!(board.read_register(0, Register::Pc).unwrap(), CODE);
+    assert_ne!(
+        board.read_register(0, cpsr).unwrap() & 0x20,
+        0,
+        "stopped in Thumb state"
+    );
     points.resume(CODE, CODE + 1);
     board.run_for_instructions(8, 1).unwrap();
+    assert_eq!(board.read_register(0, Register::Pc).unwrap(), CODE + 2);
     // A point requested without bit 0 reports its even address.
     assert_eq!(points.event(), Some(CODE + 2));
     board.instruction_points_end(0, &mut points).unwrap();

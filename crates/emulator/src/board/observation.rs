@@ -869,7 +869,11 @@ impl Board {
         if addresses.len() > MAX_INSTRUCTION_POINTS {
             return Err("Instruction points require a bounded address set".into());
         }
-        let mut thumb: Vec<u64> = addresses.iter().filter(|pc| *pc & 1 != 0).map(|pc| pc & !1).collect();
+        let mut thumb: Vec<u64> = addresses
+            .iter()
+            .filter(|pc| *pc & 1 != 0)
+            .map(|pc| pc & !1)
+            .collect();
         thumb.sort_unstable();
         thumb.dedup();
         for pc in &mut addresses {
