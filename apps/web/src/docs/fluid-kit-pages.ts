@@ -96,7 +96,7 @@ Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`tr
         id: 'customize',
         title: 'Customize',
         content:
-          "Set `transparency` and `depth` in the pane's variants; each defaults to 0.5. Set `opaque` for zero transparency or `flat` for zero depth. Set `width` and `height` to size the pane, or leave either at zero to fit its content. Set `radius` for its corners; zero uses the capsule default. `padding`, `column`, and `gap` arrange the contents.",
+          "Set `transparency` and `depth` in the pane's variants (each defaults to 0.5). Set `opaque` for zero transparency or `flat` for zero depth. Set `width` and `height` to size the pane, or leave either at zero to fit its content. A zero `radius` uses the capsule default. For a standalone pane, set `has_corners` and give `corners` in clockwise order from the top left. `padding`, `column`, and `gap` arrange the contents.",
       },
       {
         id: 'colors',
@@ -276,6 +276,7 @@ In the Sort menu, the icon moves into the heading and the selected label moves i
 | Field | Description |
 | --- | --- |
 | \`states\`, \`state_count\`, \`state\` | Stable list of state positions and sizes and the selected index. A zero width or height fits that axis to content. |
+| \`radius\`, \`has_corners\`, \`corners\` | Use a uniform state radius, or enable four independent radii ordered clockwise from the top left. |
 | \`width\`, \`height\` | The footprint shared by all state boxes. |
 | \`grow\`, \`shrink\` | Spring overrides. Leave a channel's duration at zero to use the default. |
 | \`on_start\`, \`on_progress\`, \`on_rest\` | Observe departures, each frame, and arrival. |
@@ -313,7 +314,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'hook',
         title: 'The hook',
         content:
-          'For a custom component, `MorphMotion.h` exposes `Focal_FluidMorphTarget`, `Focal_FluidMorphSprings`, and `Focal_FluidMorphParts`. Drive center, size, and progress with `Focal_FluidMotion` and apply the returned part boxes and opacities in your renderer.',
+          'For a custom component, `MorphMotion.h` exposes `Focal_FluidMorphTarget`, `Focal_FluidMorphSprings`, `Focal_FluidMorphParts`, and `Focal_FluidMorphRadii`. Drive center, size, and progress with `Focal_FluidMotion` and apply the returned part boxes, opacities, and corner radii in your renderer.',
       },
       {
         id: 'layout',
@@ -323,7 +324,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
 
 **Contents.** The smaller state’s content stays at its own position. The larger state’s content rides the center of the shape, fading and scaling as it appears or leaves. The shape clips both.
 
-**Surface.** The two fills blend over the first 60% of travel from the smaller state. Corners follow eased progress, so they settle independently of any remaining size motion.
+**Surface.** The two fills blend over the first 60% of travel from the smaller state. Each corner follows eased progress between its fitted endpoint radii. The moving box scales all four radii proportionally when a side becomes too short.
 
 **Shared elements.** The shape’s current width and height drive each matched element’s location and size. The new copy begins to come in while the old one is still visible, then the old copy fades over it.
 `,
@@ -350,7 +351,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'limitations',
         title: 'Limitations',
         content:
-          'State positions and explicit boxes use local Focal coordinates. Morph measures the first eight match indices when their boxes are omitted. Each state currently uses a uniform circular radius. Independent corner shapes, departure blur, and automatic glass group membership remain open.',
+          'State positions and explicit boxes use local Focal coordinates. Morph measures the first eight match indices when their boxes are omitted. The renderer limits each radius to half the shorter side. CSS corner shapes, departure blur, and automatic glass group membership remain open.',
       },
     ],
     api: [{ name: 'Morph', component: 'fluid-morph' }],
