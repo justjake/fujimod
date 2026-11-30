@@ -71,7 +71,9 @@ export async function loadWasm(
       const url = new URL(manifest.wasm, new URL('wasm.json', bundle)).href;
       const response = await downloads.fetch(url, () => fetch(url));
       if (!response.ok) throw Error('Wasm binary is unavailable.');
-      return response.arrayBuffer();
+      if (manifest.wasmEncoding !== 'gzip') return response.arrayBuffer();
+      if (!response.body) throw Error('Wasm binary is unavailable.');
+      return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     }),
     timing.measureAsync('moduleImport', async () => {
       const url = new URL(manifest.module, new URL('wasm.json', bundle));
