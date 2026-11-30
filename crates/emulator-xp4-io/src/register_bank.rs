@@ -40,11 +40,16 @@ impl RegisterBank {
 impl RegisterBank {
     fn validate_self(&self, state: &Self) -> Result<(), String> {
         if state.windows != self.windows
-            || state
-                .registers
-                .keys()
-                .any(|&address| !state.owns(address, 4))
-            || state.registers.values().any(|&value| value == 0)
+            || state.registers.iter().any(|(&address, &value)| {
+                address & 3 != 0
+                    || address >= 1 << 32
+                    || value == 0
+                    || value
+                        .to_le_bytes()
+                        .into_iter()
+                        .enumerate()
+                        .any(|(lane, byte)| byte != 0 && !state.owns(address + lane as u64, 1))
+            })
         {
             return Err("Invalid XP4 SD host checkpoint".into());
         }
@@ -192,6 +197,26 @@ mod tests {
         );
         let mut cx = Cx::new(&mut clock, 0, 0, 0);
         assert_eq!(host.read(&mut cx, 0xfffc6079, 1), 0x2);
+    }
+
+    #[test]
+    fn checkpoint_retains_the_owned_half_of_a_split_word() {
+        let windows = [(0xfffc4000, 0xfffc402c), (0xfffc402e, 0xfffc5000)];
+        let mut host = RegisterBank::new(&windows).unwrap();
+        let mut clock = Clock::default();
+        let mut cx = Cx::new(&mut clock, 0, 0, 0);
+        host.write(&mut cx, 0xfffc402e, 2, 0x0210);
+        let saved = host.checkpoint().unwrap();
+        let mut restored = RegisterBank::new(&windows).unwrap();
+        restored.restore_checkpoint(&saved).unwrap();
+        assert_eq!(restored.read(&mut cx, 0xfffc402e, 2), 0x0210);
+
+        host.registers.insert(0xfffc402c, 1);
+        assert!(
+            restored
+                .restore_checkpoint(&host.checkpoint().unwrap())
+                .is_err()
+        );
     }
 
     #[test]
