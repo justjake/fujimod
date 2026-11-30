@@ -218,10 +218,12 @@ pub(in crate::board) fn access(
             u8::try_from(size)
                 .map_err(|_| "invalid M-profile MMIO width".to_owned())
                 .and_then(|size| {
-                    active
-                        .profile
-                        .lock()
-                        .access(cpu, address, size, value, tick)
+                    let mut profile = active.profile.lock();
+                    let word = profile.access(cpu, address, size, value, tick)?;
+                    if value.is_some() && profile.exception_ready(cpu)? {
+                        cpu.recheck_mprofile_interrupts_after_access()?;
+                    }
+                    Ok(word)
                 }),
         )
     })
