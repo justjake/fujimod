@@ -181,7 +181,9 @@ test('local preparation gates qualification and stages complete runtime bundles'
       assert.equal(await readFile(join(destination, name), 'utf8'), expected);
     await assert.rejects(readFile(join(destination, 'artifacts/patches.json')), /ENOENT/);
     assert.equal(
-      gunzipSync(await readFile(join(destination, 'runtime/test-100-usb/camera.wasm.gz'))).toString(),
+      gunzipSync(
+        await readFile(join(destination, 'runtime/test-100-usb/camera.wasm.gz')),
+      ).toString(),
       'usb camera.wasm',
     );
     await assert.rejects(readFile(join(destination, 'runtime/test-100-usb/camera.wasm')), /ENOENT/);

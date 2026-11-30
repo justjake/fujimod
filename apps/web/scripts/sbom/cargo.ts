@@ -67,7 +67,9 @@ export function cargoComponents(root: string, builds: CargoTarget[]): Component[
       ...(build.noDefaultFeatures ? ['--no-default-features'] : []),
       ...(build.features?.length ? ['--features', build.features.join(',')] : []),
     ]);
-    let gitPackages: (CargoPackage & { manifest_path: string; license?: string | null })[] | undefined;
+    let gitPackages:
+      | (CargoPackage & { manifest_path: string; license?: string | null })[]
+      | undefined;
     for (const line of new Set(
       tree
         .trim()
