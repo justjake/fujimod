@@ -72,7 +72,13 @@ export function SliderValue(props: {
       onClick={(event) => event.stopPropagation()}
     >
       <div class="k-slider-track" ref={(el: HTMLDivElement) => (track = el)}>
-        <For each={Array.from({ length: props.count }, (_, i) => i)}>
+        {/* A stop at each step, while there are few enough to tell apart;
+            the zero step always. */}
+        <For
+          each={Array.from({ length: props.count }, (_, i) => i).filter(
+            (i) => props.count <= 21 || i === props.zero,
+          )}
+        >
           {(i) => (
             <span
               class="k-slider-stop"

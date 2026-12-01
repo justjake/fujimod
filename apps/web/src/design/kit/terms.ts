@@ -3,7 +3,7 @@
    how that looks, including its structure. */
 import type { JSX } from '@solidjs/web';
 
-import type { Keycap } from './keys';
+import type { Key, Keycap } from './keys';
 
 /** One choice of a Setting: its name, and its artwork if it has any. */
 export interface Choice {
@@ -21,7 +21,18 @@ export type Value =
   /** A rating, from none to `max` stars. */
   | { kind: 'rating'; count: number; max: number }
   | { kind: 'on-off'; on: boolean }
-  | { kind: 'text'; text: string };
+  | { kind: 'text'; text: string }
+  /** An Editor for a value no other kind can hold (a curve, a color wheel),
+   * drawn across `rows` rows. OK goes inside it; inside, its `key` takes
+   * the keys until OK or BACK comes out. */
+  | {
+      kind: 'figure';
+      rows: number;
+      draw: (state: { focused: boolean; inside: boolean }) => JSX.Element;
+      key: (key: Key) => boolean;
+      /** What each key does inside. */
+      legend: Legend;
+    };
 
 /** A named value the owner changes. Changing it shows its effect at once. */
 export interface Setting {

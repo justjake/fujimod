@@ -22,19 +22,17 @@ const STAGE = 0.84;
 /** The developed photo, the size of the photo's frame. Equal edits draw
  * nothing new. */
 function Developed(props: { edit: Edit; photo: string; compare?: Edit }) {
-  const look = createMemo(() => JSON.stringify([props.edit.film, props.edit.recipe]));
-  const developed = createMemo(() => {
-    const [film, recipe] = JSON.parse(look()) as [string, Edit['recipe']];
-    return { film: filmOf(film), recipe };
-  });
-  const compareKey = createMemo(() =>
-    props.compare ? JSON.stringify([props.compare.film, props.compare.recipe]) : '',
+  const keyOf = (e: Edit) => JSON.stringify([e.film, e.look ?? null, e.recipe]);
+  const parse = (key: string) => {
+    const [film, look, recipe] = JSON.parse(key) as [string, Film | null, Edit['recipe']];
+    return { film: look ?? filmOf(film), recipe };
+  };
+  const look = createMemo(() => keyOf(props.edit));
+  const developed = createMemo(() => parse(look()));
+  const compareKey = createMemo(() => (props.compare ? keyOf(props.compare) : ''));
+  const compared = createMemo(() =>
+    compareKey() ? { ...parse(compareKey()), split: PHOTO_W / 2 } : undefined,
   );
-  const compared = createMemo(() => {
-    if (!compareKey()) return undefined;
-    const [film, recipe] = JSON.parse(compareKey()) as [string, Edit['recipe']];
-    return { film: filmOf(film), recipe, split: PHOTO_W / 2 };
-  });
   const shot = createMemo(() => ({ photo: props.photo, zoom: 1, x: 0.5, y: 0.5 }));
   /* Push/pull processing brightens or darkens the whole picture. */
   const exposure = () => 2 ** (((props.edit.push - PUSH_ZERO) / 3) * 0.6);

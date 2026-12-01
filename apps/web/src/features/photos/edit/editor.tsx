@@ -40,7 +40,8 @@ import {
 } from './edit';
 import { RailIcon, RowIconView, type SectionIconId } from './icons';
 import { SLOT_NAMES, type Library } from './library';
-import { EditPicture, FILM_CATALOG } from './picture';
+import { FILM_TOOLS, filmToolScreen, toolEdited } from './film-tools';
+import { EditPicture, FILM_CATALOG, filmOf } from './picture';
 
 type SectionId = 'film' | 'light' | 'color' | 'detail' | 'effects' | 'crop' | 'output';
 
@@ -175,10 +176,41 @@ export function editorScreen(o: EditorOptions): Screen {
         index,
       },
       edited: edit().film !== baseline().film,
-      set: (i) => change({ ...edit(), film: FILM_CATALOG[i as number].id }),
-      preview: (i) => setPreview(i === null ? null : { ...edit(), film: FILM_CATALOG[i].id }),
+      /* Another simulation starts from its own film. */
+      set: (i) => change({ ...edit(), film: FILM_CATALOG[i as number].id, look: undefined }),
+      preview: (i) =>
+        setPreview(i === null ? null : { ...edit(), film: FILM_CATALOG[i].id, look: undefined }),
     };
   };
+
+  const film = () => edit().look ?? filmOf(edit().film);
+  const filmTools = (): Item[] => [
+    ...FILM_TOOLS.map((tool) => ({
+      term: 'action' as const,
+      id: `tool:${tool.id}`,
+      label: tool.name,
+      detail: toolEdited(tool.id, film(), filmOf(edit().film)) ? 'EDITED' : undefined,
+      follows: 'opens' as const,
+      run: () =>
+        screens.push(
+          filmToolScreen(tool.id, {
+            screens,
+            film,
+            stock: () => filmOf(edit().film),
+            set: (look) => change({ ...edit(), look }),
+            shot: () => ({ photo: photoUrl(photo), zoom: 1, x: 0.5, y: 0.5 }),
+          }),
+        ),
+    })),
+    {
+      term: 'action',
+      id: 'reset-film',
+      label: 'RESET FILM',
+      follows: 'done',
+      disabled: edit().look === undefined,
+      run: () => change({ ...edit(), look: undefined }),
+    },
+  ];
 
   const setCrop = (crop: Crop) => change({ ...edit(), crop });
   const cropItems = (): Item[] => {
@@ -263,7 +295,7 @@ export function editorScreen(o: EditorOptions): Screen {
     const sections: Section[] = (() => {
       switch (id) {
         case 'film':
-          return [{ items: [filmItem()] }];
+          return [{ items: [filmItem()] }, { title: 'ADJUST FILM', items: filmTools() }];
         case 'light':
           return [{ items: [...group('light'), pushItem()] }];
         case 'color':

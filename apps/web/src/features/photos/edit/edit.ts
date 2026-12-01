@@ -6,6 +6,7 @@ import {
   CLARITY_STEPS,
   LEVELS,
   NR_LEVELS,
+  type Film,
   type RecipeValues,
 } from '../../../docs/design/custom-settings-editor/model';
 import type { Photo } from '../playback/types';
@@ -74,6 +75,9 @@ export const PUSH_ZERO = 3;
 export interface Edit {
   /** The film simulation, by the film catalog's id. */
   film: string;
+  /** The film as its tools adjusted it; the simulation as it is when
+   * unset. */
+  look?: Film;
   recipe: RecipeValues;
   /** Push/pull processing, as a step of PUSH_STEPS. */
   push: number;

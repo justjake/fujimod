@@ -23,7 +23,7 @@ const roomOf = (room: Room) => 480 - METRICS[room].title - METRICS[room].legend;
 /** Each item's top and height, and the sections' headers, in order. */
 function layout(menu: Menu, room: Room) {
   const { section: SECTION, row: ROW } = METRICS[room];
-  const rows: { item: Item; top: number }[] = [];
+  const rows: { item: Item; top: number; height: number }[] = [];
   const heads: { title: string; note?: string; top: number }[] = [];
   let y = 0;
   for (const section of menu.sections) {
@@ -32,8 +32,10 @@ function layout(menu: Menu, room: Room) {
       y += SECTION;
     }
     for (const item of section.items) {
-      rows.push({ item, top: y });
-      y += ROW;
+      const height =
+        item.term === 'setting' && item.value.kind === 'figure' ? item.value.rows * ROW : ROW;
+      rows.push({ item, top: y, height });
+      y += height;
     }
   }
   return { rows, heads, height: y };
@@ -41,9 +43,11 @@ function layout(menu: Menu, room: Room) {
 
 /** How a Setting's value is drawn in a room: as words (with a chevron when
  * it opens a panel), or as a control on the row. */
-function drawing(item: Item, room: Room): 'words' | 'slider' | 'strip' {
-  if (room !== 'column' || item.term !== 'setting') return 'words';
+function drawing(item: Item, room: Room): 'words' | 'slider' | 'strip' | 'figure' {
+  if (item.term !== 'setting') return 'words';
   const v = item.value;
+  if (v.kind === 'figure') return 'figure';
+  if (room !== 'column') return 'words';
   if (v.kind === 'steps') return 'slider';
   if (v.kind === 'choices' && (v.choices.some((c) => c.art) || v.choices.length <= 8))
     return 'strip';
@@ -71,6 +75,8 @@ function valueName(setting: Setting): string {
       return v.text;
     case 'rating':
       return v.count ? '' : 'NONE';
+    case 'figure':
+      return '';
   }
 }
 
@@ -160,6 +166,31 @@ function RowValue(props: { item: Item; room: Room }) {
         }}
       </Match>
     </Switch>
+  );
+}
+
+/** An Editor's row: its drawing across its rows, its name at the top. */
+function FigureRow(props: {
+  setting: Setting;
+  focused: boolean;
+  inside: boolean;
+  height: number;
+  touch?: () => void;
+}) {
+  const v = () => props.setting.value as Extract<Setting['value'], { kind: 'figure' }>;
+  return (
+    <div
+      class="k-row k-row-figure"
+      aria-label={props.setting.label}
+      data-focus={props.focused ? '' : undefined}
+      data-inside={props.inside ? '' : undefined}
+      data-ring=""
+      style={{ height: `${props.height}px` }}
+      onPointerDown={() => props.touch?.()}
+    >
+      <span class="k-figure-name">{props.setting.label}</span>
+      <div class="k-figure">{v().draw({ focused: props.focused, inside: props.inside })}</div>
+    </div>
   );
 }
 
@@ -272,6 +303,8 @@ export function MenuView(props: {
   /** A finger came down on an item that can take the focus. */
   touch?: (id: string) => void;
   room?: Room;
+  /** The Editor the keys are inside. */
+  inside?: string | null;
 }) {
   const room = () => props.room ?? 'full';
   const laid = () => layout(props.menu, room());
@@ -333,13 +366,31 @@ export function MenuView(props: {
                 </Show>
                 <For each={section.items}>
                   {(item) => (
-                    <Row
-                      item={item}
-                      room={room()}
-                      focused={itemId(item) === props.focus}
-                      tap={focusable(item) ? () => props.tap?.(itemId(item)) : undefined}
-                      touch={focusable(item) ? () => props.touch?.(itemId(item)) : undefined}
-                    />
+                    <Show
+                      when={item.term === 'setting' && item.value.kind === 'figure' && item}
+                      fallback={
+                        <Row
+                          item={item}
+                          room={room()}
+                          focused={itemId(item) === props.focus}
+                          tap={focusable(item) ? () => props.tap?.(itemId(item)) : undefined}
+                          touch={focusable(item) ? () => props.touch?.(itemId(item)) : undefined}
+                        />
+                      }
+                    >
+                      {(figure) => (
+                        <FigureRow
+                          setting={figure()}
+                          focused={itemId(item) === props.focus}
+                          inside={props.inside === itemId(item)}
+                          height={
+                            laid().rows.find((r) => itemId(r.item) === itemId(item))?.height ??
+                            METRICS[room()].row
+                          }
+                          touch={() => props.touch?.(itemId(item))}
+                        />
+                      )}
+                    </Show>
                   )}
                 </For>
               </>
@@ -374,7 +425,9 @@ export function followFocus(
   if (!row) return Math.min(scroll, max);
   let next = scroll;
   if (row.top - SECTION < next) next = row.top - SECTION;
-  if (row.top + ROW + ROW / 2 > next + ROOM) next = row.top + ROW + ROW / 2 - ROOM;
+  if (row.top + row.height + ROW / 2 > next + ROOM) next = row.top + row.height + ROW / 2 - ROOM;
+  /* A row taller than the room shows its top. */
+  if (row.height > ROOM - ROW) next = Math.min(next, row.top);
   return Math.max(0, Math.min(max, next));
 }
 
@@ -384,7 +437,7 @@ export function visibleAt(menu: Menu, scroll: number, room: Room = 'full'): Item
   const ROOM = roomOf(room);
   return layout(menu, room)
     .rows.filter(
-      (r) => Math.max(0, r.top - SECTION) >= scroll && r.top + ROW + ROW / 2 <= scroll + ROOM,
+      (r) => Math.max(0, r.top - SECTION) >= scroll && r.top + r.height + ROW / 2 <= scroll + ROOM,
     )
     .map((r) => r.item);
 }
@@ -408,6 +461,7 @@ export function stepSetting(setting: Setting, by: 1 | -1): boolean {
       setting.set(!v.on);
       return true;
     case 'text':
+    case 'figure':
       return false;
   }
 }
@@ -440,6 +494,8 @@ export function menuScreen(o: MenuScreenOptions): Screen {
   const items = () => o.declare().sections.flatMap((section) => section.items);
   const stops = () => items().filter(focusable);
   const room = o.room ?? 'full';
+  /** The Editor the keys are inside. */
+  const [inside, setInside] = createSignal<string | null>(null);
   const [focusId, setFocus] = createSignal<string | null>(o.start ?? null);
   const focused = () => {
     const all = stops();
@@ -498,10 +554,21 @@ export function menuScreen(o: MenuScreenOptions): Screen {
       case 'text':
         o.editText?.(item);
         return true;
+      case 'figure':
+        setInside(item.id);
+        return true;
     }
   };
   const legend = (): Legend => {
     const item = focused();
+    if (inside() && item?.term === 'setting' && item.value.kind === 'figure')
+      return [...item.value.legend, { cap: 'ok', label: 'DONE' }];
+    if (item?.term === 'setting' && item.value.kind === 'figure')
+      return [
+        ...(o.legend?.(item) ?? []),
+        { cap: 'ok', label: 'ADJUST' },
+        { cap: 'back', label: 'BACK' },
+      ];
     const own: Legend = [];
     if (item?.term === 'setting' && item.value.kind !== 'text')
       own.push({ cap: 'left-right', label: 'CHANGE' });
@@ -520,6 +587,11 @@ export function menuScreen(o: MenuScreenOptions): Screen {
     legend,
     key: (key) => {
       const item = focused();
+      if (inside()) {
+        if (key === 'ok' || key === 'back') setInside(null);
+        else if (item?.term === 'setting' && item.value.kind === 'figure') item.value.key(key);
+        return true;
+      }
       if (o.keys?.(key, item)) return true;
       const menu = o.declare();
       switch (key) {
@@ -572,7 +644,11 @@ export function menuScreen(o: MenuScreenOptions): Screen {
             if (item && drawing(item, room) !== 'words') return;
             activate(item);
           }}
-          touch={setFocusId}
+          touch={(id) => {
+            if (inside() !== id) setInside(null);
+            setFocusId(id);
+          }}
+          inside={inside()}
           tapScope={(index) => o.declare().scope?.set(index)}
           scrolled={scrolled}
         />

@@ -31,6 +31,8 @@
 .k-page {
   position: absolute;
   inset: 0;
+  /* What a page draws stays under what is presented over it. */
+  isolation: isolate;
   transform-origin: 100% 50%;
   transition:
     transform 500ms cubic-bezier(0.32, 0.72, 0, 1),
@@ -845,4 +847,34 @@
 
 .k-theme-glass .k-column {
   backdrop-filter: blur(22px) saturate(1.4);
+}
+
+/* ---- an Editor's row: its drawing, its name at the top ---- */
+.k-row-figure {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.k-figure-name {
+  font-size: 14px;
+  letter-spacing: 1.5px;
+  color: var(--k-section-ink);
+}
+
+.k-figure {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.k-row-figure[data-inside] {
+  box-shadow: var(--k-focus-plate-edge), var(--k-ring);
+  background: var(--k-plate);
 }
