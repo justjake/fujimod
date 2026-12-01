@@ -518,7 +518,7 @@
         "channel": 6
       },
       "levels": 4096,
-      "basis": "The scanner readers at 0x0140838c, 0x014080e4 and 0x01408238 compare the cached ADC halfword at 0x02069a12 (channel 6: the cache starts at 0x02069a06, channel 14 is 0x02069a22) against bands held in the configuration blob at the pointer 0x020a6e38, read at 1.5 billion instructions of a strict boot. The same read reproduces the declared channel 13 and 14 bands. The released level is the run's ADC sample, which is unmeasured on this body. AF-ON (physical 18, tags 14467 and 14465, band 0..893) shares this wire and is not declared until the control has an emulator key.",
+      "basis": "The scanner readers at 0x0140838c, 0x014080e4 and 0x01408238 and 0x01407ff4 compare the cached ADC halfword at 0x02069a12 (channel 6: the cache starts at 0x02069a06, channel 14 is 0x02069a22) against bands held in the configuration blob at the pointer 0x020a6e38, read at 1.5 billion instructions of a strict boot. The same read reproduces the declared channel 13 and 14 bands. The released level is the run's ADC sample, which is unmeasured on this body.",
       "rungs": [
         {
           "control_id": "playback_button",
@@ -540,6 +540,13 @@
           "band_high": 2343,
           "sample": 2230,
           "basis": "physical 19 (event 8229, AE-L) row, configuration tags 14451 and 14449: the first tag pair its reader 0x1408238 tests, read as halfwords of the configuration blob after a strict boot. The other pairs it tests are combined presses. The sample is the band midpoint."
+        },
+        {
+          "control_id": "afon_button",
+          "band_low": 0,
+          "band_high": 893,
+          "sample": 446,
+          "basis": "physical 18 (event 8232, AF-ON) row, configuration tags 14467 and 14465: the first tag pair its reader 0x01407ff4 tests, read as halfwords of the configuration blob after a strict boot. The other pairs it tests are combined presses. The sample is the band midpoint."
         }
       ]
     },
