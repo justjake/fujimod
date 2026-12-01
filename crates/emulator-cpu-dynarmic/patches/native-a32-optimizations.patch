@@ -1114,7 +1114,7 @@ index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c
      case RWType::Write:
          reg = T{reg_alloc.RealizeWriteImpl<kind>(write_value)};
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64.cpp b/src/dynarmic/backend/x64/a32_emit_x64.cpp
-index c852ac05b01ee18cd8f0615883f030df05e1a17e..1df5343fddc55c8d32ef9fe697d5138cfbd9c02b 100644
+index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168877d325c 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/a32_emit_x64.cpp
 @@ -17,6 +17,8 @@
@@ -1155,7 +1155,15 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..1df5343fddc55c8d32ef9fe697d5138c
      block_ranges.AddRange(range, descriptor);
 
      return RegisterBlock(descriptor, entrypoint, size);
-@@ -223,6 +238,69 @@ void A32EmitX64::EmitCondPrelude(const A32EmitContext& ctx) {
+@@ -184,6 +199,7 @@ void A32EmitX64::ClearCache() {
+     EmitX64::ClearCache();
+     block_ranges.ClearCache();
+     ClearFastDispatchTable();
++    code.ClearDispatchCache();
+     fastmem_patch_info.clear();
+ }
+
+@@ -223,6 +239,69 @@ void A32EmitX64::EmitCondPrelude(const A32EmitContext& ctx) {
      code.L(pass);
  }
 
@@ -1225,7 +1233,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..1df5343fddc55c8d32ef9fe697d5138c
  void A32EmitX64::ClearFastDispatchTable() {
      if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
          fast_dispatch_table.fill({});
-@@ -412,6 +490,7 @@ void A32EmitX64::EmitA32GetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -412,6 +491,7 @@ void A32EmitX64::EmitA32GetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
          code.pdep(result, result, tmp);
      } else {
          code.mov(result, dword[r15 + offsetof(A32JitState, upper_location_descriptor)]);
@@ -1233,7 +1241,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..1df5343fddc55c8d32ef9fe697d5138c
          code.imul(result, result, 0x120);
          code.and_(result, 0x00000220);
 
-@@ -479,10 +558,11 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -479,10 +559,11 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
      if (code.HasHostFeature(HostFeature::FastBMI2)) {
          // cpsr_et and cpsr_ge
          static_assert(offsetof(A32JitState, upper_location_descriptor) + 4 == offsetof(A32JitState, cpsr_ge));
@@ -1247,7 +1255,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..1df5343fddc55c8d32ef9fe697d5138c
          code.mov(tmp, 0x000f0220);
          code.pext(cpsr, cpsr, tmp);
          code.mov(tmp.cvt64(), 0x01010101'00000003ull);
-@@ -494,7 +574,7 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -494,7 +575,7 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
          code.xor_(tmp.cvt64(), tmp2.cvt64());
          code.or_(qword[r15 + offsetof(A32JitState, upper_location_descriptor)], tmp.cvt64());
      } else {
@@ -1256,7 +1264,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..1df5343fddc55c8d32ef9fe697d5138c
          code.mov(tmp, cpsr);
          code.and_(tmp, 0x00000220);
          code.imul(tmp, tmp, 0x00900000);
-@@ -809,6 +889,63 @@ void A32EmitX64::EmitA32ExceptionRaised(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -809,6 +890,63 @@ void A32EmitX64::EmitA32ExceptionRaised(A32EmitContext& ctx, IR::Inst* inst) {
      }
  }
 
@@ -1320,6 +1328,14 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..1df5343fddc55c8d32ef9fe697d5138c
  static u32 GetFpscrImpl(A32JitState* jit_state) {
      return jit_state->Fpscr();
  }
+@@ -1311,6 +1449,7 @@ void A32EmitX64::EmitPatchMovRcx(CodePtr target_code_ptr) {
+
+ void A32EmitX64::Unpatch(const IR::LocationDescriptor& location) {
+     EmitX64::Unpatch(location);
++    code.InvalidateDispatch(location.Value());
+     if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
+         code.DisableWriting();
+         (*fast_dispatch_table_lookup)(location.Value()) = {};
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64.h b/src/dynarmic/backend/x64/a32_emit_x64.h
 index 60391f2be972d364a782d7bb7136bc64aeb312e3..dc1f4477cf30ddca304cdc8ae4b5fc9611e24a95 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64.h
@@ -1538,10 +1554,24 @@ index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..4450a1fbfe2d31b3589c1e1f0b14a9dd
      code.ForceReturnFromRunCode();
      code.L(skip);
 diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x64/a32_interface.cpp
-index d690aadade81594ccfa87c4ac515365cce7fe190..5130ad2344920fd097f80db0f4b731a91cffa44a 100644
+index d690aadade81594ccfa87c4ac515365cce7fe190..f025355f5ae570c636fce6c7a91d90da9096b498 100644
 --- a/src/dynarmic/backend/x64/a32_interface.cpp
 +++ b/src/dynarmic/backend/x64/a32_interface.cpp
-@@ -126,7 +126,9 @@ struct Jit::Impl {
+@@ -38,6 +38,13 @@ static RunCodeCallbacks GenRunCodeCallbacks(A32::UserCallbacks* cb, CodePtr (*Lo
+         std::make_unique<ArgCallback>(Devirtualize<&A32::UserCallbacks::AddTicks>(cb)),
+         std::make_unique<ArgCallback>(Devirtualize<&A32::UserCallbacks::GetTicksRemaining>(cb)),
+         conf.enable_cycle_counting,
++        conf.HasOptimization(OptimizationFlag::FastDispatch) ? [](BlockOfCode& code) {
++            // The same descriptor as A32JitState::GetUniqueHash.
++            code.mov(code.ebx, code.dword[code.r15 + offsetof(A32JitState, upper_location_descriptor)]);
++            code.shl(code.rbx, 32);
++            code.mov(code.ecx, code.dword[code.r15 + offsetof(A32JitState, Reg) + 15 * sizeof(u32)]);
++            code.or_(code.rbx, code.rcx);
++        } : std::function<void(BlockOfCode&)>{},
+     };
+ }
+
+@@ -126,7 +133,9 @@ struct Jit::Impl {
 
      void Reset() {
          ASSERT(!jit_interface->is_executing);
@@ -1551,7 +1581,7 @@ index d690aadade81594ccfa87c4ac515365cce7fe190..5130ad2344920fd097f80db0f4b731a9
      }
 
      void HaltExecution(HaltReason hr) {
-@@ -141,6 +143,14 @@ struct Jit::Impl {
+@@ -141,6 +150,14 @@ struct Jit::Impl {
          jit_state.exclusive_state = 0;
      }
 
@@ -1566,7 +1596,7 @@ index d690aadade81594ccfa87c4ac515365cce7fe190..5130ad2344920fd097f80db0f4b731a9
      std::array<u32, 16>& Regs() {
          return jit_state.Reg;
      }
-@@ -165,6 +175,12 @@ struct Jit::Impl {
+@@ -165,6 +182,12 @@ struct Jit::Impl {
          return jit_state.SetCpsr(value);
      }
 
@@ -1579,7 +1609,7 @@ index d690aadade81594ccfa87c4ac515365cce7fe190..5130ad2344920fd097f80db0f4b731a9
      u32 Fpscr() const {
          return jit_state.Fpscr();
      }
-@@ -216,8 +232,13 @@ private:
+@@ -216,8 +239,13 @@ private:
          IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
          Optimization::PolyfillPass(ir_block, polyfill_options);
          Optimization::NamingPass(ir_block);
@@ -1595,7 +1625,7 @@ index d690aadade81594ccfa87c4ac515365cce7fe190..5130ad2344920fd097f80db0f4b731a9
              Optimization::DeadCodeElimination(ir_block);
          }
          if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
-@@ -324,6 +345,10 @@ void Jit::SetCpsr(std::uint32_t value) {
+@@ -324,6 +352,10 @@ void Jit::SetCpsr(std::uint32_t value) {
      impl->SetCpsr(value);
  }
 
@@ -1606,7 +1636,7 @@ index d690aadade81594ccfa87c4ac515365cce7fe190..5130ad2344920fd097f80db0f4b731a9
  std::uint32_t Jit::Fpscr() const {
      return impl->Fpscr();
  }
-@@ -332,6 +357,14 @@ void Jit::SetFpscr(std::uint32_t value) {
+@@ -332,6 +364,14 @@ void Jit::SetFpscr(std::uint32_t value) {
      impl->SetFpscr(value);
  }
 
@@ -1664,10 +1694,106 @@ index ed493155129d27bd9fd501f91480baa1b8700c94..a22b95a0142a89fc46e93009543010b4
      void EmitMemoryRead(A64EmitContext& ctx, IR::Inst* inst);
      template<std::size_t bitsize, auto callback>
 diff --git a/src/dynarmic/backend/x64/block_of_code.cpp b/src/dynarmic/backend/x64/block_of_code.cpp
-index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..60de68b99c390d29a2f953d65e1f9c3b82a14568 100644
+index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..78a1c55b9d513e286ffa62482abbd8654dfb2080 100644
 --- a/src/dynarmic/backend/x64/block_of_code.cpp
 +++ b/src/dynarmic/backend/x64/block_of_code.cpp
-@@ -308,6 +308,15 @@ void BlockOfCode::ForceReturnFromRunCode(bool mxcsr_already_exited) {
+@@ -227,6 +227,10 @@ BlockOfCode::BlockOfCode(RunCodeCallbacks cb, JitStateInfo jsi, size_t total_cod
+         , host_features(GetHostFeatures()) {
+     EnableWriting();
+     EnsureMemoryCommitted(PRELUDE_COMMIT_SIZE);
++    if (this->cb.EmitLocationDescriptor) {
++        dispatch_cache = std::make_unique<std::array<DispatchEntry, dispatch_entries>>();
++        ClearDispatchCache();
++    }
+     GenRunCode(rcp);
+ }
+
+@@ -262,6 +266,84 @@ void BlockOfCode::ClearCache() {
+     SetCodePtr(code_begin);
+ }
+
++void BlockOfCode::ClearDispatchCache() {
++    if (dispatch_cache) {
++        dispatch_cache->fill({});
++    }
++}
++
++size_t BlockOfCode::DispatchIndex(u64 descriptor) {
++    // The same index as the arm64 dispatcher: a single-stepped entry
++    // differs from the ordinary one only in bit 2 of the upper word.
++    const u32 pc = static_cast<u32>(descriptor);
++    const u32 upper = static_cast<u32>(descriptor >> 32);
++    return ((pc >> 2) ^ (upper << 12) ^ (upper >> 3) ^ (upper >> 15)) & (dispatch_entries - 1);
++}
++
++void BlockOfCode::InvalidateDispatch(u64 descriptor) {
++    if (dispatch_cache) {
++        auto& cached = (*dispatch_cache)[DispatchIndex(descriptor)];
++        if (cached.descriptor == descriptor) {
++            cached.entry = nullptr;
++        }
++    }
++}
++
++void BlockOfCode::EmitDispatch(bool mxcsr_already_exited) {
++    // The lookup is host code: it runs under the host MXCSR, so floating
++    // point it does cannot raise the guest's cumulative exception flags.
++    const auto lookup = [&] {
++        if (!mxcsr_already_exited) {
++            SwitchMxcsrIfChanged(false, eax);
++        }
++        cb.LookupBlock->EmitCall(*this);
++        SwitchMxcsrIfChanged(true, ecx);
++    };
++    if (!dispatch_cache) {
++        lookup();
++        jmp(ABI_RETURN);
++        return;
++    }
++
++    // Look up recent blocks inline, as the arm64 dispatcher does. The probe
++    // is integer-only, so it runs under either MXCSR. rbx and rbp are
++    // callee-saved and free between blocks.
++    Xbyak::Label miss;
++    cb.EmitLocationDescriptor(*this);
++    // The same index as DispatchIndex.
++    mov(rcx, rbx);
++    shr(rcx, 32);
++    mov(eax, ecx);
++    shl(eax, 12);
++    mov(ebp, ecx);
++    shr(ebp, 3);
++    xor_(eax, ebp);
++    shr(ecx, 15);
++    xor_(eax, ecx);
++    mov(ecx, ebx);
++    shr(ecx, 2);
++    xor_(eax, ecx);
++    and_(eax, static_cast<u32>(dispatch_entries - 1));
++    shl(eax, 4);
++    static_assert(sizeof(DispatchEntry) == 16);
++    mov(rbp, reinterpret_cast<u64>(dispatch_cache->data()));
++    add(rbp, rax);
++    cmp(rbx, qword[rbp + offsetof(DispatchEntry, descriptor)]);
++    jne(miss);
++    mov(rax, qword[rbp + offsetof(DispatchEntry, entry)]);
++    test(rax, rax);
++    jz(miss);
++    if (mxcsr_already_exited) {
++        SwitchMxcsrIfChanged(true, ecx);
++    }
++    jmp(rax);
++    L(miss);
++    lookup();
++    mov(qword[rbp + offsetof(DispatchEntry, descriptor)], rbx);
++    mov(qword[rbp + offsetof(DispatchEntry, entry)], ABI_RETURN);
++    jmp(ABI_RETURN);
++}
++
+ size_t BlockOfCode::SpaceRemaining() const {
+     ASSERT(prelude_complete);
+     const u8* current_ptr = getCurr<const u8*>();
+@@ -308,6 +390,15 @@ void BlockOfCode::ForceReturnFromRunCode(bool mxcsr_already_exited) {
  void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      Xbyak::Label return_to_caller, return_to_caller_mxcsr_already_exited;
 
@@ -1683,7 +1809,7 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..60de68b99c390d29a2f953d65e1f9c3b
      align();
      run_code = getCurr<RunCodeFuncType>();
 
-@@ -331,7 +340,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+@@ -331,7 +422,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      cmp(dword[r15 + jsi.offsetof_halt_reason], 0);
      jne(return_to_caller_mxcsr_already_exited, T_NEAR);
 
@@ -1692,7 +1818,7 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..60de68b99c390d29a2f953d65e1f9c3b
      jmp(rbx);
 
      align();
-@@ -353,7 +362,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+@@ -353,7 +444,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      lock();
      or_(dword[r15 + jsi.offsetof_halt_reason], static_cast<u32>(HaltReason::Step));
 
@@ -1701,7 +1827,7 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..60de68b99c390d29a2f953d65e1f9c3b
      jmp(ABI_PARAM2);
 
      // Dispatcher loop
-@@ -362,32 +371,36 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+@@ -362,32 +453,29 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      return_from_run_code[0] = getCurr<const void*>();
 
      cmp(dword[r15 + jsi.offsetof_halt_reason], 0);
@@ -1712,12 +1838,9 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..60de68b99c390d29a2f953d65e1f9c3b
 -        jng(return_to_caller);
 +        jng(return_to_caller, T_NEAR);
      }
-+    // The lookup is host code: it runs under the host MXCSR, so floating
-+    // point it does cannot raise the guest's cumulative exception flags.
-+    switch_mxcsr(false);
-     cb.LookupBlock->EmitCall(*this);
-+    SwitchMxcsrIfChanged(true, ecx);
-     jmp(ABI_RETURN);
+-    cb.LookupBlock->EmitCall(*this);
+-    jmp(ABI_RETURN);
++    EmitDispatch(false);
 
      align();
      return_from_run_code[MXCSR_ALREADY_EXITED] = getCurr<const void*>();
@@ -1731,9 +1854,9 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..60de68b99c390d29a2f953d65e1f9c3b
 +        jng(return_to_caller_mxcsr_already_exited, T_NEAR);
      }
 -    SwitchMxcsrOnEntry();
-     cb.LookupBlock->EmitCall(*this);
-+    SwitchMxcsrIfChanged(true, ecx);
-     jmp(ABI_RETURN);
+-    cb.LookupBlock->EmitCall(*this);
+-    jmp(ABI_RETURN);
++    EmitDispatch(true);
 
      align();
      return_from_run_code[FORCE_RETURN] = getCurr<const void*>();
@@ -1744,7 +1867,7 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..60de68b99c390d29a2f953d65e1f9c3b
      // fallthrough
 
      return_from_run_code[MXCSR_ALREADY_EXITED | FORCE_RETURN] = getCurr<const void*>();
-@@ -410,6 +423,20 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+@@ -410,6 +498,20 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      PerfMapRegister(run_code, getCurr(), "dynarmic_dispatcher");
  }
 
@@ -1765,7 +1888,7 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..60de68b99c390d29a2f953d65e1f9c3b
  void BlockOfCode::SwitchMxcsrOnEntry() {
      stmxcsr(dword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, save_host_MXCSR)]);
      ldmxcsr(dword[r15 + jsi.offsetof_guest_MXCSR]);
-@@ -446,7 +473,10 @@ void BlockOfCode::UpdateTicks() {
+@@ -446,7 +548,10 @@ void BlockOfCode::UpdateTicks() {
  }
 
  void BlockOfCode::LookupBlock() {
@@ -1777,10 +1900,21 @@ index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..60de68b99c390d29a2f953d65e1f9c3b
 
  void BlockOfCode::LoadRequiredFlagsForCondFromRax(IR::Cond cond) {
 diff --git a/src/dynarmic/backend/x64/block_of_code.h b/src/dynarmic/backend/x64/block_of_code.h
-index 3f7573af25b94a7ea767341e9b720d535cd55fb8..f0201406ac4e7a465107f3a8369e2df8161f9647 100644
+index 3f7573af25b94a7ea767341e9b720d535cd55fb8..4415984460aa30bc2050186d16a9d4fe9017d9b8 100644
 --- a/src/dynarmic/backend/x64/block_of_code.h
 +++ b/src/dynarmic/backend/x64/block_of_code.h
-@@ -74,7 +74,7 @@ public:
+@@ -33,6 +33,10 @@ struct RunCodeCallbacks {
+     std::unique_ptr<Callback> AddTicks;
+     std::unique_ptr<Callback> GetTicksRemaining;
+     bool enable_cycle_counting;
++    /// Emits the location descriptor of the current guest state into rbx,
++    /// clobbering only rcx. When present, the dispatcher remembers the
++    /// blocks it looked up.
++    std::function<void(BlockOfCode&)> EmitLocationDescriptor = {};
+ };
+
+ class BlockOfCode final : public Xbyak::CodeGenerator {
+@@ -74,10 +78,15 @@ public:
      /// Code emitter: Updates cycles remaining my calling cb.AddTicks and cb.GetTicksRemaining
      /// @note this clobbers ABI caller-save registers
      void UpdateTicks();
@@ -1789,12 +1923,30 @@ index 3f7573af25b94a7ea767341e9b720d535cd55fb8..f0201406ac4e7a465107f3a8369e2df8
      /// @note this clobbers ABI caller-save registers
      void LookupBlock();
 
-@@ -198,6 +198,8 @@ private:
++    /// Forgets every block the dispatcher remembered.
++    void ClearDispatchCache();
++    /// Forgets the block the dispatcher remembered for this location.
++    void InvalidateDispatch(u64 descriptor);
++
+     /// Code emitter: Load required flags for conditional cond from rax into host rflags
+     void LoadRequiredFlagsForCondFromRax(IR::Cond cond);
+
+@@ -198,6 +207,18 @@ private:
      static constexpr size_t FORCE_RETURN = 1 << 1;
      std::array<const void*, 4> return_from_run_code;
      void GenRunCode(std::function<void(BlockOfCode&)> rcp);
 +    /// Code emitter: Makes the guest (entry) or saved host (exit) MXCSR current, clobbering scratch
 +    void SwitchMxcsrIfChanged(bool entry, Xbyak::Reg32 scratch);
++
++    struct DispatchEntry {
++        u64 descriptor;
++        CodePtr entry;
++    };
++    static constexpr size_t dispatch_entries = 1 << 15;
++    static size_t DispatchIndex(u64 descriptor);
++    std::unique_ptr<std::array<DispatchEntry, dispatch_entries>> dispatch_cache;
++    /// Code emitter: Jumps to the block for the current state, entered under the guest MXCSR or, if mxcsr_already_exited, the host MXCSR
++    void EmitDispatch(bool mxcsr_already_exited);
 
      const HostFeature host_features;
  };
