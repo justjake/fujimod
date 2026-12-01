@@ -80,7 +80,7 @@ fn rows_on(cores: usize, coherent: bool, clean: &[u32]) -> Vec<u32> {
     let mut definition = json!({
         "ram_size": 65536, "cores": cores, "discovery": false, "cbar": CBAR,
         "initial_registers": initial,
-        "lcdc": [[LCDC, 2, 117, 118, "abgr8888-straight", null]]
+        "lcdc": [[LCDC, 2, 117, 118, "abgr8888-straight", null, null]]
     });
     if coherent {
         definition["coherent_ranges"] =

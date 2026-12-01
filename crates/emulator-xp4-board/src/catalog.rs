@@ -772,7 +772,9 @@ impl Catalog {
                         .cloned()
                         .unwrap_or(Value::Null),
                 );
-                row.push(b.device.get("video_layout").cloned().unwrap_or(Value::Null));
+                for layout in ["video_layout", "overlay_layout"] {
+                    row.push(b.device.get(layout).cloned().unwrap_or(Value::Null));
+                }
                 Ok(Value::Array(row))
             })
             .collect::<Result<Vec<_>, String>>()?;

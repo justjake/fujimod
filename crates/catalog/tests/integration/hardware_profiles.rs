@@ -189,10 +189,12 @@ fn xp4_display_channels_declare_the_same_plane_layouts() {
         Some(fujimod_catalog::soc::BlockDevice::Display {
             picture_layout,
             video_layout,
+            overlay_layout,
             ..
         }) => (
             serde_json::to_value(picture_layout).unwrap(),
             serde_json::to_value(video_layout).unwrap(),
+            serde_json::to_value(overlay_layout).unwrap(),
         ),
         other => panic!("{id} is not a declared display block: {other:?}"),
     };

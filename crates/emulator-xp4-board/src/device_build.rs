@@ -547,13 +547,14 @@ pub(crate) fn build(
             .get_or_insert_with(devices::Devices::empty)
             .dmp(base, irq)?;
     }
-    for (base, pixel_ticks, first, second, layout, video) in lcdc {
+    for (base, pixel_ticks, first, second, layout, video, overlay) in lcdc {
         devices.get_or_insert_with(devices::Devices::empty).lcdc(
             base,
             pixel_ticks,
             [first, second],
             layout.as_deref(),
             video.as_deref(),
+            overlay.as_deref(),
         )?;
     }
     if let Some(lens) = &xp4_lens_link {

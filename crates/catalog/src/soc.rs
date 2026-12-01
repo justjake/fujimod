@@ -86,6 +86,9 @@ pub enum BlockDevice {
         /// Pixel order and alpha representation of converted OSD pixels.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         converted_osd: Option<ConvertedOsd>,
+        /// Overlay-plane packing, when specified.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        overlay_layout: Option<OverlayLayout>,
         /// Pixel-clock ticks per pixel, when declared.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pixel_clock_ticks: Option<u64>,
@@ -1293,6 +1296,20 @@ pub enum ConvertedOsd {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub enum VideoLayout {
+    /// Two luma samples followed by shared chroma samples.
+    Yycbcr422,
+}
+
+/// Overlay-plane pixel packing declared by a display controller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum OverlayLayout {
     /// Two luma samples followed by shared chroma samples.
     Yycbcr422,
 }

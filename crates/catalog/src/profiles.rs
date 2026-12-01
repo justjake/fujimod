@@ -1956,6 +1956,9 @@ pub struct Lcdc {
     /// Declared video layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_layout: Option<String>,
+    /// Declared overlay layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_layout: Option<String>,
 }
 
 /// Declared loader dma facts.
