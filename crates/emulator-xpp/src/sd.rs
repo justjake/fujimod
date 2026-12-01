@@ -43,7 +43,7 @@ pub struct Options {
 }
 type Saved = (Options, Option<u64>, BTreeMap<u64, u32>, Option<u64>);
 enum Bank {
-    Memory(SdHost),
+    Memory(Box<SdHost>),
     Io(Box<sdio::SdioHost>),
 }
 impl Bank {
@@ -55,13 +55,13 @@ impl Bank {
     }
     fn device(&self) -> &dyn Device {
         match self {
-            Self::Memory(host) => host,
+            Self::Memory(host) => host.as_ref(),
             Self::Io(host) => host.as_ref(),
         }
     }
     fn device_mut(&mut self) -> &mut dyn Device {
         match self {
-            Self::Memory(host) => host,
+            Self::Memory(host) => host.as_mut(),
             Self::Io(host) => host.as_mut(),
         }
     }
@@ -115,7 +115,7 @@ impl Controller {
         } else {
             SdHost::new_polled(host_options, card, contacts)?
         };
-        Ok(Self::with_host(options, Bank::Memory(host)))
+        Ok(Self::with_host(options, Bank::Memory(Box::new(host))))
     }
     pub fn new_sdio(
         options: Options,
