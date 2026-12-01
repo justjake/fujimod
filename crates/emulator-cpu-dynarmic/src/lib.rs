@@ -2604,12 +2604,8 @@ impl Cpu for Core {
     }
 
     fn set_armv7a_owner_exclusives(&self, on: bool) -> Result<(), String> {
-        if on {
-            self.board_owns_instructions.set(true);
-            Ok(())
-        } else {
-            Err("Dynarmic requires exact execution policy".into())
-        }
+        self.board_owns_instructions.set(on);
+        Ok(())
     }
 
     fn set_armv7a_exclusive_context(&self, monitors: exclusive::Shared, owner: exclusive::Owner) {
