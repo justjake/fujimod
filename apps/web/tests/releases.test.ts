@@ -149,6 +149,7 @@ test('the release list carries every published release with notes from the same 
     Response.json([
       release('v1', '2026-10-20T00:00:00Z'),
       release('draft', '2026-10-22T00:00:00Z', { draft: true }),
+      release(`build-${'a'.repeat(40)}`, '2026-10-23T00:00:00Z'),
       release('notes-only', '2026-10-21T00:00:00Z', { patch: false }),
     ]),
   );

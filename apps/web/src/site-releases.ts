@@ -24,9 +24,10 @@ export interface GitHubReleaseNotes {
   draft: boolean;
 }
 
-/** A published GitHub release as the site shows it; undefined for drafts. */
+/** A published GitHub release as the site shows it; undefined for drafts and tool packages. */
 export function siteRelease(release: GitHubReleaseNotes): SiteRelease | undefined {
-  if (release.draft || !release.published_at) return undefined;
+  if (release.draft || !release.published_at || /^build-[0-9a-f]{40}$/.test(release.tag_name))
+    return undefined;
   return {
     version: release.tag_name,
     publishedAt: new Date(release.published_at).toISOString(),

@@ -85,7 +85,7 @@ jobs:
     needs: merge
     permissions:
       contents: read
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/checks.yml
     with:
       ref: ${{ needs.merge.outputs.head }}
       merge: ${{ needs.merge.outputs.main }}

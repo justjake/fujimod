@@ -91,9 +91,9 @@ async function fetchReleases(fetcher: typeof fetch, token?: string): Promise<Rel
     if (!Array.isArray(releases)) throw new UpstreamError(502);
     for (const release of releases) {
       const published = siteRelease(release);
-      if (published) list.push(published);
+      if (!published) continue;
+      list.push(published);
       if (
-        !release.draft &&
         release.published_at &&
         release.assets.some(
           (asset) => asset.name === 'patches.json' && asset.state === 'uploaded',
