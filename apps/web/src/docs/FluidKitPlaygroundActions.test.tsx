@@ -28,6 +28,7 @@ test('runs the rail steps in upstream order through the Focal touch input bridge
         steps={['Middle', 'Right', 'Left']}
         speed={1}
         frame={() => frame}
+        allowedActionIds={[]}
       />
     ),
     host,
@@ -68,6 +69,7 @@ test('waits for the loaded iframe status to report Wasm ready', async () => {
         steps={['Middle', 'Right', 'Left']}
         speed={1}
         frame={() => frame}
+        allowedActionIds={[]}
       />
     ),
     host,
@@ -94,7 +96,13 @@ test('updates labels and targets when reactive case props change', async () => {
   const [steps, setSteps] = createSignal<readonly string[]>(['Middle', 'Right', 'Left']);
   dispose = render(
     () => (
-      <FluidKitPlaygroundActions caseId={caseId()} steps={steps()} speed={1} frame={() => frame} />
+      <FluidKitPlaygroundActions
+        caseId={caseId()}
+        steps={steps()}
+        speed={1}
+        frame={() => frame}
+        allowedActionIds={[]}
+      />
     ),
     host,
   );
@@ -124,6 +132,7 @@ test('hides step controls when a case has no verified native driver', () => {
         steps={[]}
         speed={1}
         frame={() => undefined}
+        allowedActionIds={[]}
       />
     ),
     host,
@@ -148,6 +157,7 @@ test('Auto starts with the current step and can be stopped', async () => {
         steps={['Middle', 'Right', 'Left']}
         speed={0.25}
         frame={() => frame}
+        allowedActionIds={[]}
       />
     ),
     host,
@@ -167,4 +177,116 @@ test('Auto starts with the current step and can be stopped', async () => {
   flush();
   vi.advanceTimersByTime(5600);
   expect(postMessage).toHaveBeenCalledTimes(4);
+});
+
+test('runs the three allowlisted semantic steps for all nine Morph cases', async () => {
+  const cases = [
+    'morph-corner',
+    'morph-upward',
+    'morph-capsule',
+    'morph-field',
+    'morph-group',
+    'morph-over-group',
+    'morph-squircle',
+    'morph-far',
+    'morph-edges',
+  ];
+  const labels = ['Open', 'Close', 'Interrupt'];
+  const targetIds = ['morph:open', 'morph:close', 'morph:interrupt'];
+
+  for (const caseId of cases) {
+    const host = document.createElement('div');
+    const frame = document.createElement('iframe');
+    document.body.append(host, frame);
+    const status = frame.contentDocument!.createElement('div');
+    status.id = 'status';
+    status.dataset.state = 'ready';
+    frame.contentDocument!.body.append(status);
+    const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {});
+    dispose = render(
+      () => (
+        <FluidKitPlaygroundActions
+          caseId={caseId}
+          steps={labels}
+          speed={1}
+          frame={() => frame}
+          allowedActionIds={targetIds}
+        />
+      ),
+      host,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    for (const [index, label] of labels.entries()) {
+      host.querySelector<HTMLButtonElement>(`button[aria-label="Step: ${label}"]`)!.click();
+      flush();
+      expect(postMessage.mock.calls[index]?.[0]).toEqual({
+        type: 'focal-preview-action',
+        targetId: targetIds[index],
+      });
+    }
+
+    dispose();
+    dispose = undefined;
+    host.remove();
+    frame.remove();
+  }
+});
+
+test('runs the allowlisted Accordion steps through the semantic action bridge', async () => {
+  const host = document.createElement('div');
+  const frame = document.createElement('iframe');
+  document.body.append(host, frame);
+  const status = frame.contentDocument!.createElement('div');
+  status.id = 'status';
+  status.dataset.state = 'ready';
+  frame.contentDocument!.body.append(status);
+  const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {});
+  const labels = ['Open Wi-Fi', 'Open Bluetooth', 'Close all'];
+  const targetIds = [
+    'layout-accordion:open-wifi',
+    'layout-accordion:open-bluetooth',
+    'layout-accordion:close-all',
+  ];
+  dispose = render(
+    () => (
+      <FluidKitPlaygroundActions
+        caseId="layout-accordion"
+        steps={labels}
+        speed={1}
+        frame={() => frame}
+        allowedActionIds={targetIds}
+      />
+    ),
+    host,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  for (const [index, label] of labels.entries()) {
+    host.querySelector<HTMLButtonElement>(`button[aria-label="Step: ${label}"]`)!.click();
+    flush();
+    expect(postMessage.mock.calls[index]?.[0]).toEqual({
+      type: 'focal-preview-action',
+      targetId: targetIds[index],
+    });
+  }
+});
+
+test('hides semantic steps when the preview allowlist does not declare their targets', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <FluidKitPlaygroundActions
+        caseId="motion-glass"
+        steps={['Add', 'Remove']}
+        speed={1}
+        frame={() => undefined}
+        allowedActionIds={[]}
+      />
+    ),
+    host,
+  );
+
+  expect(host.textContent).toBe('');
 });

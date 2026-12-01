@@ -3,9 +3,25 @@ import { tapStepTargets } from './fluid-kit-step-targets';
 
 type PlaygroundSpeed = 1 | 0.25 | 0.1;
 
-type ActionDriver = {
-  labels: readonly string[];
-  tapPoints: readonly (readonly [x: number, y: number])[];
+type ActionDriver =
+  | {
+      labels: readonly string[];
+      tapPoints: readonly (readonly [x: number, y: number])[];
+      actions?: never;
+    }
+  | {
+      labels: readonly string[];
+      tapPoints?: never;
+      actions: readonly { targetId: string }[];
+    };
+
+const morphDriver: ActionDriver = {
+  labels: ['Open', 'Close', 'Interrupt'],
+  actions: [
+    { targetId: 'morph:open' },
+    { targetId: 'morph:close' },
+    { targetId: 'morph:interrupt' },
+  ],
 };
 
 const actionDrivers: Readonly<Record<string, ActionDriver>> = {
@@ -20,6 +36,27 @@ const actionDrivers: Readonly<Record<string, ActionDriver>> = {
       [84, 110],
     ],
   },
+  'motion-glass': {
+    labels: ['Add', 'Remove'],
+    actions: [{ targetId: 'motion-glass:add' }, { targetId: 'motion-glass:remove' }],
+  },
+  'layout-accordion': {
+    labels: ['Open Wi-Fi', 'Open Bluetooth', 'Close all'],
+    actions: [
+      { targetId: 'layout-accordion:open-wifi' },
+      { targetId: 'layout-accordion:open-bluetooth' },
+      { targetId: 'layout-accordion:close-all' },
+    ],
+  },
+  'morph-corner': morphDriver,
+  'morph-upward': morphDriver,
+  'morph-capsule': morphDriver,
+  'morph-field': morphDriver,
+  'morph-group': morphDriver,
+  'morph-over-group': morphDriver,
+  'morph-squircle': morphDriver,
+  'morph-far': morphDriver,
+  'morph-edges': morphDriver,
 };
 
 function tap(frame: HTMLIFrameElement | undefined, [x, y]: readonly [number, number]): void {
@@ -34,14 +71,22 @@ export function FluidKitPlaygroundActions(props: {
   steps: readonly string[];
   speed: PlaygroundSpeed;
   frame: () => HTMLIFrameElement | undefined;
+  allowedActionIds: readonly string[];
 }) {
   const driver = createMemo(() => {
     const candidate = actionDrivers[props.caseId];
+    if (!candidate) return undefined;
+    const hasPoints =
+      candidate.tapPoints !== undefined && candidate.tapPoints.length === candidate.labels.length;
+    const hasAllowedActions =
+      candidate.actions !== undefined &&
+      candidate.actions.length === candidate.labels.length &&
+      candidate.actions.every(({ targetId }) => props.allowedActionIds.includes(targetId));
     if (
-      !candidate ||
       props.steps.length === 0 ||
       props.steps.length !== candidate.labels.length ||
-      props.steps.some((label, index) => label !== candidate.labels[index])
+      props.steps.some((label, index) => label !== candidate.labels[index]) ||
+      (!hasPoints && !hasAllowedActions)
     )
       return undefined;
     return candidate;
@@ -68,7 +113,16 @@ export function FluidKitPlaygroundActions(props: {
   const next = () => {
     const active = driver();
     if (!active) return;
-    tap(props.frame(), active.tapPoints[step()]);
+    if (active.actions) {
+      props
+        .frame()
+        ?.contentWindow?.postMessage(
+          { type: 'focal-preview-action', targetId: active.actions[step()].targetId },
+          window.location.origin,
+        );
+    } else {
+      tap(props.frame(), active.tapPoints[step()]);
+    }
     setStep((current) => (current + 1) % active.labels.length);
   };
   const tick = () => {
