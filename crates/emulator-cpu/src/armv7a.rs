@@ -395,14 +395,14 @@ mod tests {
             |crn, crm, opc2| {
                 Ok(match (crn, crm, opc2) {
                     (1, 0, 0) => (1 << 23) | 1,
-                    (2, 0, 0) => 0x6000,
+                    (2, 0, 0) => 0x4000,
                     (2, 0, 2) => 0,
                     (3, 0, 0) => 1,
                     _ => 0,
                 })
             },
             |address| {
-                assert_eq!(address, 0x6000);
+                assert_eq!(address, 0x4000);
                 Ok(0)
             },
         )
