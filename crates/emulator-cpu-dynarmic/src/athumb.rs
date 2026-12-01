@@ -221,6 +221,13 @@ impl Core {
                         "VFP or Advanced SIMD disabled at {pc:#010x}"
                     )));
                 }
+                if super::coprocessor_unanswered(word, self.shared.rprofile.is_some()) {
+                    // Refused as in ARM state; a failed IT condition retired it above.
+                    self.last_progress.set(self.last_progress.get() + 1);
+                    return Err(ExecutionError::InvalidInstruction(format!(
+                        "coprocessor instruction {pair:#010x} at {pc:#010x}"
+                    )));
+                }
                 Ok(Step::Jit {
                     boundary: armv7a::block_boundary(word),
                 })

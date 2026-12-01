@@ -104,6 +104,39 @@ fn ram_window_end(address: u64, physical: u64, bytes: usize) -> Result<u64, Stri
     Ok(end)
 }
 
+/// Whether the JIT's coprocessor model has no answer for this ARM-encoded
+/// coprocessor instruction: CDP, LDC and STC, the unconditional forms, any
+/// coprocessor but CP15, and the 64-bit CP15 transfers Unicorn's Cortex-A7
+/// core lacks. Unicorn's core refuses these as invalid instructions, which a
+/// translation cannot report, so the host step refuses them before the JIT
+/// sees them. CP10/CP11 (VFP, Advanced SIMD) are the JIT's own.
+fn coprocessor_unanswered(word: u32, rprofile: bool) -> bool {
+    let space = word & 0x0e00_0000 == 0x0c00_0000 || word & 0x0f00_0000 == 0x0e00_0000;
+    let coprocessor = (word >> 8) & 15;
+    if !space || coprocessor == 10 || coprocessor == 11 {
+        return false;
+    }
+    if word >> 28 == 15 || coprocessor != 15 {
+        return true;
+    }
+    if word & 0x0f00_0010 == 0x0e00_0010 {
+        return false; // MCR, MRC
+    }
+    if word & 0x0fe0_0000 == 0x0c40_0000 {
+        // MCRR, MRRC: TTBR0, TTBR1, PAR, HTTBR; CNTVOFF and the comparators;
+        // MRRC: CNTPCT, CNTVCT.
+        let (opc1, crm, read) = ((word >> 4) & 15, word & 15, word & (1 << 20) != 0);
+        let answered = match crm {
+            2 => matches!(opc1, 0 | 1 | 4),
+            7 => opc1 == 0,
+            14 => matches!(opc1, 2 | 3 | 4 | 6) || read && opc1 <= 1,
+            _ => false,
+        };
+        return rprofile || !answered;
+    }
+    true
+}
+
 extern "C" fn batch_instruction(word: u32) -> u32 {
     let body = word & 0x0fff_ffff;
     if matches!(word & !15, 0xf57ff040 | 0xf57ff050) {
@@ -3787,6 +3820,18 @@ impl Cpu for Core {
                 self.last_progress.set(self.last_progress.get() + 1);
                 continue;
             }
+            if !thumb && coprocessor_unanswered(word, self.shared.rprofile.is_some()) {
+                self.last_progress.set(self.last_progress.get() + 1);
+                if word >> 28 != 15 && !arm::condition_passes(word >> 28, cpsr) {
+                    // A failed condition retires it unexecuted, as Unicorn does.
+                    unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
+                    continue;
+                }
+                // Entered, then refused with the PC on it, as Unicorn reports it.
+                return Err(ExecutionError::InvalidInstruction(format!(
+                    "coprocessor instruction {word:#010x} at {pc:#010x}"
+                )));
+            }
             if !thumb
                 && armv7a::is_vfp_instruction(word)
                 && (word >> 28 == 15 || arm::condition_passes(word >> 28, cpsr))
@@ -4467,6 +4512,31 @@ mod tests {
             assert_eq!(cpu.instruction_progress(), Some(5));
             assert_eq!(cpu.reg(15), 0x100c);
             assert_eq!(cpu.reg(2), 7);
+        }
+    }
+
+    #[test]
+    fn translated_coprocessor_instructions_without_an_answer_end_the_run() {
+        // The host step refuses these first. Translated anyway, each must end
+        // the run as undefined instead of stopping the process.
+        let words = [
+            0xee00_0710u32, // mcr p7, 0, r0, c0, c0, 0
+            0xee00_0f00,    // cdp p15, 0, c0, c0, c0, 0
+            0xec51_0f0f,    // mrrc p15, 0, r0, r1, c15
+            0xed90_2e00,    // ldc p14, c2, [r0]
+            0xfe10_0f10,    // mrc2 p15, 0, r0, c0, c0, 0
+        ];
+        for word in words {
+            let cpu = Core::new(Model::CortexA7).unwrap();
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            cpu.write_memory(0x1000, &word.to_le_bytes()).unwrap();
+            cpu.set_reg(15, 0x1000);
+            let mut executed = 0;
+            let status = unsafe { ffi::dynarmic_step(cpu.inst, &mut executed) };
+            assert!(
+                matches!(status, ffi::DynarmicExitReason::Undefined),
+                "{word:#010x}"
+            );
         }
     }
 
