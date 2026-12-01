@@ -64,6 +64,22 @@ test('retains FAQ question labels as rendered headings', () => {
   );
 });
 
+test('renders the reference data embedded in the Liquid Blur guide', () => {
+  const section = (id: string) => mountMarkdown(
+    fluidKitGuideCopy.blur.sections.find((item) => item.id === id)!.content,
+  );
+  const variables = section('customize');
+  expect([...variables.querySelectorAll('table')].map((table) => table.tBodies[0]!.rows.length))
+    .toEqual([4, 10, 8]);
+  expect(variables.querySelector('tbody tr')?.textContent).toContain('--lb-transparency');
+  expect(variables.textContent).toContain('--lb-stretch-axis');
+  const accessibility = section('accessibility');
+  expect(accessibility.querySelector('code')?.textContent).toBe('data-lb-material="solid"');
+  expect(accessibility.textContent).toContain('Enter and Space press focused glass');
+  expect(section('classes').textContent).toContain('Lights up where it\'s pressed');
+  expect(section('groups').textContent).toContain('the glass follows it out and back, neck and all');
+});
+
 test('renders the intro before unchanged sections and labels upstream and Focal copy', () => {
   const host = document.createElement('div');
   document.body.append(host);
