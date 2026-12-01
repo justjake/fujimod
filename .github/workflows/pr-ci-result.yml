@@ -110,5 +110,16 @@ jobs:
           NUMBER: ${{ needs.result.outputs.number }}
           SHA: ${{ needs.result.outputs.sha }}
         run: |
-          gh api -X PUT "repos/$REPO/pulls/$NUMBER/merge" -f merge_method=rebase -f sha="$SHA" > /dev/null
+          # GitHub refuses a merge that races another push to main with "Base
+          # branch was modified"; that one answer is retried, anything else fails.
+          for attempt in 1 2 3 4 5; do
+            if error=$(gh api -X PUT "repos/$REPO/pulls/$NUMBER/merge" -f merge_method=rebase -f sha="$SHA" 2>&1 > /dev/null); then
+              break
+            fi
+            echo "$error" >&2
+            case "$error" in
+              *"Base branch was modified"*) [ "$attempt" -lt 5 ] && sleep $((attempt * 10)) || exit 1 ;;
+              *) exit 1 ;;
+            esac
+          done
           echo "Merged #$NUMBER into main by rebase." >> "$GITHUB_STEP_SUMMARY"
