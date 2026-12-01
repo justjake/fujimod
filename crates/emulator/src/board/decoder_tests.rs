@@ -469,21 +469,17 @@ fn a7_remap_keeps_unrelated_mmu_translation_until_guest_disables_the_mmu() {
             .unwrap();
     }
     let cpu = b.cpu(0).unwrap();
-    // The bank the core uses: a Cortex-A7 resets Secure.
-    let [ttbr0, dacr, sctlr] = [(2, 0, 0), (3, 0, 0), (1, 0, 0)].map(|(crn, crm, opc2)| {
-        super::armv7a::banked(
-            cpu,
-            arm::Coprocessor {
-                cp: 15,
-                opc1: 0,
-                crn,
-                crm,
-                opc2,
-                secure: 0,
-                wide: false,
-            },
-        )
-    });
+    // `secure: 0` reaches the copy the guest uses.
+    let [ttbr0, dacr, sctlr] =
+        [(2, 0, 0), (3, 0, 0), (1, 0, 0)].map(|(crn, crm, opc2)| arm::Coprocessor {
+            cp: 15,
+            opc1: 0,
+            crn,
+            crm,
+            opc2,
+            secure: 0,
+            wide: false,
+        });
     cpu.coprocessor(ttbr0, Some(0x4000)).unwrap();
     cpu.coprocessor(dacr, Some(3)).unwrap();
     let control = cpu.coprocessor(sctlr, None).unwrap();
