@@ -453,7 +453,16 @@ impl ImageInput {
         // is disabled for memory readback. The current mode cannot rephase
         // pixels that were already written by the RAW DMA.
         if let Some(&[left, top]) = s.raw_origins.get(&physical(src.address, 1)?) {
-            cfa = cfa.window(left, top);
+            // The input's CFA is the sensor pattern already viewed at the
+            // sensor's image-area origin (the still processor's phase), while
+            // the RAW window is recorded in sensor coordinates. Rephase by the
+            // window's offset from that origin, not its absolute position.
+            let [image_left, image_top, ..] = self
+                .wiring
+                .sensor
+                .as_ref()
+                .map_or([0; 4], |sensor| sensor.image_area);
+            cfa = cfa.window(left + 6 - image_left % 6, top + 6 - image_top % 6);
         } else if self.wiring.sensor.is_some() && r[1] & 1 != 0 {
             return Err("RAW readback source has no captured sensor window".into());
         } else if r[1] & 1 != 0 && r[0x35c / 4] & 1 != 0 {
