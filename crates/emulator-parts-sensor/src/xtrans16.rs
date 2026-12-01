@@ -414,6 +414,7 @@ impl Controls for Sensor {
         if output == curtains.first_output {
             self.state.first_curtain = Some(tick);
             self.state.closed_seconds = None;
+            self.publish()?;
         } else if output == curtains.second_output
             && let Some(first) = self.state.first_curtain.take()
             && self.state.registers[1] & 4 != 0
