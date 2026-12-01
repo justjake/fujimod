@@ -5534,7 +5534,7 @@ mod tests {
         .unwrap();
         probe.hook.set(Some(hook));
 
-        assert_eq!(cpu.shared.watched_pcs().unwrap().as_ref(), &[]);
+        assert!(cpu.shared.watched_pcs().unwrap().is_empty());
         cpu.set_loop_window(true).unwrap();
         cpu.set_cpsr(0x13).unwrap();
         cpu.set_interrupt(Interrupt::Irq, true).unwrap();
