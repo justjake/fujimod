@@ -71,6 +71,9 @@
       "location": "rear",
       "manual_page": 255,
       "face": "AE-L",
+      "connection_ids": [
+        "controls-gpio-9-4"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "AE LOCK ONLY",
@@ -81,16 +84,16 @@
           "kind": "scanner_row",
           "row": "row-8"
         }
-      },
-      "connection_ids": [
-        "controls-gpio-9-4"
-      ]
+      }
     },
     "af_on_button": {
       "name": "AFON button",
       "location": "rear",
       "manual_page": 255,
       "face": "AFON",
+      "connection_ids": [
+        "controls-gpio-7-13"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "AF-ON",
@@ -101,10 +104,7 @@
           "kind": "scanner_row",
           "row": "row-24"
         }
-      },
-      "connection_ids": [
-        "controls-gpio-7-13"
-      ]
+      }
     },
     "battery_chamber_cover_latch": {
       "name": "Battery-chamber cover latch",
@@ -380,6 +380,9 @@
       "location": "front",
       "manual_page": 69,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-contacts-4-7-4-8"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -426,10 +429,7 @@
             "asserted": true
           }
         ]
-      },
-      "connection_ids": [
-        "controls-contacts-4-7-4-8"
-      ]
+      }
     },
     "focus_stick": {
       "name": "Focus stick (focus lever)",
@@ -843,6 +843,10 @@
       "location": "top",
       "manual_page": 48,
       "short_name": "SHUTTER",
+      "connection_ids": [
+        "xt4-shutter-s1",
+        "xt4-shutter-s2"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Half-press to focus and lock exposure when the corresponding shutter AF and shutter AE settings are on; press fully to take a picture.",
@@ -867,11 +871,7 @@
             }
           ]
         }
-      },
-      "connection_ids": [
-        "xt4-shutter-s1",
-        "xt4-shutter-s2"
-      ]
+      }
     },
     "shutter_speed_dial": {
       "name": "Shutter speed dial",
