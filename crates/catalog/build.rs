@@ -115,8 +115,10 @@ fn main() {
         let relative = path
             .strip_prefix(&root)
             .expect("catalog file is under root");
+        // Labels are catalog paths read on every target, so they use `/` even
+        // when the host that builds the catalog separates paths with `\`.
         let include = relative.to_string_lossy().replace('\\', "/");
-        let label = relative.to_string_lossy();
+        let label = &include;
         let document = if let Some(packed) = &mut packed {
             let bytes = fs::read(&path).expect("read catalog document");
             packed.write_all(&bytes).expect("compress catalog document");
