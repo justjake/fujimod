@@ -6,6 +6,7 @@
 
 #[cfg(all(feature = "a64-system", target_arch = "aarch64"))]
 pub mod a64;
+mod athumb;
 mod ffi;
 mod loops;
 mod mprofile;
@@ -2574,6 +2575,27 @@ impl Core {
         true
     }
 
+    /// Take the data abort an exclusive reported, in either instruction set.
+    fn enter_exclusive_abort(
+        &self,
+        pc: u32,
+        fault: armv7a::DataAbort,
+    ) -> Result<(), ExecutionError> {
+        armv7a::abort::enter_reported(self, fault.address, fault.status, fault.access).map_err(
+            |error| {
+                format!(
+                    "ARMv7 abort at {pc:#010x}, {:?} {:#010x}, FSR {:#04x}: {error}",
+                    fault.access, fault.address, fault.status
+                )
+            },
+        )?;
+        self.shared.clear_reservation()?;
+        self.count_abort_entry(fault.access);
+        self.shared.notify_exception(arm::Exception::DataAbort);
+        self.last_progress.set(self.last_progress.get() + 1);
+        Ok(())
+    }
+
     /// Execute the A32 post-indexed user-access transfers Dynarmic leaves
     /// undefined. The memory callback receives an explicit user permission
     /// context; the current CPSR and its banked registers remain untouched.
@@ -3601,21 +3623,44 @@ impl Cpu for Core {
                 break ffi::DynarmicExitReason::Timeout;
             }
             let cpsr = unsafe { ffi::dynarmic_get_cpsr(self.inst) };
-            if cpsr & 0x20 != 0 {
-                return Err(format!(
-                    "Dynarmic system emulation does not support Thumb at {pc:#010x}"
-                )
-                .into());
-            }
-            let fetched = if allow_batch {
-                self.shared.fetch_with_cached_page(pc)
-            } else {
-                self.shared.fetch(pc)
+            let thumb = cpsr & 0x20 != 0;
+            // Native batches run ARM state only: a Thumb block would exit
+            // before its first instruction. Step the next one too.
+            replay = thumb;
+            let fetch = |address: u32| {
+                let fetched = if allow_batch {
+                    self.shared.fetch_with_cached_page(address)
+                } else {
+                    self.shared.fetch(address)
+                };
+                fetched.map_err(|message| ExecutionError::Memory {
+                    fault: Fault::FetchUnmapped,
+                    message,
+                })
             };
-            let word = match fetched.map_err(|message| ExecutionError::Memory {
-                fault: Fault::FetchUnmapped,
-                message,
-            })? {
+            // A Thumb instruction is one halfword or two, with the first in
+            // the low bits; the second may sit in the next word.
+            let mut fetched = fetch(pc & !3)?;
+            let mut bytes = 4;
+            if thumb && let Ok(word) = fetched {
+                let first = (word >> ((pc & 2) * 8)) & 0xffff;
+                if !athumb::wide(first as u16) {
+                    fetched = Ok(first);
+                    bytes = 2;
+                } else if pc & 2 != 0 {
+                    let second = pc.wrapping_add(2);
+                    fetched = match fetch(second)? {
+                        Ok(next) => Ok(first | next << 16),
+                        Err(status) => {
+                            armv7a::abort::enter_reported(self, second, status, Access::Fetch)?;
+                            self.shared.clear_reservation()?;
+                            self.shared.notify_exception(arm::Exception::PrefetchAbort);
+                            return Ok(Exit::Stopped);
+                        }
+                    };
+                }
+            }
+            let word = match fetched {
                 Ok(word) => word,
                 Err(status) => {
                     armv7a::abort::enter_reported(self, pc, status, Access::Fetch)?;
@@ -3626,25 +3671,43 @@ impl Cpu for Core {
                 }
             };
             self.shared.stopped.set(false);
-            self.shared.observe_instruction(pc, 4);
+            self.shared.observe_instruction(pc, bytes);
             if self.shared.stopped.get() || remaining() == 0 {
                 break ffi::DynarmicExitReason::Stopped;
             }
-            if let Some(aborted) = self.execute_unprivileged_transfer(pc, cpsr, word)? {
+            // A32 words only: the decoder does not know Thumb halfwords.
+            if !thumb && let Some(aborted) = self.execute_unprivileged_transfer(pc, cpsr, word)? {
                 if aborted {
                     return Ok(Exit::Stopped);
                 }
                 check_irq = true;
                 continue;
             }
-            if stable
+            let mut boundary = false;
+            if thumb {
+                match self.thumb_operation(pc, cpsr, word)? {
+                    athumb::Step::Retired { boundary } => {
+                        if boundary {
+                            check_irq = true;
+                            check_context = true;
+                        }
+                        continue;
+                    }
+                    athumb::Step::Board(word) => return Ok(Exit::BeforeInstruction(word)),
+                    athumb::Step::Aborted => return Ok(Exit::Stopped),
+                    athumb::Step::Jit { boundary: ends } => boundary = ends,
+                }
+            }
+            if !thumb
+                && stable
                 && word & 0x0f80_0000 == 0x0a80_0000
                 && request.until.is_none()
                 && self.advance_loop(pc, cpsr, word, remaining(), allow_batch)?
             {
                 continue;
             }
-            if (self.shared.rprofile.is_some() || (allow_batch && remaining() > 1))
+            if !thumb
+                && (self.shared.rprofile.is_some() || (allow_batch && remaining() > 1))
                 && self.board_owns_instructions.get()
                 && armv7a::exclusive_instruction(word)
                 && let Some(context) = self.shared.exclusive.borrow().clone()
@@ -3661,22 +3724,7 @@ impl Cpu for Core {
                             self.shared.refresh_exclusive_stores()?;
                         }
                         armv7a::ExclusiveExecution::DataAbort(fault) => {
-                            armv7a::abort::enter_reported(
-                                self,
-                                fault.address,
-                                fault.status,
-                                fault.access,
-                            )
-                            .map_err(|error| {
-                                format!(
-                                    "ARMv7 abort at {pc:#010x}, {:?} {:#010x}, FSR {:#04x}: {error}",
-                                    fault.access, fault.address, fault.status
-                                )
-                            })?;
-                            self.shared.clear_reservation()?;
-                            self.count_abort_entry(fault.access);
-                            self.shared.notify_exception(arm::Exception::DataAbort);
-                            self.last_progress.set(self.last_progress.get() + 1);
+                            self.enter_exclusive_abort(pc, fault)?;
                             return Ok(Exit::Stopped);
                         }
                     }
@@ -3689,7 +3737,8 @@ impl Cpu for Core {
                     .set(self.shared.inlined_exclusives.get() + 1);
                 continue;
             }
-            if self.board_owns_instructions.get()
+            if !thumb
+                && self.board_owns_instructions.get()
                 && self.shared.rprofile.is_none()
                 && ((armv7a::framework_instruction(word) && !armv7a::mpidr_read(word))
                     || armv7a::exclusive_instruction(word))
@@ -3727,9 +3776,10 @@ impl Cpu for Core {
                 }
                 return Ok(Exit::BeforeInstruction(word));
             }
-            if let Some(next) = self
-                .status_instruction(pc, word)
-                .map_err(|error| format!("{error} (instruction {word:#010x} at {pc:#010x})"))?
+            if !thumb
+                && let Some(next) = self
+                    .status_instruction(pc, word)
+                    .map_err(|error| format!("{error} (instruction {word:#010x} at {pc:#010x})"))?
             {
                 check_irq = true;
                 check_context = true;
@@ -3737,7 +3787,8 @@ impl Cpu for Core {
                 self.last_progress.set(self.last_progress.get() + 1);
                 continue;
             }
-            if armv7a::is_vfp_instruction(word)
+            if !thumb
+                && armv7a::is_vfp_instruction(word)
                 && (word >> 28 == 15 || arm::condition_passes(word >> 28, cpsr))
                 && !self.vfp_accessible()
             {
@@ -3764,6 +3815,7 @@ impl Cpu for Core {
                 && allow_batch
                 && !self.shared.device_accessed.get()
                 && remaining() >= 2
+                && !thumb
                 && batch_instruction(word) != 0
             {
                 continue;
@@ -3771,7 +3823,7 @@ impl Cpu for Core {
             self.shared.fault.replace(None);
             self.shared.abort.set(None);
             self.tightened.set(false);
-            if armv7a::block_boundary(word) {
+            if boundary || !thumb && armv7a::block_boundary(word) {
                 check_irq = true;
                 check_context = true;
             }
