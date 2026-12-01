@@ -5387,7 +5387,7 @@ mod tests {
             .unwrap(); // add r2, r2, #1
         cpu.write_register(arm::CORE[1], &0x4000u32.to_le_bytes())
             .unwrap();
-        let calls = Cell::new(0);
+        let calls = Cell::<u32>::new(0);
         let hook = unsafe {
             cpu.install_hook(Hook::Fault {
                 callback: record_unmapped_read,
