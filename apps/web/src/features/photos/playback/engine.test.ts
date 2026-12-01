@@ -54,8 +54,30 @@ test('▲ steps the photo information; ▼ opens and closes a burst; MENU/OK is 
   e.press('down');
   expect(e.st.inGroup).toBeNull();
   e.press('ok');
+  expect(e.st.inGroup).toBe(cover.group);
+  e.press('back');
+  expect(e.st.inGroup).toBeNull();
+  e.press('ok');
+  e.press('ok');
   expect(e.st.view).toBe('lib');
   expect(e.st.lib.tab).toBe(4);
+});
+
+test('zooming out steps down the magnification before it reaches the grid', () => {
+  const e = make();
+  const photo = e.live().find((p) => p.type !== 'movie' && !p.group);
+  if (!photo) throw new Error('the sample shots hold no single photo');
+  e.st.photo = photo;
+  e.press('rr');
+  e.press('rr');
+  e.press('rr');
+  expect(e.st.zoom?.z).toBe(8);
+  const seen: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    e.press('rl');
+    seen.push(e.st.view === 'zoom' ? `×${e.st.zoom?.z}` : e.st.view);
+  }
+  expect(seen).toEqual(['×4', '×2', 'single', 'lib']);
 });
 
 test('the rear dial zooms out from a photo to the grid and on to the calendar, and back in', () => {

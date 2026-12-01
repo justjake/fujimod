@@ -2947,12 +2947,23 @@ export class PlaybackEngine {
       return;
     }
     if (k === 'ok') {
+      /* MENU/OK pushes into what is focused: a burst's frames, then the
+         menu. */
+      if (!this.st.inGroup && g) {
+        this.st.inGroup = g;
+        return;
+      }
       this.stopMovie();
       this.openLib(TOOLS);
       this.st.lib.scur = 0;
       return;
     }
     if (k === 'back') {
+      /* DISP/BACK pops out of a burst's frames. */
+      if (this.st.inGroup) {
+        this.st.inGroup = null;
+        return;
+      }
       this.st.disp = ((this.st.disp + 1) % 3) as 0 | 1 | 2;
       return;
     }
@@ -3842,12 +3853,13 @@ export class PlaybackEngine {
         }
         const g = p?.group && this.gOn(p.group) ? p.group : null;
         const ud = this.st.inGroup ? '▲ Info · ▼ Close burst' : g ? '▲ Info · ▼ Burst' : '▲ Info';
+        const ok = !this.st.inGroup && g ? 'Open burst' : 'Menu';
         if (this.st.disp === 2) {
           return {
             lr: this.st.inGroup ? 'Group frame' : 'Next',
             ud,
-            ok: 'Menu',
-            disp: 'Photo',
+            ok,
+            disp: this.st.inGroup ? 'Close burst' : 'Photo',
             rd: 'Library / zoom',
             rp: '100%',
             fd: p && this.versionList(p).length > 1 ? 'Version' : 'Session',
@@ -3867,8 +3879,8 @@ export class PlaybackEngine {
         return {
           lr: this.st.inGroup ? 'Group frame' : 'Next',
           ud,
-          ok: 'Menu',
-          disp: 'Display',
+          ok,
+          disp: this.st.inGroup ? 'Close burst' : 'Display',
           rd: 'Library / zoom',
           rp: '100%',
           fd: p && this.versionList(p).length > 1 ? 'Version' : 'Session',
