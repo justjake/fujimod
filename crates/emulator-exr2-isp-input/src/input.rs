@@ -20,6 +20,12 @@ use fujimod_emulator_imaging::scene::FrameEdge;
 use fujimod_emulator_parts_sensor::sensor::Sensor;
 use serde::{Deserialize, Serialize};
 
+/// A comparator word's output (bit 31) belongs to the hardware: each fire
+/// toggles it and clears the start bit, and writes leave it. X-E2S cards 46-49
+/// read every comparator 0x3, 0x10003 (start), 0x80000003 (fire), 0x80010003
+/// (start), 0x3 (fire), in that order and no other.
+const COMPARATOR_OUTPUT: u32 = 0x8000_0000;
+
 pub struct Wiring {
     pub frame_period: Option<fujimod_emulator_imaging::timing::FramePeriod>,
     pub statistics_grid: Option<fujimod_emulator_imaging::analysis::GridHandle>,
@@ -648,15 +654,15 @@ impl ImageInput {
         }
         self.state.r[o / 4] = if [0x350, 0x36c, 0x3b4].contains(&o) {
             0
+        } else if Self::phase(o).is_some() {
+            v & !COMPARATOR_OUTPUT | old & COMPARATOR_OUTPUT
         } else {
             v
         };
-        if let Some(i) = Self::phase(o) {
-            if v & 0x10000 == 0 {
-                self.state.comparator_due[i] = None;
-            } else if let Some(output) = &self.wiring.comparator_outputs[i] {
-                output.drive(false);
-            }
+        if let Some(i) = Self::phase(o)
+            && v & 0x10000 == 0
+        {
+            self.state.comparator_due[i] = None;
         }
         if matches!(o, 0x28 | 0x2c) {
             self.publish_grid()?;
@@ -739,9 +745,10 @@ impl ImageInput {
                 continue;
             };
             self.state.comparator_due[i] = None;
-            self.state.r[(0xc4 + i * 0x14) / 4] &= !0x10000;
+            let word = &mut self.state.r[(0xc4 + i * 0x14) / 4];
+            *word = (*word ^ COMPARATOR_OUTPUT) & !0x10000;
             if let Some(output) = &self.wiring.comparator_outputs[i] {
-                output.drive(true);
+                output.drive(*word & COMPARATOR_OUTPUT != 0);
             }
             if let Some(sensor) = &mut self.wiring.sensor {
                 sensor.comparator_edge(i, tick)?;

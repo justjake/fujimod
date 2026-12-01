@@ -42,7 +42,7 @@ fn model() -> (ContactCam, gpio::Gpio, gpio::Pads, Level, TestHost) {
             contacts: [P9, P6],
             run_drive: 1,
             hold_drives: vec![0, 3],
-            release_drives: vec![0],
+            release_drives: vec![0, 3],
             positions: vec![
                 position(0., [false, false]),
                 position(27.5, [false, true]),
@@ -89,10 +89,10 @@ fn contacts(pads: &gpio::Pads) -> (bool, bool) {
 }
 /// X-E2S camera, 1/15 single and continuous stills sampled every 2.5 ms:
 /// from charged, drive 1 opens pin 9 after 17.5-20 ms; pin 6 opens 5-7.5 ms
-/// after comparator 0's edge; from exposed, drive 1 closes pin 6 after 27.5 ms
-/// and pin 9 after 42.5-45 ms. The firmware reacted within one sample to
-/// pin 9 opening and closing (line 17) and to pin 6 opening (line 14).
-/// Comparators 0 and 1 fired together under drive 3 left pin 6 closed.
+/// after comparator 0's output falls; from exposed, drive 1 closes pin 6 after
+/// 27.5 ms and pin 9 after 42.5-45 ms. The firmware reacted within one sample
+/// to pin 9 opening and closing (line 17) and to pin 6 opening (line 14).
+/// Comparator 0's output rising under drive 3 left pin 6 closed.
 #[test]
 fn xe2s_card46_release_curtain_and_charge_cycle() {
     let (mut m, mut gpio, pads, release, mut h) = model();
@@ -105,22 +105,18 @@ fn xe2s_card46_release_curtain_and_charge_cycle() {
     assert_eq!(contacts(&pads), (false, true));
     assert_eq!(h.irqs.len(), 1);
     drive(&mut gpio, &mut h, 3);
-    // Comparators 0 and 1 fired together under drive 3 leave pin 6 closed.
     release.drive(true);
-    run_to(&mut m, &mut h, 40 * MS);
-    release.drive(false);
     run_to(&mut m, &mut h, 41 * MS);
     assert_eq!(contacts(&pads), (false, true));
     drive(&mut gpio, &mut h, 0);
     run_to(&mut m, &mut h, 100 * MS);
     assert_eq!(m.next_deadline(h.now), None);
-    release.drive(true);
+    release.drive(false);
     run_to(&mut m, &mut h, 106 * MS);
     assert_eq!(contacts(&pads), (false, true));
     run_to(&mut m, &mut h, 107 * MS);
     assert_eq!(contacts(&pads), (false, false));
     assert_eq!(h.irqs.len(), 2);
-    release.drive(false);
     drive(&mut gpio, &mut h, 1);
     run_to(&mut m, &mut h, 134 * MS);
     assert_eq!(contacts(&pads), (false, false));
@@ -189,32 +185,41 @@ fn unobserved_motion_refuses() {
 }
 #[test]
 fn release_away_from_the_latch_leaves_the_cam_charged() {
-    // X-E2S card 62: comparators 0 and 1 started at point 0 at the still-prep
-    // switch fired 1.3 ms later under drive 0 with the cam charged (pins 9 and
-    // 6 closed); pin 6 stayed closed until the later release at the latch.
+    // X-E2S card 49: comparator 0's output rose 2.9 ms into the still-prep
+    // frame under drive 0 with the cam charged (pins 9 and 6 closed); pin 6
+    // stayed closed until the output fell at the latch.
     let (mut m, mut gpio, pads, release, mut h) = model();
     drive(&mut gpio, &mut h, 0);
     tick(&mut m, &mut h).unwrap();
     release.drive(true);
+    run_to(&mut m, &mut h, 10 * MS);
+    release.drive(false);
     run_to(&mut m, &mut h, 20 * MS);
     assert_eq!(contacts(&pads), (true, true));
     assert_eq!(m.next_deadline(h.now), None);
-    release.drive(false);
-    tick(&mut m, &mut h).unwrap();
+}
+#[test]
+fn xe2s_card49_rise_holds_and_fall_releases_under_drive_0_or_3() {
+    // X-E2S card 49 (1/250, CL): comparator 0's output rose under drive 3,
+    // the drive went to 0 30 ms later, and pin 6 stayed closed until the
+    // output fell. In the single still the fall came under drive 3 and pin 6
+    // opened 4.8-7.3 ms later, before drive 0.
+    let (mut m, mut gpio, pads, release, mut h) = model();
     drive(&mut gpio, &mut h, 1);
-    run_to(&mut m, &mut h, 40 * MS);
+    run_to(&mut m, &mut h, 20 * MS);
     assert_eq!(contacts(&pads), (false, true));
-    // Card 62: comparator 0 fired under drive 3 and stayed high; pin 6
-    // opened 5 ms after the drive went to 0.
     drive(&mut gpio, &mut h, 3);
     tick(&mut m, &mut h).unwrap();
     release.drive(true);
-    run_to(&mut m, &mut h, 60 * MS);
-    assert_eq!(contacts(&pads), (false, true));
+    run_to(&mut m, &mut h, 50 * MS);
     drive(&mut gpio, &mut h, 0);
-    tick(&mut m, &mut h).unwrap();
-    run_to(&mut m, &mut h, 66 * MS);
+    run_to(&mut m, &mut h, 250 * MS);
     assert_eq!(contacts(&pads), (false, true));
-    run_to(&mut m, &mut h, 67 * MS);
+    drive(&mut gpio, &mut h, 3);
+    tick(&mut m, &mut h).unwrap();
+    release.drive(false);
+    run_to(&mut m, &mut h, 256 * MS);
+    assert_eq!(contacts(&pads), (false, true));
+    run_to(&mut m, &mut h, 257 * MS);
     assert_eq!(contacts(&pads), (false, false));
 }
