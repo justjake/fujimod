@@ -5895,6 +5895,8 @@ mod tests {
             .unwrap();
         cpu.write_register(arm::CORE[1], &2.0f32.to_bits().to_le_bytes())
             .unwrap();
+        cpu.write_register(arm::CORE[2], &0xdead_beefu32.to_le_bytes())
+            .unwrap();
         let run = |begin, count| {
             cpu.set_loop_window(true).unwrap();
             cpu.run(Run {
@@ -5905,9 +5907,13 @@ mod tests {
             })
         };
         assert!(matches!(
-            run(0x1000, 1),
+            run(0x1010, 1),
             Err(ExecutionError::InvalidInstruction(_))
         ));
+        let mut r2 = [0; 4];
+        cpu.read_register(arm::CORE[2], &mut r2).unwrap();
+        assert_eq!(u32::from_le_bytes(r2), 0xdead_beef);
+        assert_eq!(cpu.exception_entries().unwrap().undefined, 1);
         cpu.coprocessor(cpacr, Some(0x0050_0000)).unwrap();
         assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0x0050_0000);
         run(0x1000, 5).unwrap();
@@ -5938,12 +5944,17 @@ mod tests {
             unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) },
             13.0f32.to_bits()
         );
+        cpu.write_register(arm::CORE[2], &0xdead_beefu32.to_le_bytes())
+            .unwrap();
         cpu.coprocessor(cpacr, Some(0)).unwrap();
         assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
         assert!(matches!(
-            run(0x1008, 3),
+            run(0x1010, 1),
             Err(ExecutionError::InvalidInstruction(_))
         ));
+        cpu.read_register(arm::CORE[2], &mut r2).unwrap();
+        assert_eq!(u32::from_le_bytes(r2), 0xdead_beef);
+        assert_eq!(cpu.exception_entries().unwrap().undefined, 2);
 
         #[cfg(target_arch = "aarch64")]
         {
