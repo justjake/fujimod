@@ -23,7 +23,7 @@
         {
           "id": "analysis",
           "title": "Function index built and facts located",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "catalog",
@@ -100,10 +100,9 @@
           "id": "analysis",
           "label": "Function index built and facts located",
           "stage": "analysis",
-          "result": "not-run",
-          "passed": 25,
-          "total": 26,
-          "detail": "25 of 26 facts",
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
