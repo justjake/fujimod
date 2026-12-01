@@ -12,7 +12,7 @@ import { PlacesRail, PlacesTabs } from '../../../design/kit/places';
 import { THEMES } from '../../../design/themes';
 import { engineLegend, MenuOverView, menuOver } from './menus';
 import { pictureOver, placesOver, type PlacesOver } from './pictures';
-import type { KeyCode, Photo, ThemeMode } from './types';
+import type { KeyCode, Photo } from './types';
 import './playback.css';
 
 const ENGINE_KEYS: Partial<Record<Key, KeyCode>> = {
@@ -33,15 +33,6 @@ const ENGINE_KEYS: Partial<Record<Key, KeyCode>> = {
   afl: 'afl',
   erase: 'erase',
   play: 'play',
-};
-
-/** The engine's pictures in the theme's nearest drawing, until the pictures
- * move to the kit. */
-const ENGINE_THEMES: Record<ThemeId, ThemeMode> = {
-  embossed: 'default',
-  black: 'fuji',
-  'high-contrast': 'fuji',
-  glass: 'glass',
 };
 
 export function playbackScreen(o: {
@@ -120,13 +111,11 @@ export function playbackScreen(o: {
       const picture = () => pictureOver(engine, view());
       const places = () => placesOver(engine, view());
 
-      const engineTheme = () => ENGINE_THEMES[o.theme()];
-      createEffect(engineTheme, (theme) => engine.setOption('theme', theme));
       return (
         <div class="k-layer">
           <div
             ref={(element) => (screen = element)}
-            class={`pb-screen hud-soft novig ${engineTheme() === 'default' ? '' : `theme-${engineTheme()}`}`}
+            class="pb-screen hud-soft novig"
             style={{ position: 'absolute', inset: '0', isolation: 'isolate' }}
           >
             <div

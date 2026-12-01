@@ -677,7 +677,6 @@ export class PlaybackEngine {
 
   reset(): void {
     this.stopMovie();
-    this.OPT.theme = 'fuji';
     this.OPT.layout = 'tabs';
     this.OPT.railHide = false;
     this.OPT.hudStyle = 'soft';
@@ -914,7 +913,7 @@ export class PlaybackEngine {
   }
 
   private canvasBg(): string {
-    return '<div class="abs bgcanvas" style="inset:0;background:#1b1b1b"></div>';
+    return '<div class="abs bgcanvas" style="inset:0;background:var(--k-page)"></div>';
   }
 
   private dotHtml(c: string): string {

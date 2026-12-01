@@ -20,8 +20,6 @@ export type GridHeadsMode = 'SESSION' | 'DAY' | 'OFF';
 
 export type OrderMode = 'BOTTOM' | 'TOP';
 
-export type ThemeMode = 'fuji' | 'default' | 'glass';
-
 export type LayoutMode = 'tabs' | 'rail' | 'film';
 
 export type HudStyleMode = 'soft' | 'outline' | 'pills' | 'scrim';
@@ -195,7 +193,6 @@ export interface CardSettings {
 export type CardSettingKey = keyof CardSettings;
 
 export interface DemoOptions {
-  theme: ThemeMode;
   layout: LayoutMode;
   railHide: boolean;
   header: boolean;
