@@ -2810,8 +2810,9 @@ impl Board {
             }
             (false, Some(hook)) => {
                 self.cpus[core].remove_hook(hook)?;
-                self.hooks
-                    .retain(|&(owner, other)| !(owner == core && other == hook));
+                observe::forget_hooks(&mut self.hooks, &mut self.watch_hooks, |owner, other| {
+                    owner == core && other == hook
+                });
                 self.store_hooks_on_demand[core] = Some(None);
             }
             _ => (),
@@ -2832,28 +2833,24 @@ impl Board {
             .iter()
             .map(|&core| (core, None))
             .collect();
-        for (index, (core, hook)) in self.other_owners_hooks().enumerate() {
+        for (index, &(core, hook)) in self.hooks.iter().enumerate() {
             while let Some(witness) = witnesses.next_if(|w| w.position <= index) {
                 wiring.push((witness.core(&self.watches), None));
             }
-            wiring.push((core, Some(hook)));
+            if !self.execution_core_owns(core, hook) {
+                wiring.push((core, Some(hook)));
+            }
         }
         wiring.extend(witnesses.map(|w| (w.core(&self.watches), None)));
         wiring
     }
-    /// The hooks in `hooks` that the execution core does not own.
-    fn other_owners_hooks(&self) -> impl Iterator<Item = (usize, HookId)> + '_ {
-        let own = |core: usize, hook: HookId| {
-            self.barrier_hooks[core] == Some(hook)
-                || self.observer_hooks[core] == Some(hook)
-                || self.store_hooks[core] == Some(hook)
-                || self.store_hooks_on_demand[core] == Some(Some(hook))
-                || self.block_hooks[core].contains(&hook)
-        };
-        self.hooks
-            .iter()
-            .copied()
-            .filter(move |&(core, hook)| !own(core, hook))
+    /// Whether an entry of `hooks` is one of the execution core's own hooks.
+    fn execution_core_owns(&self, core: usize, hook: HookId) -> bool {
+        self.barrier_hooks[core] == Some(hook)
+            || self.observer_hooks[core] == Some(hook)
+            || self.store_hooks[core] == Some(hook)
+            || self.store_hooks_on_demand[core] == Some(Some(hook))
+            || self.block_hooks[core].contains(&hook)
     }
     /// Allow or forbid block execution of M-profile processors. Both ways run
     /// the same guest instructions and reach the same state. Block execution
@@ -2939,8 +2936,11 @@ impl Board {
             if wanted {
                 if let Some(hook) = self.observer_hooks[core].take() {
                     cpu.remove_hook(hook)?;
-                    self.hooks
-                        .retain(|&(owner, other)| !(owner == core && other == hook));
+                    observe::forget_hooks(
+                        &mut self.hooks,
+                        &mut self.watch_hooks,
+                        |owner, other| owner == core && other == hook,
+                    );
                 }
                 // The binding box stays at this address until Board drops its CPU hooks.
                 unsafe {
@@ -2989,8 +2989,11 @@ impl Board {
             } else {
                 for hook in std::mem::take(&mut self.block_hooks[core]) {
                     cpu.remove_hook(hook)?;
-                    self.hooks
-                        .retain(|&(owner, other)| !(owner == core && other == hook));
+                    observe::forget_hooks(
+                        &mut self.hooks,
+                        &mut self.watch_hooks,
+                        |owner, other| owner == core && other == hook,
+                    );
                 }
                 unsafe {
                     // Restore the page watches the store hook filters on.

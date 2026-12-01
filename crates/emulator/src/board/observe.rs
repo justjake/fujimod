@@ -99,7 +99,10 @@ pub(super) struct Watch {
 pub(super) struct WatchHook {
     /// The watch in `Board::watches`.
     watch: usize,
-    /// How many hooks of other owners `hook_wiring` lists before this one.
+    /// How many entries of `Board::hooks` come before this witness: their
+    /// count when it was installed, lowered as earlier entries leave
+    /// (`forget_hooks`), so the witness stays in front of every hook
+    /// installed after it.
     pub(super) position: usize,
     /// One hook spans the watch's unrecorded addresses (`entered_among`),
     /// rather than observing a single address (`entered`).
@@ -116,6 +119,29 @@ impl WatchHook {
     pub(super) fn watched(&self) -> Option<(u64, u64)> {
         self.hook.map(|_| self.range)
     }
+}
+/// Remove the entries of a board's `hooks` that `remove` picks, and lower
+/// each witness's `position` by the entries removed before it.
+pub(super) fn forget_hooks(
+    hooks: &mut Vec<(usize, HookId)>,
+    witnesses: &mut [WatchHook],
+    mut remove: impl FnMut(usize, HookId) -> bool,
+) {
+    // The index the next entry keeps, which is also the index a removed
+    // entry had among the entries left before it.
+    let mut index = 0;
+    hooks.retain(|&(core, hook)| {
+        if !remove(core, hook) {
+            index += 1;
+            return true;
+        }
+        for witness in witnesses.iter_mut() {
+            if index < witness.position {
+                witness.position -= 1;
+            }
+        }
+        false
+    });
 }
 /// `entered` for a hook that spans every watched address of its processor.
 unsafe fn entered_among(pc: u64, size: u32, data: *mut c_void) {
@@ -265,7 +291,7 @@ impl Board {
             );
         }
         let all = std::env::var_os("XT5_WATCH_ALL").is_some();
-        let position = self.other_owners_hooks().count();
+        let position = self.hooks.len();
         for core in 0..self.cpus.len() {
             let watch = Box::new(Watch {
                 state: Rc::downgrade(&self.state),

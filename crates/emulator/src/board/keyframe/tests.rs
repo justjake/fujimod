@@ -216,6 +216,52 @@ fn both_execution_policies_restore_the_whole_board_and_pending_events() {
 }
 
 #[test]
+fn a_pc_witness_stays_in_front_of_later_hooks_when_earlier_ones_leave() {
+    let stub = |name: &str, address| crate::board::discovery::CalleeStub {
+        name: name.into(),
+        core: 0,
+        address,
+        value: 0,
+    };
+    let mut board = board_mode(bus::Mode::Discovery);
+    board
+        .install_discovery_callee_stubs(&[stub("earlier", 0x1120)])
+        .unwrap();
+    let earlier = *board.hooks.last().unwrap();
+    board.watch_pcs(&[0x1010]).unwrap();
+    board
+        .install_discovery_callee_stubs(&[stub("later", 0x1200)])
+        .unwrap();
+    let later = *board.hooks.last().unwrap();
+    let wiring = board.hook_wiring();
+    let at = |wiring: &[(usize, Option<HookId>)], hook: (usize, HookId)| {
+        wiring
+            .iter()
+            .position(|&(core, id)| (core, id) == (hook.0, Some(hook.1)))
+            .unwrap()
+    };
+    // Both witnesses sit between the two stubs.
+    assert_eq!(at(&wiring, later) - at(&wiring, earlier), 3);
+
+    // Removing the earlier stub keeps the witnesses in front of the later one.
+    board.cpus[earlier.0].remove_hook(earlier.1).unwrap();
+    super::super::observe::forget_hooks(&mut board.hooks, &mut board.watch_hooks, |core, hook| {
+        (core, hook) == earlier
+    });
+    let mut expected = wiring.clone();
+    expected.remove(at(&wiring, earlier));
+    assert_eq!(board.hook_wiring(), expected);
+
+    // A hook installed afterwards still comes after them.
+    board
+        .install_discovery_callee_stubs(&[stub("last", 0x1300)])
+        .unwrap();
+    let last = *board.hooks.last().unwrap();
+    expected.push((last.0, Some(last.1)));
+    assert_eq!(board.hook_wiring(), expected);
+}
+
+#[test]
 fn recorded_pc_witnesses_drop_their_hooks_and_a_keyframe_installs_them_again() {
     let mut board = board();
     let watched = |board: &Board| {
