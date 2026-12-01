@@ -238,43 +238,6 @@ fn exclusive_data_abort(
         }))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn exclusive_translation_fault_is_typed_with_original_address_and_access() {
-        let fault = exclusive_data_abort(
-            0x2000,
-            Access::Read,
-            0x13,
-            |crn, crm, opc2| {
-                Ok(match (crn, crm, opc2) {
-                    (1, 0, 0) => (1 << 23) | 1,
-                    (2, 0, 0) => 0x6000,
-                    (2, 0, 2) => 0,
-                    (3, 0, 0) => 1,
-                    _ => 0,
-                })
-            },
-            |address| {
-                assert_eq!(address, 0x6000);
-                Ok(0)
-            },
-        )
-        .unwrap();
-
-        assert_eq!(
-            fault,
-            Some(DataAbort {
-                address: 0x2000,
-                status: 5,
-                access: Access::Read,
-            })
-        );
-    }
-}
-
 /// Data cache invalidate, clean, or clean-and-invalidate by set/way.
 pub fn data_cache_set_way(word: u32) -> bool {
     word >> 28 != 15
@@ -422,6 +385,38 @@ pub fn enter_disabled_vfp(cpu: &dyn Cpu) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exclusive_translation_fault_is_typed_with_original_address_and_access() {
+        let fault = exclusive_data_abort(
+            0x2000,
+            Access::Read,
+            0x13,
+            |crn, crm, opc2| {
+                Ok(match (crn, crm, opc2) {
+                    (1, 0, 0) => (1 << 23) | 1,
+                    (2, 0, 0) => 0x6000,
+                    (2, 0, 2) => 0,
+                    (3, 0, 0) => 1,
+                    _ => 0,
+                })
+            },
+            |address| {
+                assert_eq!(address, 0x6000);
+                Ok(0)
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            fault,
+            Some(DataAbort {
+                address: 0x2000,
+                status: 5,
+                access: Access::Read,
+            })
+        );
+    }
 
     #[test]
     fn send_events_complete_only_while_the_board_allows_them() {
