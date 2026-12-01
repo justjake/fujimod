@@ -16,6 +16,7 @@
 #include <optional>
 #include <bit>
 #include <utility>
+#include <ctime>
 
 using Dynarmic::ExclusiveMonitor;
 using namespace Dynarmic::A32;
@@ -54,7 +55,46 @@ public:
         regs[encode(4, 15, 0, 0)] = 0xffff0000; // CBAR (Configuration Base Address)
         regs[encode(1, 0, 0, 0)] = cache_ids[0]; // CCSIDR default
         regs[encode(1, 0, 0, 1)] = 0x0a200023;   // CLIDR (Cortex-A7: L1 split I/D, L2 unified, LoC=2)
+        regs[encode(0, 14, 0, 0)] = GenericTimerHz; // CNTFRQ, as Unicorn resets it
     }
+
+    // The generic timer as Unicorn's Cortex-A7 core models it: CNTFRQ
+    // resets to 62.5 MHz, the physical count is the host's monotonic clock
+    // in 16 ns steps, and the comparators ignore writes and read as zero.
+    // No timer interrupt is wired.
+    static constexpr uint32_t GenericTimerHz = 62500000;
+    static constexpr uint64_t GenericTimerNs = 16;
+
+    // The 64-bit CP15 registers Unicorn's Cortex-A7 core stores, as
+    // (low, high) words: TTBR0, TTBR1 and PAR, whose 32-bit views are their
+    // low halves, then HTTBR and CNTVOFF. Unused CRn 15 encodings (opc2 6
+    // and 7) hold the other halves, so snapshots keep them.
+    std::optional<std::array<uint32_t*, 2>> StoredTwoWords(unsigned opc1, unsigned crm) {
+        uint32_t* const high = &regs[encode(opc1, 15, crm, 7)];
+        if (crm == 2 && opc1 <= 1) {
+            return std::array<uint32_t*, 2>{&regs[encode(0, 2, 0, opc1)], high};
+        }
+        if (crm == 7 && opc1 == 0) {
+            return std::array<uint32_t*, 2>{&regs[encode(0, 7, 4, 0)], high};
+        }
+        if (opc1 == 4 && (crm == 2 || crm == 14)) {
+            return std::array<uint32_t*, 2>{&regs[encode(4, 15, crm, 6)], high};
+        }
+        return std::nullopt;
+    }
+    // CNTP_CVAL, CNTV_CVAL, CNTHP_CVAL.
+    static bool TimerComparator(unsigned opc1, unsigned crm) {
+        return crm == 14 && (opc1 == 2 || opc1 == 3 || opc1 == 6);
+    }
+    static std::uint64_t Ignore(void*, std::uint32_t, std::uint32_t) {
+        return 0;
+    }
+    static std::uint64_t ReadPhysicalCount(void* user_arg, std::uint32_t, std::uint32_t);
+    static std::uint64_t ReadVirtualCount(void* user_arg, std::uint32_t, std::uint32_t);
+    // Coprocessor accesses this model has no answer for. The host step
+    // refuses them before the JIT translates any; this only makes a missed
+    // one end the run as an undefined instruction instead of aborting.
+    static std::uint64_t Unsupported(void* user_arg, std::uint32_t, std::uint32_t);
 
     static constexpr size_t encode(unsigned opc1, unsigned crn, unsigned crm, unsigned opc2) {
         return ((opc1 & 7) << 11) | ((crn & 15) << 7) | ((crm & 15) << 3) | (opc2 & 7);
@@ -79,10 +119,13 @@ public:
     void WriteGuestCPACR(uint32_t value);
 
     std::optional<Callback> CompileInternalOperation(bool, unsigned, CoprocReg, CoprocReg, CoprocReg, unsigned) override {
-        return std::nullopt;
+        return Callback{ &Unsupported, instance };
     }
 
-    CallbackOrAccessOneWord CompileSendOneWord(bool, unsigned opc1, CoprocReg CRn, CoprocReg CRm, unsigned opc2) override {
+    CallbackOrAccessOneWord CompileSendOneWord(bool two, unsigned opc1, CoprocReg CRn, CoprocReg CRm, unsigned opc2) override {
+        if (two) {
+            return Callback{ &Unsupported, instance }; // MCR2, MRC2
+        }
         unsigned crn = static_cast<unsigned>(CRn);
         unsigned crm = static_cast<unsigned>(CRm);
         if (opc1 == 2 && crn == 0 && crm == 0 && opc2 == 0) {
@@ -98,11 +141,23 @@ public:
         return &regs[key];
     }
 
-    CallbackOrAccessTwoWords CompileSendTwoWords(bool, unsigned, CoprocReg) override {
-        return std::monostate{};
+    CallbackOrAccessTwoWords CompileSendTwoWords(bool two, unsigned opc, CoprocReg CRm) override {
+        const auto crm = static_cast<unsigned>(CRm);
+        if (!two && !rprofile) {
+            if (const auto words = StoredTwoWords(opc, crm)) {
+                return *words;
+            }
+            if (TimerComparator(opc, crm)) {
+                return Callback{ &Ignore, this };
+            }
+        }
+        return Callback{ &Unsupported, instance };
     }
 
-    CallbackOrAccessOneWord CompileGetOneWord(bool, unsigned opc1, CoprocReg CRn, CoprocReg CRm, unsigned opc2) override {
+    CallbackOrAccessOneWord CompileGetOneWord(bool two, unsigned opc1, CoprocReg CRn, CoprocReg CRm, unsigned opc2) override {
+        if (two) {
+            return Callback{ &Unsupported, instance }; // MCR2, MRC2
+        }
         unsigned crn = static_cast<unsigned>(CRn);
         unsigned crm = static_cast<unsigned>(CRm);
         if (!rprofile && opc1 == 0 && crn == 1 && crm == 0 && opc2 == 2) {
@@ -112,16 +167,28 @@ public:
         return &regs[key];
     }
 
-    CallbackOrAccessTwoWords CompileGetTwoWords(bool, unsigned, CoprocReg) override {
-        return std::monostate{};
+    CallbackOrAccessTwoWords CompileGetTwoWords(bool two, unsigned opc, CoprocReg CRm) override {
+        const auto crm = static_cast<unsigned>(CRm);
+        if (!two && !rprofile) {
+            if (crm == 14 && opc <= 1) {
+                return Callback{ opc == 0 ? &ReadPhysicalCount : &ReadVirtualCount, this }; // CNTPCT, CNTVCT
+            }
+            if (const auto words = StoredTwoWords(opc, crm)) {
+                return *words;
+            }
+            if (TimerComparator(opc, crm)) {
+                return Callback{ &Ignore, this };
+            }
+        }
+        return Callback{ &Unsupported, instance };
     }
 
     std::optional<Callback> CompileLoadWords(bool, bool, CoprocReg, std::optional<std::uint8_t>) override {
-        return std::nullopt;
+        return Callback{ &Unsupported, instance };
     }
 
     std::optional<Callback> CompileStoreWords(bool, bool, CoprocReg, std::optional<std::uint8_t>) override {
-        return std::nullopt;
+        return Callback{ &Unsupported, instance };
     }
 
     uint32_t Read(unsigned opc1, unsigned crn, unsigned crm, unsigned opc2) const {
@@ -144,6 +211,36 @@ public:
     bool rprofile;
     std::array<uint32_t, 16384> regs;
     std::array<uint32_t, 3> cache_ids{0x7000001a, 0x20000009, 0x7000003a};
+};
+
+// Every other coprocessor: no access has an answer (see CP15Impl::Unsupported).
+class UndefinedCoprocessor final : public Coprocessor {
+public:
+    explicit UndefinedCoprocessor(DynarmicInstance* inst) : undefined{ &CP15Impl::Unsupported, inst } {}
+    std::optional<Callback> CompileInternalOperation(bool, unsigned, CoprocReg, CoprocReg, CoprocReg, unsigned) override {
+        return undefined;
+    }
+    CallbackOrAccessOneWord CompileSendOneWord(bool, unsigned, CoprocReg, CoprocReg, unsigned) override {
+        return undefined;
+    }
+    CallbackOrAccessTwoWords CompileSendTwoWords(bool, unsigned, CoprocReg) override {
+        return undefined;
+    }
+    CallbackOrAccessOneWord CompileGetOneWord(bool, unsigned, CoprocReg, CoprocReg, unsigned) override {
+        return undefined;
+    }
+    CallbackOrAccessTwoWords CompileGetTwoWords(bool, unsigned, CoprocReg) override {
+        return undefined;
+    }
+    std::optional<Callback> CompileLoadWords(bool, bool, CoprocReg, std::optional<std::uint8_t>) override {
+        return undefined;
+    }
+    std::optional<Callback> CompileStoreWords(bool, bool, CoprocReg, std::optional<std::uint8_t>) override {
+        return undefined;
+    }
+
+private:
+    Callback undefined;
 };
 
 class UserCallbacksImpl final : public UserCallbacks {
@@ -281,6 +378,28 @@ std::uint64_t CP15Impl::WriteACTLR(void* user_arg, std::uint32_t val, std::uint3
     }
     const uint32_t current = self->Read(0, 1, 0, 1);
     self->Write(0, 1, 0, 1, (current & ~mask) | (val & mask));
+    return 0;
+}
+
+std::uint64_t CP15Impl::ReadPhysicalCount(void*, std::uint32_t, std::uint32_t) {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const auto ns = static_cast<std::uint64_t>(now.tv_sec) * 1000000000u + static_cast<std::uint64_t>(now.tv_nsec);
+    return ns / GenericTimerNs;
+}
+
+std::uint64_t CP15Impl::ReadVirtualCount(void* user_arg, std::uint32_t, std::uint32_t) {
+    const auto self = static_cast<CP15Impl*>(user_arg);
+    // CNTVOFF applies in every state, as in Unicorn's core.
+    const std::uint64_t offset =
+        (static_cast<std::uint64_t>(self->regs[encode(4, 15, 14, 7)]) << 32) | self->regs[encode(4, 15, 14, 6)];
+    return ReadPhysicalCount(user_arg, 0, 0) - offset;
+}
+
+std::uint64_t CP15Impl::Unsupported(void* user_arg, std::uint32_t, std::uint32_t) {
+    const auto instance = static_cast<DynarmicInstance*>(user_arg);
+    instance->exit_reason = DYNARMIC_EXIT_REASON_UNDEFINED;
+    instance->jit->HaltExecution();
     return 0;
 }
 
@@ -727,6 +846,13 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.hook_isb = false;
 
     if (!thumb_only) {
+        // CP10/CP11 decode as VFP and Advanced SIMD before any coprocessor.
+        const auto undefined = std::make_shared<UndefinedCoprocessor>(inst.get());
+        for (size_t cp = 0; cp < conf.coprocessors.size(); cp++) {
+            if (cp != 10 && cp != 11) {
+                conf.coprocessors[cp] = undefined;
+            }
+        }
         conf.coprocessors[15] = inst->cp15_impl;
     }
 
