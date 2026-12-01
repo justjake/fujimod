@@ -77,9 +77,8 @@ fn words(board: &Board, address: u64, code: &[u32]) {
 }
 
 fn cp15(cpu: &dyn Cpu, crn: u32, crm: u32, opc2: u32, value: u64) {
-    // The bank the core uses: a Cortex-A7 resets Secure.
-    let register = super::armv7a::banked(
-        cpu,
+    // `secure: 0` reaches the copy the guest uses.
+    cpu.coprocessor(
         arm::Coprocessor {
             cp: 15,
             opc1: 0,
@@ -89,8 +88,9 @@ fn cp15(cpu: &dyn Cpu, crn: u32, crm: u32, opc2: u32, value: u64) {
             secure: 0,
             wide: false,
         },
-    );
-    cpu.coprocessor(register, Some(value)).unwrap();
+        Some(value),
+    )
+    .unwrap();
 }
 
 /// Section descriptor: 1 MiB section at `physical`, full access, cacheable.
