@@ -156,22 +156,27 @@ struct Buffer {
     words: Vec<u32>,
     light: Vec<u32>,
 }
-/// The integration value another device publishes (0 = not yet set) and the
-/// value at which the declared zone sums hold: the sums scale by
-/// value / reference, as a sensor's signal scales with its integration time.
+/// The integration value another device publishes ([`UNPUBLISHED`] until the
+/// firmware wrote it) and the value at which the declared zone sums hold: the
+/// sums scale by value / reference, as a sensor's signal scales with its
+/// integration time.
 pub struct Exposure {
     pub value: std::sync::Arc<std::sync::atomic::AtomicU32>,
     pub reference: u32,
 }
 impl Exposure {
-    /// The published scale (1 while the value is 0, i.e. not yet published).
+    /// The published scale (1 while the value is not yet published). A
+    /// written 0 is the shortest integration, which X-T20 2.11 reaches on a
+    /// bright scene, not an unset value.
     pub fn factor(&self) -> f64 {
         match self.value.load(std::sync::atomic::Ordering::Relaxed) {
-            0 => 1.,
+            UNPUBLISHED => 1.,
             value => f64::from(value) / f64::from(self.reference),
         }
     }
 }
+/// The integration value before the firmware wrote both of its bytes.
+pub const UNPUBLISHED: u32 = u32::MAX;
 /// A scene-light scale published by a runtime input
 /// ([`Engine::set_scene_light`]) and shared with the devices that draw the same
 /// light, in thousandths of the factor (0 is dark, [`LIGHT_UNIT`] unchanged).
@@ -999,7 +1004,7 @@ mod tests {
     #[test]
     fn a_published_integration_value_scales_the_zone_sums() {
         use std::sync::atomic::{AtomicU32, Ordering};
-        let value = std::sync::Arc::new(AtomicU32::new(0));
+        let value = std::sync::Arc::new(AtomicU32::new(UNPUBLISHED));
         let frame = |value: &std::sync::Arc<AtomicU32>| {
             let mut stats = Engine::new(BASE, 106, 1000)
                 .unwrap()
@@ -1022,6 +1027,10 @@ mod tests {
         assert_eq!(frame(&value), [1000, 2000, 300]);
         value.store(2 * 1566, Ordering::Relaxed);
         assert_eq!(frame(&value), [2000, 4000, 600]);
+        // A written 0 is the shortest integration: no light, not the
+        // declared sums (X-T20 2.11 writes it on a bright scene).
+        value.store(0, Ordering::Relaxed);
+        assert_eq!(frame(&value), [0, 0, 0]);
         assert!(
             Engine::new(BASE, 106, 1000)
                 .unwrap()
@@ -1193,7 +1202,7 @@ mod tests {
     fn declared_light_words_of_a_buffer_follow_the_scene_light() {
         use std::sync::atomic::{AtomicU32, Ordering};
         let scene = std::sync::Arc::new(AtomicU32::new(LIGHT_UNIT));
-        let integration = std::sync::Arc::new(AtomicU32::new(0));
+        let integration = std::sync::Arc::new(AtomicU32::new(UNPUBLISHED));
         let mut stats = Engine::new(BASE, 106, 1000)
             .unwrap()
             .with_scene([1000, 2000, 300])

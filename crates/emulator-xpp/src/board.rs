@@ -775,7 +775,8 @@ pub fn build(
         }
     }
     // The imaging chip's integration value, shared with the statistics engine.
-    let integration_value = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let integration_value =
+        std::sync::Arc::new(std::sync::atomic::AtomicU32::new(statistics::UNPUBLISHED));
     let integration_declared = spec.nodes.iter().any(|n| {
         matches!(
             n.model,

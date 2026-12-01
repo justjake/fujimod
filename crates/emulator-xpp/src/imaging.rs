@@ -392,14 +392,15 @@ impl Control {
         }
         self.publish_integration();
     }
-    /// The declared integration pair as one value (0 until both bytes were
-    /// written), shared with the statistics engine.
+    /// The declared integration pair as one value
+    /// ([`crate::statistics::UNPUBLISHED`] until both bytes were written),
+    /// shared with the statistics engine.
     fn publish_integration(&self) {
         if let Some(i) = &self.integration {
             let byte = |register| self.chip.get(&(i.select, register)).copied();
             let value = match (byte(i.low), byte(i.high)) {
                 (Some(low), Some(high)) => u32::from(high) << 8 | u32::from(low),
-                _ => 0,
+                _ => crate::statistics::UNPUBLISHED,
             };
             i.value.store(value, std::sync::atomic::Ordering::Relaxed);
         }
@@ -683,7 +684,10 @@ mod tests {
                 value: value.clone(),
             })
             .unwrap();
-        assert_eq!(value.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            value.load(Ordering::Relaxed),
+            crate::statistics::UNPUBLISHED
+        );
         let mut h = TestHost::new();
         let channel = BASE + 0x200;
         let frame = |register: u8, byte: u8| [WRITE, 0, register, byte, 0, 0, 0, 0];
@@ -699,7 +703,10 @@ mod tests {
         assert_eq!(control.chip.get(&(4, 0x01)), Some(&0x21));
         assert_eq!(control.chip.get(&(4, 0x03)), Some(&0x00));
         assert_eq!(control.chip.get(&(4, 0x1d)), None);
-        assert_eq!(value.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            value.load(Ordering::Relaxed),
+            crate::statistics::UNPUBLISHED
+        );
         // An exposure block: eight frames, the pair 0x1d/0x1e among them.
         let block = [
             frame(0x1d, 0x1e),

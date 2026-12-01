@@ -1778,7 +1778,7 @@ mod tests {
         };
         let reference = [1138, 604, 1096];
         let words = Published::default();
-        let value = std::sync::Arc::new(AtomicU32::new(0));
+        let value = std::sync::Arc::new(AtomicU32::new(crate::statistics::UNPUBLISHED));
         let light = std::sync::Arc::new(AtomicU32::new(LIGHT_UNIT));
         let block = || Block::new(BASE, 0x200, vec![(0, 1)], Some(frames)).unwrap();
         let film = || {
@@ -1814,14 +1814,14 @@ mod tests {
             [2000, 4000, 16383]
         );
         // The scene light is a second scale on the same light.
-        value.store(0, Ordering::Relaxed);
+        value.store(crate::statistics::UNPUBLISHED, Ordering::Relaxed);
         light.store(LIGHT_UNIT / 2, Ordering::Relaxed);
         assert_eq!(
             unit.scaled_film_light([1000, 2000, 16383]),
             [500, 1000, 8192]
         );
         // The developed frame brightens with the exposure and keeps its
-        // declared light while the value is 0.
+        // declared light while the value is unpublished.
         let mut all = crate::development::tests::provia();
         all.insert(0x100, reference[0] | reference[1] << 16);
         all.insert(0x104, reference[2]);
@@ -1840,7 +1840,7 @@ mod tests {
         value.store(2 * 1566, Ordering::Relaxed);
         let brighter = frame(&mut unit, &mut h, 20);
         assert!(brighter > declared, "{brighter} vs {declared}");
-        value.store(0, Ordering::Relaxed);
+        value.store(crate::statistics::UNPUBLISHED, Ordering::Relaxed);
         assert_eq!(frame(&mut unit, &mut h, 30), declared);
         // Only a film picture takes the two scales.
         let plain = block().with_live_view_image(3, [73, 114, 138]).unwrap();
