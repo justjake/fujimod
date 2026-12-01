@@ -1460,6 +1460,41 @@ impl Xp4StorageDmaAudio {
     }
 }
 
+/// The XP4 video unit (an Arm Mali-V61 style host interface; the X-T4 drives
+/// it with its H.265 encoder firmware). Read by the board option `mali_v61`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4Video"))]
+pub struct Xp4Video {
+    /// Declared basis.
+    pub basis: String,
+    /// Register window base.
+    pub base: u64,
+    /// Interrupt line of the unit.
+    pub irq: u64,
+    /// Ticks from a doorbell to the pass that answers it (a stand-in).
+    pub ticks: u64,
+    /// VPU address of the first queue page the driver maps.
+    pub queues: u64,
+    /// The firmware encodes H.265 (the unit answers with stand-in H.265 NAL
+    /// units); otherwise it answers the queue messages and encodes nothing.
+    #[serde(default)]
+    pub h265: bool,
+}
+
+impl Xp4Video {
+    /// Refuse an empty basis, an unaligned window and a zero answer delay.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.basis.trim().is_empty() || !self.base.is_multiple_of(0x1000) || self.ticks == 0 {
+            return Err(
+                "XP4 video unit requires a basis, a page-aligned base and a non-zero delay".into(),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// The XP4 still develop from the sensor: a full-height sensor RAW DMA
 /// frame is the still picture, written from the host scene, and RECC
 /// develops its bands from the picture it recorded through the colour pages
@@ -1679,6 +1714,9 @@ pub struct HardwareReset {
     /// Declared XP4 storage DMA channels that carry sound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_storage_dma_audio: Option<Xp4StorageDmaAudio>,
+    /// Declared XP4 video unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_video: Option<Xp4Video>,
     /// Declared XP4 still develop from the sensor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_still_develop: Option<Xp4StillDevelop>,
@@ -1744,6 +1782,22 @@ mod tests {
         assert!(audio(vec![4, 4], 384_000).validate().is_err());
         assert!(audio(vec![16], 384_000).validate().is_err());
         assert!(audio(vec![4], 0).validate().is_err());
+    }
+
+    #[test]
+    fn the_video_unit_refuses_an_empty_basis_an_unaligned_base_and_no_delay() {
+        let video = |basis: &str, base, ticks| Xp4Video {
+            basis: basis.into(),
+            base,
+            irq: 138,
+            ticks,
+            queues: 0x1007_9000,
+            h265: true,
+        };
+        assert!(video("declared", 0xffe0_0000, 54_000).validate().is_ok());
+        assert!(video(" ", 0xffe0_0000, 54_000).validate().is_err());
+        assert!(video("declared", 0xffe0_0010, 54_000).validate().is_err());
+        assert!(video("declared", 0xffe0_0000, 0).validate().is_err());
     }
 
     #[test]

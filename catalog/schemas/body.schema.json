@@ -11740,6 +11740,17 @@
           ],
           "description": "Declared XP4 storage DMA channels that follow a linked descriptor list."
         },
+        "xp4_video": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4Video"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 video unit."
+        },
         "zone_statistics": {
           "anyOf": [
             {
@@ -17100,6 +17111,53 @@
       "required": [
         "basis",
         "channels"
+      ],
+      "type": "object"
+    },
+    "ResetXp4Video": {
+      "additionalProperties": false,
+      "description": "The XP4 video unit (an Arm Mali-V61 style host interface; the X-T4 drives\nit with its H.265 encoder firmware). Read by the board option `mali_v61`.",
+      "properties": {
+        "base": {
+          "description": "Register window base.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "h265": {
+          "default": false,
+          "description": "The firmware encodes H.265 (the unit answers with stand-in H.265 NAL\nunits); otherwise it answers the queue messages and encodes nothing.",
+          "type": "boolean"
+        },
+        "irq": {
+          "description": "Interrupt line of the unit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "queues": {
+          "description": "VPU address of the first queue page the driver maps.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ticks": {
+          "description": "Ticks from a doorbell to the pass that answers it (a stand-in).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "base",
+        "irq",
+        "ticks",
+        "queues"
       ],
       "type": "object"
     },
