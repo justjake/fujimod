@@ -48,6 +48,14 @@ const actionDrivers: Readonly<Record<string, ActionDriver>> = {
       { targetId: 'layout-accordion:close-all' },
     ],
   },
+  'layout-pill': {
+    labels: ['Follow', 'Unfollow'],
+    actions: [{ targetId: 'layout-pill:follow' }, { targetId: 'layout-pill:unfollow' }],
+  },
+  'layout-bench': {
+    labels: ['Open', 'Close'],
+    actions: [{ targetId: 'layout-bench:open' }, { targetId: 'layout-bench:close' }],
+  },
   'motion-curve': {
     labels: ['Across', 'Back'],
     actions: [{ targetId: 'motion-curve:across' }, { targetId: 'motion-curve:back' }],

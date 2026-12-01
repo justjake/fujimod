@@ -324,6 +324,16 @@ test('runs allowlisted Motion, Blur, Drag, and Lift steps in upstream order', as
       targetIds: ['drag-sheet:full', 'drag-sheet:half', 'drag-sheet:down'],
     },
     {
+      caseId: 'layout-pill',
+      labels: ['Follow', 'Unfollow'],
+      targetIds: ['layout-pill:follow', 'layout-pill:unfollow'],
+    },
+    {
+      caseId: 'layout-bench',
+      labels: ['Open', 'Close'],
+      targetIds: ['layout-bench:open', 'layout-bench:close'],
+    },
+    {
       caseId: 'lift-below',
       labels: ['Lift', 'Close'],
       targetIds: ['lift:open', 'lift:close'],
