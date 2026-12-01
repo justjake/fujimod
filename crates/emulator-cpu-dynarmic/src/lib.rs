@@ -3464,7 +3464,8 @@ impl Cpu for Core {
                 // The memory callback runs after Dynarmic has entered this
                 // instruction. Preserve its tick even though the access
                 // aborts the step and returns an error.
-                self.last_progress.set(self.last_progress.get() + executed);
+                self.last_progress
+                    .set(self.last_progress.get() + executed.max(1));
                 return Err(error);
             }
             self.last_progress.set(self.last_progress.get() + executed);
