@@ -211,7 +211,9 @@ struct FirstStart {
 }
 /// A fully resolved run assembled before loading caller files or creating CPUs.
 pub struct Prepared {
-    resolved: ResolvedConfiguration,
+    // Boxed: the resolved configuration is about 19 KB, and every move of a
+    // Prepared value would otherwise copy it on the stack.
+    resolved: Box<ResolvedConfiguration>,
     execution: factory::Graph,
     execution_value: Value,
     plan: Plan,
@@ -501,7 +503,7 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         address: rom_identity.address,
     };
     Ok(Prepared {
-        resolved,
+        resolved: Box::new(resolved),
         execution,
         execution_value,
         plan,
