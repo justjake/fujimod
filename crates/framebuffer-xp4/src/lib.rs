@@ -91,7 +91,18 @@ impl Decoder<'_> {
                 // The word after the address holds the pitch in bits 0-11,
                 // the format in bits 16 and 20 and the packing in bits 24-25.
                 // Only format 0 with packing 0 is modeled.
-                if !declared || self.r(base) > 3 || self.r(base + 8) & !0xfff != 0 {
+                let word = self.r(base + 8);
+                if declared && self.r(base) <= 3 && word & !0x100_0fff == 0 && word >> 24 == 1 {
+                    // The X-T4 2.12 sets this field to 1 on the rear screen's
+                    // video and overlay planes (and bit 24 of +0x19c) after a
+                    // VIEW MODE press and leaves the planes enabled; its flush
+                    // toggles the field between 0 and 1 together with a
+                    // one-unit move of the plane's start. What 1 does to the
+                    // pixels is not measured, so no frame is published, as
+                    // for a window past the panel.
+                    return Ok(None);
+                }
+                if !declared || self.r(base) > 3 || word & !0xfff != 0 {
                     return Err(if kind == Kind::Video {
                         "Unsupported XP4 LCDC video transport/address/packing".into()
                     } else {
@@ -389,6 +400,9 @@ mod tests {
         let row = |y: usize| rgba[4 * 720 * y];
         assert_eq!(row(36), 0);
         assert!(row(37) > 100 && row(479) == row(37));
+        let mut packed = regs.clone();
+        packed[0x16c / 4] |= 1 << 24;
+        assert!(decode(&packed, VIDEO).unwrap().is_none());
         regs[0x174 / 4] = 480 << 16;
         assert!(decode(&regs, VIDEO).unwrap().is_none());
     }
@@ -562,7 +576,8 @@ mod tests {
             (0x138, 0x0010_0001),
             (0x138, 0x0001_0001),
             (0x138, 0x0011_0001),
-            (0x138, 0x0100_0001),
+            (0x138, 0x0200_0001),
+            (0x138, 0x0300_0001),
             (0x130, 4),
             (0x134, 0x302),
             (0x14c, 2),
@@ -577,5 +592,8 @@ mod tests {
         let mut past = regs.clone();
         past[0x140 / 4] = 3;
         assert!(decode(&past, ALL).unwrap().is_none());
+        let mut packed = regs.clone();
+        packed[0x138 / 4] |= 1 << 24;
+        assert!(decode(&packed, ALL).unwrap().is_none());
     }
 }
