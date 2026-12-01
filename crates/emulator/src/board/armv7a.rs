@@ -32,6 +32,7 @@ impl Config {
 pub enum Entry {
     Execute,
     Completed,
+    DataAbort,
     Hint(Hint),
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -115,8 +116,23 @@ impl Profile {
             let owner = self
                 .owner
                 .ok_or("ARMv7-A exclusive without a monitor owner")?;
-            fujimod_emulator_cpu::armv7a::execute_exclusive(cpu, word, cpsr, owner, monitors)?;
-            set(cpu, Register::Pc, pc.wrapping_add(4))?;
+            match fujimod_emulator_cpu::armv7a::execute_exclusive(
+                cpu, word, cpsr, owner, monitors,
+            )? {
+                fujimod_emulator_cpu::armv7a::ExclusiveExecution::Completed => {
+                    set(cpu, Register::Pc, pc.wrapping_add(4))?;
+                }
+                fujimod_emulator_cpu::armv7a::ExclusiveExecution::DataAbort(fault) => {
+                    fujimod_emulator_cpu::armv7a::abort::enter_reported(
+                        cpu,
+                        fault.address,
+                        fault.status,
+                        fault.access,
+                    )?;
+                    cpu.stop()?;
+                    return Ok(Entry::DataAbort);
+                }
+            }
             cpu.stop()?;
             return Ok(Entry::Completed);
         }

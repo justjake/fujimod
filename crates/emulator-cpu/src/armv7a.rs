@@ -106,7 +106,7 @@ pub fn execute_exclusive(
     cpsr: u32,
     owner: exclusive::Owner,
     monitors: &exclusive::Shared,
-) -> Result<(), String> {
+) -> Result<ExclusiveExecution, String> {
     let scalar = |register| {
         let mut bytes = [0; 8];
         cpu.read_register(register, &mut bytes)?;
@@ -144,6 +144,36 @@ pub fn execute_exclusive(
         return Err(format!("unaligned ARMv7-A exclusive at {address:#x}"));
     }
     let access = if load { Access::Read } else { Access::Write };
+    if let Some(fault) = exclusive_data_abort(
+        address as u32,
+        access,
+        cpsr,
+        |crn, crm, opc2| {
+            cpu.coprocessor(
+                arm::Coprocessor {
+                    cp: 15,
+                    wide: false,
+                    secure: 0,
+                    crn,
+                    crm,
+                    opc1: 0,
+                    opc2,
+                },
+                None,
+            )
+            .map(|value| value as u32)
+        },
+        |address| {
+            let mut bytes = [0; 4];
+            cpu.read_memory(u64::from(address), &mut bytes)?;
+            Ok(u32::from_le_bytes(bytes))
+        },
+    )? {
+        // Exception entry clears the local reservation, even when this was
+        // the failed STREX that would otherwise have consumed it.
+        monitors.clear(owner);
+        return Ok(ExclusiveExecution::DataAbort(fault));
+    }
     let mapped = cpu.translate(address, access)?;
     let physical = cpu.exclusive_address(mapped, size, access)?;
     if load {
@@ -168,7 +198,81 @@ pub fn execute_exclusive(
         }
         set(arm::CORE[rd], u64::from(!success))?;
     }
-    Ok(())
+    Ok(ExclusiveExecution::Completed)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataAbort {
+    pub address: u32,
+    pub status: u32,
+    pub access: Access,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExclusiveExecution {
+    Completed,
+    DataAbort(DataAbort),
+}
+
+/// Diagnose an exclusive's architectural stage-1 fault before asking the
+/// backend to translate the access. Unsupported MMU modes remain refusals;
+/// with translation disabled, the backend retains its existing behavior.
+fn exclusive_data_abort(
+    address: u32,
+    access: Access,
+    cpsr: u32,
+    mut cp15: impl FnMut(u32, u32, u32) -> Result<u32, String>,
+    table_word: impl FnMut(u32) -> Result<u32, String>,
+) -> Result<Option<DataAbort>, String> {
+    if cp15(1, 0, 0)? & 1 == 0 {
+        return Ok(None);
+    }
+    let mmu = mmu::Mmu::read(|crn, crm, opc2| cp15(crn, crm, opc2), cpsr)?;
+    Ok(mmu
+        .translate(address, access, mmu.user, table_word)?
+        .err()
+        .map(|status| DataAbort {
+            address,
+            status,
+            access,
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exclusive_translation_fault_is_typed_with_original_address_and_access() {
+        let fault = exclusive_data_abort(
+            0x2000,
+            Access::Read,
+            0x13,
+            |crn, crm, opc2| {
+                Ok(match (crn, crm, opc2) {
+                    (1, 0, 0) => (1 << 23) | 1,
+                    (2, 0, 0) => 0x6000,
+                    (2, 0, 2) => 0,
+                    (3, 0, 0) => 1,
+                    _ => 0,
+                })
+            },
+            |address| {
+                assert_eq!(address, 0x6000);
+                Ok(0)
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            fault,
+            Some(DataAbort {
+                address: 0x2000,
+                status: 5,
+                access: Access::Read,
+            })
+        );
+    }
 }
 
 /// Data cache invalidate, clean, or clean-and-invalidate by set/way.
