@@ -627,13 +627,13 @@ mod tests {
         )
         .unwrap();
         b.write_register(0, arm::CORE[0], 0x3f80_0000).unwrap();
-        b.write_register(0, arm::Register::Arm32(arm::Register::S(0)), 0xdead_beef)
+        b.write_register(0, Register::Arm32(arm::Register::S(0)), 0xdead_beef)
             .unwrap();
         b.run_for_instructions(100, 10).unwrap();
         assert_eq!(b.read_register(0, arm::CORE[1]).unwrap(), 0);
         assert_eq!(b.read_register(0, arm::CORE[4]).unwrap(), 0xdead_beef);
         assert_eq!(
-            b.read_register(0, arm::Register::Arm32(arm::Register::S(0)))
+            b.read_register(0, Register::Arm32(arm::Register::S(0)))
                 .unwrap(),
             2
         );
