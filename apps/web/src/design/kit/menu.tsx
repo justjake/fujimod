@@ -97,7 +97,7 @@ function RowValue(props: { item: Item }) {
   );
 }
 
-function Row(props: { item: Item; focused: boolean }) {
+function Row(props: { item: Item; focused: boolean; tap?: () => void }) {
   return (
     <div
       class="k-row"
@@ -107,6 +107,7 @@ function Row(props: { item: Item; focused: boolean }) {
         props.item.term === 'action' && props.item.follows === 'destroys' ? '' : undefined
       }
       data-fact={props.item.term === 'fact' ? '' : undefined}
+      onClick={() => props.tap?.()}
     >
       <span class="k-row-label">
         {props.item.label}
@@ -119,6 +120,53 @@ function Row(props: { item: Item; focused: boolean }) {
       </span>
     </div>
   );
+}
+
+/** Dragging the rows: the scroll follows the finger while it is down, and
+ * `end` gets where it stopped. A drag is not a tap. */
+function createDrag(scroll: () => number, end: (scroll: number) => void, content: () => number) {
+  const [offset, setOffset] = createSignal(0);
+  let dragged = false;
+  let element: HTMLElement | undefined;
+  const limit = (to: number) =>
+    Math.max(0, Math.min(Math.max(0, content() - (element?.clientHeight ?? 0)), to));
+  const attach = (el: HTMLElement) => {
+    element = el;
+    let start: { y: number; id: number; scale: number } | null = null;
+    el.addEventListener('pointerdown', (event) => {
+      const box = el.getBoundingClientRect();
+      start = { y: event.clientY, id: event.pointerId, scale: box.height / el.clientHeight || 1 };
+      dragged = false;
+    });
+    el.addEventListener('pointermove', (event) => {
+      if (!start || event.pointerId !== start.id) return;
+      const dy = (event.clientY - start.y) / start.scale;
+      if (!dragged && Math.abs(dy) < 8) return;
+      dragged = true;
+      setOffset(dy);
+    });
+    const finish = (event: PointerEvent) => {
+      if (!start || event.pointerId !== start.id) return;
+      start = null;
+      if (dragged) end(limit(scroll() - offset()));
+      setOffset(0);
+    };
+    el.addEventListener('pointerup', finish);
+    el.addEventListener('pointercancel', finish);
+    /* The click that ends a drag is not a tap. */
+    el.addEventListener(
+      'click',
+      (event) => {
+        if (dragged) event.stopPropagation();
+        dragged = false;
+      },
+      true,
+    );
+  };
+  return {
+    attach,
+    scroll: () => limit(scroll() - offset()),
+  };
 }
 
 /** A Menu's drawing: a title bar, its sections and rows scrolled to keep
@@ -135,8 +183,19 @@ export function MenuView(props: {
   /** A note at the title's right, before the counter. */
   note?: string;
   send?: (key: Key) => void;
+  /** A tap on an item that can take the focus. */
+  tap?: (id: string) => void;
+  /** A tap on one of the scope's names. */
+  tapScope?: (index: number) => void;
+  /** A drag on the rows ended at this scroll. */
+  scrolled?: (scroll: number) => void;
 }) {
   const laid = () => layout(props.menu);
+  const drag = createDrag(
+    () => props.scroll,
+    (to) => props.scrolled?.(to),
+    () => laid().height,
+  );
   return (
     <div class={`k-menu ${props.fit ? 'k-menu-fit' : ''}`}>
       <div class="k-title">
@@ -160,14 +219,25 @@ export function MenuView(props: {
           {(scope) => (
             <span class="k-scope">
               <For each={scope().names}>
-                {(name, i) => <span data-on={i() === scope().index ? '' : undefined}>{name}</span>}
+                {(name, i) => (
+                  <span
+                    data-on={i() === scope().index ? '' : undefined}
+                    onClick={() => props.tapScope?.(i())}
+                  >
+                    {name}
+                  </span>
+                )}
               </For>
             </span>
           )}
         </Show>
       </div>
-      <div class="k-rows" style={props.fit ? { height: `${laid().height}px` } : undefined}>
-        <div class="k-rows-inner" style={{ transform: `translateY(${-props.scroll}px)` }}>
+      <div
+        class="k-rows"
+        style={props.fit ? { height: `${laid().height}px` } : undefined}
+        ref={drag.attach}
+      >
+        <div class="k-rows-inner" style={{ transform: `translateY(${-drag.scroll()}px)` }}>
           <For each={props.menu.sections}>
             {(section) => (
               <>
@@ -178,7 +248,13 @@ export function MenuView(props: {
                   </div>
                 </Show>
                 <For each={section.items}>
-                  {(item) => <Row item={item} focused={itemId(item) === props.focus} />}
+                  {(item) => (
+                    <Row
+                      item={item}
+                      focused={itemId(item) === props.focus}
+                      tap={focusable(item) ? () => props.tap?.(itemId(item)) : undefined}
+                    />
+                  )}
                 </For>
               </>
             )}
@@ -207,6 +283,15 @@ export function followFocus(menu: Menu, focus: string | null, scroll: number): n
   if (row.top - SECTION < next) next = row.top - SECTION;
   if (row.top + ROW + ROW / 2 > next + ROOM) next = row.top + ROW + ROW / 2 - ROOM;
   return Math.max(0, Math.min(max, next));
+}
+
+/** The items the rows show whole at `scroll`, as followFocus keeps them. */
+export function visibleAt(menu: Menu, scroll: number): Item[] {
+  return layout(menu)
+    .rows.filter(
+      (r) => Math.max(0, r.top - SECTION) >= scroll && r.top + ROW + ROW / 2 <= scroll + ROOM,
+    )
+    .map((r) => r.item);
 }
 
 /** Steps a Setting by one; false when it has no steps. */
@@ -262,10 +347,21 @@ export function menuScreen(o: MenuScreenOptions): Screen {
     return all.find((item) => itemId(item) === focusId()) ?? all[0];
   };
   let scroll = 0;
+  /* A drag sets the scroll the focus is followed from. */
+  const [dragged, setDragged] = createSignal(0);
   const scrollFor = () => {
+    dragged();
     const item = focused();
     scroll = followFocus(o.declare(), item ? itemId(item) : null, scroll);
     return scroll;
+  };
+  /* A drag leaves the focus on the first item it shows whole. */
+  const scrolled = (to: number) => {
+    const menu = o.declare();
+    const visible = visibleAt(menu, to).filter(focusable);
+    scroll = to;
+    setDragged((n) => n + 1);
+    if (visible[0]) setFocusId(itemId(visible[0]));
   };
   const move = (by: 1 | -1) => {
     const all = stops();
@@ -358,6 +454,12 @@ export function menuScreen(o: MenuScreenOptions): Screen {
               : undefined
           }
           send={o.screens.press}
+          tap={(id) => {
+            setFocusId(id);
+            activate(focused());
+          }}
+          tapScope={(index) => o.declare().scope?.set(index)}
+          scrolled={scrolled}
         />
       );
     },

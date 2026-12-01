@@ -1,9 +1,11 @@
 /* Playback's menus, declared in the kit's terms from the engine's rows. The
    engine still decides what each key does and where its cursor is; the kit
    draws the menu over the view it was opened from. */
-import { Show } from 'solid-js';
+import { Show, createSignal } from 'solid-js';
 
-import { followFocus, MenuView } from '../../../design/kit/menu';
+import { QuestionView } from '../../../design/kit/question';
+
+import { followFocus, itemId, MenuView, visibleAt } from '../../../design/kit/menu';
 import type { Key, Keycap } from '../../../design/kit/keys';
 import type { Item, Legend, Menu, Section } from '../../../design/kit/terms';
 import type { ListRow, PlaybackEngine } from './engine';
@@ -85,7 +87,8 @@ export function engineLegend(engine: PlaybackEngine): Legend {
   });
 }
 
-/** A menu view: what it declares, how it is presented, its cursor. */
+/** A menu view: what it declares, how it is presented, its cursor. A
+ * dialog is asked as a Question, its rows the answers. */
 interface MenuOver {
   menu: Menu;
   focus: number;
@@ -93,6 +96,7 @@ interface MenuOver {
   width: number;
   note?: string;
   counter?: boolean;
+  message?: string;
 }
 
 /** The menu the engine's view shows, if it is one. */
@@ -190,17 +194,17 @@ export function menuOver(engine: PlaybackEngine, view: ViewName): MenuOver | nul
     }
     case 'erase': {
       const e = st.er;
-      const note = e.p
-        ? `${fno(e.p)} · ${fileKind(e.p)} · ${(e.p.jpeg ? 13 : 0) + (e.p.raw ? 24 : 0)} MB`
+      const message = e.p
+        ? `ERASE ${fno(e.p)}?\n${fileKind(e.p)} · ${(e.p.jpeg ? 13 : 0) + (e.p.raw ? 24 : 0)} MB`
         : e.g
-          ? `${e.g.label} · ${engine.gFrames(e.g).length} FRAMES`
-          : undefined;
+          ? `ERASE FROM ${e.g.label}?\n${engine.gFrames(e.g).length} FRAMES`
+          : '';
       return {
         menu: { title: 'ERASE', sections: sections(engine.eraseRows(e)) },
         focus: e.cur,
         presentation: 'dialog',
-        width: 528,
-        note,
+        width: 480,
+        message,
       };
     }
     case 'purge': {
@@ -209,8 +213,8 @@ export function menuOver(engine: PlaybackEngine, view: ViewName): MenuOver | nul
         menu: { title: 'ERASE REJECTS', sections: sections(engine.purgeRows(rejects)) },
         focus: st.purge,
         presentation: 'dialog',
-        width: 500,
-        note: `${mb(rejects)} MB`,
+        width: 480,
+        message: `ERASE ${rejects.length} REJECTS?\n${mb(rejects)} MB · CANNOT BE UNDONE`,
       };
     }
     default:
@@ -218,27 +222,56 @@ export function menuOver(engine: PlaybackEngine, view: ViewName): MenuOver | nul
   }
 }
 
-/** The kit's drawing of the engine's menu view over the view under it. */
-export function MenuOverView(props: { over: MenuOver; legend: Legend; send: (key: Key) => void }) {
+/** The kit's drawing of the engine's menu view over the view under it. A
+ * tap on a row chooses it, a tap beside the menu goes back, and a drag
+ * scrolls the rows. */
+export function MenuOverView(props: {
+  over: MenuOver;
+  engine: PlaybackEngine;
+  legend: Legend;
+  send: (key: Key) => void;
+}) {
   let scroll = 0;
+  /* A drag sets the scroll the focus is followed from. */
+  const [dragged, setDragged] = createSignal(0);
   const focus = () => `row:${props.over.focus}`;
-  const followed = () => (scroll = followFocus(props.over.menu, focus(), scroll));
-  const count = () => props.over.menu.sections.reduce((n, s) => n + s.items.length, 0);
+  const followed = () => {
+    dragged();
+    return (scroll = followFocus(props.over.menu, focus(), scroll));
+  };
+  const items = () => props.over.menu.sections.flatMap((section) => section.items);
+  const count = () => items().length;
+  const indexOf = (id: string) => Number(id.slice('row:'.length));
+  const scrolled = (to: number) => {
+    scroll = to;
+    setDragged((n) => n + 1);
+    const first = visibleAt(props.over.menu, to)[0];
+    if (first) props.engine.focusRow(indexOf(itemId(first)));
+  };
   return (
     <div class="k-layer">
-      <div class="k-scrim" />
+      <div class="k-scrim" onClick={() => props.send('back')} />
       <Show
         when={props.over.presentation === 'sheet'}
         fallback={
-          <div class="k-dialog k-panel" style={{ width: `${props.over.width}px` }}>
-            <MenuView
-              menu={props.over.menu}
-              focus={focus()}
-              scroll={0}
-              legend={props.legend}
-              note={props.over.note}
-              fit
-              send={props.send}
+          <div class="k-dialog">
+            <QuestionView
+              question={{
+                title: props.over.menu.title,
+                message: props.over.message ?? '',
+                answers: items().map((item) => ({
+                  label: item.label,
+                  destroys: item.term === 'action' && item.follows === 'destroys',
+                  run: nothing,
+                })),
+                safe: 0,
+              }}
+              focus={props.over.focus}
+              dim={(i) => {
+                const item = items()[i];
+                return item.term !== 'fact' && Boolean(item.disabled);
+              }}
+              tap={(i) => props.engine.chooseRow(i)}
             />
           </div>
         }
@@ -252,6 +285,12 @@ export function MenuOverView(props: { over: MenuOver; legend: Legend; send: (key
             note={props.over.note}
             counter={props.over.counter ? [props.over.focus + 1, count()] : undefined}
             send={props.send}
+            tap={(id) => props.engine.chooseRow(indexOf(id))}
+            tapScope={(index) => {
+              if (props.over.menu.scope && index !== props.over.menu.scope.index)
+                props.send('front+');
+            }}
+            scrolled={scrolled}
           />
         </div>
       </Show>

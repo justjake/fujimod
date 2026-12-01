@@ -104,33 +104,6 @@ const PLAY_MENU: Menu = {
   ],
 };
 
-const ERASE_MENU: Menu = {
-  title: 'ERASE',
-  sections: [
-    {
-      items: [
-        {
-          term: 'action',
-          id: 'all',
-          label: 'ERASE THIS FRAME',
-          detail: 'JPEG+RAW · NO UNDO',
-          follows: 'destroys',
-          run: nothing,
-        },
-        {
-          term: 'action',
-          id: 'jpeg',
-          label: 'ERASE JPEG ONLY',
-          detail: 'KEEP RAW',
-          follows: 'done',
-          run: nothing,
-        },
-        { term: 'action', id: 'cancel', label: 'CANCEL', follows: 'done', run: nothing },
-      ],
-    },
-  ],
-};
-
 const CHOICES_MENU: Menu = {
   title: 'GRID SIZE',
   sections: [
@@ -145,6 +118,17 @@ const CHOICES_MENU: Menu = {
       })),
     },
   ],
+};
+
+const ERASE: Question = {
+  title: 'ERASE',
+  message: 'ERASE 100-0378?\nJPEG+RAW · 37 MB',
+  answers: [
+    { label: 'ERASE THIS FRAME', destroys: true, run: nothing },
+    { label: 'ERASE JPEG ONLY', destroys: true, run: nothing },
+    { label: 'CANCEL', run: nothing },
+  ],
+  safe: 2,
 };
 
 const QUESTION: Question = {
@@ -200,30 +184,6 @@ const TERMS: { name: string; draw: () => JSX.Element }[] = [
     ),
   },
   {
-    name: 'Menu of actions, as a dialog',
-    draw: () => (
-      <>
-        <Photo />
-        <div class="k-layer">
-          <div class="k-scrim" style={{ animation: 'none' }} />
-          <div class="k-dialog k-panel" style={{ width: '528px', animation: 'none' }}>
-            <MenuView
-              menu={ERASE_MENU}
-              focus="cancel"
-              scroll={0}
-              note="100-0378 · 37 MB"
-              fit
-              legend={[
-                { cap: 'ok', label: 'CONFIRM' },
-                { cap: 'back', label: 'CANCEL' },
-              ]}
-            />
-          </div>
-        </div>
-      </>
-    ),
-  },
-  {
     name: 'List of choices',
     draw: () => (
       <>
@@ -241,6 +201,20 @@ const TERMS: { name: string; draw: () => JSX.Element }[] = [
                 { cap: 'back', label: 'CANCEL' },
               ]}
             />
+          </div>
+        </div>
+      </>
+    ),
+  },
+  {
+    name: 'Question that erases',
+    draw: () => (
+      <>
+        <Photo />
+        <div class="k-layer">
+          <div class="k-scrim" style={{ animation: 'none' }} />
+          <div class="k-dialog" style={{ animation: 'none' }}>
+            <QuestionView question={ERASE} focus={2} />
           </div>
         </div>
       </>

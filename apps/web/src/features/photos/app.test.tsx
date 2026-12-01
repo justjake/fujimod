@@ -46,7 +46,7 @@ test('playback is home; Q is a kit menu; RAW CONVERSION opens the editor and BAC
   }
 });
 
-test('held ERASE opens the erase dialog with CANCEL in focus', () => {
+test('held ERASE asks with CANCEL in focus; a tapped row is chosen', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
@@ -54,10 +54,23 @@ test('held ERASE opens the erase dialog with CANCEL in focus', () => {
   try {
     press('x', true);
     const dialog = host.querySelector('.k-dialog');
-    expect(dialog?.querySelector('.k-title-text')?.textContent).toBe('ERASE');
-    expect(dialog?.querySelector('.k-row[data-focus] .k-row-label')?.textContent).toBe('CANCEL');
+    expect(dialog?.querySelector('.k-question-title')?.textContent).toBe('ERASE');
+    expect(dialog?.querySelector('.k-answer[data-focus]')?.textContent).toBe('CANCEL');
     press('Escape');
     expect(host.querySelector('.k-dialog')).toBeNull();
+
+    /* Touch: a tap on a sheet's row chooses it, a tap beside it goes back. */
+    press('q');
+    const row = [...host.querySelectorAll<HTMLElement>('.k-sheet .k-row')].find(
+      (el) => el.querySelector('.k-row-label')?.textContent === 'RAW CONVERSION',
+    );
+    row?.click();
+    flush();
+    const top = [...host.querySelectorAll<HTMLElement>('.k-page')].filter(
+      (page) => page.style.visibility !== 'hidden',
+    );
+    expect(top).toHaveLength(1);
+    expect(top[0].textContent).toContain('.RAF');
   } finally {
     dispose();
     host.remove();

@@ -95,7 +95,14 @@ export function playbackScreen(o: {
             style={{ position: 'absolute', inset: '0', isolation: 'isolate' }}
           />
           <Show when={over()}>
-            {(shown) => <MenuOverView over={shown()} legend={legend()} send={o.screens.press} />}
+            {(shown) => (
+              <MenuOverView
+                over={shown()}
+                engine={engine}
+                legend={legend()}
+                send={o.screens.press}
+              />
+            )}
           </Show>
         </div>
       );

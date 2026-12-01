@@ -4519,7 +4519,13 @@ export class PlaybackEngine {
       if (s !== null && s !== this.st.cmp.active) this.press('ok');
       return;
     }
-    if (i === null) return;
+    if (i !== null) this.chooseRow(i);
+  }
+
+  /** Moves the open list's cursor to row `i`; false when the open view has
+   * no such row. */
+  focusRow(i: number): boolean {
+    const v = this.st.view;
     if (v === 'stack' && this.st.stack.g && i < this.gFrames(this.st.stack.g).length) {
       this.st.stack.cur = i;
     } else if (v === 'rejects' && i < this.rejects().length) {
@@ -4534,13 +4540,19 @@ export class PlaybackEngine {
       this.st.purge = i;
     } else if (v === 'picker' && this.st.pick) {
       const sp = this.settingSpec(this.st.pick.k);
-      if (!sp || i >= sp.opts.length) return;
+      if (!sp || i >= sp.opts.length) return false;
       this.st.pick.cur = i;
     } else if (v === 'slotpick' && this.st.slot && i < CUSTOM_SLOTS.length) {
       this.st.slot.cur = i;
     } else {
-      return;
+      return false;
     }
-    this.press('ok');
+    this.render('');
+    return true;
+  }
+
+  /** A tap on row `i` of the open list: the cursor moves there and OK acts. */
+  chooseRow(i: number): void {
+    if (this.focusRow(i)) this.press('ok');
   }
 }

@@ -109,7 +109,19 @@ export function ScreenStack(props: { screens: Screens }) {
               {view}
             </div>
           ) : (
-            <div class="k-layer" style={{ visibility: shown() ? 'visible' : 'hidden' }}>
+            <div
+              class="k-layer"
+              style={{ visibility: shown() ? 'visible' : 'hidden' }}
+              /* A tap beside a sheet or dialog is BACK. */
+              onClick={(event) => {
+                if (
+                  event.target === event.currentTarget ||
+                  (event.target instanceof HTMLElement &&
+                    event.target.classList.contains('k-scrim'))
+                )
+                  props.screens.press('back');
+              }}
+            >
               <Show when={screen.presentation === 'dialog'}>
                 <div class="k-scrim" />
               </Show>

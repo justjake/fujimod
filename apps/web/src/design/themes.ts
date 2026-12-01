@@ -28,7 +28,8 @@ export interface Theme {
 }
 
 /** The typeface every theme sets. */
-export const TYPEFACE = "'Roboto Condensed Variable', 'Arial Narrow', 'Inter Variable', system-ui, sans-serif";
+export const TYPEFACE =
+  "'Roboto Condensed Variable', 'Arial Narrow', 'Inter Variable', system-ui, sans-serif";
 
 /** The swatches REC, SET-UP and PLAY COLOR choose from, as FUJIMOD SET-UP
  * offers them. */
@@ -106,19 +107,20 @@ const BLACK_KIT = {
 const EMBOSSED_KIT = {
   ...BLACK_KIT,
   page: '#080808',
-  title: 'linear-gradient(#262626, #121212)',
-  'title-edge': 'inset 0 -1px 0 #000, inset 0 -2px 0 rgb(255 255 255 / 0.06)',
+  /* The camera's title bar: one flat band. */
+  title: '#1e1e20',
+  'title-edge': 'none',
+  'title-ink': '#b4b4b4',
   section: '#080808',
   'section-ink': '#9a9a9a',
   plate: '#161616',
   'plate-edge': 'inset 0 1px 0 #282828, inset 0 -2px 0 #000',
   'focus-plate': '#3a3a3c',
   'focus-plate-edge': 'inset 0 1px 0 #4a4a4c, inset 0 -2px 0 #000',
-  panel: 'linear-gradient(#1b1b1b, #0e0e0e)',
-  'panel-edge': 'inset 0 1px 0 #333, 0 0 0 1px #000, 0 12px 30px rgb(0 0 0 / 0.7)',
-  legend: 'linear-gradient(#141414, #050505)',
+  panel: '#1e1e20',
+  'panel-edge': 'inset 0 0 0 1px #3e3e42, 0 10px 28px rgb(0 0 0 / 0.9)',
+  legend: '#141414',
   'legend-edge': 'inset 0 1px 0 #2a2a2a',
-  keycap: 'linear-gradient(#f4f4f4, #c8c8c8)',
   chip: 'linear-gradient(#3a3a3a, #262626)',
   'chip-edge': 'inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 -1px 0 rgb(0 0 0 / 0.7)',
   track: 'linear-gradient(#262626, #1a1a1a)',
@@ -214,7 +216,7 @@ const EMBOSSED_EDITOR = `
     --m-mark: var(--k-accent); --m-mark-plate: var(--k-accent); --m-mark-ink: #fff;
     --m-edit: ${MARKS.amber};
     --m-accent: var(--k-accent); --m-confirm: var(--k-accent);
-    --m-title: linear-gradient(#262626, #121212); --m-text-area: rgb(0 0 0 / 0.82); --m-tray: linear-gradient(#141414, #050505);
+    --m-title: #1e1e20; --m-text-area: rgb(0 0 0 / 0.82); --m-tray: #141414;
     --m-key: linear-gradient(#4a4a4a, #333); --m-key-special: linear-gradient(#2c2c2c, #1e1e1e);
     --m-key-edge: inset 0 1px 0 rgb(255 255 255 / 0.22), inset 0 -1px 0 rgb(0 0 0 / 0.7), 0 1px 2px rgb(0 0 0 / 0.8);
     --m-key-focus: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 0 0 2px #fff;`;
@@ -327,7 +329,11 @@ export function glassEditor({ opacity, contrast, lightness }: GlassDials): strin
 
 /** A theme as CSS declarations for an .fm-screen: the kit's values, the
  * editor's materials, the accent of the mode in use, and the typeface. */
-export function themeDeclarations(id: ThemeId, accent: string, glass: GlassDials = GLASS_DEFAULT): string {
+export function themeDeclarations(
+  id: ThemeId,
+  accent: string,
+  glass: GlassDials = GLASS_DEFAULT,
+): string {
   const theme = THEMES[id];
   const kit = Object.entries({ ...theme.kit, ...MARKS })
     .map(([name, value]) => `--k-${name}: ${value};`)
