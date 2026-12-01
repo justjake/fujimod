@@ -109,6 +109,13 @@ function SlotKey<K extends string>(
 
 function BackNode<K extends string>(props: BackProps<K> & { node: ControlNode }) {
   const label = (id: string) => controlName(props.controls, id);
+  /* Two dials look alike; each says which it is. */
+  const caption = () => {
+    if (props.node.caption) return props.node.caption;
+    if (props.node.kind !== 'command') return undefined;
+    const id = props.node.bindings?.center?.split('.')[0];
+    return id ? props.controls.controls[id]?.short_name : undefined;
+  };
   const renderKey =
     (slots: Record<string, string>) =>
     (action: string, className: string, content: JSX.Element) => (
@@ -119,19 +126,35 @@ function BackNode<K extends string>(props: BackProps<K> & { node: ControlNode })
   return (
     <Show when={bound(props.node, props.bindings)}>
       <Switch>
-        <Match when={props.node.kind === 'rocker' || props.node.kind === 'dpad'}>
-          <ControlFace
-            part={{
-              kind: props.node.kind === 'dpad' ? 'pad' : 'rocker',
-              marking: panelMarking(
-                props.controls,
-                props.node.bindings?.center ?? props.node.bindings?.up ?? '',
-                props.node,
-              ),
-            }}
-            size="panel"
-            renderKey={renderKey(props.node.bindings ?? {})}
-          />
+        <Match
+          when={
+            props.node.kind === 'command' ||
+            props.node.kind === 'rocker' ||
+            props.node.kind === 'dpad'
+          }
+        >
+          <div class="camera-back-cluster">
+            <Show when={caption()}>
+              <div class="camera-back-caption">{caption()}</div>
+            </Show>
+            <ControlFace
+              part={{
+                kind:
+                  props.node.kind === 'dpad'
+                    ? 'pad'
+                    : props.node.kind === 'command'
+                      ? 'command'
+                      : 'rocker',
+                marking: panelMarking(
+                  props.controls,
+                  props.node.bindings?.center ?? props.node.bindings?.up ?? '',
+                  props.node,
+                ),
+              }}
+              size="panel"
+              renderKey={renderKey(props.node.bindings ?? {})}
+            />
+          </div>
         </Match>
         <Match when={props.node.kind === 'control' && props.node.id}>
           {(id) => (
@@ -150,7 +173,7 @@ function BackNode<K extends string>(props: BackProps<K> & { node: ControlNode })
           )}
         </Match>
         <Match when={props.node.children}>
-          <div class={`camera-back-${props.node.kind}`}>
+          <div class={`camera-back-${props.node.kind} camera-back-${props.node.className ?? ''}`}>
             <For each={props.node.children}>{(child) => <BackNode {...props} node={child} />}</For>
           </div>
         </Match>

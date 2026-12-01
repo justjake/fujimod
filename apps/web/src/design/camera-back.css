@@ -1,5 +1,5 @@
-/* The rear controls fill the width under the screen: keys down the left, the
-   command control and pad on the right, under the thumb, as on the camera. */
+/* The controls fill the width under the screen: keys at the left, the dials
+   and pad on the right, under the thumb, as on the camera. */
 .camera-back {
   -webkit-user-select: none;
   user-select: none;
@@ -40,31 +40,34 @@
   }
 }
 
-.camera-back-grid {
+.camera-back-back {
   display: flex;
   justify-content: space-between;
-  align-items: stretch;
-  gap: 16px;
+  align-items: flex-start;
+  gap: 12px;
 }
 
-.camera-back-column {
+/* The keys two to a row, so all of them fit beside the dials. */
+.camera-back-side-keys {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 14px 12px;
+  justify-items: center;
+}
+
+.camera-back-clusters {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
-.camera-back-column:first-child {
-  justify-content: flex-start;
-  gap: 18px;
-}
-
-.camera-back-row {
-  display: flex;
-  justify-content: space-between;
-  align-self: stretch;
-  gap: 16px;
+.camera-back-caption {
+  margin: 0 0 3px 14px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: #8e8e93;
 }
 
 .camera-back-key {

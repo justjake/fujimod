@@ -3,7 +3,8 @@ import { flush } from 'solid-js';
 import { render } from '@solidjs/web';
 import { expect, test } from 'vite-plus/test';
 
-import { PhotosApp } from './app';
+import { KEYBOARD } from '../../design/kit/keys';
+import { BINDINGS, PhotosApp } from './app';
 
 function press(key: string, shiftKey = false) {
   document.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }));
@@ -71,6 +72,31 @@ test('held ERASE asks with CANCEL in focus; a tapped row is chosen', () => {
     );
     expect(top).toHaveLength(1);
     expect(top[0].textContent).toContain('.RAF');
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+test('every camera key has a control under the screen, and a tap on one presses it', () => {
+  const sent = new Set(Object.values(BINDINGS).flatMap((b) => [b.key, b.hold ?? b.key]));
+  expect([...new Set(Object.values(KEYBOARD))].filter((key) => !sent.has(key))).toEqual([]);
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PhotosApp />, host);
+  flush();
+  try {
+    const labels = [...host.querySelectorAll('.camera-back button')].map((b) =>
+      b.getAttribute('aria-label'),
+    );
+    expect(labels).toContain('Front command dial increase');
+    expect(labels).toContain('Rear command dial press');
+    host
+      .querySelector<HTMLElement>('.camera-back button[aria-label="Q (quick menu) button"]')
+      ?.click();
+    flush();
+    expect(host.querySelector('.k-sheet .k-title-text')?.textContent).toBe('THIS FRAME');
   } finally {
     dispose();
     host.remove();

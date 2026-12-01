@@ -7,9 +7,10 @@ import { createScreens, ScreenStack } from '../../design/kit/screens';
 import { ThemedScreen } from '../../design/kit/theme';
 import { CameraBack, type Binding } from '../../design/camera-back';
 import { Fit } from '../../design/screen';
-import * as x70 from '../../../devices/x70';
-import x70Controls from '../../../../../catalog/bodies/x70/controls.json';
+import xt5Panel from '../../../devices/xt5/panel.json';
+import xt5Controls from '../../../../../catalog/bodies/xt5/controls.json';
 import type { PhysicalControls } from 'fujimod';
+import type { ControlNode } from '@fujimod/emulator-ui/ui/layout';
 import { DEFAULT_ACCENTS, SWATCHES, THEMES, THEME_ORDER, type ThemeId } from '../../design/themes';
 import { editorScreen } from './editor';
 import { playbackScreen } from './playback/screen';
@@ -42,24 +43,67 @@ function Choice<T extends string | number>(props: {
   );
 }
 
-/** The X70's back, and what each of its controls sends here. The X70 has
- * no front dial; its rocker is the rear command control. */
-const BACK = x70.panel.layout.filter((node) => node.className === 'back');
-const BINDINGS: Readonly<Record<string, Binding<Key>>> = {
-  'selector.up': { key: 'up' },
-  'selector.down': { key: 'down' },
-  'selector.left': { key: 'left' },
-  'selector.right': { key: 'right' },
+/** The X-T5's controls the photos app uses, from the emulator's panel: the
+ * keys down the left, then the front dial over the rear dial and the pad
+ * under the thumb. The focus stick moves as the pad does, so it is left
+ * out. */
+const XT5 = xt5Panel.layout as ControlNode[];
+function xt5Node(match: (node: ControlNode) => boolean): ControlNode {
+  const walk = (nodes: readonly ControlNode[]): ControlNode | undefined => {
+    for (const node of nodes) {
+      const found = match(node) ? node : walk(node.children ?? []);
+      if (found) return found;
+    }
+  };
+  const found = walk(XT5);
+  if (!found) throw new Error('X-T5 panel lacks a control the photos app uses');
+  return found;
+}
+const command = (dial: string) =>
+  xt5Node((node) => node.kind === 'command' && node.bindings?.center === `${dial}.press`);
+const BACK: ControlNode[] = [
+  {
+    kind: 'grid',
+    className: 'back',
+    children: [
+      {
+        kind: 'grid',
+        className: 'side-keys',
+        children: [
+          ...(xt5Node((node) => node.className === 'side-keys').children ?? []),
+          xt5Node((node) => node.id === 'fn1_button'),
+        ],
+      },
+      {
+        kind: 'column',
+        className: 'clusters',
+        children: [
+          command('front_command_dial'),
+          command('rear_command_dial'),
+          xt5Node((node) => node.kind === 'dpad' && node.bindings?.center === 'menu_ok_button'),
+        ],
+      },
+    ],
+  },
+];
+export const BINDINGS: Readonly<Record<string, Binding<Key>>> = {
+  selector_up_button: { key: 'up' },
+  selector_down_button: { key: 'down' },
+  selector_left_button: { key: 'left' },
+  selector_right_button: { key: 'right' },
   menu_ok_button: { key: 'ok' },
-  'command_control.decrease': { key: 'rear-' },
-  'command_control.increase': { key: 'rear+' },
-  'command_control.press': { key: 'rear-push' },
-  disp_back_button: { key: 'back' },
+  'front_command_dial.decrease': { key: 'front-' },
+  'front_command_dial.increase': { key: 'front+' },
+  'rear_command_dial.decrease': { key: 'rear-' },
+  'rear_command_dial.increase': { key: 'rear+' },
+  'rear_command_dial.press': { key: 'rear-push' },
+  disp_back_bluetooth_button: { key: 'back' },
   playback_button: { key: 'play' },
   delete_button: { key: 'erase', hold: 'erase-hold' },
   quick_menu_button: { key: 'q' },
-  af_ae_lock_button: { key: 'ael' },
-  wifi_button: { key: 'fn' },
+  ael_button: { key: 'ael' },
+  af_on_button: { key: 'afl' },
+  fn1_button: { key: 'fn' },
 };
 
 const THEME_KEY = 'fujimod-photos-theme';
@@ -140,7 +184,7 @@ export function PhotosApp() {
         <div class="max-sm:ml-[calc(50%-50vw)] max-sm:w-screen max-sm:shrink-0 max-sm:px-[8px]">
           <CameraBack
             layout={BACK}
-            controls={x70Controls as PhysicalControls}
+            controls={xt5Controls as PhysicalControls}
             bindings={BINDINGS}
             send={live.press}
           />
