@@ -608,12 +608,13 @@ mod tests {
         };
         // Undefined vector: b 0x100.
         b.write_physical(4, &words(&[0xea00003d])).unwrap();
-        // Enable CP10/CP11 in CPACR and FPEXC.EN, count, then retry the
-        // faulting instruction: subs pc, lr, #4.
+        // Enable CP10/CP11 in CPACR and FPEXC.EN, read S0 before the retry,
+        // change R0, count, then retry: subs pc, lr, #4.
         b.write_physical(
             0x100,
             &words(&[
-                0xe3a0060f, 0xee010f50, 0xf57ff06f, 0xe3a00101, 0xeee80a10, 0xe2833001, 0xe25ef004,
+                0xe3a0060f, 0xee010f50, 0xf57ff06f, 0xe3a00101, 0xeee80a10, 0xee104a10, 0xe3a00002,
+                0xe2833001, 0xe25ef004,
             ]),
         )
         .unwrap();
@@ -625,8 +626,17 @@ mod tests {
             &words(&[0xee101fb0, 0xee000a10, 0xe3a02002, 0xe320f003]),
         )
         .unwrap();
+        b.write_register(0, arm::CORE[0], 0x3f80_0000).unwrap();
+        b.write_register(0, arm::Register::Arm32(arm::Register::S(0)), 0xdead_beef)
+            .unwrap();
         b.run_for_instructions(100, 10).unwrap();
         assert_eq!(b.read_register(0, arm::CORE[1]).unwrap(), 0);
+        assert_eq!(b.read_register(0, arm::CORE[4]).unwrap(), 0xdead_beef);
+        assert_eq!(
+            b.read_register(0, arm::Register::Arm32(arm::Register::S(0)))
+                .unwrap(),
+            2
+        );
         assert_eq!(b.read_register(0, arm::CORE[3]).unwrap(), 1);
         assert_eq!(b.read_register(0, arm::CORE[2]).unwrap(), 2);
         let entries = b.armv7a_exception_entries(0).unwrap();
