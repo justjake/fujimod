@@ -414,7 +414,7 @@ struct CoreShared {
     batch_entries: Cell<u64>,
     thumb_cpacr: Cell<u32>,
     thumb_stepping: Cell<bool>,
-    /// An instruction observer runs before the entry it observes.
+    /// Instruction observers run before effects but count their entry while active.
     observing_entry: Cell<bool>,
     /// `watched_pcs` of the current observers, rebuilt after a hook change.
     watched: RefCell<Option<Option<std::sync::Arc<[u32]>>>>,
@@ -755,6 +755,12 @@ impl CoreShared {
                 break;
             }
         }
+    }
+
+    fn entered_progress(&self, completed: u64) -> u64 {
+        self.access_progress.get().unwrap_or_else(|| {
+            completed + u64::from(self.thumb_stepping.get() || self.observing_entry.get())
+        })
     }
 
     fn notify_exception(&self, exception: arm::Exception) {
@@ -3582,12 +3588,7 @@ impl Cpu for Core {
     }
 
     fn instruction_progress(&self) -> Option<u64> {
-        Some(
-            self.shared
-                .access_progress
-                .get()
-                .unwrap_or(self.last_progress.get() + u64::from(self.shared.thumb_stepping.get())),
-        )
+        Some(self.shared.entered_progress(self.last_progress.get()))
     }
 
     fn stop_before_instruction(&self) -> Result<(), String> {
@@ -6757,6 +6758,22 @@ mod tests {
         }
     }
 
+    struct ProgressEntries {
+        cpu: *const Core,
+        progress: Vec<u64>,
+        stop_at: Option<u64>,
+    }
+
+    unsafe fn record_progress(pc: u64, _: u32, data: *mut c_void) {
+        let entries = unsafe { &mut *data.cast::<ProgressEntries>() };
+        entries
+            .progress
+            .push(unsafe { (*entries.cpu).instruction_progress().unwrap() });
+        if entries.stop_at == Some(pc) {
+            unsafe { (*entries.cpu).stop_before_instruction() }.unwrap();
+        }
+    }
+
     /// Eight `add r0, r0, #1` at 0x1000 and a hook on 0x1010.
     fn watched_adds(entries: &mut Entries) -> Box<Core> {
         let cpu = Box::new(Core::new(Model::CortexA7).unwrap());
@@ -6895,5 +6912,67 @@ mod tests {
         .unwrap();
         assert_eq!(cpu.reg(0), 8);
         assert_eq!(entries.seen, [0x1010, 0x1010]);
+    }
+
+    #[test]
+    fn observer_progress_counts_each_entered_entry_and_keeps_stop_and_budget_boundaries() {
+        let mut entries = ProgressEntries {
+            cpu: std::ptr::null(),
+            progress: vec![],
+            stop_at: Some(0x1010),
+        };
+        let cpu = Box::new(Core::new(Model::CortexA7).unwrap());
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        for i in 0..8 {
+            cpu.write_memory(0x1000 + i * 4, &0xe280_0001u32.to_le_bytes())
+                .unwrap();
+        }
+        entries.cpu = &*cpu;
+        unsafe {
+            cpu.install_hook(Hook::Instruction {
+                callback: record_progress,
+                data: (&mut entries as *mut ProgressEntries).cast(),
+                range: HookRange::All,
+            })
+        }
+        .unwrap();
+
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(8),
+        })
+        .unwrap();
+        assert_eq!(entries.progress, [1, 2, 3, 4, 5]);
+        assert_eq!(cpu.instruction_progress(), Some(4));
+        assert_eq!(cpu.reg(0), 4);
+        assert_eq!(cpu.reg(15), 0x1010);
+
+        entries.progress.clear();
+        entries.stop_at = None;
+        cpu.run(Run {
+            begin: 0x1010,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(4),
+        })
+        .unwrap();
+        assert_eq!(entries.progress, [1, 2, 3, 4]);
+        assert_eq!(cpu.instruction_progress(), Some(4));
+        assert_eq!(cpu.reg(0), 8);
+        assert_eq!(cpu.reg(15), 0x1020);
+    }
+
+    #[test]
+    fn observer_progress_does_not_double_count_stepping_or_batch_accesses() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.last_progress.set(7);
+        cpu.shared.thumb_stepping.set(true);
+        cpu.shared.observing_entry.set(true);
+        assert_eq!(cpu.instruction_progress(), Some(8));
+
+        cpu.shared.access_progress.set(Some(13));
+        assert_eq!(cpu.instruction_progress(), Some(13));
     }
 }
