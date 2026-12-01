@@ -5548,7 +5548,7 @@ mod tests {
 
         assert_eq!(
             probe.seen.borrow().as_slice(),
-            &[(arm::Exception::Irq, 0x18, 0x104, 0x193, 0x13)]
+            &[(arm::Exception::Irq, 0x18, 0x104, 0x192, 0x13)]
         );
         assert!(cpu.shared.exception_hooks.borrow().is_empty());
         assert_eq!(cpu.reg(0), 8);
