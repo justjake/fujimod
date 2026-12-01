@@ -9,6 +9,7 @@ mod decompressor;
 mod ff61_controller;
 mod functional_system_control;
 mod imaging_frame_start_pulse;
+mod imaging_frame_timing;
 mod io_groups;
 mod jpeg_decoder;
 mod lens_link;

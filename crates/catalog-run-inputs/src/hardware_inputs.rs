@@ -1460,6 +1460,40 @@ impl Xp4StorageDmaAudio {
     }
 }
 
+/// The frame length of one readout of an XP4 body's image sensor: while
+/// sensor register 0x01 holds `readout`, a frame lasts as long as the sensor
+/// command block's timing generator programs (lines at +0x194, line length
+/// in clocks of `clock_hz` at +0x198), except the still read-out, whose
+/// shutter line (the 16-bit word at `shutter_register`) is 0 or 1. Other
+/// frames keep the declared stand-in frame period. Read by the board option
+/// `imaging_frame_timing`, with the processor's `cpu-tick` clock as its tick
+/// rate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4SensorFrameTiming"))]
+pub struct Xp4SensorFrameTiming {
+    /// Declared basis.
+    pub basis: String,
+    /// The value of sensor register 0x01 that selects the timed readout.
+    pub readout: u8,
+    /// Sensor register of the shutter line's low byte (the next one holds the
+    /// high byte).
+    pub shutter_register: u16,
+    /// Clock of the timing generator's line length.
+    pub clock_hz: u64,
+}
+
+impl Xp4SensorFrameTiming {
+    /// Refuse an empty basis and a zero clock.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.basis.trim().is_empty() || self.clock_hz == 0 {
+            return Err("XP4 sensor frame timing requires a basis and a clock".into());
+        }
+        Ok(())
+    }
+}
+
 /// The XP4 still develop from the sensor: a full-height sensor RAW DMA
 /// frame is the still picture, written from the host scene, and RECC
 /// develops its bands from the picture it recorded through the colour pages
@@ -1682,6 +1716,9 @@ pub struct HardwareReset {
     /// Declared XP4 still develop from the sensor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_still_develop: Option<Xp4StillDevelop>,
+    /// Declared frame timing of one XP4 sensor readout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_sensor_frame_timing: Option<Xp4SensorFrameTiming>,
     /// Declared shutter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutter: Option<ShutterInput>,
@@ -1730,6 +1767,19 @@ pub type SerialEndpointInputs = (u64, u64, Vec<u64>, bool, Vec<Vec<u64>>);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sensor_frame_timing_refuses_no_basis_and_no_clock() {
+        let timing = |basis: &str, clock_hz| Xp4SensorFrameTiming {
+            basis: basis.into(),
+            readout: 0,
+            shutter_register: 0x18,
+            clock_hz,
+        };
+        assert!(timing("declared", 72_000_000).validate().is_ok());
+        assert!(timing(" ", 72_000_000).validate().is_err());
+        assert!(timing("declared", 0).validate().is_err());
+    }
 
     #[test]
     fn audio_storage_channels_refuse_repeats_out_of_range_empty_lists_and_no_rate() {

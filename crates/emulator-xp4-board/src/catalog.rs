@@ -554,17 +554,30 @@ impl Catalog {
         if let Some(channels) = board["xp4_storage_dma_linked"]["channels"].as_array() {
             out.insert("storage_dma_linked".into(), json!(channels));
         }
-        let audio = &board["xp4_storage_dma_audio"];
-        if audio.is_object() {
-            let hz = self.soc["clocks"]
+        let cpu_tick = || {
+            self.soc["clocks"]
                 .as_array()
                 .and_then(|clocks| clocks.iter().find(|c| c["id"] == "cpu-tick"))
                 .and_then(|c| c["frequency_hz"].as_u64())
+        };
+        let audio = &board["xp4_storage_dma_audio"];
+        if audio.is_object() {
+            let hz = cpu_tick()
                 .ok_or("XP4 storage DMA audio needs the processor's cpu-tick frequency")?;
             out.insert(
                 "storage_dma_audio".into(),
                 json!({"channels": audio["channels"], "bytes_per_second": audio["bytes_per_second"],
                 "ticks_per_second": hz, "irq_at_end": audio["irq_at_end"]}),
+            );
+        }
+        let timing = &board["xp4_sensor_frame_timing"];
+        if timing.is_object() {
+            let hz = cpu_tick()
+                .ok_or("XP4 sensor frame timing needs the processor's cpu-tick frequency")?;
+            out.insert(
+                "imaging_frame_timing".into(),
+                json!({"readout": timing["readout"], "shutter_register": timing["shutter_register"],
+                "clock_hz": timing["clock_hz"], "ticks_per_second": hz}),
             );
         }
         if let Some(dials) = board["countdown_dials"]["dials"].as_array() {
@@ -1423,6 +1436,23 @@ mod tests {
         let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
         let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
         assert_eq!(fields["storage_dma_linked"], json!([1]));
+    }
+
+    /// The X-T4 declares the frame timing of its movie recording readout
+    /// (sensor register 0x01 = 0): the timing generator's lines, in clocks of
+    /// 72 MHz, outside the still read-out (shutter line in 0x18 / 0x19).
+    #[test]
+    fn xp4_sensor_frame_timing_reaches_the_board() {
+        let xt4 = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let fields = Catalog::new(&xt4).unwrap().body_fields().unwrap();
+        assert_eq!(
+            fields["imaging_frame_timing"],
+            json!({"readout": 0, "shutter_register": 0x18, "clock_hz": 72000000,
+                "ticks_per_second": 54000000})
+        );
+        let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
+        assert!(fields.get("imaging_frame_timing").is_none());
     }
 
     /// Both X-T3 SD hosts are built, each with its own status interrupt; the

@@ -51,6 +51,14 @@ pub struct SensorState {
     /// frame, which a still read-out's exposure follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_exposure: Option<f64>,
+    /// With a [`FrameTiming`] or a [`GeneratorTiming`]: the tick the last frame of the timed
+    /// readout ended (see [`Sensor::next_frame_end`]); none outside that readout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timed_frame_end: Option<u64>,
+    /// With a [`GeneratorTiming`]: the timing generator's frame length and line length words
+    /// (sensor command block +0x194 and +0x198), as the firmware last wrote them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator: Option<[u32; 2]>,
 }
 impl Default for SensorState {
     /// A sensor with no register written; [`Sensor::new`] sets its standby bits.
@@ -71,6 +79,8 @@ impl Default for SensorState {
             still_programmed: false,
             still_readout: false,
             live_exposure: None,
+            timed_frame_end: None,
+            generator: None,
         }
     }
 }
@@ -256,6 +266,28 @@ pub struct FrameTiming {
     /// The length of one line of that readout in ticks (nanoseconds).
     pub line_ticks: u64,
 }
+/// The frame length the sensor command block's timing generator programs, followed in one
+/// sensor readout (opt-in, [`Sensor::with_generator_timing`]).
+///
+/// X-T4 2.12: each time the firmware sets a sensor mode it writes the generator's frame
+/// length in lines (+0x194, bits 15..0) and its line length in sensor clocks (+0x198, bits
+/// 15..0), then repeats them in a second bank at +0x1a0. The 4K 23.98P record writes 7176
+/// lines of 418 clocks, movie live view 5744 lines of 418 clocks (the 29.988 frames a second
+/// of the firmware's mode table at 72 MHz). Only frames of the declared readout (sensor
+/// register 0x01) follow the generator, and not the still read-out, whose shutter line
+/// (the 16-bit word at `shutter`) is 0 or 1: the mechanical shutter times that one. Other
+/// frames keep the device's stand-in period.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GeneratorTiming {
+    /// The value of sensor register 0x01 that selects the timed readout.
+    pub readout: u8,
+    /// Sensor register of the shutter line's low byte; the next register holds the high byte.
+    pub shutter: u16,
+    /// Sensor clock frequency.
+    pub clock_hz: u64,
+    /// The device tick rate.
+    pub ticks_per_second: u64,
+}
 /// The sensor chip's register gates, facts of the chip (the catalog's image-sensor part).
 /// Each is `(register, mask)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -278,6 +310,7 @@ pub struct Sensor(
     Option<fn() -> &'static Scene>,
     Option<SceneReadout>,
     Option<Arc<ExposureLaw>>,
+    Option<GeneratorTiming>,
 );
 impl Sensor {
     pub fn new(routes: Option<ImageRoutes>, gates: Gates) -> Self {
@@ -295,7 +328,24 @@ impl Sensor {
             None,
             None,
             None,
+            None,
         )
+    }
+    /// Let the frame length follow the sensor command block's timing generator in one readout
+    /// (see [`GeneratorTiming`]). Set it before the sensor is cloned into its devices.
+    pub fn with_generator_timing(mut self, timing: GeneratorTiming) -> Self {
+        self.9 = Some(timing);
+        self
+    }
+    /// The sensor command block's timing generator words +0x180..+0x1b0 were written: with a
+    /// [`GeneratorTiming`] the sensor keeps the frame length (+0x194) and line length (+0x198).
+    pub fn generator_write(&self, offset: u64, value: u32) {
+        if self.9.is_none() || !matches!(offset, 0x194 | 0x198) {
+            return;
+        }
+        let mut s = self.0.lock().unwrap();
+        let words = s.generator.get_or_insert([0; 2]);
+        words[usize::from(offset == 0x198)] = value;
     }
     /// Let the frame length follow the sensor's registers in one decoded readout (see
     /// [`FrameTiming`]). Set it before the sensor is cloned into its devices.
@@ -306,16 +356,56 @@ impl Sensor {
     /// The length of the current frame in ticks: in the decoded readout ([`FrameTiming`]) the
     /// programmed frame length, otherwise `stand_in` (the device's configured period).
     pub fn frame_ticks(&self, stand_in: u64) -> u64 {
-        let Some(timing) = self.5 else {
-            return stand_in;
-        };
         let s = self.0.lock().unwrap();
-        let r = |a: u16| u64::from(s.registers.get(&a).copied().unwrap_or(0));
-        if r(0x01) != u64::from(timing.readout) {
-            return stand_in;
+        self.timed_frame_ticks(&s).unwrap_or(stand_in)
+    }
+    /// The programmed frame length while the decoded readout ([`FrameTiming`]) or the readout
+    /// timed by the generator ([`GeneratorTiming`]) is selected.
+    fn timed_frame_ticks(&self, s: &SensorState) -> Option<u64> {
+        if let Some(timing) = self.9 {
+            return Self::generator_frame_ticks(timing, s);
         }
+        let timing = self.5?;
+        // Only a readout the firmware selected: an unwritten register 0x01 selects none.
+        if s.registers.get(&0x01) != Some(&timing.readout) {
+            return None;
+        }
+        let r = |a: u16| u64::from(s.registers.get(&a).copied().unwrap_or(0));
         let pairs = r(0x18) | r(0x19) << 8;
-        (pairs + 2) * 2 * timing.line_ticks
+        Some((pairs + 2) * 2 * timing.line_ticks)
+    }
+    fn generator_frame_ticks(timing: GeneratorTiming, s: &SensorState) -> Option<u64> {
+        if s.registers.get(&0x01) != Some(&timing.readout) {
+            return None;
+        }
+        let r = |a: u16| u16::from(s.registers.get(&a).copied().unwrap_or(0));
+        if r(timing.shutter) | r(timing.shutter.wrapping_add(1)) << 8 <= 1 {
+            return None;
+        }
+        let [lines, clocks] = s.generator?.map(|w| u128::from(w & 0xffff));
+        let ticks = lines * clocks * u128::from(timing.ticks_per_second)
+            / u128::from(timing.clock_hz.max(1));
+        u64::try_from(ticks).ok().filter(|t| *t > 0)
+    }
+    /// A frame of the sensor ended at `at` (its receiver's end of frame). In a timed readout
+    /// ([`FrameTiming`], [`GeneratorTiming`]) the sensor keeps the tick, so that models which process its
+    /// frames can follow them ([`Sensor::next_frame_end`]); in any other readout it forgets it.
+    pub fn note_frame_end(&self, at: u64) {
+        let mut s = self.0.lock().unwrap();
+        s.timed_frame_end = self.timed_frame_ticks(&s).map(|_| at);
+    }
+    /// In a timed readout ([`FrameTiming`], [`GeneratorTiming`]), after a frame of it has ended: the end of the
+    /// first of its frames that ends after `after`, at the programmed frame length from the
+    /// last one. `None` otherwise: the caller keeps its own stand-in clock.
+    pub fn next_frame_end(&self, after: u64) -> Option<u64> {
+        let s = self.0.lock().unwrap();
+        let frame = self.timed_frame_ticks(&s)?;
+        let last = s.timed_frame_end?;
+        if after < last {
+            return Some(last);
+        }
+        let frames = (after - last) / frame + 1;
+        last.checked_add(frames.checked_mul(frame)?)
     }
     /// The exposure the sensor's programming selects ([`Command`] updates it from the gain
     /// registers, see [`exposure_of`]); shared with every clone, so other models (statistics,
@@ -1292,6 +1382,7 @@ impl Device for Command {
             // so a write while a command is pending cannot change it.
             0x180..=0x1b0 => {
                 self.state.registers.insert(o, value);
+                self.sensor.generator_write(o, value);
             }
             0x208 | 0x20c | 0x210 | 0x214 | 0x218 | 0x21c => {
                 if self.state.pending.is_some() {
@@ -1458,6 +1549,59 @@ mod tests {
             read: Some(read),
             standby: Some((0, 1)),
         }
+    }
+
+    /// A declared readout 0 is not selected by a register 0x01 that was never written (its
+    /// value before the firmware programs the sensor): frames keep the stand-in period.
+    #[test]
+    fn an_unwritten_readout_register_selects_no_declared_readout() {
+        let sensor = Sensor::new(None, gates((0x59, 4))).with_frame_timing(FrameTiming {
+            readout: 0,
+            line_ticks: 5,
+        });
+        assert_eq!(sensor.frame_ticks(100), 100);
+        sensor.note_frame_end(100);
+        assert_eq!(sensor.next_frame_end(100), None);
+        sensor.0.lock().unwrap().registers.insert(0x01, 0);
+        assert_eq!(sensor.frame_ticks(100), 20);
+    }
+
+    /// With a generator timing, frames of the declared readout last the generator's lines of
+    /// line clocks (low 16 bits of each word), once both are written; the still read-out
+    /// (shutter line 0 or 1), another readout and an unwritten generator keep the stand-in.
+    #[test]
+    fn generator_timing_follows_the_programmed_lines_outside_the_still_readout() {
+        let sensor = Sensor::new(None, gates((0x59, 4))).with_generator_timing(GeneratorTiming {
+            readout: 0,
+            shutter: 0x18,
+            clock_hz: 4,
+            ticks_per_second: 2,
+        });
+        let set = |register: u16, value: u8| {
+            sensor.0.lock().unwrap().registers.insert(register, value);
+        };
+        set(0x01, 0);
+        set(0x18, 0x40);
+        assert_eq!(sensor.frame_ticks(100), 100);
+        sensor.generator_write(0x194, 0x3_0010);
+        sensor.generator_write(0x198, 0x7_0006);
+        sensor.generator_write(0x19c, 0x1234);
+        // 16 lines of 6 clocks at 4 Hz, in ticks of 2 a second.
+        assert_eq!(sensor.frame_ticks(100), 48);
+        sensor.note_frame_end(1_000);
+        assert_eq!(sensor.next_frame_end(1_000), Some(1_048));
+        set(0x18, 1);
+        assert_eq!(sensor.frame_ticks(100), 100);
+        set(0x19, 1);
+        assert_eq!(sensor.frame_ticks(100), 48);
+        set(0x01, 5);
+        assert_eq!(sensor.frame_ticks(100), 100);
+        sensor.note_frame_end(2_000);
+        assert_eq!(sensor.next_frame_end(2_000), None);
+        // Without a declared generator timing the words are not kept.
+        let plain = Sensor::new(None, gates((0x59, 4)));
+        plain.generator_write(0x194, 10);
+        assert_eq!(plain.0.lock().unwrap().generator, None);
     }
 
     /// The X-T4 exposure law: a live frame exposes its readout's length less the shutter line,

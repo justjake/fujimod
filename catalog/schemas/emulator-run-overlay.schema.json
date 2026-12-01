@@ -378,6 +378,17 @@
           ],
           "description": "Declared USB PHY programming-port state."
         },
+        "xp4_sensor_frame_timing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4SensorFrameTiming"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared frame timing of one XP4 sensor readout."
+        },
         "xp4_still_develop": {
           "anyOf": [
             {
@@ -3716,6 +3727,43 @@
         "reference_lines",
         "programmed_register",
         "still_permille"
+      ],
+      "type": "object"
+    },
+    "ResetXp4SensorFrameTiming": {
+      "additionalProperties": false,
+      "description": "The frame length of one readout of an XP4 body's image sensor: while\nsensor register 0x01 holds `readout`, a frame lasts as long as the sensor\ncommand block's timing generator programs (lines at +0x194, line length\nin clocks of `clock_hz` at +0x198), except the still read-out, whose\nshutter line (the 16-bit word at `shutter_register`) is 0 or 1. Other\nframes keep the declared stand-in frame period. Read by the board option\n`imaging_frame_timing`, with the processor's `cpu-tick` clock as its tick\nrate.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "clock_hz": {
+          "description": "Clock of the timing generator's line length.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "readout": {
+          "description": "The value of sensor register 0x01 that selects the timed readout.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shutter_register": {
+          "description": "Sensor register of the shutter line's low byte (the next one holds the\nhigh byte).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "readout",
+        "shutter_register",
+        "clock_hz"
       ],
       "type": "object"
     },

@@ -263,6 +263,12 @@
         },
         "optical_black_level": 512
       },
+      "xp4_sensor_frame_timing": {
+        "basis": "X-T4 2.12 4K 23.98P recording. The sensor runs from the timing generator of the sensor command block: each time the firmware sets a sensor mode it writes the frame length in lines at +0x194 (bits 15..0) and the line length in sensor clocks at +0x198 (bits 15..0), and repeats both in a second bank at +0x1a0. At the record start it selects sensor readout 0 (register 0x01 = 0; 5 in movie live view, 11 in still live view) and writes 7176 lines of 418 clocks. Movie live view writes 5744 lines of 418 clocks, which at 72 MHz is the 29.988 frames a second of the firmware's sensor mode table at 0x266a680 (row 31). 7176 lines of 418 clocks at 72 MHz last 41.66 ms: 24.00 frames a second, 0.1 % from the recording's 24000/1001. The still read-out also selects readout 0, with a shutter line (registers 0x18 low, 0x19 high; 0x24176cc) of 1: the mechanical shutter times it, so it keeps the stand-in period, as do the other readouts. With the stand-in 59.94 Hz period the emulated record captured 59 frames in its first second, filled the 58-entry frame list before its first second of sound was complete and halted the camera. The generator words are the firmware's writes, read in emulation; the 72 MHz clock is the mode table's, not measured.",
+        "readout": 0,
+        "shutter_register": 24,
+        "clock_hz": 72000000
+      },
       "gpio_interrupts": {
         "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link.",
         "routes": [
