@@ -22,7 +22,7 @@
     "format": "vp fmt && pnpm --filter @fujimod/emulator-ui run format",
     "docs:solid": "node scripts/fetch-solid-docs.ts",
     "format:check": "vp fmt --check && pnpm --filter @fujimod/emulator-ui run format:check",
-    "build:usb": "pnpm --filter fujimod run build",
+    "build:usb": "node scripts/build-bindings.ts",
     "predev": "pnpm run build:usb",
     "prebuild": "pnpm run build:usb",
     "prebuild:local-preview": "pnpm run build:usb",

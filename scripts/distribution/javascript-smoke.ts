@@ -27,6 +27,18 @@ const manifest = JSON.parse(await readFile(new URL('package.json', packageRoot),
 };
 assert.equal(manifest.gitHead, process.argv[2]);
 assert.ok(manifest.version.endsWith(`-dev.${process.argv[2]}`));
+const evidence = JSON.parse(
+  await readFile(new URL('pkg/distribution-sbom.json', packageRoot), 'utf8'),
+) as {
+  schema: number;
+  components: unknown[];
+};
+assert.equal(evidence.schema, 1);
+assert.ok(evidence.components.length > 0);
+const runtime = JSON.parse(
+  await readFile(new URL('dist/emulator/build.json', packageRoot), 'utf8'),
+) as { perf: boolean };
+assert.equal(runtime.perf, true);
 await initialize({
   module_or_path: await readFile(new URL(import.meta.resolve('fujimod/wasm'))),
 });
