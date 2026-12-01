@@ -130,5 +130,27 @@ export interface Places {
   set: (index: number) => void;
 }
 
+/** A photo and the facts shown over it, most important first: what it is,
+ * the owner's marks, how it was exposed and how it was developed. The
+ * theme decides where each goes and how it stays legible. */
+export interface Picture {
+  /** What it is: the file number, and the version shown. */
+  title: string;
+  /** When it was taken. */
+  when?: string;
+  /** What it belongs to: its group, or that it is a movie. */
+  belongs?: { text: string; group: boolean };
+  rating?: number;
+  protected?: boolean;
+  mark?: 'pick' | 'reject' | null;
+  /** The files it is: F+RAW, or a movie's format. */
+  file: string;
+  /** How it was exposed: shutter speed, aperture, ISO, compensation. */
+  exposure?: string[];
+  /** How it was developed: the recipe, and the custom settings slot that
+   * holds it. */
+  look?: { recipe: string; slot?: string; size: string };
+}
+
 /** Whether OK can act on an item. */
 export const focusable = (item: Item) => item.term !== 'fact' && !item.disabled;

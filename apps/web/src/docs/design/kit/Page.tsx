@@ -7,9 +7,10 @@ import type { JSX } from '@solidjs/web';
 import { Artwork, modArtwork, stockArtwork } from '../../../design/artwork';
 import { MenuView } from '../../../design/kit/menu';
 import { LegendChips } from '../../../design/kit/pieces';
+import { PictureView } from '../../../design/kit/picture';
 import { PlacesRail } from '../../../design/kit/places';
 import { QuestionView } from '../../../design/kit/question';
-import type { Legend, Menu, Places, Question } from '../../../design/kit/terms';
+import type { Legend, Menu, Picture, Places, Question } from '../../../design/kit/terms';
 import { ThemedScreen } from '../../../design/kit/theme';
 import { Fit } from '../../../design/screen';
 import {
@@ -227,6 +228,18 @@ const MENU_LEGEND: Legend = [
   { cap: 'back', label: 'BACK' },
 ];
 
+const PICTURE: Picture = {
+  title: '100-0378 · V2 OF 3',
+  when: '28.11.2026 18:12:00',
+  belongs: { text: 'BURST · 4', group: true },
+  rating: 3,
+  protected: true,
+  mark: 'pick',
+  file: 'F+RAW',
+  exposure: ['1/1000', 'F8', 'ISO 200', '±0'],
+  look: { recipe: 'Kodachrome 64', slot: 'C3', size: '3:2 L' },
+};
+
 const PICTURE_LEGEND: Legend = [
   { cap: 'q', label: 'ACTIONS' },
   { cap: 'ael', label: 'PICK' },
@@ -341,6 +354,15 @@ const TERMS: { name: string; draw: () => JSX.Element }[] = [
             <QuestionView question={QUESTION} focus={0} />
           </div>
         </div>
+      </>
+    ),
+  },
+  {
+    name: 'Picture: a photo and its facts',
+    draw: () => (
+      <>
+        <Photo />
+        <PictureView picture={PICTURE} />
       </>
     ),
   },

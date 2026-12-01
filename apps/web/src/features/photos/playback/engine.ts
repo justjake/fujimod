@@ -285,7 +285,7 @@ export class PlaybackEngine {
   }
 
   /** The version single view shows, after the file number: · V3 OF 8. */
-  private versionTitle(p: Photo): string {
+  versionTitle(p: Photo): string {
     const list = this.versionList(p);
     return list.length > 1 ? ` · ${list[this.shownVersionOf(p)].name} OF ${list.length}` : '';
   }
@@ -457,12 +457,14 @@ export class PlaybackEngine {
     this.onChange?.(this.snapshot());
   }
 
-  mount(screenEl: HTMLDivElement): void {
+  /** Draws into `drawEl` and answers touches anywhere in `screenEl`, which
+   * holds it and the kit's drawings over it. */
+  mount(screenEl: HTMLDivElement, drawEl: HTMLDivElement = screenEl): void {
     this.unmount();
     this.screenEl = screenEl;
-    screenEl.innerHTML = '<div class="view"></div><div class="toast" role="status"></div>';
-    this.viewEl = screenEl.firstElementChild as HTMLDivElement;
-    this.toastEl = screenEl.lastElementChild as HTMLDivElement;
+    drawEl.innerHTML = '<div class="view"></div><div class="toast" role="status"></div>';
+    this.viewEl = drawEl.firstElementChild as HTMLDivElement;
+    this.toastEl = drawEl.lastElementChild as HTMLDivElement;
 
     const onDown = (e: PointerEvent) => {
       if (this.busy || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -1840,41 +1842,9 @@ export class PlaybackEngine {
       }
       return h + (this.st.inGroup && p.type !== 'movie' ? this.renderSingleStrip(p, false) : '');
     }
-    h += `<div class="scrimT"></div><div class="scrimB"${this.st.inGroup ? ' style="height:220px"' : ''}></div>`;
+    /* The facts over the photo are the kit's Picture. */
     if (p.type === 'movie') h += this.renderSingleMovie(p);
-    let chip = '';
-    if (this.st.inGroup) {
-      const fr = this.gFrames(this.st.inGroup);
-      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}</span></span>`;
-    } else if (g) {
-      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${g.short} · ${this.gFrames(g).length}</span></span><span class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f4f4f4">▲ STEP · OK OPEN</span>`;
-    } else if (p.type === 'movie') {
-      chip = '<span class="chip">MOV</span>';
-    }
-    const neutral = this.OPT.recipeStyle === 'neutral';
-    const topSlot =
-      !neutral && p.c
-        ? `<span style="padding:1px 7px;border-radius:4px;background:#8f6ae8;font-size:18px;font-weight:700">${p.c}</span>`
-        : '';
-    const qual =
-      p.type === 'movie'
-        ? '4K 30P'
-        : `${p.jpeg ? 'F' : ''}${p.jpeg && p.raw ? '+' : ''}${p.raw ? 'RAW' : ''}`;
-    h += `<div class="abs ov" style="left:20px;top:14px;width:680px;display:flex;align-items:flex-start;justify-content:space-between">
-      <div class="hudpill" style="display:flex;flex-direction:column;gap:3px">
-        <div style="display:flex;align-items:center;gap:12px"><span style="font-size:${neutral ? 23 : 26}px;letter-spacing:1px">${fno(p)}${this.versionTitle(p)}</span>${chip}</div>
-        <div class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f2f2f2;letter-spacing:.35px">${dateOf(p)}</div>
-      </div>
-      <div class="hudpill" style="display:flex;align-items:center;gap:11px">${p.rating ? this.starsHtml(p.rating) : ''}${p.protect ? ICONS.lock() : ''}${this.marksHtml(p)}${topSlot}<span class="ov-md" style="font-size:19px;font-weight:500;color:#f0f0f0">${qual}</span></div></div>`;
     if (this.st.inGroup && p.type !== 'movie') h += this.renderSingleStrip(p, true);
-    if (p.type !== 'movie') {
-      const recHtml = neutral
-        ? `<div class="hudpill ov-md" style="display:flex;align-items:center;gap:8px;font-size:18px;font-weight:500;color:#f2f2f2"><span>${p.recipe}</span><span style="color:#e0e0e0">· 3:2 L</span></div>`
-        : `<div class="hudpill" style="display:flex;align-items:baseline;gap:16px;font-size:25px"><span class="${p.c ? 'purple' : ''}">${p.recipe}</span><span style="color:#ddd">3:2 L</span></div>`;
-      h += `<div class="abs ov" style="left:20px;bottom:14px;width:680px;display:flex;justify-content:space-between;align-items:center">
-        <div class="hudpill" style="display:flex;gap:20px;font-size:${neutral ? 23 : 25}px"><span>${p.ss}</span><span>${p.f}</span><span>${p.iso}</span><span>${p.ev}</span></div>
-        ${recHtml}</div>`;
-    }
     return h;
   }
 
@@ -4082,6 +4052,9 @@ export class PlaybackEngine {
       this.emit();
       return;
     }
+    /* The views and the toast live in the element the engine draws into. */
+    const host = this.toastEl.parentElement;
+    if (!host) return;
     let prevTab: { l: number; w: number } | null = null;
     if (
       this.st.view === 'lib' &&
@@ -4100,7 +4073,7 @@ export class PlaybackEngine {
       const o = this.viewEl;
       o.classList.add('old', anim);
       this.olds.push(o);
-      screen.insertBefore(nv, o);
+      host.insertBefore(nv, o);
       this.oldTimers.push(
         setTimeout(() => {
           this.olds = this.olds.filter((x) => x !== o);
@@ -4111,7 +4084,7 @@ export class PlaybackEngine {
       const o = this.viewEl;
       o.classList.add('old');
       this.olds.push(o);
-      screen.insertBefore(nv, this.toastEl);
+      host.insertBefore(nv, this.toastEl);
       this.oldTimers.push(
         setTimeout(() => {
           this.olds = this.olds.filter((x) => x !== o);
@@ -4119,7 +4092,7 @@ export class PlaybackEngine {
         }, 220),
       );
     } else {
-      screen.replaceChild(nv, this.viewEl);
+      host.replaceChild(nv, this.viewEl);
     }
     this.viewEl = nv;
 
@@ -4204,7 +4177,7 @@ export class PlaybackEngine {
       this.rollFreeze = false;
     }
     g.style.transform = `translateX(${x}px)`;
-    if (this.screenEl && this.toastEl) this.screenEl.insertBefore(g, this.toastEl);
+    this.toastEl?.parentElement?.insertBefore(g, this.toastEl);
     return g;
   }
 
@@ -4576,7 +4549,7 @@ export class PlaybackEngine {
         this.act(() => (this.st.infoPage = ip));
         return;
       }
-      if (hit('[data-t="chip"]')) {
+      if (hit('[data-t="chip"], [data-part="belongs"]')) {
         const p = this.st.photo;
         const g = this.st.inGroup ?? (p?.group && this.gOn(p.group) ? p.group : null);
         if (g && p) {

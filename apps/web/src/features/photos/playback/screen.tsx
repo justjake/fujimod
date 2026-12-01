@@ -7,7 +7,9 @@ import type { Screen, Screens } from '../../../design/kit/screens';
 import type { ThemeId } from '../../../design/themes';
 import type { ShownVersions } from '../edit/shown';
 import { PlaybackEngine } from './engine';
+import { PictureView } from '../../../design/kit/picture';
 import { engineLegend, MenuOverView, menuOver } from './menus';
+import { pictureOver } from './pictures';
 import type { KeyCode, Photo, ThemeMode } from './types';
 import './playback.css';
 
@@ -104,11 +106,13 @@ export function playbackScreen(o: {
     },
     view: () => {
       let screen: HTMLDivElement | undefined;
+      let draw: HTMLDivElement | undefined;
       onSettled(() => {
-        if (!screen) return;
-        engine.mount(screen);
+        if (!screen || !draw) return;
+        engine.mount(screen, draw);
         return () => engine.unmount();
       });
+      const picture = () => pictureOver(engine, view());
       const engineTheme = () => ENGINE_THEMES[o.theme()];
       createEffect(engineTheme, (theme) => engine.setOption('theme', theme));
       return (
@@ -117,7 +121,10 @@ export function playbackScreen(o: {
             ref={(element) => (screen = element)}
             class={`pb-screen hud-soft novig ${engineTheme() === 'default' ? '' : `theme-${engineTheme()}`}`}
             style={{ position: 'absolute', inset: '0', isolation: 'isolate' }}
-          />
+          >
+            <div ref={(element) => (draw = element)} style={{ position: 'absolute', inset: '0' }} />
+            <Show when={picture()}>{(shown) => <PictureView picture={shown()} />}</Show>
+          </div>
           <Show when={over()}>
             {(shown) => (
               <MenuOverView
