@@ -141,7 +141,7 @@ FOCAL_FLUID_GLASS("select", .width = 176, .height = 48, .radius = 16,
 }
 \`\`\`
 
-To disable an effect across a theme, set its bit in \`theme.material.disabled_glass_effects\`. The bits are \`FOCAL_GLASS_TRANSLUCENCY\`, \`FOCAL_GLASS_GLINT\`, \`FOCAL_GLASS_VOLUME\`, and \`FOCAL_GLASS_BACKDROP\`. Clear a bit to enable that effect again.
+To disable an effect across a theme, set its bit in \`theme.material.disabled_glass_effects\`. The bits are \`FOCAL_GLASS_TRANSLUCENCY\`, \`FOCAL_GLASS_GLINT\`, \`FOCAL_GLASS_VOLUME\`, and \`FOCAL_GLASS_BACKDROP\`. Clear a bit to enable that effect again. Assign \`FOCAL_GLASS_EFFECTS\` to disable all four, or zero to restore the default with all four enabled.
 `,
       },
       {
