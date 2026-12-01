@@ -270,6 +270,8 @@ pub struct Request {
     pub clock_seconds_2000: Option<u32>,
     /// A scene document the sensor sees, in place of the run's.
     pub scene: Option<PathBuf>,
+    /// A virtual access point attached to the run's MT5931 endpoint.
+    pub access_point: Option<serde_json::Map<String, serde_json::Value>>,
     /// Internal flash and SD card kept from an earlier open, for a power-on.
     pub kept: KeptMedia,
 }
@@ -297,6 +299,7 @@ impl Request {
             settings: BTreeMap::new(),
             clock_seconds_2000: None,
             scene: None,
+            access_point: None,
             kept: KeptMedia::default(),
         }
     }
@@ -607,6 +610,11 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
     if request.clock_seconds_2000.is_some() && path != StartupPath::Exr2 {
         return Err(refuse(format!(
             "the {processor} camera clock is not modeled yet"
+        )));
+    }
+    if request.access_point.is_some() && path != StartupPath::Exr2 {
+        return Err(refuse(format!(
+            "a virtual MT5931 access point is unavailable for {processor}"
         )));
     }
     if request.scene.is_some() && path == StartupPath::Application {
@@ -948,6 +956,7 @@ pub(crate) fn construct(
             },
             clock_seconds_2000: request.clock_seconds_2000,
             scene: request.scene.clone(),
+            access_point: request.access_point.clone().map(serde_json::Value::Object),
         },
     )
     .map_err(refuse)?;

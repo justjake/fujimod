@@ -315,6 +315,13 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
         part(name.as_bytes());
         part(value.as_bytes());
     }
+    if let Some(access_point) = &request.access_point {
+        part(b"access-point");
+        let bytes = serde_json::to_vec(access_point).map_err(|failure| {
+            OpenError::at(Stage::BootRom, format!("virtual access point: {failure}"))
+        })?;
+        part(&bytes);
+    }
     part(request.policy.name().as_bytes());
     part(execution_name(resolved).as_bytes());
     match &request.face_result_profile {

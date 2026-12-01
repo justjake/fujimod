@@ -426,6 +426,7 @@ class Board:
         cfexpress_card: Mapping[str, object] | None = None,
         date: str | None = None,
         scene: str | PathLike[str] | None = None,
+        access_point: Mapping[str, object] | None = None,
         engine: Literal["unicorn", "hypervisor"] | None = None,
         execution_policy: ExecutionPolicy | None = None,
         boot: Literal["stock", "sd-card", "autostart"] | None = None,
@@ -452,6 +453,8 @@ class Board:
         record under FUJIMOD_FIRMWARE_LIBRARY, or the current directory when
         that is unset, unless `firmware_files` names `update` and `boot_rom`.
         `settings` names camera settings such as `{"language": "en"}`.
+        `access_point` configures the virtual network of a modeled MT5931
+        Wi-Fi endpoint, using the same mapping as `from_inputs`.
         Each card (`sd_card`, `sd_card_2`, `cfexpress_card`) is a mapping of
         `present`, `write_protected` and one of `files` (card path to
         `{"source": path}` or `{"bytes": data}`), `directory` or `image`,
@@ -477,6 +480,10 @@ class Board:
                     "settings must map nonempty setting names to nonempty value names"
                 )
             request["settings"] = dict(settings)
+        if access_point is not None:
+            if not isinstance(access_point, Mapping):
+                raise TypeError("access_point must be a mapping")
+            request["access_point"] = dict(access_point)
         for slot, card in (
             ("sd_card", sd_card),
             ("sd_card_2", sd_card_2),

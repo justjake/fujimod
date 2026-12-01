@@ -6,9 +6,11 @@ use crate::support;
 use support::{Boot, CardSource, library};
 
 use fujimod_emulator_camera::{
-    BootCache, CardLayout, Library, OpenError, Opened, Request, RunFaceResultProfile, Stage,
-    open_unbooted,
+    BootCache, CameraDescription, CardLayout, Library, OpenError, Opened, Request,
+    RunFaceResultProfile, Stage, description, open_unbooted,
 };
+use serde_json::json;
+use std::path::Path;
 
 fn state() -> fujimod_emulator_camera::StateDir {
     support::state()
@@ -22,24 +24,13 @@ fn request(boot: Boot) -> Request {
     support::request(boot, None, BootCache::Bypass)
 }
 
-fn sd_node(opened: &Opened) -> serde_json::Value {
+fn device_node<'a>(opened: &'a Opened, name: &str) -> &'a serde_json::Value {
     opened.session().definition["devices"]["nodes"]
         .as_array()
         .expect("device node list")
         .iter()
-        .find(|node| node["name"] == "sd")
-        .expect("SD card node")
-        .clone()
-}
-
-fn face_node(opened: &Opened) -> serde_json::Value {
-    opened.session().definition["devices"]["nodes"]
-        .as_array()
-        .expect("device node list")
-        .iter()
-        .find(|node| node["name"] == "face_detector")
-        .expect("face node")
-        .clone()
+        .find(|node| node["name"] == name)
+        .expect("requested device node")
 }
 
 #[test]
@@ -51,9 +42,43 @@ fn a_declared_face_result_profile_replaces_the_passive_face_bank() {
     let mut request = request(Boot::Stock);
     request.face_result_profile = Some(RunFaceResultProfile::Box172x120);
     let opened = open_unbooted(&library, request).expect("construct with declared face results");
-    let node = face_node(&opened);
+    let node = device_node(&opened, "face_detector");
     assert_eq!(node["model"]["kind"], "face-results");
     assert_eq!(node["model"]["profile"], "box172x120");
+}
+
+#[test]
+fn the_camera_description_configures_the_mt5931_access_point() {
+    let Some(library) = library() else {
+        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+        return;
+    };
+    let access_point = json!({
+        "ssid": "Test network",
+        "bssid": [2, 0, 0, 0, 0, 1],
+        "channel": 6,
+        "rcpi": 80,
+        "gateway": [192, 168, 1, 1],
+        "dns_servers": [[192, 168, 1, 1], [192, 168, 1, 2]],
+        "hostname": "example.test",
+        "host": [192, 168, 1, 3],
+        "host_port": 443,
+        "local_port": 18443,
+        "wpa2_passphrase": "test-network"
+    });
+    let camera: CameraDescription = serde_json::from_value(json!({
+        "body": "x70",
+        "firmware": "x70-110",
+        "access_point": access_point
+    }))
+    .expect("camera description");
+    let request = description::request(&camera, Path::new(".")).expect("access point request");
+    let opened = open_unbooted(&library, request).expect("open with a modeled access point");
+    let sdio = device_node(&opened, "sdio");
+    assert_eq!(
+        sdio["model"]["module"]["mt5931"]["access_point"],
+        access_point
+    );
 }
 
 #[test]
@@ -125,7 +150,10 @@ fn sd_card_transfer_ticks_replace_the_catalog_value() {
         return;
     };
     let catalog = open_unbooted(&library, request(Boot::Stock)).expect("unbooted stock camera");
-    assert_eq!(sd_node(&catalog)["model"]["options"]["transfer_ticks"], 100);
+    assert_eq!(
+        device_node(&catalog, "sd")["model"]["options"]["transfer_ticks"],
+        100
+    );
 
     let mut request = request(Boot::Stock);
     request
@@ -135,7 +163,10 @@ fn sd_card_transfer_ticks_replace_the_catalog_value() {
         .transfer_ticks = Some(17);
     let opened = open(&library, request).expect("stock boot with 17 transfer ticks");
     assert_eq!(opened.stage, Stage::Rec);
-    assert_eq!(sd_node(&opened)["model"]["options"]["transfer_ticks"], 17);
+    assert_eq!(
+        device_node(&opened, "sd")["model"]["options"]["transfer_ticks"],
+        17
+    );
 }
 
 #[test]
@@ -206,7 +237,7 @@ fn a_declared_card_layout_formats_the_stock_card() {
     assert_eq!(opened.stage, Stage::Rec);
     let state = opened.session().card_state("sd").expect("card state");
     assert_eq!(state.capacity_bytes, u64::from(layout.sectors) * 512);
-    let node = sd_node(&opened);
+    let node = device_node(&opened, "sd");
     let options = &node["model"]["card"]["options"];
     assert_eq!(options["sectors"], layout.sectors);
     assert_eq!(options["label"], layout.label);
@@ -239,7 +270,7 @@ fn a_declared_card_layout_formats_a_held_card_boot() {
     assert_eq!(opened.stage, Stage::BootRom);
     let state = opened.session().card_state("sd").expect("card state");
     assert_eq!(state.capacity_bytes, u64::from(layout.sectors) * 512);
-    let node = sd_node(&opened);
+    let node = device_node(&opened, "sd");
     assert_eq!(node["model"]["card"]["options"]["sectors"], layout.sectors);
 }
 
