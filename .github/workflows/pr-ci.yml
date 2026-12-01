@@ -54,12 +54,27 @@ jobs:
       - id: merge
         env:
           HEAD: ${{ github.event.pull_request.head.sha }}
+        # The merge fetches blobs lazily. A GitHub replica that has not yet
+        # seen main's newest push answers "not our ref", so a failed fetch or a
+        # merge that stops without conflicted files is retried; only conflicted
+        # files mean the pull request needs a rebase.
         run: |
-          git fetch --no-tags --filter=blob:none origin main
-          main=$(git rev-parse FETCH_HEAD)
-          if ! git -c user.name='PR CI' -c user.email=pr-ci@invalid merge --no-commit --no-ff "$main" > /dev/null; then
-            echo "::error::The pull request conflicts with main; rebase it"; exit 1
-          fi
+          merged=
+          for attempt in 1 2 3 4; do
+            if git fetch --no-tags --filter=blob:none origin main; then
+              main=$(git rev-parse FETCH_HEAD)
+              if git -c user.name='PR CI' -c user.email=pr-ci@invalid merge --no-commit --no-ff "$main" > /dev/null; then
+                merged=1; break
+              fi
+              if [ -n "$(git ls-files --unmerged)" ]; then
+                echo "::error::The pull request conflicts with main; rebase it"; exit 1
+              fi
+              git merge --abort 2> /dev/null || git reset -q --hard HEAD
+            fi
+            echo "::warning::Fetching main's objects from GitHub failed (attempt $attempt); retrying"
+            sleep $((attempt * 15))
+          done
+          [ -n "$merged" ] || { echo "::error::Could not fetch main's objects from GitHub; re-run this job"; exit 1; }
           echo "head=$HEAD" >> "$GITHUB_OUTPUT"
           echo "main=$main" >> "$GITHUB_OUTPUT"
 
