@@ -213,7 +213,7 @@ fn extension(
         "x100vi" => x100vi_extension(options),
         "xh2" => xh2_extension(options),
         "xh2s" => xh2s_extension(options, adc_sample(inputs, 3)?),
-        "xs20" => xs20_extension(options),
+        "xs20" => xs20_extension(options, adc_sample(inputs, 8)?),
         _ => Ok(()),
     }
 }
@@ -223,7 +223,64 @@ pressed level 0 as for the X-T5's FUNC_REC row); control-ids.generated.json";
 
 /// The X-S20's push contacts on GPIO pads: the scanner rows whose source is a
 /// pin, not an ADC channel.
-fn xs20_extension(options: &mut ladders::Options) -> Result<(), String> {
+fn xs20_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<(), String> {
+    let stick = options
+        .ladders
+        .iter_mut()
+        .find(|ladder| ladder.wire == ladders::Wire::Adc { channel: 14 })
+        .ok_or("the X-S20 catalog ladders lack ADC 14")?;
+    // Scanner rows 27, 29, 31 and 32 (physical 37, 35, 36 and 34), bands from
+    // the configuration halfwords at their tags, which tile the range with the
+    // catalog's four directions.
+    for (key, low, high) in [
+        (Key::StickUpRight, 0, 1232),
+        (Key::StickUpLeft, 1233, 1449),
+        (Key::StickDownRight, 1690, 1930),
+        (Key::StickDownLeft, 2221, 2605),
+    ] {
+        stick.rungs.push(ladders::Rung {
+            key,
+            band_low: low,
+            band_high: high,
+            sample: midpoint(low, high),
+            basis: "X-S20 3.30 8DIR diagonal rows of the scanner table; bands read from the \
+configuration blob after a strict boot."
+                .into(),
+        });
+    }
+    // Scanner rows 4 to 15 (physical 44 to 55) read ADC 8. Labels follow the
+    // rows' UI events: PROGRAM, SHUTTER, APERTURE, MANUAL, C1 to C3, then the
+    // C4, FILTER and MOVIE events. AUTO (event 12292) and Vlog (event 12305)
+    // are assigned by elimination.
+    let mut mode = positions(&[
+        ("AUTO", &[], 100, 460, false),
+        ("Vlog", &[], 461, 767, false),
+        ("F", &["MOVIE"], 768, 1071, false),
+        ("FILTER", &[], 1072, 1374, false),
+        ("C4", &[], 1375, 1677, false),
+        ("C3", &[], 1678, 1981, false),
+        ("C2", &[], 1982, 2289, false),
+        ("C1", &[], 2290, 2601, false),
+        ("M", &[], 2602, 2919, false),
+        ("A", &[], 2920, 3244, false),
+        ("S", &[], 3245, 3578, false),
+        ("P", &[], 3579, 4095, false),
+    ]);
+    if let Some(position) = mode
+        .iter_mut()
+        .find(|position| (position.band_low..=position.band_high).contains(&initial_mode))
+    {
+        position.sample = initial_mode;
+    }
+    options.dials.push(ladders::PositionDial {
+        name: "mode".into(),
+        aliases: vec!["mode_dial".into()],
+        channel: 8,
+        positions: mode,
+        basis: "X-S20 3.30 scanner rows 4 to 15 (physical 44 to 55) read ADC 8; bands from the \
+configuration blob after a strict boot."
+            .into(),
+    });
     let gpio = |key, port, pin, row: &str| ladders::GpioKey {
         key,
         pin: Pin { port, pin },
@@ -1091,6 +1148,14 @@ mod tests {
         assert_eq!(rung(Key::Delete), (2635, 3094, 2864));
         assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
         assert_eq!(rung(Key::AfOn), (0, 893, 446));
+        assert_eq!(rung(Key::StickDownLeft), (2221, 2605, 2413));
+        let mode = options
+            .dials
+            .iter()
+            .find(|dial| dial.name == "mode")
+            .unwrap();
+        assert_eq!(mode.channel, 8);
+        assert_eq!(mode.positions.len(), 12);
         assert_eq!(rung(Key::Menu), (0, 961, 480));
         let pins: Vec<_> = options
             .gpio_keys
