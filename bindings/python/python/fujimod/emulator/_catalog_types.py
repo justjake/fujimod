@@ -4067,6 +4067,7 @@ class HardwareReset(TypedDict, total=False):
     xp4_still_develop: NotRequired[ResetXp4StillDevelop | None]
     xp4_storage_dma_audio: NotRequired[ResetXp4StorageDmaAudio | None]
     xp4_storage_dma_linked: NotRequired[ResetXp4StorageDmaLinked | None]
+    xp4_video: NotRequired[ResetXp4Video | None]
     zone_statistics: NotRequired[ResetZoneStatistics | None]
 
 
@@ -6211,6 +6212,15 @@ class ResetXp4StorageDmaAudio(TypedDict, total=False):
 class ResetXp4StorageDmaLinked(TypedDict, total=False):
     basis: Required[str]
     channels: Required[list[int]]
+
+
+class ResetXp4Video(TypedDict, total=False):
+    base: Required[int]
+    basis: Required[str]
+    h265: NotRequired[bool]
+    irq: Required[int]
+    queues: Required[int]
+    ticks: Required[int]
 
 
 class ResetZoneStatistics(TypedDict, total=False):
