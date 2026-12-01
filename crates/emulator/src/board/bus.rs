@@ -1,6 +1,6 @@
 //! Common device dispatch, discovery ledger and causal wakeups.
 use fujimod_emulator_devices::bus::{FastReadValue, FastReadWord, HostRequest};
-use fujimod_emulator_devices::graph::{Mapping, validate_mappings};
+use fujimod_emulator_devices::graph::{ClockGate, Mapping, Node, validate_mappings};
 use fujimod_emulator_devices::{Cx, Device, Host};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -26,9 +26,23 @@ enum Publication {
 }
 struct Window {
     mappings: Vec<Mapping>,
+    #[cfg(target_os = "emscripten")]
     device: Box<dyn Device>,
+    #[cfg(not(target_os = "emscripten"))]
+    device: super::parallel_bus::DeviceSlot,
+    access_cost: super::run_report::AccessCost,
     native_dependencies: Vec<usize>,
+    clock_gates: Vec<ClockGate>,
 }
+impl Window {
+    fn clock_gate(&self, address: u64) -> Option<&ClockGate> {
+        self.clock_gates.iter().find(|gate| {
+            (gate.mapping.base..gate.mapping.base + gate.mapping.size).contains(&address)
+        })
+    }
+}
+
+const UNCLOCKED_MMIO: &str = "unclocked-mmio";
 
 /// One device's complete typed state and its bus wiring.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +50,7 @@ pub struct DeviceState {
     pub kind: String,
     pub mappings: Vec<Mapping>,
     pub native_dependencies: Vec<usize>,
+    pub clock_gates: Vec<ClockGate>,
     pub checkpoint: fujimod_emulator_devices::checkpoint::Checkpoint,
 }
 
@@ -117,10 +132,24 @@ struct Transactions {
     omitted: u64,
     ranges: Option<Vec<TransactionRange>>,
 }
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ProjectedRead {
+    pub value: u64,
+    pub device: usize,
+    pub valid_before: u64,
+    pub model_validity: Option<fujimod_emulator_devices::bus::ReadValidity>,
+}
+
 pub struct Bus {
     transactions: Option<Transactions>,
-    continuation: Option<std::rc::Rc<std::cell::RefCell<super::continuation::Stops>>>,
+    /// The owner's passive watch over the devices on this bus. Shared rather
+    /// than thread-affine so a domain bus can move with its devices to the
+    /// processor thread that services them.
+    continuation: Option<std::sync::Arc<std::sync::Mutex<super::continuation::Stops>>>,
     windows: Vec<Window>,
+    measure_accesses: bool,
+    /// Offset into the profiler's device names for this graph bus.
+    perf_offset: usize,
     // Sparse 1 MiB groups of 4 KiB pages. Several independent register blocks
     // can occupy one page; only that page's candidates participate in dispatch.
     pages: BTreeMap<u64, Box<[Vec<usize>; 256]>>,
@@ -138,13 +167,52 @@ pub struct Bus {
     wake_queue: Vec<usize>,
     visited: Vec<u64>,
     wake_generation: u64,
+    // Host-only: the deadline each dependent had when the latest wake pass
+    // checked it, stamped with that pass's generation, and the pass and tick
+    // whose checks still hold. A pass holds while it advanced no device and
+    // no device changed after it, so the refresh that follows reuses these
+    // values instead of asking every touched model again.
+    pass_deadlines: Vec<(u64, Option<u64>)>,
+    pass: Option<(u64, u64)>,
+    /// Devices whose change also wakes a dependent on another bus.
+    external_sources: BTreeSet<usize>,
+    external_wakes: BTreeSet<usize>,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+
+/// The shared bus and the buses of the device domains the graph selects.
+///
+/// A domain bus owns only its own devices and keeps the local ids its devices
+/// use for native dependencies. Links to devices in another bus become
+/// cross-domain links at the domain service boundary.
+pub struct GraphBuses {
+    pub shared: Bus,
+    pub domains: BTreeMap<String, Bus>,
+    /// Global device id to the bus and local id that owns it.
+    pub slots: Vec<DeviceSlot>,
+    /// Native dependencies whose source and dependent live on different buses.
+    pub links: Vec<BusLink>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceSlot {
+    /// `None` selects the shared bus; a name selects that domain bus.
+    pub domain: Option<String>,
+    pub device: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BusLink {
+    pub source: DeviceSlot,
+    pub dependent: DeviceSlot,
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Checkpoint {
     #[serde(skip)]
     devices: Vec<fujimod_emulator_devices::checkpoint::Checkpoint>,
     windows: Vec<(Vec<Mapping>, Vec<usize>)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    clock_gates: BTreeMap<usize, Vec<ClockGate>>,
     mode: Mode,
     continue_refusals: bool,
     transactions: Option<Transactions>,
@@ -193,6 +261,13 @@ impl Bus {
                 .iter()
                 .map(|w| (w.mappings.clone(), w.native_dependencies.clone()))
                 .collect(),
+            clock_gates: self
+                .windows
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| !w.clock_gates.is_empty())
+                .map(|(id, w)| (id, w.clock_gates.clone()))
+                .collect(),
             mode: self.mode,
             continue_refusals: self.continue_refusals,
             transactions: self.transactions.clone(),
@@ -211,13 +286,19 @@ impl Bus {
             return Err("keyframe execution mode differs".into());
         }
         if self.windows.len() != saved.devices.len()
-            || self
-                .windows
-                .iter()
-                .zip(&saved.windows)
-                .any(|(node, (maps, deps))| {
-                    &node.mappings != maps || &node.native_dependencies != deps
-                })
+            || self.windows.iter().zip(&saved.windows).enumerate().any(
+                |(id, (node, (maps, deps)))| {
+                    &node.mappings != maps
+                        || &node.native_dependencies != deps
+                        || node.clock_gates.as_slice()
+                            != saved
+                                .clock_gates
+                                .get(&id)
+                                .map(Vec::as_slice)
+                                .unwrap_or_default()
+                },
+            )
+            || saved.clock_gates.keys().any(|&id| id >= self.windows.len())
         {
             return Err("keyframe device graph differs".into());
         }
@@ -240,6 +321,7 @@ impl Bus {
         self.shadow.clone_from(&saved.shadow);
         self.skipped_deadlines.clone_from(&saved.skipped_deadlines);
         self.pending_pcs.clear();
+        self.pass = None;
         self.touched.clone_from(&saved.touched);
         self.dirty.clone_from(&saved.dirty);
         self.wake_queue.clone_from(&saved.wake_queue);
@@ -263,6 +345,7 @@ impl Bus {
                     kind: node.device.name().to_owned(),
                     mappings: node.mappings.clone(),
                     native_dependencies: node.native_dependencies.clone(),
+                    clock_gates: node.clock_gates.clone(),
                     checkpoint: node
                         .device
                         .checkpoint()
@@ -270,19 +353,6 @@ impl Bus {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let mut frontier = self
-            .unknown
-            .iter()
-            .map(|(site, r)| {
-                json!({
-                    "first":r.first,"count":r.count,"tick":r.tick,"pcs":r.pcs,"model":r.model,
-                    "kind":site.kind,"device":site.device,"phase":site.phase,"cpu":site.cpu,
-                    "pc":site.pc,"address":site.address,"size":site.size,"write":site.write,
-                    "value":site.value,"message":site.message,
-                })
-            })
-            .collect::<Vec<_>>();
-        frontier.sort_by_key(|r| r["first"].as_u64().unwrap());
         Ok(State {
             mode: self.mode,
             unmodeled: self
@@ -297,7 +367,7 @@ impl Bus {
                 .collect(),
             discovery_shadow: json!(self.shadow.iter().collect::<Vec<_>>()),
             continue_refusals: self.continue_refusals,
-            frontier: Value::Array(frontier),
+            frontier: Value::Array(self.frontier(None)),
             skipped_deadlines: self.skipped_deadlines.clone(),
             touched: self.touched.clone(),
             dirty: self.dirty.clone(),
@@ -317,14 +387,14 @@ impl Bus {
     }
     pub(super) fn continuation(
         &mut self,
-        stops: Option<std::rc::Rc<std::cell::RefCell<super::continuation::Stops>>>,
+        stops: Option<std::sync::Arc<std::sync::Mutex<super::continuation::Stops>>>,
     ) {
         self.continuation = stops;
     }
     fn publication_before(&self, id: usize) -> Option<Publication> {
         self.continuation
             .as_ref()
-            .filter(|s| s.borrow().devices.contains(&id))
+            .filter(|s| super::continuation::lock(s).devices.contains(&id))
             .map(|_| {
                 let device = &self.windows[id].device;
                 match device.publication_generation() {
@@ -337,11 +407,13 @@ impl Bus {
         if let Some(before) = before {
             let device = &self.windows[id].device;
             let changed = match before {
-                Publication::Generation(generation) => device.publication_generation() != Some(generation),
+                Publication::Generation(generation) => {
+                    device.publication_generation() != Some(generation)
+                }
                 Publication::State(state) => device.save() != state,
             };
             if changed && let Some(stops) = &self.continuation {
-                stops.borrow_mut().device(id);
+                super::continuation::lock(stops).device(id);
             }
         }
     }
@@ -350,6 +422,41 @@ impl Bus {
             .iter()
             .filter(|node| node.device.name() == kind)
             .map(|node| node.device.diagnostic_state())
+            .collect()
+    }
+
+    /// Each device's first mapping base and model name, in bus order.
+    pub fn device_inventory(&self) -> Vec<(Option<u64>, &'static str)> {
+        self.windows
+            .iter()
+            .map(|node| {
+                (
+                    node.mappings.first().map(|mapping| mapping.base),
+                    node.device.name(),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn device_costs(&self, domain: Option<&str>) -> Vec<super::run_report::DeviceCost> {
+        self.windows
+            .iter()
+            .enumerate()
+            .filter_map(|(id, window)| {
+                let costs = window.access_cost;
+                #[cfg(not(target_os = "emscripten"))]
+                let costs = {
+                    let mut costs = costs;
+                    costs.merge(window.device.worker_access_cost());
+                    costs
+                };
+                costs.report(
+                    id,
+                    domain,
+                    window.device.name(),
+                    window.mappings.first().map(|mapping| mapping.base),
+                )
+            })
             .collect()
     }
 
@@ -385,9 +492,11 @@ impl Bus {
         Ok(&*self.windows.get(id).ok_or("no such device")?.device)
     }
     pub fn device_dyn_mut(&mut self, id: usize) -> Result<&mut dyn Device, String> {
+        self.pass = None;
         Ok(&mut *self.windows.get_mut(id).ok_or("no such device")?.device)
     }
     pub fn device_mut<T: Device>(&mut self, id: usize) -> Result<&mut T, String> {
+        self.pass = None;
         let node = self.windows.get_mut(id).ok_or("no such device")?;
         let any: &mut dyn std::any::Any = &mut *node.device;
         any.downcast_mut()
@@ -396,22 +505,127 @@ impl Bus {
     pub fn from_graph(
         mode: Mode,
         graph: fujimod_emulator_devices::graph::DeviceGraph,
+    ) -> Result<GraphBuses, String> {
+        Self::partition_graph(mode, graph, true)
+    }
+    /// Build one bus from every node, ignoring the graph's domain declarations.
+    ///
+    /// Boards that keep their declared domains call from_graph and hand the
+    /// split buses to a domain service.
+    pub fn from_graph_one_bus(
+        mode: Mode,
+        graph: fujimod_emulator_devices::graph::DeviceGraph,
     ) -> Result<Self, String> {
-        let mut bus = Self::new(mode);
-        let mut dependencies = Vec::new();
-        for node in graph.nodes {
-            let id = bus.register_windows(node.mappings, node.device)?;
-            dependencies.push((id, node.native_dependencies));
-        }
-        for (device, sources) in dependencies {
-            bus.native_dependencies(device, sources)?;
-        }
-        let names = bus
-            .windows
+        Ok(Self::partition_graph(mode, graph, false)?.shared)
+    }
+    fn partition_graph(
+        mode: Mode,
+        graph: fujimod_emulator_devices::graph::DeviceGraph,
+        split: bool,
+    ) -> Result<GraphBuses, String> {
+        let native_dependencies = graph
+            .nodes
             .iter()
-            .map(|window| window.device.name())
+            .map(|node| node.native_dependencies.clone())
             .collect::<Vec<_>>();
+        let mut nodes = graph.nodes.into_iter().map(Some).collect::<Vec<_>>();
+        let mut groups = BTreeMap::<Option<String>, Vec<usize>>::new();
+        let mut slots = vec![None; nodes.len()];
+        for (index, node) in nodes.iter().enumerate() {
+            let domain = node.as_ref().expect("graph node").domain.clone();
+            groups
+                .entry(domain.filter(|_| split))
+                .or_default()
+                .push(index);
+        }
+        let node_domains = nodes
+            .iter()
+            .map(|node| {
+                node.as_ref()
+                    .expect("graph node")
+                    .domain
+                    .clone()
+                    .filter(|_| split)
+            })
+            .collect::<Vec<_>>();
+        let mut names = Vec::new();
+        let shared = Self::from_nodes(
+            mode,
+            &mut nodes,
+            groups.remove(&None).unwrap_or_default(),
+            &mut names,
+            None,
+            &mut slots,
+        )?;
+        let mut domains = BTreeMap::new();
+        for (domain, indices) in groups {
+            let domain = domain.ok_or("graph node without a domain")?;
+            domains.insert(
+                domain.clone(),
+                Self::from_nodes(
+                    mode,
+                    &mut nodes,
+                    indices,
+                    &mut names,
+                    Some(domain),
+                    &mut slots,
+                )?,
+            );
+        }
+        let slots = slots
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or("graph node belongs to no bus")?;
+        let mut links = Vec::new();
+        for (index, dependencies) in native_dependencies.into_iter().enumerate() {
+            for source in dependencies {
+                if node_domains[source] != node_domains[index] {
+                    links.push(BusLink {
+                        source: slots[source].clone(),
+                        dependent: slots[index].clone(),
+                    });
+                }
+            }
+        }
         fujimod_perf::register_devices(&names);
+        Ok(GraphBuses {
+            shared,
+            domains,
+            slots,
+            links,
+        })
+    }
+    fn from_nodes(
+        mode: Mode,
+        nodes: &mut [Option<Node>],
+        indices: Vec<usize>,
+        names: &mut Vec<&'static str>,
+        domain: Option<String>,
+        slots: &mut [Option<DeviceSlot>],
+    ) -> Result<Self, String> {
+        let mut dependencies = vec![Vec::new(); nodes.len()];
+        let mut bus = Self::new(mode);
+        bus.perf_offset = names.len();
+        let mut local = vec![None; nodes.len()];
+        for &index in &indices {
+            let node = nodes[index].take().expect("graph node belongs to one bus");
+            names.push(node.device.name());
+            dependencies[index] = node.native_dependencies;
+            let device = bus.register_windows(node.mappings, node.device)?;
+            bus.windows[device].clock_gates = node.clock_gates;
+            local[index] = Some(device);
+            slots[index] = Some(DeviceSlot {
+                domain: domain.clone(),
+                device,
+            });
+        }
+        for &index in &indices {
+            let sources = dependencies[index]
+                .iter()
+                .filter_map(|&source| local.get(source).copied().flatten())
+                .collect::<Vec<_>>();
+            bus.native_dependencies(local[index].expect("registered graph node"), sources)?;
+        }
         Ok(bus)
     }
     pub fn new(mode: Mode) -> Self {
@@ -419,6 +633,8 @@ impl Bus {
             transactions: None,
             continuation: None,
             windows: vec![],
+            measure_accesses: std::env::var("FUJIMOD_DEVICE_COSTS").ok().as_deref() != Some("0"),
+            perf_offset: 0,
             pages: BTreeMap::new(),
             dependents: vec![],
             mode,
@@ -432,7 +648,14 @@ impl Bus {
             wake_queue: vec![],
             visited: vec![],
             wake_generation: 0,
+            pass_deadlines: vec![],
+            pass: None,
+            external_sources: BTreeSet::new(),
+            external_wakes: BTreeSet::new(),
         }
+    }
+    fn perf_device_id(&self, local: usize) -> u16 {
+        u16::try_from(self.perf_offset + local).unwrap_or(u16::MAX)
     }
     pub fn inputs_changed(&mut self, device: usize) -> Result<(), String> {
         if device >= self.len() {
@@ -441,8 +664,67 @@ impl Bus {
         self.touch(device);
         Ok(())
     }
+    /// Mark devices whose changes must wake an explicit dependent in another bus.
+    pub fn external_sources(&mut self, sources: impl IntoIterator<Item = usize>) {
+        self.external_sources.extend(sources);
+    }
+    pub(super) fn has_external_wakes(&self) -> bool {
+        !self.external_wakes.is_empty()
+    }
+    /// Sources changed since the last drain, for cross-domain relaying.
+    pub fn take_external_wakes(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.external_wakes)
+            .into_iter()
+            .collect()
+    }
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+    /// Whether device `id` owns the whole access.
+    pub fn window_contains(&self, id: usize, address: u64, size: u8) -> bool {
+        self.window_contains_range(id, address, u64::from(size))
+    }
+    fn window_contains_range(&self, id: usize, address: u64, bytes: u64) -> bool {
+        self.windows.get(id).is_some_and(|window| {
+            window.mappings.iter().any(|mapping| {
+                address >= mapping.base
+                    && address
+                        .checked_add(bytes)
+                        .is_some_and(|end| end <= mapping.base + mapping.size)
+            })
+        })
+    }
+    /// Whether any device owns this whole access.
+    pub fn contains(&self, address: u64, size: u8) -> bool {
+        self.contains_range(address, usize::from(size))
+    }
+    /// Whether any device owns the whole byte range.
+    pub fn contains_range(&self, address: u64, bytes: usize) -> bool {
+        let Ok(bytes) = u64::try_from(bytes) else {
+            return false;
+        };
+        self.pages.get(&(address >> 20)).is_some_and(|pages| {
+            pages[((address >> 12) & 255) as usize]
+                .iter()
+                .copied()
+                .any(|id| self.window_contains_range(id, address, bytes))
+        })
+    }
+    /// Every device mapping's half-open physical extent, sorted.
+    pub(super) fn declared_ranges(&self) -> Vec<(u64, u64)> {
+        let mut ranges = self
+            .windows
+            .iter()
+            .flat_map(|window| window.mappings.iter())
+            .filter_map(|mapping| {
+                mapping
+                    .base
+                    .checked_add(mapping.size)
+                    .map(|end| (mapping.base, end))
+            })
+            .collect::<Vec<_>>();
+        ranges.sort_unstable();
+        ranges
     }
     pub fn continue_refusals(&mut self, enabled: bool) -> Result<(), String> {
         if enabled && self.mode != Mode::Discovery {
@@ -459,7 +741,9 @@ impl Bus {
             model: model.map(Into::into),
             ..Unknown::default()
         });
-        if row.count == 0 {
+        // A clock fault already has the issuing PC, including when a
+        // processor domain cannot observe peer PCs.
+        if row.count == 0 && site.kind != UNCLOCKED_MMIO {
             self.pending_pcs.push(site.clone());
         }
         row.count += 1;
@@ -527,24 +811,95 @@ impl Bus {
             && self
                 .continuation
                 .as_ref()
-                .is_none_or(|stops| stops.borrow().devices.is_empty())
+                .is_none_or(|stops| super::continuation::lock(stops).devices.is_empty())
     }
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn worker_routes(&self, base: u64, bytes: usize) -> Vec<super::parallel_bus::Route> {
+        let end = base.saturating_add(bytes as u64);
+        self.windows
+            .iter()
+            .enumerate()
+            .flat_map(|(id, node)| {
+                node.mappings
+                    .iter()
+                    .filter(move |mapping| mapping.base < end && base < mapping.base + mapping.size)
+                    .map(move |mapping| super::parallel_bus::Route {
+                        mapping: *mapping,
+                        id,
+                        target: node.device.worker.clone(),
+                    })
+            })
+            .collect()
+    }
+
+    /// Keep the whole bus on the board when a clock gate is registered.
+    /// Clock writes and gated accesses then share ordinary dispatch and its
+    /// fault ledger. Worker ports can only serve devices they have borrowed.
+    #[cfg(not(target_os = "emscripten"))]
+    #[must_use]
+    pub(super) fn try_lend_worker_devices(&mut self) -> bool {
+        if self.windows.iter().any(|node| !node.clock_gates.is_empty()) {
+            return false;
+        }
+        for node in self
+            .windows
+            .iter_mut()
+            .filter(|node| !node.mappings.is_empty())
+        {
+            node.device.lend();
+        }
+        true
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn recover_worker_devices(&mut self) -> Vec<usize> {
+        let mut sources = Vec::new();
+        for id in 0..self.windows.len() {
+            let node = &mut self.windows[id];
+            if !node.mappings.is_empty() && node.device.recover() {
+                self.touch(id);
+                if !self.dependents[id].is_empty() {
+                    sources.push(id);
+                }
+                for index in 0..self.dependents[id].len() {
+                    self.touch(self.dependents[id][index]);
+                }
+            }
+        }
+        sources
+    }
+
     /// Published reads that fall inside this CPU's physical MMIO mapping.
     /// Device declarations are relative to their registered windows; return
     /// offsets relative to the requested mapping for the CPU backend.
     pub(super) fn fast_reads(&self, physical_base: u64, bytes: usize) -> Vec<(u64, FastReadValue)> {
+        self.fast_reads_for(physical_base, bytes, false)
+    }
+    pub(super) fn fast_reads_for(
+        &self,
+        physical_base: u64,
+        bytes: usize,
+        windowed: bool,
+    ) -> Vec<(u64, FastReadValue)> {
         let Some(physical_end) = physical_base.checked_add(bytes as u64) else {
             return Vec::new();
         };
         let mut reads = Vec::new();
         for node in &self.windows {
             for mapping in &node.mappings {
+                // Published reads bypass ordinary dispatch and its fault ledger.
+                if node.clock_gate(mapping.base).is_some() {
+                    continue;
+                }
                 let Some(mapping_end) = mapping.base.checked_add(mapping.size) else {
                     continue;
                 };
-                for FastReadWord { offset, value } in
+                let published = if windowed {
+                    node.device.windowed_fast_reads(mapping.base, mapping.size)
+                } else {
                     node.device.fast_reads(mapping.base, mapping.size)
-                {
+                };
+                for FastReadWord { offset, value } in published {
                     let Some(address) = mapping.base.checked_add(offset) else {
                         continue;
                     };
@@ -564,6 +919,39 @@ impl Bus {
             }
         }
         reads.sort_by_key(|(offset, _)| *offset);
+        reads
+    }
+    /// Every published read on this bus, with its absolute physical address.
+    pub(super) fn declared_fast_reads(&self) -> Vec<(u64, FastReadValue)> {
+        let mut reads = Vec::new();
+        for node in &self.windows {
+            for mapping in &node.mappings {
+                if node.clock_gate(mapping.base).is_some() {
+                    continue;
+                }
+                let Some(mapping_end) = mapping.base.checked_add(mapping.size) else {
+                    continue;
+                };
+                for FastReadWord { offset, value } in
+                    node.device.fast_reads(mapping.base, mapping.size)
+                {
+                    let width = value.width();
+                    let (Some(address), Some(end)) = (
+                        mapping.base.checked_add(offset),
+                        mapping
+                            .base
+                            .checked_add(offset)
+                            .and_then(|a| a.checked_add(width)),
+                    ) else {
+                        continue;
+                    };
+                    if offset.is_multiple_of(width) && end <= mapping_end {
+                        reads.push((address, value));
+                    }
+                }
+            }
+        }
+        reads.sort_by_key(|(address, _)| *address);
         reads
     }
     pub fn register(
@@ -603,12 +991,18 @@ impl Bus {
         }
         self.windows.push(Window {
             mappings,
+            #[cfg(target_os = "emscripten")]
             device,
+            #[cfg(not(target_os = "emscripten"))]
+            device: super::parallel_bus::DeviceSlot::new(device, self.measure_accesses),
+            access_cost: Default::default(),
             native_dependencies: vec![],
+            clock_gates: vec![],
         });
         self.dependents.push(vec![]);
         self.dirty.push(false);
         self.visited.push(0);
+        self.pass_deadlines.push((0, None));
         // Each node enters these buffers at most once per refresh/wakeup.
         // Reserve during construction, never in guest-driven device dispatch.
         self.touched
@@ -618,7 +1012,15 @@ impl Bus {
         self.touch(id);
         id
     }
+    /// Mark a node whose model may have changed for the next refresh.
     fn touch(&mut self, id: usize) {
+        self.pass = None;
+        self.mark(id);
+    }
+    fn mark(&mut self, id: usize) {
+        if self.external_sources.contains(&id) {
+            self.external_wakes.insert(id);
+        }
         if !self.dirty[id] {
             self.dirty[id] = true;
             self.touched.push(id);
@@ -753,11 +1155,67 @@ impl Bus {
     /// The register supplied the value at the settled bus tick. Its ordinary
     /// access would still wake dependent devices and refresh their deadlines.
     pub(super) fn finish_published_read(
-        &mut self, host: &mut dyn Host, address: u64, size: u8,
+        &mut self,
+        host: &mut dyn Host,
+        address: u64,
+        size: u8,
     ) -> Result<(), String> {
-        let source = self.window_at(address, size).ok_or("published MMIO mapping disappeared")?;
+        let source = self
+            .window_at(address, size)
+            .ok_or("published MMIO mapping disappeared")?;
+        let sample = self.windows[source]
+            .access_cost
+            .begin(self.measure_accesses);
         self.touch(source);
+        self.windows[source].access_cost.end(sample);
         self.wake_dependents(host, source)
+    }
+    pub(super) fn project_read(
+        &mut self,
+        address: u64,
+        size: u8,
+        at: u64,
+        deadlines: &[Option<u64>],
+    ) -> Option<ProjectedRead> {
+        if !matches!(size, 1 | 2 | 4 | 8) || !self.loop_window() || !self.touched.is_empty() {
+            return None;
+        }
+        let device = self.window_at(address, size)?;
+        let node = &self.windows[device];
+        if node.clock_gate(address).is_some() {
+            return None;
+        }
+        let value = node.device.read_without_advance(address, size, at)?;
+        // The ordinary read would wake each direct dependent. The proposed
+        // read can do that cheaply only when none is due and its published
+        // deadline would not change at this precise tick.
+        let device_limit = self.windows[device]
+            .device
+            .projected_value_until(address, size);
+        let mut valid_before = device_limit.map_or(at, |validity| {
+            validity
+                .before
+                .min(validity.countdown_expiry.unwrap_or(u64::MAX))
+        });
+        for &dependent in &self.dependents[device] {
+            let deadline = self.deadline(dependent, at);
+            if deadline != deadlines[dependent] || deadline.is_some_and(|due| due <= at) {
+                return None;
+            }
+            if !self.windows[dependent].device.future_deadline_is_stable() {
+                valid_before = at;
+            } else if let Some(deadline) = deadline {
+                valid_before = valid_before.min(deadline);
+            }
+        }
+        self.remember_quiet_reads(device, 1);
+        let mask = u64::MAX >> (64 - u32::from(size) * 8);
+        Some(ProjectedRead {
+            value: value & mask,
+            device,
+            valid_before,
+            model_validity: device_limit,
+        })
     }
     /// Whether repeated reads of this register in a poll loop may be left
     /// out (`Device::poll_stable`). Never while accesses are logged or outside
@@ -765,20 +1223,42 @@ impl Bus {
     pub fn poll_stable(&self, address: u64, size: u8) -> bool {
         self.transactions.is_none()
             && self.mode == Mode::Strict
-            && self
-                .window_at(address, size)
-                .is_some_and(|id| self.windows[id].device.poll_stable(address, size))
+            && self.window_at(address, size).is_some_and(|id| {
+                let node = &self.windows[id];
+                node.clock_gate(address).is_none() && node.device.poll_stable(address, size)
+            })
     }
     /// The model that answers an access, as `dispatch` finds it.
+    /// The device whose window answers every read of the 4 KiB page at
+    /// `page` and offers it for execution (`ExecuteInPlace`), with its epoch.
+    pub fn execute_in_place(&self, page: u64) -> Option<(usize, u64)> {
+        let id = self.window_at(page, 4)?;
+        if self.windows[id].clock_gate(page).is_some() {
+            return None;
+        }
+        self.windows[id]
+            .mappings
+            .iter()
+            .any(|m| page >= m.base && page + 0x1000 <= m.base + m.size)
+            .then_some(())?;
+        Some((id, self.execute_in_place_epoch(id)?))
+    }
+    /// The current epoch of an execute-in-place device.
+    pub fn execute_in_place_epoch(&self, id: usize) -> Option<u64> {
+        Some(self.windows.get(id)?.device.execute_in_place()?.epoch())
+    }
     fn window_at(&self, address: u64, size: u8) -> Option<usize> {
         let end = address.checked_add(size as u64)?;
         self.pages.get(&(address >> 20)).and_then(|pages| {
-            pages[((address >> 12) & 255) as usize].iter().copied().find(|&id| {
-                self.windows[id]
-                    .mappings
-                    .iter()
-                    .any(|m| address >= m.base && end <= m.base + m.size)
-            })
+            pages[((address >> 12) & 255) as usize]
+                .iter()
+                .copied()
+                .find(|&id| {
+                    self.windows[id]
+                        .mappings
+                        .iter()
+                        .any(|m| address >= m.base && end <= m.base + m.size)
+                })
         })
     }
     /// A poll loop fast-forward left `count` reads of a `poll_stable`
@@ -790,14 +1270,19 @@ impl Bus {
         let Some(source) = self.window_at(address, size) else {
             return;
         };
-        if count == 0 {
+        self.remember_quiet_reads(source, count);
+    }
+    pub(super) fn remember_quiet_reads(&mut self, source: usize, count: u64) {
+        if count == 0 || self.dependents[source].is_empty() {
             return;
         }
+        self.wake_queue.clear();
         let (generation, wrapped) = self.wake_generation.overflowing_add(count);
         self.wake_generation = generation;
         if wrapped || generation == 0 {
             // The pass that wraps clears every mark and starts again at one.
             self.visited.fill(0);
+            self.pass_deadlines.fill((0, None));
             self.wake_generation = generation.wrapping_add(1);
         }
         self.visited[source] = self.wake_generation;
@@ -836,6 +1321,41 @@ impl Bus {
                     })
                 })
         });
+        let sample = index.and_then(|id| self.windows[id].access_cost.begin(self.measure_accesses));
+        if let Some(id) = index
+            && let Some(gate) = self.windows[id].clock_gate(address)
+            && !self.windows[id]
+                .device
+                .mmio_clock_ready(gate.mapping.base, host.now())
+        {
+            let stall = gate.stall;
+            let model = self.windows[id].device.name();
+            let message = format!("{} is unclocked", gate.block);
+            self.windows[id].access_cost.end(sample);
+            self.record_frontier(
+                host.now(),
+                Site {
+                    kind: UNCLOCKED_MMIO.into(),
+                    device: Some(id),
+                    phase: if value.is_some() { "write" } else { "read" }.into(),
+                    cpu: Some(cpu),
+                    pc,
+                    address: Some(address),
+                    size: Some(size),
+                    write: Some(value.is_some()),
+                    value: value.map(|value| value & mask),
+                    message: message.clone(),
+                },
+                Some(model),
+            );
+            return if stall {
+                Err(format!(
+                    "{message}: CPU{cpu} stalled at PC={pc:#x} accessing {address:#x}"
+                ))
+            } else {
+                Ok(0)
+            };
+        }
         let mut supported = false;
         let mut reason = None;
         let mut continuation = None;
@@ -844,20 +1364,23 @@ impl Bus {
             if self.mode == Mode::Strict
                 && value.is_none()
                 && let Some(result) =
-                    self.windows[id].device.read_without_advance(address, size, host.now())
+                    self.windows[id]
+                        .device
+                        .read_without_advance(address, size, host.now())
             {
                 let started = fujimod_perf::device(
-                    u16::try_from(id).unwrap_or(u16::MAX),
+                    self.perf_device_id(id),
                     self.windows[id].device.name(),
                     fujimod_perf::DevicePhase::AdvanceRead,
                 );
                 drop(started);
+                self.windows[id].access_cost.end(sample);
                 self.wake_dependents(host, id)?;
                 return Ok(result & mask);
             }
             let publication = self.publication_before(id);
             let started = fujimod_perf::device(
-                u16::try_from(id).unwrap_or(u16::MAX),
+                self.perf_device_id(id),
                 self.windows[id].device.name(),
                 if value.is_some() {
                     fujimod_perf::DevicePhase::AdvanceWrite
@@ -913,6 +1436,7 @@ impl Bus {
                 Ok(supported)
             })();
             drop(started);
+            self.windows[id].access_cost.end(sample);
             self.publication_after(id, publication);
             supported = match outcome {
                 Ok(supported) => supported,
@@ -1003,7 +1527,7 @@ impl Bus {
             .deadline(device, host.now())
             .is_some_and(|t| t <= host.now());
         let started = fujimod_perf::device(
-            u16::try_from(device).unwrap_or(u16::MAX),
+            self.perf_device_id(device),
             self.windows[device].device.name(),
             if token.is_some() {
                 fujimod_perf::DevicePhase::Event
@@ -1044,15 +1568,13 @@ impl Bus {
                     value: token,
                     message: String::new(),
                 },
-                outcome
-                    .err()
-                    .unwrap_or_else(|| {
-                        format!(
-                            "device event is unmodeled in {} (token {token:?}): {}",
-                            self.windows[device].device.name(),
-                            detail.as_deref().unwrap_or("no reason given")
-                        )
-                    }),
+                outcome.err().unwrap_or_else(|| {
+                    format!(
+                        "device event is unmodeled in {} (token {token:?}): {}",
+                        self.windows[device].device.name(),
+                        detail.as_deref().unwrap_or("no reason given")
+                    )
+                }),
             )?;
             return Ok(());
         }
@@ -1080,6 +1602,7 @@ impl Bus {
         Ok(())
     }
     pub fn take_host_requests(&mut self) -> Vec<(usize, HostRequest)> {
+        self.pass = None;
         self.windows
             .iter_mut()
             .enumerate()
@@ -1126,15 +1649,81 @@ impl Bus {
         }
         self.wake_dependents(host, device)
     }
-    fn wake_dependents(&mut self, host: &mut dyn Host, source: usize) -> Result<(), String> {
+    /// A dependent on this bus was woken by a device on another bus.
+    pub(super) fn wake_external_dependent(
+        &mut self,
+        host: &mut dyn Host,
+        device: usize,
+    ) -> Result<(), String> {
+        if device >= self.len() {
+            return Err("external dependency targets absent device".into());
+        }
+        self.touch(device);
+        if self
+            .deadline(device, host.now())
+            .is_some_and(|at| at <= host.now())
+        {
+            self.advance_dependency(host, device)?;
+        }
+        self.wake_dependents(host, device)
+    }
+    fn advance_dependency(&mut self, host: &mut dyn Host, id: usize) -> Result<bool, String> {
+        let mut cx = Cx::new(host, usize::MAX, 0, id);
+        let started = fujimod_perf::device(
+            self.perf_device_id(id),
+            self.windows[id].device.name(),
+            fujimod_perf::DevicePhase::Dependency,
+        );
+        self.windows[id].device.advance(&mut cx);
+        if !cx.take_posted_writes().is_empty() {
+            cx.fail("a dependency wakeup cannot issue bus-master MMIO writes");
+        }
+        let outcome = Self::outcome(&mut cx);
+        drop(cx);
+        drop(started);
+        if outcome != Ok(true) {
+            self.skip_refusal(
+                host.now(),
+                Site {
+                    kind: "".into(),
+                    device: Some(id),
+                    phase: "dependency".into(),
+                    cpu: None,
+                    pc: 0,
+                    address: None,
+                    size: None,
+                    write: None,
+                    value: None,
+                    message: String::new(),
+                },
+                outcome
+                    .err()
+                    .unwrap_or_else(|| "dependent device effect is unmodeled".into()),
+            )?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+    pub(super) fn wake_dependents(
+        &mut self,
+        host: &mut dyn Host,
+        source: usize,
+    ) -> Result<(), String> {
+        if self.dependents[source].is_empty() {
+            return Ok(());
+        }
+        self.pass = None;
         self.wake_queue.clear();
         self.wake_generation = self.wake_generation.wrapping_add(1);
         if self.wake_generation == 0 {
             self.visited.fill(0);
+            self.pass_deadlines.fill((0, None));
             self.wake_generation = 1;
         }
         self.wake_queue.push(source);
         self.visited[source] = self.wake_generation;
+        let now = host.now();
+        let mut quiet = true;
         while let Some(source) = self.wake_queue.pop() {
             for index in 0..self.dependents[source].len() {
                 let id = self.dependents[source][index];
@@ -1142,48 +1731,21 @@ impl Bus {
                     continue;
                 }
                 self.visited[id] = self.wake_generation;
-                self.touch(id);
-                if self
-                    .deadline(id, host.now())
-                    .is_some_and(|t| t <= host.now())
-                {
-                    let mut cx = Cx::new(host, usize::MAX, 0, id);
-                    let started = fujimod_perf::device(
-                        u16::try_from(id).unwrap_or(u16::MAX),
-                        self.windows[id].device.name(),
-                        fujimod_perf::DevicePhase::Dependency,
-                    );
-                    self.windows[id].device.advance(&mut cx);
-                    if !cx.take_posted_writes().is_empty() {
-                        cx.fail("a dependency wakeup cannot issue bus-master MMIO writes");
-                    }
-                    let outcome = Self::outcome(&mut cx);
-                    drop(cx);
-                    drop(started);
-                    if outcome != Ok(true) {
-                        self.skip_refusal(
-                            host.now(),
-                            Site {
-                                kind: "".into(),
-                                device: Some(id),
-                                phase: "dependency".into(),
-                                cpu: None,
-                                pc: 0,
-                                address: None,
-                                size: None,
-                                write: None,
-                                value: None,
-                                message: String::new(),
-                            },
-                            outcome
-                                .err()
-                                .unwrap_or_else(|| "dependent device effect is unmodeled".into()),
-                        )?;
+                self.mark(id);
+                let deadline = self.deadline(id, host.now());
+                if !deadline.is_some_and(|t| t <= host.now()) {
+                    self.pass_deadlines[id] = (self.wake_generation, deadline);
+                } else {
+                    quiet = false;
+                    if !self.advance_dependency(host, id)? {
                         continue;
                     }
                     self.wake_queue.push(id);
                 }
             }
+        }
+        if quiet && host.now() == now {
+            self.pass = Some((self.wake_generation, now));
         }
         Ok(())
     }
@@ -1193,25 +1755,56 @@ impl Bus {
     ) -> impl Iterator<Item = (usize, Option<u64>)> + '_ {
         // Stable node order retains deadline insertion order for simultaneous
         // changes, independent of which access first marked a node dirty.
-        self.touched.sort_unstable();
+        if self.touched.len() * 4 >= self.dirty.len() {
+            // A wake of many dependents (XP4 boards make every model depend on
+            // every other) marks most nodes: collect the marks in node order
+            // with one pass over the flags instead of sorting them.
+            self.touched.clear();
+            let dirty = &self.dirty;
+            self.touched
+                .extend((0..dirty.len()).filter(|&id| dirty[id]));
+        } else {
+            self.touched.sort_unstable();
+        }
+        let pass = self
+            .pass
+            .take()
+            .filter(|&(generation, at)| generation == self.wake_generation && at == now)
+            .map(|(generation, _)| generation);
         let Self {
             touched,
             dirty,
             windows,
             skipped_deadlines,
+            pass_deadlines,
             ..
         } = self;
         touched.drain(..).map(move |id| {
             dirty[id] = false;
-            let deadline = windows[id]
-                .device
-                .next_deadline(now)
-                .filter(|at| *at > now || skipped_deadlines.get(&id) != Some(at));
+            let current = || {
+                windows[id]
+                    .device
+                    .next_deadline(now)
+                    .filter(|at| *at > now || skipped_deadlines.get(&id) != Some(at))
+            };
+            let deadline = match pass {
+                Some(generation) if pass_deadlines[id].0 == generation => {
+                    let checked = pass_deadlines[id].1;
+                    debug_assert_eq!(
+                        checked,
+                        current(),
+                        "wake pass deadline of node {id} went stale"
+                    );
+                    checked
+                }
+                _ => current(),
+            };
             (id, deadline)
         })
     }
     pub fn set_scene(&mut self, input: &Value) -> Result<(), String> {
         let mut consumed = false;
+        self.pass = None;
         for (id, w) in self.windows.iter_mut().enumerate() {
             if w.device.set_scene(input)? {
                 consumed = true;
@@ -1232,12 +1825,19 @@ impl Bus {
             value["state"] = w.device.save();
             value
         }).collect();
-        self.state_with_devices(Value::Array(devices))
+        let mut state = self.observation();
+        state["devices"] = Value::Array(devices);
+        state
     }
-    fn state_with_devices(&self, devices: Value) -> Value {
+    pub(super) fn clock_faults(&self) -> Vec<Value> {
+        self.frontier(Some(UNCLOCKED_MMIO))
+    }
+
+    fn frontier(&self, kind: Option<&str>) -> Vec<Value> {
         let mut frontier = self
             .unknown
             .iter()
+            .filter(|(site, _)| kind.is_none_or(|kind| site.kind == kind))
             .map(|(site, r)| {
                 json!({
                     "first":r.first,"count":r.count,"tick":r.tick,"pcs":r.pcs,"model":r.model,
@@ -1248,13 +1848,16 @@ impl Bus {
             })
             .collect::<Vec<_>>();
         frontier.sort_by_key(|r| r["first"].as_u64().unwrap());
-        let mut state = json!({"mode":self.mode.name(),
+        frontier
+    }
+
+    pub(super) fn observation(&self) -> Value {
+        json!({"mode":self.mode.name(),
             "unmodeled":self.unknown.iter().filter(|(site,_)|site.kind=="unmodeled-mmio").map(|(site,r)|json!({"address":site.address,"pc":site.pc,"reads":r.reads,"writes":r.writes,"sizes":r.sizes,"cpus":r.cpus,"values":r.values,"values_omitted":r.values_omitted,"reasons":r.reasons})).collect::<Vec<_>>(),"discovery_shadow":self.shadow.iter().collect::<Vec<_>>(),
-            "continue_refusals":self.continue_refusals,"frontier":frontier});
-        state["devices"] = devices;
-        state
+            "continue_refusals":self.continue_refusals,"frontier":self.frontier(None)})
     }
     pub fn finish(&mut self) -> Result<(), String> {
+        self.pass = None;
         for w in &mut self.windows {
             w.device.finish()?;
         }
@@ -1309,6 +1912,107 @@ mod tests {
         }
     }
     #[test]
+    fn refresh_after_a_wake_pass_reports_current_deadlines_in_node_order() {
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        // Dependents read their deadline from a port they share with the
+        // source, as XP4 models do; the source's writes move it.
+        struct Shared(Arc<AtomicU64>, u64);
+        impl Device for Shared {
+            fn name(&self) -> &'static str {
+                "shared-port"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+                self.0.store(value, Relaxed);
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                (self.1 != 0).then(|| self.0.load(Relaxed) + self.1)
+            }
+        }
+        let port = Arc::new(AtomicU64::new(100));
+        let mut bus = Bus::new(Mode::Strict);
+        let ids: Vec<usize> = (0..6u64)
+            .map(|n| {
+                bus.register(0x1000 * (n + 1), 4, Box::new(Shared(port.clone(), n)))
+                    .unwrap()
+            })
+            .collect();
+        for &device in &ids {
+            let sources = ids.iter().copied().filter(|&s| s != device).collect();
+            bus.native_dependencies(device, sources).unwrap();
+        }
+        let expect = |port: u64| -> Vec<(usize, Option<u64>)> {
+            ids.iter()
+                .map(|&id| (id, (id != 0).then_some(port + id as u64)))
+                .collect()
+        };
+        let _ = bus.changed_deadlines(7).count();
+        let mut host = Services;
+        // A read wakes every other model; the refresh reports what the pass
+        // found, in node order.
+        bus.access(&mut host, 0, 0, 0x3000, 4, None).unwrap();
+        assert_eq!(bus.changed_deadlines(7).collect::<Vec<_>>(), expect(100));
+        // A write through the source moves every dependent's deadline.
+        bus.access(&mut host, 0, 0, 0x1000, 4, Some(200)).unwrap();
+        assert_eq!(bus.changed_deadlines(7).collect::<Vec<_>>(), expect(200));
+        // A change after the pass (here an input to one model) makes the
+        // refresh ask every touched model again.
+        bus.access(&mut host, 0, 0, 0x2000, 4, None).unwrap();
+        port.store(300, Relaxed);
+        bus.inputs_changed(ids[1]).unwrap();
+        assert_eq!(bus.changed_deadlines(7).collect::<Vec<_>>(), expect(300));
+        // So does a pass at another tick.
+        bus.access(&mut host, 0, 0, 0x2000, 4, None).unwrap();
+        port.store(400, Relaxed);
+        assert_eq!(bus.changed_deadlines(8).collect::<Vec<_>>(), expect(400));
+    }
+    #[test]
+    fn projected_read_declines_when_it_would_change_a_dependency_deadline() {
+        struct Probe(bool);
+        impl Device for Probe {
+            fn name(&self) -> &'static str {
+                "projected-deadline-probe"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                7
+            }
+            fn read_without_advance(&self, _: u64, _: u8, _: u64) -> Option<u64> {
+                (!self.0).then_some(7)
+            }
+            fn projected_value_until(
+                &self,
+                _: u64,
+                _: u8,
+            ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
+                (!self.0).then_some(fujimod_emulator_devices::bus::ReadValidity {
+                    before: 200,
+                    countdown_expiry: None,
+                })
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+            fn next_deadline(&self, now: u64) -> Option<u64> {
+                self.0.then_some(100 + now)
+            }
+        }
+
+        let mut bus = Bus::new(Mode::Strict);
+        let source = bus.register(0x1000, 4, Box::new(Probe(false))).unwrap();
+        let dependent = bus.register(0x2000, 4, Box::new(Probe(true))).unwrap();
+        bus.native_dependencies(dependent, vec![source]).unwrap();
+        let _ = bus.changed_deadlines(0).count();
+        let before = bus.wake_generation;
+        let read = bus.project_read(0x1000, 4, 0, &[None, Some(100)]).unwrap();
+        assert_eq!((read.value, read.valid_before), (7, 0));
+        assert_eq!(bus.wake_generation, before + 1);
+        assert_eq!(bus.visited, [before + 1; 2]);
+        assert!(bus.touched.is_empty());
+        assert!(bus.project_read(0x1000, 4, 1, &[None, Some(100)]).is_none());
+        assert_eq!(bus.wake_generation, before + 1);
+        assert!(bus.touched.is_empty());
+    }
+    #[test]
     fn state_capture_uses_complete_device_state_without_building_diagnostic_summaries() {
         struct Complete;
         impl Device for Complete {
@@ -1318,7 +2022,9 @@ mod tests {
             fn save(&self) -> Value {
                 panic!("discarded diagnostic allocation")
             }
-            fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+            fn checkpoint(
+                &self,
+            ) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
                 fujimod_emulator_devices::checkpoint::Checkpoint::encode(
                     "complete",
                     &json!({"payload":[1,2,3],"pending":7}),
@@ -1365,6 +2071,72 @@ mod tests {
         assert!(bus.state_capture().unwrap_err().contains("incomplete"));
     }
 
+    #[test]
+    fn graph_domains_partition_devices_and_keep_cross_domain_dependencies() {
+        struct Sink;
+        impl Device for Sink {
+            fn name(&self) -> &'static str {
+                "sink"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+        }
+        let mut graph = fujimod_emulator_devices::graph::DeviceGraph::new();
+        let encoder = graph.attach(Box::new(Sink));
+        let gpio = graph.register(0x1000, 0x10, Box::new(Sink)).unwrap();
+        graph.register(0x2000, 0x10, Box::new(Register(7))).unwrap();
+        graph.assign_domain(0x1000, 0x10, "m4").unwrap();
+        graph.depend_on(gpio, vec![encoder]).unwrap();
+        let buses = Bus::from_graph(Mode::Strict, graph).unwrap();
+        assert_eq!(buses.shared.len(), 2);
+        assert_eq!(buses.domains["m4"].len(), 1);
+        assert_eq!(buses.shared.perf_device_id(0), 0);
+        assert_eq!(buses.shared.perf_device_id(1), 1);
+        assert_eq!(buses.domains["m4"].perf_device_id(0), 2);
+        assert_eq!(
+            buses.slots,
+            [
+                DeviceSlot {
+                    domain: None,
+                    device: 0,
+                },
+                DeviceSlot {
+                    domain: Some("m4".into()),
+                    device: 0,
+                },
+                DeviceSlot {
+                    domain: None,
+                    device: 1,
+                },
+            ]
+        );
+        // The encoder's wake of the domain GPIO is a link, not a dropped
+        // dependency, and the shared bus records that it owes the relay.
+        assert_eq!(
+            buses.links,
+            [BusLink {
+                source: DeviceSlot {
+                    domain: None,
+                    device: 0,
+                },
+                dependent: DeviceSlot {
+                    domain: Some("m4".into()),
+                    device: 0,
+                },
+            }]
+        );
+        let (mut shared, seed, slots) = crate::board::domain::seed("m4", buses).unwrap();
+        assert_eq!(slots.len(), 3);
+        let seed = seed.expect("the graph selects the m4 domain");
+        assert_eq!(seed.device_count(), 1);
+        shared.inputs_changed(0).unwrap();
+        assert_eq!(shared.take_external_wakes(), [0]);
+        assert!(shared.contains(0x2000, 4));
+        assert!(!shared.contains(0x1000, 4));
+    }
+
     struct Register(u64);
     impl Device for Register {
         fn name(&self) -> &'static str {
@@ -1376,6 +2148,37 @@ mod tests {
         fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
             self.0 = value;
         }
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    #[test]
+    fn worker_device_loan_keeps_clock_gated_buses_on_the_board() {
+        use fujimod_emulator_devices::graph::DeviceGraph;
+
+        let mut graph = DeviceGraph::new();
+        let gated = graph.register(0x1000, 4, Box::new(Register(7))).unwrap();
+        graph.register(0x2000, 4, Box::new(Register(0))).unwrap();
+        graph
+            .gate_mmio(
+                gated,
+                ClockGate {
+                    block: "test register".into(),
+                    mapping: Mapping {
+                        base: 0x1000,
+                        size: 4,
+                    },
+                    stall: true,
+                },
+            )
+            .unwrap();
+        let mut bus = Bus::from_graph_one_bus(Mode::Strict, graph).unwrap();
+
+        assert!(!bus.try_lend_worker_devices());
+        assert!(
+            bus.windows
+                .iter()
+                .all(|window| window.device.board.is_some())
+        );
     }
 
     /// A bus master that, on any write, queues two writes to another window.
@@ -1399,14 +2202,19 @@ mod tests {
         bus.register(0x1000, 4, Box::new(Master)).unwrap();
         let target = bus.register(0x2000, 4, Box::new(Register(0))).unwrap();
         bus.observe_transactions(Some(8));
-        bus.access(&mut Services, 0, 0x40, 0x1000, 4, Some(5)).unwrap();
+        bus.access(&mut Services, 0, 0x40, 0x1000, 4, Some(5))
+            .unwrap();
         assert_eq!(bus.device::<Register>(target).unwrap().0, 6);
         let (rows, _) = bus.transactions();
         let order: Vec<_> = rows.iter().map(|t| (t.cpu, t.address, t.value)).collect();
         // The nested writes complete before the causing access is logged.
         assert_eq!(
             order,
-            [(usize::MAX, 0x2000, 5), (usize::MAX, 0x2000, 6), (0, 0x1000, 5)]
+            [
+                (usize::MAX, 0x2000, 5),
+                (usize::MAX, 0x2000, 6),
+                (0, 0x1000, 5)
+            ]
         );
     }
 
@@ -1537,6 +2345,8 @@ mod tests {
     fn device_dispatch_observations_never_enter_guest_or_device_state() {
         let mut plain = Bus::new(Mode::Strict);
         let mut observed = Bus::new(Mode::Strict);
+        plain.measure_accesses = false;
+        observed.measure_accesses = true;
         for bus in [&mut plain, &mut observed] {
             bus.register(0x1000, 4, Box::new(Register(5))).unwrap();
         }
@@ -1547,6 +2357,19 @@ mod tests {
             );
             assert_eq!(plain.state(), observed.state());
         }
+        observed
+            .finish_published_read(&mut Services, 0x1000, 4)
+            .unwrap();
+        plain
+            .finish_published_read(&mut Services, 0x1000, 4)
+            .unwrap();
+        assert_eq!(plain.state(), observed.state());
+        assert!(plain.device_costs(None).is_empty());
+        let report = observed.device_costs(None);
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].base, Some(0x1000));
+        assert_eq!(report[0].accesses, 4);
+        assert_eq!(report[0].samples, 1);
     }
 
     #[test]
@@ -1701,7 +2524,7 @@ mod tests {
                 Box::new(Register(11)),
             )
             .unwrap();
-        let mut bus = Bus::from_graph(Mode::Strict, graph).unwrap();
+        let mut bus = Bus::from_graph(Mode::Strict, graph).unwrap().shared;
         assert_eq!(bus.len(), 1);
         assert_eq!(bus.pages[&0][1], vec![0]);
         bus.access(&mut Services, 0, 0, 0x1010, 4, Some(22))

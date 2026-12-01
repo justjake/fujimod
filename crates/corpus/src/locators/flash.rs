@@ -132,25 +132,69 @@ impl<L: Lookup> Locator<'_, L> {
         limit: u64,
         verify: impl Fn(&Routine) -> bool,
         name: &str,
+        reader: &Routine,
     ) -> Result<Routine> {
-        one(self.small_routines(limit, verify), name)
+        one(
+            self.beside(reader, self.small_routines(limit, verify))?,
+            name,
+        )
+    }
+    /// Of several routines found by shape, the one in the located reader's mapped region.
+    ///
+    /// An update can hold the same driver in more than one program. GFX100RF 1.12 and 1.14
+    /// carry it in the stream mapped at 0x881000, which also holds the string
+    /// `recovery_update`, and again in the stream mapped at 0x11c1000: in 1.14 the device
+    /// selector's shape matches at 0x90a99c and at 0x14752cc. Each stream is one mapped region
+    /// of the unit and regions do not overlap, so the candidate in the region that holds the
+    /// verified reader belongs to the reader's driver.
+    ///
+    /// Only that case selects. No candidate or more than one in the reader's region, or a
+    /// reader that no region holds, returns the candidates unchanged, and the caller refuses
+    /// them as ambiguous. Position in memory decides nothing.
+    fn beside(&self, reader: &Routine, routines: Vec<Routine>) -> Result<Vec<Routine>> {
+        if routines.len() < 2 {
+            return Ok(routines);
+        }
+        let regions: Vec<(u64, u64)> = self
+            .index
+            .units(self.firmware, Some(&self.unit))
+            .map_err(|e| e.to_string())?
+            .iter()
+            .flat_map(|unit| unit.regions.iter())
+            .map(|region| (region.address, region.address + region.bytes.len() as u64))
+            .collect();
+        let region_of = |routine: &Routine| {
+            regions
+                .iter()
+                .position(|region| (region.0..region.1).contains(&routine.header.key.address))
+        };
+        let Some(region) = region_of(reader) else {
+            return Ok(routines);
+        };
+        let beside = |routine: &Routine| region_of(routine) == Some(region);
+        if routines.iter().filter(|routine| beside(routine)).count() != 1 {
+            return Ok(routines);
+        }
+        Ok(routines.into_iter().filter(beside).collect())
     }
     /// The routine nominated by `name`, or, when no function in this unit
     /// carries that name, the unique small routine accepted by `verify`. A
     /// nominated routine that fails `verify` is an error, not a reason to
-    /// search by shape.
+    /// search by shape. Several routines of that shape are told apart only by
+    /// the mapped region of `reader`, the flash reader already located.
     fn named_or_small(
         &self,
         name: &str,
         limit: u64,
         verify: impl Fn(&Routine) -> bool,
+        reader: &Routine,
     ) -> Result<Routine> {
         let nominated = self
             .index
             .find(Some(name), None, Some(self.firmware), Some(&self.unit))
             .map_err(|e| e.to_string())?;
         if nominated.is_empty() {
-            self.small_routine(limit, verify, name)
+            self.small_routine(limit, verify, name, reader)
         } else {
             self.named(name, verify)
         }
@@ -224,15 +268,33 @@ fn loads(routine: &Routine) -> Vec<(usize, u64)> {
     found
 }
 
-/// Locate a stock flash reader for one processor family. `jedec_id` is the
-/// installed hardware identity, verified against the driver's supported-device
-/// table. It is not selected arbitrarily from the list of supported NOR chips.
+/// The installed serial flash as its catalog part record declares it: the
+/// JEDEC identity and the technology (`serial-nor-flash` or
+/// `serial-nand-flash`, the part's interface kind).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct InstalledFlash {
+    pub jedec_id: u32,
+    pub technology: FlashTechnology,
+}
+
+/// Serial flash technology, named as the part records' interface kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FlashTechnology {
+    SerialNorFlash,
+    SerialNandFlash,
+}
+
+/// Locate a stock flash reader for one processor family. `installed` is the
+/// installed hardware from its part record; its identity is verified against
+/// the driver's supported-device table. It is not selected arbitrarily from the
+/// list of supported NOR chips.
 /// `image_origin` and `control_offset` come from the decoded update packaging.
 pub fn flash<L: Lookup>(
     index: &L,
     firmware: &str,
     processor: &str,
-    jedec_id: Option<u32>,
+    installed: Option<InstalledFlash>,
     image_origin: u64,
     control_offset: u64,
 ) -> Result<Value> {
@@ -240,7 +302,7 @@ pub fn flash<L: Lookup>(
         index,
         firmware,
         processor,
-        jedec_id,
+        installed,
         image_origin,
         control_offset,
         false,
@@ -268,11 +330,12 @@ fn flash_with_route<L: Lookup>(
     index: &L,
     firmware: &str,
     processor: &str,
-    jedec_id: Option<u32>,
+    installed: Option<InstalledFlash>,
     image_origin: u64,
     control_offset: u64,
     mapped_only: bool,
 ) -> Result<Value> {
+    let jedec_id = installed.map(|flash| flash.jedec_id);
     if processor == "xp4" {
         return xp4_flash(index, firmware, image_origin);
     }
@@ -306,7 +369,7 @@ fn flash_with_route<L: Lookup>(
         unnamed_reader(&locator, is_reader)?
     };
     let request = one(locator.calls(&reader)?, "read request")?;
-    flash_window_address(&locator)?;
+    flash_window_address(&locator, &reader)?;
     if !request.has("mov", "x0, #0xf8000000")
         || !request.has("mov", "w0, #0x7ffffff")
         || !request.has("movk", "w0, #0x7766, lsl #16")
@@ -352,17 +415,19 @@ fn flash_with_route<L: Lookup>(
         "destination cache maintenance",
     )?;
     let mixed = dispatcher.has("tst", "x0, #0x3f");
-    let nand = selected_nand(mixed, jedec_id)?;
+    // The mapped E1 window is memory-mapped serial NOR; it names no installed part.
+    let nand = !mapped_only && selected_nand(mixed, installed)?;
     let mut ranges = vec![
         reader.span("flash_read"),
         request.span("flash read request"),
         dispatcher.span("flash read dispatcher"),
-        dma.span(if mixed { "mixed NOR/NAND DMA reader" } else { dma_shape.range_name() }),
+        dma.span(if mixed {
+            "mixed NOR/NAND DMA reader"
+        } else {
+            dma_shape.range_name()
+        }),
     ];
     if mapped_only {
-        if nand {
-            return Err("mapped E1 metadata requires a serial NOR reader graph".into());
-        }
         ranges.push(cache.span("destination cache maintenance"));
         return Ok(json!({
             "device":{"kind":"serial-nor"},
@@ -462,8 +527,12 @@ fn flash_with_route<L: Lookup>(
         let is_selector = |r: &Routine| r.has("add", "x3, x3, #0x20") && r.has("cmp", "w2, #5");
         // A firmware can carry a borrowed `flash_read` name without one for
         // the selector, so the selector's own name decides the search.
-        let selector =
-            locator.named_or_small("flash_select_supported_jedec_id", 0x60, is_selector)?;
+        let selector = locator.named_or_small(
+            "flash_select_supported_jedec_id",
+            0x60,
+            is_selector,
+            &reader,
+        )?;
         let hits = index
             .select(
                 Some(firmware),
@@ -512,19 +581,39 @@ fn flash_with_route<L: Lookup>(
         ranges.push(cache.span("destination cache maintenance"));
         if mixed {
             let identity = locator.named("flash_read_jedec_signature", |r| {
-                r.code.len() == 7 && r.code[0].mnemonic == "adrp"
-                    && r.code[1].mnemonic == "add" && r.code[2].mnemonic == "ldrh"
-                    && r.has("strb", "w3, [x0]") && r.has("strb", "w0, [x1]")
-                    && r.code[4].mnemonic == "ldr" && r.code[4].operands.starts_with("w0,")
+                r.code.len() == 7
+                    && r.code[0].mnemonic == "adrp"
+                    && r.code[1].mnemonic == "add"
+                    && r.code[2].mnemonic == "ldrh"
+                    && r.has("strb", "w3, [x0]")
+                    && r.has("strb", "w0, [x1]")
+                    && r.code[4].mnemonic == "ldr"
+                    && r.code[4].operands.starts_with("w0,")
                     && r.code[6].mnemonic == "ret"
             })?;
-            let address = one(loads(&identity).into_iter().map(|(_, a)| a).collect(), "installed flash identity")?;
+            let address = one(
+                loads(&identity).into_iter().map(|(_, a)| a).collect(),
+                "installed flash identity",
+            )?;
             checks.push(json!({"name":"installed NOR JEDEC identity","address":address,"size":4,"value":id}));
             ranges.push(identity.span("installed flash identity reader"));
-            let aligned = one(locator.calls(&dispatcher)?.into_iter().filter(|r| {
-                r.code.iter().any(|i| i.mnemonic == "ands" && i.operands.ends_with(", #0x3f"))
-                    && locator.calls(r).is_ok_and(|calls| calls.iter().any(|c| c.header.key.address == dma.header.key.address))
-            }).collect(), "aligned NOR dispatcher")?;
+            let aligned = one(
+                locator
+                    .calls(&dispatcher)?
+                    .into_iter()
+                    .filter(|r| {
+                        r.code
+                            .iter()
+                            .any(|i| i.mnemonic == "ands" && i.operands.ends_with(", #0x3f"))
+                            && locator.calls(r).is_ok_and(|calls| {
+                                calls
+                                    .iter()
+                                    .any(|c| c.header.key.address == dma.header.key.address)
+                            })
+                    })
+                    .collect(),
+                "aligned NOR dispatcher",
+            )?;
             ranges.push(aligned.span("aligned NOR dispatcher"));
         }
         let calls = locator.calls(if mixed { &dispatcher } else { &request })?;
@@ -607,12 +696,15 @@ impl DmaShape {
 }
 
 /// A driver may contain both technologies; reachable NAND instructions do not
-/// identify the installed chip. Selection requires the checked device identity.
-fn selected_nand(has_nand_path: bool, jedec_id: Option<u32>) -> Result<bool> {
-    match jedec_id {
-        Some(0xefdc21) if has_nand_path => Ok(true),
-        Some(id) if nor_part_name(id).is_some() => Ok(false),
-        Some(id) => Err(format!("{id:06x}: installed flash technology is not established")),
+/// identify the installed chip. The installed part record's technology selects
+/// the path, and a NAND part needs a driver with a NAND path.
+fn selected_nand(has_nand_path: bool, installed: Option<InstalledFlash>) -> Result<bool> {
+    match installed.map(|flash| flash.technology) {
+        Some(FlashTechnology::SerialNandFlash) if has_nand_path => Ok(true),
+        Some(FlashTechnology::SerialNandFlash) => {
+            Err("installed serial NAND but the driver has no NAND path".into())
+        }
+        Some(FlashTechnology::SerialNorFlash) => Ok(false),
         None => Err("installed flash identity is not established".into()),
     }
 }
@@ -914,7 +1006,10 @@ fn xpp_register_table_read_mode(routine: &Routine) -> bool {
         routine.code.windows(2).any(|instructions| {
             let immediate = |instruction: &Instruction| {
                 let (register, value) = instruction.operands.split_once(", ")?;
-                Some((register.to_string(), number(value.trim_start_matches('#')).ok()?))
+                Some((
+                    register.to_string(),
+                    number(value.trim_start_matches('#')).ok()?,
+                ))
             };
             let Some((low_register, low_value)) = immediate(&instructions[0]) else {
                 return false;
@@ -1038,7 +1133,7 @@ fn xpp_initialized_marker(reader: &Routine) -> Result<u64> {
 /// capture. The first checked firmware establishes the instruction grammar;
 /// each address and state input is recovered from its indexed routines.
 fn xp4_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Result<Value> {
-    if matches!(firmware, "xt3-511" | "xt30-201" | "xe4-201") {
+    if matches!(firmware, "xt3-511" | "xt30-201" | "xe4-201" | "xt4-212") {
         return xp4_packet_flash(index, firmware, image_origin);
     }
     if firmware != "xs10-311" {
@@ -1291,6 +1386,9 @@ fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> 
         "xe4-201" => (
             0x011c79d0, 0x011c7d84, 0x011c7810, 0x011c8220, 0x011c8bc0, 61, 0x01711a1c, 0x138,
         ),
+        "xt4-212" => (
+            0x011a65c4, 0x011a6978, 0x011a6404, 0x011a6e14, 0x011a77b4, 61, 0x01788d50, 0x138,
+        ),
         _ => return Err("unsupported XP4 packet flash layout".into()),
     };
     const HIGH_LEVEL_BYTES: u64 = 0x3b4;
@@ -1399,7 +1497,10 @@ fn verify_xp4_packet_reader(
         || arm_mov_pair_for(words[26], words[27], 3)? != state_address
         || arm_mov_pair_for(words[28], words[29], 2)? != 0x7766_6555
         || arm_branch_target(reader_address + 0x170, words[92])? != transfer_address
-        || arm_branch_target(reader_address + (prepare_word * 4) as u64, words[prepare_word])? != prepare_address
+        || arm_branch_target(
+            reader_address + (prepare_word * 4) as u64,
+            words[prepare_word],
+        )? != prepare_address
     {
         return Err("XP4 flash packet, state or transfer path changed".into());
     }
@@ -1534,14 +1635,20 @@ fn firmware_names_flash_read<L: Lookup>(index: &L, firmware: &str) -> Result<boo
 
 /// The helper that maps a flash offset into the 128 MiB read window. A symbol
 /// ledger that names `flash_read` need not also name this helper, so an
-/// absent name falls back to the unique routine with this shape.
-fn flash_window_address<L: Lookup>(locator: &Locator<'_, L>) -> Result<Routine> {
-    locator.named_or_small("flash_window_address", 0xc, |r| {
-        r.code.len() == 3
-            && r.has("mov", "x1, #0xf0000000")
-            && r.has("add", "x0, x0, x1")
-            && r.has("ret", "")
-    })
+/// absent name falls back to the unique routine with this shape, or to the one
+/// of several that shares the mapped region of `reader`.
+fn flash_window_address<L: Lookup>(locator: &Locator<'_, L>, reader: &Routine) -> Result<Routine> {
+    locator.named_or_small(
+        "flash_window_address",
+        0xc,
+        |r| {
+            r.code.len() == 3
+                && r.has("mov", "x1, #0xf0000000")
+                && r.has("add", "x0, x0, x1")
+                && r.has("ret", "")
+        },
+        reader,
+    )
 }
 
 /// Find the reader in a firmware whose symbols are not recovered: a small
@@ -1554,9 +1661,13 @@ fn unnamed_reader<L: Lookup>(
 ) -> Result<Routine> {
     let readers = locator.small_routines(0x40, |routine| {
         is_reader(routine)
-            && locator.calls(routine).unwrap_or_default().iter().any(|request| {
-                request.has("mov", "w0, #0x6555") && request.has("movk", "w0, #0x7766, lsl #16")
-            })
+            && locator
+                .calls(routine)
+                .unwrap_or_default()
+                .iter()
+                .any(|request| {
+                    request.has("mov", "w0, #0x6555") && request.has("movk", "w0, #0x7766, lsl #16")
+                })
     });
     one(readers, "flash_read")
 }
@@ -1615,12 +1726,25 @@ mod tests {
 
     #[test]
     fn mixed_driver_technology_follows_checked_identity() {
-        assert_eq!(selected_nand(true, Some(0x2c5b1b)).unwrap(), false);
-        assert_eq!(selected_nand(true, Some(0xefdc21)).unwrap(), true);
-        assert_eq!(selected_nand(false, Some(0x20bb20)).unwrap(), false);
-        assert!(selected_nand(false, Some(0xefdc21)).is_err());
+        let nor = |jedec_id| {
+            Some(InstalledFlash {
+                jedec_id,
+                technology: FlashTechnology::SerialNorFlash,
+            })
+        };
+        let nand = |jedec_id| {
+            Some(InstalledFlash {
+                jedec_id,
+                technology: FlashTechnology::SerialNandFlash,
+            })
+        };
+        assert!(!selected_nand(true, nor(0x2c5b1b)).unwrap());
+        assert!(selected_nand(true, nand(0xefdc21)).unwrap());
+        assert!(!selected_nand(false, nor(0x20bb20)).unwrap());
+        // The part record, not the identity value, decides the technology.
+        assert!(selected_nand(true, nand(0x123456)).unwrap());
+        assert!(selected_nand(false, nand(0xefdc21)).is_err());
         assert!(selected_nand(true, None).is_err());
-        assert!(selected_nand(true, Some(0x123456)).is_err());
     }
 
     #[test]
@@ -1733,10 +1857,7 @@ mod tests {
             ("str", "w0, [sp, #0x70]"),
             ("mov", "w0, #0x400"),
         ];
-        assert_eq!(
-            DmaShape::of(&code(&queued)),
-            Some(DmaShape::QueuedCommand)
-        );
+        assert_eq!(DmaShape::of(&code(&queued)), Some(DmaShape::QueuedCommand));
         assert_eq!(DmaShape::DirectPoll.range_name(), "flash DMA read");
         assert!(
             DmaShape::QueuedCommand
@@ -1750,10 +1871,7 @@ mod tests {
             let expected = matches!(skip, 4).then_some(DmaShape::QueuedCommand);
             assert_eq!(DmaShape::of(&code(&partial)), expected, "without {skip}");
         }
-        assert_eq!(
-            DmaShape::of(&code(&[("str", "x19, [sp, #0x78]")])),
-            None
-        );
+        assert_eq!(DmaShape::of(&code(&[("str", "x19, [sp, #0x78]")])), None);
     }
 
     #[test]
@@ -1770,7 +1888,12 @@ mod tests {
         assert!(!nor_geometry_matches(&record, 0x20000, 0x1000, 0x100));
         assert!(!nor_geometry_matches(&record, 0x10000, 0x2000, 0x100));
         assert!(!nor_geometry_matches(&record, 0x10000, 0x1000, 0x200));
-        assert!(!nor_geometry_matches(&record[..0x28], 0x10000, 0x1000, 0x100));
+        assert!(!nor_geometry_matches(
+            &record[..0x28],
+            0x10000,
+            0x1000,
+            0x100
+        ));
     }
 
     #[test]
@@ -1782,8 +1905,9 @@ mod tests {
             firmware: "test",
             unit: "main".into(),
         };
+        let reader = locator.routine(0x1000).unwrap();
         let routine = locator
-            .named_or_small("selector", 8, |r| r.has("mov", "x0, #2"))
+            .named_or_small("selector", 8, |r| r.has("mov", "x0, #2"), &reader)
             .unwrap();
         assert_eq!(routine.header.key.address, 0x1008);
         // Two accepted shapes stay ambiguous.
@@ -1793,9 +1917,10 @@ mod tests {
             firmware: "test",
             unit: "main".into(),
         };
+        let reader = locator.routine(0x1000).unwrap();
         assert!(
             locator
-                .named_or_small("selector", 8, |r| r.has("mov", "x0, #1"))
+                .named_or_small("selector", 8, |r| r.has("mov", "x0, #1"), &reader)
                 .is_err()
         );
         // A nomination that fails verification is not replaced by a shape search.
@@ -1805,10 +1930,158 @@ mod tests {
             firmware: "test",
             unit: "main".into(),
         };
+        let reader = locator.routine(0x1000).unwrap();
         assert!(
             locator
-                .named_or_small("selector", 8, |r| r.has("mov", "x0, #3"))
+                .named_or_small("selector", 8, |r| r.has("mov", "x0, #3"), &reader)
                 .is_err()
+        );
+    }
+
+    /// One unit with a mapped region per entry of `programs`, 0x2000 apart from 0x1000, each
+    /// holding the given self-authored words. `functions` are (offset, size) in every region and
+    /// `ranges` the unit's pointer windows.
+    fn programs(programs: &[&[u32]], functions: &[(u64, u64)], ranges: Vec<(u64, u64)>) -> Index {
+        let mut index = Index::new();
+        let bases = (0..programs.len() as u64).map(|n| 0x1000 + n * 0x2000);
+        index
+            .add_unit(
+                UnitInput {
+                    layout: UnitLayout {
+                        firmware: "test".into(),
+                        unit: "main".into(),
+                        architecture: Architecture::Aarch64,
+                        address_ranges: ranges,
+                        address_aliases: vec![],
+                    },
+                    functions: bases
+                        .clone()
+                        .flat_map(|base| functions.iter().map(move |(at, size)| (base + at, *size)))
+                        .map(|(address, size)| Boundary {
+                            address,
+                            ranges: vec![(address, address + size)],
+                            names: vec![],
+                            annotations: vec![],
+                            references: vec![],
+                        })
+                        .collect(),
+                },
+                bases
+                    .zip(programs)
+                    .map(|(address, words)| Region {
+                        address,
+                        bytes: words.iter().flat_map(|word| word.to_le_bytes()).collect(),
+                    })
+                    .collect(),
+            )
+            .unwrap();
+        index
+    }
+    /// MOVZ x0, #first; RET and MOVZ x0, #second; RET: two routines of 8 bytes.
+    fn pair(first: u32, second: u32) -> [u32; 4] {
+        [
+            0xd2800000 | (first << 5),
+            0xd65f03c0,
+            0xd2800000 | (second << 5),
+            0xd65f03c0,
+        ]
+    }
+    const PAIR: &[(u64, u64)] = &[(0, 8), (8, 8)];
+    fn locator(index: &Index) -> Locator<'_, Index> {
+        Locator {
+            index,
+            firmware: "test",
+            unit: "main".into(),
+        }
+    }
+
+    #[test]
+    fn of_two_copies_of_a_driver_the_one_in_the_readers_region_is_used() {
+        // The same two routines in two mapped regions, as an update that holds one driver in
+        // two programs. The reader is the first routine of a region, the wanted routine the
+        // second. Pointer windows do not enter into it: the mapped regions decide.
+        for ranges in [
+            vec![(0x1000, 0x4000)],
+            vec![(0x1000, 0x2000), (0x3000, 0x4000)],
+            vec![],
+        ] {
+            let index = programs(&[&pair(1, 2), &pair(1, 2)], PAIR, ranges);
+            let locator = locator(&index);
+            // The reader's region decides, whichever of the two lies higher.
+            for (reader, selected) in [(0x3000, 0x3008), (0x1000, 0x1008)] {
+                let reader = locator.routine(reader).unwrap();
+                let routine = locator
+                    .named_or_small("selector", 8, |r| r.has("mov", "x0, #2"), &reader)
+                    .unwrap();
+                assert_eq!(routine.header.key.address, selected);
+            }
+        }
+        // The window helper search takes the same reader: MOVZ x1, #0xf000, lsl #16;
+        // ADD x0, x0, x1; RET after a RET that stands for the reader.
+        let helper = [0xd65f03c0u32, 0xd2be0001, 0x8b010000, 0xd65f03c0];
+        let index = programs(&[&helper, &helper], &[(0, 4), (4, 12)], vec![]);
+        let locator = locator(&index);
+        for reader in [0x1000, 0x3000] {
+            let window = flash_window_address(&locator, &locator.routine(reader).unwrap()).unwrap();
+            assert_eq!(window.header.key.address, reader + 4);
+        }
+    }
+
+    #[test]
+    fn several_shapes_refuse_unless_exactly_one_shares_the_readers_region() {
+        let wanted = |r: &Routine| r.has("mov", "x0, #2");
+        let refused = |result: Result<Routine>, count: usize| {
+            assert_eq!(
+                result.err().unwrap(),
+                format!("selector: {count} verified candidates")
+            );
+        };
+        // Two candidates in the reader's own region, whatever the other region holds.
+        let index = programs(&[&pair(2, 2), &pair(1, 2)], PAIR, vec![]);
+        let reader = locator(&index).routine(0x1000).unwrap();
+        refused(
+            locator(&index).named_or_small("selector", 8, wanted, &reader),
+            3,
+        );
+        // No candidate in the reader's region: two regions hold one each and the reader lies
+        // in a third, the lowest. The highest candidate is not taken.
+        let index = programs(&[&pair(1, 3), &pair(1, 2), &pair(1, 2)], PAIR, vec![]);
+        let reader = locator(&index).routine(0x1000).unwrap();
+        refused(
+            locator(&index).named_or_small("selector", 8, wanted, &reader),
+            2,
+        );
+        // A reader that no mapped region holds selects nothing.
+        let index = programs(&[&pair(1, 2), &pair(1, 2)], PAIR, vec![(0x1000, 0xa000)]);
+        let mut reader = locator(&index).routine(0x3000).unwrap();
+        reader.header.key.address = 0x9000;
+        refused(
+            locator(&index).named_or_small("selector", 8, wanted, &reader),
+            2,
+        );
+    }
+
+    #[test]
+    fn a_reader_found_by_shape_in_two_programs_refuses() {
+        // BL to the next routine; RET, then a read request that only loads the initialized
+        // marker: MOVZ w0, #0x6555; MOVK w0, #0x7766, lsl #16; RET.
+        let driver = [
+            0x94000002u32,
+            0xd65f03c0,
+            0x528caaa0,
+            0x72aeecc0,
+            0xd65f03c0,
+        ];
+        let functions = [(0, 8), (8, 12)];
+        let is_reader = |r: &Routine| r.code.len() == 2 && r.has("ret", "");
+        let index = programs(&[&driver], &functions, vec![]);
+        let reader = unnamed_reader(&locator(&index), is_reader).unwrap();
+        assert_eq!(reader.header.key.address, 0x1000);
+        // Nothing located yet tells two copies apart, so neither is taken.
+        let index = programs(&[&driver, &driver], &functions, vec![]);
+        assert_eq!(
+            unnamed_reader(&locator(&index), is_reader).err().unwrap(),
+            "flash_read: 2 verified candidates"
         );
     }
 
@@ -1857,7 +2130,8 @@ mod tests {
                 firmware: "test",
                 unit: "main".into(),
             };
-            let window = flash_window_address(&locator).unwrap();
+            let reader = locator.routine(0x1000).unwrap();
+            let window = flash_window_address(&locator, &reader).unwrap();
             assert_eq!(window.header.key.address, 0x1010, "names {window_names:?}");
         }
     }

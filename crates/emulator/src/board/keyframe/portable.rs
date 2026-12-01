@@ -27,6 +27,17 @@ struct Header<S, D, E> {
 impl Keyframe {
     /// Read execution counters from a portable archive without attaching it to a board.
     pub fn portable_metadata(encoded: &Encoded) -> Result<(u64, Vec<u64>), String> {
+        let header = Self::portable_header(encoded)?;
+        Ok((header.runtime.timeline.now(), header.runtime.instructions))
+    }
+
+    pub fn portable_policy(encoded: &Encoded) -> Result<ExecutionPolicy, String> {
+        Ok(Self::portable_header(encoded)?.runtime.execution_policy)
+    }
+
+    fn portable_header(
+        encoded: &Encoded,
+    ) -> Result<Header<Saved, decoder::Checkpoint, observe::Entries>, String> {
         let header: Header<Saved, decoder::Checkpoint, observe::Entries> = encoded.decode(KIND)?;
         if encoded.blobs().len() != header.processors + 1
             || encoded.children().len() != 2
@@ -34,13 +45,16 @@ impl Keyframe {
         {
             return Err("snapshot processor or child count differs".into());
         }
-        Ok((header.runtime.timeline.now(), header.runtime.instructions))
+        Ok(header)
     }
 }
 impl Keyframe {
     pub fn export(&self) -> Result<Encoded, String> {
         if let Some(reason) = &self.durable_blocker {
             return Err(reason.clone());
+        }
+        if self.domain.is_some() {
+            return Err("portable snapshots do not yet carry a device domain".into());
         }
         let header = Header {
             runtime: &self.saved,
@@ -73,6 +87,9 @@ impl Board {
         if let Some(reason) = self.durable_blocker() {
             return Err(reason);
         }
+        if self.state.borrow().domain.is_some() {
+            return Err("portable snapshots do not yet carry a device domain".into());
+        }
         let state = self
             .state
             .try_borrow()
@@ -83,7 +100,12 @@ impl Board {
         if header.processors != n
             || encoded.blobs().len() != n + 1
             || encoded.children().len() != 2
-            || header.hooks != self.hook_wiring().iter().map(|(core, _)| *core).collect::<Vec<_>>()
+            || header.hooks
+                != self
+                    .hook_wiring()
+                    .iter()
+                    .map(|(core, _)| *core)
+                    .collect::<Vec<_>>()
             || header.mmio != self.mmio
             || header.controllers
                 != state
@@ -113,7 +135,11 @@ impl Board {
             || saved.pins.len() != n
             || saved.instructions.len() != n
             || saved.epoch_instructions.len() != n
-            || saved.epoch_instructions.iter().zip(&saved.instructions).any(|(start, now)| start > now)
+            || saved
+                .epoch_instructions
+                .iter()
+                .zip(&saved.instructions)
+                .any(|(start, now)| start > now)
             || saved.accounted.len() != n
             || saved.mprofile.len() != n
             || saved.aprofile.len() != n
@@ -129,7 +155,7 @@ impl Board {
         saved.timeline.validate_targets(state.bus.len(), n)?;
         for (profile, saved) in state.mprofile.iter().zip(&saved.mprofile) {
             match (profile, saved) {
-                (Some(profile), Some(saved)) => profile.validate_checkpoint(saved)?,
+                (Some(profile), Some(saved)) => profile.lock().validate_checkpoint(saved)?,
                 (None, None) => (),
                 _ => return Err("snapshot M-profile wiring differs".into()),
             }
@@ -166,6 +192,7 @@ impl Board {
             owner: Rc::downgrade(&self.state),
             processors,
             devices,
+            domain: None,
             memory,
             decoders: header.decoders,
             exclusive,
@@ -270,7 +297,7 @@ pub(super) mod frames {
                         sequence: frame.sequence,
                         width: frame.width,
                         height: frame.height,
-                        rgba: frame.rgba.0,
+                        rgba: frame.rgba.0.into(),
                     },
                 ))
             })

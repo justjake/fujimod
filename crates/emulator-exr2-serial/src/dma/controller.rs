@@ -2,7 +2,11 @@
 //!
 //! The channel engines retain their own transfer laws. This device owns the
 //! shared aperture and dispatches each declared channel to exactly one mode.
-use fujimod_emulator_devices::{Cx, Device, checkpoint::Checkpoint, graph::{Mapping, validate_mappings}};
+use fujimod_emulator_devices::{
+    Cx, Device,
+    checkpoint::Checkpoint,
+    graph::{Mapping, validate_mappings},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -127,7 +131,11 @@ impl Controller {
 }
 
 impl Device for Controller {
-    fn fast_reads(&self, window_base: u64, window_size: u64) -> Vec<fujimod_emulator_devices::bus::FastReadWord> {
+    fn fast_reads(
+        &self,
+        window_base: u64,
+        window_size: u64,
+    ) -> Vec<fujimod_emulator_devices::bus::FastReadWord> {
         self.modes
             .iter()
             .flat_map(|mode| mode.device.fast_reads(window_base, window_size))
@@ -177,6 +185,17 @@ impl Device for Controller {
             "state": mode.device.fingerprint()?
         }))).collect::<Result<Vec<_>, String>>()?}),
         )
+    }
+
+    fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
+        // An ordinary read advances the whole controller first, including
+        // channels other than the one that owns this register.
+        if self.next_deadline(now).is_some_and(|due| due <= now) {
+            return None;
+        }
+        self.modes[self.mode(address, size)?]
+            .device
+            .read_without_advance(address, size, now)
     }
 
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
@@ -374,11 +393,18 @@ mod tests {
         assert_eq!(d.next_deadline(0), Some(2));
         let saved = d.checkpoint().unwrap();
         let before = d.fingerprint().unwrap();
+        let status = BASE + 0x24;
+        assert_eq!(d.read_without_advance(status, 4, 1), Some(1));
+        assert_eq!(d.read_without_advance(status, 2, 1), None);
+        assert_eq!(d.read_without_advance(status, 4, 2), None);
+        assert_eq!(&host.ram[0x2000..0x2040], &[0; 64]);
+        assert_eq!(d.fingerprint().unwrap(), before);
         advance(&mut d, &mut host, 1);
         assert_eq!(d.fingerprint().unwrap(), before);
         advance(&mut d, &mut host, 2);
         assert_eq!(&host.ram[0x2000..0x2040], &[0x6d; 64]);
-        assert_eq!(read(&mut d, &mut host, BASE + 0x24), 0x40);
+        assert_eq!(d.read_without_advance(status, 4, 2), Some(0x40));
+        assert_eq!(read(&mut d, &mut host, status), 0x40);
         assert_eq!(read(&mut d, &mut host, BASE + 0x44), 0x3000);
         assert_eq!(d.next_deadline(2), None);
         let completed = d.fingerprint().unwrap();

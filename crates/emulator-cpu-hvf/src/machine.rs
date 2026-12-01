@@ -1,10 +1,11 @@
 //! VM-wide stage-2 mappings. All CPUs must be stopped during map/host writes.
-use super::ffi;
-use fujimod_emulator_cpu::exclusive::{Monitors, Owner, Saved, Shared};
-use fujimod_emulator_cpu::{Identity, MemoryRegion};
-use std::collections::BTreeMap;
+use super::{ffi, worker::NativeCohort};
+use fujimod_emulator_cpu::exclusive::{Owner, Saved, Shared};
+use fujimod_emulator_cpu::{Identity, MemoryRegion, RunStart, Trap, code::CodeTracker};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
 pub const PAGE: usize = 0x4000;
 static LIVE: Mutex<Weak<Machine>> = Mutex::new(Weak::new());
@@ -41,9 +42,15 @@ pub struct Machine {
     maps: Mutex<BTreeMap<u64, Mapping>>,
     devices: Mutex<BTreeMap<Identity, Vec<(u64, u64)>>>,
     pub(super) monitors: Shared,
+    /// Guest IPA page to its declared permissions, including write.
+    code_watches: Mutex<BTreeMap<u64, u32>>,
+    /// Installed stage-2 protections' tracker revision. Zero means stale.
+    code_watch_revision: AtomicU64,
+    native_cohort: Mutex<Weak<NativeCohort>>,
+    pub(super) native_execution: RwLock<()>,
 }
 impl Machine {
-    pub fn create() -> Result<Arc<Self>, String> {
+    pub fn create(monitors: Shared) -> Result<Arc<Self>, String> {
         let mut live = LIVE.lock().map_err(|_| "HVF VM ownership lock poisoned")?;
         if live.strong_count() != 0 {
             return Err(
@@ -56,11 +63,29 @@ impl Machine {
         let vm = Arc::new(Self {
             maps: Mutex::new(BTreeMap::new()),
             devices: Mutex::new(BTreeMap::new()),
-            monitors: Arc::new(Mutex::new(Monitors::default())),
+            monitors,
+            code_watches: Mutex::new(BTreeMap::new()),
+            code_watch_revision: AtomicU64::new(0),
+            native_cohort: Mutex::new(Weak::new()),
+            native_execution: RwLock::new(()),
         });
         *live = Arc::downgrade(&vm);
         Ok(vm)
     }
+    pub fn join_native_cohort(&self, start: Arc<RunStart>, cpu: u64) -> Arc<NativeCohort> {
+        let mut current = self.native_cohort.lock().unwrap();
+        let cohort = current
+            .upgrade()
+            .filter(|cohort| Arc::ptr_eq(&cohort.start, &start))
+            .unwrap_or_else(|| {
+                let cohort = Arc::new(NativeCohort::new(start));
+                *current = Arc::downgrade(&cohort);
+                cohort
+            });
+        cohort.add(cpu);
+        cohort
+    }
+
     pub fn devices(&self, owner: Identity, ranges: Vec<(u64, u64)>) {
         let mut devices = self.devices.lock().unwrap_or_else(|e| e.into_inner());
         if ranges.is_empty() {
@@ -78,7 +103,7 @@ impl Machine {
             .any(|&(a, b)| a < end && b > address)
     }
     pub fn range(address: u64, size: usize) -> Result<u64, String> {
-        if size == 0 || address % PAGE as u64 != 0 || size % PAGE != 0 {
+        if size == 0 || !address.is_multiple_of(PAGE as u64) || !size.is_multiple_of(PAGE) {
             return Err(format!(
                 "HVF mappings require nonempty {PAGE:#x}-aligned ranges"
             ));
@@ -116,14 +141,16 @@ impl Machine {
         if self.device_overlap(address, end) {
             return Err("RAM mapping overlaps a device on another CPU".into());
         }
-        if pointer == 0 || pointer % PAGE != 0 {
+        if pointer == 0 || !pointer.is_multiple_of(PAGE) {
             return Err("HVF backing must be 16 KiB aligned".into());
         }
         let mut maps = self.maps.lock().map_err(|_| "HVF maps poisoned")?;
-        if let Some(m) = maps.get(&address) {
-            if m.end == end && m.pointer == pointer && m.permissions == permissions {
-                return Ok(());
-            }
+        if let Some(m) = maps.get(&address)
+            && m.end == end
+            && m.pointer == pointer
+            && m.permissions == permissions
+        {
+            return Ok(());
         }
         if maps
             .range(..end)
@@ -131,6 +158,7 @@ impl Machine {
         {
             return Err("HVF physical mapping overlaps an existing range".into());
         }
+        self.code_watch_revision.store(0, Ordering::Release);
         unsafe {
             ffi::check(
                 ffi::hv_vm_map(pointer as *mut c_void, address, size, permissions as u64),
@@ -146,6 +174,157 @@ impl Machine {
                 _allocation: allocation,
             },
         );
+        Ok(())
+    }
+    fn protect(address: u64, size: usize, permissions: u32) -> Result<(), String> {
+        unsafe {
+            ffi::check(
+                ffi::hv_vm_protect(address, size, permissions as u64),
+                "protect mapping",
+            )
+        }
+    }
+
+    /// Install stage-2 protections before entering a native run. Every guest
+    /// mapping of a watched backing page must fault, including writable aliases.
+    pub(super) fn sync_code_watches(&self, tracker: &CodeTracker) -> Result<(), String> {
+        if self.try_sync_code_watches(tracker)? {
+            Ok(())
+        } else {
+            Err("HVF code watches require parked vCPUs".into())
+        }
+    }
+
+    pub(super) fn try_sync_code_watches(&self, tracker: &CodeTracker) -> Result<bool, String> {
+        let revision = tracker.watch_revision();
+        if revision == 0 || self.code_watch_revision.load(Ordering::Acquire) == revision {
+            return Ok(true);
+        }
+        let maps = self.maps.lock().map_err(|_| "HVF maps poisoned")?;
+        let mut watches = self
+            .code_watches
+            .lock()
+            .map_err(|_| "HVF code watches poisoned")?;
+        if self.code_watch_revision.load(Ordering::Acquire) == revision {
+            return Ok(true);
+        }
+        let _parked = match self.native_execution.try_write() {
+            Ok(parked) => parked,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err("HVF native execution poisoned".into());
+            }
+        };
+        let mut backing_pages = BTreeSet::new();
+        tracker.watched_pages(|page| {
+            backing_pages.insert(page & !(PAGE - 1));
+        });
+        for (&base, mapping) in maps
+            .iter()
+            .filter(|(_, mapping)| mapping.permissions & 2 != 0)
+        {
+            let end = mapping.pointer + (mapping.end - base) as usize;
+            for &pointer in backing_pages.range(mapping.pointer..end) {
+                let ipa = base + (pointer - mapping.pointer) as u64;
+                if let std::collections::btree_map::Entry::Vacant(entry) = watches.entry(ipa) {
+                    Self::protect(ipa, PAGE, mapping.permissions & !2)?;
+                    entry.insert(mapping.permissions);
+                }
+            }
+        }
+        // The admission check may use this revision as soon as it is visible.
+        self.code_watch_revision.store(revision, Ordering::Release);
+        Ok(true)
+    }
+
+    /// Whether the installed protections match the tracker, so a run can
+    /// start without parking every vCPU.
+    pub(super) fn code_watches_current(&self, tracker: &CodeTracker) -> bool {
+        let revision = tracker.watch_revision();
+        revision == 0 || self.code_watch_revision.load(Ordering::Acquire) == revision
+    }
+
+    pub(super) fn is_code_page(&self, address: u64) -> bool {
+        self.code_watches
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains_key(&(address & !(PAGE as u64 - 1)))
+    }
+
+    pub(super) fn is_code_write(&self, trap: Trap) -> bool {
+        let esr = trap.syndrome;
+        // Hypervisor can report a write blocked by hv_vm_protect as a
+        // stage-2 translation fault (DFSC 0x07). The IPA must be one of
+        // the writable RAM pages we explicitly protected.
+        matches!(esr >> 26, 0x24 | 0x25)
+            && esr & 0x40 != 0
+            && matches!(esr & 0x3f, 0x04..=0x07 | 0x0c..=0x0f)
+            && self.is_code_page(trap.physical_address)
+    }
+
+    /// Retries one store with only the faulting pages made writable. The
+    /// processor may hit another protected page during a split transfer.
+    /// Always rearm protections and report bytes, even if the retry faults.
+    pub(super) fn complete_code_write(
+        &self,
+        tracker: &CodeTracker,
+        mut trap: Trap,
+        mut step: impl FnMut() -> Result<Option<Trap>, String>,
+    ) -> Result<(), String> {
+        let _parked = self
+            .native_execution
+            .try_write()
+            .map_err(|_| "HVF code writes require parked vCPUs")?;
+        let mut opened = Vec::new();
+        let result = (|| {
+            loop {
+                let ipa = trap.physical_address & !(PAGE as u64 - 1);
+                if !self.is_code_write(trap) || opened.iter().any(|&(page, _)| page == ipa) {
+                    return Err(format!("HVF code store retry faulted: {trap:?}"));
+                }
+                let permissions = self
+                    .code_watches
+                    .lock()
+                    .map_err(|_| "HVF code watches poisoned")?[&ipa];
+                Self::protect(ipa, PAGE, permissions)?;
+                opened.push((ipa, permissions));
+                let Some(next) = step()? else {
+                    return Ok(());
+                };
+                trap = next;
+            }
+        })();
+        let mut restored = Ok(());
+        for (ipa, permissions) in opened {
+            let protection = Self::protect(ipa, PAGE, permissions & !2);
+            if protection.is_err() {
+                let mut watches = self
+                    .code_watches
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                self.code_watch_revision.store(0, Ordering::Release);
+                watches.remove(&ipa);
+            }
+            let result = protection.and(self.note_code_write(tracker, ipa, PAGE));
+            if restored.is_ok() {
+                restored = result;
+            }
+        }
+        restored.and(result)
+    }
+
+    pub(super) fn note_code_write(
+        &self,
+        tracker: &CodeTracker,
+        address: u64,
+        size: usize,
+    ) -> Result<(), String> {
+        if tracker.watch_revision() != 0 {
+            for (pointer, n) in self.segments(address, size)? {
+                // The owner reports completed writes while all vCPUs are parked.
+                unsafe { tracker.note_write(pointer as *const u8, n) };
+            }
+        }
         Ok(())
     }
     pub fn zeroed(&self, address: u64, size: usize, permissions: u32) -> Result<(), String> {
@@ -167,15 +346,24 @@ impl Machine {
         )
     }
     pub fn alias_owned(
-        &self, address: u64, source: u64, bytes: usize, permissions: u32,
+        &self,
+        address: u64,
+        source: u64,
+        bytes: usize,
+        permissions: u32,
     ) -> Result<(), String> {
         let source_end = Self::range(source, bytes)?;
         let (pointer, allocation) = {
             let maps = self.maps.lock().map_err(|_| "HVF maps poisoned")?;
-            let (&base, mapping) = maps.range(..=source).next_back()
+            let (&base, mapping) = maps
+                .range(..=source)
+                .next_back()
                 .filter(|(_, mapping)| source_end <= mapping.end)
                 .ok_or("alias requires one contiguous mapped source range")?;
-            let allocation = mapping._allocation.clone().ok_or("alias requires VM-owned backing")?;
+            let allocation = mapping
+                ._allocation
+                .clone()
+                .ok_or("alias requires VM-owned backing")?;
             (mapping.pointer + (source - base) as usize, allocation)
         };
         self.map_owned(address, bytes, permissions, pointer, Some(allocation))
@@ -352,15 +540,16 @@ impl Machine {
         self.segments(address, size)?;
         self.written(None)?;
         let mut maps = self.maps.lock().map_err(|_| "HVF maps poisoned")?;
-        unsafe {
-            ffi::check(
-                match permissions {
-                    Some(p) => ffi::hv_vm_protect(address, size, p as u64),
-                    None => ffi::hv_vm_unmap(address, size),
-                },
-                "change mapping",
-            )?;
+        self.code_watch_revision.store(0, Ordering::Release);
+        match permissions {
+            Some(p) => Self::protect(address, size, p)?,
+            None => unsafe { ffi::check(ffi::hv_vm_unmap(address, size), "unmap")? },
         }
+        let mut watches = self
+            .code_watches
+            .lock()
+            .map_err(|_| "HVF code watches poisoned")?;
+        watches.retain(|&page, _| page < address || page >= end);
         let keys: Vec<_> = maps
             .range(..end)
             .filter(|(_, m)| m.end > address)

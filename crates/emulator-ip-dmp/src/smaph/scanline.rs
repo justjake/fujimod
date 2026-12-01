@@ -2,12 +2,15 @@
 //! Fill crossings and stroke distances use integer arithmetic so CPU and GPU
 //! paths classify shared and collinear sample points identically.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 pub(super) type Point = [f64; 2];
 type GridPoint = [i32; 2];
 pub(super) type Edge = [i32; 4];
 
 /// Quantized path edges and raster state shared by CPU and GPU coverage.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct CoverageInput {
     pub bounds: [usize; 4],
     pub samples: u32,
@@ -92,6 +95,35 @@ impl CoverageInput {
     }
 }
 
+const COVERAGE_CACHE_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct CoverageCache {
+    images: HashMap<CoverageInput, Arc<[u32]>>,
+    bytes: usize,
+}
+
+impl CoverageCache {
+    pub(super) fn image(&mut self, input: &CoverageInput) -> Arc<[u32]> {
+        if let Some(image) = self.images.get(input) {
+            return image.clone();
+        }
+        let image: Arc<[u32]> = coverage_image(input).into();
+        let bytes = std::mem::size_of::<(CoverageInput, Arc<[u32]>)>()
+            + std::mem::size_of_val(input.edges.as_slice())
+            + std::mem::size_of_val(&*image);
+        if bytes <= COVERAGE_CACHE_BYTES {
+            if self.bytes + bytes > COVERAGE_CACHE_BYTES {
+                self.images.clear();
+                self.bytes = 0;
+            }
+            self.bytes += bytes;
+            self.images.insert(input.clone(), image.clone());
+        }
+        image
+    }
+}
+
 fn stroke_covers(point: [i64; 2], a: GridPoint, b: GridPoint, radius: i32) -> bool {
     if radius < 0 {
         return false;
@@ -120,8 +152,18 @@ fn stroke_covers(point: [i64; 2], a: GridPoint, b: GridPoint, radius: i32) -> bo
     cross * cross <= radius_squared * i128::from(length_squared)
 }
 
-fn crossing_at_or_left(crossing: (i64, i64, i32), x: i64) -> bool {
-    i128::from(crossing.0) <= i128::from(x) * i128::from(crossing.1)
+fn add_sample_span(out: &mut [u32], samples: usize, start: usize, end: usize) {
+    let first = start / samples;
+    let last = (end - 1) / samples;
+    if first == last {
+        out[first] += (end - start) as u32;
+        return;
+    }
+    out[first] += (samples - start % samples) as u32;
+    for covered in &mut out[first + 1..last] {
+        *covered += samples as u32;
+    }
+    out[last] += ((end - 1) % samples + 1) as u32;
 }
 
 #[cfg(test)]
@@ -187,6 +229,16 @@ pub(super) fn coverage_row(input: &CoverageInput, y: usize) -> Vec<u32> {
         return out;
     }
 
+    // The supported fill grids have evenly spaced sample centers.
+    let step = match samples {
+        1 => 8,
+        2 => 4,
+        4 => 2,
+        _ => unreachable!("SMAPH fill uses 1, 2 or 4 samples per axis"),
+    };
+    let first_sample = sample_grid(x0, 0, samples);
+    let samples_per_pixel = samples as usize;
+    let sample_limit = out.len() * samples_per_pixel;
     for sy in 0..samples {
         let py = sample_grid(y, sy, samples);
         let mut crossings = Vec::<(i64, i64, i32)>::new();
@@ -210,21 +262,27 @@ pub(super) fn coverage_row(input: &CoverageInput, y: usize) -> Vec<u32> {
             (i128::from(a.0) * i128::from(b.1)).cmp(&(i128::from(b.0) * i128::from(a.1)))
         });
         let mut winding: i32 = crossings.iter().map(|crossing| crossing.2).sum();
-        let mut edge = 0;
-        for (n, covered) in out.iter_mut().enumerate() {
-            for sx in 0..samples {
-                let px = sample_grid(x0 + n, sx, samples);
-                while edge < crossings.len() && crossing_at_or_left(crossings[edge], px) {
-                    winding -= crossings[edge].2;
-                    edge += 1;
-                }
-                let inside = if input.nonzero {
-                    winding != 0
-                } else {
-                    winding & 1 != 0
-                };
-                *covered += u32::from(inside);
+        let mut start = 0;
+        for (numerator, denominator, direction) in crossings {
+            // Find the first sample at or right of this rational crossing.
+            let stride = denominator * step;
+            let relative = numerator - first_sample * denominator;
+            let end = (relative + stride - 1)
+                .div_euclid(stride)
+                .clamp(0, sample_limit as i64) as usize;
+            let inside = if input.nonzero {
+                winding != 0
+            } else {
+                winding & 1 != 0
+            };
+            if inside && start < end {
+                add_sample_span(&mut out, samples_per_pixel, start, end);
             }
+            if end == sample_limit {
+                break;
+            }
+            start = end;
+            winding -= direction;
         }
     }
     out
@@ -233,6 +291,20 @@ pub(super) fn coverage_row(input: &CoverageInput, y: usize) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coverage_cache_reuses_only_identical_geometry() {
+        let contours = [vec![[1.0, 1.0], [4.0, 1.0], [4.0, 4.0], [1.0, 4.0]]];
+        let mut cache = CoverageCache::default();
+        let input = CoverageInput::new(&contours, [0, 5, 0, 5], 4, None, true);
+        let cached = cache.image(&input);
+        assert_eq!(cached.as_ref(), coverage_image(&input));
+        assert!(Arc::ptr_eq(&cached, &cache.image(&input.clone())));
+        let shifted = CoverageInput::new(&contours, [1, 6, 0, 5], 4, None, true);
+        let shifted_image = cache.image(&shifted);
+        assert!(!Arc::ptr_eq(&cached, &shifted_image));
+        assert_eq!(shifted_image.as_ref(), coverage_image(&shifted));
+    }
 
     fn reference(
         contours: &[Vec<Point>],

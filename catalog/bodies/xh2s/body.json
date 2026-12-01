@@ -5,23 +5,276 @@
   "soc_id": "xp5",
   "dram_bytes": 2147483648,
   "hardware": {
-    "profiles": {
-      "xh2s": {
-        "dram_basis": "The stock bus-drain helpers split memory at 0x80000000; the first region ends there. Memory above it (0x80000000..0x98000000) is used by a debug-gated memory test at 0x306b1d4, so installed capacity is larger and unmeasured.",
-        "limits": []
-      }
+    "board": {
+      "peripheral_clock_gates": {
+        "hdmi-transmitter": {
+          "start": "hdmi-sink",
+          "stall": true
+        },
+        "lz": {
+          "start": "lz-clock",
+          "register": 4287677200,
+          "bit": 14,
+          "stall": true
+        }
+      },
+      "dram_basis": "The stock bus-drain helpers split memory at 0x80000000; the first region ends there. Memory above it (0x80000000..0x98000000) is used by a debug-gated memory test at 0x306b1d4, so installed capacity is larger and unmeasured.",
+      "limits": []
     },
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2713,
+            4095,
+            4095,
+            3774,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "xh2s-serial-nor",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": []
+        },
+        {
+          "kind": "gpio",
+          "block_id": "gpio",
+          "levels": [],
+          "outputs": [
+            {
+              "port": 12,
+              "levels": 1280
+            }
+          ],
+          "pins": [
+            {
+              "port": 11,
+              "pin": 4,
+              "high": false
+            },
+            {
+              "port": 9,
+              "pin": 3,
+              "high": true
+            },
+            {
+              "port": 11,
+              "pin": 5,
+              "high": false
+            },
+            {
+              "port": 11,
+              "pin": 13,
+              "high": false
+            }
+          ]
+        }
+      ],
+      "parts": [
+        {
+          "kind": "clock",
+          "part_id": "power-controller",
+          "seconds": 845151906,
+          "valid": true,
+          "registers": [
+            {
+              "register": 0,
+              "value": 33280
+            },
+            {
+              "register": 3,
+              "value": 672
+            },
+            {
+              "register": 14,
+              "value": 18449
+            },
+            {
+              "register": 16,
+              "value": 2
+            },
+            {
+              "register": 47,
+              "value": 2080
+            },
+            {
+              "register": 48,
+              "value": 1825
+            },
+            {
+              "register": 49,
+              "value": 24408
+            },
+            {
+              "register": 50,
+              "value": 2992
+            },
+            {
+              "register": 72,
+              "value": 17
+            }
+          ]
+        },
+        {
+          "kind": "bis_revision",
+          "part_id": "bis-configuration",
+          "revision": [
+            0,
+            0
+          ],
+          "samples": [
+            0,
+            0
+          ],
+          "block": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "idle_high": false
+        },
+        {
+          "kind": "motion",
+          "part_id": "lsm6ds",
+          "temperature": 0,
+          "angular_rate": [
+            0,
+            0,
+            0
+          ],
+          "acceleration": [
+            0,
+            0,
+            16384
+          ]
+        },
+        {
+          "kind": "hdmi_sink",
+          "part_id": "hdmi-connector",
+          "connected": false
+        }
+      ],
+      "timings": []
+    },
+    "bus_byte_times": [
+      {
+        "block_id": "i2c1",
+        "ticks": 1000000
+      },
+      {
+        "block_id": "i2c2",
+        "ticks": 1000000
+      }
+    ],
+    "polled_serial_blocks": [
+      "spi4",
+      "spi5",
+      "spi8"
+    ],
+    "idle_status_blocks": [
+      "input"
+    ],
     "serial_attachments": [
       {
         "part_id": "power-controller",
         "controller_id": "spi8",
         "connection_id": "power-controller-bus",
         "select_connection_id": "power-controller-select"
+      },
+      {
+        "part_id": "serial-command-16-read",
+        "controller_id": "spi4",
+        "connection_id": "serial-command-16-read-spi4-bus",
+        "select_connection_id": "serial-command-16-read-spi4-select"
+      },
+      {
+        "part_id": "serial-command-16",
+        "controller_id": "spi5",
+        "connection_id": "serial-command-16-spi5-bus",
+        "select_connection_id": "serial-command-16-spi5-select"
+      },
+      {
+        "part_id": "serial-command-8",
+        "controller_id": "spi5",
+        "connection_id": "serial-command-8-spi5-bus",
+        "select_connection_id": "serial-command-8-spi5-select"
+      },
+      {
+        "part_id": "bis-configuration",
+        "controller_id": "spi7",
+        "connection_id": "bis-configuration-spi7-bus",
+        "select_connection_id": "bis-configuration-spi7-select"
+      },
+      {
+        "part_id": "lsm6ds",
+        "controller_id": "spi7",
+        "connection_id": "lsm6ds-spi7-bus",
+        "select_connection_id": "lsm6ds-spi7-select"
+      },
+      {
+        "part_id": "framed-command-peer",
+        "controller_id": "spi2",
+        "connection_id": "companion-peer-bus"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi9",
+        "connection_id": "stabilizer-driver-bus"
+      }
+    ],
+    "gpio_feedback": [
+      {
+        "output_connection_id": "companion-peer-request",
+        "input_connection_id": "companion-peer-ready",
+        "rise_ns": 30000000
+      },
+      {
+        "output_connection_id": "sensor-power-enable",
+        "input_connection_id": "sensor-power-sense"
       }
     ],
     "thermal_connection_ids": [
       "thermal-0"
     ],
+    "lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "lens-detect",
+      "sense_connection_ids": [
+        "lens-sense-0",
+        "lens-sense-1",
+        "lens-sense-2"
+      ],
+      "supply_connection_ids": [
+        "lens-supply-0",
+        "lens-supply-1"
+      ],
+      "ready_connection_id": "lens-ready",
+      "ready_function": 3,
+      "ready_low_line": 131,
+      "ready_high_line": 115,
+      "lens_part_id": "xf18-55-lens"
+    },
     "bus_drain": [
       {
         "address": 2147483648,
@@ -53,8 +306,26 @@
         ],
         "basis": "The stock firmware drains the third bus port with a discarded read at 0x180000000; helper 0x17f1794 names the port after 0x100000000 (D9)."
       }
+    ],
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      }
     ]
   },
+  "storage_slots": [
+    {
+      "id": "cfexpress_card",
+      "label": "1",
+      "basis": "X-H2S specifications: a CFexpress Type B slot (1) and an SD card slot (2, UHS-II); the SD socket is wired to the first SD host."
+    },
+    {
+      "id": "sd_card",
+      "label": "2",
+      "basis": "X-H2S specifications: a CFexpress Type B slot (1) and an SD card slot (2, UHS-II); the SD socket is wired to the first SD host."
+    }
+  ],
   "connections": [
     {
       "id": "power-controller-bus",
@@ -81,11 +352,274 @@
           "channel": 0
         }
       ]
+    },
+    {
+      "id": "serial-command-16-read-spi4-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-16-read-spi4-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 7,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-16-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-16-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 8,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-8-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-8-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 10,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "bis-configuration-spi7-bus",
+      "kind": "control"
+    },
+    {
+      "id": "bis-configuration-spi7-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 12,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lsm6ds-spi7-bus",
+      "kind": "control"
+    },
+    {
+      "id": "lsm6ds-spi7-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "companion-peer-request",
+      "kind": "microcontroller",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 14,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "companion-peer-ready",
+      "kind": "microcontroller",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 4,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "companion-peer-bus",
+      "kind": "microcontroller"
+    },
+    {
+      "id": "sensor-power-enable",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 4,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "sensor-power-sense",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 4,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "stabilizer-driver-bus",
+      "kind": "control"
+    },
+    {
+      "id": "lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 0,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 9,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 10,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 14,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "proximity-sensor-bus",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "serial",
+          "block_id": "i2c1",
+          "channel": 0,
+          "address": 57
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 122
+        }
+      ]
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 12,
+          "active_level": false
+        }
+      ]
     }
   ],
   "parts": [
     "power-controller",
-    "xh2s-serial-nor"
+    "xh2s-serial-nor",
+    "fuel-gauge",
+    "tmd2772",
+    "control-bus-device-66",
+    "control-bus-device-68",
+    "serial-command-16-read",
+    "serial-command-16",
+    "serial-command-8",
+    "bis-configuration",
+    "lsm6ds",
+    "framed-command-peer",
+    "unidentified-serial-device",
+    "xf18-55-lens",
+    "x-trans-5-hs-image-sensor",
+    "hdmi-connector"
   ],
   "wiring": [
     {
@@ -97,6 +631,30 @@
       "source_id": "flash",
       "target_id": "xh2s-serial-nor",
       "signal": "storage"
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "fuel-gauge",
+      "signal": "serial_data",
+      "address": 54
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "tmd2772",
+      "signal": "serial_data",
+      "address": 57
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-66",
+      "signal": "serial_data",
+      "address": 102
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-68",
+      "signal": "serial_data",
+      "address": 104
     }
   ]
 }

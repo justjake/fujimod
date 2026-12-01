@@ -3,7 +3,7 @@ use fujimod_emulator_devices::graph::DeviceGraph;
 use fujimod_emulator_devices::graph::DeviceWindow;
 use fujimod_emulator_sensor_input::statistics;
 use fujimod_emulator_sensor_input::{sensor, slvs};
-use fujimod_emulator_xp5_imaging::imaging::{buffer, table};
+use fujimod_emulator_xp5_imaging::imaging::buffer;
 use fujimod_emulator_xp5_imaging::imaging::focus;
 use fujimod_emulator_xp5_imaging::imaging::input;
 use fujimod_emulator_xp5_imaging::imaging::iris;
@@ -53,6 +53,28 @@ pub fn register_all(
             bus.register(w.base, w.size, Box::new(sink))?;
         }
     }
+    let sensor_window = match windows
+        .iter()
+        .filter(|w| w.kind == "imaging-sensor")
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => None,
+        [window] => Some(*window),
+        _ => return Err("more than one imaging-sensor window".into()),
+    };
+    // The sensor chip's gates and decoded readout are the body's image-sensor part, which the
+    // catalog puts on the imaging-sensor window (`read_gate`, `standby_gate`,
+    // `frame_timing_readout` and `frame_timing_line_ns`). An option left out is a gate the
+    // chip does not have, or a readout whose frames keep the stand-in periods of the receiver
+    // and preview windows.
+    let gates = match sensor_window {
+        Some(w) => sensor::Gates {
+            read: sensor_gate(&w.options, "read_gate")?,
+            standby: sensor_gate(&w.options, "standby_gate")?,
+        },
+        None => sensor::Gates::default(),
+    };
     let sensor = sensor::Sensor::new(
         Some(sensor::ImageRoutes {
             dma: Some([162, 163]),
@@ -65,21 +87,23 @@ pub fn register_all(
             // V_TIMING one-shot (0x3003c88 -> 0x15332b0(0x33)) once per frame.
             frame_start_pulse: Some(165),
         }),
-        (0x59, 4),
+        gates,
     );
-    // Frame timing of the decoded sensor readout (sensor::FrameTiming), opt-in through the
-    // imaging-sensor window: frame_timing_readout (the value of sensor register 0x01) and
-    // frame_timing_line_ns (its line length). Without them every frame keeps the stand-in
-    // periods of the receiver and preview windows.
-    let sensor = match windows.iter().find(|w| w.kind == "imaging-sensor") {
-        Some(w) if w.options.contains_key("frame_timing_readout") || w.options.contains_key("frame_timing_line_ns") => {
+    // Frame timing of the decoded sensor readout (sensor::FrameTiming).
+    let sensor = match sensor_window {
+        Some(w)
+            if w.options.contains_key("frame_timing_readout")
+                || w.options.contains_key("frame_timing_line_ns") =>
+        {
             let number = |key: &str, max: u64| {
                 w.options
                     .get(key)
                     .and_then(toml::Value::as_integer)
                     .and_then(|n| u64::try_from(n).ok())
                     .filter(|n| (1..=max).contains(n))
-                    .ok_or_else(|| format!("imaging-sensor {key} must be a positive bounded integer"))
+                    .ok_or_else(|| {
+                        format!("imaging-sensor {key} must be a positive bounded integer")
+                    })
             };
             sensor.with_frame_timing(sensor::FrameTiming {
                 readout: number("frame_timing_readout", 0xff)? as u8,
@@ -101,6 +125,30 @@ pub fn register_all(
     } else {
         sensor
     };
+    // A RESZ block that takes the RIFP RAW movie stream as an inline source (its catalog
+    // `inline_source` fact) completes the RAW movie path: the sensor's two interleaved packed
+    // RAW12 DMA lanes carry the host scene, RIFP develops the frame they complete, and RESZ
+    // scales it into the two-plane picture the preview and the HDMI output scan out.
+    let inline_source = |w: &DeviceWindow| -> Result<bool, String> {
+        w.options
+            .get("inline_source")
+            .map(|value| {
+                value
+                    .as_bool()
+                    .ok_or_else(|| "inline_source must be a boolean".to_owned())
+            })
+            .transpose()
+            .map(|value| value.unwrap_or(false))
+    };
+    let mut raw_movie = false;
+    for w in windows.iter().filter(|w| w.kind == "imaging-resz") {
+        raw_movie |= inline_source(w)?;
+    }
+    let sensor = if raw_movie {
+        sensor.with_interleaved_raw12(fujimod_emulator_imaging::frame::still_scene)
+    } else {
+        sensor
+    };
     let yc_output = fujimod_emulator_xp5_imaging::imaging::still::YcOutput::default();
     // XT5_MOVIE_PATH=real: the modelled movie data path (MOVDC -> RIFP inline -> RESZ -> TNR,
     // or sensor RAW -> RIFP -> RESZ), see fujimod_emulator_xp5_imaging::imaging::movie.
@@ -118,15 +166,6 @@ pub fn register_all(
         if window.base != 0xff948000 || window.size != 0x1000 {
             return Err("invalid imaging sensor window".into());
         }
-        // X-H2S assumption: no register-0 standby gate (`standby_gate = false`); see
-        // Sensor::set_no_standby_gate. Default keeps the X100VI behavior.
-        if window.options.get("standby_gate").and_then(toml::Value::as_bool) == Some(false) {
-            sensor.set_no_standby_gate(true);
-        }
-        // X-H2S assumption: reads are not gated on register 0x59 (`read_gate = false`).
-        if window.options.get("read_gate").and_then(toml::Value::as_bool) == Some(false) {
-            sensor.set_no_read_gate(true);
-        }
         bus.register(
             window.base,
             window.size,
@@ -137,7 +176,12 @@ pub fn register_all(
                     ticks(&window.options, "command_latency_us")?,
                 )?;
                 // Bring-up option: unmodeled words of the window keep their last write.
-                if window.options.get("retain_words").and_then(|v| v.as_bool()).unwrap_or(false) {
+                if window
+                    .options
+                    .get("retain_words")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
                     command.with_retained_window()
                 } else {
                     command
@@ -202,21 +246,32 @@ pub fn register_all(
         }
     }
     let io = preview::Io::default();
-    // Without an imaging-statistics window (X-T5 4.31: 0xff800000 is boot SRAM in the SoC profile) the
-    // AE statistics banks are written into guest memory, where the stock code reads them.
-    let has_statistics_window = windows.iter().any(|w| w.kind == "imaging-statistics");
-    let statistics = if has_statistics_window {
-        statistics::Statistics::new(STATISTICS_BASE, STATISTICS_BANK_SIZE)?
-    } else {
-        statistics::Statistics::in_memory(STATISTICS_BASE, STATISTICS_BANK_SIZE)?
-    };
-    // AE/AWB statistics measure the host scene at the sensor's programmed exposure.
-    let statistics = statistics.with_sensor_scene(sensor.exposure());
+    // A statistics window marked `ram` (the catalog marks one that lies in the run's declared
+    // RAM, such as boot SRAM) registers no device: the banks are guest memory, the imaging DMA
+    // writes them through the bus, and the guest reads them back from RAM. Without any
+    // statistics window the banks are guest memory too.
+    let mut in_memory = true;
     for w in windows.iter().filter(|w| w.kind == "imaging-statistics") {
         if w.base != STATISTICS_BASE || w.size != (STATISTICS_BANK_SIZE * 2) as u64 {
             return Err("invalid statistics SRAM window".into());
         }
-        bus.register(w.base, w.size, Box::new(statistics.clone()))?;
+        match w.options.get("ram") {
+            None => in_memory = false,
+            Some(toml::Value::Boolean(ram)) => in_memory &= *ram,
+            Some(_) => return Err("imaging-statistics ram must be a boolean".into()),
+        }
+    }
+    let statistics = if in_memory {
+        statistics::Statistics::in_memory(STATISTICS_BASE, STATISTICS_BANK_SIZE)?
+    } else {
+        statistics::Statistics::new(STATISTICS_BASE, STATISTICS_BANK_SIZE)?
+    };
+    // AE/AWB statistics measure the host scene at the sensor's programmed exposure.
+    let statistics = statistics.with_sensor_scene(sensor.exposure());
+    if !in_memory {
+        for w in windows.iter().filter(|w| w.kind == "imaging-statistics") {
+            bus.register(w.base, w.size, Box::new(statistics.clone()))?;
+        }
     }
     for w in windows.iter().filter(|w| {
         matches!(
@@ -230,14 +285,21 @@ pub fn register_all(
             _ => 0xff974000,
         };
         // The RIFP window may also hold the pages of its sub-blocks (0xffd03000..0xffd0bfff).
-        let pages = if w.kind == "imaging-rifp" { 1..=10 } else { 1..=1 };
+        let pages = if w.kind == "imaging-rifp" {
+            1..=10
+        } else {
+            1..=1
+        };
         if w.base != expected || w.size % 0x1000 != 0 || !pages.contains(&(w.size / 0x1000)) {
             return Err("invalid preview/RIFP window".into());
         }
         let device: Box<dyn fujimod_emulator_devices::Device> = if w.kind == "imaging-rifp-io" {
             // Register-list DMA (see preview::Io): ticks from START to its done status.
             // Opt-in; a command-image scene adds source_luma to this window too.
-            if w.options.keys().any(|key| !matches!(key.as_str(), "queue_completion_us" | "source_luma")) {
+            if w.options
+                .keys()
+                .any(|key| !matches!(key.as_str(), "queue_completion_us" | "source_luma"))
+            {
                 return Err("unknown imaging-rifp-io option".into());
             }
             match w.options.get("queue_completion_us") {
@@ -257,7 +319,12 @@ pub fn register_all(
                 .with_span(w.size)
                 .with_statistics(statistics.clone())
                 .with_frame_clock(sensor.clone());
-            Box::new(if still_path || movie_path {
+            let device = if raw_movie {
+                device.with_raw_movie()
+            } else {
+                device
+            };
+            Box::new(if still_path || movie_path || raw_movie {
                 device.with_still_path(preview::StillPath {
                     sensor: sensor.clone(),
                     output: yc_output.clone(),
@@ -277,13 +344,9 @@ pub fn register_all(
         // Option `completion_us`: a +0x40 start completes with interrupt 169 after that time.
         let device = match w.options.get("completion_us") {
             None => buffer::Buffer::default(),
-            Some(_) => buffer::Buffer::default().with_completion(ticks(&w.options, "completion_us")?)?,
-        };
-        bus.register(w.base, w.size, Box::new(device))?;
-    }
-    for w in windows.iter().filter(|w| w.kind == "imaging-table") {
-        let Some(device) = table::Table::reset(w.base).filter(|_| w.size == 0x1000) else {
-            return Err("invalid imaging table window".into());
+            Some(_) => {
+                buffer::Buffer::default().with_completion(ticks(&w.options, "completion_us")?)?
+            }
         };
         bus.register(w.base, w.size, Box::new(device))?;
     }
@@ -292,7 +355,10 @@ pub fn register_all(
     // The advanced-filter scaler 0xff983000 is the same stub; it scales at every start, with
     // or without the still path (its live-view user reads the destination as the panel picture).
     for w in windows.iter().filter(|w| {
-        matches!(w.kind.as_str(), "imaging-resz" | "imaging-rzl2" | "imaging-filter-scaler")
+        matches!(
+            w.kind.as_str(),
+            "imaging-resz" | "imaging-rzl2" | "imaging-filter-scaler"
+        )
     }) {
         use fujimod_emulator_xp5_imaging::imaging::still;
         let (layout, base) = match w.kind.as_str() {
@@ -304,13 +370,16 @@ pub fn register_all(
         if w.base != base || w.size != 0x1000 {
             return Err(format!("invalid {} window", w.kind));
         }
+        let mut options = w.options.clone();
+        options.remove("inline_source");
         let options: fujimod_emulator_xp5_io::completion_stub::Options =
-            toml::Value::Table(w.options.clone())
+            toml::Value::Table(options)
                 .try_into()
                 .map_err(|e| format!("{} options: {e}", w.kind))?;
         // XP5 board time is in nanoseconds.
-        let stub =
-            fujimod_emulator_xp5_io::completion_stub::CompletionStub::new(w.base, w.size, options, 1000)?;
+        let stub = fujimod_emulator_xp5_io::completion_stub::CompletionStub::new(
+            w.base, w.size, options, 1000,
+        )?;
         bus.register(
             w.base,
             w.size,
@@ -321,8 +390,13 @@ pub fn register_all(
                     stub,
                     (still_path || always).then(|| yc_output.clone()),
                 );
-                if movie_path && !always {
+                let resz = if movie_path && !always {
                     resz.with_movie_path(yc_output.clone())
+                } else {
+                    resz
+                };
+                if inline_source(w)? {
+                    resz.with_raw_movie_path(yc_output.clone())
                 } else {
                     resz
                 }
@@ -333,7 +407,13 @@ pub fn register_all(
         if w.base != 0xff946000 || w.size != 0x1000 {
             return Err("invalid input-engine window".into());
         }
-        let device = input::Input::default();
+        let mut device = input::Input::default();
+        if w.options.contains_key("frame_period_us") || w.options.contains_key("frame_active_us") {
+            device = device.with_cadence(
+                ticks(&w.options, "frame_period_us")?,
+                ticks(&w.options, "frame_active_us")?,
+            )?;
+        }
         let device = if retain_words(&w.options)? {
             device.with_retained_words()
         } else {
@@ -399,6 +479,29 @@ pub fn register_all(
     Ok(())
 }
 
+/// The `{register, mask}` table of the imaging-sensor window option `key`, if present.
+fn sensor_gate(options: &toml::Table, key: &str) -> Result<Option<(u16, u8)>, String> {
+    let Some(value) = options.get(key) else {
+        return Ok(None);
+    };
+    let field = |name: &str| {
+        value
+            .as_table()
+            .and_then(|table| table.get(name))
+            .and_then(toml::Value::as_integer)
+    };
+    let register = field("register").and_then(|n| u16::try_from(n).ok());
+    let mask = field("mask")
+        .and_then(|n| u8::try_from(n).ok())
+        .filter(|mask| *mask != 0);
+    match (register, mask, value.as_table().map(toml::Table::len)) {
+        (Some(register), Some(mask), Some(2)) => Ok(Some((register, mask))),
+        _ => Err(format!(
+            "imaging-sensor {key} must be a {{register, mask}} table with a nonzero 8-bit mask"
+        )),
+    }
+}
+
 /// Bring-up option `retain_words`: unmodeled aligned words of the window read back their last
 /// write instead of stopping as unmodeled. Off unless the manifest sets it.
 fn retain_words(options: &toml::Table) -> Result<bool, String> {
@@ -417,7 +520,10 @@ fn retain_words(options: &toml::Table) -> Result<bool, String> {
 /// STILL switch) is packed 12-bit whatever the code; see `sensor::StillChannel`.
 fn still_raw16_codes() -> Result<u8, String> {
     let mut codes = 1u8 | 1 << 5;
-    for code in std::env::var("XT5_STILL_RAW16").unwrap_or_default().split(',') {
+    for code in std::env::var("XT5_STILL_RAW16")
+        .unwrap_or_default()
+        .split(',')
+    {
         let code = code.trim();
         if code.is_empty() {
             continue;
@@ -437,46 +543,94 @@ mod tests {
     /// The X-T5 4.31 manifest's RESZ and RZL2 windows register as their scaling stubs.
     #[test]
     fn the_xt5_resz_and_rzl2_windows_register() {
-        #[derive(serde::Deserialize)]
-        struct Fragment {
-            device: Vec<DeviceWindow>,
-        }
-        let fragment: Fragment = toml::from_str(include_str!(
-            "../../../../catalog/firmware/xt5/4.31/xp5-boot/manifest.d/55-develop-stubs.toml"
-        ))
-        .unwrap();
-        let windows: Vec<_> = fragment
-            .device
-            .into_iter()
-            .filter(|w| matches!(w.kind.as_str(), "imaging-resz" | "imaging-rzl2"))
-            .collect();
+        let mut windows = crate::boot::xt5_windows(&["imaging-resz", "imaging-rzl2"]);
+        windows.sort_by(|a, b| a.kind.cmp(&b.kind));
         assert_eq!(
-            windows.iter().map(|w| (w.kind.as_str(), w.base)).collect::<Vec<_>>(),
+            windows
+                .iter()
+                .map(|w| (w.kind.as_str(), w.base))
+                .collect::<Vec<_>>(),
             [("imaging-resz", 0xffd0c000), ("imaging-rzl2", 0xff984000)]
         );
         let mut bus = DeviceGraph::new();
-        register_all(&mut bus, &windows, &fujimod_emulator_devices::xp5::pins::Pins::shared()).unwrap();
+        register_all(
+            &mut bus,
+            &windows,
+            &fujimod_emulator_devices::xp5::pins::Pins::shared(),
+        )
+        .unwrap();
         let mut moved = windows[1].clone();
         moved.base = 0xff983000;
-        assert!(register_all(&mut DeviceGraph::new(), &[moved], &fujimod_emulator_devices::xp5::pins::Pins::shared()).is_err());
+        assert!(
+            register_all(
+                &mut DeviceGraph::new(),
+                &[moved],
+                &fujimod_emulator_devices::xp5::pins::Pins::shared()
+            )
+            .is_err()
+        );
+    }
+
+    /// A statistics window marked `ram` registers no device over the guest's RAM; an unmarked
+    /// one is the statistics device.
+    #[test]
+    fn a_ram_statistics_window_registers_no_device() {
+        let windows = crate::boot::xt5_windows(&["imaging-statistics"]);
+        assert_eq!(windows.len(), 1);
+        let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
+        let mut graph = DeviceGraph::new();
+        register_all(&mut graph, &windows, &pins).unwrap();
+        assert!(graph.at(STATISTICS_BASE).is_ok());
+        let mut ram = windows.clone();
+        ram[0]
+            .options
+            .insert("ram".into(), toml::Value::Boolean(true));
+        let mut graph = DeviceGraph::new();
+        register_all(&mut graph, &ram, &pins).unwrap();
+        assert!(graph.at(STATISTICS_BASE).is_err());
+        ram[0].options.insert("ram".into(), toml::Value::Integer(1));
+        assert!(register_all(&mut DeviceGraph::new(), &ram, &pins).is_err());
+    }
+
+    /// The sensor gates come only from `{register, mask}` tables on the window: no option is
+    /// no gate, and the retired boolean escape options are refused.
+    #[test]
+    fn sensor_gates_are_the_window_tables() {
+        let options: toml::Table = toml::from_str(
+            "read_gate = { register = 0x59, mask = 4 }\nstandby_gate = false\n\
+             wide = { register = 0x10000, mask = 1 }\nzero = { register = 0, mask = 0 }\n\
+             extra = { register = 0, mask = 1, value = 1 }",
+        )
+        .unwrap();
+        assert_eq!(sensor_gate(&options, "read_gate"), Ok(Some((0x59, 4))));
+        assert_eq!(sensor_gate(&options, "absent"), Ok(None));
+        for key in ["standby_gate", "wide", "zero", "extra"] {
+            assert!(sensor_gate(&options, key).is_err(), "{key}");
+        }
+        let mut windows = crate::boot::xt5_windows(&["imaging-sensor"]);
+        windows[0]
+            .options
+            .insert("read_gate".into(), toml::Value::Boolean(false));
+        let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
+        assert!(register_all(&mut DeviceGraph::new(), &windows, &pins).is_err());
     }
 
     /// The X-T5 4.31 manifest's 0xff983000 window registers as the advanced-filter scaler, and
     /// only at that base.
     #[test]
     fn the_xt5_filter_scaler_window_registers() {
-        #[derive(serde::Deserialize)]
-        struct Fragment {
-            device: Vec<DeviceWindow>,
-        }
-        let fragment: Fragment = toml::from_str(include_str!(
-            "../../../../catalog/firmware/xt5/4.31/xp5-boot/manifest.d/57-develop-stubs-3.toml"
-        ))
-        .unwrap();
-        let windows: Vec<_> =
-            fragment.device.into_iter().filter(|w| w.kind == "imaging-filter-scaler").collect();
-        assert_eq!(windows.iter().map(|w| w.base).collect::<Vec<_>>(), [0xff983000]);
-        assert_eq!(windows[0].options.get("irq").and_then(toml::Value::as_integer), Some(204));
+        let windows = crate::boot::xt5_windows(&["imaging-filter-scaler"]);
+        assert_eq!(
+            windows.iter().map(|w| w.base).collect::<Vec<_>>(),
+            [0xff983000]
+        );
+        assert_eq!(
+            windows[0]
+                .options
+                .get("irq")
+                .and_then(toml::Value::as_integer),
+            Some(204)
+        );
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
         register_all(&mut DeviceGraph::new(), &windows, &pins).unwrap();
         let mut moved = windows[0].clone();

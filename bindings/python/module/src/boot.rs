@@ -1,10 +1,10 @@
 //! Catalog run preparation and boot for the Python emulator bindings, installed through
 //! `fujimod_python_base::boot` when the module initializes.
-use fujimod_emulator_boot as boot;
+use fujimod_catalog_configuration::{RunInputs, RunInstructionRate};
 use fujimod_emulator::board::bus::Mode;
+use fujimod_emulator_boot as boot;
 use fujimod_emulator_session::Session;
 use fujimod_python_base::boot::{Boot, Inputs, Opened};
-use fujimod_catalog_configuration::{RunInputs, RunInstructionRate};
 
 struct CatalogBoot;
 
@@ -15,77 +15,134 @@ impl Boot for CatalogBoot {
     }
     fn open(&self, inputs: Inputs) -> Result<Opened, String> {
         let mut resolved = fujimod_catalog_resolution::ResolvedConfiguration::with_overlays(
-            &inputs.configuration_id, &inputs.overlays,
+            &inputs.configuration_id,
+            &inputs.overlays,
         )?;
-        if let Some(engine) = inputs.engine {
-            resolved.override_engine(engine.parse()
-                .map_err(|error| format!("invalid CPU engine: {error}"))?)?;
+        if !inputs.flash_seeds.is_empty() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
+            return Err("flash seeds require an XP5 run configuration".into());
+        }
+        if let Some(engine) = &inputs.engine {
+            resolved.override_engine(
+                engine
+                    .parse()
+                    .map_err(|error| format!("invalid CPU engine: {error}"))?,
+            )?;
+        }
+        if let Some(backend) = inputs.cpu_backend {
+            resolved.override_cpu_backend(backend.parse()?)?;
+        } else if inputs.engine.is_none() && !inputs.discovery {
+            boot::prefer_dynarmic(&mut resolved)?;
         }
         if let Some((numerator, denominator)) = inputs.instruction_rate {
-            let rate = RunInstructionRate { numerator, denominator };
+            let rate = RunInstructionRate {
+                numerator,
+                denominator,
+            };
             rate.validate()?;
-            resolved.configuration.execution.as_mut().ok_or("configuration has no execution policy")?
+            resolved
+                .configuration
+                .execution
+                .as_mut()
+                .ok_or("configuration has no execution policy")?
                 .instructions_per_tick = rate;
         }
         #[cfg(not(target_arch = "wasm32"))]
         if matches!(resolved.reference.soc.id.as_str(), "xp4" | "xpp") {
-            if inputs.boot_rom.is_some() || inputs.manifest.is_some() || inputs.nand.is_some()
-                || inputs.settings.is_some() || inputs.camera.is_some() || inputs.access_point.is_some()
-                || inputs.capability_reply.is_some() || inputs.clock_seconds_2000.is_some()
-                || !inputs.preferred_languages.is_empty() || !inputs.camera_settings.is_empty()
+            if inputs.boot_rom.is_some()
+                || inputs.manifest.is_some()
+                || inputs.nand.is_some()
+                || inputs.settings.is_some()
+                || inputs.camera.is_some()
+                || inputs.access_point.is_some()
+                || inputs.capability_reply.is_some()
+                || inputs.clock_seconds_2000.is_some()
+                || !inputs.preferred_languages.is_empty()
+                || !inputs.camera_settings.is_empty()
             {
                 return Err("application-profile inputs belong in the startup plan".into());
             }
             if inputs.second_card_image.is_some() || !inputs.second_card_files.is_empty() {
                 return Err("a card in SD slot 2 requires an XP5 run configuration".into());
             }
-            let plan = inputs.application_plan.ok_or("application startup needs an application plan")?;
             let startup = boot::application::Startup {
-                update: inputs.update, plan, discovery: inputs.discovery, quantum: inputs.quantum,
+                update: inputs.update.into(),
+                plan: inputs.application_plan,
+                discovery: inputs.discovery,
+                quantum: inputs.quantum,
                 card_image: inputs.card_image,
-                card_files: inputs.card_files,
+                card_files: card_files(inputs.card_files),
+                second_card: None,
+                camera_settings: Default::default(),
             };
-            if resolved.reference.soc.id == "xp4" {
-                let mut started = boot::application::open(&resolved, startup)?;
-                if let Some(path) = inputs.scene {
-                    started.board.set_scene(&boot::host::read_scene(&path)?)?;
-                }
-                return match started.board {
-                    boot::application::Board::Xp4(session) => fujimod_python_xp4::adopt(*session, started.quantum)
-                        .map(Opened::Xp4).map_err(|error| error.to_string()),
-                    boot::application::Board::Xpp(_) => Err("XP4 startup returned another processor generation".into()),
-                };
-            }
             let mut camera = boot::open(resolved, boot::StartupInputs::Application(startup))?;
             if let Some(path) = inputs.scene {
-                camera.session.board.set_scene(&boot::host::read_scene(&path)?)?;
+                camera
+                    .session
+                    .board
+                    .set_scene(&boot::host::read_scene(&path)?)?;
             }
-            return Ok(Opened::Graph(camera.session));
+            return Ok(Opened::Graph(Box::new(camera.session)));
         }
         if inputs.application_plan.is_some() {
             return Err("application startup plan does not match this configuration".into());
         }
-        let mode = if inputs.discovery { Mode::Discovery } else { Mode::Strict };
+        let mode = if inputs.discovery {
+            Mode::Discovery
+        } else {
+            Mode::Strict
+        };
         #[cfg(not(target_arch = "wasm32"))]
-        if matches!(resolved.configuration.inputs, Some(RunInputs::Xp5(_))) {
-            if inputs.nand.is_some() || inputs.settings.is_some() || inputs.clock_seconds_2000.is_some()
-                || !inputs.preferred_languages.is_empty() || inputs.camera.is_some()
-                || inputs.access_point.is_some() || inputs.capability_reply.is_some()
+        if matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
+            if inputs.nand.is_some()
+                || inputs.settings.is_some()
+                || inputs.clock_seconds_2000.is_some()
+                || !inputs.preferred_languages.is_empty()
+                || inputs.camera.is_some()
+                || inputs.access_point.is_some()
+                || inputs.capability_reply.is_some()
             {
                 return Err("EXR II startup settings do not apply to XP5".into());
             }
-            let mut camera = boot::open(resolved, boot::StartupInputs::Xp5(boot::xp5::Startup {
-                update: inputs.update, manifest: inputs.manifest, boot_rom: inputs.boot_rom,
-                card_image: inputs.card_image, card_files: inputs.card_files,
-                second_card_image: inputs.second_card_image, second_card_files: inputs.second_card_files,
-                scene: inputs.scene,
-                output: None,
-                mode, quantum: inputs.quantum, camera_settings: inputs.camera_settings,
-            }))?;
+            let mut camera = boot::open(
+                resolved,
+                boot::StartupInputs::Xp5(boot::xp5::Startup {
+                    update: inputs.update.into(),
+                    manifest: inputs.manifest,
+                    boot_rom: inputs.boot_rom.map(Into::into),
+                    cards: [
+                        (1, inputs.card_image, inputs.card_files),
+                        (2, inputs.second_card_image, inputs.second_card_files),
+                    ]
+                    .into_iter()
+                    .filter(|(_, image, files)| image.is_some() || !files.is_empty())
+                    .map(|(slot, image, files)| {
+                        (
+                            slot,
+                            boot::media::CardInsert {
+                                image,
+                                files: card_files(files),
+                                ..Default::default()
+                            },
+                        )
+                    })
+                    .collect(),
+                    scene: inputs.scene,
+                    output: None,
+                    mode,
+                    quantum: inputs.quantum,
+                    execution_policy: Default::default(),
+                    camera_settings: inputs.camera_settings,
+                    flash_seeds: inputs.flash_seeds,
+                }),
+            )?;
             let inputs = camera.take_xp5_inputs()?;
             let read_limit = camera.read_limit;
             let session = camera.session;
-            return Ok(Opened::Xp5 {session, inputs, read_limit});
+            return Ok(Opened::Xp5 {
+                session: Box::new(session),
+                inputs: Box::new(inputs),
+                read_limit,
+            });
         }
         if inputs.manifest.is_some() {
             return Err("a boot manifest requires an XP5 run configuration".into());
@@ -100,7 +157,11 @@ impl Boot for CatalogBoot {
             if quantum == 0 {
                 return Err("processor quantum must be positive".into());
             }
-            resolved.configuration.execution.as_mut().ok_or("configuration has no execution policy")?
+            resolved
+                .configuration
+                .execution
+                .as_mut()
+                .ok_or("configuration has no execution policy")?
                 .quantum = quantum;
         }
         if let Some(path) = inputs.scene {
@@ -115,11 +176,14 @@ impl Boot for CatalogBoot {
         let capability_reply = inputs
             .capability_reply
             .as_deref()
-            .map(|bytes| <[u8; 20]>::try_from(bytes).map_err(|_| "MT5931 capability fixture must be 20 bytes"))
+            .map(|bytes| {
+                <[u8; 20]>::try_from(bytes)
+                    .map_err(|_| "MT5931 capability fixture must be 20 bytes")
+            })
             .transpose()?;
         let options = boot::Options {
-            update: inputs.update,
-            boot_rom: inputs.boot_rom.ok_or("EXR II requires a boot ROM")?,
+            update: inputs.update.into(),
+            boot_rom: inputs.boot_rom.ok_or("EXR II requires a boot ROM")?.into(),
             nand: inputs.nand,
             settings: inputs.settings,
             clock_seconds_2000: inputs.clock_seconds_2000,
@@ -129,11 +193,17 @@ impl Boot for CatalogBoot {
             capability_reply,
             sd_card_transfer_ticks: None,
             card_layout: None,
+            card_initialization_fault: None,
         };
-        let mut session = boot::open(resolved, boot::StartupInputs::Exr2 { options, mode })?.session;
+        let mut session =
+            boot::open(resolved, boot::StartupInputs::Exr2 { options, mode })?.session;
         #[cfg(not(target_arch = "wasm32"))]
-        boot::media::attach(&mut session, inputs.card_image.as_deref(), &inputs.card_files)?;
-        Ok(Opened::Graph(session))
+        boot::media::attach(
+            &mut session,
+            inputs.card_image.as_deref(),
+            &card_files(inputs.card_files),
+        )?;
+        Ok(Opened::Graph(Box::new(session)))
     }
     fn to_rec(&self, session: &mut Session, limit: u64) -> Result<String, String> {
         let report = boot::to_rec(session, limit)?;
@@ -148,6 +218,13 @@ impl Boot for CatalogBoot {
 /// `prepare_configuration`.
 pub(crate) fn register() {
     fujimod_python_base::boot::install(&CatalogBoot);
+}
+
+/// The device windows a default XP5 boot of `configuration_id` builds from the catalog, as JSON.
+#[pyo3::pyfunction]
+pub(crate) fn xp5_device_windows(configuration_id: &str) -> pyo3::PyResult<String> {
+    boot::xp5::device_windows_json(configuration_id)
+        .map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
 /// X-Processor Pro execution and device graphs of a bundled run configuration, as JSON.
@@ -201,4 +278,13 @@ pub(crate) fn xpp_definition(
     .map_err(fujimod_python_base::error)?;
     serde_json::to_string(&definition)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
+/// Host card files as the startup paths take them.
+#[cfg(not(target_arch = "wasm32"))]
+fn card_files(files: Vec<(String, std::path::PathBuf)>) -> Vec<(String, boot::media::CardFile)> {
+    files
+        .into_iter()
+        .map(|(name, path)| (name, path.into()))
+        .collect()
 }

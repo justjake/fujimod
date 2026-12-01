@@ -5,21 +5,9 @@
   "purpose": "rom_boot",
   "body_id": "xt30",
   "firmware_id": "xt30-201",
-  "start": {
-    "kind": "loader"
-  },
   "execution": null,
   "overlays": [],
-  "dram_address_space": {
-    "limit_bytes": 1073741824,
-    "basis": "Synthetic application-test address space; installed DRAM capacity is unknown."
-  },
   "preset": {
-    "factory_options": {},
-    "hardware_selection": {
-      "soc_profile_id": "xp4",
-      "body_profile_id": "xt30-boot"
-    },
-    "hardware_inputs_id": "xt30-201-boot"
+    "factory_options": {}
   }
 }

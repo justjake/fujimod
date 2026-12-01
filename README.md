@@ -11,7 +11,8 @@ If you want to help by testing FujiMod firmware on your camera,
 [head to fujimod.com](https://fujimod.com/). Due to copyright, we can’t distribute
 ready-made builds of FujiMod since it’s based on the official firmware. Use the
 search box on the site to find the download link from Fujifilm for your camera.
-Then upload it to fujimod.com so we can build the mod for your camera.
+Then open it on fujimod.com, which builds the mod for your camera in your
+browser. The firmware file stays on your computer and is never uploaded.
 
 Camera tools, emulation and firmware mods. The browser application lives in
 [apps/web](apps/web/README.md), including its body definitions, patch
@@ -47,6 +48,14 @@ definitions USB uses through `fujimod::catalog_service`.
 Enable the `emulator` feature for `fujimod::emulator`; execution, device models
 and processor backends live in separate crates under `crates/emulator*`.
 The Python package exposes the same execution core through `fujimod.emulator`.
+On ARM64 and x86-64 Linux and macOS, `fujimod-emulator boot` and `open` use
+Dynarmic by default for exact EXR II, XP4, and X-Processor Pro runs and for
+the XP5 Cortex-M4. The XP5 Cortex-A53s use the selected board engine. Pass
+`--cpu-backend unicorn` to select Unicorn for the cores that would use Dynarmic.
+The native JIT build needs the recursive Git submodules,
+CMake, Ninja, and Boost headers. `--no-default-features` builds the CLI with Unicorn.
+A named snapshot keeps its saved CPU backend when the launch leaves backend
+selection to the emulator.
 Every emulator change follows [program-independent emulation](crates/emulator/PROGRAM_INDEPENDENCE.md):
 devices, scheduling and the CPU backend never infer what the emulated program
 is doing from its code, addresses or state.
@@ -54,9 +63,15 @@ is doing from its code, addresses or state.
 External EXR II board composers can consume `fujimod_emulator_exr2_boot_serial::BootSerialBlocks::devices()` into their device graph. Register each `Some(Mapping)` window and attach each `None` entry as an unmapped event device; the returned devices share one serial state and coordinator.
 
 ```sh
-cargo test --workspace --all-features
+mise run rust-test   # cargo nextest run, then the doc tests
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
+
+Cargo links every file directly under a crate's `tests/` into its own test
+binary, so a crate keeps its integration tests as modules of one
+`tests/integration/` binary. A test that changes process-wide state, such as
+an environment variable, goes in a separate binary with the tests that share
+that state.
 
 Every member depends on `fujimod-workspace-hack`, which
 [cargo-hakari](https://docs.rs/cargo-hakari) generates so that any package
@@ -67,11 +82,16 @@ CI fails when the crate is out of date. `fujimod-unicorn-sys` compiles the
 Unicorn C archive with no features, so every feature set, test and binary of
 the CPU backend shares one archive per profile.
 
-Development uses two profiles: `cargo test` builds the default debug profile,
-and every optimized local build (`--release`, `scripts/python_extension.py`,
-the emulator worker) shares `release`, which rebuilds in seconds: FujiMod
+`cargo nextest run` and `cargo test` build the default debug profile.
+Fast optimized development builds (`--release`, `scripts/python_extension.py`,
+the emulator worker) share `release`, which rebuilds in seconds: FujiMod
 crates at opt-level 2 without LTO, incremental, with dependencies fully
-optimized. `--profile release-web` adds ThinLTO for the web emulator and web wheels; it runs about 5% faster and links for about 40 seconds longer.
+optimized. `--profile release-web` adds ThinLTO for the web emulator and web wheels; it runs about 5% faster and links for about 40 seconds longer. CI builds its tests with `ci`, which differs from the debug profile only in debug info and incremental state.
+
+`mise run emulator-build` uses the incremental release profile on Linux and
+macOS. Pass `-- --pgo` for a ThinLTO build with the checked-in host profile.
+See [the native emulator build](crates/emulator/README.md#build-on-linux-or-macos)
+for profile availability and training.
 
 The core also builds for WebUSB. See the USB crate's
 [Wasm checks](crates/usb/README.md#wasm-core-checks) for the JS-runtime tests;

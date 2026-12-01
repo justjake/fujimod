@@ -4,19 +4,64 @@
 version = 1
 firmware = "xh2s-730"
 load_firmware = true
-
-# Device windows: manifest.d/*.toml, merged in filename order.
+# Host execution only, as in xt5-431, xe5-112 and xh2-530: the companion M4 executes most of the run's
+# instructions (5,239 M of 6,904 M, about 76%, in a 30 s guest-time run of this manifest), so it runs
+# in block execution. Measured on this manifest over 10 guest seconds: 5.2 times less host time, equal
+# guest time and final frame; per-core instruction counts differ by at most 0.03%.
+mprofile_block_execution = true
 
 # The stock bus-drain helper 0x17f1794 splits memory at 0x80000000, the body's
 # dram_bytes (catalog/bodies/xh2s/body.json). Installed capacity is unmeasured.
 [[ram]]
 base = 0
 size = 0x80000000
+dram = true
+
+# The firmware's DRAM remap table at 0x1c11b70 declares three high apertures after the first
+# region: 0x80000000+0x70000000, 0x100000000+0x80000000 and 0x180000000+0x80000000 (the last
+# remapped by 0x16cd050 from the base and size at 0x1c11b90). Movie recording keeps its buffers
+# there: the H.264 stream starts at 0x100001000, and the recorder's SD DMA reaches the high
+# apertures through the address-high words. Installed capacity is unmeasured; the apertures are
+# the firmware's. The first 16 KiB granule at 0x80000000 and at 0x180000000 stays with the body's
+# bus-drain read; at 0x100000000 the stream's own page follows the drain port, so the whole
+# aperture is RAM and that bus drain is not built.
+[[ram]]
+base = 0x80004000
+size = 0x6fffc000
+dram = true
+
+[[ram]]
+base = 0x100000000
+size = 0x80000000
+dram = true
+
+[[ram]]
+base = 0x180004000
+size = 0x7fffc000
+dram = true
 
 # M-core SRAM (same XP5 SoC window as the X-T5 4.31 manifest).
 [[ram]]
 base = 0xfa200000
 size = 0x100000
+
+# DDR PHY register and firmware space, as in the X-T5 4.31 manifest. Movie startup enters the
+# recorder DDR power setup, which trains the PHYs through these ranges. The mailbox pages above
+# each range are processor blocks (ddr-phy-0, ddr-phy-1).
+[[ram]]
+base = 0xfb000000
+size = 0x1a0000
+
+[[ram]]
+base = 0xfb400000
+size = 0x1a0000
+
+# Boot SRAM, 256 KiB. The setup start runs its stage here, and the Movie exposure task then reads
+# its statistics banks from this memory (first read at 0xff801060): the statistics block lies in
+# declared RAM, so the statistics model writes its frames into this RAM.
+[[ram]]
+base = 0xff800000
+size = 0x40000
 
 # Cold component descriptor table. Header +0 points to the rows at 0x13e0050 and +8 to
 # the lazy-image descriptor at 0x13e02f8; rows give kernel 0x40000/0x1e340 (flash

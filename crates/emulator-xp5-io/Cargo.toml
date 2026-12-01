@@ -12,6 +12,7 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+arc-swap.workspace = true
 fujimod-emulator-devices.workspace = true
 fujimod-emulator-parts-io.workspace = true
 fujimod-emulator-parts-lens.workspace = true

@@ -12,12 +12,19 @@ fn main() {
 
     // The XP5 SD loaders are prebuilt binary assets; their layouts become constants. The default
     // build is the card-resident loader; the internal-flash build serves a startup that keeps
-    // the installed flash attached.
+    // the installed flash attached. The compact build fits the X-E5 extension.
     loader(
         &root,
         &out,
         "sd-boot-v1-xp5-loader",
         "xp5_sd_loader.rs",
+        &[],
+    );
+    loader(
+        &root,
+        &out,
+        "sd-boot-v1-xp5-xe5-loader",
+        "xp5_xe5_loader.rs",
         &[],
     );
     loader(
@@ -51,8 +58,45 @@ pub const PRELUDE_STACK_MAX: usize = {};
         layout["prelude_stack_max"].as_u64().unwrap()
     );
     let symbols = layout["symbols"].as_object().unwrap();
+    let request = symbols["setup_sd_request"].as_u64().unwrap() as usize;
+    let bytes = fs::read(&image).expect("XP5 SD loader image");
+    let abi = u64::from_le_bytes(bytes[request..request + 8].try_into().unwrap());
+    let variant = match abi {
+        1 => "Sequential",
+        3 => "ZeroRuns",
+        _ => panic!("Unsupported XP5 SD request ABI {abi} in {stem}"),
+    };
+    rust += &format!(
+        "pub(super) const REQUEST_ABI: super::RequestAbi = super::RequestAbi::{variant};\n"
+    );
+    const BOARD_HEADER_BYTES: usize = 16;
+    const BOARD_FULL_BYTES: usize = BOARD_HEADER_BYTES + 48 * 24;
+    let board = symbols["setup_sd_board"].as_u64().unwrap() as usize;
+    let board_end = symbols
+        .values()
+        .map(|offset| offset.as_u64().unwrap() as usize)
+        .filter(|&offset| offset > board)
+        .min()
+        .unwrap_or(image_bytes as usize);
+    let board_span = board_end - board;
+    let has_board_init = symbols.contains_key("setup_sd_board_initialize");
+    let board_layout = if board_span >= BOARD_FULL_BYTES {
+        "WithOperations"
+    } else if !has_board_init && board_span == BOARD_HEADER_BYTES {
+        "HostOnly"
+    } else {
+        panic!(
+            "Unsupported XP5 SD board table span {board_span} (has_board_init={has_board_init}) in {stem}"
+        );
+    };
+    rust += &format!(
+        "pub(super) const BOARD_LAYOUT: super::BoardLayout = super::BoardLayout::{board_layout};\n"
+    );
     for symbol in extra_symbols {
-        assert!(symbols.contains_key(*symbol), "XP5 SD loader lacks {symbol}");
+        assert!(
+            symbols.contains_key(*symbol),
+            "XP5 SD loader lacks {symbol}"
+        );
     }
     for (name, offset) in symbols {
         rust += &format!(

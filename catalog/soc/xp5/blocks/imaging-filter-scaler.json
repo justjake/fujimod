@@ -5,10 +5,66 @@
   "base": 4288163840,
   "size": 4096,
   "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "irq",
+      "line": 204
+    }
+  ],
   "device": {
     "model": "imaging_filter_scaler",
-    "basis": "filter and scaler stage Located in catalog/firmware/xe5/1.12/xp5-boot/manifest.d/57-develop-stubs-3.toml."
+    "handshake": {
+      "starts": [
+        {
+          "offset": 4,
+          "mask": 1
+        }
+      ],
+      "completion": [
+        {
+          "offset": 260,
+          "set": 1
+        },
+        {
+          "offset": 4,
+          "clear": 1
+        }
+      ],
+      "ack": {
+        "offset": 264,
+        "mode": "w1c",
+        "status_offset": 260,
+        "bits": 7
+      },
+      "irq_mask": {
+        "offset": 268,
+        "bit": 0
+      }
+    },
+    "basis": "filter and scaler stage"
   },
+  "registers": [
+    {
+      "name": "word-0",
+      "offset": 0,
+      "width_bytes": 4,
+      "access": "read-write",
+      "reads": {
+        "kind": "fixed",
+        "value": 1
+      }
+    },
+    {
+      "name": "word-100",
+      "offset": 256,
+      "width_bytes": 4,
+      "access": "read-write",
+      "reads": {
+        "kind": "fixed",
+        "value": 16777472
+      }
+    }
+  ],
   "evidence": [
     {
       "kind": "located",

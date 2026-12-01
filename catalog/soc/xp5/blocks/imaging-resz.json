@@ -5,15 +5,73 @@
   "base": 4291870720,
   "size": 4096,
   "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "irq",
+      "line": 203
+    }
+  ],
   "device": {
     "model": "imaging_resz",
-    "basis": "RESZ scaler Located in catalog/firmware/xe5/1.12/xp5-boot/manifest.d/55-develop-stubs.toml."
+    "handshake": {
+      "starts": [
+        {
+          "offset": 4,
+          "mask": 1
+        }
+      ],
+      "completion": [
+        {
+          "offset": 268,
+          "set": 1
+        },
+        {
+          "offset": 4,
+          "clear": 1
+        }
+      ],
+      "ack": {
+        "offset": 272,
+        "mode": "w1c",
+        "status_offset": 268,
+        "bits": 3
+      },
+      "irq_mask": {
+        "offset": 276,
+        "bit": 0
+      }
+    },
+    "inline_source": true,
+    "basis": "RESZ scaler. Its inline source is the RIFP stream: the X-H2S Movie preview starts it with destination class 3 (+0x10 = 0x10000131), source address 0 and a two-plane destination before the RIFP run that develops the packed RAW movie frame."
   },
+  "registers": [
+    {
+      "name": "word-0",
+      "offset": 0,
+      "width_bytes": 4,
+      "access": "read-write",
+      "reads": {
+        "kind": "fixed",
+        "value": 1
+      }
+    },
+    {
+      "name": "word-108",
+      "offset": 264,
+      "width_bytes": 4,
+      "access": "read-write",
+      "reads": {
+        "kind": "fixed",
+        "value": 16777472
+      }
+    }
+  ],
   "evidence": [
     {
       "kind": "located",
       "firmware_ids": [
         "xe5-112",
+        "xh2s-730",
         "xt5-431"
       ]
     }

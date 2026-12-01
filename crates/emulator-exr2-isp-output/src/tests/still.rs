@@ -1,7 +1,7 @@
-use fujimod_emulator_devices::exr2::irq_routes::Irq;
 use crate::*;
-use fujimod_emulator_devices::test_host::*;
 use fujimod_emulator_devices::Device;
+use fujimod_emulator_devices::exr2::irq_routes::Irq;
+use fujimod_emulator_devices::test_host::*;
 #[test]
 fn still_isp_reconstructs_addressed_pixels_and_refuses_unequal_black() {
     let mut h = TestHost::new();
@@ -258,7 +258,7 @@ fn spatial_filter_configuration_is_retained_and_its_gap_still_refuses() {
     )
     .unwrap();
     for offset in (0x04..=0x34).step_by(4) {
-        let value = 0x3fff_0000 | offset as u64;
+        let value = 0x3fff_0000 | offset;
         let mut cx = h.cx();
         d.write(&mut cx, 0xfff30000 + offset, 4, value);
         assert!(cx.refusal().is_none(), "{offset:#x}");

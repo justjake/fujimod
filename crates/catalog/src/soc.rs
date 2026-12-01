@@ -1,7 +1,6 @@
 //! Hardware parameters shared by application-profile SoC records.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// Additional hardware parameters whose meaning depends on the processor family.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -14,13 +13,9 @@ use std::collections::BTreeMap;
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub struct SocHardware {
-    /// Named hardware profiles, selected explicitly by a run preset.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(target_os = "emscripten")),
-        tsify(type = "Record<string, SocProfile>")
-    )]
-    pub profiles: BTreeMap<String, crate::profiles::SocProfile>,
+    /// Qualification of the declared processor cache capacities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_basis: Option<String>,
 }
 
 /// Hardware parameters for a SoC block, selected by its model tag.
@@ -286,6 +281,9 @@ pub enum BlockDevice {
         /// Job law, when declared.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         job: Option<BlockRegisterBlockJob>,
+        /// Reads return the last write to a word, 0 before one; otherwise reads are refused.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reads_back: bool,
         /// Declared basis.
         basis: String,
         /// Position in the declared register-block order.
@@ -312,6 +310,9 @@ pub enum BlockDevice {
     JpegCodec {
         /// Ticks for one run.
         run_ticks: u64,
+        /// Whether the codec decodes, when it is a single-direction block.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<JpegDirection>,
         /// Block holding the encoder's memory type word, when declared.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         memory_type_block_id: Option<String>,
@@ -340,6 +341,9 @@ pub enum BlockDevice {
         /// Vendor words that read back their last write.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         vendor_offsets: Vec<u64>,
+        /// Word holding DMA address bits 34..32 for this host, when it has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address_high: Option<u64>,
         /// Declared basis.
         basis: String,
     },
@@ -389,6 +393,11 @@ pub enum BlockDevice {
     ImagingStatistics {
         /// Frame period in device ticks.
         period_ticks: u64,
+        /// Declared basis.
+        basis: String,
+    },
+    /// XP5 statistics SRAM: two banks the imaging engines write and the AE service reads.
+    Xp5ImagingStatistics {
         /// Declared basis.
         basis: String,
     },
@@ -496,6 +505,9 @@ pub enum BlockDevice {
     Dsp {
         /// Ticks for one command.
         run_ticks: u64,
+        /// Blocks holding the DSP's system, program and status words.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        control_block_ids: Vec<String>,
         /// Evidence for the declared timing, when it is a stand-in.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         evidence: Vec<crate::provenance::Evidence>,
@@ -586,6 +598,13 @@ pub enum BlockDevice {
     },
     /// GPIO controller with interrupt inputs and pad behavior.
     Xp5Gpio {
+        /// The one port this view serves, when it is a single-port view of the bank.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<u8>,
+        /// Pad model: how an input pad reads while its data latch is set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pad_model: Option<GpioPadModel>,
+
         /// Declared basis.
         basis: String,
     },
@@ -606,6 +625,8 @@ pub enum BlockDevice {
     },
     /// Audio serial interface and its reset handshake.
     AudioSerial {
+        /// Offset of the self-clearing soft-reset request.
+        reset_offset: u64,
         /// Declared basis.
         basis: String,
     },
@@ -613,6 +634,22 @@ pub enum BlockDevice {
     MemoryConfiguration {
         /// Ticks the channel takes to commit a configuration.
         commit_ticks: u64,
+        /// Declared basis.
+        basis: String,
+    },
+    /// On-chip HDMI transmitter: its control registers, the DDC master that reads a sink's EDID
+    /// and SCDC registers, and its interrupt. The transmitter owns the hot-plug status word of
+    /// `hot_plug_block_id`, a display cable-status block, so one model answers both.
+    HdmiTransmitter {
+        /// Display cable-status block whose word reads the sink's hot-plug line.
+        hot_plug_block_id: String,
+        /// Declared basis.
+        basis: String,
+    },
+    /// Cable status word: bit 0 reads `connected_level` while a cable is attached.
+    CableStatus {
+        /// Bit 0 level while a cable is attached.
+        connected_level: u8,
         /// Declared basis.
         basis: String,
     },
@@ -665,6 +702,10 @@ pub enum BlockDevice {
     },
     /// Preview channel.
     ImagingPreview {
+        /// Whether the +0x400 output fills statistics planes 0..3 with the four contrast filters
+        /// over the window of words +0x7c and +0x80, rather than full-frame colour sums.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        focus_statistics: bool,
         /// Declared basis.
         basis: String,
     },
@@ -680,31 +721,53 @@ pub enum BlockDevice {
     },
     /// Temporal noise reduction stage.
     ImagingTnr {
+        /// Start, completion and acknowledgement handshake, when declared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handshake: Option<CompletionHandshake>,
         /// Declared basis.
         basis: String,
     },
     /// Frame conversion stage.
     ImagingFcnv {
+        /// Start, completion and acknowledgement handshake, when declared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handshake: Option<CompletionHandshake>,
         /// Declared basis.
         basis: String,
     },
     /// Filter and scaler stage.
     ImagingFilterScaler {
+        /// Start, completion and acknowledgement handshake, when declared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handshake: Option<CompletionHandshake>,
         /// Declared basis.
         basis: String,
     },
     /// RZL2 scaler.
     ImagingRzl2 {
+        /// Start, completion and acknowledgement handshake, when declared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handshake: Option<CompletionHandshake>,
         /// Declared basis.
         basis: String,
     },
     /// RESZ scaler page.
     ImagingResz {
+        /// Start, completion and acknowledgement handshake, when declared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handshake: Option<CompletionHandshake>,
+        /// The scaler takes the RIFP RAW movie stream as an inline source: a class-3 start
+        /// with a zero source address scales the frame the next RIFP run develops.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        inline_source: bool,
         /// Declared basis.
         basis: String,
     },
     /// Input-capture channel.
     InputCapture {
+        /// DMA request lines wired to capture channels' transmit registers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        transmit_requests: Vec<CaptureTransmit>,
         /// Declared basis.
         basis: String,
     },
@@ -748,6 +811,10 @@ pub enum BlockDevice {
         /// Interrupt-enable word, when declared.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         irq_mask: Option<CompletionIrqMask>,
+        /// Pulse the interrupt line at each unmasked completion instead of holding it until
+        /// the acknowledgement: an edge-configured line whose driver has no acknowledge word.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        irq_pulse: bool,
         /// Ticks from start to completion.
         delay_ticks: u64,
         /// Declared basis.
@@ -758,13 +825,39 @@ pub enum BlockDevice {
         /// Declared basis.
         basis: String,
     },
+    /// Boot-source strap word and boot control words.
+    BootControl {
+        /// Strap value that selects the direct-flash boot.
+        direct_flash_straps: u32,
+        /// Declared basis.
+        basis: String,
+    },
+    /// Imaging input buffer whose +0x40 start completes with an interrupt.
+    ImagingBuffer {
+        /// Declared basis.
+        basis: String,
+    },
     /// Program memory and debug page of the imaging DSP.
     ImagingDsp {
+        /// Start, completion and acknowledgement handshake, when declared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handshake: Option<CompletionHandshake>,
         /// Declared basis.
+        basis: String,
+    },
+    /// An independent write-only bank command word.
+    BankCommand {
+        /// Evidence for this device selection.
         basis: String,
     },
     /// Address that only discards reads.
     UnmodeledBusDrain {
+        /// Declared basis.
+        basis: String,
+    },
+    /// Register words with no modeled behavior: each reads back its last
+    /// write. The window yields every address another selected device owns.
+    RegisterStorage {
         /// Declared basis.
         basis: String,
     },
@@ -889,6 +982,11 @@ pub enum StillEngineKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct BlockRegisterBlockFrames {
     /// Start bit.
     pub start: crate::profiles::RegisterIdleBits,
@@ -902,6 +1000,11 @@ pub struct BlockRegisterBlockFrames {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct BlockRegisterBlockJob {
     /// Start bit.
     pub start: crate::profiles::RegisterIdleBits,
@@ -919,6 +1022,11 @@ pub struct BlockRegisterBlockJob {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct BlockSensorReadout {
     /// Declared basis.
     pub basis: String,
@@ -935,6 +1043,11 @@ pub struct BlockSensorReadout {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct BlockFrameSource {
     /// Status and enable bit of the source.
     pub status_bit: u32,
@@ -977,6 +1090,7 @@ impl BlockDevice {
                         | BlockDevice::FaceDetection { .. }
                         | BlockDevice::ImagingControl { .. }
                         | BlockDevice::ImagingStatistics { .. }
+                        | BlockDevice::Xp5ImagingStatistics { .. }
                         | BlockDevice::FrameSync { .. }
                         | BlockDevice::H264Encoder { .. }
                         | BlockDevice::StillEngine { .. }
@@ -996,12 +1110,14 @@ impl BlockDevice {
                         | BlockDevice::ImagingRzl2 { .. }
                         | BlockDevice::ImagingResz { .. }
                         | BlockDevice::VideoCodec { .. }
+                        | BlockDevice::ImagingBuffer { .. }
                         | BlockDevice::ImagingDsp { .. }
                         | BlockDevice::Completion { .. }
                 )
                 | (
                     SocBlockKind::AddressWindow,
-                    BlockDevice::SerialFlash { .. }
+                    BlockDevice::BootControl { .. }
+                        | BlockDevice::SerialFlash { .. }
                         | BlockDevice::Decompressor { .. }
                         | BlockDevice::Adc { .. }
                         | BlockDevice::PowerControl { .. }
@@ -1012,8 +1128,17 @@ impl BlockDevice {
                         | BlockDevice::InterprocessorMailbox { .. }
                         | BlockDevice::InputCapture { .. }
                         | BlockDevice::UnmodeledBusDrain { .. }
+                        | BlockDevice::BankCommand { .. }
+                        | BlockDevice::RegisterStorage { .. }
                 )
-                | (SocBlockKind::ControlBus, BlockDevice::ControlBus { .. } | BlockDevice::SecondaryBus { .. } | BlockDevice::ByteI2c { .. } | BlockDevice::I2c { .. } | BlockDevice::RegisterBlock { .. })
+                | (
+                    SocBlockKind::ControlBus,
+                    BlockDevice::ControlBus { .. }
+                        | BlockDevice::SecondaryBus { .. }
+                        | BlockDevice::ByteI2c { .. }
+                        | BlockDevice::I2c { .. }
+                        | BlockDevice::RegisterBlock { .. }
+                )
                 | (
                     SocBlockKind::NandController,
                     BlockDevice::Nand { .. } | BlockDevice::SerialFlashController { .. }
@@ -1025,6 +1150,7 @@ impl BlockDevice {
                         | BlockDevice::XppUsb { .. }
                         | BlockDevice::Completion { .. }
                         | BlockDevice::RegisterBlock { .. }
+                        | BlockDevice::CableStatus { .. }
                 )
                 | (
                     SocBlockKind::ClockController,
@@ -1049,9 +1175,11 @@ impl BlockDevice {
                     BlockDevice::Dmp { .. }
                         | BlockDevice::DisplayOutput { .. }
                         | BlockDevice::HdmiTx { .. }
+                        | BlockDevice::HdmiTransmitter { .. }
                         | BlockDevice::DisplayOutputLink { .. }
                         | BlockDevice::Renderer { .. }
                         | BlockDevice::RegisterBlock { .. }
+                        | BlockDevice::CableStatus { .. }
                 )
                 | (
                     SocBlockKind::ResetController,
@@ -1072,6 +1200,7 @@ impl BlockDevice {
                         | BlockDevice::DramController { .. }
                         | BlockDevice::MemoryConfiguration { .. }
                         | BlockDevice::DdrPhy { .. }
+                        | BlockDevice::CableStatus { .. }
                 )
                 | (
                     SocBlockKind::SdCardController,
@@ -1086,6 +1215,37 @@ impl BlockDevice {
                 )
         )
     }
+}
+
+/// A DMA request line wired to one capture channel's transmit register.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct CaptureTransmit {
+    /// Capture channel within the block.
+    pub channel: u8,
+    /// DMA request line.
+    pub request: u8,
+}
+
+/// How an XP5 input pad reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum GpioPadModel {
+    /// The pad reads its data latch while the latch is set.
+    DataLatch,
 }
 
 /// Picture-plane pixel packing declared by a display controller.
@@ -1114,4 +1274,43 @@ pub enum PictureLayout {
 pub enum VideoLayout {
     /// Two luma samples followed by shared chroma samples.
     Yycbcr422,
+}
+
+/// The register handshake of a block that completes a started job.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct CompletionHandshake {
+    /// Start writes and their mask.
+    pub starts: Vec<CompletionStart>,
+    /// Writes a completed job leaves.
+    pub completion: Vec<CompletionWrite>,
+    /// Acknowledgement behavior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack: Option<CompletionAck>,
+    /// Interrupt-enable word, when declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub irq_mask: Option<CompletionIrqMask>,
+}
+
+/// The direction of a single-direction JPEG block.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum JpegDirection {
+    /// Compresses pictures.
+    Encode,
+    /// Decompresses pictures.
+    Decode,
 }

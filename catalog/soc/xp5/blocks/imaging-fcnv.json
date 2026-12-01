@@ -5,10 +5,64 @@
   "base": 4291977216,
   "size": 4096,
   "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "irq",
+      "line": 217
+    }
+  ],
   "device": {
     "model": "imaging_fcnv",
-    "basis": "frame conversion Located in catalog/firmware/xe5/1.12/xp5-boot/manifest.d/57-develop-stubs-3.toml."
+    "handshake": {
+      "starts": [
+        {
+          "offset": 4,
+          "mask": 1
+        }
+      ],
+      "completion": [
+        {
+          "offset": 784,
+          "set": 1
+        },
+        {
+          "offset": 4,
+          "clear": 1
+        }
+      ],
+      "ack": {
+        "offset": 784,
+        "mode": "w1c"
+      },
+      "irq_mask": {
+        "offset": 780,
+        "bit": 0
+      }
+    },
+    "basis": "frame conversion"
   },
+  "registers": [
+    {
+      "name": "word-0",
+      "offset": 0,
+      "width_bytes": 4,
+      "access": "read-write",
+      "reads": {
+        "kind": "fixed",
+        "value": 1
+      }
+    },
+    {
+      "name": "word-308",
+      "offset": 776,
+      "width_bytes": 4,
+      "access": "read-write",
+      "reads": {
+        "kind": "fixed",
+        "value": 65537
+      }
+    }
+  ],
   "evidence": [
     {
       "kind": "located",

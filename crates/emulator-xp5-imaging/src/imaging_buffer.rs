@@ -16,7 +16,7 @@ const READY_LATENCY_NS: u64 = 100_000;
 /// before storing), mode +0x1c, enable +0x40 (bit 0), the address words +0x44 to +0x5c, +0x60
 /// and +0x70, and the request words +0x68 and +0x6c.
 fn known(offset: u64) -> bool {
-    offset % 4 == 0 && matches!(offset, 0..=0x24 | 0x40..=0x70)
+    offset.is_multiple_of(4) && matches!(offset, 0..=0x24 | 0x40..=0x70)
 }
 
 /// Plain word bank. Every word reads back what was last written, from zero at reset. Bit 0 of
@@ -67,7 +67,10 @@ impl Buffer {
         Ok(self)
     }
     fn publish(&self, cx: &mut Cx<'_>) {
-        cx.set_irq(COMPLETION_IRQ, self.transfer.pending && self.transfer.irq_enable);
+        cx.set_irq(
+            COMPLETION_IRQ,
+            self.transfer.pending && self.transfer.irq_enable,
+        );
     }
 }
 impl Device for Buffer {
@@ -153,7 +156,10 @@ impl Device for Buffer {
         }
     }
     fn next_deadline(&self, _: u64) -> Option<u64> {
-        self.deadline.into_iter().chain(self.transfer.deadline).min()
+        self.deadline
+            .into_iter()
+            .chain(self.transfer.deadline)
+            .min()
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         Buffer::advance(self, cx);
@@ -200,7 +206,13 @@ mod tests {
     fn size_words_read_back_unchanged() {
         let mut b = Buffer::default();
         let mut host = RecordingHost::default();
-        for (o, v) in [(0x14, 0x0e1c_1234), (0x18, 0x0e1c_0abc), (0x44, 0xdead_beef), (0x5c, 7), (0x6c, 1)] {
+        for (o, v) in [
+            (0x14, 0x0e1c_1234),
+            (0x18, 0x0e1c_0abc),
+            (0x44, 0xdead_beef),
+            (0x5c, 7),
+            (0x6c, 1),
+        ] {
             write(&mut b, &mut host, o, v);
             assert_eq!(read(&mut b, &mut host, o), v);
         }

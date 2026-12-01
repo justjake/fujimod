@@ -2,11 +2,28 @@ version = 1
 firmware = "xm5-130"
 load_firmware = true
 
-# The body's DRAM catalog extent: Linux 256 MiB at 0x40000000 plus the shared arenas
-# (research/xm5-130/linux-boot.md). Installed capacity is unmeasured.
+# DRAM: four 1 GiB channels, as on the X-T5. The loader's region table at 0xa08a28 lists
+# 0+1G, 0x40000000+1G, 0x80000000+1G and 0x1c0000000+1G, and its walks (0x91fbf0, 0x91ff94,
+# 0x920220, in stream-001402bc) take all four under the populated mask 0xf at 0xa08a24. The
+# application maps the first 2 GiB for the CPU; channels 2 and 3 hold the sensor receiver's frame
+# buffers (descriptor +0x18 to 0x1460814: 0x8d907020, then 0x1c0081020).
 [[ram]]
 base = 0
-size = 0x68000000
+size = 0x80000000
+dram = true
+
+# DRAM channel 2.
+[[ram]]
+base = 0x80000000
+size = 0x40000000
+dram = true
+
+# DRAM channel 3. As on the X-T5, the first 16 KiB granule stays with the bus-drain read window
+# at 0x1c0000000.
+[[ram]]
+base = 0x1c0004000
+size = 0x3fffc000
+dram = true
 
 # M-core SRAM. The X-T5 stock code copies its M-core image here before reset release; the
 # X-M5 source of that copy is not located yet.
@@ -16,7 +33,7 @@ size = 0x100000
 
 # DDR PHY register and firmware space, as on the X-T5. Boot setup writes PHY registers at
 # 0xfb000000 / 0xfb400000 + 2*index (boot_ddr_phy_write16, 0xff80dd6c); the mailbox pages above
-# each region are stubs (manifest.d/48-ddr-phy.toml).
+# each region are stubs (processor blocks).
 [[ram]]
 base = 0xfb000000
 size = 0x1a0000
@@ -24,3 +41,28 @@ size = 0x1a0000
 [[ram]]
 base = 0xfb400000
 size = 0x1a0000
+
+# Run input: no card in either SD slot. A body without a second socket reads the same empty slot.
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+
+[[sd]]
+base = 0xff9b4000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"

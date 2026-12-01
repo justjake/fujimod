@@ -158,6 +158,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1946,6 +1955,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "fujimod-camera"
+version = "0.1.0"
+dependencies = [
+ "fujimod-catalog",
+ "fujimod-catalog-remote",
+ "fujimod-emulator-boot",
+ "fujimod-emulator-camera",
+ "fujimod-emulator-session",
+ "fujimod-recovery",
+ "fujimod-remote",
+ "fujimod-workspace-hack",
+ "futures-lite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
 name = "fujimod-camera-mount"
 version = "0.1.0"
 dependencies = [
@@ -1990,6 +2019,7 @@ dependencies = [
  "fujimod-catalog-memory-reservations",
  "fujimod-catalog-remote",
  "fujimod-catalog-restart",
+ "fujimod-catalog-run-inputs",
  "fujimod-catalog-settings",
  "fujimod-catalog-workflows",
  "fujimod-workspace-hack",
@@ -2199,12 +2229,14 @@ name = "fujimod-catalog-run-inputs"
 version = "0.1.0"
 dependencies = [
  "fujimod-catalog-construction",
+ "fujimod-catalog-controls",
  "fujimod-catalog-identity",
  "fujimod-workspace-hack",
  "schemars 1.2.3",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
+ "serde_path_to_error",
  "sha2 0.10.9",
  "tsify",
  "wasm-bindgen",
@@ -2314,6 +2346,7 @@ version = "0.1.0"
 dependencies = [
  "fujimod-catalog-configuration",
  "fujimod-emulator-cpu",
+ "fujimod-emulator-cpu-dynarmic",
  "fujimod-emulator-cpu-hvf",
  "fujimod-emulator-cpu-unicorn",
  "fujimod-emulator-devices",
@@ -2385,6 +2418,7 @@ dependencies = [
  "fujimod-settings",
  "fujimod-workspace-hack",
  "regex",
+ "ruzstd",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
@@ -2399,11 +2433,13 @@ dependencies = [
 name = "fujimod-emulator-camera"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "fujimod-catalog",
  "fujimod-catalog-configuration",
  "fujimod-catalog-controls",
  "fujimod-catalog-remote",
  "fujimod-catalog-resolution",
+ "fujimod-catalog-run-inputs",
  "fujimod-catalog-wiring",
  "fujimod-emulator-boot",
  "fujimod-emulator-controls",
@@ -2419,16 +2455,16 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
- "ureq",
+ "zstd",
 ]
 
 [[package]]
 name = "fujimod-emulator-cli"
 version = "0.1.0"
 dependencies = [
+ "fujimod-camera",
  "fujimod-catalog-configuration",
  "fujimod-catalog-resolution",
- "fujimod-catalog-wiring",
  "fujimod-emulator-boot",
  "fujimod-emulator-camera",
  "fujimod-emulator-controls",
@@ -2437,6 +2473,7 @@ dependencies = [
  "fujimod-emulator-gui",
  "fujimod-emulator-models",
  "fujimod-workspace-hack",
+ "serde",
  "serde_json",
 ]
 
@@ -2463,6 +2500,19 @@ dependencies = [
  "fujimod-workspace-hack",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "fujimod-emulator-cpu-dynarmic"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "cmake",
+ "fujimod-emulator-cpu",
+ "fujimod-emulator-cpu-unicorn",
+ "fujimod-workspace-hack",
+ "postcard",
+ "serde",
 ]
 
 [[package]]
@@ -2502,6 +2552,7 @@ name = "fujimod-emulator-devices"
 version = "0.1.0"
 dependencies = [
  "apple-cf",
+ "arc-swap",
  "ciborium",
  "fujimod-emulator-image-codecs",
  "fujimod-emulator-imaging",
@@ -2877,17 +2928,16 @@ dependencies = [
 name = "fujimod-emulator-gui-app"
 version = "0.1.0"
 dependencies = [
+ "fujimod-camera",
  "fujimod-catalog-configuration",
  "fujimod-catalog-resolution",
  "fujimod-emulator-boot",
- "fujimod-emulator-camera",
  "fujimod-emulator-cpu",
  "fujimod-emulator-exr2-board",
  "fujimod-emulator-gui",
  "fujimod-emulator-models",
  "fujimod-emulator-xp5-board",
  "fujimod-webrtc",
- "fujimod-workspace-hack",
  "objc2",
  "objc2-foundation",
  "rfd 0.17.2",
@@ -2959,6 +3009,7 @@ dependencies = [
 name = "fujimod-emulator-ip"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "fujimod-emulator-devices",
  "fujimod-emulator-image-codecs",
  "fujimod-emulator-ip-arm",
@@ -3221,15 +3272,22 @@ dependencies = [
 name = "fujimod-emulator-xp4-board"
 version = "0.1.0"
 dependencies = [
+ "fujimod-catalog",
+ "fujimod-catalog-configuration",
+ "fujimod-catalog-resolution",
  "fujimod-emulator",
  "fujimod-emulator-cpu",
  "fujimod-emulator-cpu-unicorn",
  "fujimod-emulator-devices",
+ "fujimod-emulator-exr2-resources",
  "fujimod-emulator-image-codecs",
+ "fujimod-emulator-imaging",
  "fujimod-emulator-ip",
  "fujimod-emulator-ip-arm",
  "fujimod-emulator-ip-dmp",
+ "fujimod-emulator-parts-lens",
  "fujimod-emulator-sensor-input",
+ "fujimod-emulator-session",
  "fujimod-emulator-storage",
  "fujimod-emulator-xp4-display",
  "fujimod-emulator-xp4-io",
@@ -3266,6 +3324,8 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-ip",
  "fujimod-emulator-parts-controls",
+ "fujimod-emulator-parts-io",
+ "fujimod-emulator-parts-lens",
  "fujimod-workspace-hack",
  "parking_lot",
  "serde",
@@ -3341,6 +3401,7 @@ dependencies = [
 name = "fujimod-emulator-xp5-display"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "fujimod-emulator-devices",
  "fujimod-emulator-graphics",
  "fujimod-emulator-xp5-io",
@@ -3370,6 +3431,7 @@ dependencies = [
 name = "fujimod-emulator-xp5-io"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "fujimod-emulator-devices",
  "fujimod-emulator-ip-arm",
  "fujimod-emulator-parts-io",
@@ -3560,8 +3622,10 @@ name = "fujimod-mcp-camera"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "fujimod-camera",
  "fujimod-catalog-remote",
  "fujimod-catalog-resolution",
+ "fujimod-catalog-run-inputs",
  "fujimod-emulator-boot",
  "fujimod-emulator-camera",
  "fujimod-emulator-controls",
@@ -3668,6 +3732,7 @@ dependencies = [
 name = "fujimod-python-emulator"
 version = "0.1.0"
 dependencies = [
+ "fujimod-camera",
  "fujimod-catalog-assets",
  "fujimod-catalog-configuration",
  "fujimod-catalog-settings",
@@ -3829,9 +3894,9 @@ dependencies = [
 name = "fujimod-python-xp4"
 version = "0.1.0"
 dependencies = [
- "fujimod-emulator",
- "fujimod-emulator-cpu",
+ "fujimod-catalog-configuration",
  "fujimod-emulator-devices",
+ "fujimod-emulator-session",
  "fujimod-emulator-xp4-board",
  "fujimod-python-base",
  "fujimod-workspace-hack",
@@ -4083,6 +4148,7 @@ dependencies = [
 name = "fujimod-workspace-hack"
 version = "0.1.0"
 dependencies = [
+ "arrayvec",
  "bitflags 2.13.2",
  "bytemuck",
  "byteorder",
@@ -4095,6 +4161,7 @@ dependencies = [
  "crypto-common 0.2.2",
  "digest 0.10.7",
  "digest 0.11.3",
+ "displaydoc",
  "errno",
  "fastrand",
  "form_urlencoded",
@@ -4127,6 +4194,9 @@ dependencies = [
  "regex-syntax",
  "rmcp",
  "rustix",
+ "rustls",
+ "rusty_h264-common",
+ "rusty_h264-encoder",
  "schemars 1.2.3",
  "serde",
  "serde_core",

@@ -47,6 +47,16 @@ pub struct Options {
     pub quadrature: bool,
     pub initial_phase: u8,
     pub capture_channel: Option<u8>,
+    /// Counts of the undivided channel clock per guest tick. X-E2S 1.11 sizes
+    /// its interval timers for a 24 MHz clock on the 12 MHz guest timebase
+    /// (2): card 62 measured an 8000 us request at 8 ms and a 35000 us one at
+    /// 35-37 ms. Bodies that declare none keep one count per tick.
+    #[serde(default = "one")]
+    pub counts_per_tick: u64,
+}
+
+fn one() -> u64 {
+    1
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -105,6 +115,7 @@ pub struct PulsePins {
     capture: Option<u8>,
     irqs: [Option<InterruptLine>; 12],
     mirrored: Vec<MirroredIrq>,
+    counts_per_tick: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -115,6 +126,14 @@ pub struct Pwm {
 }
 
 impl PulsePins {
+    /// Guest ticks for `counts` at the divisor that `control` selects.
+    fn ticks(&self, counts: u64, control: u32) -> u64 {
+        (counts * DIVISORS[(control & 3) as usize]).div_ceil(self.counts_per_tick)
+    }
+    /// Counts at the divisor that `control` selects in `ticks` guest ticks.
+    fn counts(&self, ticks: u64, control: u32) -> u64 {
+        ticks * self.counts_per_tick / DIVISORS[(control & 3) as usize]
+    }
     pub fn counter_wired(&self, channel: u8) -> bool {
         channel < 12 && self.counters & (1 << channel) != 0
     }
@@ -153,7 +172,7 @@ impl PulsePins {
             return Ok(None);
         }
         Ok(Some(Pwm {
-            period: u64::from(counts) * DIVISORS[(c.words[0] & 3) as usize],
+            period: self.ticks(u64::from(counts), c.words[0]),
             duty: c.words[4].min(counts) as u16,
             counts,
         }))
@@ -272,11 +291,18 @@ pub struct PulseUnit {
 
 /// Input route nibble of `channel`: +0x10 holds channels 0..7, +0x18 channels 8..11.
 fn route_nibble(s: &State, channel: usize) -> u32 {
-    if channel < 8 { s.route >> (channel * 4) & 15 } else { s.route_high >> ((channel - 8) * 4) & 15 }
+    if channel < 8 {
+        s.route >> (channel * 4) & 15
+    } else {
+        s.route_high >> ((channel - 8) * 4) & 15
+    }
 }
 
 impl PulseUnit {
     pub fn new(options: Options, wiring: Wiring) -> Result<Self, String> {
+        if options.counts_per_tick == 0 {
+            return Err("pulse clock needs at least one count per tick".into());
+        }
         let mut counters = 0u16;
         for channel in options.counter_channels {
             if channel >= 12 || counters & (1 << channel) != 0 {
@@ -344,6 +370,7 @@ impl PulseUnit {
                 capture: options.capture_channel,
                 irqs: wiring.irqs,
                 mirrored: options.mirrored_irqs,
+                counts_per_tick: options.counts_per_tick,
             },
         })
     }
@@ -384,7 +411,7 @@ impl PulseUnit {
             if config != 0 || period == 0 || reload != 0 || duty != 0 {
                 return Err("incomplete one-shot timer configuration".into());
             }
-            let interval = u64::from(period) * DIVISORS[(control & 3) as usize];
+            let interval = self.pins.ticks(u64::from(period), control);
             return Ok(Some((
                 now.checked_add(interval).ok_or("pulse deadline overflow")?,
                 interval,
@@ -401,7 +428,7 @@ impl PulseUnit {
             {
                 return Err("incomplete interval timer configuration or IRQ wiring".into());
             }
-            let interval = u64::from(period) * DIVISORS[(control & 3) as usize];
+            let interval = self.pins.ticks(u64::from(period), control);
             return Ok(Some((
                 now.checked_add(interval).ok_or("pulse deadline overflow")?,
                 interval,
@@ -510,7 +537,9 @@ impl PulseUnit {
                     if nibble != 0 && (self.pins.counters & (1 << ch) == 0 || nibble != ch as u32) {
                         return Err("unsupported pulse input route".into());
                     }
-                    if s.enabled & (1 << ch) != 0 && (value ^ s.route_high) & (15 << ((ch - 8) * 4)) != 0 {
+                    if s.enabled & (1 << ch) != 0
+                        && (value ^ s.route_high) & (15 << ((ch - 8) * 4)) != 0
+                    {
                         return Err("changing an armed pulse input route".into());
                     }
                 }
@@ -628,25 +657,27 @@ impl Device for PulseUnit {
                         && self.free_running_mode(ch, s.channels[ch].words[0])
                         && let Some(start) = s.channels[ch].start
                     {
-                        let divisor = DIVISORS[(s.channels[ch].words[0] & 3) as usize];
-                        return (cx.now().saturating_sub(start) / divisor) & 0xffff_ffff;
+                        let control = s.channels[ch].words[0];
+                        return self.pins.counts(cx.now().saturating_sub(start), control)
+                            & 0xffff_ffff;
                     }
                     if word == 2
                         && self.pins.one_shots & (1 << ch) != 0
                         && let Some(start) = s.channels[ch].start
                     {
-                        let divisor = DIVISORS[(s.channels[ch].words[0] & 3) as usize];
-                        let elapsed = cx.now().saturating_sub(start);
-                        return u64::from(
-                            s.channels[ch].words[2].saturating_sub((elapsed / divisor) as u32),
-                        );
+                        let elapsed = self
+                            .pins
+                            .counts(cx.now().saturating_sub(start), s.channels[ch].words[0]);
+                        return u64::from(s.channels[ch].words[2].saturating_sub(elapsed as u32));
                     }
                     if word == 2
                         && self.pins.readbacks & (1 << ch) != 0
                         && let Some(due) = s.channels[ch].due
                     {
                         let divisor = DIVISORS[(s.channels[ch].words[0] & 3) as usize];
-                        return due.saturating_sub(cx.now()).div_ceil(divisor) & 0xffff_ffff;
+                        return (due.saturating_sub(cx.now()) * self.pins.counts_per_tick)
+                            .div_ceil(divisor)
+                            & 0xffff_ffff;
                     }
                     if s.enabled & (1 << ch) != 0 && (word == 2 || word == 3) {
                         if s.channels[ch].words[0] == CAPTURE_MODE {
@@ -708,7 +739,12 @@ impl Device for PulseUnit {
                 }
                 InterruptLine::Shared(line) => cx.set_irq(line, true),
             }
-            for m in self.pins.mirrored.iter().filter(|m| usize::from(m.channel) == ch) {
+            for m in self
+                .pins
+                .mirrored
+                .iter()
+                .filter(|m| usize::from(m.channel) == ch)
+            {
                 if let Err(error) = cx.raise_irq(m.core, m.line) {
                     cx.fail(error);
                     return;

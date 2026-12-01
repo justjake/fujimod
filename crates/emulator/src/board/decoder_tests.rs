@@ -1,7 +1,7 @@
-use fujimod_catalog_configuration::RunEngine;
 use super::*;
 use decoder::{Choice, Decoder};
 use factory::{Graph, MemoryMap, Options, Peripheral, Processor, Ram};
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator_cpu::{Model, arm};
 use fujimod_emulator_cpu_unicorn::rprofile;
 use fujimod_emulator_devices::{Cx, Device};
@@ -51,13 +51,15 @@ fn graph(private_peer: bool) -> Graph {
     Graph {
         processors: (0..2)
             .map(|core| Processor {
+                cpu_backend: Default::default(),
                 model: Model::CortexR5F,
                 mprofile: None,
-                released: true, parked_until_sgi: false,
+                released: true,
+                parked_until_sgi: false,
                 rprofile: Some(rprofile::core::Options {
                     tcm: if private_peer && core == 1 {
-                        rprofile::tcm::Options {
-                            atcm: rprofile::tcm::BankOptions {
+                        fujimod_emulator_cpu::armv7r::tcm::Options {
+                            atcm: fujimod_emulator_cpu::armv7r::tcm::BankOptions {
                                 bytes: 0x1000,
                                 reset: 1,
                             },
@@ -271,6 +273,30 @@ fn selecting_external_decode_preserves_peer_tcm_and_updates_its_hidden_underlay(
     assert_eq!(word(&b, 1, 0x100), 0xe3a0302a);
     b.cpu(1).unwrap().coprocessor(selector, Some(1)).unwrap();
     assert_eq!(word(&b, 1, 0x100), 0xaabbccdd);
+}
+#[test]
+fn decode_to_selects_the_ram_choice_before_a_host_image_write() {
+    let (b, _) = board(false);
+    b.decode_to(0, 0, 0x10000).unwrap();
+    assert_eq!(b.state()["memory_decoders"]["choices"], json!([1]));
+    // The host write at bus address zero now reaches RAM, not the ROM.
+    b.write_physical(0, &0xa5a5a5a5u32.to_le_bytes()).unwrap();
+    for core in 0..2 {
+        assert_eq!(word(&b, core, 0), 0xa5a5a5a5);
+        assert_eq!(word(&b, core, 0x80000000), 0xe5810000);
+    }
+    b.decode_to(0, 0, 0x10000).unwrap();
+    assert_eq!(b.state()["memory_decoders"]["choices"], json!([1]));
+}
+#[test]
+fn decode_to_refuses_a_physical_target_no_choice_maps() {
+    let (b, _) = board(false);
+    assert!(
+        b.decode_to(0, 0, 0x20000)
+            .unwrap_err()
+            .contains("no memory decoding maps core 0 address 0x0 to 0x20000")
+    );
+    assert_eq!(b.state()["memory_decoders"]["choices"], json!([0]));
 }
 #[test]
 fn unsupported_register_choice_refuses_before_changing_any_decode() {

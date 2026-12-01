@@ -8,7 +8,7 @@ mod update;
 pub use update::{flash_update, flash_update_mapped_e1};
 mod reset;
 pub use exr2::{exr2_control, exr2_flash};
-pub use flash::{flash, image_offsets};
+pub use flash::{FlashTechnology, InstalledFlash, flash, image_offsets};
 pub use reset::{ResetAudit, ResetCall, ResetVector, boot_rom_audit};
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +18,8 @@ pub struct StateRegion {
     pub name: String,
     pub address: u64,
     pub size: u64,
-    /// Read twice and require equal bytes.
+    /// Read twice and require equal bytes. A region that changes between reads
+    /// of one boot, such as the XP5 boot ROM window, must not be constant.
     pub constant: bool,
 }
 
@@ -36,7 +37,7 @@ pub fn boot_rom(processor: &str) -> Result<StateRegion, String> {
             name: "boot-rom".into(),
             address: 0xFFC0_0000,
             size: 0x4_0000,
-            constant: true,
+            constant: false,
         }),
         _ => Err(format!(
             "{processor}: no established safely readable boot ROM extent"
@@ -57,7 +58,7 @@ mod tests {
         let rom = boot_rom("xp5").unwrap();
         assert_eq!(
             (rom.address, rom.size, rom.constant),
-            (0xFFC00000, 262144, true)
+            (0xFFC00000, 262144, false)
         );
         for generation in ["exr", "exrpro", "xpp", "xp4", "unknown"] {
             assert!(boot_rom(generation).is_err());

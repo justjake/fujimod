@@ -17,20 +17,11 @@ impl Clock {
     }
     pub fn count(self, now: u64) -> Result<u64, String> {
         self.validate()?;
-        // The common product fits 64 bits; the wide form is the same value.
-        if let Some(product) = now.checked_mul(self.counter_hz) {
-            return Ok(product / self.ticks_per_second);
-        }
-        // floor((a * t + b) * h / t) = a * h + floor(b * h / t) for b < t.
-        let (whole, rest) = (now / self.ticks_per_second, now % self.ticks_per_second);
-        if let Some(count) = rest
-            .checked_mul(self.counter_hz)
-            .and_then(|part| whole.checked_mul(self.counter_hz)?.checked_add(part / self.ticks_per_second))
-        {
-            return Ok(count);
-        }
-        u64::try_from(now as u128 * self.counter_hz as u128 / self.ticks_per_second as u128)
-            .map_err(|_| "architectural counter overflow".into())
+        fujimod_emulator_cpu::architectural_counter_count(
+            now,
+            self.counter_hz,
+            self.ticks_per_second,
+        )
     }
     fn at_count(self, count: u64) -> Result<u64, String> {
         self.validate()?;
@@ -40,7 +31,9 @@ impl Clock {
         // ceil((a * h + b) * t / h) = a * t + ceil(b * t / h) for b < h.
         let (whole, rest) = (count / self.counter_hz, count % self.counter_hz);
         if let Some(tick) = rest.checked_mul(self.ticks_per_second).and_then(|part| {
-            whole.checked_mul(self.ticks_per_second)?.checked_add(part.div_ceil(self.counter_hz))
+            whole
+                .checked_mul(self.ticks_per_second)?
+                .checked_add(part.div_ceil(self.counter_hz))
         }) {
             return Ok(tick);
         }
@@ -61,8 +54,16 @@ pub enum Register {
 pub struct Timer {
     compare: u64,
     control: u8,
+    /// The last deadline: the compare and control it was found for, the
+    /// time it was found at and the result. Device accesses ask for it far
+    /// more often than the timer changes.
+    #[serde(skip)]
+    deadline: std::cell::Cell<Option<(u64, u8, u64, Option<u64>)>>,
 }
 impl Timer {
+    pub const CLASS: fujimod_emulator_devices::bus::DeviceClass =
+        fujimod_emulator_devices::bus::DeviceClass::CoreLocal;
+
     fn condition(&self, count: u64) -> bool {
         (count.wrapping_sub(self.compare) as i64) >= 0
     }
@@ -101,6 +102,27 @@ impl Timer {
     /// A masked timer's status is calculated on access. It has no output
     /// transition to schedule; unmasking evaluates the live counter immediately.
     pub fn next_deadline(&self, clock: Clock, now: u64) -> Result<Option<u64>, String> {
+        // A deadline stays the same until the registers change or time
+        // reaches it; once reached it stays reached.
+        if let Some((compare, control, found, at)) = self.deadline.get()
+            && compare == self.compare
+            && control == self.control
+            && found <= now
+            && at.is_none_or(|at| now < at)
+        {
+            return Ok(at);
+        }
+        let at = self.find_deadline(clock, now)?;
+        self.deadline
+            .set(Some((self.compare, self.control, now, at)));
+        Ok(at)
+    }
+    /// Whether the output is asserted at `now`: an enabled, unmasked timer
+    /// asserts exactly when it has no deadline left.
+    pub fn asserted_at(&self, clock: Clock, now: u64) -> Result<bool, String> {
+        Ok(self.control & 3 == 1 && self.next_deadline(clock, now)?.is_none())
+    }
+    fn find_deadline(&self, clock: Clock, now: u64) -> Result<Option<u64>, String> {
         let count = clock.count(now)?;
         if self.control & 3 != 1 || self.condition(count) {
             return Ok(None);
@@ -134,14 +156,68 @@ mod tests {
             (3, 10),
             (62_500_000, u64::MAX / 3),
         ] {
-            let clock = Clock { counter_hz: hz, ticks_per_second: tps };
+            let clock = Clock {
+                counter_hz: hz,
+                ticks_per_second: tps,
+            };
             for round in 0..4000 {
                 let value = next() >> (round % 40);
                 let wide = u64::try_from(value as u128 * hz as u128 / tps as u128).ok();
                 assert_eq!(clock.count(value).ok(), wide, "count {value} {hz} {tps}");
                 let wide = u64::try_from((value as u128 * tps as u128).div_ceil(hz as u128)).ok();
-                assert_eq!(clock.at_count(value).ok(), wide, "at_count {value} {hz} {tps}");
+                assert_eq!(
+                    clock.at_count(value).ok(),
+                    wide,
+                    "at_count {value} {hz} {tps}"
+                );
             }
+        }
+    }
+    /// The remembered deadline equals a fresh one through register writes,
+    /// time passing the deadline and time moving back (a restored snapshot).
+    #[test]
+    fn remembered_deadline_equals_a_fresh_one() {
+        let clock = Clock {
+            counter_hz: 24_000_000,
+            ticks_per_second: 1_000_000_000,
+        };
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut timer = Timer::default();
+        let mut now = 0u64;
+        for _ in 0..20_000 {
+            let roll = next();
+            match roll % 8 {
+                0 => now = now.saturating_sub(roll >> 40),
+                1 => {
+                    let count = clock.count(now).unwrap();
+                    timer
+                        .access(Register::Value, count, Some((roll >> 8) & 0xffff))
+                        .unwrap();
+                }
+                2 => {
+                    let count = clock.count(now).unwrap();
+                    timer
+                        .access(Register::Control, count, Some((roll >> 8) & 3))
+                        .unwrap();
+                }
+                _ => now += (roll >> 8) % 4_000,
+            }
+            assert_eq!(
+                timer.next_deadline(clock, now).unwrap(),
+                timer.find_deadline(clock, now).unwrap(),
+                "at {now}"
+            );
+            assert_eq!(
+                timer.asserted_at(clock, now).unwrap(),
+                timer.asserted(clock.count(now).unwrap()),
+                "asserted at {now}"
+            );
         }
     }
     #[test]
@@ -224,10 +300,9 @@ mod tests {
                 ticks_per_second,
             };
             for &value in &values {
-                let count = u64::try_from(
-                    value as u128 * counter_hz as u128 / ticks_per_second as u128,
-                )
-                .ok();
+                let count =
+                    u64::try_from(value as u128 * counter_hz as u128 / ticks_per_second as u128)
+                        .ok();
                 assert_eq!(clock.count(value).ok(), count);
                 let at = u64::try_from(
                     (value as u128 * ticks_per_second as u128).div_ceil(counter_hz as u128),

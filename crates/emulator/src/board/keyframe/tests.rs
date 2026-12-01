@@ -1,6 +1,6 @@
-use fujimod_catalog_configuration::RunEngine;
 use super::*;
 use crate::board::{factory::*, memory::BusMapping};
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator_cpu::{Model, arm};
 use fujimod_emulator_devices::{Cx, Device, checkpoint::Checkpoint};
 use serde::{Deserialize, Serialize};
@@ -57,17 +57,19 @@ pub(super) fn board() -> Board {
 pub(super) fn board_mode(mode: bus::Mode) -> Board {
     let processors = (0..2)
         .map(|core| Processor {
+            cpu_backend: Default::default(),
             model: Model::CortexR5F,
-            released: true, parked_until_sgi: false,
+            released: true,
+            parked_until_sgi: false,
             mprofile: None,
             rprofile: Some(fujimod_emulator_cpu_unicorn::rprofile::core::Options {
                 cp14_identity: 0x55aa,
-                tcm: fujimod_emulator_cpu_unicorn::rprofile::tcm::Options {
-                    btcm: fujimod_emulator_cpu_unicorn::rprofile::tcm::BankOptions {
+                tcm: fujimod_emulator_cpu::armv7r::tcm::Options {
+                    btcm: fujimod_emulator_cpu::armv7r::tcm::BankOptions {
                         bytes: 4096,
                         reset: 0x70000001,
                     },
-                    atcm: fujimod_emulator_cpu_unicorn::rprofile::tcm::BankOptions {
+                    atcm: fujimod_emulator_cpu::armv7r::tcm::BankOptions {
                         bytes: 8192,
                         reset: 0xffff8001,
                     },

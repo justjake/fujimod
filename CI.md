@@ -1,10 +1,83 @@
 # Continuous integration
 
-[CI](.github/workflows/ci.yml) runs on every push and pull request, without path
-filters. Its five jobs check Python, JavaScript/TypeScript and Rust independently
-and run the native and browser suites. `CI required` fails if any job fails,
-is canceled or is skipped. Select **CI required** as a required status check in
-the repository's branch rules to enforce it on merges.
+[CI](.github/workflows/ci.yml) runs on every push to `main`, when started by
+hand, and for pull requests through [PR CI](.github/workflows/pr-ci.yml), without
+path filters. Its jobs check Python, JavaScript/TypeScript and Rust
+independently and run the native and browser suites. The Rust tests build once
+with the `ci` profile (no incremental state, no debug info in dependencies)
+into a [nextest](https://nexte.st) archive, which three jobs download and run in
+parallel shards; doc tests and the desktop app run in jobs of their own.
+
+## Pull requests
+
+PR CI tests a pull request into `main` on request:
+
+| Event                                                  | What PR CI does                                                            |
+| ------------------------------------------------------ | -------------------------------------------------------------------------- |
+| A pull request opens ready, or a draft is marked ready | Runs, for anyone's pull request                                            |
+| `ci:run` label                                         | Runs on the latest commit, for anyone's pull request; the label is removed |
+| A push to a ready pull request                         | Starts nothing; the new commit waits for `ci:run`                          |
+
+Each run tests the pull request merged into the current `main`, so a branch
+behind `main` needs no rebase to be tested as it would land. GitHub refreshes its
+merge (`refs/pull/N/merge`) only when asked, so PR CI's first job asks and waits
+for a merge onto `main`'s head; a pull request with conflicts fails there. The result is the
+`CI required` commit status on the pull request's head:
+pending while untested or running, then passed or failed, linked to the run.
+There is no per-author run limit: runs use GitHub's hosted runners, which cost
+nothing for a public repository.
+
+The `main` rulesets require `CI required` from GitHub Actions and one approving
+review from a code owner (`.github/CODEOWNERS`); a push does not dismiss an
+approval. With auto-merge on, a pull request lands by rebase once both hold.
+Rebase is the only merge method and merged branches are deleted, so GitHub
+retargets pull requests stacked on one to `main`. An admin cannot approve their
+own pull request, so PR CI's **Merge** job lands an admin's pull request with
+auto-merge on once its tested commit passes, using the `PR_CI_MERGE_TOKEN`
+secret of the `pr-ci-merge` environment, which only `main` may deploy to.
+Admins may bypass both rules when merging by hand.
+
+Three workflows keep a pull request's code away from write access:
+
+- [PR CI](.github/workflows/pr-ci.yml) runs the checks as a `pull_request` run
+  from the pull request's own workflow files: a read-only token, no secrets,
+  and cache entries it saves only its own pull request's runs can read. It
+  reads `main`'s caches. GitHub asks an admin to approve a first-time
+  contributor's run.
+- [PR CI requests](.github/workflows/pr-ci-requests.yml) runs `main`'s copy on
+  `pull_request_target` without checking out any code: it posts the pending
+  status and removes the `ci:run` label.
+- [PR CI result](.github/workflows/pr-ci-result.yml) runs `main`'s copy when PR
+  CI finishes, without checking out any code: it posts `CI required` for the
+  tested commit and runs the Merge job.
+
+A pull request can change its own checks, so a reviewer reads workflow changes
+before approving.
+
+Every run restores caches and saves its own: Rust compiles through sccache, downloaded
+crates, mise tools, and uv and pnpm packages keyed on their lockfiles. GitHub
+evicts the least recently used entries beyond the repository's 10 GB.
+Runs share only the Rust test archive between their own jobs, kept for a day.
+
+## Planned structure
+
+This is the agreed design for what comes next; each part replaces the
+description above as it lands.
+
+- **Build once, fan out.** One build job produces the heavy outputs, the
+  WebAssembly emulator, the JavaScript bindings and the Python native extension,
+  and the test jobs download them instead of compiling their own. Rust compiles
+  go through a compiler cache, and each output restores only on the exact key of
+  the inputs it reads.
+- **`main` publishes its outputs.** Each passing `main` commit uploads those
+  outputs as artifacts named by commit, for builds that pin a FujiMod commit to
+  download instead of compiling; they build from source when no artifact exists.
+  Uploads expire after a few days, a cleanup step after each `main` run deletes
+  all but the newest five commits' outputs, and their total stays under a fixed
+  size cap below the account's artifact storage.
+- **The nightly web deploy ships the newest `main` commit that passed CI,**
+  reusing its outputs, instead of running the checks itself. A broken check
+  fails the pull request that broke it rather than blocking deploys.
 
 ## Language policy
 
@@ -82,59 +155,19 @@ any suite failed. `mise run rust-wasm-test` additionally executes the Rust USB
 core tests in the JavaScript runtime. The setup command installs the matching
 `wasm-bindgen-test-runner` as well as the code generator.
 
-The browser job installs Chromium and WebKit and runs the WebUSB browser
-contracts, Pyodide contracts in Node and Chromium, web unit/component tests,
-production build, prerender checks, developer-tools browser checks and Worker
-build validation. Pyodide also needs its pure Python wheel:
+CI's JavaScript job runs the Node and Wasm suites, the web unit tests, the
+production build and the USB sharing check, without a browser. Browser suites
+run locally:
 
 ```sh
-node bindings/python/scripts/build-web-wheel.ts --out target/web-wheels
-pnpm --filter fujimod-web exec -- playwright install --with-deps chromium webkit
+pnpm --filter fujimod-web exec -- playwright install chromium webkit
 mise run javascript-browser-test
-pnpm --filter fujimod run test:pyodide:browser
-mise run web-coverage
-mise run web-build
 node scripts/ci/package-tests.ts apps/web
 ```
 
 The web integration runner executes every declared `test:*` package script
-except interactive `*:watch` commands, so new one-shot suites join CI when added.
+except interactive `*:watch` commands.
 
 Browser scripts that take a firmware update file, a simulator bundle, a served
 camera session or a connected camera run only when given those inputs; CI does
 not run them.
-
-## Coverage
-
-Test coverage is reported, without a minimum percentage imposed. The 100%
-requirement above concerns Python typing, not execution coverage.
-
-- pytest-cov records Python line and branch coverage, XML, HTML and JUnit results.
-  It lists unexecuted Pyodide adapters as uncovered; separate Pyodide contract
-  runs are not included in that measurement.
-- cargo-llvm-cov records the entire native Rust workspace. Python bindings are
-  built and exercised with the same LLVM instrumentation, so their native
-  calls contribute to the report. Documentation tests run separately. Stable
-  Rust coverage does not include the separately executed Wasm tests.
-- Vitest's V8 provider reports web line and branch coverage, including unimported
-  source files, as text, LCOV, HTML and JSON summaries.
-- Node's test runner emits LCOV and console reports for each standalone suite.
-  These measure host JavaScript. Browser code, Wasm, dynamically imported data
-  URLs and Cloudflare Worker isolates are not measured by host V8 coverage;
-  an empty report is displayed as `0/0`, never as proof of 100% coverage.
-
-Artifacts and job summaries are published even when tests fail. Each Actions run
-offers `native-coverage` and `javascript-coverage` downloads; generated files stay
-under ignored `target/coverage/`. To reproduce native coverage:
-
-```sh
-export CARGO_TARGET_DIR="$PWD/target/llvm-cov-target"
-export CARGO_LLVM_COV_TARGET_DIR="$CARGO_TARGET_DIR"
-mise run rust-coverage
-source <(cargo llvm-cov show-env --sh)
-mise run python-test
-mkdir -p target/coverage/rust
-cargo llvm-cov report --lcov --output-path target/coverage/rust/lcov.info
-cargo llvm-cov report --html --output-dir target/coverage/rust
-uv run --locked python scripts/ci/coverage_summary.py
-```

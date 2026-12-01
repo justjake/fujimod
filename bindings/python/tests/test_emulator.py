@@ -5,7 +5,7 @@ import importlib
 import struct
 import weakref
 from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 from fujimod import catalog, emulator, usb
@@ -39,8 +39,6 @@ NATIVE_EXPORTS = frozenset({
     "mono12_phase_gain",
     "jpeg_encode_yycbcr",
     "jpeg_decode_yycbcr",
-    "FrontierEntry",
-    "Intervention",
     "gpu_ui_render",
     "prepare_host_gpu",
     "UiBatch",
@@ -76,11 +74,12 @@ NATIVE_EXPORTS = frozenset({
     "STATISTICS_PROFILE",
     "settings_header",
     "settings_profile",
+    "xp5_device_windows",
 })
 
 
 def test_emulator_is_a_nested_native_module_with_complete_exports() -> None:
-    assert len(NATIVE_EXPORTS) == 55
+    assert len(NATIVE_EXPORTS) == 53
     importlib.import_module("fujimod")
     assert importlib.import_module("fujimod.catalog") is catalog
     assert importlib.import_module("fujimod.usb") is usb
@@ -160,6 +159,10 @@ def test_board_runs_authored_program_and_releases_native_state() -> None:
         board.run(1)
         assert board.instructions == 1
         assert board.cpus[0].reg_read({"Arm32": {"R": 0}}) == 42
+        report = board.run_report()
+        assert report["instructions_by_core"] == [1]
+        assert report["first_frame"] is None
+        assert report["devices"] == []
     finally:
         board.close()
     assert board.closed
@@ -212,7 +215,11 @@ def test_board_from_inputs_validates_configuration_and_paths_first() -> None:
         )
 
 
-def test_board_from_inputs_forwards_ordered_overlay_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("cpu_backend", [None, "unicorn", "dynarmic"])
+def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
+    monkeypatch: pytest.MonkeyPatch,
+    cpu_backend: Literal["unicorn", "dynarmic"] | None,
+) -> None:
     calls: list[dict[str, object]] = []
 
     class NativeBoard:
@@ -227,21 +234,26 @@ def test_board_from_inputs_forwards_ordered_overlay_ids(monkeypatch: pytest.Monk
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr(
-        board_module, "_native", SimpleNamespace(Board=NativeBoard)
-    )
+    monkeypatch.setattr(board_module, "_native", SimpleNamespace(Board=NativeBoard))
     board = Board.from_inputs(
-        configuration_id="x70-110-rec",
-        overlays=("x70-110-rec-usb",),
+        configuration_id="xt5-431-rec",
+        overlays=("xt5-431-rec-usb",),
         update="update.dat",
         boot_rom="boot.rom",
+        flash_seeds=((0x4000, "seed.dat"),),
+        cpu_backend=cpu_backend,
     )
     assert calls == [
         {
-            "configuration_id": "x70-110-rec",
-            "overlays": ("x70-110-rec-usb",),
+            "configuration_id": "xt5-431-rec",
+            "overlays": ("xt5-431-rec-usb",),
             "update": "update.dat",
             "boot_rom": "boot.rom",
+            "card_image": None,
+            "card_files": [],
+            "second_card_image": None,
+            "second_card_files": [],
+            "scene": None,
             "nand": None,
             "settings": None,
             "clock_seconds_2000": None,
@@ -249,7 +261,10 @@ def test_board_from_inputs_forwards_ordered_overlay_ids(monkeypatch: pytest.Monk
             "camera": None,
             "access_point": None,
             "capability_reply": None,
+            "camera_settings": {},
+            "flash_seeds": [(0x4000, "seed.dat")],
             "engine": None,
+            "cpu_backend": cpu_backend,
             "manifest": None,
             "application_plan": None,
             "discovery": False,

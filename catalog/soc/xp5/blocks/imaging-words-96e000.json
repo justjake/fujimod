@@ -1,0 +1,24 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "imaging-words-96e000",
+  "base": 4288077824,
+  "size": 4096,
+  "kind": "imaging-controller",
+  "device": {
+    "model": "register_block",
+    "idle_bits": [],
+    "reads_back": true,
+    "basis": "imaging table page with unresolved read direction The X-T5 4.31 and X-E5 1.12 boot lists keep it as a register file whose words read back their last write."
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "x100vi-131",
+        "xe5-112",
+        "xt5-431"
+      ]
+    }
+  ]
+}

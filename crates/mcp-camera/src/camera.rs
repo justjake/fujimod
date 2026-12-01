@@ -1,93 +1,46 @@
 //! One emulated camera, owned by its thread.
 use std::{collections::BTreeMap, path::PathBuf};
 
+use fujimod_camera::{
+    CameraDescription, Library, Request as CameraOpenRequest, Stage, StateDir, open as open_camera,
+    open_unbooted,
+};
 use fujimod_catalog_remote::Facts;
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator_boot as boot;
-use fujimod_emulator_camera::{
-    Boot as BuilderBoot, CardSource, Library, Request as BuilderRequest, Stage,
-    open as open_camera, open_unbooted,
-};
-use fujimod_emulator_cpu::ExecutionPolicy;
 use fujimod_emulator_session::{Session, checkpoint::Snapshot};
 use fujimod_remote::{BoardRemote, Control, operations};
 use serde_json::{Value, json};
 
-use crate::{OpenBoot, OpenParams};
+use crate::OpenParams;
 
-/// The `Send` part of an open request, moved to the camera's thread.
+/// The `Send` part of a camera to open, moved to the camera's thread.
 pub struct OpenRequest {
-    firmware: String,
-    boot: OpenBoot,
-    sd_card: Option<PathBuf>,
-    snapshot: Option<PathBuf>,
-    execution_policy: Option<String>,
-    boot_cache: bool,
+    camera: CameraDescription,
+    /// Where relative paths in the request resolve from.
+    base: PathBuf,
 }
 
 impl From<OpenParams> for OpenRequest {
     fn from(p: OpenParams) -> Self {
         Self {
-            firmware: p.firmware,
-            boot: p.boot,
-            sd_card: p.sd_card.map(Into::into),
-            snapshot: p.snapshot.map(Into::into),
-            execution_policy: p.execution_policy,
-            boot_cache: p.boot_cache.unwrap_or(true),
+            camera: p.camera,
+            base: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         }
     }
 }
 
 impl OpenRequest {
-    fn builder_request(&self) -> Result<BuilderRequest, String> {
-        let policy = match &self.execution_policy {
-            Some(policy) => ExecutionPolicy::parse(policy)?,
-            None => ExecutionPolicy::Exact,
-        };
-        let boot = match self.boot {
-            OpenBoot::Stock => BuilderBoot::Stock,
-            OpenBoot::SdCard => match &self.sd_card {
-                Some(directory) => BuilderBoot::SdCard(CardSource::Directory(directory.clone())),
-                None => BuilderBoot::SdCard(CardSource::Release),
-            },
-            OpenBoot::AutomaticBoot => match &self.sd_card {
-                Some(directory) => {
-                    BuilderBoot::AutomaticBoot(CardSource::Directory(directory.clone()))
-                }
-                None => BuilderBoot::AutomaticBoot(CardSource::Release),
-            },
-        };
-        let card_files = match (self.boot, &self.sd_card) {
-            (OpenBoot::Stock, Some(directory)) => sd_card_files(directory)?,
-            _ => Vec::new(),
-        };
-        Ok(BuilderRequest {
-            firmware: self.firmware.clone(),
-            boot,
-            policy,
-            engine: None,
-            card_files,
-            // A named checkpoint is an explicit restore; the boot cache would
-            // otherwise replace it.
-            cache: if self.boot_cache && self.snapshot.is_none() {
-                fujimod_emulator_camera::BootCache::Reuse
-            } else {
-                fujimod_emulator_camera::BootCache::Bypass
-            },
-            run_to_rec: true,
-            card: Default::default(),
-            kept: Default::default(),
-            card_source: None,
-            image: None,
-        })
+    fn camera_request(&self) -> Result<CameraOpenRequest, String> {
+        CameraOpenRequest::from_description(&self.camera, &self.base)
+            .map_err(|error| error.to_string())
     }
 
-    fn boot_name(&self) -> &'static str {
-        match self.boot {
-            OpenBoot::Stock => "stock",
-            OpenBoot::SdCard => "sd-card",
-            OpenBoot::AutomaticBoot => "automatic-boot",
-        }
+    fn snapshot(&self) -> Option<PathBuf> {
+        self.camera
+            .snapshot
+            .as_deref()
+            .map(|path| fujimod_emulator_camera::description::resolve(&self.base, path))
     }
 }
 
@@ -127,6 +80,9 @@ impl fujimod_emulator_gui::Run for Camera {
     fn session_mut(&mut self) -> &mut Session {
         &mut self.session
     }
+    fn ticks_per_second(&self) -> u64 {
+        self.ticks_per_second
+    }
     fn step(&mut self) -> Result<(), String> {
         // About one LCD frame of guest time per slice keeps the window responsive.
         let until = self.session.board.now() + (self.ticks_per_second / 60).max(1);
@@ -149,66 +105,46 @@ impl fujimod_emulator_gui::Run for Camera {
 }
 
 /// The catalog facts `fujimod-remote` needs for a resolved selection.
-/// Every file under `directory`, named by its path relative to it.
-fn sd_card_files(directory: &PathBuf) -> Result<Vec<(String, PathBuf)>, String> {
-    let mut files = Vec::new();
-    let mut pending = vec![directory.clone()];
-    while let Some(next) = pending.pop() {
-        let entries =
-            std::fs::read_dir(&next).map_err(|error| format!("{}: {error}", next.display()))?;
-        for entry in entries {
-            let path = entry.map_err(|error| error.to_string())?.path();
-            if path.is_dir() {
-                pending.push(path);
-            } else {
-                let name = path
-                    .strip_prefix(directory)
-                    .map_err(|error| error.to_string())?
-                    .to_str()
-                    .ok_or("SD card file name is not UTF-8")?
-                    .replace('\\', "/");
-                files.push((name, path));
-            }
-        }
-    }
-    files.sort();
-    if files.is_empty() {
-        return Err(format!(
-            "SD card directory {} is empty",
-            directory.display()
-        ));
-    }
-    Ok(files)
-}
-
 impl Camera {
     pub fn open(request: OpenRequest) -> Result<(Self, (Value, Option<Vec<u8>>)), String> {
         let library = Library::from_env().map_err(|error| error.to_string())?;
+        let state = StateDir::from_env();
         let started = std::time::Instant::now();
-        let builder_request = request.builder_request()?;
-        let policy = builder_request.policy;
-        let opened = match &request.snapshot {
-            Some(snapshot) => {
-                let mut opened =
-                    open_unbooted(&library, builder_request).map_err(|error| error.to_string())?;
-                boot::load_snapshot(&mut opened.camera.session, snapshot)?;
-                opened.stage = match boot::status(&opened.camera.session) {
+        let mut camera_request = request.camera_request()?;
+        let mut policy = camera_request.camera.policy;
+        let preset = camera_request.preset;
+        let snapshot = request.snapshot();
+        let opened = match &snapshot {
+            Some(path) => {
+                let snapshot = boot::SnapshotFile::read(path)?;
+                camera_request.camera.cpu_backend = Some(snapshot.cpu_backend()?);
+                policy = snapshot.execution_policy()?;
+                camera_request.camera.policy = policy;
+                let mut opened = open_unbooted(&library, &state, camera_request)
+                    .map_err(|error| error.to_string())?;
+                snapshot.restore(&mut opened.camera.camera.session)?;
+                opened.camera.stage = match boot::status(&opened.camera.camera.session) {
                     Ok(report) if report.status == "rec" => Stage::Rec,
                     _ => Stage::FirmwareLoaded,
                 };
                 opened
             }
-            None => open_camera(&library, builder_request).map_err(|error| error.to_string())?,
+            None => {
+                open_camera(&library, &state, camera_request).map_err(|error| error.to_string())?
+            }
         };
-        let quantum = opened.camera.quantum;
-        let ticks_per_second = opened.camera.ticks_per_second;
+        let quantum = opened.camera.camera.quantum;
+        let ticks_per_second = opened.camera.camera.ticks_per_second;
         let facts = fujimod_emulator_camera::remote_facts(&opened.resolved);
         let stage = opened.stage;
         let release = opened.release.clone();
         let opened_cached = opened.cached;
+        let firmware = opened.firmware.clone();
+        let rec_unobserved = opened.rec_unobserved.clone();
+        let emulator_opened = opened.camera;
         let mut camera = Self {
-            session: opened.camera.session,
-            resolved: opened.resolved,
+            session: emulator_opened.camera.session,
+            resolved: emulator_opened.resolved,
             quantum,
             ticks_per_second,
             checkpoints: BTreeMap::new(),
@@ -226,17 +162,16 @@ impl Camera {
             summary["controls_error"] = json!(error);
         }
         summary["opened"] = json!({
-            "firmware": request.firmware.clone(),
-            "boot": request.boot_name(),
+            "body": request.camera.body.clone(),
+            "firmware": firmware,
+            "boot": preset.name(),
             "cached": opened_cached,
-            "sd_card": request
-                .sd_card
-                .as_ref()
-                .map(|path| path.display().to_string())
-                .or(release),
-            "snapshot": request.snapshot.as_ref().map(|path| path.display().to_string()),
+            "release": release,
+            "snapshot": snapshot.as_ref().map(|path| path.display().to_string()),
             "execution_policy": policy.name(),
+            "cpu_backend": camera.resolved.configuration.cpu_backend(),
             "stage": stage.name(),
+            "rec_unobserved": rec_unobserved,
             "wall_seconds": started.elapsed().as_secs_f64(),
         });
         Ok((camera, (summary, png)))
@@ -662,112 +597,108 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fujimod_camera::{ExecutionPolicy, Preset};
 
-    fn request(boot: OpenBoot, sd_card: Option<PathBuf>) -> OpenRequest {
+    fn x70_is_openable() -> bool {
+        Library::from_env()
+            .is_ok_and(|library| library.firmwares().iter().any(|row| row.id == "x70-110"))
+    }
+
+    fn request(document: Value) -> OpenRequest {
         OpenRequest {
-            firmware: "x70-110".into(),
-            boot,
-            sd_card,
-            snapshot: None,
-            execution_policy: None,
-            boot_cache: false,
+            camera: serde_json::from_value(document).unwrap(),
+            base: PathBuf::from("/requests"),
         }
     }
 
+    fn x70(boot: &str) -> OpenRequest {
+        request(json!({"body": "x70", "firmware": "1.10", "boot": boot, "boot_cache": false}))
+    }
+
     #[test]
-    fn a_stock_boot_with_a_card_directory_adds_files() {
+    fn a_stock_boot_with_a_card_directory_reads_its_files() {
         let directory =
             std::env::temp_dir().join(format!("fujimod-mcp-card-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("A.TXT"), b"a").unwrap();
-        let built = request(OpenBoot::Stock, Some(directory.clone()))
-            .builder_request()
-            .unwrap();
-        assert!(matches!(built.boot, BuilderBoot::Stock));
-        assert_eq!(built.card_files.len(), 1);
-        assert_eq!(built.card_files[0].0, "A.TXT");
-        assert_eq!(built.policy, ExecutionPolicy::Exact);
+        std::fs::create_dir_all(directory.join("DCIM")).unwrap();
+        std::fs::write(directory.join("DCIM/A.TXT"), b"a").unwrap();
+        let built = request(json!({
+            "body": "x70",
+            "sd_card": {"directory": directory.display().to_string()}
+        }))
+        .camera_request()
+        .unwrap();
+        assert_eq!(built.preset, Preset::Stock);
+        let fujimod_emulator_camera::CardContents::Files(files) =
+            built.camera.cards.first().contents
+        else {
+            panic!("a directory card holds files");
+        };
+        assert_eq!(files.keys().collect::<Vec<_>>(), ["DCIM/A.TXT"]);
+        assert_eq!(built.camera.policy, ExecutionPolicy::Exact);
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
-    fn an_sd_card_boot_without_a_directory_uses_the_release() {
-        let built = request(OpenBoot::SdCard, None).builder_request().unwrap();
-        assert!(matches!(
-            built.boot,
-            BuilderBoot::SdCard(CardSource::Release)
-        ));
+    fn the_card_presets_parse_and_a_missing_card_uses_the_release() {
+        for (boot, preset) in [
+            ("sd-card", Preset::SdCard),
+            ("autostart", Preset::Autostart),
+            ("stock", Preset::Stock),
+        ] {
+            let built = x70(boot).camera_request().unwrap();
+            assert_eq!(built.preset, preset);
+            assert!(built.camera.cards.sd_card.is_none());
+            assert_eq!(built.camera.body, "x70");
+        }
     }
 
     #[test]
-    fn an_sd_card_boot_uses_the_directory() {
-        let directory = PathBuf::from("/tmp/example-card");
-        let built = request(OpenBoot::SdCard, Some(directory.clone()))
-            .builder_request()
-            .unwrap();
-        assert!(matches!(
-            built.boot,
-            BuilderBoot::SdCard(CardSource::Directory(path)) if path == directory
-        ));
-        assert!(built.card_files.is_empty());
-    }
-
-    #[test]
-    fn an_automatic_boot_without_a_directory_uses_the_release() {
-        let built = request(OpenBoot::AutomaticBoot, None)
-            .builder_request()
-            .unwrap();
-        assert!(matches!(
-            built.boot,
-            BuilderBoot::AutomaticBoot(CardSource::Release)
-        ));
-        assert!(built.card_files.is_empty());
-    }
-
-    #[test]
-    fn an_automatic_boot_uses_the_directory() {
-        let directory = PathBuf::from("/tmp/example-card");
-        let built = request(OpenBoot::AutomaticBoot, Some(directory.clone()))
-            .builder_request()
-            .unwrap();
-        assert!(matches!(
-            built.boot,
-            BuilderBoot::AutomaticBoot(CardSource::Directory(path)) if path == directory
-        ));
-        assert!(built.card_files.is_empty());
+    fn relative_paths_resolve_from_the_request_base() {
+        let built = request(json!({"body": "x70", "snapshot": "rec.snapshot"}));
+        assert_eq!(
+            built.snapshot(),
+            Some(PathBuf::from("/requests/rec.snapshot"))
+        );
+        assert_eq!(
+            built.camera_request().unwrap().camera.cache,
+            fujimod_camera::BootCache::Bypass
+        );
     }
 
     #[test]
     fn the_execution_policy_is_parsed() {
-        let mut request = request(OpenBoot::Stock, None);
-        request.execution_policy = Some("interactive".into());
+        let built = request(json!({"body": "x70", "execution_policy": "interactive"}));
         assert_eq!(
-            request.builder_request().unwrap().policy,
+            built.camera_request().unwrap().camera.policy,
             ExecutionPolicy::Interactive
         );
-        request.execution_policy = Some("fast".into());
         assert!(
-            request
-                .builder_request()
-                .err()
-                .unwrap()
-                .contains("unknown CPU execution policy")
+            serde_json::from_value::<CameraDescription>(
+                json!({"body": "x70", "execution_policy": "fast"})
+            )
+            .is_err()
         );
     }
 
     #[test]
     fn a_camera_opens_and_restores_through_the_builder() {
-        if std::env::var_os("FUJIMOD_FIRMWARE_LIBRARY").is_none() {
-            eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+        if !x70_is_openable() {
+            eprintln!("skipped: the library holds no openable x70-110");
             return;
         }
         let started = std::time::Instant::now();
-        let (mut camera, (summary, _)) = Camera::open(request(OpenBoot::Stock, None)).unwrap();
+        let (mut camera, (summary, _)) = Camera::open(x70("stock")).unwrap();
         assert_eq!(summary["opened"]["stage"], "REC");
         assert_eq!(summary["opened"]["boot"], "stock");
         assert_eq!(summary["opened"]["firmware"], "x70-110");
         assert_eq!(summary["opened"]["execution_policy"], "exact");
+        let dynarmic = cfg!(all(
+            feature = "dynarmic",
+            any(target_arch = "aarch64", target_arch = "x86_64"),
+            any(target_os = "linux", target_os = "macos")
+        ));
+        let cpu_backend = if dynarmic { "dynarmic" } else { "unicorn" };
+        assert_eq!(summary["opened"]["cpu_backend"], cpu_backend);
         let directory =
             std::env::temp_dir().join(format!("fujimod-mcp-snapshot-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -777,23 +708,43 @@ mod tests {
             .unwrap();
         drop(camera);
 
-        let mut restored = request(OpenBoot::Stock, None);
-        restored.snapshot = Some(file.clone());
+        let mut restored = x70("stock");
+        restored.camera.snapshot = Some(file.display().to_string());
         let (restored, (summary, _)) = Camera::open(restored).unwrap();
         assert_eq!(summary["opened"]["stage"], "REC");
         assert_eq!(summary["opened"]["snapshot"], file.display().to_string());
+        assert_eq!(summary["opened"]["cpu_backend"], cpu_backend);
         assert_eq!(boot::status(&restored.session).unwrap().status, "rec");
+        drop(restored);
+
+        if dynarmic {
+            let mut legacy = x70("stock").camera_request().unwrap();
+            legacy.camera.engine = Some(fujimod_emulator_camera::RunEngine::Unicorn);
+            let library = Library::from_env().unwrap();
+            let saved = open_camera(&library, &StateDir::from_env(), legacy).unwrap();
+            let file = directory.join("unicorn.snapshot");
+            boot::save_snapshot(&saved.camera.camera.session, &file).unwrap();
+            drop(saved);
+
+            let mut restored = x70("stock");
+            restored.camera.snapshot = Some(file.to_string_lossy().into_owned());
+            let (restored, (summary, _)) = Camera::open(restored).unwrap();
+            assert_eq!(summary["opened"]["cpu_backend"], "unicorn");
+            assert_eq!(summary["opened"]["execution_policy"], "exact");
+            assert_eq!(summary["opened"]["stage"], "REC");
+            assert_eq!(boot::status(&restored.session).unwrap().status, "rec");
+        }
         std::fs::remove_dir_all(&directory).unwrap();
         eprintln!("open and restore in {:?}", started.elapsed());
     }
 
     #[test]
     fn the_x70_aperture_ring_confirms_the_position_it_moves_to() {
-        if std::env::var_os("FUJIMOD_FIRMWARE_LIBRARY").is_none() {
-            eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+        if !x70_is_openable() {
+            eprintln!("skipped: the library holds no openable x70-110");
             return;
         }
-        let (mut camera, _) = Camera::open(request(OpenBoot::Stock, None)).unwrap();
+        let (mut camera, _) = Camera::open(x70("stock")).unwrap();
         let started = std::time::Instant::now();
         let moved = camera.set("aperture_ring", "5.6", 100).unwrap();
         assert_eq!(moved["control"], "aperture_ring");

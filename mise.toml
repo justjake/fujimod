@@ -6,9 +6,14 @@ uv = "0.13.1"
 # The pinned nightly supplies rust-src for the Wasm build and is the one
 # toolchain for native builds, formatting and Clippy.
 rust = [
-  { version = "nightly-2026-10-10", profile = "minimal",
-    components = ["rust-src", "rustfmt", "clippy", "llvm-tools"],
-    targets = ["wasm32-unknown-unknown"] },
+  { version = "nightly-2026-10-10", profile = "minimal", components = [
+    "rust-src",
+    "rustfmt",
+    "clippy",
+    "llvm-tools",
+  ], targets = [
+    "wasm32-unknown-unknown",
+  ] },
 ]
 emsdk = "6.0.13"
 cmake = "4.4.4"
@@ -21,7 +26,7 @@ ninja = "1.13.2"
 "conda:protobuf" = "7.36.2"
 "cargo:cargo-hakari" = "0.9.39"
 "cargo:cargo-sweep" = "0.8.0"
-"cargo:cargo-llvm-cov" = "0.9.1"
+"github:nextest-rs/nextest" = { version = "cargo-nextest-0.9.152", bin = "cargo-nextest" }
 
 [tasks.commit]
 description = "Commit chosen paths or hunks to the checked-out branch and push"
@@ -64,9 +69,39 @@ dir = "{{config_root}}/apps/web"
 run = "pnpm run preview -- --mode local-preview --port 5190 --strictPort"
 
 [tasks.rust-test]
-run = "cargo test --workspace --all-features --locked"
+run = ["cargo nextest run --workspace --all-features --locked", "mise run rust-doc-test"]
+
+[tasks.rust-doc-test]
+run = "cargo test --doc --workspace --exclude fujimod-emulator-gui-app --all-features --locked"
+
+[tasks.rust-test-archive]
+description = "CI: build the Rust tests once with the ci profile into an archive the shards run"
+run = "mkdir -p target/nextest && cargo nextest archive --cargo-profile ci --workspace --exclude fujimod-emulator-gui-app --all-features --locked --archive-file target/nextest/rust-tests.tar.zst"
+
+[tasks.emulator-build]
+description = "Build the native emulator (pass --pgo for ThinLTO and PGO)"
+run = "uv run --locked python scripts/emulator_build.py"
+
+[tasks.emulator-pgo-train]
+description = "Train one native emulator profile with local camera firmware"
+run = "uv run --locked python scripts/emulator_build.py train"
+
+[tasks.emulator-gui-build]
+description = "Build the emulator GUI frontend the desktop crate embeds at compile time"
+run = "pnpm --filter @fujimod/emulator-gui run build"
+
+[tasks.rust-desktop-test]
+description = "CI: test the desktop app, which needs the GTK and WebKit headers and its built frontend"
+depends = ["emulator-gui-build"]
+run = "cargo nextest run --cargo-profile ci --profile ci -p fujimod-emulator-gui-app --all-features --locked"
+
+[tasks.rust-test-shard]
+description = "CI: run one shard (N/COUNT) of the archived Rust tests"
+run = "cargo nextest run --profile ci --archive-file target/nextest/rust-tests.tar.zst --workspace-remap . --extract-to . --extract-overwrite --partition hash:{{arg(name='shard')}}"
 
 [tasks.rust-check]
+description = "Clippy over the workspace; the desktop crate embeds the built GUI frontend"
+depends = ["emulator-gui-build"]
 run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
 
 [tasks.rust-hack]
@@ -139,7 +174,7 @@ run = [
 run = ["mise run python-build-test", "mise run python-pytest"]
 
 [tasks.python-pytest]
-run = "uv run --locked pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html --junitxml=target/coverage/python/junit.xml"
+run = "uv run --locked pytest"
 
 [tasks.javascript-lint]
 run = "pnpm run lint"
@@ -153,9 +188,3 @@ run = "pnpm run test:node"
 [tasks.rust-format-check]
 run = "cargo fmt --all -- --check"
 
-[tasks.rust-coverage]
-run = "cargo llvm-cov --workspace --all-features --locked --no-report"
-
-[tasks.web-coverage]
-dir = "{{config_root}}/apps/web"
-run = "pnpm test -- --coverage --coverage.reportOnFailure --coverage.provider=v8 --coverage.reporter=text --coverage.reporter=lcov --coverage.reporter=html --coverage.reporter=json-summary --coverage.reportsDirectory=../../target/coverage/web --coverage.include='src/**/*.{ts,tsx}' --coverage.include='devices/**/*.ts' --coverage.include='scripts/**/*.ts' --coverage.exclude='**/*.test.*' --coverage.exclude='**/*.d.ts' --coverage.exclude='**/*.fixture.*'"

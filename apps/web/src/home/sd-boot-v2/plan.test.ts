@@ -175,3 +175,22 @@ test('recipe and film files are offered only to cameras whose release has the mo
   expect(offered(recipe, [plain, camera('XE2-411')])).toBe(true);
   expect(offered(film, [{ ...plain, mods: ['card-films'] }])).toBe(true);
 });
+
+test('a firmware’s own SD card files never join other cameras’ cards', () => {
+  const card = [
+    file('FFBOOT.BIN', digest('1'), 'EXR Processor II'),
+    file('FFSYS.BIN', digest('2'), 'EXR Processor II'),
+    file('FM_EXR2.BIN', digest('3'), 'EXR Processor II'),
+    { ...file('FUJIMOD/SETTINGS.JSN', digest('4')), firmware: 'xt4-212', card: 'rescue' },
+    file('FUJIMOD/NOTES.TXT', digest('5')),
+  ];
+  const plan = sdBootV2Plan({
+    cameras: [camera('X70-110')],
+    card,
+    releases: new Map([['X70-110', { firmware: 'X70-110', version: '1', fs: {} }]]),
+    excluded: new Set(),
+  });
+  expect(plan.problems).toEqual([]);
+  expect(plan.files.map((entry) => entry.path)).not.toContain('FUJIMOD/SETTINGS.JSN');
+  expect(plan.files.map((entry) => entry.path)).toContain('FUJIMOD/NOTES.TXT');
+});

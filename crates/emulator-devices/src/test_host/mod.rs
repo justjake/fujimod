@@ -4,6 +4,13 @@ pub mod ram;
 pub mod recording;
 use crate::{Cx, Device, Host, Record};
 
+/// The values of a clocked fast read, without the tick each holds until.
+pub fn clocked_values(
+    read: crate::bus::ClockedRead,
+) -> std::sync::Arc<dyn Fn(u64) -> Option<u32> + Send + Sync> {
+    std::sync::Arc::new(move |tick| read(tick).map(|(value, _)| value))
+}
+
 #[derive(Clone, Default)]
 pub struct TestHost {
     pub now: u64,
@@ -147,7 +154,11 @@ pub fn assert_exact_restore(
     let saved = d.checkpoint().unwrap();
     assert_eq!(d.checkpoint().unwrap(), before);
     mutate(d);
-    assert_ne!(d.checkpoint().unwrap(), before, "the mutation changed nothing");
+    assert_ne!(
+        d.checkpoint().unwrap(),
+        before,
+        "the mutation changed nothing"
+    );
     d.validate_checkpoint(&saved).unwrap();
     d.restore_checkpoint(&saved).unwrap();
     assert_eq!(d.checkpoint().unwrap(), before);

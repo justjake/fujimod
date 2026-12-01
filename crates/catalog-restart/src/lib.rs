@@ -4,9 +4,9 @@
 //! power-off: the stock request that cuts power with a wake deadline, how the
 //! request reaches the stock sender, and what the stock power-off writes to
 //! arm the power controller's alarm. An X-Processor 4 body instead publishes
-//! the message request its core hands to the processor that acts on it; that
-//! image holds no power-off, so the document carries none, and states that no
-//! camera run has qualified the path. The document holds addresses, sizes and
+//! the message request its core hands to the processor that acts on it, the
+//! stock power-off that request reaches where the image holds one, and whether
+//! a camera run has qualified the path. The document holds addresses, sizes and
 //! hashes, never firmware bytes.
 use fujimod_catalog_bulk::CodeCheck;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub const RESTART_SCHEMA_URI: &str = "https://fujimod.com/schemas/restart.genera
 pub const WAKE_DEADLINE_SCHEMA: u32 = 2;
 
 /// Document version for a request that leaves the core for another processor,
-/// with no power-off the image can prove.
+/// with the power-off it reaches published only where the image holds it.
 pub const XP4_WAKE_DEADLINE_SCHEMA: u32 = 3;
 
 /// Located restart for one firmware.
@@ -100,19 +100,22 @@ pub struct RestartMechanism {
     /// Stock clock the deadline is compared against.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<ClockIo>,
-    /// Persistent storage for the sender's parameter record. An X-Processor 4
-    /// document publishes none, and `validate` refuses one until a locator
-    /// proves where the record is kept.
+    /// Where an X-Processor 4 request stages the sender's parameter record for
+    /// its one query, when the query output is smaller than the record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameter_storage: Option<ParameterStorage>,
+    /// The request token the stock caller places in the sender's parameters,
+    /// where a message request carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_token: Option<RequestToken>,
     /// Whether a camera run confirmed the mechanism's runtime behavior. False
     /// states that the request was located but the path never ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_qualified: Option<bool>,
     /// Where REC idle is observed.
     pub ui: RecIdle,
-    /// What the stock power-off does with the request. Schema 3 publishes none:
-    /// that image holds no power-off to describe.
+    /// What the stock power-off does with the request. Schema 3 publishes one
+    /// only where the image holds the power-off the queued request reaches.
     pub power_off: Option<PowerOff>,
     /// Optional stock timer ABI for an autonomous deferred restart. This is
     /// present only when its locator qualified a callback timer on the same
@@ -273,9 +276,10 @@ pub struct ClockRegisters {
     pub high: u32,
 }
 
-/// Persistent storage for the parameter record a sender takes. No document
-/// publishes one yet: an X-Processor 4 image's query output is smaller than the
-/// record, and no locator has placed the copy.
+/// Host-borrowed RAM the request stages the sender's parameter record in.
+/// The query passes its address to the sender, which copies the record into
+/// the queued message during the call; the bytes are restored afterwards when
+/// the camera is still answering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -288,6 +292,22 @@ pub struct ParameterStorage {
     pub address: u64,
     /// Bytes kept.
     pub bytes: u32,
+}
+
+/// A word the stock caller writes into the sender's parameters besides the
+/// request and the deadline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+pub struct RequestToken {
+    /// Byte offset of the word in the parameters.
+    pub offset: u32,
+    /// The word.
+    pub value: u32,
 }
 
 /// A processor-specific freestanding power-controller transport.
@@ -663,6 +683,7 @@ impl FirmwareRestart {
             || m.configuration_override.is_some()
             || m.clock.is_some()
             || m.parameter_storage.is_some()
+            || m.request_token.is_some()
             || m.runtime_qualified.is_some()
         {
             return fail("a wake-deadline restart carries no message-queue facts");
@@ -682,9 +703,7 @@ impl FirmwareRestart {
                 return fail("a fixed-interval wake takes no request");
             }
             (None, None) => {
-                return fail(
-                    "a restart needs either a request transport or a fixed-interval wake",
-                );
+                return fail("a restart needs either a request transport or a fixed-interval wake");
             }
             (None, Some(interval)) => {
                 if request != (None, None, None, None, None)
@@ -711,13 +730,9 @@ impl FirmwareRestart {
                 {
                     return fail("a request restart saves the deadline and its rollover byte");
                 }
-                if let Err(reason) = validate_transport(
-                    transport,
-                    bytes,
-                    request_offset,
-                    deadline_offset,
-                    true,
-                ) {
+                if let Err(reason) =
+                    validate_transport(transport, bytes, request_offset, deadline_offset, true)
+                {
                     return fail(reason);
                 }
             }
@@ -745,12 +760,6 @@ impl FirmwareRestart {
         if m.kind != Some(RestartKind::Xp4WakeDeadline) {
             return fail("an X-Processor 4 restart names its mechanism");
         }
-        if m.power_off.is_some() {
-            return fail("this image publishes no power-off the request reaches");
-        }
-        if m.parameter_storage.is_some() {
-            return fail("this document publishes no parameter storage");
-        }
         if m.runtime_qualified.is_none() {
             return fail("an X-Processor 4 restart states its runtime qualification");
         }
@@ -769,7 +778,8 @@ impl FirmwareRestart {
             m.request_offset,
             m.deadline_offset,
             m.parameter_bytes,
-        ) else {
+        )
+        else {
             return fail("a message request needs every request field");
         };
         let (Some(deadline), Some(queue), Some(conversion), Some(configuration), Some(clock)) = (
@@ -797,12 +807,29 @@ impl FirmwareRestart {
                 return fail("a message request leaves through the diagnostic query");
             }
         }
-        // The X-Processor 4 query output is smaller than the sender's record;
-        // the document says so by publishing no parameter storage.
+        // The X-Processor 4 query output is smaller than the sender's record,
+        // so the record is staged in the published parameter storage instead.
         if let Err(reason) =
             validate_transport(transport, bytes, request_offset, deadline_offset, false)
         {
             return fail(reason);
+        }
+        if let Some(storage) = &m.parameter_storage
+            && (storage.address == 0
+                || !storage.address.is_multiple_of(4)
+                || storage.bytes != bytes
+                || storage.address + u64::from(storage.bytes) > 1 << 32)
+        {
+            return fail("the parameter storage holds exactly the aligned parameter record");
+        }
+        if let Some(token) = &m.request_token
+            && (token.value == 0
+                || !token.offset.is_multiple_of(4)
+                || u64::from(token.offset) + 4 > u64::from(bytes)
+                || token.offset == request_offset
+                || token.offset == deadline_offset)
+        {
+            return fail("the request token is a nonzero parameter word of its own");
         }
         if request == 0 || queue.sender == 0 || queue.enqueue == 0 {
             return fail("a message request needs its request word, sender and enqueue");
@@ -890,6 +917,34 @@ impl FirmwareRestart {
                 "the clock needs a complete bus writer or a live shadow reader and absence reason",
             );
         }
+        if let Some(power_off) = &m.power_off {
+            // The power-off arms the alarm with the seconds left until the
+            // queued deadline, so it carries no fixed interval and none of the
+            // saved-deadline facts of a request restart. Its alarm boot may
+            // still need a retained flag bit to boot normally.
+            if power_off.entry == 0 || power_off.halt == 0 || power_off.power_cut == 0 {
+                return fail("the power-off publishes its entry, halt and power cut");
+            }
+            if power_off.fixed_interval.is_some()
+                || power_off.deadline_parameter.is_some()
+                || power_off.rollover_parameter.is_some()
+            {
+                return fail("a message power-off arms its alarm from the queued deadline alone");
+            }
+            if let Some(flag) = &power_off.boot_flag
+                && !flag.mask.is_power_of_two()
+            {
+                return fail("a boot flag is a single bit");
+            }
+            if power_off.request_deadline_offset != Some(deadline.payload_offset) {
+                return fail("the power-off reads the deadline the queue carries");
+            }
+            if power_off.alarm.seconds.is_empty()
+                || power_off.alarm.seconds.contains(&power_off.alarm.enable)
+            {
+                return fail("the power-off alarm needs seconds registers apart from its enable");
+            }
+        }
         self.validate_optional_mechanisms()
     }
 
@@ -910,12 +965,16 @@ impl FirmwareRestart {
                 || constants.exr2_restart_spi_base != 0xfff84000 + spi_channel * 0x40
                 || constants.exr2_restart_packet_bytes != 16
                 || Some(constants.exr2_restart_alarm_low)
-                    != m.power_off.as_ref().and_then(|p| p.alarm.seconds.first().copied())
+                    != m.power_off
+                        .as_ref()
+                        .and_then(|p| p.alarm.seconds.first().copied())
                 || Some(constants.exr2_restart_alarm_high)
-                    != m.power_off.as_ref().and_then(|p| p.alarm.seconds.get(1).copied())
-                || m.power_off.as_ref().is_none_or(|p| {
-                    constants.exr2_restart_alarm_enable != p.alarm.enable
-                })
+                    != m.power_off
+                        .as_ref()
+                        .and_then(|p| p.alarm.seconds.get(1).copied())
+                || m.power_off
+                    .as_ref()
+                    .is_none_or(|p| constants.exr2_restart_alarm_enable != p.alarm.enable)
                 || constants.restart_gpio_pin >= 16
                 || constants.restart_power_gpio_bank >= 16
                 || constants.restart_panel_gpio_bank >= 16)
@@ -935,9 +994,9 @@ impl FirmwareRestart {
                 return fail("invalid deferred callback timer");
             }
             let covered = |routine: &TimerRoutine| {
-                self.code_checks.iter().any(|check| {
-                    check.address == routine.address && check.size == routine.size
-                })
+                self.code_checks
+                    .iter()
+                    .any(|check| check.address == routine.address && check.size == routine.size)
             };
             if !covered(&timer.start) || !covered(&timer.cancel) {
                 return fail("deferred timer routines need matching code checks");

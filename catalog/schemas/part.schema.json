@@ -1464,31 +1464,214 @@
         },
         {
           "additionalProperties": false,
-          "description": "Image sensor whose serial register selects the readout gate.",
+          "description": "Image sensor programmed through eight-byte register command packets, streaming to the\nprocessor's image receiver. Every field is a fact of the sensor chip.",
           "properties": {
-            "kind": {
-              "const": "imaging-sensor",
+            "basis": {
+              "description": "How these facts were established.",
               "type": "string"
             },
-            "read_gate_mask": {
-              "description": "Bits enabling the readout gate.",
+            "fast_readout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SensorFastReadout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A readout whose frame length follows the sensor's frame-length register, when\ndecoded."
+            },
+            "kind": {
+              "const": "image-sensor",
+              "type": "string"
+            },
+            "read_gate": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SensorRegisterBits"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Register bits that must be set before the sensor answers a register read; absent,\nreads are not gated."
+            },
+            "standby_gate": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SensorRegisterBits"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Register bits that hold the sensor in standby: it streams once it has been\nprogrammed and these bits are clear. They are set at reset. Absent, the sensor\nstreams once programmed."
+            }
+          },
+          "required": [
+            "kind",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Full-duplex framed peer whose frame repeats the last command frame it received.",
+          "properties": {
+            "initial_frame": {
+              "description": "Frame the peer sends before its first command.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "framed-command-peer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "initial_frame"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Sensor-shift stage with a position sensor and voice-coil drive.",
+          "properties": {
+            "center": {
+              "description": "Raw sample of each axis at stage position zero.",
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "drive_gain": {
+              "description": "Displacement (raw counts) per PWM count of drive, per axis.",
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "kind": {
+              "const": "stabilizer-stage",
+              "type": "string"
+            },
+            "lag_shift": {
+              "description": "First-order lag of the stage: position moves by (command - position) >> lag_shift.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
               "type": "integer"
             },
-            "read_gate_register": {
-              "description": "Sensor register controlling readout.",
-              "format": "uint16",
-              "maximum": 65535,
+            "latency_ns": {
+              "description": "Delay from the segment-end word to the latched capture.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rest": {
+              "description": "Stage position of each axis at rest, in raw counts from center.",
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "latency_ns",
+            "center",
+            "rest",
+            "lag_shift",
+            "drive_gain"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Display panel programmed over a chip-selected serial port.",
+          "properties": {
+            "kind": {
+              "const": "display-panel-serial",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "HDMI output connector of the body, driven by the processor's HDMI transmitter. A sink\nplugged into it (a run input) drives hot plug and answers EDID and SCDC reads over DDC;\na body without this part has no sink to present.",
+          "properties": {
+            "kind": {
+              "const": "hdmi-connector",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Interchangeable X-mount lens on a body's lens mount.",
+          "properties": {
+            "busy_us": {
+              "description": "From then until the lens releases ready high.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "x-mount-lens",
+              "type": "string"
+            },
+            "operation_us": {
+              "description": "Shortest ready-low pulse for a focus or aperture request.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "preset": {
+              "description": "Emulated lens preset.",
+              "type": "string"
+            },
+            "sense_unpowered": {
+              "description": "Lens-type pattern the sense pads read before power.",
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            "startup_us": {
+              "description": "From both supplies high until the lens pulls ready low.",
+              "format": "uint64",
               "minimum": 0,
               "type": "integer"
             }
           },
           "required": [
             "kind",
-            "read_gate_register",
-            "read_gate_mask"
+            "preset",
+            "sense_unpowered",
+            "startup_us",
+            "busy_us",
+            "operation_us"
           ],
           "type": "object"
         },
@@ -1569,6 +1752,122 @@
           "properties": {
             "kind": {
               "const": "lsm6ds-configuration-registers",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Serial register file addressed by a command word, of unknown function.",
+          "properties": {
+            "bits": {
+              "description": "Word width, 8 or 16 bits.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "data_words": {
+              "description": "Data words one transaction carries at most, when bounded.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "serial-command-registers",
+              "type": "string"
+            },
+            "miso_high": {
+              "description": "MISO level while the part is written.",
+              "type": "boolean"
+            },
+            "mode": {
+              "description": "Motorola SPI mode 0..3.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "read_flag": {
+              "description": "Command bits that mark a read, when the command word encodes one.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "bits",
+            "mode",
+            "miso_high"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Serial device not yet identified: it accepts every frame and answers a fixed level.",
+          "properties": {
+            "kind": {
+              "const": "unidentified-serial-device",
+              "type": "string"
+            },
+            "miso_high": {
+              "description": "MISO level it answers.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "miso_high"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Battery fuel gauge on a control bus.",
+          "properties": {
+            "kind": {
+              "const": "fuel-gauge",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "TMD2772 ambient-light and proximity sensor on a control bus.",
+          "properties": {
+            "kind": {
+              "const": "tmd2772-proximity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Control-bus device of unknown function whose registers read back their last write.",
+          "properties": {
+            "kind": {
+              "const": "retained-registers",
               "type": "string"
             }
           },
@@ -2081,6 +2380,30 @@
       ],
       "type": "object"
     },
+    "SensorFastReadout": {
+      "additionalProperties": false,
+      "description": "An image-sensor readout of decoded line length.",
+      "properties": {
+        "line_ns": {
+          "description": "Length of one line of that readout.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "readout": {
+          "description": "Value of sensor register 0x01 that selects the readout.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "readout",
+        "line_ns"
+      ],
+      "type": "object"
+    },
     "SensorIllumination": {
       "description": "Image-circle illumination model of a sensor projection.",
       "oneOf": [
@@ -2295,6 +2618,31 @@
         "width",
         "height",
         "image_area"
+      ],
+      "type": "object"
+    },
+    "SensorRegisterBits": {
+      "additionalProperties": false,
+      "description": "Bits of one image-sensor register.",
+      "properties": {
+        "mask": {
+          "description": "Bits of that register; nonzero.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "register": {
+          "description": "Sensor register address.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "register",
+        "mask"
       ],
       "type": "object"
     },

@@ -1,55 +1,123 @@
-//! Firmware files found by content hash, and the catalog resolution that names
-//! the run configuration for a firmware.
-use fujimod_catalog::ReferenceCatalog;
-use fujimod_catalog_configuration::RunOverlay;
+//! Firmware source records, and the catalog resolution that turns a body and
+//! a firmware choice into a resolved camera.
+//!
+//! A request names a body and, optionally, one of its firmwares. The body
+//! record is the hardware and the firmware record says how it starts; a
+//! firmware's run configuration, `configurations/emulator/<firmware-id>/run.json`
+//! when it has one, adds only session defaults (execution, scene, settings).
+//! Nothing maps a firmware to the hardware it runs on.
+//!
+//! A firmware library is a directory of source records:
+//!
+//! ```text
+//! firmware/<model>/<version>/firmware.json
+//! ```
+//!
+//! The root is `FUJIMOD_FIRMWARE_LIBRARY`, or the current directory when it is
+//! unset. Paths in a record are relative to that root. The library never writes;
+//! it reads a record's sources once and decodes zstd in memory.
+use fujimod_catalog::{ReferenceCatalog, reference::ContentIdentity};
+use fujimod_catalog_configuration::RunConfiguration;
 use fujimod_catalog_resolution::ResolvedConfiguration;
+use fujimod_emulator_boot::firmware_file;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 /// The environment variable naming the firmware library directory.
 pub const LIBRARY_ENV: &str = "FUJIMOD_FIRMWARE_LIBRARY";
-/// The library subdirectory holding automatic-boot state.
-pub const AUTOMATIC_DIRECTORY: &str = "automatic-boot";
-/// The library subdirectory holding saved boots.
-pub const CACHE_DIRECTORY: &str = "boot-cache";
+/// The directory under a library root that holds source records.
+pub const RECORD_DIRECTORY: &str = "firmware";
+/// The source record's file name in a `<model>/<version>` directory.
+pub const RECORD_FILE: &str = "firmware.json";
 
 /// A firmware library could not be read or did not hold the catalog's files.
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
-    #[error("{LIBRARY_ENV} is not set")]
-    Environment,
     #[error("{path}: {source}")]
     Read {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
+    #[error("{path}: {message}")]
+    Record { path: PathBuf, message: String },
+    #[error("{path}: {message}")]
+    Input { path: PathBuf, message: String },
     #[error("catalog: {0}")]
     Catalog(String),
-    #[error("{path}: sha256 {sha256} is not a catalog firmware update or boot ROM")]
-    UnknownFile { path: PathBuf, sha256: String },
+    #[error("{path}: sha256 {sha256} is not the catalog's {kind} for {firmware}")]
+    Mismatch {
+        path: PathBuf,
+        sha256: String,
+        kind: &'static str,
+        firmware: String,
+    },
     #[error("firmware {0} is not in the catalog")]
     UnknownFirmware(String),
-    #[error("firmware {0} declares no browser run configuration")]
-    UnregisteredFirmware(String),
-    #[error("release: {0}")]
-    Release(String),
+    #[error("body {0} is not in the catalog")]
+    UnknownBody(String),
+    #[error("body {0} has no firmware in the catalog")]
+    NoFirmware(String),
+    #[error("{firmware} is {owner} firmware, not {body}")]
+    OtherBody {
+        firmware: String,
+        owner: String,
+        body: String,
+    },
+    #[error("body {body} has no firmware {version}; the catalog has {known}")]
+    UnknownVersion {
+        body: String,
+        version: String,
+        known: String,
+    },
+    #[error(
+        "body {body} cannot start from an empty flash yet: the {processor} camera builder starts only installed firmware"
+    )]
+    EmptyFlash { body: String, processor: String },
+    #[error(
+        "firmware {0} has no run configuration (configurations/emulator/{0}/run.json) for its \
+         overlays"
+    )]
+    NoRunConfiguration(String),
     #[error("{0}")]
     Missing(String),
 }
 
-/// A directory of firmware files, found by SHA-256 against the catalog.
+/// The firmware a request opens on its body.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum FirmwareChoice {
+    /// The newest firmware the catalog has for the body, by version.
+    #[default]
+    Newest,
+    /// An empty flash: the boot ROM alone.
+    Empty,
+    /// A version such as `7.30`, or a firmware identity such as `xh2s-730`.
+    Named(String),
+}
+
+impl FirmwareChoice {
+    /// A request's firmware field: omitted is the newest, `none` an empty
+    /// flash, anything else a version or identity.
+    pub fn parse(text: Option<&str>) -> Self {
+        match text.map(str::trim) {
+            None | Some("") => Self::Newest,
+            Some("none") => Self::Empty,
+            Some(name) => Self::Named(name.to_owned()),
+        }
+    }
+}
+
+/// A directory of firmware source records named by catalog identity.
 pub struct Library {
     root: PathBuf,
     catalog: ReferenceCatalog,
-    /// SHA-256 identity of every catalog update and boot ROM in the directory.
-    files: BTreeMap<String, PathBuf>,
-    /// Explicit camera section directories by camera identity.
-    cameras: BTreeMap<String, PathBuf>,
+    /// Records by firmware identity, read once when the library is made.
+    records: BTreeMap<String, Record>,
 }
 
 /// A catalog firmware whose update and boot ROM this library holds.
@@ -60,86 +128,101 @@ pub struct LibraryFirmware {
     pub version: String,
 }
 
+/// The catalog-named files of one firmware, decoded in memory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirmwareFiles {
+    pub update: firmware_file::FirmwareBytes,
+    /// The boot ROM, for a start that runs it.
+    pub boot_rom: Option<Vec<u8>>,
+    /// SHA-256 of `boot_rom`.
+    pub boot_rom_sha256: Option<String>,
+}
+
+/// One `firmware/<model>/<version>/firmware.json` record.
+#[derive(Debug)]
+struct Record {
+    path: PathBuf,
+    source: Option<Source>,
+    boot_rom: Option<BootRom>,
+}
+
+/// A stored file and the bytes it holds.
+#[derive(Clone, Debug, Deserialize)]
+struct Source {
+    path: String,
+    size: u64,
+    sha256: String,
+    #[serde(default)]
+    compression: Option<String>,
+    #[serde(default)]
+    original: Option<Identity>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Identity {
+    size: u64,
+    sha256: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct BootRom {
+    content: Identity,
+    source: Source,
+}
+
+#[derive(Deserialize)]
+struct Document {
+    id: String,
+    #[serde(default)]
+    source: Option<Source>,
+    #[serde(default)]
+    boot_rom: Option<BootRom>,
+}
+
+impl Source {
+    /// The bytes a reader of the record sees: the decoded original when the
+    /// file is compressed, else the stored file itself.
+    fn identity(&self) -> Identity {
+        self.original.clone().unwrap_or_else(|| Identity {
+            size: self.size,
+            sha256: self.sha256.clone(),
+        })
+    }
+}
+
 impl Library {
-    /// Read the directory named by the library environment variable.
+    /// Read the directory named by `FUJIMOD_FIRMWARE_LIBRARY`, or the current
+    /// directory when it is unset.
     pub fn from_env() -> Result<Self, LibraryError> {
-        let path = std::env::var_os(LIBRARY_ENV).ok_or(LibraryError::Environment)?;
-        Self::new(PathBuf::from(path))
+        let path = std::env::var_os(LIBRARY_ENV)
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        Self::new(path)
     }
 
-    /// Read a directory of firmware files.
-    ///
-    /// Every regular file outside a cameras directory is identified by its
-    /// SHA-256 and must be a catalog firmware update or boot ROM. A
-    /// cameras/<id> directory holds the zstd-compressed NAND sections of the
-    /// named camera.
+    /// Read a library directory and its source records. No firmware file is
+    /// read until a firmware is opened.
     pub fn new(path: impl Into<PathBuf>) -> Result<Self, LibraryError> {
         let root = path.into();
         let catalog = ReferenceCatalog::bundled().map_err(LibraryError::Catalog)?;
-        let known = known_files(&catalog);
-        let mut files = BTreeMap::new();
-        let mut cameras = BTreeMap::new();
-        let camera_root = root.join("cameras");
-        let release_root = root.join(crate::release::CARD_DIRECTORY);
-        let automatic_root = root.join(AUTOMATIC_DIRECTORY);
-        let cache_root = root.join(CACHE_DIRECTORY);
-        if camera_root.is_dir() {
-            for entry in read_dir(&camera_root)? {
-                if entry.is_dir() {
-                    let id = entry
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .ok_or_else(|| {
-                            LibraryError::Missing(format!(
-                                "{}: camera directory is not UTF-8",
-                                entry.display()
-                            ))
-                        })?
-                        .to_owned();
-                    cameras.insert(id, entry);
-                }
-            }
-        }
-        let mut pending = vec![root.clone()];
-        while let Some(directory) = pending.pop() {
-            for entry in read_dir(&directory)? {
-                if entry.starts_with(&camera_root)
-                    || entry.starts_with(&release_root)
-                    || entry.starts_with(&automatic_root)
-                    || entry.starts_with(&cache_root)
-                {
-                    continue;
-                }
-                if entry.is_dir() {
-                    pending.push(entry);
-                    continue;
-                }
-                let metadata = fs::metadata(&entry).map_err(|source| LibraryError::Read {
-                    path: entry.clone(),
-                    source,
-                })?;
-                if !metadata.is_file() || metadata.len() > 1 << 30 {
-                    continue;
-                }
-                let bytes = fs::read(&entry).map_err(|source| LibraryError::Read {
-                    path: entry.clone(),
-                    source,
-                })?;
-                let sha256 = format!("{:x}", Sha256::digest(&bytes));
-                if !known.contains(&sha256) {
-                    return Err(LibraryError::UnknownFile {
-                        path: entry,
-                        sha256,
-                    });
-                }
-                files.insert(sha256, entry);
-            }
-        }
+        let records = scan(&root)?;
         Ok(Self {
             root,
             catalog,
-            files,
-            cameras,
+            records,
+        })
+    }
+
+    /// The catalog's records without a directory of firmware files.
+    ///
+    /// An open that names its update and boot ROM reads no record, but still
+    /// needs the catalog's hashes and run configuration.
+    pub fn without_directory() -> Result<Self, LibraryError> {
+        Ok(Self {
+            root: PathBuf::new(),
+            catalog: ReferenceCatalog::bundled().map_err(LibraryError::Catalog)?,
+            records: BTreeMap::new(),
         })
     }
 
@@ -155,21 +238,116 @@ impl Library {
             .ok_or_else(|| LibraryError::UnknownFirmware(id.into()))
     }
 
-    /// Catalog firmwares with both files and a browser run configuration in
-    /// this library, in catalog identity order.
+    /// The body record for a body identity.
+    pub fn body(&self, id: &str) -> Result<&fujimod_catalog::reference::Body, LibraryError> {
+        self.catalog
+            .body(id)
+            .ok_or_else(|| LibraryError::UnknownBody(id.into()))
+    }
+
+    /// A body's product name, such as `X-H2S`, from the catalog's firmware
+    /// releases; the upper-case identity when the catalog lists none.
+    pub fn body_name(&self, body_id: &str) -> String {
+        self.catalog
+            .firmware_versions()
+            .iter()
+            .find(|release| {
+                self.catalog
+                    .firmware(&release.firmware_id)
+                    .is_some_and(|firmware| firmware.body_id == body_id)
+            })
+            .map(|release| release.product.clone())
+            .unwrap_or_else(|| body_id.to_ascii_uppercase())
+    }
+
+    /// Every catalog firmware of a body, oldest version first.
+    pub fn body_firmwares(&self, body_id: &str) -> Vec<&fujimod_catalog::Firmware> {
+        let mut firmwares: Vec<_> = self
+            .catalog
+            .firmware_ids()
+            .filter_map(|id| self.catalog.firmware(id))
+            .filter(|firmware| firmware.body_id == body_id)
+            .collect();
+        firmwares.sort_by(|left, right| {
+            version_key(&left.version)
+                .cmp(&version_key(&right.version))
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        firmwares
+    }
+
+    /// The firmware identity a body and firmware choice select.
+    pub fn select(&self, body_id: &str, choice: &FirmwareChoice) -> Result<String, LibraryError> {
+        let body = self.body(body_id)?;
+        let firmwares = self.body_firmwares(body_id);
+        match choice {
+            FirmwareChoice::Newest => firmwares
+                .last()
+                .map(|firmware| firmware.id.clone())
+                .ok_or_else(|| LibraryError::NoFirmware(body_id.into())),
+            FirmwareChoice::Empty => Err(LibraryError::EmptyFlash {
+                body: body_id.into(),
+                processor: processor_name(&body.soc_id),
+            }),
+            FirmwareChoice::Named(name) => {
+                if let Some(firmware) = self.catalog.firmware(name) {
+                    if firmware.body_id != body_id {
+                        return Err(LibraryError::OtherBody {
+                            firmware: firmware.id.clone(),
+                            owner: self.body_name(&firmware.body_id),
+                            body: self.body_name(body_id),
+                        });
+                    }
+                    return Ok(firmware.id.clone());
+                }
+                if let Some(firmware) = firmwares.iter().find(|firmware| firmware.version == *name)
+                {
+                    return Ok(firmware.id.clone());
+                }
+                Err(LibraryError::UnknownVersion {
+                    body: body_id.into(),
+                    version: name.clone(),
+                    known: if firmwares.is_empty() {
+                        "none".into()
+                    } else {
+                        firmwares
+                            .iter()
+                            .map(|firmware| firmware.version.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    },
+                })
+            }
+        }
+    }
+
+    /// Catalog firmwares this library holds the files of and that plan to
+    /// open, in catalog identity order.
     pub fn firmwares(&self) -> Vec<LibraryFirmware> {
         self.catalog
             .firmware_ids()
             .filter_map(|id| {
                 let firmware = self.catalog.firmware(id)?;
+                let request =
+                    crate::Request::new(&firmware.body_id, FirmwareChoice::Named(id.into()));
+                let plan = crate::plan(self, &request).ok()?;
                 let update = firmware.update.as_ref()?;
-                let boot_rom = firmware.boot_rom.as_ref()?;
-                if !self.files.contains_key(&update.sha256)
-                    || !self.files.contains_key(&boot_rom.content.sha256)
-                {
+                let record = self.records.get(id)?;
+                let source = record.source.as_ref()?;
+                let identity = source.identity();
+                if identity.size != update.size || identity.sha256 != update.sha256 {
                     return None;
                 }
-                self.resolved(id).ok()?;
+                if !self.source_present(record, source) {
+                    return None;
+                }
+                if plan.boot_rom == fujimod_emulator_boot::BootRomUse::Required {
+                    let rom = firmware.boot_rom.as_ref()?;
+                    let rom_record = self.boot_rom_record(&rom.content.sha256)?;
+                    if !self.source_present(rom_record, &rom_record.boot_rom.as_ref()?.source) {
+                        return None;
+                    }
+                }
                 Some(LibraryFirmware {
                     id: firmware.id.clone(),
                     body_id: firmware.body_id.clone(),
@@ -179,55 +357,119 @@ impl Library {
             .collect()
     }
 
-    /// The current release's SD card tree for a firmware, fetched once into
-    /// [`CARD_DIRECTORY`](crate::release::CARD_DIRECTORY).
-    pub fn release_card(&self, firmware_id: &str) -> Result<PathBuf, LibraryError> {
-        crate::release::card(self, firmware_id)
+    /// The firmware's catalog-named update, and its boot ROM when the start
+    /// runs one, decoded in memory.
+    pub fn files(&self, firmware_id: &str, boot_rom: bool) -> Result<FirmwareFiles, LibraryError> {
+        let firmware = self.firmware(firmware_id)?;
+        let update_identity = firmware.update.as_ref().ok_or_else(|| {
+            LibraryError::Missing(format!("firmware {firmware_id} has no update identity"))
+        })?;
+        let record = self.records.get(firmware_id).ok_or_else(|| {
+            LibraryError::Missing(format!(
+                "no {RECORD_FILE} record for {firmware_id} under {}",
+                self.root.join(RECORD_DIRECTORY).display()
+            ))
+        })?;
+        let source = record.source.as_ref().ok_or_else(|| {
+            LibraryError::Missing(format!(
+                "{}: firmware {firmware_id} record has no update source",
+                record.path.display()
+            ))
+        })?;
+        let update = self.update(record, source, update_identity, firmware_id)?;
+        let (boot_rom, boot_rom_sha256) = if boot_rom {
+            let boot_identity = firmware.boot_rom.as_ref().ok_or_else(|| {
+                LibraryError::Missing(format!("firmware {firmware_id} has no boot ROM identity"))
+            })?;
+            let (bytes, sha256) = self.boot_rom(firmware_id, &boot_identity.content)?;
+            (Some(bytes), Some(sha256))
+        } else {
+            (None, None)
+        };
+        Ok(FirmwareFiles {
+            update,
+            boot_rom,
+            boot_rom_sha256,
+        })
     }
 
-    /// The firmware's registered browser run configuration and overlay.
-    pub fn resolved(&self, firmware_id: &str) -> Result<ResolvedConfiguration, LibraryError> {
+    /// Read caller-named files, which must match the catalog's entry for the
+    /// firmware. zstd frames are decoded by their magic number.
+    pub fn files_from(
+        &self,
+        firmware_id: &str,
+        update: &Path,
+        boot_rom: Option<&Path>,
+    ) -> Result<FirmwareFiles, LibraryError> {
         let firmware = self.firmware(firmware_id)?;
-        let overlay_id = firmware
-            .layouts
-            .as_ref()
-            .and_then(|layouts| layouts.profiles.get(firmware_id))
-            .and_then(|profile| profile.browser_configuration_id.clone())
-            .ok_or_else(|| LibraryError::UnregisteredFirmware(firmware_id.into()))?;
-        let overlay = RunOverlay::bundled(&overlay_id).map_err(LibraryError::Catalog)?;
-        let configuration_id = overlay.configuration_id.clone();
-        let resolved = ResolvedConfiguration::with_overlays(
-            &configuration_id,
-            std::slice::from_ref(&overlay_id),
-        )
+        let update_identity = firmware.update.as_ref().ok_or_else(|| {
+            LibraryError::Missing(format!("firmware {firmware_id} has no update identity"))
+        })?;
+        let update_bytes = firmware_file::FirmwareBytes::new(read_input(update)?);
+        if update_bytes.bytes().len() as u64 != update_identity.size
+            || update_bytes.sha256() != update_identity.sha256
+        {
+            return Err(LibraryError::Mismatch {
+                path: update.to_owned(),
+                sha256: update_bytes.sha256().to_owned(),
+                kind: "stock update",
+                firmware: firmware_id.into(),
+            });
+        }
+        let (boot_rom, boot_rom_sha256) = match boot_rom {
+            None => (None, None),
+            Some(boot_rom) => {
+                let boot_identity = firmware.boot_rom.as_ref().ok_or_else(|| {
+                    LibraryError::Missing(format!(
+                        "firmware {firmware_id} has no boot ROM identity"
+                    ))
+                })?;
+                let captured = read_input(boot_rom)?;
+                let content = &boot_identity.content;
+                let bytes = capture(
+                    &captured,
+                    content.size,
+                    &content.sha256,
+                    boot_rom,
+                    firmware_id,
+                )?;
+                let sha256 = digest(bytes);
+                (Some(bytes.to_vec()), Some(sha256))
+            }
+        };
+        Ok(FirmwareFiles {
+            update: update_bytes,
+            boot_rom,
+            boot_rom_sha256,
+        })
+    }
+
+    /// The firmware resolved on its body: its run configuration,
+    /// `configurations/emulator/<firmware-id>`, with the overlays, or its body
+    /// and firmware records alone when it has none.
+    pub fn resolved(
+        &self,
+        firmware_id: &str,
+        overlays: &[String],
+    ) -> Result<ResolvedConfiguration, LibraryError> {
+        self.firmware(firmware_id)?;
+        let resolved = if RunConfiguration::bundled_ids().any(|id| id == firmware_id) {
+            ResolvedConfiguration::with_overlays(firmware_id, overlays)
+        } else if overlays.is_empty() {
+            // Without a run configuration the camera opens from its body and
+            // firmware records and the processor's own choices.
+            ResolvedConfiguration::from_records(firmware_id)
+        } else {
+            return Err(LibraryError::NoRunConfiguration(firmware_id.into()));
+        }
         .map_err(LibraryError::Catalog)?;
         if resolved.configuration.firmware_id != firmware_id {
             return Err(LibraryError::Missing(format!(
-                "run configuration {configuration_id} names firmware {}, not {firmware_id}",
+                "run configuration {firmware_id} names firmware {}, not {firmware_id}",
                 resolved.configuration.firmware_id
             )));
         }
         Ok(resolved)
-    }
-
-    pub(crate) fn update(&self, firmware_id: &str) -> Result<PathBuf, LibraryError> {
-        let content = self.firmware(firmware_id)?.update.as_ref().ok_or_else(|| {
-            LibraryError::Missing(format!(
-                "firmware {firmware_id} has no stock update identity"
-            ))
-        })?;
-        self.file(&content.sha256, firmware_id, "stock update")
-    }
-
-    pub(crate) fn boot_rom(&self, firmware_id: &str) -> Result<PathBuf, LibraryError> {
-        let content = self
-            .firmware(firmware_id)?
-            .boot_rom
-            .as_ref()
-            .ok_or_else(|| {
-                LibraryError::Missing(format!("firmware {firmware_id} has no boot ROM identity"))
-            })?;
-        self.file(&content.content.sha256, firmware_id, "boot ROM")
     }
 
     /// The firmware's located NAND bootloader facts.
@@ -240,78 +482,340 @@ impl Library {
         })
     }
 
-    fn file(&self, sha256: &str, firmware_id: &str, kind: &str) -> Result<PathBuf, LibraryError> {
-        self.files.get(sha256).cloned().ok_or_else(|| {
+    /// The zstd-compressed NAND sections of a body's camera.
+    pub(crate) fn camera(&self, body_id: &str, camera_id: &str) -> Result<PathBuf, LibraryError> {
+        embedded_camera(body_id, camera_id).ok_or_else(|| {
             LibraryError::Missing(format!(
-                "firmware {firmware_id}: no {kind} with sha256 {sha256} in {}",
-                self.root.display()
+                "{body_id} camera {camera_id} has no NAND sections in the catalog"
             ))
         })
     }
 
-    /// The zstd-compressed NAND sections of a body's camera.
-    pub(crate) fn camera(&self, body_id: &str, camera_id: &str) -> Result<PathBuf, LibraryError> {
-        if let Some(directory) = self.cameras.get(camera_id) {
-            return Ok(directory.clone());
+    /// The first record whose boot ROM content has `sha256`.
+    fn boot_rom_record(&self, sha256: &str) -> Option<&Record> {
+        self.records.values().find(|record| {
+            record
+                .boot_rom
+                .as_ref()
+                .is_some_and(|rom| rom.content.sha256 == sha256)
+        })
+    }
+
+    /// Whether a source names a readable regular file of its declared size.
+    fn source_present(&self, record: &Record, source: &Source) -> bool {
+        self.source_path(record, source)
+            .ok()
+            .and_then(|path| fs::metadata(path).ok())
+            .is_some_and(|metadata| metadata.is_file() && metadata.len() == source.size)
+    }
+
+    /// Read the record's update and confirm it is the catalog's.
+    fn update(
+        &self,
+        record: &Record,
+        source: &Source,
+        catalog: &ContentIdentity,
+        firmware: &str,
+    ) -> Result<firmware_file::FirmwareBytes, LibraryError> {
+        let (path, bytes) = self.read_source(record, source, "stock update", firmware)?;
+        if bytes.bytes().len() as u64 != catalog.size || bytes.sha256() != catalog.sha256 {
+            return Err(LibraryError::Mismatch {
+                path,
+                sha256: bytes.sha256().to_owned(),
+                kind: "stock update",
+                firmware: firmware.into(),
+            });
         }
-        if let Some(directory) = embedded_camera(body_id, camera_id) {
-            return directory.map_err(|source| LibraryError::Read {
-                path: self.root.clone(),
+        Ok(bytes)
+    }
+
+    /// Read the boot ROM any record holds for the catalog's content hash.
+    fn boot_rom(
+        &self,
+        firmware: &str,
+        catalog: &ContentIdentity,
+    ) -> Result<(Vec<u8>, String), LibraryError> {
+        let record = self.boot_rom_record(&catalog.sha256).ok_or_else(|| {
+            LibraryError::Missing(format!(
+                "no {RECORD_FILE} under {} holds the boot ROM {}",
+                self.root.join(RECORD_DIRECTORY).display(),
+                catalog.sha256
+            ))
+        })?;
+        let rom = record.boot_rom.as_ref().expect("selected boot ROM record");
+        let (path, captured) = self.read_source(record, &rom.source, "boot ROM", firmware)?;
+        let bytes = capture(
+            captured.bytes(),
+            rom.content.size,
+            &rom.content.sha256,
+            &path,
+            firmware,
+        )?;
+        if rom.content.size != catalog.size || rom.content.sha256 != catalog.sha256 {
+            return Err(LibraryError::Mismatch {
+                path,
+                sha256: rom.content.sha256.clone(),
+                kind: "boot ROM",
+                firmware: firmware.into(),
+            });
+        }
+        Ok((bytes.to_vec(), rom.content.sha256.clone()))
+    }
+
+    /// Read a source once, confirming the stored file and, when compressed,
+    /// the decoded original.
+    fn read_source(
+        &self,
+        record: &Record,
+        source: &Source,
+        kind: &'static str,
+        firmware: &str,
+    ) -> Result<(PathBuf, firmware_file::FirmwareBytes), LibraryError> {
+        let path = self.source_path(record, source)?;
+        let bytes = firmware_file::read_encoded(&path, source.size).map_err(|message| {
+            LibraryError::Input {
+                path: path.clone(),
+                message,
+            }
+        })?;
+        let stored = firmware_file::FirmwareBytes::new(bytes);
+        if stored.bytes().len() as u64 != source.size || stored.sha256() != source.sha256 {
+            return Err(LibraryError::Mismatch {
+                path,
+                sha256: stored.sha256().to_owned(),
+                kind,
+                firmware: firmware.into(),
+            });
+        }
+        match (&source.compression, &source.original) {
+            (None, None) => Ok((path, stored)),
+            (Some(method), Some(original)) if method == "zstd" => {
+                let decoded = firmware_file::decode(stored.into_bytes()).map_err(|message| {
+                    LibraryError::Input {
+                        path: path.clone(),
+                        message,
+                    }
+                })?;
+                let decoded = firmware_file::FirmwareBytes::new(decoded);
+                if decoded.bytes().len() as u64 != original.size
+                    || decoded.sha256() != original.sha256
+                {
+                    return Err(LibraryError::Mismatch {
+                        path,
+                        sha256: decoded.sha256().to_owned(),
+                        kind,
+                        firmware: firmware.into(),
+                    });
+                }
+                Ok((path, decoded))
+            }
+            (Some(method), _) => Err(LibraryError::Record {
+                path: record.path.clone(),
+                message: format!("unsupported source compression {method:?}"),
+            }),
+            (None, Some(_)) => Err(LibraryError::Record {
+                path: record.path.clone(),
+                message: "a source with an original identity must name zstd compression".into(),
+            }),
+        }
+    }
+
+    /// Resolve a record's relative source path under the library root.
+    fn source_path(&self, record: &Record, source: &Source) -> Result<PathBuf, LibraryError> {
+        let relative = Path::new(&source.path);
+        if self.root.as_os_str().is_empty()
+            || relative.as_os_str().is_empty()
+            || relative.is_absolute()
+            || relative.to_string_lossy().contains('\\')
+            || relative
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(LibraryError::Record {
+                path: record.path.clone(),
+                message: format!(
+                    "source path {:?} must be relative to the library root",
+                    source.path
+                ),
+            });
+        }
+        let path = self.root.join(relative);
+        if path.as_os_str().is_empty() {
+            return Err(LibraryError::Record {
+                path: record.path.clone(),
+                message: "source path names no file".into(),
+            });
+        }
+        Ok(path)
+    }
+}
+
+/// A version's numeric parts, so `10.1` sorts after `9.30`.
+fn version_key(version: &str) -> Vec<u64> {
+    version
+        .split(|character: char| !character.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().unwrap_or(u64::MAX))
+        .collect()
+}
+
+/// A processor's name in refusals.
+pub(crate) fn processor_name(soc_id: &str) -> String {
+    match soc_id {
+        "exr2" => "EXR II".into(),
+        "xp4" => "X-Processor 4".into(),
+        "xp5" => "X-Processor 5".into(),
+        "xpp" => "X-Processor Pro".into(),
+        other => other.into(),
+    }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// The ROM a capture holds: its first `content.size` bytes.
+fn capture<'a>(
+    bytes: &'a [u8],
+    size: u64,
+    expected: &str,
+    path: &Path,
+    firmware: &str,
+) -> Result<&'a [u8], LibraryError> {
+    let size = usize::try_from(size).map_err(|_| {
+        LibraryError::Missing(format!(
+            "{}: boot ROM content size does not fit in memory",
+            path.display()
+        ))
+    })?;
+    let rom = bytes.get(..size).ok_or_else(|| {
+        LibraryError::Missing(format!(
+            "{}: boot ROM capture is {} bytes, shorter than the {} the record names",
+            path.display(),
+            bytes.len(),
+            size
+        ))
+    })?;
+    let sha256 = digest(rom);
+    if sha256 != expected {
+        return Err(LibraryError::Mismatch {
+            path: path.to_owned(),
+            sha256,
+            kind: "boot ROM",
+            firmware: firmware.into(),
+        });
+    }
+    Ok(rom)
+}
+
+fn read_input(path: &Path) -> Result<Vec<u8>, LibraryError> {
+    firmware_file::read(path, firmware_file::MAX_BYTES).map_err(|message| LibraryError::Input {
+        path: path.to_owned(),
+        message,
+    })
+}
+
+/// Read every `firmware/<model>/<version>/firmware.json` record under `root`.
+fn scan(root: &Path) -> Result<BTreeMap<String, Record>, LibraryError> {
+    let directory = root.join(RECORD_DIRECTORY);
+    let models = match fs::read_dir(&directory) {
+        Ok(models) => models,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(BTreeMap::new());
+        }
+        Err(source) => {
+            return Err(LibraryError::Read {
+                path: directory,
                 source,
             });
         }
-        Err(LibraryError::Missing(format!(
-            "{body_id} camera {camera_id} has no NAND sections in {}",
-            self.root.display()
-        )))
-    }
-}
-
-fn read_dir(path: &Path) -> Result<Vec<PathBuf>, LibraryError> {
-    let mut entries = Vec::new();
-    for entry in fs::read_dir(path).map_err(|source| LibraryError::Read {
-        path: path.to_owned(),
-        source,
-    })? {
-        entries.push(
-            entry
+    };
+    let mut paths = Vec::new();
+    for model in models {
+        let model = model.map_err(|source| LibraryError::Read {
+            path: directory.clone(),
+            source,
+        })?;
+        if !model
+            .file_type()
+            .map_err(|source| LibraryError::Read {
+                path: model.path(),
+                source,
+            })?
+            .is_dir()
+        {
+            continue;
+        }
+        let versions = fs::read_dir(model.path()).map_err(|source| LibraryError::Read {
+            path: model.path(),
+            source,
+        })?;
+        for version in versions {
+            let version = version.map_err(|source| LibraryError::Read {
+                path: model.path(),
+                source,
+            })?;
+            if !version
+                .file_type()
                 .map_err(|source| LibraryError::Read {
-                    path: path.to_owned(),
+                    path: version.path(),
                     source,
                 })?
-                .path(),
+                .is_dir()
+            {
+                continue;
+            }
+            let record = version.path().join(RECORD_FILE);
+            if record.is_file() {
+                paths.push(record);
+            }
+        }
+    }
+    paths.sort();
+    let mut records = BTreeMap::new();
+    for path in paths {
+        let bytes = fs::read(&path).map_err(|source| LibraryError::Read {
+            path: path.clone(),
+            source,
+        })?;
+        let document: Document =
+            serde_json::from_slice(&bytes).map_err(|error| LibraryError::Record {
+                path: path.clone(),
+                message: error.to_string(),
+            })?;
+        if document.id.is_empty() {
+            return Err(LibraryError::Record {
+                path,
+                message: "record has no firmware identity".into(),
+            });
+        }
+        if records.contains_key(&document.id) {
+            return Err(LibraryError::Record {
+                path,
+                message: format!("duplicate firmware identity {}", document.id),
+            });
+        }
+        records.insert(
+            document.id,
+            Record {
+                path,
+                source: document.source,
+                boot_rom: document.boot_rom,
+            },
         );
     }
-    entries.sort();
-    Ok(entries)
-}
-
-/// Every update and boot ROM identity the catalog declares.
-fn known_files(catalog: &ReferenceCatalog) -> BTreeSet<String> {
-    let mut known = BTreeSet::new();
-    for id in catalog.firmware_ids() {
-        let Some(firmware) = catalog.firmware(id) else {
-            continue;
-        };
-        if let Some(update) = &firmware.update {
-            known.insert(update.sha256.clone());
-        }
-        if let Some(rom) = &firmware.boot_rom {
-            known.insert(rom.content.sha256.clone());
-        }
-    }
-    known
+    Ok(records)
 }
 
 /// The catalog's checked reference camera sections.
-fn embedded_camera(body_id: &str, camera_id: &str) -> Option<Result<PathBuf, std::io::Error>> {
+fn embedded_camera(body_id: &str, camera_id: &str) -> Option<PathBuf> {
     if body_id != "x70" || camera_id != "reference" {
         return None;
     }
-    Some(Ok(PathBuf::from(concat!(
+    Some(PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../catalog/bodies/x70/cameras/reference"
-    ))))
+    )))
 }
 
 #[cfg(test)]
@@ -325,23 +829,174 @@ mod tests {
         ))
     }
 
+    fn write_record(directory: &Path, id: &str, record: serde_json::Value) {
+        write_record_at(directory, "x70", "1.10", id, record);
+    }
+
+    fn write_record_at(
+        directory: &Path,
+        model: &str,
+        version: &str,
+        id: &str,
+        record: serde_json::Value,
+    ) {
+        let path = directory.join(format!("firmware/{model}/{version}"));
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join(RECORD_FILE), serde_json::to_vec(&record).unwrap()).unwrap();
+        assert_eq!(record["id"], id);
+    }
+
     #[test]
-    fn a_file_the_catalog_does_not_name_is_refused() {
-        let directory = temporary("unknown");
+    fn a_firmware_without_a_record_is_missing() {
+        let directory = temporary("missing-record");
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join("unrelated.bin"), b"not a firmware").unwrap();
-        let error = match Library::new(&directory) {
-            Err(error) => error,
-            Ok(_) => panic!("expected the unknown file to be refused"),
+        let library = Library::new(&directory).unwrap();
+        let error = library.files("x70-110", true).unwrap_err();
+        assert!(matches!(error, LibraryError::Missing(_)), "{error}");
+        assert!(error.to_string().contains("no firmware.json record"));
+        assert!(library.firmwares().is_empty());
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_compressed_update_is_decoded_before_it_is_compared() {
+        let directory = temporary("zstd-update");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let original = b"a decoded update, not the catalog's";
+        let packed = zstd::stream::encode_all(original.as_slice(), 1).unwrap();
+        fs::write(directory.join("update.dat.zst"), &packed).unwrap();
+        write_record(
+            &directory,
+            "x70-110",
+            serde_json::json!({
+                "id": "x70-110",
+                "source": {
+                    "path": "update.dat.zst",
+                    "size": packed.len(),
+                    "sha256": digest(&packed),
+                    "compression": "zstd",
+                    "original": { "size": original.len(), "sha256": digest(original) }
+                }
+            }),
+        );
+        let library = Library::new(&directory).unwrap();
+        let error = library.files("x70-110", true).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                LibraryError::Mismatch {
+                    kind: "stock update",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+        assert!(error.to_string().contains(&digest(original)), "{error}");
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_source_path_must_stay_under_the_library_root() {
+        let directory = temporary("escape");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        write_record(
+            &directory,
+            "x70-110",
+            serde_json::json!({
+                "id": "x70-110",
+                "source": { "path": "../outside.dat", "size": 1, "sha256": "0".repeat(64) }
+            }),
+        );
+        let library = Library::new(&directory).unwrap();
+        let error = library.files("x70-110", true).unwrap_err();
+        assert!(matches!(error, LibraryError::Record { .. }), "{error}");
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_boot_rom_comes_from_any_record_with_the_catalog_content_hash() {
+        let directory = temporary("shared-rom");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let rom = b"the first bytes are the ROM and the rest is capture";
+        let packed = zstd::stream::encode_all(rom.as_slice(), 1).unwrap();
+        fs::write(directory.join("rom.zst"), &packed).unwrap();
+        write_record(
+            &directory,
+            "x70-110",
+            serde_json::json!({ "id": "x70-110" }),
+        );
+        write_record_at(
+            &directory,
+            "x-e3",
+            "1.32",
+            "xe3-132",
+            serde_json::json!({
+                "id": "xe3-132",
+                "boot_rom": {
+                    "content": { "size": 10, "sha256": digest(&rom[..10]) },
+                    "source": {
+                        "path": "rom.zst",
+                        "size": packed.len(),
+                        "sha256": digest(&packed),
+                        "compression": "zstd",
+                        "original": { "size": rom.len(), "sha256": digest(rom) }
+                    }
+                }
+            }),
+        );
+        let library = Library::new(&directory).unwrap();
+        let content = ContentIdentity {
+            size: 10,
+            sha256: digest(&rom[..10]),
         };
-        match error {
-            LibraryError::UnknownFile { path, sha256 } => {
-                assert_eq!(path, directory.join("unrelated.bin"));
-                assert_eq!(sha256, format!("{:x}", Sha256::digest(b"not a firmware")));
-            }
-            other => panic!("expected the unknown file to be refused: {other:?}"),
-        }
+        let (bytes, sha256) = library.boot_rom("x70-110", &content).unwrap();
+        assert_eq!(bytes, rom[..10]);
+        assert_eq!(sha256, content.sha256);
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_boot_rom_whose_record_names_another_content_is_refused() {
+        let directory = temporary("wrong-rom-content");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let rom = b"the boot rom";
+        fs::write(directory.join("rom.bin"), rom).unwrap();
+        write_record(
+            &directory,
+            "x70-110",
+            serde_json::json!({
+                "id": "x70-110",
+                "boot_rom": {
+                    "content": { "size": rom.len(), "sha256": "0".repeat(64) },
+                    "source": {
+                        "path": "rom.bin",
+                        "size": rom.len(),
+                        "sha256": digest(rom)
+                    }
+                }
+            }),
+        );
+        let library = Library::new(&directory).unwrap();
+        let content = ContentIdentity {
+            size: rom.len() as u64,
+            sha256: "0".repeat(64),
+        };
+        let error = library.boot_rom("x70-110", &content).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                LibraryError::Mismatch {
+                    kind: "boot ROM",
+                    ..
+                }
+            ),
+            "{error}"
+        );
         fs::remove_dir_all(&directory).unwrap();
     }
 
@@ -355,39 +1010,5 @@ mod tests {
         assert!(camera.is_dir(), "{} is not a directory", camera.display());
         assert!(camera.join("nand-configuration.bin.zst").is_file());
         fs::remove_dir_all(&directory).unwrap();
-    }
-
-    #[test]
-    fn firmwares_need_both_files_and_a_run_configuration() {
-        let catalog = ReferenceCatalog::bundled().unwrap();
-        let firmware = catalog.firmware("x70-110").unwrap();
-        let update = firmware.update.as_ref().unwrap().sha256.clone();
-        let boot_rom = firmware.boot_rom.as_ref().unwrap().content.sha256.clone();
-        let mut files = BTreeMap::new();
-        files.insert(update.clone(), PathBuf::from("update"));
-        files.insert(boot_rom.clone(), PathBuf::from("boot-rom"));
-        let library = Library {
-            root: PathBuf::new(),
-            catalog,
-            files,
-            cameras: BTreeMap::new(),
-        };
-        assert_eq!(
-            library.firmwares(),
-            [LibraryFirmware {
-                id: "x70-110".into(),
-                body_id: "x70".into(),
-                version: "1.10".into(),
-            }]
-        );
-        let mut partial = BTreeMap::new();
-        partial.insert(update, PathBuf::from("update"));
-        let library = Library {
-            root: PathBuf::new(),
-            catalog: ReferenceCatalog::bundled().unwrap(),
-            files: partial,
-            cameras: BTreeMap::new(),
-        };
-        assert!(library.firmwares().is_empty());
     }
 }

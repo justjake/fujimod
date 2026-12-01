@@ -11,6 +11,8 @@ mod observers;
 pub mod rprofile;
 #[cfg(test)]
 mod test_support;
+#[cfg(not(target_os = "emscripten"))]
+pub mod worker;
 
 use fujimod_emulator_cpu::*;
 use std::{any::Any, ffi::c_void, ptr::NonNull};
@@ -22,6 +24,7 @@ mod alignment_tests;
 mod architecture;
 #[cfg(test)]
 mod code_store_tests;
+mod code_tracking;
 #[cfg(test)]
 mod dual_architecture_tests;
 mod durable;
@@ -32,10 +35,13 @@ mod frozen_tests;
 #[cfg(test)]
 mod hook_tlb_flush_tests;
 pub mod jit;
-pub mod loop_proof;
 pub mod maintenance;
 #[cfg(test)]
 mod maintenance_tests;
+#[cfg(test)]
+mod register_batch_tests;
+#[cfg(test)]
+mod store_hook_parking_tests;
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::CStr;
@@ -54,8 +60,8 @@ macro_rules! guard_sample_names {
     };
 }
 const GUARD_SAMPLE_NAMES: [&str; 96] = guard_sample_names!(
-    00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15,
-    16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+    24, 25, 26, 27, 28, 29, 30, 31
 );
 macro_rules! m4_classifier_counter_names {
     ($($class:literal),* $(,)?) => {
@@ -66,20 +72,52 @@ macro_rules! m4_classifier_counter_names {
     };
 }
 const M4_CLASSIFIER_COUNTER_NAMES: [&str; 94] = m4_classifier_counter_names!(
-    "thumb16_hi_0", "thumb16_hi_1", "thumb16_hi_2", "thumb16_hi_3",
-    "thumb16_4_register_data", "thumb16_4_bx_blx", "thumb16_4_literal_ldr",
-    "thumb16_hi_5", "thumb16_hi_6", "thumb16_hi_7", "thumb16_hi_8",
-    "thumb16_hi_9", "thumb16_hi_a", "thumb16_b_it_hints", "thumb16_b_push",
-    "thumb16_b_pop", "thumb16_b_cbz_cbnz", "thumb16_b_misc",
-    "thumb16_hi_c", "thumb16_hi_d", "thumb16_hi_e", "thumb16_hi_f",
-    "thumb32_1d_major_0", "thumb32_1d_major_1", "thumb32_1d_major_2",
-    "thumb32_1d_major_3", "thumb32_1d_major_4", "thumb32_1d_major_5",
-    "thumb32_1d_major_6", "thumb32_1d_major_7", "thumb32_1e_major_0",
-    "thumb32_1e_major_1", "thumb32_1e_major_2", "thumb32_1e_major_3",
-    "thumb32_1e_major_4", "thumb32_1e_major_5", "thumb32_1e_major_6",
-    "thumb32_1e_major_7", "thumb32_1f_major_0", "thumb32_1f_major_1",
-    "thumb32_1f_major_2", "thumb32_1f_major_3", "thumb32_1f_major_4",
-    "thumb32_1f_major_5", "thumb32_1f_major_6", "thumb32_1f_major_7",
+    "thumb16_hi_0",
+    "thumb16_hi_1",
+    "thumb16_hi_2",
+    "thumb16_hi_3",
+    "thumb16_4_register_data",
+    "thumb16_4_bx_blx",
+    "thumb16_4_literal_ldr",
+    "thumb16_hi_5",
+    "thumb16_hi_6",
+    "thumb16_hi_7",
+    "thumb16_hi_8",
+    "thumb16_hi_9",
+    "thumb16_hi_a",
+    "thumb16_b_it_hints",
+    "thumb16_b_push",
+    "thumb16_b_pop",
+    "thumb16_b_cbz_cbnz",
+    "thumb16_b_misc",
+    "thumb16_hi_c",
+    "thumb16_hi_d",
+    "thumb16_hi_e",
+    "thumb16_hi_f",
+    "thumb32_1d_major_0",
+    "thumb32_1d_major_1",
+    "thumb32_1d_major_2",
+    "thumb32_1d_major_3",
+    "thumb32_1d_major_4",
+    "thumb32_1d_major_5",
+    "thumb32_1d_major_6",
+    "thumb32_1d_major_7",
+    "thumb32_1e_major_0",
+    "thumb32_1e_major_1",
+    "thumb32_1e_major_2",
+    "thumb32_1e_major_3",
+    "thumb32_1e_major_4",
+    "thumb32_1e_major_5",
+    "thumb32_1e_major_6",
+    "thumb32_1e_major_7",
+    "thumb32_1f_major_0",
+    "thumb32_1f_major_1",
+    "thumb32_1f_major_2",
+    "thumb32_1f_major_3",
+    "thumb32_1f_major_4",
+    "thumb32_1f_major_5",
+    "thumb32_1f_major_6",
+    "thumb32_1f_major_7",
     "other_or_non_thumb",
 );
 const TRANSLATION_REPEAT_COUNTER_NAMES: [&str; 24] = [
@@ -116,6 +154,11 @@ impl Library {
     pub fn linked() -> Result<Self, String> {
         Self::checked(ffi::Api::linked()?)
     }
+    /// Ask a live engine to pause, from any thread. The engine stays owned by
+    /// its creating thread for every other operation.
+    pub fn request_pause(identity: Identity) -> Result<(), String> {
+        frozen::request_pause(identity)
+    }
     fn checked(api: ffi::Api) -> Result<Self, String> {
         let api = Rc::new(api);
         let (mut major, mut minor) = (0, 0);
@@ -149,7 +192,10 @@ impl Library {
             identity: Identity::allocate(),
             hooks: RefCell::new(BTreeMap::new()),
             next_hook: Cell::new(1),
+            parked_store_hook: RefCell::new(None),
             translation: RefCell::new(None),
+            code_store: RefCell::new(None),
+            code_tracking: None,
             thumb_metadata: Rc::new(Cell::new(false)),
             instruction_active: Rc::new(Cell::new(false)),
             callback_error: Rc::new(RefCell::new(None)),
@@ -163,7 +209,9 @@ impl Library {
             memory_region_queries: Cell::new(0),
             mmio: RefCell::new(BTreeMap::new()),
             mmio_contexts: RefCell::new(Vec::new()),
+            unmapped: Box::new(Cell::new(None)),
         };
+        frozen::register_engine(core.identity, raw as usize);
         check(&core.api, unsafe {
             (core.api.uc_ctl)(raw, ffi::ctl(7, 1, 1), id)
         })?;
@@ -199,6 +247,21 @@ impl Library {
                 .ok_or("CPU backend has no block guard refusal diagnostics")?;
             check(&core.api, unsafe { enable(raw, true) })?;
         }
+        // UC_HOOK_MEM_{READ,WRITE,FETCH}_UNMAPPED: record, never handle.
+        let mut key = 0;
+        check(&core.api, unsafe {
+            (core.api.uc_hook_add)(
+                raw,
+                &mut key,
+                0x70,
+                (record_unmapped as *const ()).cast_mut().cast(),
+                (&*core.unmapped as *const Cell<Option<u64>>)
+                    .cast_mut()
+                    .cast(),
+                1,
+                0,
+            )
+        })?;
         Ok(core)
     }
 }
@@ -218,7 +281,13 @@ pub struct Core {
     identity: Identity,
     hooks: RefCell<BTreeMap<usize, StoredHook>>,
     next_hook: Cell<usize>,
+    /// A removed whole-address-space store hook, kept installed but watched
+    /// (and its callback skipped) so that installing it again need not add a
+    /// hook and flush the TLB. Its key is the one it was installed under.
+    parked_store_hook: RefCell<Option<(usize, StoredHook)>>,
     translation: RefCell<Option<Box<InstalledTranslationHooks>>>,
+    code_store: RefCell<Option<Box<InstalledCodeStore>>>,
+    code_tracking: Option<Box<code_tracking::CodeTracking>>,
     thumb_metadata: Rc<Cell<bool>>,
     instruction_active: Rc<Cell<bool>>,
     callback_error: Rc<RefCell<Option<String>>>,
@@ -235,8 +304,15 @@ pub struct Core {
     #[allow(clippy::vec_box)]
     mmio_contexts: RefCell<Vec<Box<MmioData>>>,
     mmio: RefCell<BTreeMap<u64, MmioMapping>>,
+    // The address of the latest unmapped access, which failure messages name.
+    unmapped: Box<Cell<Option<u64>>>,
 }
 
+/// One installed code-store observer: the Rust callback and its context.
+struct InstalledCodeStore {
+    callback: unsafe fn(*mut c_void, u64, usize),
+    data: *mut c_void,
+}
 struct InstalledTranslationHooks {
     hooks: TranslationHooks,
     native_execute_end: bool,
@@ -343,13 +419,61 @@ struct MmioMapping {
     callbacks: Mmio,
     fast_reads: Vec<FastMmioRead>,
     offset: u64,
+    clocked_poll: Option<ClockedPoll>,
 }
+thread_local! {
+    static GUEST_CLOCK_TICK: Cell<Option<u64>> = const { Cell::new(None) };
+    static FAST_MMIO_READS: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+pub(crate) fn approximate_guest_tick() -> Option<u64> {
+    GUEST_CLOCK_TICK.get()
+}
+
+pub(crate) struct GuestClockTickScope {
+    previous_tick: Option<u64>,
+    previous_fast_reads: Option<bool>,
+}
+impl GuestClockTickScope {
+    pub(crate) fn new(policy: ExecutionPolicy) -> Self {
+        let previous_tick = approximate_guest_tick();
+        Self::publish(None);
+        Self {
+            previous_tick,
+            previous_fast_reads: FAST_MMIO_READS
+                .replace(Some(policy == ExecutionPolicy::Interactive)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn enter(tick: Option<u64>) -> Self {
+        let previous_tick = approximate_guest_tick();
+        Self::publish(tick);
+        Self {
+            previous_tick,
+            previous_fast_reads: FAST_MMIO_READS.get(),
+        }
+    }
+
+    pub(crate) fn publish(tick: Option<u64>) {
+        GUEST_CLOCK_TICK.set(tick);
+    }
+}
+impl Drop for GuestClockTickScope {
+    fn drop(&mut self) {
+        Self::publish(self.previous_tick);
+        FAST_MMIO_READS.set(self.previous_fast_reads);
+    }
+}
+
 struct MmioData {
     callbacks: Mmio,
     fast_reads: Vec<FastMmioRead>,
     inspection: Rc<Inspection>,
     offset: u64,
+    clocked_poll: Option<ClockedPoll>,
 }
+type ClockedPoll = Rc<dyn Fn(u64, u32, u64, u64)>;
 fn protection(access: Access) -> u32 {
     match access {
         Access::Read => 1,
@@ -357,6 +481,7 @@ fn protection(access: Access) -> u32 {
         Access::Fetch => 4,
     }
 }
+
 unsafe extern "C" fn mmio_read(_: ffi::Engine, offset: u64, size: u32, data: *mut c_void) -> u64 {
     let context = unsafe { &*data.cast::<MmioData>() };
     if context.inspection.depth.get() != 0 {
@@ -364,14 +489,36 @@ unsafe extern "C" fn mmio_read(_: ffi::Engine, offset: u64, size: u32, data: *mu
         return 0;
     }
     let offset = context.offset + offset;
-    let tick = rprofile::approximate_guest_tick();
-    context
-        .fast_reads
+    let reads = &context.fast_reads;
+    let first = reads.partition_point(|read| read.register_offset < offset);
+    let mut candidates = reads[first..]
         .iter()
-        .find_map(|read| read.read_at(offset, size, tick))
-        .unwrap_or_else(|| unsafe {
-            (context.callbacks.read)(offset, size, context.callbacks.data)
-        })
+        .take_while(|read| read.register_offset == offset);
+    if reads
+        .get(first)
+        .is_some_and(|read| read.register_offset == offset)
+    {
+        let policy = FAST_MMIO_READS.get();
+        let tick = approximate_guest_tick();
+        if let Some(value) = candidates.find_map(|read| match policy {
+            Some(true) => {
+                if let Some(poll) = &context.clocked_poll {
+                    let (value, until) = read.published_held_at(offset, size, tick)?;
+                    if let Some(until) = until {
+                        poll(offset, size, value, until);
+                    }
+                    Some(value)
+                } else {
+                    read.published_at(offset, size, tick)
+                }
+            }
+            Some(false) => None,
+            None => read.read_at(offset, size, tick),
+        }) {
+            return value;
+        }
+    }
+    unsafe { (context.callbacks.read)(offset, size, context.callbacks.data) }
 }
 unsafe extern "C" fn mmio_write(
     _: ffi::Engine,
@@ -403,6 +550,8 @@ struct StoredHook {
 }
 struct HookData {
     hook: Hook,
+    /// Set while the hook is parked: removed as far as callers can tell.
+    parked: Cell<bool>,
     thumb_metadata: Rc<Cell<bool>>,
     instruction_active: Rc<Cell<bool>>,
     error: Rc<RefCell<Option<String>>>,
@@ -499,11 +648,7 @@ impl Core {
     pub(crate) fn invalidate_backing(&self, pointer: usize, bytes: usize) -> Result<(), String> {
         self.check_tlbi_mutation()?;
         self.check(unsafe {
-            ffi::uc_embedder_invalidate_backing(
-                self.raw,
-                pointer as *const c_void,
-                bytes,
-            )
+            ffi::uc_embedder_invalidate_backing(self.raw, pointer as *const c_void, bytes)
         })
     }
     fn inspect(&self, operation: impl FnOnce() -> i32) -> Result<(), String> {
@@ -638,17 +783,23 @@ impl Core {
         callbacks: Mmio,
         fast_reads: Vec<FastMmioRead>,
         offset: u64,
+        clocked_poll: Option<ClockedPoll>,
     ) -> Result<(), String> {
         self.check_tlbi_mutation()?;
         frozen::check(self.identity, address, bytes)?;
         let end = address
             .checked_add(bytes as u64)
             .ok_or("MMIO address overflow")?;
+        // Sorted by register so a read finds its candidates by binary search.
+        // The sort is stable: reads of one register keep their order.
+        let mut by_register = fast_reads.clone();
+        by_register.sort_by_key(|read| read.register_offset);
         let mut context = Box::new(MmioData {
             callbacks,
-            fast_reads: fast_reads.clone(),
+            fast_reads: by_register,
             inspection: self.inspection.clone(),
             offset,
+            clocked_poll: clocked_poll.clone(),
         });
         let pointer = (&mut *context as *mut MmioData).cast();
         self.check(unsafe {
@@ -671,9 +822,23 @@ impl Core {
                 callbacks,
                 fast_reads,
                 offset,
+                clocked_poll,
             },
         );
         Ok(())
+    }
+    /// The mapped device window `[begin, end)` holding `address`, if any.
+    ///
+    /// A batched cache-maintenance range must refuse rather than run through a
+    /// device: a line that names device registers has no cached copy here, and
+    /// one call cannot deliver the per-line effects the loop would have had.
+    pub(crate) fn mmio_window(&self, address: u64) -> Option<(u64, u64)> {
+        self.mmio
+            .borrow()
+            .range(..=address)
+            .next_back()
+            .filter(|(_, mapping)| address < mapping.end)
+            .map(|(&base, mapping)| (base, mapping.end))
     }
     fn affected_mmio(&self, address: u64, bytes: usize) -> Result<Vec<(u64, MmioMapping)>, String> {
         let end = address
@@ -722,6 +887,7 @@ impl Core {
                         mapping.callbacks,
                         mapping.fast_reads.clone(),
                         mapping.offset + fragment.begin - base,
+                        mapping.clocked_poll.clone(),
                     )?;
                 }
                 self.check(unsafe {
@@ -766,15 +932,92 @@ impl Core {
     fn invalidate_memory_regions(&self) {
         *self.memory_regions.borrow_mut() = None;
     }
+    /// Whether removing the hook under `key` may park it instead: an
+    /// unwatched store hook over every address on an engine that tracks its
+    /// translated code. Such a hook is removed and installed again around
+    /// many runs. Each removal and installation changes the engine's hook
+    /// lists, and an installation flushes the TLB.
+    fn parks(&self, key: usize) -> bool {
+        self.code_tracking.is_some()
+            && self.api.extensions.hook_watched.is_some()
+            && self
+                .hooks
+                .borrow()
+                .get(&key)
+                .and_then(|stored| stored._context.as_ref())
+                .is_some_and(|context| {
+                    matches!(
+                        context.hook,
+                        Hook::Memory {
+                            read: false,
+                            write: true,
+                            range: HookRange::All,
+                            ..
+                        }
+                    )
+                })
+    }
+    /// Install `hook` by unparking the parked store hook, when that is the same
+    /// hook and the last one installed: the engine then calls it in the
+    /// order a new installation would, after every other hook.
+    fn unpark_store_hook(&self, hook: Hook) -> Result<Option<HookId>, String> {
+        let same = |parked: Hook| match (parked, hook) {
+            (
+                Hook::Memory {
+                    callback: a,
+                    data: x,
+                    read: false,
+                    write: true,
+                    range: HookRange::All,
+                },
+                Hook::Memory {
+                    callback: b,
+                    data: y,
+                    read: false,
+                    write: true,
+                    range: HookRange::All,
+                },
+            ) => std::ptr::fn_addr_eq(a, b) && x == y,
+            _ => false,
+        };
+        let key = self.next_hook.get();
+        let Some((_, stored)) = self
+            .parked_store_hook
+            .borrow_mut()
+            .take_if(|(parked, stored)| {
+                *parked + 1 == key && same(stored._context.as_ref().unwrap().hook)
+            })
+        else {
+            self.discard_parked_store_hook()?;
+            return Ok(None);
+        };
+        let Some(next) = key.checked_add(1) else {
+            self.check(unsafe { (self.api.uc_hook_del)(self.raw, stored.native) })?;
+            return Err("CPU hook identity overflow".into());
+        };
+        let set = self.api.extensions.hook_watched.unwrap();
+        self.check(unsafe { set(self.raw, stored.native, false) })?;
+        stored._context.as_ref().unwrap().parked.set(false);
+        self.next_hook.set(next);
+        self.hooks.borrow_mut().insert(key, stored);
+        Ok(Some(HookId {
+            owner: self.identity,
+            key,
+        }))
+    }
+    fn discard_parked_store_hook(&self) -> Result<(), String> {
+        if let Some((_, stored)) = self.parked_store_hook.borrow_mut().take() {
+            self.check(unsafe { (self.api.uc_hook_del)(self.raw, stored.native) })?;
+        }
+        Ok(())
+    }
     fn hook_key(&self, hook: HookId) -> Result<usize, String> {
         if hook.owner != self.identity || !self.hooks.borrow().contains_key(&hook.key) {
             return Err("hook belongs to a different CPU or was removed".into());
         }
         Ok(self.hooks.borrow().get(&hook.key).unwrap().native)
     }
-    fn translation_repeat_counter_snapshot(
-        &self,
-    ) -> Result<BTreeMap<&'static str, u64>, String> {
+    fn translation_repeat_counter_snapshot(&self) -> Result<BTreeMap<&'static str, u64>, String> {
         if self.api.extensions.features & ffi::FEATURE_TRANSLATION_REPEAT_DETAILS == 0 {
             return Ok(BTreeMap::new());
         }
@@ -796,37 +1039,54 @@ impl Core {
             .into_iter()
             .zip(values.iter().copied())
             .collect();
-        let attributed_same_generation = std::iter::once(
-            counters["translation_repeat_same_generation_unknown_cause_count"],
-        )
-        .chain((6..TRANSLATION_REPEAT_COUNTER_NAMES.len()).step_by(2).map(|index| values[index]))
-        .fold(0u64, u64::saturating_add);
-        if attributed_same_generation
-            != counters["translation_repeat_same_generation_count"]
-        {
+        let attributed_same_generation =
+            std::iter::once(counters["translation_repeat_same_generation_unknown_cause_count"])
+                .chain(
+                    (6..TRANSLATION_REPEAT_COUNTER_NAMES.len())
+                        .step_by(2)
+                        .map(|index| values[index]),
+                )
+                .fold(0u64, u64::saturating_add);
+        if attributed_same_generation != counters["translation_repeat_same_generation_count"] {
             return Err("same-generation translation repeat causes do not reconcile".into());
         }
         Ok(counters)
     }
 }
+const TRANSLATION_GENERATION_COUNTER_NAMES: [&str; 12] = [
+    "translation_generation_first_count",
+    "translation_generation_first_tb_gen_code_elapsed_ns",
+    "translation_generation_after_invalidation_count",
+    "translation_generation_after_invalidation_tb_gen_code_elapsed_ns",
+    "translation_generation_after_flush_count",
+    "translation_generation_after_flush_tb_gen_code_elapsed_ns",
+    "translation_generation_last_io_count",
+    "translation_generation_last_io_tb_gen_code_elapsed_ns",
+    "translation_generation_cached_variant_count",
+    "translation_generation_cached_variant_tb_gen_code_elapsed_ns",
+    "translation_generation_limited_count",
+    "translation_generation_limited_tb_gen_code_elapsed_ns",
+];
 impl Cpu for Core {
     fn identity(&self) -> Identity {
         self.identity
     }
+
     fn model(&self) -> Model {
         self.model
     }
     fn features(&self) -> Features {
         let e = &self.api.extensions;
-        let frontend = self.model != Model::ArmV8A
-            || e.features & ffi::FEATURE_AARCH64_ACCOUNTING != 0;
-        let block_accounting = frontend && e.features & 2 != 0
+        let frontend =
+            self.model != Model::ArmV8A || e.features & ffi::FEATURE_AARCH64_ACCOUNTING != 0;
+        let block_accounting = frontend
+            && e.features & 2 != 0
             && e.features & ffi::FEATURE_PAUSE_ACCOUNTING_LAYOUT != 0
             && e.features & ffi::FEATURE_PARALLEL_TCG != 0
             && e.set_parallel_cpus.is_some()
             && e.accounting.is_some();
-        let thumb_block_accounting = block_accounting
-            && e.features & ffi::FEATURE_THUMB_BLOCK_ACCOUNTING != 0;
+        let thumb_block_accounting =
+            block_accounting && e.features & ffi::FEATURE_THUMB_BLOCK_ACCOUNTING != 0;
         Features {
             asynchronous_runs: false,
             guest_clock: false,
@@ -844,10 +1104,12 @@ impl Cpu for Core {
             block_accounting,
             thumb_block_accounting,
             thumb_block_recovery: thumb_block_accounting
-                && e.features & ffi::FEATURE_THUMB_BLOCK_RECOVERY != 0,
+                && e.features & ffi::FEATURE_THUMB_BLOCK_RECOVERY != 0
+                && e.features & ffi::FEATURE_THUMB_PAGE_BITMAP != 0,
             watched_stores: e.hook_watched.is_some() && e.watch.is_some(),
             backing_observation: e.observe_backings.is_some(),
             store_pc_control: e.write_hook_pc_sync.is_some(),
+            code_store_observation: e.set_code_store.is_some(),
         }
     }
     fn set_execution_policy(&self, _policy: ExecutionPolicy) -> Result<(), String> {
@@ -868,6 +1130,47 @@ impl Cpu for Core {
             return Err("CPU register exceeds supplied output buffer".into());
         }
         Ok(size)
+    }
+    fn read_scalars(&self, registers: &[Register], values: &mut [u64]) -> Result<(), String> {
+        const MOST: usize = 8;
+        if registers.len() != values.len() {
+            return Err("register and value counts differ".into());
+        }
+        if self.model == Model::ArmV8A || registers.len() > MOST {
+            for (&register, value) in registers.iter().zip(values) {
+                let mut bytes = [0; 8];
+                if !matches!(self.read_register(register, &mut bytes)?, 4 | 8) {
+                    return Err("invalid scalar register width".into());
+                }
+                *value = u64::from_le_bytes(bytes);
+            }
+            return Ok(());
+        }
+        // One engine call for every register instead of one call each.
+        let mut ids = [0; MOST];
+        for (id, &register) in ids.iter_mut().zip(registers) {
+            *id = register_id(register)?;
+        }
+        let mut bytes = [[0u8; 8]; MOST];
+        let mut sizes = [8usize; MOST];
+        let pointers: [*mut c_void; MOST] =
+            std::array::from_fn(|index| bytes[index].as_mut_ptr().cast());
+        self.check(unsafe {
+            (self.api.uc_reg_read_batch2)(
+                self.raw,
+                ids.as_ptr(),
+                pointers.as_ptr(),
+                sizes.as_mut_ptr(),
+                registers.len() as std::ffi::c_int,
+            )
+        })?;
+        for ((value, bytes), size) in values.iter_mut().zip(&bytes).zip(&sizes) {
+            if !matches!(size, 4 | 8) {
+                return Err("invalid scalar register width".into());
+            }
+            *value = u64::from_le_bytes(*bytes);
+        }
+        Ok(())
     }
     fn write_register(&self, register: Register, bytes: &[u8]) -> Result<(), String> {
         self.check_tlbi_mutation()?;
@@ -953,7 +1256,6 @@ impl Cpu for Core {
         // uc_vmem_read uses a fast host-pointer lookup, which refuses writable
         // pages carrying a write observer/dirty flag. Translate with the requested
         // access, then use the observational physical read instead.
-        let regions = self.memory_regions()?;
         let mut offset = 0;
         while offset < bytes.len() {
             let at = address + offset as u64;
@@ -962,7 +1264,8 @@ impl Cpu for Core {
             let end = physical
                 .checked_add(n as u64 - 1)
                 .ok_or("physical read range overflow")?;
-            if !regions.iter().any(|r| {
+            // The cached map is borrowed for this check only, not copied.
+            if !self.cached_memory_regions()?.iter().any(|r| {
                 r.begin <= physical && end <= r.end && r.permissions & protection(access) != 0
             }) {
                 return Err(format!(
@@ -1134,7 +1437,7 @@ impl Cpu for Core {
         Ok(())
     }
     unsafe fn map_mmio(&self, address: u64, bytes: usize, callbacks: Mmio) -> Result<(), String> {
-        unsafe { self.map_io(address, bytes, callbacks, Vec::new(), 0) }
+        unsafe { self.map_io(address, bytes, callbacks, Vec::new(), 0, None) }
     }
     unsafe fn map_mmio_fast(
         &self,
@@ -1143,7 +1446,7 @@ impl Cpu for Core {
         callbacks: Mmio,
         fast_reads: Vec<FastMmioRead>,
     ) -> Result<(), String> {
-        unsafe { self.map_io(address, bytes, callbacks, fast_reads, 0) }
+        unsafe { self.map_io(address, bytes, callbacks, fast_reads, 0, None) }
     }
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String> {
         self.check_tlbi_mutation()?;
@@ -1213,7 +1516,11 @@ impl Cpu for Core {
             }
             self.run_until.set(request.until);
         }
+        if let Some(tracking) = &self.code_tracking {
+            tracking.before_run(self)?;
+        }
         self.callback_error.borrow_mut().take();
+        self.unmapped.set(None);
         let status = unsafe {
             (self.api.uc_emu_start)(
                 self.raw,
@@ -1232,6 +1539,10 @@ impl Cpu for Core {
             let message = match self.read_register(Register::Pc, &mut pc) {
                 Ok(_) => format!("{message} at PC {:#x}", u32::from_le_bytes(pc)),
                 Err(_) => message,
+            };
+            let message = match (status, self.unmapped.get()) {
+                (6..=8, Some(address)) => format!("{message}, address {address:#x}"),
+                _ => message,
             };
             return Err(match status {
                 10 => ExecutionError::InvalidInstruction(message),
@@ -1332,8 +1643,12 @@ impl Cpu for Core {
                 );
             }
         };
+        if let Some(id) = self.unpark_store_hook(hook)? {
+            return Ok(id);
+        }
         let mut data = Box::new(HookData {
             hook,
+            parked: Cell::new(false),
             thumb_metadata: self.thumb_metadata.clone(),
             instruction_active: self.instruction_active.clone(),
             error: self.callback_error.clone(),
@@ -1373,17 +1688,19 @@ impl Cpu for Core {
     }
     fn install_memory_restart_boundary(&self, span: HookRange) -> Result<HookId, String> {
         self.check_tlbi_mutation()?;
+        self.discard_parked_store_hook()?;
         let add = self.api.extensions.add_restart_boundary;
-        if self.api.extensions.features & ffi::FEATURE_NATIVE_RESTART_BOUNDARY == 0
-            || add.is_none()
+        if self.api.extensions.features & ffi::FEATURE_NATIVE_RESTART_BOUNDARY == 0 || add.is_none()
         {
-            return unsafe { self.install_hook(Hook::Memory {
-                callback: memory_restart_boundary_noop,
-                data: std::ptr::null_mut(),
-                read: true,
-                write: true,
-                range: span,
-            }) };
+            return unsafe {
+                self.install_hook(Hook::Memory {
+                    callback: memory_restart_boundary_noop,
+                    data: std::ptr::null_mut(),
+                    read: true,
+                    write: true,
+                    range: span,
+                })
+            };
         }
         let (begin, end) = range(span);
         let mut native = 0;
@@ -1409,6 +1726,17 @@ impl Cpu for Core {
     fn remove_hook(&self, hook: HookId) -> Result<(), String> {
         self.check_tlbi_mutation()?;
         let key = self.hook_key(hook)?;
+        if self.parks(hook.key) {
+            self.discard_parked_store_hook()?;
+            let set = self.api.extensions.hook_watched.unwrap();
+            // A watched hook sees only watched pages (none unless something
+            // watches them), and its callback is skipped there.
+            self.check(unsafe { set(self.raw, key, true) })?;
+            let stored = self.hooks.borrow_mut().remove(&hook.key).unwrap();
+            stored._context.as_ref().unwrap().parked.set(true);
+            *self.parked_store_hook.borrow_mut() = Some((hook.key, stored));
+            return Ok(());
+        }
         self.check(unsafe { (self.api.uc_hook_del)(self.raw, key) })?;
         self.hooks.borrow_mut().remove(&hook.key);
         Ok(())
@@ -1422,8 +1750,7 @@ impl Cpu for Core {
         let mut context = hooks.map(|hooks| {
             Box::new(InstalledTranslationHooks {
                 hooks,
-                native_execute_end: self.api.extensions.features
-                    & ffi::FEATURE_THUMB_EXECUTE_END
+                native_execute_end: self.api.extensions.features & ffi::FEATURE_THUMB_EXECUTE_END
                     != 0,
                 native_it_accounting: self.api.extensions.features
                     & ffi::FEATURE_THUMB_IT_ACCOUNTING
@@ -1445,6 +1772,27 @@ impl Cpu for Core {
         *self.translation.borrow_mut() = context;
         self.thumb_metadata
             .set(on && self.api.extensions.features & 1 != 0);
+        Ok(())
+    }
+    unsafe fn observe_code_stores(
+        &self,
+        callback: Option<unsafe fn(*mut c_void, u64, usize)>,
+        data: *mut c_void,
+    ) -> Result<(), String> {
+        self.check_tlbi_mutation()?;
+        let install = self
+            .api
+            .extensions
+            .set_code_store
+            .ok_or("CPU backend has no code-store observer")?;
+        // The engine calls the C trampoline with a context this core owns, so
+        // the pointer stays valid for as long as the observer is installed.
+        let mut context = callback.map(|callback| Box::new(InstalledCodeStore { callback, data }));
+        let user = context.as_mut().map_or(std::ptr::null_mut(), |c| {
+            (&mut **c as *mut InstalledCodeStore).cast()
+        });
+        self.check(unsafe { install(self.raw, context.is_some().then_some(code_store), user) })?;
+        *self.code_store.borrow_mut() = context;
         Ok(())
     }
     fn retry_block(&self, instructions: u32) -> Result<(), String> {
@@ -1566,11 +1914,12 @@ impl Cpu for Core {
             "watched_store_terminal_requests",
             "watched_store_cap_misses",
         ];
-        let extra: &[&str] = if self.api.extensions.features & ffi::FEATURE_WATCHED_STORE_COUNTERS != 0 {
-            &watched
-        } else {
-            &[]
-        };
+        let extra: &[&str] =
+            if self.api.extensions.features & ffi::FEATURE_WATCHED_STORE_COUNTERS != 0 {
+                &watched
+            } else {
+                &[]
+            };
         let guard = [
             "guard_classifier_slow_callbacks",
             "guard_other_slow_callbacks",
@@ -1581,11 +1930,12 @@ impl Cpu for Core {
             "guard_pause_callbacks",
             "guard_sample_count",
         ];
-        let guard_extra: &[&str] = if self.api.extensions.features & ffi::FEATURE_GUARD_REFUSAL_COUNTERS != 0 {
-            &guard
-        } else {
-            &[]
-        };
+        let guard_extra: &[&str] =
+            if self.api.extensions.features & ffi::FEATURE_GUARD_REFUSAL_COUNTERS != 0 {
+                &guard
+            } else {
+                &[]
+            };
         let guard_samples: &[&str] =
             if self.api.extensions.features & ffi::FEATURE_GUARD_REFUSAL_COUNTERS != 0 {
                 &GUARD_SAMPLE_NAMES
@@ -1623,7 +1973,8 @@ impl Cpu for Core {
                     + classifier_histogram_extra.len(),
             )
         };
-        let mut counters: BTreeMap<_, _> = names.into_iter()
+        let mut counters: BTreeMap<_, _> = names
+            .into_iter()
             .chain(extra.iter().copied())
             .chain(guard_extra.iter().copied())
             .chain(guard_samples.iter().copied())
@@ -1653,6 +2004,24 @@ impl Cpu for Core {
             }
         }
         counters.extend(self.translation_repeat_counter_snapshot()?);
+        if self.api.extensions.features & ffi::FEATURE_TRANSLATION_REPEAT_DETAILS != 0
+            && let Some(read) = self.api.extensions.translation_generation_counters
+        {
+            let mut count = 0;
+            let values = unsafe { read(self.raw, &mut count) };
+            if count != TRANSLATION_GENERATION_COUNTER_NAMES.len() || values.is_null() {
+                return Err(format!(
+                    "CPU backend returned {count} translation generation counters; expected {}",
+                    TRANSLATION_GENERATION_COUNTER_NAMES.len()
+                ));
+            }
+            let values = unsafe { std::slice::from_raw_parts(values, count) };
+            counters.extend(
+                TRANSLATION_GENERATION_COUNTER_NAMES
+                    .into_iter()
+                    .zip(values.iter().copied()),
+            );
+        }
         Ok(counters)
     }
 }
@@ -1681,11 +2050,12 @@ unsafe extern "C" fn block(_: ffi::Engine, address: u64, size: u32, data: *mut c
                 Block {
                     address,
                     bytes: if thumb.is_some() {
-                        size & 0x3fffffff
+                        size & 0x1fffffff
                     } else {
                         size
                     },
                     thumb,
+                    local_only: thumb == Some(false) && size & 0x20000000 != 0,
                 },
                 data,
             );
@@ -1728,19 +2098,25 @@ unsafe extern "C" fn memory(
             return;
         }
     };
-    if let Hook::Memory { callback, data, .. } = context.hook {
+    if let Hook::Memory { callback, data, .. } = context.hook
+        && !context.parked.get()
+    {
         unsafe {
             callback(access, address, size, value, data);
         }
     }
 }
-unsafe fn memory_restart_boundary_noop(
-    _: Access,
-    _: u64,
-    _: i32,
-    _: i64,
-    _: *mut c_void,
-) {
+unsafe fn memory_restart_boundary_noop(_: Access, _: u64, _: i32, _: i64, _: *mut c_void) {}
+unsafe extern "C" fn record_unmapped(
+    _raw: ffi::Engine,
+    _kind: i32,
+    address: u64,
+    _size: i32,
+    _value: i64,
+    data: *mut c_void,
+) -> bool {
+    unsafe { &*data.cast::<Cell<Option<u64>>>() }.set(Some(address));
+    false
 }
 unsafe extern "C" fn fault(
     raw: ffi::Engine,
@@ -1791,13 +2167,30 @@ unsafe extern "C" fn classify(data: *mut c_void, address: u64, word: u32) -> i32
             0
         }
         | if decision.observe_block
-            || (matches!(decision.instruction, InstructionDisposition::ExecuteAndEndBlock)
-                && !context.native_execute_end)
+            || (matches!(
+                decision.instruction,
+                InstructionDisposition::ExecuteAndEndBlock
+            ) && !context.native_execute_end)
         {
             4
         } else {
             0
         }
+}
+pub(crate) unsafe extern "C" fn code_store(data: *mut c_void, address: u64, size: i32) {
+    let context = unsafe { &*data.cast::<InstalledCodeStore>() };
+    unsafe {
+        (context.callback)(context.data, address, size.max(0) as usize);
+    }
+}
+/// The same trampoline as an ordinary Rust function pointer, for a backend
+/// that forwards the observer across a thread boundary.
+pub(crate) unsafe fn code_store_trampoline(data: *mut c_void, address: u64, size: usize) {
+    // `data` is a `CodeStoreContext` this backend owns for the life of the
+    // observer (`observe_code_stores`), the same layout `InstalledCodeStore`
+    // has: the callback first, then the owner's user pointer.
+    let context = unsafe { &*data.cast::<InstalledCodeStore>() };
+    unsafe { (context.callback)(context.data, address, size) }
 }
 unsafe extern "C" fn restart(data: *mut c_void, pc: u64) {
     let context = unsafe { &*data.cast::<InstalledTranslationHooks>() };
@@ -1903,8 +2296,14 @@ mod tests {
             native_execute_end: false,
             ..native
         };
-        assert_eq!(unsafe { classify(&native as *const _ as *mut c_void, 0x1000, 0xb480) }, 8);
-        assert_eq!(unsafe { classify(&fallback as *const _ as *mut c_void, 0x1000, 0xb480) }, 6);
+        assert_eq!(
+            unsafe { classify(&native as *const _ as *mut c_void, 0x1000, 0xb480) },
+            8
+        );
+        assert_eq!(
+            unsafe { classify(&fallback as *const _ as *mut c_void, 0x1000, 0xb480) },
+            6
+        );
     }
     #[test]
     fn it_safe_disposition_requires_native_feature() {
@@ -1921,20 +2320,32 @@ mod tests {
             native_it_accounting: false,
             ..native
         };
-        assert_eq!(unsafe { classify(&native as *const _ as *mut c_void, 0x1000, 0xbf08) }, 16);
-        assert_eq!(unsafe { classify(&fallback as *const _ as *mut c_void, 0x1000, 0xbf08) }, 0);
+        assert_eq!(
+            unsafe { classify(&native as *const _ as *mut c_void, 0x1000, 0xbf08) },
+            16
+        );
+        assert_eq!(
+            unsafe { classify(&fallback as *const _ as *mut c_void, 0x1000, 0xbf08) },
+            0
+        );
     }
     #[test]
     fn mode4_it_pure_instructions_use_native_accounting() {
         let cpu = library().open(Model::CortexM4, 4 * 1024 * 1024).unwrap();
         cpu.set_guard_diagnostics(true).unwrap();
-        assert_ne!(cpu.api.extensions.features & ffi::FEATURE_THUMB_IT_ACCOUNTING, 0);
+        assert_ne!(
+            cpu.api.extensions.features & ffi::FEATURE_THUMB_IT_ACCOUNTING,
+            0
+        );
         cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
         // IT EQ; MOV R0,R1; B . The fast TB contains only pure IT work before
         // its terminal branch, then the exhausted guard stops the next entry.
-        cpu.write_memory(0x1000, &[0x08, 0xbf, 0x08, 0x46, 0xfe, 0xe7]).unwrap();
-        cpu.write_register(arm::CORE[0], &0u32.to_le_bytes()).unwrap();
-        cpu.write_register(arm::CORE[1], &0x1234u32.to_le_bytes()).unwrap();
+        cpu.write_memory(0x1000, &[0x08, 0xbf, 0x08, 0x46, 0xfe, 0xe7])
+            .unwrap();
+        cpu.write_register(arm::CORE[0], &0u32.to_le_bytes())
+            .unwrap();
+        cpu.write_register(arm::CORE[1], &0x1234u32.to_le_bytes())
+            .unwrap();
         cpu.write_register(
             Register::Arm32(arm::Register::Cpsr),
             &0x4100_0020u32.to_le_bytes(),
@@ -1958,12 +2369,14 @@ mod tests {
             })
             .unwrap();
         }
-        let accounting = cpu.thumb_accounting().unwrap();
+        let accounting = cpu.thumb_recovery_accounting().unwrap();
         let accounting_ptr = accounting.as_ptr();
         unsafe {
-            (*accounting_ptr).accounting.enabled = 4;
-            (*accounting_ptr).accounting.budget = 3;
-            (*accounting_ptr).thumb_page = 0x1000;
+            (*accounting_ptr).thumb_accounting.accounting.enabled = 4;
+            (*accounting_ptr).thumb_accounting.accounting.budget = 3;
+            (*accounting_ptr).thumb_accounting.thumb_page = 0x1000;
+            (*accounting_ptr).thumb_page_bitmap = [0; 16];
+            (*accounting_ptr).thumb_page_bitmap[0] = 1u64 << 4;
         }
 
         cpu.run(Run {
@@ -1975,15 +2388,21 @@ mod tests {
         .unwrap();
         assert_eq!(reg(&cpu, arm::CORE[0]), 0x1234);
         assert_eq!(reg(&cpu, Register::Pc), 0x1004);
-        let cpsr = reg(&cpu, Register::Arm32(arm::Register::Cpsr)) as u32;
+        let cpsr = reg(&cpu, Register::Arm32(arm::Register::Cpsr));
         let itstate = ((cpsr >> 25) & 3) | ((cpsr >> 8) & 0xfc);
         assert_eq!(itstate, 0);
         let counters = cpu.exit_counters().unwrap();
-        assert_eq!(&it_probe.seen[..3], [(0x1000, 0xbf08), (0x1002, 0x4608), (0x1004, 0xe7fe)]);
+        assert_eq!(
+            &it_probe.seen[..3],
+            [(0x1000, 0xbf08), (0x1002, 0x4608), (0x1004, 0xe7fe)]
+        );
         assert_eq!(counters["guard_budget_callbacks"], 1);
         assert_eq!(counters["guard_classifier_slow_callbacks"], 0);
         assert_eq!(counters["guard_other_slow_callbacks"], 0);
-        assert_eq!(unsafe { (*accounting_ptr).accounting.budget }, 0);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            0
+        );
     }
     #[test]
     fn mode4_itstate_is_preserved_when_instruction_limit_splits_the_it_block() {
@@ -1991,8 +2410,10 @@ mod tests {
         cpu.set_guard_diagnostics(true).unwrap();
         cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
         cpu.write_memory(0x1000, &[0x08, 0xbf, 0x08, 0x46]).unwrap();
-        cpu.write_register(arm::CORE[0], &0u32.to_le_bytes()).unwrap();
-        cpu.write_register(arm::CORE[1], &0x1234u32.to_le_bytes()).unwrap();
+        cpu.write_register(arm::CORE[0], &0u32.to_le_bytes())
+            .unwrap();
+        cpu.write_register(arm::CORE[1], &0x1234u32.to_le_bytes())
+            .unwrap();
         cpu.write_register(
             Register::Arm32(arm::Register::Cpsr),
             &0x4100_0020u32.to_le_bytes(),
@@ -2016,12 +2437,14 @@ mod tests {
             })
             .unwrap();
         }
-        let accounting = cpu.thumb_accounting().unwrap();
+        let accounting = cpu.thumb_recovery_accounting().unwrap();
         let accounting_ptr = accounting.as_ptr();
         unsafe {
-            (*accounting_ptr).accounting.enabled = 4;
-            (*accounting_ptr).accounting.budget = 2;
-            (*accounting_ptr).thumb_page = 0x1000;
+            (*accounting_ptr).thumb_accounting.accounting.enabled = 4;
+            (*accounting_ptr).thumb_accounting.accounting.budget = 2;
+            (*accounting_ptr).thumb_accounting.thumb_page = 0x1000;
+            (*accounting_ptr).thumb_page_bitmap = [0; 16];
+            (*accounting_ptr).thumb_page_bitmap[0] = 1u64 << 4;
         }
         for (begin, expected_pc) in [(0x1001, 0x1002), (0x1003, 0x1004)] {
             cpu.run(Run {
@@ -2034,9 +2457,12 @@ mod tests {
             assert_eq!(reg(&cpu, Register::Pc), expected_pc);
         }
         assert_eq!(reg(&cpu, arm::CORE[0]), 0x1234);
-        let cpsr = reg(&cpu, Register::Arm32(arm::Register::Cpsr)) as u32;
+        let cpsr = reg(&cpu, Register::Arm32(arm::Register::Cpsr));
         assert_eq!(((cpsr >> 25) & 3) | ((cpsr >> 8) & 0xfc), 0);
-        assert_eq!(unsafe { (*accounting_ptr).accounting.budget }, 2);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            2
+        );
         assert_eq!(it_probe.seen[..2], [(0x1000, 0xbf08), (0x1002, 0x4608)]);
     }
     unsafe fn thumb_restart(_: *mut c_void, _: u64) {}
@@ -2350,7 +2776,9 @@ mod tests {
         // MOVS R0,#1; MOVW R1,#0x1234 (32-bit); ADDS R0,#1 twice; B 0x1000.
         cpu.write_memory(
             0x1000,
-            &[0x01, 0x20, 0x41, 0xf2, 0x34, 0x21, 0x01, 0x30, 0x01, 0x30, 0xf9, 0xe7],
+            &[
+                0x01, 0x20, 0x41, 0xf2, 0x34, 0x21, 0x01, 0x30, 0x01, 0x30, 0xf9, 0xe7,
+            ],
         )
         .unwrap();
         let mut blocks = ThumbBlockProbe {
@@ -2377,7 +2805,7 @@ mod tests {
             .unwrap();
         }
 
-        let accounting = cpu.thumb_accounting().unwrap();
+        let accounting = cpu.thumb_recovery_accounting().unwrap();
         let accounting_ptr = accounting.as_ptr();
         let run_block = || {
             cpu.write_register(arm::CORE[0], &0u32.to_le_bytes())
@@ -2394,10 +2822,16 @@ mod tests {
             assert_eq!(reg(&cpu, arm::CORE[0]), 3);
             assert_eq!(reg(&cpu, arm::CORE[1]), 0x1234);
         };
-        let set_accounting = |enabled, page, budget| unsafe {
-            (*accounting_ptr).accounting.enabled = enabled;
-            (*accounting_ptr).accounting.budget = budget;
-            (*accounting_ptr).thumb_page = page;
+        let set_accounting = |enabled, page: u64, budget| unsafe {
+            (*accounting_ptr).thumb_accounting.accounting.enabled = enabled;
+            (*accounting_ptr).thumb_accounting.accounting.budget = budget;
+            (*accounting_ptr).thumb_accounting.thumb_page = page;
+            (*accounting_ptr).thumb_page_bitmap = [0; 16];
+            let page_idx = page >> 10;
+            if page_idx < 1024 {
+                (*accounting_ptr).thumb_page_bitmap[(page_idx >> 6) as usize] =
+                    1u64 << (page_idx & 63);
+            }
         };
 
         // Translate the TB with the Thumb fast path enabled and the matching
@@ -2405,7 +2839,10 @@ mod tests {
         set_accounting(3, 0x1000, 5);
         run_block();
         assert_eq!(blocks.callbacks, 1);
-        assert_eq!(unsafe { (*accounting_ptr).accounting.budget }, 0);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            0
+        );
         let classifications = blocks.classifications;
         assert!(classifications > 0);
 
@@ -2413,19 +2850,28 @@ mod tests {
         blocks.stop_after = blocks.callbacks + 2;
         run_block();
         assert_eq!(blocks.callbacks, 3);
-        assert_eq!(unsafe { (*accounting_ptr).accounting.budget }, 5);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            5
+        );
 
         set_accounting(3, 0x2000, 5);
         blocks.stop_after = blocks.callbacks + 2;
         run_block();
         assert_eq!(blocks.callbacks, 5);
-        assert_eq!(unsafe { (*accounting_ptr).accounting.budget }, 5);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            5
+        );
 
         set_accounting(3, 0x1000, 5);
         blocks.stop_after = blocks.callbacks + 1;
         run_block();
         assert_eq!(blocks.callbacks, 6);
-        assert_eq!(unsafe { (*accounting_ptr).accounting.budget }, 0);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            0
+        );
         assert_eq!(blocks.classifications, classifications);
 
         let counters = cpu.exit_counters().unwrap();
@@ -2442,7 +2888,9 @@ mod tests {
         let callbacks_before_classifier = blocks.callbacks;
         cpu.write_memory(
             0x1000,
-            &[0x01, 0x20, 0x41, 0xf2, 0x34, 0x21, 0x01, 0x30, 0x01, 0x30, 0xf9, 0xe7],
+            &[
+                0x01, 0x20, 0x41, 0xf2, 0x34, 0x21, 0x01, 0x30, 0x01, 0x30, 0xf9, 0xe7,
+            ],
         )
         .unwrap();
         cpu.invalidate_code(None).unwrap();
@@ -2462,15 +2910,19 @@ mod tests {
         assert_eq!(after_classifier["guard_sample_00_pc"], 0x1000);
         assert_eq!(after_classifier["guard_sample_00_word"], 0x2001);
         assert!(after_classifier["guard_classifier_thumb16_hi_2_callbacks"] > 0);
-        assert!(after_classifier[
-            "guard_classifier_thumb16_hi_2_translated_tb_instruction_opportunities"
-        ] > 0);
+        assert!(
+            after_classifier["guard_classifier_thumb16_hi_2_translated_tb_instruction_opportunities"]
+                > 0
+        );
         let class_callbacks = M4_CLASSIFIER_COUNTER_NAMES
             .iter()
             .step_by(2)
             .map(|name| after_classifier[*name])
             .fold(0u64, u64::saturating_add);
-        assert_eq!(class_callbacks, after_classifier["guard_classifier_slow_callbacks"]);
+        assert_eq!(
+            class_callbacks,
+            after_classifier["guard_classifier_slow_callbacks"]
+        );
     }
     #[test]
     fn thumb_memory_restart_exposes_exact_precharged_mixed_width_span() {
@@ -2494,6 +2946,8 @@ mod tests {
             (*accounting_ptr).thumb_accounting.accounting.budget = 20;
             (*accounting_ptr).thumb_accounting.thumb_page = 0x1000;
             (*accounting_ptr).last_block_bytes = 0;
+            (*accounting_ptr).thumb_page_bitmap = [0; 16];
+            (*accounting_ptr).thumb_page_bitmap[0] = 1u64 << 4;
         }
         let mut probe = ThumbRecoveryProbe {
             cpu: &cpu,
@@ -2749,5 +3203,304 @@ mod tests {
                 (Access::Write, 0x801024, 4, 0x12345678)
             ]
         );
+    }
+
+    #[test]
+    fn thumb_page_bitmap_covers_multiple_sram_pages_and_falls_back_above_1mib() {
+        unsafe fn stop_on_block(_: Block, data: *mut c_void) {
+            unsafe { &*data.cast::<Core>() }.stop().unwrap();
+        }
+
+        let cpu = library().open(Model::CortexM4, 4 * 1024 * 1024).unwrap();
+        cpu.set_guard_diagnostics(true).unwrap();
+        assert_ne!(
+            cpu.api.extensions.features & ffi::FEATURE_THUMB_PAGE_BITMAP,
+            0
+        );
+        assert!(cpu.features().thumb_block_recovery);
+
+        // Two SRAM pages in different bitmap words: 1 KiB page 4 (0x0000_1000, word 0 bit 4)
+        // and 1 KiB page 772 (0x000c_1000, word 12 bit 4), plus a high page >= 1 MiB (0x0010_0000).
+        cpu.map_zeroed(0x0000_1000, 0x1000, 7).unwrap();
+        cpu.map_zeroed(0x000c_1000, 0x1000, 7).unwrap();
+        cpu.map_zeroed(0x0010_0000, 0x1000, 7).unwrap();
+
+        // 0x0000_1000: ADDS R0, #1 (0x3001); B.W 0x000c_1000 (0xf0bf 0xbffd)
+        cpu.write_memory(0x0000_1000, &[0x01, 0x30, 0xbf, 0xf0, 0xfd, 0xbf])
+            .unwrap();
+        // 0x000c_1000: ADDS R1, #1 (0x3101); B.W 0x0000_1000 (0xf73f 0xbffd)
+        cpu.write_memory(0x000c_1000, &[0x01, 0x31, 0x3f, 0xf7, 0xfd, 0xbf])
+            .unwrap();
+        // 0x0010_0000: ADDS R0, #1 (0x3001); B 0x0010_0000 (0xe7fd)
+        cpu.write_memory(0x0010_0000, &[0x01, 0x30, 0xfd, 0xe7])
+            .unwrap();
+
+        unsafe {
+            cpu.translation_hooks(Some(TranslationHooks {
+                classify: thumb_memory_execute,
+                restart: thumb_restart,
+                data: std::ptr::null_mut(),
+            }))
+            .unwrap();
+            cpu.install_hook(Hook::Block {
+                callback: stop_on_block,
+                data: (&cpu as *const Core).cast_mut().cast(),
+                range: HookRange::All,
+            })
+            .unwrap();
+        }
+
+        let accounting = cpu.thumb_recovery_accounting().unwrap();
+        let accounting_ptr = accounting.as_ptr();
+        unsafe {
+            (*accounting_ptr).thumb_accounting.accounting.enabled = 4;
+            (*accounting_ptr).thumb_accounting.accounting.budget = 8;
+            (*accounting_ptr).thumb_accounting.thumb_page = u64::MAX;
+            (*accounting_ptr).thumb_page_bitmap = [0; 16];
+            (*accounting_ptr).thumb_page_bitmap[0] = 1u64 << 4;
+            (*accounting_ptr).thumb_page_bitmap[12] = 1u64 << 4;
+        }
+
+        // Cross-page loop runs 4 blocks (8 instructions) with zero page mismatches.
+        cpu.run(Run {
+            begin: 0x0000_1001,
+            until: None,
+            watchdog_us: 0,
+            instructions: None,
+        })
+        .unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[0]), 2);
+        assert_eq!(reg(&cpu, arm::CORE[1]), 2);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            0
+        );
+        let counters = cpu.exit_counters().unwrap();
+        assert_eq!(counters["guard_page_mismatch_callbacks"], 0);
+        assert_eq!(counters["guard_budget_callbacks"], 1);
+
+        // Clearing word 12 bit 4 causes 1 KiB page 772 to miss after page 4 runs fast.
+        unsafe {
+            (*accounting_ptr).thumb_accounting.accounting.budget = 8;
+            (*accounting_ptr).thumb_page_bitmap[12] = 0;
+        }
+        cpu.run(Run {
+            begin: 0x0000_1001,
+            until: None,
+            watchdog_us: 0,
+            instructions: None,
+        })
+        .unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[0]), 3);
+        assert_eq!(reg(&cpu, arm::CORE[1]), 2);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            6
+        );
+        let counters = cpu.exit_counters().unwrap();
+        assert_eq!(counters["guard_page_mismatch_callbacks"], 1);
+
+        // Addresses >= 0x100000 fall back to matching 1 KiB thumb_page.
+        cpu.write_register(arm::CORE[0], &0u32.to_le_bytes())
+            .unwrap();
+        unsafe {
+            (*accounting_ptr).thumb_page_bitmap = [0; 16];
+            (*accounting_ptr).thumb_accounting.thumb_page = 0x0010_0000;
+            (*accounting_ptr).thumb_accounting.accounting.budget = 4;
+        }
+        cpu.run(Run {
+            begin: 0x0010_0001,
+            until: None,
+            watchdog_us: 0,
+            instructions: None,
+        })
+        .unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[0]), 2);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            0
+        );
+        let counters = cpu.exit_counters().unwrap();
+        assert_eq!(counters["guard_page_mismatch_callbacks"], 1);
+        assert_eq!(counters["guard_budget_callbacks"], 2);
+
+        unsafe {
+            (*accounting_ptr).thumb_accounting.thumb_page = 0x0010_0400;
+            (*accounting_ptr).thumb_accounting.accounting.budget = 4;
+        }
+        cpu.run(Run {
+            begin: 0x0010_0001,
+            until: None,
+            watchdog_us: 0,
+            instructions: None,
+        })
+        .unwrap();
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            4
+        );
+        let counters = cpu.exit_counters().unwrap();
+        assert_eq!(counters["guard_page_mismatch_callbacks"], 2);
+    }
+
+    #[test]
+    fn thumb_page_bitmap_isolates_adjacent_1kib_subpages_within_4kib_page() {
+        unsafe fn stop_on_block(_: Block, data: *mut c_void) {
+            unsafe { &*data.cast::<Core>() }.stop().unwrap();
+        }
+
+        let cpu = library().open(Model::CortexM4, 4 * 1024 * 1024).unwrap();
+        cpu.set_guard_diagnostics(true).unwrap();
+
+        // One 4 KiB mapping containing two adjacent 1 KiB pages: 0x10000..0x10400
+        // (page 64, word 1 bit 0) and 0x10400..0x10800 (page 65, word 1 bit 1).
+        cpu.map_zeroed(0x0001_0000, 0x1000, 7).unwrap();
+
+        // 0x10000: ADDS R0, #1 (0x3001); B 0x10400 (0xe1fd)
+        cpu.write_memory(0x0001_0000, &[0x01, 0x30, 0xfd, 0xe1])
+            .unwrap();
+        // 0x10400: ADDS R1, #1 (0x3101); B 0x10000 (0xe5fd)
+        cpu.write_memory(0x0001_0400, &[0x01, 0x31, 0xfd, 0xe5])
+            .unwrap();
+
+        unsafe {
+            cpu.translation_hooks(Some(TranslationHooks {
+                classify: thumb_memory_execute,
+                restart: thumb_restart,
+                data: std::ptr::null_mut(),
+            }))
+            .unwrap();
+            cpu.install_hook(Hook::Block {
+                callback: stop_on_block,
+                data: (&cpu as *const Core).cast_mut().cast(),
+                range: HookRange::All,
+            })
+            .unwrap();
+        }
+
+        let accounting = cpu.thumb_recovery_accounting().unwrap();
+        let accounting_ptr = accounting.as_ptr();
+        unsafe {
+            (*accounting_ptr).thumb_accounting.accounting.enabled = 4;
+            (*accounting_ptr).thumb_accounting.accounting.budget = 8;
+            (*accounting_ptr).thumb_accounting.thumb_page = u64::MAX;
+            (*accounting_ptr).thumb_page_bitmap = [0; 16];
+            // Arm only 0x10000..0x10400 (page 64 = word 1 bit 0).
+            (*accounting_ptr).thumb_page_bitmap[1] = 1u64 << 0;
+        }
+
+        cpu.run(Run {
+            begin: 0x0001_0001,
+            until: None,
+            watchdog_us: 0,
+            instructions: None,
+        })
+        .unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[0]), 1);
+        assert_eq!(reg(&cpu, arm::CORE[1]), 0);
+        assert_eq!(reg(&cpu, Register::Pc), 0x0001_0400);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            6
+        );
+        let counters = cpu.exit_counters().unwrap();
+        assert_eq!(counters["guard_page_mismatch_callbacks"], 1);
+
+        // Now arm 0x10400..0x10800 (page 65 = word 1 bit 1) as well; both run fast.
+        unsafe {
+            (*accounting_ptr).thumb_page_bitmap[1] |= 1u64 << 1;
+            (*accounting_ptr).thumb_accounting.accounting.budget = 4;
+        }
+        cpu.run(Run {
+            begin: 0x0001_0401,
+            until: None,
+            watchdog_us: 0,
+            instructions: None,
+        })
+        .unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[0]), 2);
+        assert_eq!(reg(&cpu, arm::CORE[1]), 1);
+        assert_eq!(
+            unsafe { (*accounting_ptr).thumb_accounting.accounting.budget },
+            0
+        );
+        let counters = cpu.exit_counters().unwrap();
+        assert_eq!(counters["guard_page_mismatch_callbacks"], 1);
+        assert_eq!(counters["guard_budget_callbacks"], 1);
+    }
+
+    #[test]
+    fn shared_guest_clock_tick_drives_clocked_fast_mmio_reads() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        unsafe fn fallback_read(_: u64, _: u32, data: *mut c_void) -> u64 {
+            let count = unsafe { &*data.cast::<AtomicUsize>() };
+            count.fetch_add(1, Ordering::Relaxed);
+            0xdead_beef
+        }
+        unsafe fn fallback_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+
+        assert_eq!(approximate_guest_tick(), None);
+        {
+            let _outer = GuestClockTickScope::enter(Some(42));
+            assert_eq!(approximate_guest_tick(), Some(42));
+            {
+                let _inner = GuestClockTickScope::enter(Some(99));
+                assert_eq!(approximate_guest_tick(), Some(99));
+            }
+            assert_eq!(approximate_guest_tick(), Some(42));
+        }
+        assert_eq!(approximate_guest_tick(), None);
+
+        let cpu = library().open(Model::CortexM4, 4 * 1024 * 1024).unwrap();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        // LDR R0, [R1, #0]
+        cpu.write_memory(0x1000, &[0x08, 0x68]).unwrap();
+        cpu.write_register(arm::CORE[1], &0x4000_0000u32.to_le_bytes())
+            .unwrap();
+
+        let fallback_count = AtomicUsize::new(0);
+        let fast = FastMmioRead::clocked_u32(
+            0,
+            Arc::new(|tick| Some(((tick as u32).wrapping_add(1000), tick + 1))),
+        );
+        fast.set_enabled(true);
+        unsafe {
+            cpu.map_mmio_fast(
+                0x4000_0000,
+                0x1000,
+                Mmio {
+                    read: fallback_read,
+                    write: fallback_write,
+                    data: (&fallback_count as *const AtomicUsize).cast_mut().cast(),
+                },
+                vec![fast],
+            )
+            .unwrap();
+        }
+
+        {
+            let _scope = GuestClockTickScope::enter(Some(77));
+            cpu.run(Run {
+                begin: 0x1001,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1),
+            })
+            .unwrap();
+        }
+        assert_eq!(reg(&cpu, arm::CORE[0]), 1077);
+        assert_eq!(fallback_count.load(Ordering::Relaxed), 0);
+
+        cpu.run(Run {
+            begin: 0x1001,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(1),
+        })
+        .unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[0]), 0xdead_beef);
+        assert_eq!(fallback_count.load(Ordering::Relaxed), 1);
     }
 }

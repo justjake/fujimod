@@ -5,18 +5,18 @@
 //! delegated to FujiMod's catalog-resolved XP5 session.
 
 use super::{
-    manifest::BootState,
     firmware::Firmware,
+    manifest::BootState,
     rom_start::{self, Entry, RomStart},
 };
 use fujimod_catalog::reference::{ProcessorModel, RegionSize, Soc};
 use fujimod_catalog_configuration::{RunInputs, RunScene};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::{self, bus::Mode};
-use fujimod_emulator_cpu::{Register, arm64};
-use fujimod_emulator_session::Session;
 use fujimod_emulator_board_graph as graph;
+use fujimod_emulator_cpu::{Register, arm64};
 use fujimod_emulator_devices::{graph::DeviceWindow, xp5::panel_clocks};
+use fujimod_emulator_session::Session;
 use fujimod_emulator_xp5_board::{
     board as xp5_board,
     boot::{self as xp5_boot, MemoryImage},
@@ -43,10 +43,7 @@ pub(crate) struct Opened {
     pub read_limit: usize,
 }
 
-fn merge_image(
-    images: &mut Vec<MemoryImage>,
-    mut incoming: MemoryImage,
-) -> Result<(), String> {
+fn merge_image(images: &mut Vec<MemoryImage>, mut incoming: MemoryImage) -> Result<(), String> {
     let mut index = 0;
     while index < images.len() {
         let old = &images[index];
@@ -82,10 +79,7 @@ fn merge_image(
     Ok(())
 }
 
-fn initial_images(
-    firmware: &Firmware,
-    state: &BootState,
-) -> Result<Vec<MemoryImage>, String> {
+fn initial_images(firmware: &Firmware, state: &BootState) -> Result<Vec<MemoryImage>, String> {
     let mut images = Vec::new();
     if state.load_firmware {
         for region in &firmware.regions {
@@ -196,6 +190,7 @@ fn devices_and_resources(
     let mut resources = xp5_board::Resources {
         sd: xp5_board::sd::resolve(state.sd.clone(), assets)?,
         counting_dial: None,
+        adc_samples: None,
         pins,
         clocks: panel_clocks::Clocks::new(),
         companion,
@@ -214,7 +209,6 @@ fn devices_and_resources(
     }
     for window in &mut windows {
         match window.kind.as_str() {
-            "interprocessor-mailbox" => window.options.clear(),
             "flash-storage" => {
                 let number = |key: &str| {
                     window
@@ -253,8 +247,12 @@ fn devices_and_resources(
                 let mut options = window.options.clone();
                 if let Some(directory) = run_directory {
                     options.entry("frame_dir").or_insert_with(|| {
-                        toml::Value::String(directory.join(format!("display-{:x}", window.base))
-                            .to_string_lossy().into_owned())
+                        toml::Value::String(
+                            directory
+                                .join(format!("display-{:x}", window.base))
+                                .to_string_lossy()
+                                .into_owned(),
+                        )
                     });
                 } else {
                     options.remove("frame_dir");
@@ -284,10 +282,12 @@ fn shadow_flash_aperture(
             storage.take_dirty_pages();
             bytes
         }
-        Some(flash_storage::Medium::Nand(storage)) => storage
-            .lock()
-            .map_err(|_| "flash storage lock poisoned")?
-            .read(0, FLASH_APERTURE_SIZE)?,
+        Some(flash_storage::Medium::Nand(storage)) => {
+            let mut storage = storage.lock().map_err(|_| "flash storage lock poisoned")?;
+            let bytes = storage.read(0, FLASH_APERTURE_SIZE)?;
+            storage.take_dirty_pages();
+            bytes
+        }
         None => return Err("ROM start needs the flash image to back the aperture".into()),
     };
     session.board.write_physical(FLASH_APERTURE_BASE, &bytes)
@@ -302,14 +302,23 @@ fn sync_flash_aperture(
     storage: &flash_storage::Medium,
     board: &board::Board,
 ) -> Result<(), String> {
-    let flash_storage::Medium::Nor(storage) = storage else {
-        return Err("ROM start needs the NOR flash image to back the aperture".into());
-    };
-    let mut storage = storage.lock().map_err(|_| "flash storage lock poisoned")?;
-    for page in storage.take_dirty_pages() {
-        let offset = page * 4096;
-        let bytes = storage.read(offset, 4096)?;
-        board.write_physical(FLASH_APERTURE_BASE + offset, &bytes)?;
+    match storage {
+        flash_storage::Medium::Nor(storage) => {
+            let mut storage = storage.lock().map_err(|_| "flash storage lock poisoned")?;
+            for page in storage.take_dirty_pages() {
+                let offset = page * 4096;
+                let bytes = storage.read(offset, 4096)?;
+                board.write_physical(FLASH_APERTURE_BASE + offset, &bytes)?;
+            }
+        }
+        flash_storage::Medium::Nand(storage) => {
+            let mut storage = storage.lock().map_err(|_| "flash storage lock poisoned")?;
+            for page in storage.take_dirty_pages() {
+                let offset = page * 4096;
+                let bytes = storage.read(offset, 4096)?;
+                board.write_physical(FLASH_APERTURE_BASE + offset, &bytes)?;
+            }
+        }
     }
     Ok(())
 }
@@ -334,7 +343,9 @@ fn plan_caller_ram(
     dram_base: u64,
     dram_limit: u64,
 ) -> Result<RamPlan, String> {
-    let end = base.checked_add(size).ok_or("caller RAM region overflows")?;
+    let end = base
+        .checked_add(size)
+        .ok_or("caller RAM region overflows")?;
     if size == 0 {
         return Err(format!("caller RAM region {base:#x}+{size:#x} is empty"));
     }
@@ -360,7 +371,7 @@ fn plan_caller_ram(
     }
     Err(format!(
         "caller RAM region {base:#x}+{size:#x} has no physical backing inside the DRAM window \
-         {dram_base:#x}..{dram_limit:#x}; grow DRAM through the manifest [dram] table"
+         {dram_base:#x}..{dram_limit:#x}; mark the manifest's DRAM regions `dram = true`"
     ))
 }
 
@@ -397,7 +408,10 @@ fn plan_aperture(
         .checked_add(APERTURE_GRANULE - 1)
         .ok_or("window page range overflows")?
         & !(APERTURE_GRANULE - 1);
-    if let Some(&(start, stop)) = ranges.iter().find(|&&(start, stop)| start < last && first < stop) {
+    if let Some(&(start, stop)) = ranges
+        .iter()
+        .find(|&&(start, stop)| start < last && first < stop)
+    {
         return Err(format!(
             "window partly overlaps existing aperture or RAM {start:#x}..{stop:#x} \
              (its pages are {first:#x}..{last:#x})"
@@ -442,7 +456,8 @@ fn carve_out(
 
 /// Whether the boot manifest declares exactly `base..base+bytes` as RAM.
 fn caller_ram_declares(ram: &[super::manifest::RamRegion], base: u64, bytes: u64) -> bool {
-    ram.iter().any(|region| region.base == base && region.size == bytes)
+    ram.iter()
+        .any(|region| region.base == base && region.size == bytes)
 }
 
 /// Set `registers` (hex address -> value) on a power-controller part, keeping every register it
@@ -452,7 +467,9 @@ fn merge_power_registers(part: &mut toml::Table, registers: &toml::Value) -> Res
         u8::from_str_radix(key.trim_start_matches("0x"), 16)
             .map_err(|error| format!("power-controller register {key}: {error}"))
     };
-    let added = registers.as_table().ok_or("power-controller registers must be a table")?;
+    let added = registers
+        .as_table()
+        .ok_or("power-controller registers must be a table")?;
     let held = part
         .entry("registers")
         .or_insert_with(|| toml::Value::Table(toml::Table::new()))
@@ -480,8 +497,21 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
     let mut state = state.clone();
     state.load_firmware = false;
     state.preload.clear();
+    // Stage one configures the serial flash itself.
+    if state.flash.take().is_some() {
+        for window in state
+            .device
+            .iter_mut()
+            .filter(|window| window.kind == "flash-storage-controller")
+        {
+            window.options.remove("inherited_dummy_cycles");
+        }
+    }
     let mut options = toml::Table::new();
-    options.insert("source_straps".into(), toml::Value::Integer(rom.source_straps.into()));
+    options.insert(
+        "source_straps".into(),
+        toml::Value::Integer(rom.source_straps.into()),
+    );
     options.insert("initial_control".into(), toml::Value::Integer(0));
     options.insert("initial_primary_control".into(), toml::Value::Integer(0));
     // A manifest may declare boot control for its loader start; the ROM start's straps replace it.
@@ -490,6 +520,7 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
         base: 0xff90_e000,
         size: 4,
         kind: "boot-control".into(),
+        domain: None,
         options,
     });
     let mut fragment = rom_start::Fragment::bundled()?;
@@ -504,7 +535,9 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
             Some(0xff9b_0000)
         }
         Entry::CardHandoff(handoff) => {
-            fragment.power_controller_registers.clone_from(&handoff.power_controller_registers);
+            fragment
+                .power_controller_registers
+                .clone_from(&handoff.power_controller_registers);
             Some(handoff.slot)
         }
         Entry::SetupHandoff(_) => {
@@ -531,8 +564,14 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
             state.device.push(window);
             continue;
         };
-        let offset = |register: &toml::Value| register.get("offset").and_then(toml::Value::as_integer);
-        let added = window.options.get("registers").and_then(toml::Value::as_array).cloned().unwrap_or_default();
+        let offset =
+            |register: &toml::Value| register.get("offset").and_then(toml::Value::as_integer);
+        let added = window
+            .options
+            .get("registers")
+            .and_then(toml::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let registers = existing
             .options
             .entry("registers")
@@ -540,17 +579,29 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
             .as_array_mut()
             .ok_or("bring-up stub registers must be an array")?;
         for register in added {
-            if !registers.iter().any(|listed| offset(listed) == offset(&register)) {
+            if !registers
+                .iter()
+                .any(|listed| offset(listed) == offset(&register))
+            {
                 registers.push(register);
             }
         }
     }
-    for options in fragment.window_options.into_iter().chain(rom.setup_window_options.iter().cloned()) {
+    for options in fragment
+        .window_options
+        .into_iter()
+        .chain(rom.setup_window_options.iter().cloned())
+    {
         let window = state
             .device
             .iter_mut()
             .find(|window| window.base == options.base)
-            .ok_or_else(|| format!("ROM start sets options on absent window {:#x}", options.base))?;
+            .ok_or_else(|| {
+                format!(
+                    "ROM start sets options on absent window {:#x}",
+                    options.base
+                )
+            })?;
         window.options.extend(options.set);
     }
     if !fragment.power_controller_registers.is_empty() {
@@ -563,13 +614,19 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
                 .collect(),
         );
         let mut found = false;
-        for window in state.device.iter_mut().filter(|window| window.kind == "spi-controller") {
+        for window in state
+            .device
+            .iter_mut()
+            .filter(|window| window.kind == "spi-controller")
+        {
             let Some(toml::Value::Array(endpoints)) = window.options.get_mut("endpoints") else {
                 continue;
             };
             for endpoint in endpoints {
                 let part = endpoint.get_mut("part").and_then(toml::Value::as_table_mut);
-                if let Some(part) = part.filter(|part| part.get("kind").and_then(toml::Value::as_str) == Some("power-controller")) {
+                if let Some(part) = part.filter(|part| {
+                    part.get("kind").and_then(toml::Value::as_str) == Some("power-controller")
+                }) {
                     // Registers the endpoint already holds (a user profile header) stay; the
                     // reset registers of this start replace only their own addresses.
                     merge_power_registers(part, &registers)?;
@@ -590,13 +647,102 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
         .find(|slot| slot.base == slot_base)
         .ok_or("early startup needs the SD card slot declared by its board facts")?;
     slot.present = rom.card_present;
-    slot.files = rom.card_files.iter().map(|(name, _)| (name.clone(), name.clone())).collect();
+    slot.files = rom
+        .card_files
+        .iter()
+        .map(|(name, _)| (name.clone(), name.clone()))
+        .collect();
     // The card model keeps only nonzero sectors and bounds them (the manifest's default holds a
     // stage file). A startup card also carries the RAM image (about 105 MiB), so the bound grows
     // with the files plus room for the FAT and directory sectors, up to the model's 1 GiB limit.
-    let file_sectors: usize = rom.card_files.iter().map(|(_, bytes)| bytes.len().div_ceil(512)).sum();
-    slot.format.max_dirty_sectors = slot.format.max_dirty_sectors.max((file_sectors + 8192).min(1 << 21));
+    let file_sectors: usize = rom
+        .card_files
+        .iter()
+        .map(|(_, bytes)| bytes.len().div_ceil(512))
+        .sum();
+    slot.format.max_dirty_sectors = slot
+        .format
+        .max_dirty_sectors
+        .max((file_sectors + 8192).min(1 << 21));
     Ok(state)
+}
+
+/// The card files and raw card images the run's SD slots hold: a ROM start's own card in the
+/// first slot together with every loader card inserted for the same run, so a stock setup
+/// hand-off sees the caller's card files.
+fn card_media<'a>(
+    rom: Option<&'a RomStart>,
+    loader_cards: &'a [super::loader_card::LoaderCard],
+) -> (
+    BTreeMap<String, Vec<u8>>,
+    Vec<(u64, &'a fujimod_emulator_devices::parts::sd_card::Card)>,
+) {
+    let mut assets = rom.map(RomStart::assets).unwrap_or_default();
+    for card in loader_cards {
+        assets.extend(card.assets.clone());
+    }
+    let images = rom
+        .and_then(|rom| rom.card_image.as_ref())
+        .map(|image| (super::loader_card::SLOT, &image.card))
+        .into_iter()
+        .chain(
+            loader_cards
+                .iter()
+                .filter_map(|card| Some((card.slot, card.card.as_ref()?))),
+        )
+        .collect();
+    (assets, images)
+}
+
+fn seed_flash(
+    storage: Option<&flash_storage::Medium>,
+    profile: Option<&super::profile::Placed>,
+    seeds: &[(u64, std::path::PathBuf)],
+) -> Result<Vec<(u64, usize, String)>, String> {
+    use std::io::Read;
+
+    if seeds.is_empty() && profile.is_none() {
+        return Ok(Vec::new());
+    }
+    let storage = storage.ok_or("flash seeds or a user profile require flash storage")?;
+    if let Some(profile) = profile {
+        for (offset, bytes) in &profile.records {
+            storage.seed_bytes(*offset, bytes)?;
+        }
+    }
+
+    let mut seeds = seeds.iter().collect::<Vec<_>>();
+    seeds.sort_by_key(|(offset, _)| *offset);
+    let mut end = 0;
+    let mut applied = Vec::with_capacity(seeds.len());
+    for (offset, path) in seeds {
+        let offset = *offset;
+        if offset < end {
+            return Err(format!(
+                "flash seed at {offset:#x} overlaps an earlier seed"
+            ));
+        }
+        if offset >= flash_storage::SIZE {
+            return Err(format!("flash seed at {offset:#x} exceeds the device"));
+        }
+        let limit = flash_storage::SIZE - offset;
+        let file = std::fs::File::open(path)
+            .map_err(|error| format!("cannot open flash seed at {offset:#x}: {error}"))?;
+        let mut bytes = Vec::new();
+        file.take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("cannot read flash seed at {offset:#x}: {error}"))?;
+        if bytes.is_empty() {
+            return Err(format!("flash seed at {offset:#x} is empty"));
+        }
+        if bytes.len() as u64 > limit {
+            return Err(format!("flash seed at {offset:#x} exceeds the device"));
+        }
+        end = offset + bytes.len() as u64;
+        applied.push((offset, bytes.len(), format!("{:x}", Sha256::digest(&bytes))));
+        storage.overlay_seed(offset, bytes)?;
+    }
+    Ok(applied)
 }
 
 /// Open a caller-described XP5 input set through FujiMod's shared XP5 board, optionally resetting
@@ -608,10 +754,12 @@ pub(crate) fn open_from(
     scene_override: Option<&Path>,
     run_directory: Option<&Path>,
     mode: Mode,
+    execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
     quantum_override: Option<usize>,
     rom: Option<&RomStart>,
     loader_cards: &[super::loader_card::LoaderCard],
     profile: Option<&super::profile::Placed>,
+    flash_seeds: &[(u64, std::path::PathBuf)],
 ) -> Result<Opened, String> {
     let mask_rom = rom.is_some_and(|start| matches!(start.entry, Entry::MaskRom(_)));
     let rom_state;
@@ -649,7 +797,7 @@ pub(crate) fn open_from(
         .as_ref()
         .and_then(|layouts| layouts.profiles.get(firmware_profile_id))
         .ok_or_else(|| format!("firmware has no startup profile {firmware_profile_id}"))?;
-    let ticks_per_second = match resolved.configuration.inputs.as_ref() {
+    let ticks_per_second = match resolved.inputs.as_ref() {
         Some(RunInputs::Xp5(inputs)) => inputs.ticks_per_second,
         _ => return Err("X100VI run configuration has no XP5 inputs".into()),
     };
@@ -693,9 +841,9 @@ pub(crate) fn open_from(
             cpu.sysregs.icc_igrpen0_el1 = u32::from(parked).into();
             cpu.sysregs.icc_igrpen1_el1 = u32::from(parked).into();
         }
-        xp5_boot::startup_from_profile(&resolved, &profile, ticks_per_second)?
+        xp5_boot::startup_from_profile(resolved, &profile, ticks_per_second)?
     } else {
-        xp5_boot::startup_from_profile(&resolved, firmware_profile, ticks_per_second)?
+        xp5_boot::startup_from_profile(resolved, firmware_profile, ticks_per_second)?
     };
     if let Some(rom) = rom {
         let mpidr = Register::Arm64System(arm64::system_register("MPIDR_EL1")?);
@@ -710,7 +858,11 @@ pub(crate) fn open_from(
             if !is_a53 {
                 continue;
             }
-            let affinity = start.registers.iter().find(|(r, _)| *r == mpidr).map(|(_, v)| *v);
+            let affinity = start
+                .registers
+                .iter()
+                .find(|(r, _)| *r == mpidr)
+                .map(|(_, v)| *v);
             match &rom.entry {
                 Entry::MaskRom(_) => {
                     start.registers = vec![
@@ -745,40 +897,9 @@ pub(crate) fn open_from(
             start.registers.extend(affinity.map(|v| (mpidr, v)));
         }
     }
-    // The manifest may extend the catalog body's DRAM map to what the firmware uses.
-    let mut overridden = None;
-    let dram_limit = match &state.dram {
-        Some(dram) => {
-            dram.validate(resolved.configuration.dram_address_space.is_some())?;
-            let reference = overridden.insert(resolved.reference.clone());
-            let drains = reference
-                .body
-                .hardware
-                .as_mut()
-                .map(|hardware| &mut hardware.bus_drain)
-                .filter(|drains| !drains.is_empty())
-                .ok_or("manifest moves the bus drain, which the body does not declare")?;
-            let [drain] = drains.as_mut_slice() else {
-                return Err("manifest moves the bus drain, which the body declares more than once".into());
-            };
-            drain.address = dram.bus_drain;
-            dram.limit
-        }
-        None => resolved.dram_address_space_limit_bytes()?,
-    };
-    let reference = overridden.as_ref().unwrap_or(&resolved.reference);
-    let mut execution = graph::assemble_with_starts(
-        reference,
-        dram_limit,
-        run.instructions_per_tick,
-        Some(ticks_per_second),
-        &startup.processors,
-    )?;
-    // The XP5 catalog currently declares the companion's translated views;
-    // caller-owned application RAM remains identity-mapped by this run input.
-    // A caller RAM region the catalog already backs is skipped. One at or above the run's DRAM
-    // limit (the DDR PHY register and firmware space) or outside the DRAM window becomes RAM of
-    // this run. Anything else is refused: DRAM growth goes through the validated `[dram]` table.
+    // The manifest's DRAM regions are the run's DRAM: the span from the SoC's body-DRAM base is
+    // its DRAM address space, which replaces the catalog body's extent.
+    let memory = state.memory()?;
     let dram_base = resolved
         .reference
         .soc
@@ -787,6 +908,31 @@ pub(crate) fn open_from(
         .find(|region| matches!(region.size, RegionSize::BodyDram))
         .map(|region| region.base)
         .ok_or("SoC declares no body DRAM region")?;
+    let dram_limit = memory.dram_end_from(dram_base)?;
+    if let Some(space) = &resolved.reference.firmware.dram_address_space
+        && space.limit_bytes != dram_limit
+    {
+        return Err(format!(
+            "the run configuration's DRAM address space ends at {:#x}, but the manifest's DRAM \
+             from {dram_base:#x} ends at {dram_limit:#x}",
+            space.limit_bytes
+        ));
+    }
+    let reference = &resolved.reference;
+    let backend = crate::cpu_backend(resolved);
+    let mut execution = graph::assemble_with_starts(
+        reference,
+        dram_limit,
+        run.instructions_per_tick,
+        Some(ticks_per_second),
+        backend,
+        &startup.processors,
+    )?;
+    // The XP5 catalog currently declares the companion's translated views;
+    // caller-owned application RAM remains identity-mapped by this run input.
+    // A caller RAM region the catalog already backs is skipped. One at or above the run's DRAM
+    // limit (the DDR PHY register and firmware space) or outside the DRAM window becomes RAM of
+    // this run. Anything else is refused.
     for region in &state.ram {
         let size = usize::try_from(region.size)
             .map_err(|_| "caller RAM region exceeds host address space")?;
@@ -797,13 +943,19 @@ pub(crate) fn open_from(
             .collect();
         match plan_caller_ram(region.base, region.size, &catalog, dram_base, dram_limit)? {
             RamPlan::Covered => {}
-            RamPlan::Promote => execution.ram.push(board::factory::Ram { base: region.base, size }),
+            RamPlan::Promote => execution.ram.push(board::factory::Ram {
+                base: region.base,
+                size,
+            }),
         }
         // Caller RAM wins over a SoC register aperture page under it (the X-T5 maps DRAM channel 2
         // from 0x80000000, where the SoC profile declares a 4-byte peripheral window). Device windows
         // are separate and still refuse an overlap.
-        execution.peripherals =
-            carve_out(std::mem::take(&mut execution.peripherals), region.base, region.size);
+        execution.peripherals = carve_out(
+            std::mem::take(&mut execution.peripherals),
+            region.base,
+            region.size,
+        );
     }
     for (core, processor) in resolved.reference.soc.processors.iter().enumerate() {
         if processor.model != ProcessorModel::CortexA53 {
@@ -850,7 +1002,10 @@ pub(crate) fn open_from(
         let entry_memory = if mask_rom {
             (rom_start::ROM_BASE, rom_start::ROM_SIZE as u64, 5)
         } else {
-            let boot_sram = reference.soc.memory_regions.iter()
+            let boot_sram = reference
+                .soc
+                .memory_regions
+                .iter()
                 .find(|region| region.id == "boot-sram")
                 .ok_or("SD card handoff requires the SoC boot SRAM")?;
             let RegionSize::Bytes { bytes } = boot_sram.size else {
@@ -862,9 +1017,14 @@ pub(crate) fn open_from(
             entry_memory,
             (FLASH_APERTURE_BASE, FLASH_APERTURE_SIZE as u64, 5),
         ] {
-            execution.peripherals = carve_out(std::mem::take(&mut execution.peripherals), base, bytes);
+            execution.peripherals =
+                carve_out(std::mem::take(&mut execution.peripherals), base, bytes);
             let size = usize::try_from(bytes).map_err(|_| "region exceeds host address space")?;
-            if !execution.ram.iter().any(|ram| ram.base == base && ram.size == size) {
+            if !execution
+                .ram
+                .iter()
+                .any(|ram| ram.base == base && ram.size == size)
+            {
                 execution.ram.push(board::factory::Ram { base, size });
             }
             // A manifest that declares this extent as RAM (the X-T5's boot SRAM) already mapped
@@ -909,18 +1069,29 @@ pub(crate) fn open_from(
         }
         for window in &state.device {
             let mut occupied: Vec<(u64, u64)> = Vec::new();
-            for existing in execution.peripherals.iter().filter(|existing| existing.core == core) {
+            for existing in execution
+                .peripherals
+                .iter()
+                .filter(|existing| existing.core == core)
+            {
                 occupied.push((existing.address, existing.size as u64));
             }
             for ram in &execution.ram {
                 occupied.push((ram.base, ram.size as u64));
             }
-            for mapping in execution.mappings.iter().filter(|mapping| mapping.core == core) {
+            for mapping in execution
+                .mappings
+                .iter()
+                .filter(|mapping| mapping.core == core)
+            {
                 occupied.push((mapping.address, mapping.size as u64));
             }
-            let planned = plan_aperture(window.base, window.size as u64, &occupied).map_err(
-                |error| format!("device window {} at {:#x}: {error}", window.kind, window.base),
-            )?;
+            let planned = plan_aperture(window.base, window.size, &occupied).map_err(|error| {
+                format!(
+                    "device window {} at {:#x}: {error}",
+                    window.kind, window.base
+                )
+            })?;
             if let Some((start, size)) = planned {
                 execution.peripherals.push(board::factory::Peripheral {
                     core,
@@ -933,19 +1104,31 @@ pub(crate) fn open_from(
         }
     }
     // Boot control also owns a secondary window outside its manifest entry.
-    if state.device.iter().any(|window| window.kind == "boot-control") {
+    if state
+        .device
+        .iter()
+        .any(|window| window.kind == "boot-control")
+    {
         for (core, processor) in resolved.reference.soc.processors.iter().enumerate() {
             if processor.model != ProcessorModel::CortexA53 {
                 continue;
             }
             let mut occupied: Vec<(u64, u64)> = Vec::new();
-            for existing in execution.peripherals.iter().filter(|existing| existing.core == core) {
+            for existing in execution
+                .peripherals
+                .iter()
+                .filter(|existing| existing.core == core)
+            {
                 occupied.push((existing.address, existing.size as u64));
             }
             for ram in &execution.ram {
                 occupied.push((ram.base, ram.size as u64));
             }
-            for mapping in execution.mappings.iter().filter(|mapping| mapping.core == core) {
+            for mapping in execution
+                .mappings
+                .iter()
+                .filter(|mapping| mapping.core == core)
+            {
                 occupied.push((mapping.address, mapping.size as u64));
             }
             if let Some((start, size)) = plan_aperture(0xfa14_0000, 4, &occupied)
@@ -980,7 +1163,9 @@ pub(crate) fn open_from(
                     .iter()
                     .any(|r| page < r.base + r.size as u64 && r.base < page + GRANULE)
                     || execution.peripherals.iter().any(|p| {
-                        p.core == core && page < p.address + p.size as u64 && p.address < page + GRANULE
+                        p.core == core
+                            && page < p.address + p.size as u64
+                            && p.address < page + GRANULE
                     });
                 if covered {
                     if let Some(start) = run.take() {
@@ -1008,15 +1193,20 @@ pub(crate) fn open_from(
     let aprofile = startup.aprofile;
     // A body whose catalog record declares ladders drives them through the
     // session's switch panel; a manifest copy of ladder wiring is refused.
-    if state.device.iter().any(|window| {
-        window.kind == "adc" && window.options.keys().any(|key| key != "samples")
-    }) {
+    if state
+        .device
+        .iter()
+        .any(|window| window.kind == "adc" && window.options.keys().any(|key| key != "samples"))
+    {
         return Err("controls come from the body's catalog ladders, not the boot manifest".into());
     }
-    let ladders = fujimod_emulator_xp5_board::ladder_controls::ladders(&resolved)?;
+    let ladders = fujimod_emulator_xp5_board::ladder_controls::ladders(resolved)?;
     let panel = ladders
         .map(|options| -> Result<_, String> {
-            Ok((options, fujimod_emulator_xp5_board::ladder_controls::panel_names(&resolved)?))
+            Ok((
+                options,
+                fujimod_emulator_xp5_board::ladder_controls::panel_names(resolved)?,
+            ))
         })
         .transpose()?;
     let run_scene = match resolved.configuration.scene.as_ref() {
@@ -1024,36 +1214,32 @@ pub(crate) fn open_from(
         _ => return Err("X100VI run configuration has no XP5 scene".into()),
     };
     let mut windows = state.device.clone();
-    xp5_boot::apply_run_scene(&resolved, &mut windows, run_scene, ticks_per_second)?;
+    xp5_boot::apply_run_scene(resolved, &mut windows, run_scene, ticks_per_second)?;
     let outputs = crate::output::Outputs::default();
+    let (card_assets, card_images) = card_media(rom, loader_cards);
     let (windows, resources) = devices_and_resources(
         state,
         firmware,
         run_directory,
         &outputs,
         windows,
-        &rom.map(RomStart::assets).unwrap_or_else(|| {
-            loader_cards.iter().flat_map(|card| card.assets.clone()).collect()
-        }),
-        &rom.map_or_else(
-            || loader_cards.iter().filter_map(|card| Some((card.slot, card.card.as_ref()?))).collect(),
-            |rom| rom.card_image.iter().map(|image| (super::loader_card::SLOT, &image.card)).collect::<Vec<_>>(),
-        ),
+        &card_assets,
+        &card_images,
         &reference.soc,
-        reference.soc.processors.iter()
+        reference
+            .soc
+            .processors
+            .iter()
             .position(|processor| processor.model == ProcessorModel::CortexM4),
     )?;
     if windows.is_empty() {
         return Err("X100VI caller boot manifest has no device windows".into());
     }
-    if let Some(profile) = profile {
-        // The user profile's journal records, as declared seeds of the flash storage (a NOR
-        // session overlay or initial NAND main-area input), so snapshots carry them.
-        let storage = resources.storage.as_ref().ok_or("a user profile needs flash storage")?;
-        for (offset, bytes) in &profile.records {
-            storage.seed_bytes(*offset, bytes)?;
-        }
+    if !flash_seeds.is_empty() && windows.iter().filter(|w| w.kind == "flash-storage").count() != 1
+    {
+        return Err("flash seeds require a single flash storage device".into());
     }
+    let applied_seeds = seed_flash(resources.storage.as_ref(), profile, flash_seeds)?;
     let mut images = initial_images(firmware, state)?;
     if let Some(Entry::MaskRom(bytes)) = rom.map(|rom| &rom.entry) {
         images.push(MemoryImage {
@@ -1076,19 +1262,16 @@ pub(crate) fn open_from(
         "quantum": quantum,
         "execution": {"kind":"xp5"},
         "run_scene": run_scene,
-        "startup": resolved.configuration.start,
+        "startup": resolved.start,
         "boot_wiring_sha256": wiring_sha256,
         "update_sha256": firmware.source_sha256
     });
     if let (Some(profile), Some(object)) = (profile, definition.as_object_mut()) {
         object.insert("camera_settings".into(), json!(profile.requested));
     }
-    // A manifest DRAM override changes the machine, so it is part of the run's identity.
-    if let (Some(dram), Some(object)) = (&state.dram, definition.as_object_mut()) {
-        object.insert(
-            "dram".into(),
-            json!({"limit": dram.limit, "bus_drain": dram.bus_drain}),
-        );
+    if !applied_seeds.is_empty() {
+        // Seed contents are part of the machine's checkpoint identity.
+        definition["flash_seeds"] = json!(applied_seeds);
     }
     // A DMA master reads memory, not bus devices, so a start without a ROM gets the ROM start's
     // flash shadow: aperture memory filled from the flash storage and kept in step with
@@ -1096,7 +1279,9 @@ pub(crate) fn open_from(
     let dma_flash_shadow = rom.is_none()
         && matches!(resources.storage, Some(flash_storage::Medium::Nor(_)))
         && state.device.iter().any(|w| {
-            w.kind == "flash-storage" && w.base == FLASH_APERTURE_BASE && w.size as usize == FLASH_APERTURE_SIZE
+            w.kind == "flash-storage"
+                && w.base == FLASH_APERTURE_BASE
+                && w.size as usize == FLASH_APERTURE_SIZE
         });
     if dma_flash_shadow {
         let size = FLASH_APERTURE_SIZE;
@@ -1118,8 +1303,15 @@ pub(crate) fn open_from(
                 });
             }
         }
-        if !execution.ram.iter().any(|ram| ram.base == FLASH_APERTURE_BASE && ram.size == size) {
-            execution.ram.push(board::factory::Ram { base: FLASH_APERTURE_BASE, size });
+        if !execution
+            .ram
+            .iter()
+            .any(|ram| ram.base == FLASH_APERTURE_BASE && ram.size == size)
+        {
+            execution.ram.push(board::factory::Ram {
+                base: FLASH_APERTURE_BASE,
+                size,
+            });
         }
         execution.dma_mappings.push(board::memory::BusMapping {
             permissions: 1,
@@ -1128,25 +1320,37 @@ pub(crate) fn open_from(
     }
     let storage = resources.storage.clone();
     let read_limit = execution.ram.iter().try_fold(0usize, |bytes, region| {
-        bytes.checked_add(region.size).ok_or("XP5 RAM extent overflows")
+        bytes
+            .checked_add(region.size)
+            .ok_or("XP5 RAM extent overflows")
     })?;
     let gpio_node = windows
         .iter()
         .find(|window| window.kind == "gpio")
         .map(|window| format!("{:#x}", window.base));
     let mut resources = resources;
-    use fujimod_emulator_xp5_board::ladders::CommandDial;
+    use fujimod_emulator_parts_controls::encoder;
+    use fujimod_emulator_xp5_board::ladders::{CommandDial, QuadratureDial, QuadratureOutputs};
     let options = panel.as_ref().map(|(options, _)| options);
     resources.counting_dial = match options.and_then(|options| options.rear_dial.as_ref()) {
-        Some(CommandDial::Counting(dial)) => Some(dial.register),
+        Some(CommandDial::Counting(dial)) => Some((dial.register, dial.front_high_nibble)),
         _ => None,
     };
-    let encoder = |dial: &fujimod_emulator_xp5_board::ladders::QuadratureDial| {
-        fujimod_emulator_parts_controls::encoder::Options {
-            pins: Some(dial.pins),
-            outputs: Default::default(),
-            // One detent edge every 2 ms, well inside the sampler's period.
-            phase_ticks: (ticks_per_second / 500).max(1),
+    let encoder = |dial: &QuadratureDial| {
+        let (pins, outputs) = match dial.outputs {
+            QuadratureOutputs::Gpio { pins } => (Some(pins), encoder::Outputs::Gpio),
+            QuadratureOutputs::Adc { channels } => (
+                None,
+                encoder::Outputs::Adc {
+                    channels: channels.map(usize::from),
+                    levels: [encoder::Levels { low: 0, high: 4095 }; 2],
+                },
+            ),
+        };
+        encoder::Options {
+            pins,
+            outputs,
+            phase_ticks: (ticks_per_second * u64::from(dial.edge_period_ms) / 1000).max(1),
             rest_phase: dial.rest_phase,
         }
     };
@@ -1155,7 +1359,9 @@ pub(crate) fn open_from(
             Some(CommandDial::Quadrature(dial)) => Some(encoder(dial)),
             _ => None,
         },
-        front: options.and_then(|options| options.front_dial.as_ref()).map(encoder),
+        front: options
+            .and_then(|options| options.front_dial.as_ref())
+            .map(encoder),
     };
     let (mut session, mut inputs) = xp5_boot::open(xp5_boot::OpenOptions {
         definition,
@@ -1165,11 +1371,13 @@ pub(crate) fn open_from(
         dials,
         resources,
         engine: run.engine,
+        execution_policy,
         interrupts,
         aprofile,
         images,
         scene,
     })?;
+    session.board.set_report_tick_rate(ticks_per_second);
     if let Some((options, names)) = panel {
         fujimod_emulator_xp5_board::panel::connect(
             &mut session,
@@ -1185,8 +1393,12 @@ pub(crate) fn open_from(
             && std::env::var_os("FUJIMOD_MPROFILE_INSTRUCTIONS").is_none(),
     );
     if let Some(Entry::CardHandoff(handoff)) = rom.map(|rom| &rom.entry) {
-        let stage = session.card_read(&format!("{:#x}", handoff.slot), rom_start::CARD_FILE_NAME,
-            None, handoff.stage_max_bytes)?;
+        let stage = session.card_read(
+            &format!("{:#x}", handoff.slot),
+            rom_start::CARD_FILE_NAME,
+            None,
+            handoff.stage_max_bytes,
+        )?;
         if stage.is_empty() || stage.len() % 4 != 0 {
             return Err("SD card stage must contain whole AArch64 instructions".into());
         }
@@ -1198,8 +1410,8 @@ pub(crate) fn open_from(
     }
     // The setup start has no flash backing until the board declares the serial-NAND medium;
     // every other early start needs it.
-    let setup_without_flash = storage.is_none()
-        && rom.is_some_and(|rom| matches!(rom.entry, Entry::SetupHandoff(_)));
+    let setup_without_flash =
+        storage.is_none() && rom.is_some_and(|rom| matches!(rom.entry, Entry::SetupHandoff(_)));
     if dma_flash_shadow {
         shadow_flash_aperture(storage.as_ref(), &mut session)?;
         let storage = storage.clone().ok_or("flash backing is absent")?;
@@ -1208,17 +1420,13 @@ pub(crate) fn open_from(
             synchronize: Box::new(move |board| sync_flash_aperture(&storage, board)),
         });
     }
-    let serial_nand = matches!(storage, Some(flash_storage::Medium::Nand(_)));
     if rom.is_some() && !setup_without_flash {
         shadow_flash_aperture(storage.as_ref(), &mut session)?;
         let storage = storage.ok_or("early startup flash backing is absent")?;
-        // Serial NAND refuses program and erase, so its shadow never changes.
-        if !serial_nand {
-            session.window_action = Some(fujimod_emulator_session::WindowAction {
-                interval: std::num::NonZeroU64::new((ticks_per_second / 1_000).max(1)).unwrap(),
-                synchronize: Box::new(move |board| sync_flash_aperture(&storage, board)),
-            });
-        }
+        session.window_action = Some(fujimod_emulator_session::WindowAction {
+            interval: std::num::NonZeroU64::new((ticks_per_second / 1_000).max(1)).unwrap(),
+            synchronize: Box::new(move |board| sync_flash_aperture(&storage, board)),
+        });
     }
     Ok(Opened {
         session,
@@ -1233,13 +1441,87 @@ pub(crate) fn open_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fujimod_emulator_devices::{Cx, Device, test_host::recording::RecordingHost};
 
     const DRAM: (u64, u64) = (0, 0x8000_0000);
 
     #[test]
+    fn flash_seed_files_override_profile_and_read_back_at_the_aperture() {
+        let path = std::env::temp_dir().join(format!("flash-seed-{}", std::process::id()));
+        std::fs::write(&path, [0x21, 0x43, 0x65]).unwrap();
+        let offset = 4095;
+        let seeds = [(offset, path.clone())];
+        let profile = super::super::profile::Placed {
+            records: vec![(offset - 1, vec![0x12; 5])],
+            ..Default::default()
+        };
+        let media = [
+            flash_storage::Medium::Nor(Arc::new(Mutex::new(
+                flash_storage::Storage::new(vec![]).unwrap(),
+            ))),
+            flash_storage::Medium::Nand(Arc::new(Mutex::new(
+                nand_storage::NandStorage::new(vec![]).unwrap(),
+            ))),
+        ];
+        for medium in media {
+            let applied = seed_flash(Some(&medium), Some(&profile), &seeds).unwrap();
+            assert_eq!((applied[0].0, applied[0].1), (offset, 3));
+            let mut aperture = flash_storage::Aperture(medium);
+            let mut host = RecordingHost::default();
+            let mut context = Cx::new(&mut host, 0, 0, 0);
+            assert_eq!(
+                aperture.read(&mut context, flash_storage::BASE + offset - 1, 2),
+                0x2112
+            );
+            assert_eq!(
+                aperture.read(&mut context, flash_storage::BASE + offset + 1, 2),
+                0x6543
+            );
+            assert_eq!(
+                aperture.read(&mut context, flash_storage::BASE + offset + 3, 1),
+                0x12
+            );
+        }
+        assert!(
+            seed_flash(None, None, &seeds)
+                .unwrap_err()
+                .contains("require flash storage")
+        );
+        let medium = flash_storage::Medium::Nor(Arc::new(Mutex::new(
+            flash_storage::Storage::new(vec![]).unwrap(),
+        )));
+        for (seeds, message) in [
+            (
+                vec![(offset + 2, path.clone()), (offset, path.clone())],
+                "overlaps",
+            ),
+            (vec![(flash_storage::SIZE - 2, path.clone())], "exceeds"),
+        ] {
+            assert!(
+                seed_flash(Some(&medium), None, &seeds)
+                    .unwrap_err()
+                    .contains(message)
+            );
+        }
+        std::fs::write(&path, []).unwrap();
+        assert!(
+            seed_flash(Some(&medium), None, &seeds)
+                .unwrap_err()
+                .contains("empty")
+        );
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            seed_flash(Some(&medium), None, &seeds)
+                .unwrap_err()
+                .contains("cannot open")
+        );
+    }
+
+    #[test]
     fn an_entry_extent_the_manifest_declares_as_ram_is_not_mapped_twice() {
         let ram: Vec<super::super::manifest::RamRegion> =
-            toml::from_str::<toml::Table>("[[ram]]\nbase = 0xff800000\nsize = 0x40000\n").unwrap()["ram"]
+            toml::from_str::<toml::Table>("[[ram]]\nbase = 0xff800000\nsize = 0x40000\n").unwrap()
+                ["ram"]
                 .clone()
                 .try_into()
                 .unwrap();
@@ -1289,8 +1571,10 @@ mod tests {
 
     #[test]
     fn start_registers_keep_a_profile_header_and_replace_their_own_addresses() {
-        let mut part: toml::Table =
-            toml::from_str("kind = \"power-controller\"\n[registers]\n\"0x1f\" = 7\n\"0x10\" = 9\n").unwrap();
+        let mut part: toml::Table = toml::from_str(
+            "kind = \"power-controller\"\n[registers]\n\"0x1f\" = 7\n\"0x10\" = 9\n",
+        )
+        .unwrap();
         let start: toml::Value = toml::from_str("\"0\" = 0x8202\n\"10\" = 2\n").unwrap();
         merge_power_registers(&mut part, &start).unwrap();
         let held = part["registers"].as_table().unwrap();
@@ -1302,7 +1586,11 @@ mod tests {
         merge_power_registers(&mut bare, &start).unwrap();
         assert_eq!(bare["registers"].as_table().unwrap().len(), 2);
         let bad: toml::Value = toml::from_str("\"zz\" = 1\n").unwrap();
-        assert!(merge_power_registers(&mut bare, &bad).unwrap_err().contains("zz"));
+        assert!(
+            merge_power_registers(&mut bare, &bad)
+                .unwrap_err()
+                .contains("zz")
+        );
     }
 
     #[test]
@@ -1340,7 +1628,10 @@ mod tests {
 
     #[test]
     fn aperture_is_skipped_when_fully_inside_existing_ranges() {
-        assert_eq!(plan_aperture(0xfa00_1000, 0x100, &[(0xfa00_0000, 0x4000)]), Ok(None));
+        assert_eq!(
+            plan_aperture(0xfa00_1000, 0x100, &[(0xfa00_0000, 0x4000)]),
+            Ok(None)
+        );
         // Spanning two adjacent apertures is still fully inside.
         let two = [(0xfa00_0000, 0x4000), (0xfa00_4000, 0x4000)];
         assert_eq!(plan_aperture(0xfa00_3f00, 0x200, &two), Ok(None));
@@ -1354,5 +1645,75 @@ mod tests {
         assert!(plan_aperture(0xfb1a_0000, 0x1000, &[(0xfb1a_2000, 0x2000)]).is_err());
         assert!(plan_aperture(u64::MAX - 0x10, 0x100, &[]).is_err());
         assert!(plan_aperture(0xfb5a_0000, 0, &[]).is_err());
+    }
+
+    #[test]
+    fn setup_handoff_preserves_loader_card_files_and_slot_irq() {
+        let mut state: BootState = toml::from_str(
+            r#"
+firmware = "xe5-112"
+ram = []
+[[device]]
+base = 0xff9b0000
+size = 0x1e0
+kind = "sdhci"
+[device.options.controller]
+base = 0xff9b0000
+protocol = "sdhc"
+transfer_ticks = 1000
+clock_ticks = 1000
+rca = 1
+ram_bytes = 0x80000000
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+"#,
+        )
+        .unwrap();
+        let handoff = rom_start::SetupHandoff::for_firmware("xe5-112")
+            .unwrap()
+            .unwrap();
+        let rom = RomStart::from_setup_handoff(handoff).unwrap();
+        let without_card = rom_boot_state(&state, &rom).unwrap();
+        assert!(!without_card.sd[0].present);
+        assert!(!without_card.device[0].options.contains_key("irq"));
+
+        let directory = std::env::temp_dir().join(format!("setup-card-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("FWUP0036.DAT");
+        std::fs::write(&file, b"update").unwrap();
+        let card = super::super::loader_card::LoaderCard::load(
+            super::super::loader_card::SLOT,
+            None,
+            &[("FWUP0036.DAT".into(), file.into())],
+        )
+        .unwrap()
+        .unwrap();
+        card.apply(&mut state).unwrap();
+        let with_card = rom_boot_state(&state, &rom).unwrap();
+        assert!(with_card.sd[0].present);
+        assert_eq!(
+            with_card.sd[0].files,
+            [("FWUP0036.DAT".to_string(), "FWUP0036.DAT".to_string())]
+        );
+        assert!(with_card.sd[0].format.max_dirty_sectors >= 1 << 21);
+        assert_eq!(with_card.device[0].options["irq"].as_integer(), Some(262));
+        // The setup start's own card media and the caller's card files reach the SD slot together.
+        let (assets, images) = card_media(Some(&rom), std::slice::from_ref(&card));
+        let mut expected = rom.assets();
+        expected.insert("FWUP0036.DAT".into(), b"update".to_vec());
+        assert_eq!(assets, expected);
+        assert!(images.is_empty());
+        let (assets, _) = card_media(Some(&rom), &[]);
+        assert_eq!(assets, rom.assets());
+        std::fs::remove_dir_all(&directory).ok();
     }
 }

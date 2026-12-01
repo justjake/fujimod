@@ -21,10 +21,15 @@ const DocsOverview = lazy(() => import('./docs/Overview'));
 const DesignIndex = lazy(() => import('./docs/design/Index'));
 const CustomSettingsEditor = lazy(() => import('./docs/design/custom-settings-editor/Page'));
 const CustomSettingsEditorFeature = lazy(() => import('./features/custom-settings-editor/Page'));
+const PlaybackFeature = lazy(() => import('./features/playback/Page'));
+const QrSharing = lazy(() => import('./text/QrSharing'));
 const textRoutes = {
   '/safety': lazy(() => import('./text/Safety')),
   '/credits': lazy(() => import('./text/Credits')),
   '/releases': lazy(() => import('./text/Releases')),
+  '/qr': QrSharing,
+  '/recipe': QrSharing,
+  '/settings': QrSharing,
 };
 /** A page that fails to render or load shows the error page instead of a blank one. */
 function Guarded(props: { page: () => JSX.Element }) {
@@ -63,12 +68,14 @@ export default function App() {
                 : path === '/features/custom-settings-editor/' ||
                     path === '/features/custom-settings-editor'
                   ? CustomSettingsEditorFeature
-                  : path.startsWith('/docs/sdk/')
-                    ? SdkDocs
-                    : isManualPath(path)
-                      ? Manual
-                      : path === '/'
-                        ? Home
-                        : undefined;
+                  : path === '/features/playback/' || path === '/features/playback'
+                    ? PlaybackFeature
+                    : path.startsWith('/docs/sdk/')
+                      ? SdkDocs
+                      : isManualPath(path)
+                        ? Manual
+                        : path === '/'
+                          ? Home
+                          : undefined;
   return Page ? <Guarded page={() => <Page />} /> : <ErrorPage status={404} />;
 }

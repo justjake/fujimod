@@ -25,24 +25,15 @@ pub struct StandaloneDma {
     pub timing_profile: String,
 }
 
-/// Physical ranges where the processor's data cache is modeled against bus
-/// masters (display, GPU): a store reaches them only once cleaned.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CoherentRanges {
-    pub line_bytes: u32,
-    /// Half-open `[begin, end)` physical ranges.
-    pub ranges: Vec<(u64, u64)>,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
-    /// Declared data-cache coherence ranges; off when absent. Every core
-    /// shares one model. Selects counted execution and is refused for a
-    /// definition that keeps the per-instruction hook.
+    /// Explicit ARM backend for a session built directly from this definition.
     #[serde(default)]
-    pub coherent_ranges: Option<CoherentRanges>,
+    pub cpu_backend: Option<fujimod_catalog_configuration::RunCpuBackend>,
+    /// Physically addressed RAM ranges where device access observes data-cache maintenance.
+    #[serde(default)]
+    pub coherent_ranges: Option<fujimod_emulator_cpu_unicorn::aprofile::CoherenceOptions>,
     #[serde(default)]
     pub discovery_tx_receiver: Option<DiscoveryTxReceiver>,
     /// Explicit byte I2C controllers and their declared external peers.
@@ -54,11 +45,7 @@ pub struct Definition {
     #[serde(default)]
     pub memory_regions: Vec<super::memory::Region>,
     #[serde(default)]
-    pub initial_registers: Vec<Vec<(Register, u64)>>,
-    /// Explicit Cortex-A7 SCR/NSACR inputs, one per core. Empty preserves
-    /// backend defaults; this declaration is not a physical reset measurement.
-    #[serde(default)]
-    pub initial_security: Vec<InitialSecurity>,
+    pub initial_registers: Vec<Vec<(fujimod_emulator_cpu::Register, u64)>>,
     #[serde(default)]
     pub labels: Vec<u32>,
     #[serde(default)]
@@ -109,6 +96,9 @@ pub struct Definition {
     pub spi_inputs: Vec<(u64, bool)>,
     #[serde(default)]
     pub control_requests: Vec<(u64, u64)>,
+    /// Absolute addresses of write-only bank command words.
+    #[serde(default)]
+    pub bank_command_registers: Vec<u64>,
     /// Optional unmeasured delay for the single-word XP4 request acknowledgment.
     #[serde(default)]
     pub request_acknowledgment_ticks: Option<u64>,
@@ -125,6 +115,13 @@ pub struct Definition {
     /// channel is unchanged.
     #[serde(default)]
     pub storage_dma_audio: Option<fujimod_emulator_xp4_storage::storage::AudioPacing>,
+    /// Declared XP4 storage DMA channels that follow a linked descriptor
+    /// list, as an audio channel does, raising their IRQ at the end of the
+    /// list only (see
+    /// [`fujimod_emulator_xp4_storage::storage::DmaController::with_linked`]).
+    /// Absent, every channel is unchanged.
+    #[serde(default)]
+    pub storage_dma_linked: Vec<usize>,
     #[serde(default)]
     pub xpp_storage: Option<XppStorage>,
     #[serde(default)]
@@ -223,6 +220,9 @@ pub struct Definition {
     pub adc: Option<([u16; 12], u64)>,
     #[serde(default)]
     pub gpio: Option<[u16; 16]>,
+    /// Optional per-bank external pad readback mask for input-direction data reads.
+    #[serde(default)]
+    pub gpio_pad_readback: Option<[u16; 16]>,
     /// GPIO bank base; the XP4 0xfff41000 when absent.
     #[serde(default)]
     pub gpio_base: Option<u64>,
@@ -249,6 +249,9 @@ pub struct Definition {
     /// Requires GPIO wiring.
     #[serde(default)]
     pub stabilizer_link: Option<fujimod_emulator_xp4_io::stabilizer_link::Config>,
+    /// The body-wired X-mount lens behind an XP4 SPI controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_lens_link: Option<fujimod_emulator_xp4_io::lens_link::Config>,
     #[serde(default)]
     pub checksum_power_spi: Option<(
         u64,
@@ -261,15 +264,41 @@ pub struct Definition {
         Option<fujimod_emulator_xp4_io::rtc::StagedConfig>,
         Vec<u8>,
     )>,
+    /// Wake alarm of the checksum power SPI peer, absent when the body declares none.
+    #[serde(default)]
+    pub checksum_power_alarm: Option<fujimod_emulator_xp4_io::checksum_power_serial::AlarmConfig>,
     #[serde(default)]
     pub imaging: Option<(
         (u64, u64, Vec<u32>, Vec<u32>, Vec<u32>, Option<Vec<u32>>),
         (u64, u64, u64, u64),
-        (u16, u8),
+        (Option<(u16, u8)>, Option<(u16, u8)>),
         Option<(u64, u32, u64, u64, u64, String)>,
     )>,
+    /// An interrupt line the declared `imaging` sensor pulses at every frame
+    /// start, with no enable or status word (see
+    /// `fujimod_emulator_sensor_input::sensor::ImageRoutes::frame_start_pulse`);
+    /// absent by default. X-T3 5.11 movie recording waits for it (GIC 101,
+    /// entry 2 of the imaging interrupt table 0x149d2d4) to arm its 4K
+    /// V_TIMING timer.
+    #[serde(default)]
+    pub imaging_frame_start_pulse: Option<u32>,
+    /// The declared `imaging` sensor's still read-out carries the host scene
+    /// (opt-in, see `fujimod_emulator_sensor_input::sensor::SceneReadout`):
+    /// 16-bit frames of at least `min_lines` lines, with `optical_black`
+    /// margins (samples on the left, lines on top). The scene is the
+    /// `XT5_SCENE` host input, colour bars when it is unset. The input
+    /// buffer statistics then measure the host scene through the sensor
+    /// exposure too (mid grey when it is unset) instead of the declared
+    /// uniform statistics scene. Absent, every frame is the synthetic ramp.
+    #[serde(default)]
+    pub imaging_still_scene: Option<ImagingStillScene>,
     #[serde(default)]
     pub movdc: Vec<(u64, u32, u64, u64, u8)>,
+    /// Let the declared MOVDC outputs accept output format 1 (`+08 = 0x101`,
+    /// 10-bit 4:2:2 lines), which X-T3 5.11 programs for FHD movie recording; off
+    /// by default.
+    #[serde(default)]
+    pub movdc_packed10: bool,
     #[serde(default)]
     pub sd_clocks: Vec<(u64, u64)>,
     /// SD hosts with the card in their slot; each owns its page, clock halfword included.
@@ -287,6 +316,9 @@ pub struct Definition {
     /// Command dials wired to countdown timer channels' count inputs.
     #[serde(default)]
     pub countdown_dials: Vec<CountdownDial>,
+    /// Command dials whose quadrature phases are levels on pairs of ADC channels.
+    #[serde(default)]
+    pub adc_dials: Vec<AdcDial>,
     /// The JPEG encoder with the XP4 driver's register contract, when declared.
     #[serde(default)]
     pub jpeg_encoder: Option<JpegEncoder>,
@@ -326,6 +358,14 @@ pub struct Definition {
     pub xpp_serial_replies: Vec<(u64, u32, u32)>,
 }
 
+/// See [`Definition::imaging_still_scene`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImagingStillScene {
+    pub optical_black: (u32, u32),
+    pub min_lines: u32,
+}
+
 /// A command dial whose quadrature phases drive a countdown timer channel's
 /// count inputs, the host's name for it, and the time between its edges.
 #[derive(Clone, Deserialize)]
@@ -333,6 +373,19 @@ pub struct Definition {
 pub struct CountdownDial {
     pub name: String,
     pub channel: usize,
+    pub phase_ticks: u64,
+    pub rest_phase: u8,
+}
+
+/// One command dial read as two ADC channels (phase bit 1 on the first): the
+/// host's name for it, its two levels, and the time between its edges.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdcDial {
+    pub name: String,
+    pub channels: [usize; 2],
+    pub low: u16,
+    pub high: u16,
     pub phase_ticks: u64,
     pub rest_phase: u8,
 }
@@ -389,7 +442,17 @@ pub struct StillEngine {
     /// `crate::still`). Absent, a pass writes nothing.
     #[serde(default)]
     pub raw: Option<crate::still::Raw>,
-    /// RECC with `raw` only: its still bands develop with the color the
+    /// RECC only, instead of `raw`: its still passes develop from the still
+    /// picture the declared `imaging_still_scene` read-out recorded (opt-in,
+    /// see `crate::still::Engine::developing_from_sensor`).
+    #[serde(default)]
+    pub raw_from_sensor: bool,
+    /// RECC with `raw` only: the X-Trans site (line, sample) of the first
+    /// sample of a RAW read back from a RAF file, which RAW conversion
+    /// develops (opt-in, see `crate::still`). Absent, such a band refuses.
+    #[serde(default)]
+    pub file_raw_site: Option<(u8, u8)>,
+    /// RECC with `raw` or `raw_from_sensor` only: its still bands develop with the color the
     /// firmware programs into its two color pages (opt-in, see
     /// `crate::still`). Absent, they develop with the declared sRGB law.
     #[serde(default)]
@@ -400,6 +463,51 @@ pub struct StillEngine {
     /// (opt-in, see `crate::still`). Absent, no white balance.
     #[serde(default)]
     pub firmware_white_balance: Option<[u32; 3]>,
+    /// RECC with `firmware_color` only: its still bands also scale their
+    /// chroma by the luma bands the firmware programs into the YCbCr page
+    /// (opt-in, see `crate::still`). Absent, no luma bands.
+    #[serde(default)]
+    pub firmware_luma_bands: bool,
+    /// RECC with `firmware_color` only: its still bands also pass their
+    /// chroma through the 2x2 chroma matrix the firmware programs and
+    /// switches on in the YCbCr page (opt-in, see `crate::still`). Absent, no
+    /// chroma matrix.
+    #[serde(default)]
+    pub firmware_chroma_matrix: bool,
+    /// RECC with `firmware_color` only: it also owns the 3D lookup table's
+    /// pages (0xfff90000..0xfff99000) and passes its still bands through the
+    /// table when the firmware switches it on (opt-in, see `crate::still`).
+    /// Absent, the table is not applied.
+    #[serde(default)]
+    pub firmware_lut: bool,
+    /// RECC with `firmware_color` only: it also applies the tone page's gain
+    /// by brightness (tone40) before the matrix (opt-in, see `crate::still`).
+    #[serde(default)]
+    pub firmware_tone_gain: bool,
+    /// RECC with `firmware_color` only: the tone page's channel gains apply
+    /// as absolute Q12 factors (opt-in, see `crate::still`).
+    #[serde(default)]
+    pub firmware_absolute_gains: bool,
+    /// RECC with `firmware_color` only: it also owns the shared stage's page
+    /// (0xfff8a000..0xfff8b000) and passes its still bands through that stage
+    /// last (opt-in, see `crate::still`).
+    #[serde(default)]
+    pub firmware_shared_stage: bool,
+    /// RECC with `firmware_color` only: it also corrects its still bands'
+    /// lens shading with its shading page's radial gain (0xfff85000; opt-in,
+    /// see `crate::still`).
+    #[serde(default)]
+    pub firmware_lens_shading: bool,
+    /// RECC with `firmware_color` only: it also boosts its still bands'
+    /// chroma inside its YCbCr page's hue window (0xfff87300; opt-in, see
+    /// `crate::still`).
+    #[serde(default)]
+    pub firmware_hue_window: bool,
+    /// RESZ with `compute` only: it also corrects the lens distortion the
+    /// firmware programs into its radial table (opt-in, see
+    /// `crate::still::Distortion`). Absent, every job scales without it.
+    #[serde(default)]
+    pub lens_distortion: bool,
 }
 
 /// The XP4 still DSP host interface: completion interrupt line and the
@@ -545,12 +653,14 @@ pub struct XppSd {
     pub reset_channel: Option<usize>,
 }
 
-/// An XP4 SD host with a freshly formatted card in its slot.
+/// An XP4 SD host with configurable initial card contacts.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SdHost {
     pub options: fujimod_emulator_xp4_io::sd::Options,
     pub card: fujimod_emulator_storage::fat::Options,
+    #[serde(default)]
+    pub card_absent: bool,
     #[serde(default)]
     pub irq: Option<u32>,
 }
@@ -691,7 +801,9 @@ pub struct XppBoot {
 /// Explicit immutable NOR aperture policy.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NorImmutablePrefix { pub bytes: usize }
+pub struct NorImmutablePrefix {
+    pub bytes: usize,
+}
 
 /// Initial values supported by the modeled GIC register interface.
 #[derive(Clone, Debug, Deserialize)]
@@ -710,15 +822,27 @@ pub struct GicCpuInitial {
 }
 
 impl GicInitial {
-    pub(super) fn apply(self, gic: &mut Gic, cores: usize) -> Result<(), String> {
-        if self.distributor_control > 1 || self.cpu_interfaces.len() != cores
-            || self.cpu_interfaces.iter().any(|cpu| cpu.control > 1
-                || cpu.priority_mask > 255 || cpu.binary_point > 7) {
+    pub(super) fn apply(
+        self,
+        gic: &mut fujimod_emulator_ip_arm::gicv2::Gic,
+        cores: usize,
+    ) -> Result<(), String> {
+        if self.distributor_control > 1
+            || self.cpu_interfaces.len() != cores
+            || self
+                .cpu_interfaces
+                .iter()
+                .any(|cpu| cpu.control > 1 || cpu.priority_mask > 255 || cpu.binary_point > 7)
+        {
             return Err("Invalid initial GIC registers or CPU interface count".into());
         }
         gic.access(0, true, 0, 4, true, self.distributor_control)?;
         for (core, cpu) in self.cpu_interfaces.into_iter().enumerate() {
-            for (offset, value) in [(0, cpu.control), (4, cpu.priority_mask), (8, cpu.binary_point)] {
+            for (offset, value) in [
+                (0, cpu.control),
+                (4, cpu.priority_mask),
+                (8, cpu.binary_point),
+            ] {
                 gic.access(core, false, offset, 4, true, value)?;
             }
         }

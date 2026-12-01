@@ -24,6 +24,9 @@ pub struct RunFactoryOptions {
     /// Explicit H.264 backend; absence selects the local platform default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_encoder_backend: Option<fujimod_catalog_construction::VideoEncoderBackend>,
+    /// CPU backend override for Cortex-A7, Cortex-R5F, and Cortex-M4 processors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_backend: Option<RunCpuBackend>,
     /// Selected auxiliary control profile. Absence preserves the base selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auxiliary_control_profile: Option<RunAuxiliaryControlProfile>,
@@ -194,6 +197,33 @@ pub struct RunFactoryOptions {
     /// Synthetic HDMI sink input, including the identity of its external EDID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hdmi_sink: Option<RunHdmiSink>,
+}
+
+/// Execution backend for Cortex-A7, Cortex-R5F, and Cortex-M4 processors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+#[serde(rename_all = "snake_case")]
+pub enum RunCpuBackend {
+    #[default]
+    Unicorn,
+    Dynarmic,
+}
+
+impl std::str::FromStr for RunCpuBackend {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "unicorn" => Ok(Self::Unicorn),
+            "dynarmic" => Ok(Self::Dynarmic),
+            _ => Err("CPU backend must be unicorn or dynarmic".into()),
+        }
+    }
 }
 
 /// Synthetic FAT card formatting parameters.
@@ -872,7 +902,7 @@ pub enum RunAudioInputProfile {
 
 #[cfg(test)]
 mod tests {
-    use super::{RunFactoryOptions, RunFaceResultProfile};
+    use super::{RunFaceResultProfile, RunFactoryOptions};
 
     #[test]
     fn face_result_profile_accepts_known_profiles_and_rejects_unknown() {
@@ -888,9 +918,11 @@ mod tests {
             assert_eq!(options.face_result_profile, Some(expected));
         }
 
-        assert!(serde_json::from_value::<RunFactoryOptions>(serde_json::json!({
-            "face_result_profile": "not-a-profile"
-        }))
-        .is_err());
+        assert!(
+            serde_json::from_value::<RunFactoryOptions>(serde_json::json!({
+                "face_result_profile": "not-a-profile"
+            }))
+            .is_err()
+        );
     }
 }

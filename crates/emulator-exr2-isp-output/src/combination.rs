@@ -1,15 +1,18 @@
 //! FFF480 reset, interrupt status and explicitly selected image arithmetic.
-//! The selected pixel laws are declared approximations; other operations refuse.
-use fujimod_emulator_imaging::exr2_isp::dma::{Raster, Transfer, physical};
+//! Operation 3 follows the X-E2S; the other selected pixel laws are declared
+//! approximations, and other operations refuse.
 use fujimod_emulator_devices::exr2::irq_routes::Irq;
 use fujimod_emulator_devices::{Cx, Device};
+use fujimod_emulator_imaging::exr2_isp::dma::{Raster, Transfer, physical};
+use fujimod_emulator_imaging::exr2_isp::options::combination::{Arithmetic, BASE, Options};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use fujimod_emulator_imaging::exr2_isp::options::combination::{Options, Arithmetic, BASE};
 mod linear;
 mod masked;
 mod pyramid;
+/// Source, mask and destination address registers: 8-byte aligned.
+const ADDRESSES: [u16; 6] = [0x10, 0x18, 0x20, 0x28, 0x30, 0x54];
 struct Prepared {
     pub destination: Raster,
     pub pixels: Vec<u8>,
@@ -238,6 +241,13 @@ impl Device for Combination {
             }
             _ => {}
         }
+        // The X-E2S reads its raster address registers back with bits 0-2
+        // clear and starts each raster there (camera, 2026-11-30).
+        let value = if ADDRESSES.contains(&o) {
+            value & !7
+        } else {
+            value
+        };
         self.state.registers.insert(o, value);
     }
     fn next_deadline(&self, _: u64) -> Option<u64> {
@@ -280,8 +290,8 @@ impl Device for Combination {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fujimod_emulator_imaging::exr2_isp::dma::Clock;
     use fujimod_emulator_devices::test_host::{TestHost, advance, read, write};
+    use fujimod_emulator_imaging::exr2_isp::dma::Clock;
     fn model(reset_ticks: u64) -> Combination {
         Combination::new(
             Options {
@@ -347,6 +357,24 @@ mod tests {
         assert!(cx.take_refusal().unwrap().contains("starts use FFF48004"));
         assert_eq!(d.save(), before);
     }
+    #[test]
+    fn a_destination_at_4_mod_8_starts_4_bytes_early() {
+        // X-E2S: registers written 4 mod 8 read back 4 lower, and the engine
+        // writes the raster from there.
+        let (host, words) = masked::tests::fixture();
+        let (mut aligned, mut aligned_host) = configured_fixture(true, host, words.clone());
+        advance(&mut aligned, &mut aligned_host, 200);
+        let (host, mut words) = masked::tests::fixture();
+        words.insert(0x30, words[&0x30] + 4);
+        let (mut d, mut host) = configured_fixture(true, host, words);
+        assert_eq!(read(&mut d, &mut host, BASE + 0x30), 0x30000);
+        advance(&mut d, &mut host, 200);
+        assert_eq!(
+            host.ram[0x30000..0x30040],
+            aligned_host.ram[0x30000..0x30040]
+        );
+        assert_ne!(host.ram[0x30000..0x30004], [0; 4]);
+    }
     fn processing_fixture(enabled: bool) -> (Combination, TestHost) {
         let (host, words) = pyramid::tests::fixture();
         configured_fixture(enabled, host, words)
@@ -393,25 +421,20 @@ mod tests {
         host.ram[0x10000..0x50000].fill(0);
         advance(&mut d, &mut host, 99);
         assert_eq!(d.fingerprint().unwrap(), saved);
-        assert_eq!(&host.ram[0x80000..0x80180], &[0xee; 384]);
+        assert_eq!(&host.ram[0x80000..0x80300], &[0xee; 768]);
         advance_from_checkpoint(&mut d, &mut host, 100);
         assert_eq!(
             &host.ram[0x80000..0x80008],
             &[60, 65, 80, 90, 85, 90, 100, 110]
         );
-        for row in 0..8 {
+        for row in 0..16 {
             assert_eq!(
                 &host.ram[0x80020 + row * 48..0x80030 + row * 48],
                 &[0xee; 16]
             );
         }
         assert_eq!(host.irqs, [(0, 68)]);
-        assert_eq!(
-            host.effects,
-            [
-                "dma", "dma", "dma", "dma", "dma", "dma", "dma", "dma", "irq"
-            ]
-        );
+        assert_eq!(host.effects, [["dma"; 16].as_slice(), &["irq"]].concat());
         assert_eq!(read(&mut d, &mut host, BASE + 0xc0), 1);
         assert_eq!(read(&mut d, &mut host, BASE + 4), 0x2000);
         assert_eq!(d.next_deadline(100), None);

@@ -3,10 +3,11 @@
 //! phase routes. The input pixel clock and phase law are explicit functional
 //! assumptions, not measured silicon timing. No guest software is inspected.
 use fujimod_emulator_devices::{Cx, Device, graphics::scanout::Frame};
-use fujimod_framebuffer::raster::PixelOrder;
+use fujimod_framebuffer::raster::{self, PixelOrder, Snapshot};
 use fujimod_framebuffer_xp4::{Picture, Video};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct State {
@@ -15,7 +16,7 @@ struct State {
     phase: usize,
     frames: u64,
     sequence: u64,
-    last_image: Option<(u32, u32, Vec<u8>)>,
+    last_image: Option<(u32, u32, Arc<[u8]>)>,
 }
 pub struct Lcdc {
     base: u64,
@@ -24,6 +25,9 @@ pub struct Lcdc {
     picture: Option<Picture>,
     video: Option<Video>,
     state: State,
+    /// The rows behind `state.last_image`, as captured at its scanout. Host
+    /// memory only: equal rows compose to the same image, so it is reused.
+    input: Option<(u32, u32, Vec<Snapshot>)>,
 }
 impl Lcdc {
     pub fn new(
@@ -54,6 +58,7 @@ impl Lcdc {
                 sequence: 0,
                 last_image: None,
             },
+            input: None,
         })
     }
     fn r(&self, offset: usize) -> u32 {
@@ -107,17 +112,49 @@ impl Lcdc {
         if self.picture.is_none() && self.video.is_none() {
             return Ok(());
         }
-        let Some(output)=fujimod_framebuffer_xp4::decode(&self.state.regs,self.picture,self.video)? else {return self.status(cx,false,0,None,0)};
-        let (width,height)=(output.width,output.height);
-        let planes:Vec<_>=output.layers.iter().map(|layer|layer.plane).collect();
-        let top=planes.last().unwrap();
-        let source=top.address;
-        let format=if top.order==PixelOrder::YyCbCr{"yycbcr422"}else{"abgr8888-straight"};
-        let rgba=output.render(|a,n|cx.ram_bytes(a,n))?;
-        if self.state.last_image.as_ref() != Some(&(width, height, rgba.clone())) {
-            self.state.sequence += 1;
-            self.state.last_image = Some((width, height, rgba.clone()));
-        }
+        let Some(output) =
+            fujimod_framebuffer_xp4::decode(&self.state.regs, self.picture, self.video)?
+        else {
+            return self.status(cx, false, 0, None, 0);
+        };
+        let (width, height) = (output.width, output.height);
+        let planes: Vec<_> = output.layers.iter().map(|layer| layer.plane).collect();
+        let top = planes.last().unwrap();
+        let source = top.address;
+        let format = if top.order == PixelOrder::YyCbCr {
+            "yycbcr422"
+        } else {
+            "abgr8888-straight"
+        };
+        let captured = planes
+            .iter()
+            .map(|plane| raster::capture(|a, n| cx.ram_bytes(a, n), *plane, width, height))
+            .collect::<Result<Vec<_>, _>>()?;
+        let unchanged = self
+            .input
+            .as_ref()
+            .is_some_and(|(w, h, rows)| (*w, *h) == (width, height) && *rows == captured);
+        let rgba = match &self.state.last_image {
+            Some((_, _, image)) if unchanged => image.clone(),
+            _ => {
+                let mut rgba = fujimod_framebuffer::canvas(width, height)?;
+                for rows in &captured {
+                    raster::composite_snapshot(rows, width, height, &mut rgba)?;
+                }
+                let last = self.state.last_image.as_ref();
+                self.input = Some((width, height, captured));
+                if let Some((w, h, image)) = last
+                    && (*w, *h, image.as_ref()) == (width, height, rgba.as_slice())
+                {
+                    image.clone()
+                } else {
+                    let rgba: Arc<[u8]> = rgba.into();
+                    self.state.sequence += 1;
+                    self.state.last_image = Some((width, height, rgba.clone()));
+                    rgba
+                }
+            }
+        };
         cx.scanout(Frame {
             output: self.output(),
             sequence: self.state.sequence,
@@ -151,23 +188,36 @@ struct SavedLcdc {
 }
 
 impl SavedLcdc {
-    fn decode(display: &Lcdc, data: &fujimod_emulator_devices::checkpoint::Checkpoint) -> Result<State, String> {
+    fn decode(
+        display: &Lcdc,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<State, String> {
         let saved: Self = data.decode(display.name())?;
-        if (saved.base, saved.ticks_per_pixel, saved.irqs) != (display.base, display.ticks_per_pixel, display.irqs)
+        if (saved.base, saved.ticks_per_pixel, saved.irqs)
+            != (display.base, display.ticks_per_pixel, display.irqs)
             || data.blobs().len() != usize::from(saved.image_size.is_some())
         {
             return Err("XP4 LCDC checkpoint wiring differs".into());
         }
-        let last_image = saved.image_size.map(|(width, height)| {
-            let length = usize::try_from(u64::from(width) * u64::from(height)).ok().and_then(|n| n.checked_mul(4));
-            if length != Some(data.blobs()[0].len()) {
-                return Err("XP4 LCDC checkpoint image size differs".to_owned());
-            }
-            Ok((width, height, data.blobs()[0].to_vec()))
-        }).transpose()?;
+        let last_image = saved
+            .image_size
+            .map(|(width, height)| {
+                let length = usize::try_from(u64::from(width) * u64::from(height))
+                    .ok()
+                    .and_then(|n| n.checked_mul(4));
+                if length != Some(data.blobs()[0].len()) {
+                    return Err("XP4 LCDC checkpoint image size differs".to_owned());
+                }
+                Ok((width, height, data.blobs()[0].clone()))
+            })
+            .transpose()?;
         Ok(State {
-            regs: saved.regs, deadline: saved.deadline, phase: saved.phase,
-            frames: saved.frames, sequence: saved.sequence, last_image,
+            regs: saved.regs,
+            deadline: saved.deadline,
+            phase: saved.phase,
+            frames: saved.frames,
+            sequence: saved.sequence,
+            last_image,
         })
     }
 }
@@ -186,6 +236,9 @@ impl Lcdc {
 }
 
 impl Device for Lcdc {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         if self.base == 0xfff7a000 {
             "xp4-lcdc0"
@@ -297,21 +350,40 @@ impl Device for Lcdc {
     fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         let image = self.state.last_image.as_ref();
         let saved = SavedLcdc {
-            base: self.base, ticks_per_pixel: self.ticks_per_pixel, irqs: self.irqs,
-            regs: self.state.regs.clone(), deadline: self.state.deadline, phase: self.state.phase,
-            frames: self.state.frames, sequence: self.state.sequence,
+            base: self.base,
+            ticks_per_pixel: self.ticks_per_pixel,
+            irqs: self.irqs,
+            regs: self.state.regs.clone(),
+            deadline: self.state.deadline,
+            phase: self.state.phase,
+            frames: self.state.frames,
+            sequence: self.state.sequence,
             image_size: image.map(|(width, height, _)| (*width, *height)),
         };
-        Ok(fujimod_emulator_devices::checkpoint::Checkpoint::encode(self.name(), &saved)?
-            .with_blobs(image.into_iter().map(|(_, _, bytes)| std::sync::Arc::from(bytes.as_slice())).collect()))
+        Ok(
+            fujimod_emulator_devices::checkpoint::Checkpoint::encode(self.name(), &saved)?
+                .with_blobs(
+                    image
+                        .into_iter()
+                        .map(|(_, _, bytes)| bytes.clone())
+                        .collect(),
+                ),
+        )
     }
-    fn validate_checkpoint(&self, data: &fujimod_emulator_devices::checkpoint::Checkpoint) -> Result<(), String> {
+    fn validate_checkpoint(
+        &self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
         self.validate_state(&SavedLcdc::decode(self, data)?)
     }
-    fn restore_checkpoint(&mut self, data: &fujimod_emulator_devices::checkpoint::Checkpoint) -> Result<(), String> {
+    fn restore_checkpoint(
+        &mut self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
         let state = SavedLcdc::decode(self, data)?;
         self.validate_state(&state)?;
         self.state = state;
+        self.input = None;
         Ok(())
     }
     fn save(&self) -> Value {
@@ -321,6 +393,7 @@ impl Device for Lcdc {
         let s: State = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
         self.validate_state(&s)?;
         self.state = s;
+        self.input = None;
         Ok(())
     }
 }
@@ -472,8 +545,8 @@ mod tests {
             (1, 1, 4, 2)
         );
         assert_eq!(
-            frame.rgba,
-            [
+            frame.rgba.as_ref(),
+            &[
                 10, 20, 30, 255, 10, 20, 30, 255, 30, 40, 50, 255, 30, 40, 50, 255
             ]
             .repeat(2)
@@ -503,6 +576,23 @@ mod tests {
         assert_eq!(h.images[3].sequence, 2);
         write(&mut restored, &mut h, 0, 4, 0);
         assert_eq!(h.outputs.last().unwrap()["active"], false);
+    }
+    #[test]
+    fn unchanged_rows_reuse_the_image_and_changed_rows_compose_again() {
+        let (mut d, mut h) = picture();
+        for at in [80, 160] {
+            h.now = at;
+            d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        }
+        assert_eq!(h.images[1], h.images[0]);
+        h.ram[16] = 44;
+        h.now = 240;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images[2].sequence, 2);
+        assert_ne!(h.images[2].rgba, h.images[0].rgba);
+        h.now = 320;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images[3], h.images[2]);
     }
     #[test]
     fn unknown_layers_and_picture_modes_refuse() {
@@ -542,8 +632,8 @@ mod tests {
         d.advance(&mut Cx::new(&mut h, 0, 0, 0));
         let gray = |v| [v, v, v, 255];
         assert_eq!(
-            h.images[0].rgba,
-            [0, 255, 76, 150, 255, 0, 150, 76]
+            h.images[0].rgba.as_ref(),
+            &[0, 255, 76, 150, 255, 0, 150, 76]
                 .into_iter()
                 .flat_map(gray)
                 .collect::<Vec<_>>()

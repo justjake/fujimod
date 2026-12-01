@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "image_bytes": 27824,
+  "prelude_stack_max": 80,
+  "symbols": {
+    "xp5_setup_entry": 0,
+    "xp5_setup_configuration": 21408,
+    "xp5_setup_return_branch": 184,
+    "xp5_setup_stack": 27184,
+    "xp5_setup_stack_top": 27824,
+    "setup_sd_initialize": 208,
+    "setup_sd_request": 21072,
+    "setup_sd_progress": 26432,
+    "sd_card_initialize": 3184,
+    "setup_sd_board": 19792,
+    "setup_sd_secondary_release": 19808,
+    "a64_boot_arrivals": 21392,
+    "a64_boot_ready": 27136,
+    "a64_boot_zero_gate": 16568
+  },
+  "externals": [
+    {
+      "offset": 488,
+      "kind": 283,
+      "symbol": "boot_setup_initialize"
+    },
+    {
+      "offset": 692,
+      "kind": 283,
+      "symbol": "boot_setup_delay"
+    },
+    {
+      "offset": 2360,
+      "kind": 282,
+      "symbol": "boot_setup_delay"
+    }
+  ]
+}

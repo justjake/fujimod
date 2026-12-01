@@ -22,13 +22,18 @@ impl Run for RunHost {
     fn session_mut(&mut self) -> &mut fujimod_emulator_session::Session {
         RunHost::session_mut(self)
     }
+    fn ticks_per_second(&self) -> u64 {
+        RunHost::ticks_per_second(self)
+    }
     fn step(&mut self) -> Result<(), String> {
         RunHost::step(self).map(drop)
     }
     fn settle(&mut self) -> Result<(), String> {
         RunHost::step(self).map(drop)
     }
-    fn frames(&mut self) -> Result<Vec<fujimod_emulator_devices::graphics::scanout::Frame>, String> {
+    fn frames(
+        &mut self,
+    ) -> Result<Vec<fujimod_emulator_devices::graphics::scanout::Frame>, String> {
         Ok(self.take_frames())
     }
     fn finish(self) -> Result<serde_json::Value, String> {
@@ -66,6 +71,9 @@ impl Run for Live {
     fn session_mut(&mut self) -> &mut fujimod_emulator_session::Session {
         &mut self.camera.session
     }
+    fn ticks_per_second(&self) -> u64 {
+        self.camera.ticks_per_second
+    }
     fn step(&mut self) -> Result<(), String> {
         // About one LCD frame of guest time per slice keeps the window responsive.
         let session = &mut self.camera.session;
@@ -77,7 +85,9 @@ impl Run for Live {
         let until = session.board.now() + (self.camera.ticks_per_second / 1000).max(1);
         session.run_window(u64::MAX, self.camera.quantum, None, Some(until))
     }
-    fn frames(&mut self) -> Result<Vec<fujimod_emulator_devices::graphics::scanout::Frame>, String> {
+    fn frames(
+        &mut self,
+    ) -> Result<Vec<fujimod_emulator_devices::graphics::scanout::Frame>, String> {
         if self.read_at.elapsed() < FRAME_INTERVAL {
             return Ok(Vec::new());
         }

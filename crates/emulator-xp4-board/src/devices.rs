@@ -1,8 +1,6 @@
 //! Common Device/Host adapter owned by the Unicorn application CPU profile.
 //! Devices receive physical RAM, guest time and IRQ lines, never CPU state.
-use super::Cluster;
-use fujimod_emulator_devices::graphics::scanout::Frame;
-use fujimod_emulator_devices::{Cx, Device, Host, Record, checkpoint::Checkpoint};
+use fujimod_emulator_devices::{Cx, Device, checkpoint::Checkpoint};
 use fujimod_emulator_ip::usb::dwc3::{self, Dwc3};
 use fujimod_emulator_xp4_io::adc::Adc;
 use fujimod_emulator_xp4_io::spi::Spi;
@@ -44,10 +42,185 @@ impl serial_link::SerialPeer for SpiLink {
     }
 }
 
-struct Connected<T>(Arc<Mutex<T>>);
+pub(crate) struct Connected<T>(pub(crate) Arc<Mutex<T>>);
+/// The shared model's execute-in-place epoch, read through its lock.
+impl<T: Device> fujimod_emulator_devices::capability::ExecuteInPlace for Connected<T> {
+    fn epoch(&self) -> u64 {
+        self.0
+            .lock()
+            .unwrap()
+            .execute_in_place()
+            .map_or(u64::MAX, |model| model.epoch())
+    }
+}
+/// The shared model's analog inputs, through its lock.
+impl<T: Device> fujimod_emulator_devices::capability::AnalogInputs for Connected<T> {
+    fn samples(&self) -> Vec<u16> {
+        self.0
+            .lock()
+            .unwrap()
+            .analog_inputs()
+            .map(|adc| adc.samples())
+            .unwrap_or_default()
+    }
+    fn set_sample(&mut self, channel: usize, value: u16) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap()
+            .analog_inputs_mut()
+            .ok_or("not an analog input")?
+            .set_sample(channel, value)
+    }
+}
+/// The shared model's USB port, through its lock.
+impl<T: Device> fujimod_emulator_devices::capability::UsbPort for Connected<T> {
+    fn cable_connected(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port()
+            .is_some_and(|port| port.cable_connected())
+    }
+    fn bus_status(&self) -> Result<serde_json::Value, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port()
+            .ok_or("not a USB port")?
+            .bus_status()
+    }
+    fn host_reset(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port_mut()
+            .ok_or("not a USB port")?
+            .host_reset(cx)
+    }
+    fn host_setup(&mut self, cx: &mut Cx<'_>, packet: &[u8]) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port_mut()
+            .ok_or("not a USB port")?
+            .host_setup(cx, packet)
+    }
+    fn host_out(&mut self, cx: &mut Cx<'_>, endpoint: u8, packet: &[u8]) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port_mut()
+            .ok_or("not a USB port")?
+            .host_out(cx, endpoint, packet)
+    }
+    fn host_in(&mut self, cx: &mut Cx<'_>, endpoint: u8, size: usize) -> Result<Vec<u8>, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port_mut()
+            .ok_or("not a USB port")?
+            .host_in(cx, endpoint, size)
+    }
+    fn host_in_token(&mut self, cx: &mut Cx<'_>, endpoint: u8) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port_mut()
+            .ok_or("not a USB port")?
+            .host_in_token(cx, endpoint)
+    }
+    fn host_ready(
+        &self,
+        wait: fujimod_emulator_devices::capability::UsbHostWait,
+    ) -> Result<bool, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port()
+            .ok_or("not a USB port")?
+            .host_ready(wait)
+    }
+    fn host_in_wants_token(&self, endpoint: u8) -> Result<bool, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port()
+            .ok_or("not a USB port")?
+            .host_in_wants_token(endpoint)
+    }
+    fn packet_bytes(&self) -> Result<usize, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .usb_port()
+            .ok_or("not a USB port")?
+            .packet_bytes()
+    }
+}
 impl<T: Device> Device for Connected<T> {
     fn name(&self) -> &'static str {
         self.0.lock().unwrap().name()
+    }
+    fn analog_inputs(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::AnalogInputs + 'static)> {
+        if self.0.lock().unwrap().analog_inputs().is_some() {
+            Some(self)
+        } else {
+            None
+        }
+    }
+    fn analog_inputs_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::AnalogInputs + 'static)> {
+        if self.0.lock().unwrap().analog_inputs().is_some() {
+            Some(self)
+        } else {
+            None
+        }
+    }
+    fn usb_port(&self) -> Option<&(dyn fujimod_emulator_devices::capability::UsbPort + 'static)> {
+        if self.0.lock().unwrap().usb_port().is_some() {
+            Some(self)
+        } else {
+            None
+        }
+    }
+    fn usb_port_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::UsbPort + 'static)> {
+        if self.0.lock().unwrap().usb_port().is_some() {
+            Some(self)
+        } else {
+            None
+        }
+    }
+    fn execute_in_place(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::ExecuteInPlace + 'static)> {
+        if self.0.lock().unwrap().execute_in_place().is_some() {
+            Some(self)
+        } else {
+            None
+        }
+    }
+    fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
+        self.0
+            .try_lock()
+            .ok()?
+            .read_without_advance(address, size, now)
+    }
+    fn projected_value_until(
+        &self,
+        address: u64,
+        size: u8,
+    ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
+        self.0.try_lock().ok()?.projected_value_until(address, size)
+    }
+    fn future_deadline_is_stable(&self) -> bool {
+        self.0
+            .try_lock()
+            .is_ok_and(|device| device.future_deadline_is_stable())
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         self.0.lock().unwrap().read(cx, address, size)
@@ -77,13 +250,22 @@ impl<T: Device> Device for Connected<T> {
         self.0.lock().unwrap().next_deadline(now)
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
-        self.0.lock().map_err(|_| "device lock poisoned")?.checkpoint()
+        self.0
+            .lock()
+            .map_err(|_| "device lock poisoned")?
+            .checkpoint()
     }
     fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
-        self.0.lock().map_err(|_| "device lock poisoned")?.validate_checkpoint(saved)
+        self.0
+            .lock()
+            .map_err(|_| "device lock poisoned")?
+            .validate_checkpoint(saved)
     }
     fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
-        self.0.lock().map_err(|_| "device lock poisoned")?.restore_checkpoint(saved)
+        self.0
+            .lock()
+            .map_err(|_| "device lock poisoned")?
+            .restore_checkpoint(saved)
     }
     fn save(&self) -> serde_json::Value {
         self.0.lock().unwrap().save()
@@ -94,307 +276,59 @@ impl<T: Device> Device for Connected<T> {
 }
 
 pub struct Devices {
-    nor_controller: Option<Arc<Mutex<SerialFlashController>>>,
     models: Vec<Option<Box<dyn Device>>>,
-    events: BTreeSet<(u64, usize, u64)>,
     windows: Vec<(u64, u64, usize)>,
-    /// Address-sorted copy of `windows` when none overlap, as of its length.
-    owner_index: std::cell::RefCell<(usize, Option<Vec<(u64, u64, usize)>>)>,
-    pub log: Vec<Record>,
-    prior_records: usize,
     pins: Option<fujimod_emulator_ip::socionext::gpio::SharedPins>,
     dials: BTreeMap<String, fujimod_emulator_devices::parts::encoder_input::EncoderInput>,
     adc: Option<(usize, Arc<Mutex<Adc>>)>,
     xpp_adc: Option<Arc<Mutex<fujimod_emulator_xpp::adc::Converter>>>,
     usb: Option<Arc<Mutex<Dwc3>>>,
     usb_presence: Option<Arc<std::sync::atomic::AtomicBool>>,
-    pub frames: BTreeMap<usize, Frame>,
-    pub outputs: BTreeMap<usize, serde_json::Value>,
     /// Single words owned by a declared model inside another block's range.
     carved: Vec<(u64, u64)>,
-    /// The model the last access reached.
-    last_access: Option<usize>,
-    /// Whether the last access was a stable status read (`Device::read_stable`).
-    last_read_stable: bool,
-    /// Epoch of the serial-flash array and its controller's read state, when this board has them.
-    nor_epoch: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Declared SPI controllers the XP4 DMA engine can move words through,
     /// whichever of the two is declared first.
     serial_links: SerialLinks,
-}
-const CHECKPOINT_KIND: &str = "xp4-devices-v1";
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeviceState {
-    windows: Vec<(u64, u64, usize)>,
-    events: BTreeSet<(u64, usize, u64)>,
-    log: Vec<Record>,
-    prior_records: usize,
-    outputs: BTreeMap<usize, serde_json::Value>,
-    frames: Vec<(usize, u64, u32, u32)>,
-    usb_present: Option<bool>,
-    nor_epoch: Option<u64>,
+    /// Models whose deadline only their own accesses and their own due work
+    /// change (X-Processor Pro register blocks).
+    private_deadlines: BTreeSet<usize>,
+    /// The declared imaging sensor, for engines that develop its pictures.
+    sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
 }
 
-impl Devices {
-    pub fn checkpoint(&self) -> Result<Checkpoint, String> {
-        let mut children = Vec::with_capacity(self.models.len());
-        let mut errors = Vec::new();
-        for (index, model) in self.models.iter().enumerate() {
-            let model = model.as_ref().ok_or("XP4 device is in use")?;
-            match model.checkpoint() {
-                Ok(saved) => children.push(saved),
-                Err(error) => errors.push(format!("device {index} ({}): {error}", model.name())),
-            }
-        }
-        if !errors.is_empty() {
-            return Err(errors.join("; "));
-        }
-        let state = DeviceState {
-            windows: self.windows.clone(), events: self.events.clone(), log: self.log.clone(),
-            prior_records: self.prior_records, outputs: self.outputs.clone(),
-            frames: self.frames.values().map(|frame| (frame.output, frame.sequence, frame.width, frame.height)).collect(),
-            usb_present: self.usb_presence.as_ref().map(|level| level.load(std::sync::atomic::Ordering::Relaxed)),
-            nor_epoch: self.nor_epoch.as_ref().map(|epoch| epoch.load(std::sync::atomic::Ordering::Relaxed)),
-        };
-        Ok(Checkpoint::encode(CHECKPOINT_KIND, &state)?.with_children(children)
-            .with_blobs(self.frames.values().map(|frame| Arc::from(frame.rgba.as_slice())).collect()))
-    }
-
-    pub fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
-        let state: DeviceState = saved.decode(CHECKPOINT_KIND)?;
-        if state.windows != self.windows || saved.children().len() != self.models.len()
-            || state.usb_present.is_some() != self.usb_presence.is_some()
-            || state.nor_epoch.is_some() != self.nor_epoch.is_some()
-            || state.events.iter().any(|(_, node, _)| *node >= self.models.len())
-            || state.frames.len() != saved.blobs().len()
-            || state.frames.windows(2).any(|row| row[0].0 >= row[1].0)
-            || state.frames.iter().zip(saved.blobs()).any(|((_, _, w, h), blob)| {
-                usize::try_from(u64::from(*w) * u64::from(*h)).ok().and_then(|pixels| pixels.checked_mul(4)) != Some(blob.len())
-            })
-        {
-            return Err("XP4 checkpoint device graph or frame geometry differs".into());
-        }
-        for (model, child) in self.models.iter().zip(saved.children()) {
-            let model = model.as_ref().ok_or("XP4 device is in use")?;
-            model.validate_checkpoint(child).map_err(|error| format!("{}: {error}", model.name()))?;
-        }
-        Ok(())
-    }
-
-    pub fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
-        self.validate_checkpoint(saved)?;
-        let state: DeviceState = saved.decode(CHECKPOINT_KIND)?;
-        for (model, child) in self.models.iter_mut().zip(saved.children()) {
-            model.as_mut().ok_or("XP4 device is in use")?.restore_checkpoint(child)?;
-        }
-        self.events = state.events;
-        self.log = state.log;
-        self.prior_records = state.prior_records;
-        self.outputs = state.outputs;
-        self.frames = state.frames.into_iter().zip(saved.blobs()).map(|((output, sequence, width, height), rgba)| {
-            (output, Frame { output, sequence, width, height, rgba: rgba.to_vec() })
-        }).collect();
-        if let Some((presence, saved)) = self.usb_presence.as_ref().zip(state.usb_present) {
-            presence.store(saved, std::sync::atomic::Ordering::Relaxed);
-        }
-        if let Some((epoch, saved)) = self.nor_epoch.as_ref().zip(state.nor_epoch) {
-            epoch.store(saved, std::sync::atomic::Ordering::Relaxed);
-        }
-        Ok(())
-    }
-}
-
-struct PhysicalHost<'a> {
-    cluster: &'a Cluster,
-    events: &'a mut BTreeSet<(u64, usize, u64)>,
-    log: &'a mut Vec<Record>,
-    prior_records: usize,
-    frames: &'a mut BTreeMap<usize, Frame>,
-    outputs: &'a mut BTreeMap<usize, serde_json::Value>,
-}
-impl Host for PhysicalHost<'_> {
-    fn now(&self) -> u64 {
-        unsafe { (*self.cluster.state.get()).ticks }
-    }
-    fn schedule(&mut self, device: usize, at: u64, token: u64) {
-        self.events.insert((at, device, token));
-    }
-    fn set_irq(&mut self, line: u32, level: bool) {
-        unsafe {
-            (*self.cluster.state.get())
-                .gic
-                .set_line(line as usize, level);
-        }
-    }
-    /// An edge on a shared interrupt line; private lines below 32 are not wired.
-    fn raise_irq(&mut self, _cpu: usize, line: u32) -> Result<(), String> {
-        if line < 32 {
-            return Err("Per-core interrupt input is not wired for ARMv7-A".into());
-        }
-        unsafe { (*self.cluster.state.get()).gic.pulse(line as usize) };
-        Ok(())
-    }
-    // Applied once the MMU is off, as retained TLB entries keep the ROM
-    // page table in the old low window until then.
-    fn select_memory(&mut self, decoder: usize, choice: usize) -> Result<(), String> {
-        let state = unsafe { &mut *self.cluster.state.get() };
-        if (decoder, choice) != (0, 1) || state.low_alias.is_none() || state.remap_pending {
-            return Err("Unsupported ARMv7-A memory decoder selection".into());
-        }
-        state.remap_pending = true;
-        Ok(())
-    }
-    fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
-        let source = self.cluster.memory_pointer(address, out.len(), 1)?;
-        unsafe {
-            if let Some(guard) = &mut (*self.cluster.state.get()).driver_guard {
-                guard.model_access(address, out.len() as u64, false)?;
-            }
-            if let Some(core) = self.cluster.coherent_core(address, out.len()) {
-                return core.coherent_device_read(address, out);
-            }
-            std::ptr::copy_nonoverlapping(source, out.as_mut_ptr(), out.len());
-        }
-        Ok(())
-    }
-    fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
-        let target = self.cluster.memory_pointer(address, bytes.len(), 2)?;
-        unsafe {
-            if let Some(guard) = &mut (*self.cluster.state.get()).driver_guard {
-                guard.model_access(address, bytes.len() as u64, true)?;
-            }
-            match self.cluster.coherent_core(address, bytes.len()) {
-                Some(core) => core.coherent_device_write(address, bytes)?,
-                None => std::ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len()),
-            }
-            let state = &mut *self.cluster.state.get();
-            for monitor in &mut state.exclusive {
-                if monitor.is_some_and(|(a, n)| {
-                    a < address + bytes.len() as u64 && address < a + n as u64
-                }) {
-                    *monitor = None;
-                }
-            }
-            state.cache_dirty = true;
-            let skew = (address & 0xfff) as usize;
-            let first = address & !0xfff;
-            let last = (address + bytes.len() as u64 - 1) & !0xfff;
-            let page_pointer = (target as usize).wrapping_sub(skew);
-            for page in (first..=last).step_by(0x1000) {
-                state
-                    .dirty_pages
-                    .insert(page, page_pointer.wrapping_add((page - first) as usize));
-            }
-        }
-        Ok(())
-    }
-    fn scanout(&mut self, frame: Frame) -> Result<(), String> {
-        self.frames.insert(frame.output, frame);
-        Ok(())
-    }
-    fn output_status(&mut self, output: usize, state: serde_json::Value) -> Result<(), String> {
-        if state["active"] != true {
-            self.frames.remove(&output);
-        }
-        self.outputs.insert(output, state);
-        Ok(())
-    }
-    fn record(&mut self, record: Record) {
-        if self.prior_records + self.log.len() < 65536 {
-            self.log.push(record);
-        }
-    }
-}
 impl Devices {
     pub fn byte_i2c(&mut self, input: super::definition::ByteI2c) -> Result<(), String> {
-        if !(32..512).contains(&input.irq) || input.base.checked_add(0x20).is_none_or(|end| end > 1 << 32) {
+        if !(32..512).contains(&input.irq)
+            || input.base.checked_add(0x20).is_none_or(|end| end > 1 << 32)
+        {
             return Err("Invalid ARM32 byte I2C wiring".into());
         }
-        let model = fujimod_emulator_xp4_io::i2c::ByteI2c::new(input.base, input.irq, input.profile, input.peer)?;
+        let model = fujimod_emulator_xp4_io::i2c::ByteI2c::new(
+            input.base,
+            input.irq,
+            input.profile,
+            input.peer,
+        )?;
         let ranges = model.windows();
-        if ranges.iter().any(|&(a,b)| self.windows.iter().any(|&(lo,hi,_)| a < hi && lo < b)) {
+        if ranges
+            .iter()
+            .any(|&(a, b)| self.windows.iter().any(|&(lo, hi, _)| a < hi && lo < b))
+        {
             return Err("Overlapping byte I2C window".into());
         }
         let id = self.models.len();
-        self.windows.extend(ranges.into_iter().map(|(a,b)| (a,b,id)));
+        self.windows
+            .extend(ranges.into_iter().map(|(a, b)| (a, b, id)));
         self.models.push(Some(Box::new(model)));
         Ok(())
     }
 
-    pub fn set_adc_input(
-        &mut self,
-        c: &Cluster,
-        channel: usize,
-        sample: u16,
-    ) -> Result<(), String> {
-        if let Some(adc) = &self.xpp_adc {
-            return adc.lock().unwrap().set_input(channel, sample);
-        }
-        let (id, adc) = self.adc.as_ref().ok_or("XP4 ADC inputs are not wired")?;
-        let mut host = PhysicalHost {
-            cluster: c,
-            events: &mut self.events,
-            log: &mut self.log,
-            prior_records: self.prior_records,
-            frames: &mut self.frames,
-            outputs: &mut self.outputs,
-        };
-        adc.lock()
-            .unwrap()
-            .set_input(&mut Cx::new(&mut host, 0, 0, *id), channel, sample)
-    }
-    /// Queue a contact script on the touch panel of the byte I2C bus.
-    pub fn touch(
-        &mut self,
-        now: u64,
-        script: &[fujimod_emulator_devices::parts::touch_input::ContactInput],
-    ) -> Result<(), String> {
-        let panel = self
-            .models
-            .iter_mut()
-            .flatten()
-            .find_map(|m| m.touch_panel_mut())
-            .ok_or("XP4 touch panel is not wired")?;
-        panel.touch(now, script)
-    }
-    /// Ticks between touch reports.
-    pub fn touch_period(&self) -> Result<u64, String> {
-        self.models
-            .iter()
-            .flatten()
-            .find_map(|m| m.touch_panel())
-            .ok_or("XP4 touch panel is not wired")?
-            .touch_period()
-    }
-    pub fn set_gpio_input(&mut self, port: usize, pin: usize, high: bool) -> Result<(), String> {
-        if port >= 16 || pin >= 16 {
-            return Err("Invalid XP4 external GPIO pin".into());
-        }
-        self.pins
-            .as_ref()
-            .ok_or("XP4 GPIO inputs are not wired")?
-            .lock()
-            .unwrap()
-            .set_input(port, pin, high);
-        Ok(())
-    }
-    pub fn dial(
-        &self,
-        name: &str,
-    ) -> Result<&fujimod_emulator_devices::parts::encoder_input::EncoderInput, String> {
-        self.dials.get(name).ok_or_else(|| format!("No XP4 command dial named {name}"))
-    }
-    pub fn gpio_registers(&self) -> Option<Vec<[u32; 8]>> {
-        let pins = self.pins.as_ref()?.lock().unwrap();
-        Some((0..16).map(|port| pins.registers(port)).collect())
-    }
     pub fn gpio(
         &mut self,
         base: u64,
         inputs: [u16; 16],
         interrupts: Vec<fujimod_emulator_devices::parts::gpio::InputIrq>,
+        pad_readback: Option<[u16; 16]>,
     ) -> Result<(), String> {
         let end = base + 0x400;
         let carved: Vec<(u64, u64)> = self
@@ -411,7 +345,8 @@ impl Devices {
         {
             return Err("Overlapping GPIO wiring".into());
         }
-        let pins = fujimod_emulator_ip::socionext::gpio::Pins::new(inputs);
+        let pins =
+            fujimod_emulator_ip::socionext::gpio::Pins::with_pad_readback(inputs, pad_readback);
         let id = self.models.len();
         self.models.push(Some(Box::new(
             fujimod_emulator_ip::socionext::gpio::Gpio::new(base, pins.clone())?
@@ -492,6 +427,7 @@ impl Devices {
         disable_writes: Vec<(u8, u16)>,
         rtc: Option<fujimod_emulator_xp4_io::rtc::StagedConfig>,
         retained_registers: Vec<u8>,
+        alarm: Option<fujimod_emulator_xp4_io::checksum_power_serial::AlarmConfig>,
     ) -> Result<(), String> {
         let pins = self
             .pins
@@ -508,11 +444,18 @@ impl Devices {
             disable_writes,
             rtc,
             retained_registers,
+            alarm,
         )?;
         self.spi_input(base, Box::new(part))
     }
 
-    pub fn adc(&mut self, inputs: [u16; 12], sample_ticks: u64) -> Result<(), String> {
+    pub fn adc(
+        &mut self,
+        inputs: [u16; 12],
+        sample_ticks: u64,
+        dials: &[crate::definition::AdcDial],
+    ) -> Result<(), String> {
+        use fujimod_emulator_xp4_io::adc::DialWiring;
         let base = fujimod_emulator_xp4_io::adc::BASE;
         if self
             .windows
@@ -521,7 +464,27 @@ impl Devices {
         {
             return Err("Overlapping XP4 ADC window".into());
         }
-        let model = Arc::new(Mutex::new(Adc::new(inputs, sample_ticks)?));
+        let wiring: Vec<_> = dials
+            .iter()
+            .map(|d| DialWiring {
+                channels: d.channels,
+                low: d.low,
+                high: d.high,
+                phase_ticks: d.phase_ticks,
+                rest_phase: d.rest_phase,
+            })
+            .collect();
+        let model = Adc::new(inputs, sample_ticks)?.with_dials(&wiring)?;
+        for (index, d) in dials.iter().enumerate() {
+            if d.name.is_empty() || self.dials.contains_key(&d.name) {
+                return Err("Invalid XP4 ADC dial name".into());
+            }
+            self.dials.insert(
+                d.name.clone(),
+                model.dial_input(index).ok_or("Unwired XP4 ADC dial")?,
+            );
+        }
+        let model = Arc::new(Mutex::new(model));
         let id = self.models.len();
         self.models.push(Some(Box::new(Connected(model.clone()))));
         self.adc = Some((id, model));
@@ -577,40 +540,6 @@ impl Devices {
         self.windows.extend(ranges.map(|(a, b)| (a, b, id)));
         Ok(())
     }
-    fn usb_model(&self) -> Result<std::sync::MutexGuard<'_, Dwc3>, String> {
-        Ok(self
-            .usb
-            .as_ref()
-            .ok_or("DWC3 is not wired")?
-            .lock()
-            .unwrap())
-    }
-    pub fn usb_link(&self, now: u64, connected: bool) -> Result<(), String> {
-        self.usb_model()?.link(now, connected)?;
-        // The condition strap the stock USB task reads follows the cable.
-        if let Some(presence) = &self.usb_presence {
-            presence.store(connected, std::sync::atomic::Ordering::SeqCst);
-        }
-        Ok(())
-    }
-    pub fn usb_reset(&self, now: u64) -> Result<(), String> {
-        self.usb_model()?.bus_reset(now)
-    }
-    pub fn usb_transaction(
-        &self,
-        now: u64,
-        endpoint: usize,
-        setup: bool,
-        out: Option<Vec<u8>>,
-    ) -> Result<u64, String> {
-        self.usb_model()?.transaction(now, endpoint, setup, out)
-    }
-    pub fn usb_reply(&self, id: u64) -> Result<Option<dwc3::Reply>, String> {
-        Ok(self.usb_model()?.reply(id).cloned())
-    }
-    pub fn usb_consume(&self, id: u64) -> Result<(), String> {
-        self.usb_model()?.consume_reply(id)
-    }
 
     pub fn dmp(&mut self, base: u64, irq: u32) -> Result<(), String> {
         if irq >= 512
@@ -650,9 +579,7 @@ impl Devices {
         }
         let picture = match layout {
             None => None,
-            Some("abgr8888-straight") => {
-                Some(fujimod_framebuffer_xp4::Picture::Abgr8888Straight)
-            }
+            Some("abgr8888-straight") => Some(fujimod_framebuffer_xp4::Picture::Abgr8888Straight),
             _ => return Err("Unsupported XP4 LCDC picture layout".into()),
         };
         let video = match video_layout {
@@ -681,10 +608,15 @@ impl Devices {
         {
             return Err("Overlapping XP4 SD host".into());
         }
+        if host.card_absent && (medium.is_some() || !files.is_empty()) {
+            return Err("An empty SD slot cannot be preloaded with media or files".into());
+        }
         let card = match medium {
             Some(mut card) => {
                 if !files.is_empty() {
-                    return Err("An SD host takes SD card files or an SD card medium, not both".into());
+                    return Err(
+                        "An SD host takes SD card files or an SD card medium, not both".into(),
+                    );
                 }
                 card.validate()?;
                 if card.sectors() != host.card.sectors {
@@ -695,7 +627,8 @@ impl Devices {
             }
             None => fujimod_emulator_storage::fat::format(&host.card, files)?,
         };
-        let contacts = fujimod_emulator_devices::parts::card_contacts::Contacts::new(true, false);
+        let contacts =
+            fujimod_emulator_devices::parts::card_contacts::Contacts::new(!host.card_absent, false);
         let model = fujimod_emulator_xp4_io::sd::Controller::new(
             host.options,
             card,
@@ -707,23 +640,6 @@ impl Devices {
         self.models.push(Some(Box::new(model)));
         self.windows.push((base, base + 0x1000, id));
         Ok(())
-    }
-    /// The medium in the `host`th SD card slot (declaration order), once the host is idle.
-    pub fn card_medium(
-        &self,
-        host: usize,
-    ) -> Result<fujimod_emulator_devices::parts::sd_card::Card, String> {
-        let slot = self
-            .models
-            .iter()
-            .flatten()
-            .filter_map(|model| model.card_slot())
-            .nth(host)
-            .ok_or("No SD card slot with that index")?;
-        if slot.busy() {
-            return Err("SD host is busy; the medium is not at rest".into());
-        }
-        Ok(slot.card().clone())
     }
     pub fn sd_clocks(&mut self, words: &[(u64, u64)]) -> Result<(), String> {
         if words.iter().any(|&(address, _)| {
@@ -740,38 +656,69 @@ impl Devices {
         self.models.push(Some(Box::new(model)));
         Ok(())
     }
+    pub fn bank_control(&mut self, addresses: Vec<u64>) -> Result<(), String> {
+        if addresses.iter().any(|&address| {
+            address.checked_add(4).is_none_or(|end| end > 1u64 << 32)
+                || self
+                    .windows
+                    .iter()
+                    .any(|&(lo, hi, _)| address < hi && lo < address.saturating_add(4))
+        }) {
+            return Err("Invalid or overlapping XP4 bank command window".into());
+        }
+        let model = fujimod_emulator_xp4_system::bank_control::BankControl::new(addresses.clone())?;
+        let id = self.models.len();
+        self.windows.extend(
+            addresses
+                .into_iter()
+                .map(|address| (address, address + 4, id)),
+        );
+        self.models.push(Some(Box::new(model)));
+        Ok(())
+    }
     pub fn functional_system_control(
-        &mut self, config: fujimod_emulator_xp4_system::system_control::Config,
+        &mut self,
+        config: fujimod_emulator_xp4_system::system_control::Config,
     ) -> Result<(), String> {
         let model = fujimod_emulator_xp4_system::system_control::SystemControl::new(config)?;
         let windows = model.windows();
-        if windows.iter().any(|&(a, b)| self.windows.iter().any(|&(lo, hi, _)| a < hi && lo < b)) {
+        if windows
+            .iter()
+            .any(|&(a, b)| self.windows.iter().any(|&(lo, hi, _)| a < hi && lo < b))
+        {
             return Err("Overlapping XP4 functional system-control window".into());
         }
         let id = self.models.len();
-        self.windows.extend(windows.into_iter().map(|(a, b)| (a, b, id)));
+        self.windows
+            .extend(windows.into_iter().map(|(a, b)| (a, b, id)));
         self.models.push(Some(Box::new(model)));
         Ok(())
     }
     pub fn requests(&mut self, inputs: Vec<(u64, u64)>) -> Result<(), String> {
-        if inputs.iter().any(|&(a, _)| self.windows.iter().any(|&(lo, hi, _)| a < hi && lo < a.saturating_add(4))) {
+        if inputs.iter().any(|&(a, _)| {
+            self.windows
+                .iter()
+                .any(|&(lo, hi, _)| a < hi && lo < a.saturating_add(4))
+        }) {
             return Err("Overlapping XP4 control request window".into());
         }
         let id = self.models.len();
         let model = fujimod_emulator_xp4_io::requests::Requests::new(&inputs)?;
         // Each request word is the `+0x80` word of a block; own the whole block
         // so its command, gate and completion words are modeled too.
-        self.windows
-            .extend(inputs.iter().map(|&(a, _)| (a - 0x80, a - 0x80 + 0x100, id)));
+        self.windows.extend(
+            inputs
+                .iter()
+                .map(|&(a, _)| (a - 0x80, a - 0x80 + 0x100, id)),
+        );
         self.models.push(Some(Box::new(model)));
         Ok(())
     }
     pub fn register_banks(&mut self, windows: Vec<(u64, u64)>) -> Result<(), String> {
-        if windows.iter().any(|&(lo, hi)| {
-            self.windows
-                .iter()
-                .any(|&(a, b, _)| lo < b && a < hi)
-        }) {
+        if windows
+            .iter()
+            .any(|&(lo, hi)| self.windows.iter().any(|&(a, b, _)| lo < b && a < hi))
+        {
             return Err("Overlapping XP4 register bank window".into());
         }
         let model = fujimod_emulator_xp4_io::register_bank::RegisterBank::new(&windows)?;
@@ -782,9 +729,15 @@ impl Devices {
         Ok(())
     }
     pub fn request_acknowledgment(&mut self, ticks: u64) -> Result<(), String> {
-        use fujimod_emulator_xp4_io::request_acknowledgment::{ADDRESS, RequestAcknowledgment, WIDTH};
+        use fujimod_emulator_xp4_io::request_acknowledgment::{
+            ADDRESS, RequestAcknowledgment, WIDTH,
+        };
         let end = ADDRESS + u64::from(WIDTH);
-        if self.windows.iter().any(|&(lo, hi, _)| ADDRESS < hi && lo < end) {
+        if self
+            .windows
+            .iter()
+            .any(|&(lo, hi, _)| ADDRESS < hi && lo < end)
+        {
             return Err("Overlapping XP4 request acknowledgment window".into());
         }
         let model = RequestAcknowledgment::new(ticks)?;
@@ -802,14 +755,23 @@ impl Devices {
         use fujimod_emulator_xp4_io::countdown_timers::{CountdownTimers, DialWiring};
         let wiring: Vec<_> = dials
             .iter()
-            .map(|d| DialWiring { channel: d.channel, phase_ticks: d.phase_ticks, rest_phase: d.rest_phase })
+            .map(|d| DialWiring {
+                channel: d.channel,
+                phase_ticks: d.phase_ticks,
+                rest_phase: d.rest_phase,
+            })
             .collect();
         let model = CountdownTimers::new(base, routes, &wiring)?;
         for d in dials {
             if d.name.is_empty() || self.dials.contains_key(&d.name) {
                 return Err("Invalid XP4 countdown dial name".into());
             }
-            self.dials.insert(d.name.clone(), model.dial_input(d.channel).ok_or("Unwired XP4 countdown dial")?);
+            self.dials.insert(
+                d.name.clone(),
+                model
+                    .dial_input(d.channel)
+                    .ok_or("Unwired XP4 countdown dial")?,
+            );
         }
         let windows = model.windows();
         if windows
@@ -871,8 +833,27 @@ impl Devices {
         if wiring.compute {
             model = model.computing()?;
         }
+        if wiring.lens_distortion {
+            model = model.lens_distortion()?;
+        }
         if let Some(raw) = wiring.raw {
+            if wiring.raw_from_sensor {
+                return Err(format!(
+                    "{} declares both raw and raw_from_sensor",
+                    model.name()
+                ));
+            }
             model = model.developing(raw)?;
+        }
+        if wiring.raw_from_sensor {
+            let sensor = self
+                .sensor
+                .clone()
+                .ok_or("A RECC raw_from_sensor requires the imaging sensor")?;
+            model = model.developing_from_sensor(sensor)?;
+        }
+        if let Some(site) = wiring.file_raw_site {
+            model = model.file_raw(site)?;
         }
         if wiring.firmware_color {
             model = model.firmware_color()?;
@@ -880,10 +861,39 @@ impl Devices {
         if let Some(reference) = wiring.firmware_white_balance {
             model = model.firmware_white_balance(reference)?;
         }
+        if wiring.firmware_luma_bands {
+            model = model.firmware_luma_bands()?;
+        }
+        if wiring.firmware_chroma_matrix {
+            model = model.firmware_chroma_matrix()?;
+        }
+        if wiring.firmware_absolute_gains {
+            model = model.firmware_absolute_gains()?;
+        }
+        if wiring.firmware_lens_shading {
+            model = model.firmware_lens_shading()?;
+        }
+        if wiring.firmware_hue_window {
+            model = model.firmware_hue_window()?;
+        }
+        if wiring.firmware_tone_gain {
+            model = model.firmware_tone_gain()?;
+        }
+        if wiring.firmware_lut {
+            model = model.firmware_lut()?;
+        }
+        if wiring.firmware_shared_stage {
+            model = model.firmware_shared_stage()?;
+        }
         let windows = model.windows();
         for &(lo, hi) in &windows {
-            if let Some(&(base, end, owner)) = self.windows.iter().find(|&&(a, b, _)| lo < b && a < hi) {
-                let name = self.models.get(owner).and_then(Option::as_ref)
+            if let Some(&(base, end, owner)) =
+                self.windows.iter().find(|&&(a, b, _)| lo < b && a < hi)
+            {
+                let name = self
+                    .models
+                    .get(owner)
+                    .and_then(Option::as_ref)
                     .map_or("unknown model", |device| device.name());
                 return Err(format!(
                     "XP4 still engine {} at {lo:#x}..{hi:#x} overlaps {name} at {base:#x}..{end:#x}",
@@ -909,11 +919,15 @@ impl Devices {
             }
         }
         let id = self.models.len();
-        self.windows.extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
+        self.windows
+            .extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
         self.models.push(Some(Box::new(model)));
         Ok(())
     }
-    pub fn face_detector(&mut self, wiring: &crate::definition::FaceDetector) -> Result<(), String> {
+    pub fn face_detector(
+        &mut self,
+        wiring: &crate::definition::FaceDetector,
+    ) -> Result<(), String> {
         let model = fujimod_emulator_xp4_io::face_detector::FaceDetector::new(
             wiring.base,
             wiring.irq,
@@ -944,7 +958,10 @@ impl Devices {
         self.models.push(Some(Box::new(model)));
         Ok(())
     }
-    pub fn filter_engine(&mut self, wiring: &crate::definition::FilterEngine) -> Result<(), String> {
+    pub fn filter_engine(
+        &mut self,
+        wiring: &crate::definition::FilterEngine,
+    ) -> Result<(), String> {
         let model = fujimod_emulator_xp4_io::filter_engine::FilterEngine::new(
             wiring.base,
             wiring.memory_types,
@@ -997,7 +1014,11 @@ impl Devices {
         self.models.push(Some(Box::new(model)));
         Ok(())
     }
-    pub fn movdc(&mut self, outputs: Vec<(u64, u32, u64, u64, u8)>) -> Result<(), String> {
+    pub fn movdc(
+        &mut self,
+        outputs: Vec<(u64, u32, u64, u64, u8)>,
+        packed10: bool,
+    ) -> Result<(), String> {
         for (base, irq, reset, period, luma) in outputs {
             if self
                 .windows
@@ -1006,8 +1027,11 @@ impl Devices {
             {
                 return Err("Overlapping XP4 MOVDC window".into());
             }
-            let model =
+            let mut model =
                 fujimod_emulator_xp4_display::movdc::Movdc::new(base, irq, reset, period, luma)?;
+            if packed10 {
+                model = model.accept_packed10();
+            }
             let id = self.models.len();
             self.models.push(Some(Box::new(model)));
             self.windows.push((base, base + 0x10c, id));
@@ -1018,13 +1042,14 @@ impl Devices {
         &mut self,
         map: (u64, u64, Vec<u32>, Vec<u32>, Vec<u32>, Option<Vec<u32>>),
         timing: (u64, u64, u64, u64),
-        read_gate: (u16, u8),
+        gates: (Option<(u16, u8)>, Option<(u16, u8)>),
         ibuf: Option<(u64, u32, u64, u64, u64, String)>,
         statistics_in_memory: bool,
+        frame_start_pulse: Option<u32>,
+        still_scene: Option<crate::definition::ImagingStillScene>,
     ) -> Result<(), String> {
         use fujimod_emulator_sensor_input::{sensor, slvs};
-        let (command_base, receiver_base, normal_irqs, error_irqs, timing_irqs, raw_dma_irqs) =
-            map;
+        let (command_base, receiver_base, normal_irqs, error_irqs, timing_irqs, raw_dma_irqs) = map;
         let (period, active, command_ticks, reset_ticks) = timing;
         let raw_dma = raw_dma_irqs.as_deref().unwrap_or(&[]);
         if command_base != 0xfff6c000
@@ -1038,6 +1063,7 @@ impl Devices {
                 .chain(&error_irqs)
                 .chain(&timing_irqs)
                 .chain(raw_dma)
+                .chain(&frame_start_pulse)
                 .any(|i| !(32..512).contains(i))
         {
             return Err("Invalid XP4 imaging map".into());
@@ -1053,12 +1079,27 @@ impl Devices {
                 // The X-T3 5.11 sensor driver writes the stride with the
                 // buffer address: +0x58 = 0x31e0 for 6276 samples.
                 line_stride: true,
-                frame_start_pulse: None,
+                // Declared, an edge at every frame start with no enable or
+                // status word, as on XP5. Whether X-T3 5.11 gates the line
+                // with a +0x140 cause bit is not read.
+                frame_start_pulse,
             }),
-            read_gate,
+            sensor::Gates {
+                read: gates.0,
+                standby: gates.1,
+            },
         );
-        let command =
-            sensor::Command::new(command_base, sensor.clone(), command_ticks)?.with_retained_words();
+        let sensor = match still_scene {
+            Some(scene) => sensor.with_scene_readout(sensor::SceneReadout {
+                scene: fujimod_emulator_imaging::frame::still_scene,
+                optical_black: scene.optical_black,
+                min_lines: scene.min_lines,
+            }),
+            None => sensor,
+        };
+        let shared_sensor = sensor.clone();
+        let command = sensor::Command::new(command_base, sensor.clone(), command_ticks)?
+            .with_retained_words();
         let mut receiver = slvs::Receiver::new(
             sensor,
             slvs::Wiring {
@@ -1096,9 +1137,17 @@ impl Devices {
             } else {
                 Statistics::new(sram, bank_size as usize)?
             };
-            statistics.set_scene(
-                &serde_json::from_str(&scene).map_err(|e| format!("statistics scene: {e}"))?,
-            )?;
+            // With a still scene the metering sees that scene through the
+            // sensor exposure, so exposure and white balance follow the
+            // picture a capture develops; otherwise the declared uniform
+            // statistics scene.
+            if still_scene.is_some() {
+                statistics = statistics.with_sensor_scene(shared_sensor.exposure());
+            } else {
+                statistics.set_scene(
+                    &serde_json::from_str(&scene).map_err(|e| format!("statistics scene: {e}"))?,
+                )?;
+            }
             let input = InputBuffer::new(
                 Wiring {
                     base,
@@ -1132,8 +1181,12 @@ impl Devices {
                 extra.push((sram, bank_size * 2, Box::new(statistics)));
             }
         }
+        // The command window runs to 0x400: after the command words (..0x240), X-T3 5.11 drives the
+        // trigger channels 0x280, 0x2c0, 0x300 and 0x340 (setters 0x104d5e0..0x104d8xx: FUN_01dcd514
+        // configures a channel, writing 0x40100 to +0x288; FUN_01dcd818 starts and stops it through
+        // +0x284 bit 0; FUN_01dcd9d4 reads it back). The sensor command model owns those channels.
         for (base, size, model) in [
-            (command_base, 0x244, Box::new(command) as Box<dyn Device>),
+            (command_base, 0x400, Box::new(command) as Box<dyn Device>),
             (receiver_base, 0x254, Box::new(receiver) as Box<dyn Device>),
         ]
         .into_iter()
@@ -1150,35 +1203,120 @@ impl Devices {
             self.models.push(Some(model));
             self.windows.push((base, base + size, id));
         }
+        self.sensor = Some(shared_sensor);
         Ok(())
+    }
+    /// The device models as nodes of the shared board's device graph, in
+    /// model order, each with its windows. A word another model owns inside
+    /// a block's range (`carved`) is cut out of that block's mappings.
+    /// The models as a device graph, each node named by its model (a second
+    /// model of a name takes its node index as a suffix).
+    pub fn into_graph(
+        self,
+    ) -> Result<
+        (
+            fujimod_emulator_devices::graph::DeviceGraph,
+            BTreeMap<String, usize>,
+        ),
+        String,
+    > {
+        use fujimod_emulator_devices::graph::{DeviceGraph, Mapping};
+        let mut graph = DeviceGraph::new();
+        let mut names = BTreeMap::new();
+        // A model's node is named by its kind, numbered `kind#n` in
+        // registration order when the board has several of that kind.
+        let mut counts = BTreeMap::new();
+        for model in self.models.iter().flatten() {
+            *counts.entry(model.name()).or_insert(0usize) += 1;
+        }
+        let mut seen = BTreeMap::new();
+        for (index, model) in self.models.into_iter().enumerate() {
+            let model = model.ok_or("an XP4 device model is lent out")?;
+            let kind = model.name();
+            let name = if counts[kind] == 1 {
+                kind.to_string()
+            } else {
+                let n = seen.entry(kind).or_insert(0usize);
+                *n += 1;
+                format!("{kind}#{}", *n - 1)
+            };
+            names.insert(name, index);
+            let mut mappings = Vec::new();
+            for &(lo, hi, owner) in &self.windows {
+                if owner != index {
+                    continue;
+                }
+                let mut start = lo;
+                let mut holes: Vec<(u64, u64)> = self
+                    .carved
+                    .iter()
+                    .copied()
+                    .filter(|&(a, b)| (a, b) != (lo, hi) && lo <= a && b <= hi)
+                    .collect();
+                holes.sort_unstable();
+                for (a, b) in holes {
+                    if start < a {
+                        mappings.push(Mapping {
+                            base: start,
+                            size: a - start,
+                        });
+                    }
+                    start = b;
+                }
+                if start < hi {
+                    mappings.push(Mapping {
+                        base: start,
+                        size: hi - start,
+                    });
+                }
+            }
+            if mappings.is_empty() {
+                graph.attach(model);
+            } else {
+                graph.register_windows(mappings, model)?;
+            }
+        }
+        // XP4 models share state through ports they do not declare (the
+        // serial-flash controller and its DMA, the imaging chain), and this
+        // board re-checks every model's deadline after any device access,
+        // except the deadlines no other model can change.
+        let count = graph.nodes.len();
+        for device in 0..count {
+            if self.private_deadlines.contains(&device) {
+                continue;
+            }
+            graph.depend_on(
+                device,
+                (0..count).filter(|&source| source != device).collect(),
+            )?;
+        }
+        Ok((graph, names))
     }
     pub fn empty() -> Self {
         Self {
-            nor_controller: None,
             models: vec![],
-            events: Default::default(),
             windows: vec![],
-            owner_index: Default::default(),
-            log: vec![],
-            prior_records: 0,
             pins: None,
             dials: BTreeMap::new(),
             adc: None,
             xpp_adc: None,
             usb: None,
             usb_presence: None,
-            frames: BTreeMap::new(),
-            outputs: BTreeMap::new(),
             carved: Vec::new(),
-            last_access: None,
-            last_read_stable: false,
-            nor_epoch: None,
             serial_links: SerialLinks::default(),
+            private_deadlines: BTreeSet::new(),
+            sensor: None,
         }
     }
     pub fn io_groups(&mut self, base: u64) -> Result<(), String> {
-        let end = base.checked_add(0xa0).ok_or("Invalid XP4 IO-group extent")?;
-        if self.windows.iter().any(|&(lo, hi, _)| base < hi && lo < end) {
+        let end = base
+            .checked_add(0xa0)
+            .ok_or("Invalid XP4 IO-group extent")?;
+        if self
+            .windows
+            .iter()
+            .any(|&(lo, hi, _)| base < hi && lo < end)
+        {
             return Err("Overlapping XP4 IO-group window".into());
         }
         let id = self.models.len();
@@ -1189,8 +1327,14 @@ impl Devices {
         Ok(())
     }
     pub fn decompressor(&mut self, base: u64, irq: u32) -> Result<(), String> {
-        let end = base.checked_add(0x6c).ok_or("Invalid decompressor extent")?;
-        if self.windows.iter().any(|&(lo, hi, _)| base < hi && lo < end) {
+        let end = base
+            .checked_add(0x6c)
+            .ok_or("Invalid decompressor extent")?;
+        if self
+            .windows
+            .iter()
+            .any(|&(lo, hi, _)| base < hi && lo < end)
+        {
             return Err("Overlapping decompressor window".into());
         }
         let id = self.models.len();
@@ -1217,10 +1361,24 @@ impl Devices {
         let link = fujimod_emulator_xp4_io::stabilizer_link::StabilizerLink::new(pins, config)?;
         self.spi_input(base, Box::new(link))
     }
+    /// Attach the X-mount lens to its declared SPI and GPIO controllers.
+    pub fn xp4_lens_link(
+        &mut self,
+        config: fujimod_emulator_xp4_io::lens_link::Config,
+    ) -> Result<fujimod_emulator_xp4_io::lens_link::LensLink, String> {
+        let pins = self
+            .pins
+            .clone()
+            .ok_or("The XP4 lens link requires GPIO wiring")?;
+        let base = config.base;
+        let lens = fujimod_emulator_xp4_io::lens_link::LensLink::new(pins, config)?;
+        self.spi_input(base, Box::new(lens.clone()))?;
+        Ok(lens)
+    }
     pub fn spi(&mut self, base: u64, miso: bool) -> Result<(), String> {
         self.spi_input(base, Box::new(fujimod_emulator_xp4_io::spi::FixedPin(miso)))
     }
-    fn spi_input(
+    pub(crate) fn spi_input(
         &mut self,
         base: u64,
         input: Box<dyn fujimod_emulator_xp4_io::spi::Input>,
@@ -1247,37 +1405,32 @@ impl Devices {
         self.windows.push((base, base + 0x28, id));
         Ok(())
     }
-    pub fn standalone_dma(&mut self, input: super::definition::StandaloneDma) -> Result<(), String> {
-        let routes: [u32; 16] = input.irq_routes.try_into()
+    pub fn standalone_dma(
+        &mut self,
+        input: super::definition::StandaloneDma,
+    ) -> Result<(), String> {
+        let routes: [u32; 16] = input
+            .irq_routes
+            .try_into()
             .map_err(|_| "Standalone XP4 DMA requires 16 explicit IRQ routes")?;
         let model = DmaController::standalone(routes, &input.reset_profile, &input.timing_profile)?
             .with_serial_links(self.serial_links.clone());
-        let windows = [(storage::DMA, storage::DMA + 0x10000), (0xfff4a500, 0xfff4a520), (0xfff4a800, 0xfff4a880)];
-        if windows.iter().any(|&(a, b)| self.windows.iter().any(|&(lo, hi, _)| a < hi && lo < b)) {
+        let windows = [
+            (storage::DMA, storage::DMA + 0x10000),
+            (0xfff4a500, 0xfff4a520),
+            (0xfff4a800, 0xfff4a880),
+        ];
+        if windows
+            .iter()
+            .any(|&(a, b)| self.windows.iter().any(|&(lo, hi, _)| a < hi && lo < b))
+        {
             return Err("Overlapping standalone XP4 DMA window".into());
         }
         let id = self.models.len();
-        self.windows.extend(windows.into_iter().map(|(a, b)| (a, b, id)));
+        self.windows
+            .extend(windows.into_iter().map(|(a, b)| (a, b, id)));
         self.models.push(Some(Box::new(model)));
         Ok(())
-    }
-    /// The serial-flash epoch: completed NOR mutations and changes of the controller's mapped-read state.
-    pub fn nor_epoch(&self) -> Option<Arc<std::sync::atomic::AtomicU64>> {
-        self.nor_epoch.clone()
-    }
-    pub fn partition_nor_range(&mut self, offset: usize, bytes: usize) {
-        let start = storage::FLASH + offset as u64;
-        let end = start + bytes as u64;
-        let mut tail = None;
-        for (lo, hi, id) in &mut self.windows {
-            if *lo == storage::FLASH && *hi == storage::FLASH + storage::FLASH_SIZE {
-                tail = Some((end, *hi, *id));
-                *hi = start;
-            }
-        }
-        if let Some(window) = tail { self.windows.push(window); }
-        self.windows.retain(|(lo, hi, _)| lo < hi);
-        self.owner_index = Default::default();
     }
     pub fn storage(
         jedec: u32,
@@ -1294,7 +1447,8 @@ impl Devices {
         strict_backing: bool,
         erased_ranges: Vec<storage::ErasedRange>,
         audio: Option<storage::AudioPacing>,
-    ) -> Result<(Self, Option<storage::ImmutableView>, Option<storage::ExecutableView>), String> {
+        linked: Vec<usize>,
+    ) -> Result<Self, String> {
         let routes: [u32; 16] = routes
             .try_into()
             .map_err(|_| "XP4 DMA requires 16 physical IRQ routes")?;
@@ -1314,24 +1468,39 @@ impl Devices {
                 page_ticks: geometry.3,
             },
         )?;
-        if let Some(prefix) = prefix { nor = nor.with_immutable_prefix(prefix)?; }
-        if let Some(range) = executable { nor = nor.with_executable_range(range)?; }
-        if write_protect { nor = nor.with_write_protect(); }
-        if strict_backing { nor = nor.with_strict_backing(); }
-        if !erased_ranges.is_empty() { nor = nor.with_erased_ranges(erased_ranges)?; }
-        if !write_ranges.is_empty() { nor = nor.with_write_ranges(write_ranges)?; }
-        let view = nor.immutable_view();
-        let executable_view = nor.executable_view();
+        if let Some(prefix) = prefix {
+            nor = nor.with_immutable_prefix(prefix)?;
+        }
+        if let Some(range) = executable {
+            nor = nor.with_executable_range(range)?;
+        }
+        if write_protect {
+            nor = nor.with_write_protect();
+        }
+        if strict_backing {
+            nor = nor.with_strict_backing();
+        }
+        if !erased_ranges.is_empty() {
+            nor = nor.with_erased_ranges(erased_ranges)?;
+        }
+        if !write_ranges.is_empty() {
+            nor = nor.with_write_ranges(write_ranges)?;
+        }
         let port = storage::try_port_from_nor(nor)?;
         let serial_links = SerialLinks::default();
         let mut dma = DmaController::new(port.clone(), routes)
             .with_audio(audio)?
+            .with_linked(linked)?
             .with_serial_links(serial_links.clone());
         if let Some(input) = receiver_input {
             if input.address < 0xff000000 {
                 return Err("Discovery transmit receiver requires a peripheral destination".into());
             }
-            let mut receiver = fujimod_emulator_xp4_storage::tx_receiver::TxReceiver::new(input.address, input.request, input.capacity)?;
+            let mut receiver = fujimod_emulator_xp4_storage::tx_receiver::TxReceiver::new(
+                input.address,
+                input.request,
+                input.capacity,
+            )?;
             receiver.offer(input.offer_at, input.offer_bytes)?;
             dma = dma.with_receiver(std::sync::Arc::new(std::sync::Mutex::new(receiver)));
         }
@@ -1343,23 +1512,13 @@ impl Devices {
         let pad = controller.pad_register();
         let controller = Arc::new(Mutex::new(controller));
         let mut devices = Self {
-            nor_controller: Some(controller.clone()),
-            models: vec![
-                Some(Box::new(Connected(controller))),
-                Some(Box::new(dma)),
-            ],
-            events: Default::default(),
-            log: Vec::new(),
-            prior_records: 0,
+            models: vec![Some(Box::new(Connected(controller))), Some(Box::new(dma))],
             pins: None,
             dials: BTreeMap::new(),
             adc: None,
             xpp_adc: None,
             usb: None,
             usb_presence: None,
-            frames: BTreeMap::new(),
-            outputs: BTreeMap::new(),
-            owner_index: Default::default(),
             windows: vec![
                 (storage::CONTROLLER, storage::CONTROLLER + 0x100, 0),
                 (storage::FLASH, storage::FLASH + storage::FLASH_SIZE, 0),
@@ -1368,13 +1527,16 @@ impl Devices {
                 (0xfff4a800, 0xfff4a880, 1),
             ],
             carved: Vec::new(),
-            last_access: None,
-            last_read_stable: false,
-            nor_epoch: Some(port.lock().unwrap().epoch()),
             serial_links,
+            private_deadlines: BTreeSet::new(),
+            sensor: None,
         };
         if let Some(pad) = pad {
-            if devices.windows.iter().any(|&(lo, hi, _)| pad < hi && lo < pad + 4) {
+            if devices
+                .windows
+                .iter()
+                .any(|&(lo, hi, _)| pad < hi && lo < pad + 4)
+            {
                 return Err("Flash pad register overlaps the flash controller windows".into());
             }
             // One word the controller owns inside another block's register
@@ -1382,7 +1544,7 @@ impl Devices {
             devices.windows.push((pad, pad + 4, 0));
             devices.carved.push((pad, pad + 4));
         }
-        Ok((devices, view, executable_view))
+        Ok(devices)
     }
     /// X-Processor Pro flash controller, its read aperture and the PL330 that
     /// copies from it. The flash contents are an explicit board input.
@@ -1816,6 +1978,11 @@ impl Devices {
         let id = self.models.len();
         self.models.push(Some(Box::new(model)));
         self.windows.push((block.base, end, id));
+        // A block's deadline is its job or frame instant. Only its own
+        // register writes start or stop them and only its own due work moves
+        // them; a DMA store into an audio window changes words, not the
+        // deadline. Another model's access cannot change it.
+        self.private_deadlines.insert(id);
         Ok(())
     }
     pub fn xpp_statistics(
@@ -2018,291 +2185,8 @@ impl Devices {
         self.models.push(Some(Box::new(model)));
         Ok(())
     }
-    fn owner(&self, address: u64, size: u32) -> Option<usize> {
-        let end = address + u64::from(size);
-        let mut index = self.owner_index.borrow_mut();
-        if index.0 != self.windows.len() {
-            // Windows only grow. Without overlaps the window holding an
-            // address is the last one starting at or below it.
-            let mut sorted: Vec<_> = self.windows.clone();
-            sorted.sort_unstable();
-            let disjoint = sorted.windows(2).all(|pair| pair[0].1 <= pair[1].0);
-            *index = (self.windows.len(), disjoint.then_some(sorted));
-        }
-        match &index.1 {
-            Some(sorted) => {
-                let at = sorted.partition_point(|&(lo, _, _)| lo <= address);
-                at.checked_sub(1)
-                    .map(|at| sorted[at])
-                    .filter(|&(_, hi, _)| end <= hi)
-                    .map(|x| x.2)
-            }
-            None => self
-                .windows
-                .iter()
-                .find(|&&(lo, hi, _)| lo <= address && end <= hi)
-                .map(|x| x.2),
-        }
-    }
-    pub fn owns(&self, address: u64, size: u32) -> bool {
-        self.owner(address, size).is_some()
-    }
     pub fn guard_windows(&self) -> Vec<(u64, u64)> {
         self.windows.iter().map(|&(lo, hi, _)| (lo, hi)).collect()
-    }
-    pub fn access(
-        &mut self,
-        c: &Cluster,
-        core: usize,
-        address: u64,
-        size: u32,
-        write: bool,
-        value: u64,
-    ) -> Result<Option<(u64, bool)>, String> {
-        self.last_read_stable = false;
-        let Some(id) = self.owner(address, size) else {
-            return Ok(None);
-        };
-        self.last_access = Some(id);
-        let mut model = self.models[id].take().unwrap();
-        let mut host = PhysicalHost {
-            cluster: c,
-            events: &mut self.events,
-            log: &mut self.log,
-            prior_records: self.prior_records,
-            frames: &mut self.frames,
-            outputs: &mut self.outputs,
-        };
-        let mut cx = Cx::new(&mut host, core, 0, id);
-        let reply = if write {
-            model.write(&mut cx, address, size as u8, value);
-            0
-        } else {
-            model.read(&mut cx, address, size as u8)
-        };
-        let unmodeled = cx.is_unmodeled();
-        let refusal = cx.take_refusal();
-        self.last_read_stable = !write && !unmodeled && refusal.is_none() && model.read_stable(address, size as u8);
-        self.models[id] = Some(model);
-        if let Some(reason) = refusal
-            && !unmodeled
-        {
-            return Err(reason);
-        }
-        Ok(Some((reply, unmodeled)))
-    }
-    /// Whether the last access was a stable status read.
-    pub fn last_read_stable(&self) -> bool {
-        self.last_read_stable
-    }
-    pub fn next_deadline(&self, now: u64) -> Option<u64> {
-        self.events
-            .iter()
-            .next()
-            .map(|e| e.0)
-            .into_iter()
-            .chain(
-                self.models
-                    .iter()
-                    .flatten()
-                    .filter_map(|m| m.next_deadline(now)),
-            )
-            .min()
-    }
-    /// The earliest deadline an access to one model can have created: that model's own and the scheduled events'.
-    pub fn deadline_after_access(&self, now: u64) -> Option<u64> {
-        let own = self
-            .last_access
-            .and_then(|id| self.models[id].as_ref())
-            .and_then(|m| m.next_deadline(now));
-        [self.events.first().map(|e| e.0), own].into_iter().flatten().min()
-    }
-    pub fn due(&mut self, c: &Cluster) -> Result<(), String> {
-        let now = unsafe { (*c.state.get()).ticks };
-        for _ in 0..64 {
-            let event = self.events.first().copied().filter(|e| e.0 <= now);
-            let id = event.map(|e| e.1).or_else(|| {
-                self.models.iter().position(|m| {
-                    m.as_ref()
-                        .is_some_and(|m| m.next_deadline(now).is_some_and(|at| at <= now))
-                })
-            });
-            let Some(id) = id else {
-                return Ok(());
-            };
-            let mut model = self.models[id].take().unwrap();
-            if let Some(e) = event {
-                self.events.remove(&e);
-            }
-            let mut host = PhysicalHost {
-                cluster: c,
-                events: &mut self.events,
-                log: &mut self.log,
-                prior_records: self.prior_records,
-                frames: &mut self.frames,
-                outputs: &mut self.outputs,
-            };
-            let mut cx = Cx::new(&mut host, 0, 0, id);
-            if let Some((_, _, token)) = event {
-                model.event(&mut cx, token);
-            } else {
-                model.advance(&mut cx);
-            }
-            let refusal = cx.take_refusal();
-            self.models[id] = Some(model);
-            if let Some(reason) = refusal {
-                return Err(reason);
-            }
-        }
-        Err("ARMv7-A device made no deadline progress".into())
-    }
-    pub fn set_scene(&mut self, input: &serde_json::Value) -> Result<(), String> {
-        let mut consumed = false;
-        for device in self.models.iter_mut().flatten() {
-            consumed |= device.set_scene(input)?;
-        }
-        if !consumed {
-            return Err("no device consumes scene input".into());
-        }
-        Ok(())
-    }
-
-    pub fn reset_nor_program_coverage(&self) -> Result<(), String> {
-        self.nor_controller
-            .as_ref()
-            .ok_or("Board has no XP4 NOR")?
-            .lock()
-            .map_err(|_| "NOR controller lock poisoned")?
-            .reset_nor_program_coverage()
-    }
-    pub fn nor_medium(&self) -> Result<Vec<u8>, String> {
-        self.nor_controller
-            .as_ref()
-            .ok_or("Board has no XP4 NOR")?
-            .lock()
-            .map_err(|_| "NOR controller lock poisoned")?
-            .nor_medium()
-    }
-    pub fn snapshots(&self) -> std::collections::BTreeMap<String, String> {
-        let mut counts = BTreeMap::new();
-        for model in self.models.iter().flatten() {
-            *counts.entry(model.name()).or_insert(0usize) += 1;
-        }
-        let mut indices = BTreeMap::new();
-        self.models.iter().flatten().map(|model| {
-            let name = model.name();
-            let key = if counts[name] == 1 {
-                name.to_owned()
-            } else {
-                let index = indices.entry(name).or_insert(0usize);
-                let key = format!("{name}#{index}");
-                *index += 1;
-                key
-            };
-            (key, model.save().to_string())
-        }).collect()
-    }
-}
-
-impl Cluster {
-    pub fn devices_due(&self) -> Result<(), String> {
-        if unsafe { (*self.state.get()).ticks < (*self.state.get()).device_scan_at } {
-            return Ok(());
-        }
-        let devices = unsafe { (*self.state.get()).devices.take() };
-        if let Some(mut devices) = devices {
-            let result = devices.due(self);
-            let state = unsafe { &mut *self.state.get() };
-            state.device_scan_at = devices.next_deadline(state.ticks).unwrap_or(u64::MAX);
-            state.devices = Some(devices);
-            if self.executable_nor.as_ref().is_some_and(|view| view.dirty()) {
-                state.cache_dirty = true;
-                state.exclusive.fill(None);
-            }
-            result?;
-        }
-        Ok(())
-    }
-    pub fn device_access(
-        &self,
-        core: usize,
-        address: u64,
-        size: u32,
-        write: bool,
-        value: u64,
-    ) -> Result<Option<(u64, bool)>, String> {
-        let devices = unsafe { (*self.state.get()).devices.take() };
-        let Some(mut devices) = devices else {
-            return Ok(None);
-        };
-        let result = devices.access(self, core, address, size, write, value);
-        let state = unsafe { &mut *self.state.get() };
-        state.device_scan_at = state
-            .device_scan_at
-            .min(devices.deadline_after_access(state.ticks).unwrap_or(u64::MAX));
-        state.devices = Some(devices);
-        result
-    }
-    pub fn flush_dma(&self) -> Result<(), String> {
-        let state = unsafe { &mut *self.state.get() };
-        if state.remap_ready
-            && let Some(index) = state.low_alias.take()
-        {
-            let low = self.memory[index].data.len();
-            for cpu in &self.cpus {
-                cpu.unmap(0, low)?;
-                unsafe {
-                    cpu.map_backing(
-                        0,
-                        low,
-                        7,
-                        std::ptr::NonNull::new(self.ram.as_ptr()).unwrap(),
-                    )
-                }?;
-            }
-            state.remap_pending = false;
-            state.remap_ready = false;
-        }
-        if unsafe { (*self.state.get()).cache_dirty } {
-            let state = unsafe { &mut *self.state.get() };
-            let all = std::mem::take(&mut state.dirty_all);
-            let pages = std::mem::take(&mut state.dirty_pages);
-            state.cache_dirty = false;
-            if let Some(view) = &self.executable_nor { unsafe { view.clear_dirty(); } }
-            if all || pages.is_empty() {
-                for cpu in &self.cpus {
-                    cpu.invalidate_code(None)?;
-                }
-            } else {
-                // The engine drops only translations of the written bytes.
-                let mut runs: Vec<(u64, usize, usize)> = Vec::new();
-                for (page, pointer) in pages {
-                    match runs.last_mut() {
-                        Some(run)
-                            if run.0 + run.2 as u64 == page && run.1.wrapping_add(run.2) == pointer =>
-                        {
-                            run.2 += 0x1000;
-                        }
-                        _ => runs.push((page, pointer, 0x1000)),
-                    }
-                }
-                for (physical, pointer, bytes) in runs {
-                    let Some(backing) = std::ptr::NonNull::new(pointer as *mut u8) else {
-                        continue;
-                    };
-                    for cpu in &self.cpus {
-                        if unsafe { cpu.backing_written(physical, backing, bytes) }.is_err() {
-                            // Not a declared backing mapping: drop everything.
-                            for cpu in &self.cpus {
-                                cpu.invalidate_code(None)?;
-                            }
-                            return Ok(());
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -2311,15 +2195,15 @@ mod io_group_admission_tests {
     use super::*;
     #[test]
     fn overflow_and_duplicate_windows_refuse_before_mutating_devices() {
-        let mut devices=Devices::empty();
-        let before=(devices.models.len(),devices.windows.clone(),devices.snapshots());
-        assert!(devices.io_groups(u64::MAX-0x9f).is_err());
-        assert_eq!((devices.models.len(),devices.windows.clone(),devices.snapshots()),before);
+        let mut devices = Devices::empty();
+        let before = (devices.models.len(), devices.windows.clone());
+        assert!(devices.io_groups(u64::MAX - 0x9f).is_err());
+        assert_eq!((devices.models.len(), devices.windows.clone()), before);
         devices.io_groups(0xfff42000).unwrap();
-        let before=(devices.models.len(),devices.windows.clone(),devices.snapshots());
-        for base in [0xfff42000,0xfff41fff,0xfff4209f] {
+        let before = (devices.models.len(), devices.windows.clone());
+        for base in [0xfff42000, 0xfff41fff, 0xfff4209f] {
             assert!(devices.io_groups(base).is_err());
-            assert_eq!((devices.models.len(),devices.windows.clone(),devices.snapshots()),before);
+            assert_eq!((devices.models.len(), devices.windows.clone()), before);
         }
     }
 }
@@ -2329,15 +2213,15 @@ mod decompressor_admission_tests {
     use super::*;
     #[test]
     fn overflow_and_overlap_refuse_before_mutation() {
-        let mut devices=Devices::empty();
-        let before=(devices.models.len(),devices.windows.clone(),devices.snapshots());
-        assert!(devices.decompressor(u64::MAX-0x6b,128).is_err());
-        assert_eq!((devices.models.len(),devices.windows.clone(),devices.snapshots()),before);
-        devices.decompressor(0xfff79000,128).unwrap();
-        let before=(devices.models.len(),devices.windows.clone(),devices.snapshots());
-        for base in [0xfff79000,0xfff78fff,0xfff7906b] {
-            assert!(devices.decompressor(base,128).is_err());
-            assert_eq!((devices.models.len(),devices.windows.clone(),devices.snapshots()),before);
+        let mut devices = Devices::empty();
+        let before = (devices.models.len(), devices.windows.clone());
+        assert!(devices.decompressor(u64::MAX - 0x6b, 128).is_err());
+        assert_eq!((devices.models.len(), devices.windows.clone()), before);
+        devices.decompressor(0xfff79000, 128).unwrap();
+        let before = (devices.models.len(), devices.windows.clone());
+        for base in [0xfff79000, 0xfff78fff, 0xfff7906b] {
+            assert!(devices.decompressor(base, 128).is_err());
+            assert_eq!((devices.models.len(), devices.windows.clone()), before);
         }
     }
 }
@@ -2345,20 +2229,186 @@ mod decompressor_admission_tests {
 #[cfg(test)]
 mod imaging_admission_tests {
     use super::*;
-    fn map(raw_dma: Option<Vec<u32>>) -> (u64, u64, Vec<u32>, Vec<u32>, Vec<u32>, Option<Vec<u32>>) {
-        (0xfff6c000, 0xfff69000, vec![296, 298], vec![297, 297], vec![102, 100], raw_dma)
+    fn map(
+        raw_dma: Option<Vec<u32>>,
+    ) -> (u64, u64, Vec<u32>, Vec<u32>, Vec<u32>, Option<Vec<u32>>) {
+        (
+            0xfff6c000,
+            0xfff69000,
+            vec![296, 298],
+            vec![297, 297],
+            vec![102, 100],
+            raw_dma,
+        )
     }
     #[test]
     fn raw_dma_lines_are_two_valid_interrupts_or_absent() {
         for raw_dma in [Some(vec![97]), Some(vec![97, 98, 99]), Some(vec![97, 600])] {
             let mut devices = Devices::empty();
-            assert!(devices.imaging(map(raw_dma), (100, 50, 10, 8), (0x59, 4), None, false).is_err());
+            assert!(
+                devices
+                    .imaging(
+                        map(raw_dma),
+                        (100, 50, 10, 8),
+                        (Some((0x59, 4)), Some((0, 1))),
+                        None,
+                        false,
+                        None,
+                        None
+                    )
+                    .is_err()
+            );
             assert!(devices.models.is_empty() && devices.windows.is_empty());
         }
         for raw_dma in [None, Some(vec![97, 98])] {
             let mut devices = Devices::empty();
-            devices.imaging(map(raw_dma), (100, 50, 10, 8), (0x59, 4), None, false).unwrap();
+            devices
+                .imaging(
+                    map(raw_dma),
+                    (100, 50, 10, 8),
+                    (Some((0x59, 4)), Some((0, 1))),
+                    None,
+                    false,
+                    None,
+                    None,
+                )
+                .unwrap();
             assert_eq!(devices.windows.len(), 2);
         }
+    }
+    #[test]
+    fn a_frame_start_pulse_line_is_a_valid_interrupt() {
+        for line in [0, 31, 512, 600] {
+            let mut devices = Devices::empty();
+            assert!(
+                devices
+                    .imaging(
+                        map(None),
+                        (100, 50, 10, 8),
+                        (Some((0x59, 4)), Some((0, 1))),
+                        None,
+                        false,
+                        Some(line),
+                        None
+                    )
+                    .is_err(),
+                "line {line}"
+            );
+            assert!(devices.models.is_empty() && devices.windows.is_empty());
+        }
+    }
+    /// Edges on `line` while the sensor streams three frames: one sensor
+    /// command writes register 0 = 0 (out of standby), then the receiver's
+    /// link runs.
+    fn frame_start_edges(pulse: Option<u32>, line: u32) -> Vec<bool> {
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+        let mut devices = Devices::empty();
+        devices
+            .imaging(
+                map(None),
+                (100, 50, 10, 8),
+                (Some((0x59, 4)), Some((0, 1))),
+                None,
+                false,
+                pulse,
+                None,
+            )
+            .unwrap();
+        let mut command = devices.models[0].take().unwrap();
+        let mut receiver = devices.models[1].take().unwrap();
+        let mut host = RecordingHost {
+            ram: vec![0x81, 0, 0, 0, 0, 0, 0, 0],
+            ram_base: 0x1000,
+            ..Default::default()
+        };
+        for (offset, value) in [(0x210, 0x1000), (0x208, 0x10401), (0x218, 8), (0x204, 1)] {
+            command.write(
+                &mut Cx::new(&mut host, 0, 0, 0),
+                0xfff6c000 + offset,
+                4,
+                value,
+            );
+        }
+        // The one packet completes after `command_ticks`.
+        host.now = 10;
+        command.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff6c204, 4);
+        receiver.write(&mut Cx::new(&mut host, 0, 0, 0), 0xfff69000, 4, 0);
+        for _ in 0..3 {
+            host.now += 100;
+            receiver.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff69000, 4);
+        }
+        host.irqs
+            .iter()
+            .filter(|(l, _)| *l == line)
+            .map(|(_, level)| *level)
+            .collect()
+    }
+    #[test]
+    fn a_declared_frame_start_pulse_is_an_edge_at_every_frame_start() {
+        assert_eq!(
+            frame_start_edges(Some(101), 101),
+            [true, false, true, false, true, false]
+        );
+        // The frame start line (timing[0] = 102) still follows its enable
+        // word, which is zero here.
+        assert!(frame_start_edges(Some(101), 102).iter().all(|level| !level));
+        assert!(frame_start_edges(None, 101).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod graph_tests {
+    use super::Devices;
+
+    #[test]
+    fn models_become_graph_nodes_with_their_windows() {
+        let mut devices = Devices::empty();
+        devices.io_groups(0xfff10000).unwrap();
+        devices.spi(0xfff32000, true).unwrap();
+        let (graph, _) = devices.into_graph().unwrap();
+        assert_eq!(graph.nodes.len(), 2);
+        assert_eq!(graph.at(0xfff10000).unwrap(), 0);
+        assert_eq!(graph.at(0xfff32024).unwrap(), 1);
+        assert!(graph.at(0xfff32028).is_err());
+    }
+
+    #[test]
+    fn register_blocks_wake_other_models_but_no_access_wakes_them() {
+        let mut devices = Devices::empty();
+        devices.io_groups(0xfff10000).unwrap();
+        devices
+            .xpp_register_block(
+                crate::definition::XppRegisterBlock {
+                    base: 0xfff71000,
+                    size: 0x1000,
+                    idle: vec![],
+                    frames: None,
+                    job: None,
+                    fixed: vec![],
+                    commands: vec![],
+                    audio_converter: false,
+                },
+                None,
+            )
+            .unwrap();
+        devices.spi(0xfff32000, true).unwrap();
+        let (graph, _) = devices.into_graph().unwrap();
+        assert_eq!(graph.nodes[0].native_dependencies, vec![1, 2]);
+        assert!(graph.nodes[1].native_dependencies.is_empty());
+        assert_eq!(graph.nodes[2].native_dependencies, vec![0, 1]);
+    }
+
+    #[test]
+    fn a_carved_word_leaves_its_host_block() {
+        let mut devices = Devices::empty();
+        devices.io_groups(0xfff10000).unwrap();
+        devices.spi(0xfff32000, true).unwrap();
+        // The SPI controller owns one word inside the IO groups' range.
+        devices.windows.push((0xfff10010, 0xfff10014, 1));
+        devices.carved.push((0xfff10010, 0xfff10014));
+        let (graph, _) = devices.into_graph().unwrap();
+        assert_eq!(graph.at(0xfff1000c).unwrap(), 0);
+        assert_eq!(graph.at(0xfff10010).unwrap(), 1);
+        assert_eq!(graph.at(0xfff10014).unwrap(), 0);
     }
 }

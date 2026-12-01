@@ -1,0 +1,1467 @@
+//! The XP4 board definition built from the catalog: the processor's blocks
+//! with the selected body profile's overrides, and the body's inputs.
+//!
+//! Every value comes from a record. A block keeps its window, interrupt
+//! outputs and device model; the body profile replaces a block's device only
+//! through `block_overrides`.
+use fujimod_catalog::reference::ResolvedSelection;
+use fujimod_catalog_resolution::ResolvedConfiguration;
+use fujimod_emulator_xp4_io::lens_link;
+use serde_json::{Map, Value, json};
+
+/// One processor block with the device the selected body leaves in place.
+#[derive(Clone, Copy)]
+pub struct Block<'a> {
+    pub raw: &'a Value,
+    pub device: &'a Value,
+}
+impl<'a> Block<'a> {
+    pub fn id(&self) -> &'a str {
+        self.raw["id"].as_str().unwrap_or_default()
+    }
+    pub fn base(&self) -> u64 {
+        self.raw["base"].as_u64().unwrap_or_default()
+    }
+    pub fn size(&self) -> u64 {
+        self.raw["size"].as_u64().unwrap_or_default()
+    }
+    pub fn interrupts(&self) -> &'a [Value] {
+        self.raw["interrupts"].as_array().map_or(&[], Vec::as_slice)
+    }
+    /// The line of the named output, or of the first output.
+    pub fn interrupt(&self, output: Option<&str>) -> Option<u64> {
+        self.interrupts()
+            .iter()
+            .find(|row| output.is_none_or(|name| row["output"] == name))
+            .and_then(|row| row["line"].as_u64())
+    }
+    pub fn lines(&self) -> Vec<u64> {
+        self.interrupts()
+            .iter()
+            .filter_map(|row| row["line"].as_u64())
+            .collect()
+    }
+    pub fn field(&self, name: &str) -> Result<&'a Value, String> {
+        self.device
+            .get(name)
+            .ok_or_else(|| format!("block {} declares no {name}", self.id()))
+    }
+    pub fn number(&self, name: &str) -> Result<u64, String> {
+        self.field(name)?
+            .as_u64()
+            .ok_or_else(|| format!("block {} {name} is not a number", self.id()))
+    }
+}
+
+/// The processor's blocks, the body profile and the processor record.
+pub struct Catalog {
+    soc: Value,
+    rows: Vec<(Value, Value)>,
+    ips: Map<String, Value>,
+    body: Value,
+    firmware: Value,
+    /// The read and standby gates of each image-sensor part the body installs, as
+    /// `[register, mask]` pairs or null.
+    image_sensors: Vec<Value>,
+    xp4_lens_link: Option<lens_link::Config>,
+    pub board: Value,
+}
+impl Catalog {
+    pub fn new(resolved: &ResolvedConfiguration) -> Result<Self, String> {
+        let soc = serde_json::to_value(&resolved.reference.soc).map_err(|e| e.to_string())?;
+        let mut board = match resolved.board() {
+            Some(board) => serde_json::to_value(board).map_err(|e| e.to_string())?,
+            None => json!({}),
+        };
+        // The body's reset inputs join its board, as the Python builder merges them.
+        if let Some(inputs) = resolved.hardware_inputs() {
+            let inputs = serde_json::to_value(inputs).map_err(|e| e.to_string())?;
+            if let (Some(board), Some(reset)) = (board.as_object_mut(), inputs.as_object()) {
+                board.extend(reset.clone());
+            }
+        }
+        let mut replacements = Map::new();
+        for row in board["block_overrides"].as_array().into_iter().flatten() {
+            let id = row["block_id"]
+                .as_str()
+                .ok_or("a block override names no block")?;
+            replacements.insert(id.into(), row["device"].clone());
+        }
+        let blocks = soc["blocks"]
+            .as_array()
+            .ok_or("the processor record has no blocks")?;
+        for id in replacements.keys() {
+            if !blocks.iter().any(|row| row["id"] == id.as_str()) {
+                return Err(format!(
+                    "body override names an absent processor block: {id}"
+                ));
+            }
+        }
+        let rows: Vec<(Value, Value)> = blocks
+            .iter()
+            .map(|row| {
+                let id = row["id"].as_str().unwrap_or_default();
+                let device = replacements
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| row["device"].clone());
+                (row.clone(), device)
+            })
+            .collect();
+        let reference = fujimod_catalog::reference::ReferenceCatalog::bundled()?;
+        let mut ips = Map::new();
+        for (row, _) in &rows {
+            if let Some(id) = row["ip"].as_str()
+                && let Some(ip) = reference.ip(id)
+            {
+                ips.insert(
+                    id.into(),
+                    serde_json::to_value(ip).map_err(|e| e.to_string())?,
+                );
+            }
+        }
+        let body = serde_json::to_value(&resolved.reference.body).map_err(|e| e.to_string())?;
+        let firmware =
+            serde_json::to_value(&resolved.reference.firmware).map_err(|e| e.to_string())?;
+        let image_sensors = resolved
+            .reference
+            .parts
+            .iter()
+            .filter_map(|part| match &part.model {
+                fujimod_catalog::reference::PartModel::Peripheral {
+                    interface:
+                        fujimod_catalog::assembly::PeripheralPart::ImageSensor {
+                            read_gate,
+                            standby_gate,
+                            ..
+                        },
+                } => {
+                    let pair = |gate: &Option<fujimod_catalog::assembly::SensorRegisterBits>| {
+                        gate.map_or(Value::Null, |gate| json!([gate.register, gate.mask]))
+                    };
+                    Some(json!([pair(read_gate), pair(standby_gate)]))
+                }
+                _ => None,
+            })
+            .collect();
+        Ok(Self {
+            soc,
+            rows,
+            ips,
+            body,
+            firmware,
+            image_sensors,
+            xp4_lens_link: xp4_lens_link(&resolved.reference)?,
+            board,
+        })
+    }
+    pub fn blocks(&self) -> impl Iterator<Item = Block<'_>> {
+        self.rows.iter().map(|(raw, device)| Block { raw, device })
+    }
+    /// Blocks whose selected device has `model`, in record order.
+    pub fn with_device(&self, model: &str) -> Vec<Block<'_>> {
+        self.blocks()
+            .filter(|b| b.device["model"] == model)
+            .collect()
+    }
+    /// The first block carrying `model`.
+    pub fn device(&self, model: &str) -> Option<Block<'_>> {
+        self.with_device(model).into_iter().next()
+    }
+    pub fn block(&self, id: &str) -> Result<Block<'_>, String> {
+        let mut matches = self.blocks().filter(|b| b.id() == id);
+        match (matches.next(), matches.next()) {
+            (Some(block), None) => Ok(block),
+            _ => Err(format!(
+                "the processor must declare block {id} exactly once"
+            )),
+        }
+    }
+    pub fn soc(&self) -> &Value {
+        &self.soc
+    }
+
+    /// The definition fields the processor record decides.
+    pub fn processor_fields(&self) -> Result<Map<String, Value>, String> {
+        let mut out = Map::new();
+        let processors = self.soc["processors"].as_array().ok_or("no processors")?;
+        out.insert("cores".into(), json!(processors.len()));
+        let aprofile = &processors.first().ok_or("no processors")?["aprofile"];
+        out.insert("cbar".into(), aprofile["configuration_base"].clone());
+        let caches = &aprofile["caches"];
+        if caches.is_object() {
+            out.insert(
+                "cache_sizes".into(),
+                json!([
+                    caches["l1_data_bytes"],
+                    caches["l1_instruction_bytes"],
+                    caches["l2_bytes"]
+                ]),
+            );
+        }
+        if let Some(timer) = self.device("interval_timer") {
+            out.insert("timer_base".into(), json!(timer.base()));
+            out.insert("timer_layout".into(), timer.field("layout")?.clone());
+            let routes = timer
+                .interrupts()
+                .iter()
+                .map(|row| {
+                    let channel = row["output"]
+                        .as_str()
+                        .and_then(|name| name.strip_prefix("channel"))
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .ok_or("an interval-timer output is not a channel")?;
+                    Ok(json!([channel, row["line"]]))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            out.insert("timer_routes".into(), json!(routes));
+        }
+        if let Some(flash) = self.device("serial_flash") {
+            out.insert("storage_irq".into(), json!(flash.interrupt(None)));
+            if let Some(dma) = self.device("dma") {
+                out.insert("storage_dma_routes".into(), json!(dma.lines()));
+            }
+        }
+        if let Some(block) = self.device("decompressor") {
+            out.insert(
+                "decompressor".into(),
+                json!([block.base(), block.interrupt(None)]),
+            );
+        }
+        if let Some(block) = self.device("dmp") {
+            out.insert("dmp".into(), json!([block.base(), block.interrupt(None)]));
+        }
+        if let Some(block) = self.device("io_groups") {
+            out.insert("io_group_base".into(), json!(block.base()));
+        }
+        let requests = self
+            .blocks()
+            .filter(|b| {
+                matches!(
+                    b.device["model"].as_str(),
+                    Some("control_request" | "control_group")
+                )
+            })
+            .map(|b| {
+                Ok(json!([
+                    b.base() + b.number("request_offset")?,
+                    b.number("ack_ticks")?
+                ]))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        out.insert("control_requests".into(), json!(requests));
+        self.output_fields(&mut out)?;
+        self.register_storage_fields(&mut out)?;
+        out.insert("xpp_register_blocks".into(), json!(self.register_blocks()?));
+        if let Some(sram) = self.soc["memory_regions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["id"] == "boot-sram")
+        {
+            out.insert(
+                "boot_sram".into(),
+                json!([sram["base"], sram["size"]["bytes"]]),
+            );
+        }
+        if self.soc["id"] == "xp4" {
+            self.xp4_fields(&mut out)?;
+        }
+        Ok(out)
+    }
+
+    /// The definition fields the body's inputs decide.
+    pub fn body_fields(&self) -> Result<Map<String, Value>, String> {
+        let board = &self.board;
+        let mut out = Map::new();
+        let ram = self.firmware["dram_address_space"]["limit_bytes"]
+            .as_u64()
+            .or_else(|| self.body["dram_bytes"].as_u64())
+            .ok_or("neither the body nor the firmware declares a DRAM size")?;
+        out.insert("ram_size".into(), json!(ram));
+        let mut labels = self.firmware["installation"]["entry_labels"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(address, _)| {
+                u64::from_str_radix(address.trim_start_matches("0x"), 16)
+                    .map_err(|_| format!("entry label address {address} is not hexadecimal"))
+            })
+            .collect::<Result<Vec<u64>, String>>()?;
+        labels.sort_unstable();
+        out.insert("labels".into(), json!(labels));
+        let declared = &self.soc["instructions_per_tick"];
+        let rate = match &board["execution_clock"]["instructions_per_tick"] {
+            Value::Array(rate) => rate.clone(),
+            _ if declared.is_object() => vec![
+                declared["numerator"].clone(),
+                declared["denominator"].clone(),
+            ],
+            _ => vec![json!(1), json!(1)],
+        };
+        let (n, d) = (
+            rate.first().and_then(Value::as_u64),
+            rate.get(1).and_then(Value::as_u64),
+        );
+        if rate.len() != 2
+            || !matches!((n, d), (Some(n), Some(d)) if d >= 1 && n >= d && n <= 1 << 32)
+        {
+            return Err(
+                "A7 instruction throughput requires a positive ratio of at least one".into(),
+            );
+        }
+        out.insert("instructions_per_tick".into(), json!(rate));
+        let chip = &board["serial_flash"];
+        if chip.is_object() {
+            let g = &chip["geometry"];
+            out.insert(
+                "storage_geometry".into(),
+                json!([
+                    g["erase_bytes"],
+                    g["page_bytes"],
+                    g["erase_ticks"],
+                    g["page_ticks"]
+                ]),
+            );
+            out.insert("storage_jedec".into(), chip["jedec_id"].clone());
+        }
+        if let Some(adc) = self.device("adc").filter(|b| b.id() != "temperature") {
+            let input = &board["adc_input"];
+            if !input.is_object() {
+                return Err("XP4 ADC controller requires its explicit external inputs".into());
+            }
+            out.insert(
+                "adc".into(),
+                json!([input["samples"], adc.number("sample_ticks")?]),
+            );
+        }
+        if let Some(temperature) = self
+            .with_device("adc")
+            .into_iter()
+            .find(|b| b.id() == "temperature")
+        {
+            out.insert(
+                "temperature".into(),
+                json!([
+                    board["temperature_input"]["millicelsius"],
+                    temperature.number("sample_ticks")?
+                ]),
+            );
+        }
+        if self.device("gpio").is_some() {
+            out.insert("gpio".into(), board["gpio_input"]["levels"].clone());
+        }
+        if let Some(lens) = &self.xp4_lens_link {
+            out.insert("xp4_lens_link".into(), json!(lens));
+        }
+        let routes = board["gpio_interrupts"]["routes"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        out.insert("gpio_interrupts".into(), json!(routes.iter().map(|r| json!({
+            "port": r["port"], "pin": r["pin"], "line": r["line"], "active_high": r["active_high"]})).collect::<Vec<_>>()));
+        let spi: Vec<(String, Block<'_>)> = self
+            .with_device("spi")
+            .into_iter()
+            .map(|b| (b.id().trim_start_matches("spi").to_string(), b))
+            .collect();
+        let inputs = board["spi_inputs"].as_object().cloned().unwrap_or_default();
+        let mut ports: Vec<&String> = spi.iter().map(|(p, _)| p).collect();
+        ports.sort();
+        let mut declared: Vec<&String> = inputs.keys().collect();
+        declared.sort();
+        if ports != declared {
+            return Err(
+                "XP4 SPI controller and explicit MISO input must be selected together".into(),
+            );
+        }
+        let mut plain = Vec::new();
+        for (port, block) in &spi {
+            let pin = &inputs[port.as_str()];
+            let high = pin["level"] == "high";
+            if let Some(power) = pin.get("power_registers") {
+                let cs = &power["chip_select"];
+                out.insert(
+                    "power_spi".into(),
+                    json!([
+                        block.base(),
+                        high,
+                        cs["port"],
+                        cs["pin"],
+                        cs["active_high"],
+                        power["inputs"],
+                        power["rtc_ticks_per_second"]
+                    ]),
+                );
+            } else if let Some(power) = pin.get("power_checksum_registers") {
+                let cs = &power["chip_select"];
+                let writes: Vec<Value> = power["disable_writes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|r| json!([r["register"], r["value"]]))
+                    .collect();
+                out.insert(
+                    "checksum_power_spi".into(),
+                    json!([
+                        block.base(),
+                        high,
+                        cs["port"],
+                        cs["pin"],
+                        cs["active_high"],
+                        power["inputs"],
+                        writes,
+                        power.get("rtc").cloned().unwrap_or(Value::Null),
+                        power["retained_registers"]
+                    ]),
+                );
+                if let Some(alarm) = power.get("alarm") {
+                    out.insert(
+                        "checksum_power_alarm".into(),
+                        json!({"enable": alarm["enable"], "seconds": alarm["seconds"]}),
+                    );
+                }
+            } else {
+                plain.push(json!([block.base(), high]));
+            }
+        }
+        out.insert("spi_inputs".into(), json!(plain));
+        let mut hosts = Vec::new();
+        for card in board["sd_cards"].as_array().into_iter().flatten() {
+            let base = card["host_base"]
+                .as_u64()
+                .ok_or("an SD card names no host")?;
+            let host = self
+                .with_device("sd_host")
+                .into_iter()
+                .find(|h| h.base() == base)
+                .ok_or_else(|| format!("SD card host {base:#x} is not a declared SD host"))?;
+            let c = &card["card"];
+            let d = host.device;
+            hosts.push(json!({
+                "options": {"base": base, "transfer_ticks": d["transfer_ticks"], "clock_ticks": d["clock_ticks"],
+                    "rca": c["rca"], "ram_bytes": ram, "high_speed": c["high_speed"],
+                    "capabilities": d["capabilities"], "capabilities_2": d["capabilities_2"],
+                    "slot_and_version": d["slot_and_version"],
+                    "vendor_offsets": d.get("vendor_offsets").cloned().unwrap_or(json!([]))},
+                "card": {"sectors": c["sectors"], "max_dirty_sectors": 1u64 << 21,
+                    "partition_start": c["format"]["partition_start"],
+                    "sectors_per_cluster": c["format"]["sectors_per_cluster"], "label": c["format"]["label"]},
+                "irq": host.interrupt(None),
+                // A slot the catalog declares empty boots with open contacts.
+                "card_absent": card["present"] == false}));
+        }
+        out.insert("sd_hosts".into(), json!(hosts));
+        if let Some(command) = self.device("sensor_command") {
+            let receiver = self
+                .device("imaging_receiver")
+                .ok_or("the sensor command block needs a receiver")?;
+            let sensor = &board["sensor_input"];
+            // The sensor chip's gates are the body's one image-sensor part.
+            let [gates] = self.image_sensors.as_slice() else {
+                return Err(format!(
+                    "the sensor command block needs exactly one image-sensor part; the body \
+                     installs {}",
+                    self.image_sensors.len()
+                ));
+            };
+            let lines = |block: Block<'_>, prefix: &str| -> Vec<Value> {
+                block
+                    .interrupts()
+                    .iter()
+                    .filter(|row| {
+                        row["output"]
+                            .as_str()
+                            .is_some_and(|o| o.starts_with(prefix))
+                    })
+                    .map(|row| row["line"].clone())
+                    .collect()
+            };
+            let buffer = match self.device("imaging_input_buffer") {
+                None => Value::Null,
+                Some(buffer) => {
+                    let region = buffer.field("sram_region_id")?;
+                    let sram = self.soc["memory_regions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|row| &row["id"] == region)
+                        .ok_or("the input buffer names an absent memory region")?;
+                    json!([
+                        buffer.base(),
+                        buffer.interrupt(None),
+                        buffer.number("reset_ticks")?,
+                        sram["base"],
+                        buffer.number("bank_bytes")?,
+                        sensor["statistics_scene"]
+                    ])
+                }
+            };
+            out.insert(
+                "imaging".into(),
+                json!([
+                    [
+                        command.base(),
+                        receiver.base(),
+                        lines(receiver, "normal"),
+                        lines(receiver, "error"),
+                        lines(command, "timing"),
+                        lines(receiver, "raw-dma")
+                    ],
+                    [
+                        sensor["frame_period_ticks"],
+                        sensor["frame_active_ticks"],
+                        command.number("command_ticks")?,
+                        command.number("reset_ticks")?
+                    ],
+                    gates,
+                    buffer
+                ]),
+            );
+        }
+        let usb_input = &board["usb_input"];
+        if let Some(usb) = self.device("usb").filter(|_| usb_input.is_object()) {
+            let speed = match usb_input["speed"].as_str() {
+                Some("high") => 0,
+                Some("super") => 4,
+                other => return Err(format!("unknown USB speed {other:?}")),
+            };
+            out.insert(
+                "usb".into(),
+                json!([
+                    usb.base(),
+                    usb.interrupt(None),
+                    usb.number("command_ticks")?,
+                    usb.number("transaction_ticks")?,
+                    speed
+                ]),
+            );
+        }
+        if let Some(channels) = board["xp4_storage_dma_linked"]["channels"].as_array() {
+            out.insert("storage_dma_linked".into(), json!(channels));
+        }
+        let audio = &board["xp4_storage_dma_audio"];
+        if audio.is_object() {
+            let hz = self.soc["clocks"]
+                .as_array()
+                .and_then(|clocks| clocks.iter().find(|c| c["id"] == "cpu-tick"))
+                .and_then(|c| c["frequency_hz"].as_u64())
+                .ok_or("XP4 storage DMA audio needs the processor's cpu-tick frequency")?;
+            out.insert(
+                "storage_dma_audio".into(),
+                json!({"channels": audio["channels"], "bytes_per_second": audio["bytes_per_second"],
+                "ticks_per_second": hz, "irq_at_end": audio["irq_at_end"]}),
+            );
+        }
+        if let Some(dials) = board["countdown_dials"]["dials"].as_array() {
+            out.insert("countdown_dials".into(), json!(dials.iter().map(|d| json!({"name": d["control"],
+                "channel": d["channel"], "phase_ticks": d["phase_ticks"], "rest_phase": d["rest_phase"]}))
+                .collect::<Vec<_>>()));
+        }
+        if let Some(dials) = board["adc_dials"]["dials"].as_array() {
+            out.insert(
+                "adc_dials".into(),
+                json!(
+                    dials
+                        .iter()
+                        .map(|d| json!({"name": d["control"], "channels": d["channels"],
+                            "low": d["low"], "high": d["high"],
+                            "phase_ticks": d["phase_ticks"], "rest_phase": d["rest_phase"]}))
+                        .collect::<Vec<_>>()
+                ),
+            );
+        }
+        Ok(out)
+    }
+
+    /// Register blocks with their declared behaviors, those with an `order`
+    /// first in that order, the rest in record order.
+    fn register_blocks(&self) -> Result<Vec<Value>, String> {
+        let mut blocks = self.with_device("register_block");
+        blocks.sort_by_key(|b| {
+            (
+                b.device["order"].is_null(),
+                b.device["order"].as_u64().unwrap_or(0),
+            )
+        });
+        let bits = |b: &Value| json!([b["offset"], b["mask"]]);
+        let optional = |b: &Value| if b.is_null() { Value::Null } else { bits(b) };
+        let period = |declared: &Value| match &self.board["imaging_frames"]["period_ticks"] {
+            Value::Null => declared.clone(),
+            period => period.clone(),
+        };
+        blocks
+            .into_iter()
+            .map(|b| {
+                let d = b.device;
+                let rows = |key: &str| d[key].as_array().cloned().unwrap_or_default();
+                let frames = &d["frames"];
+                let job = &d["job"];
+                Ok(json!({
+                    "base": b.base(), "size": b.size(),
+                    "idle": rows("idle_bits").iter().map(bits).collect::<Vec<_>>(),
+                    "frames": if frames.is_null() { Value::Null } else { json!({
+                        "start": bits(&frames["start"]), "stopped": bits(&frames["stopped"]),
+                        "irq": b.interrupt(Some("frame")).or(b.interrupt(None)),
+                        "period_ticks": period(&frames["period_ticks"])}) },
+                    "job": if job.is_null() { Value::Null } else { json!({
+                        "start": bits(&job["start"]), "status": optional(&job["status"]),
+                        "stop": optional(&job["stop"]),
+                        "irq": b.interrupt(Some("interrupt")).or(b.interrupt(None)), "ticks": job["ticks"]}) },
+                    "fixed": rows("fixed_words").iter().map(|w| json!([w["offset"], w["value"]])).collect::<Vec<_>>(),
+                    "commands": rows("commands"),
+                }))
+            })
+            .collect()
+    }
+
+    /// Whether the board builds a device for `block`. A block with no device,
+    /// a device this board does not model, or an SD host with no declared SD
+    /// card leaves its window to register storage.
+    pub fn builds(&self, block: Block<'_>) -> bool {
+        match block.device["model"].as_str() {
+            None | Some("register_storage" | "byte_i2c") => false,
+            Some("sd_host") => self.sd_card_hosts().contains(&block.base()),
+            Some(_) => true,
+        }
+    }
+
+    /// The SD host windows the body declares an SD card in.
+    fn sd_card_hosts(&self) -> Vec<u64> {
+        self.board["sd_cards"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|card| card["host_base"].as_u64())
+            .collect()
+    }
+
+    /// Install specialized command words alongside the remaining storage ranges.
+    fn register_storage_fields(&self, out: &mut Map<String, Value>) -> Result<(), String> {
+        let mut commands = Vec::new();
+        for block in self.with_device("bank_command") {
+            if block.size() != 4 || !block.base().is_multiple_of(4) {
+                return Err(format!(
+                    "bank command {} requires one aligned word",
+                    block.id()
+                ));
+            }
+            commands.push(block.base());
+        }
+        if !commands.is_empty() {
+            out.insert("bank_command_registers".into(), json!(commands));
+        }
+        out.insert("register_banks".into(), json!(self.register_storage()?));
+        Ok(())
+    }
+
+    /// Register-storage windows less every address another selected block owns,
+    /// as `[low, high)` ranges in record order.
+    pub fn register_storage(&self) -> Result<Vec<(u64, u64)>, String> {
+        let mut owned: Vec<(u64, u64)> = Vec::new();
+        for block in self.blocks().filter(|&b| self.builds(b)) {
+            owned.push((block.base(), block.base() + block.size()));
+            // Windows the device names as its own (`*_block_id`, `*_block_ids`).
+            for (key, value) in block.device.as_object().into_iter().flatten() {
+                let ids: Vec<&Value> = match value {
+                    Value::String(_) if key.ends_with("_block_id") => vec![value],
+                    Value::Array(rows) if key.ends_with("_block_ids") => rows.iter().collect(),
+                    _ => continue,
+                };
+                for id in ids {
+                    let named = self.block(id.as_str().unwrap_or_default())?;
+                    owned.push((named.base(), named.base() + named.size()));
+                }
+            }
+        }
+        // Each SD clock model owns its halfword.
+        for clock in self.sd_clock_words()? {
+            owned.push((clock.0, clock.0 + 2));
+        }
+        let mut out = Vec::new();
+        for block in self.with_device("register_storage") {
+            let mut segments = vec![(block.base(), block.base() + block.size())];
+            for &(lo, hi) in &owned {
+                segments = segments
+                    .into_iter()
+                    .flat_map(|(a, b)| {
+                        if hi <= a || b <= lo {
+                            vec![(a, b)]
+                        } else {
+                            [(a, lo.max(a)), (hi.min(b), b)]
+                                .into_iter()
+                                .filter(|(x, y)| x < y)
+                                .collect()
+                        }
+                    })
+                    .collect();
+            }
+            out.extend(segments);
+        }
+        Ok(out)
+    }
+
+    /// The offset of `register` in the design `block` instantiates.
+    fn register_offset(&self, block: Block<'_>, register: &str) -> Result<u64, String> {
+        let ip = block.raw["ip"]
+            .as_str()
+            .ok_or_else(|| format!("block {} names no design", block.id()))?;
+        self.ips
+            .get(ip)
+            .and_then(|design| design["registers"].as_array())
+            .and_then(|rows| rows.iter().find(|row| row["name"] == register))
+            .and_then(|row| row["offset"].as_u64())
+            .ok_or_else(|| format!("design {ip} declares no {register} register"))
+    }
+
+    /// Displays, video outputs, USB, input pins and SD card clocks.
+    fn output_fields(&self, out: &mut Map<String, Value>) -> Result<(), String> {
+        let lcdc = self
+            .with_device("display")
+            .into_iter()
+            .filter(|b| b.device.get("pixel_clock_ticks").is_some())
+            .map(|b| {
+                let mut row = vec![json!(b.base()), b.device["pixel_clock_ticks"].clone()];
+                row.extend(b.lines().into_iter().map(Value::from));
+                row.push(
+                    b.device
+                        .get("picture_layout")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                );
+                row.push(b.device.get("video_layout").cloned().unwrap_or(Value::Null));
+                Ok(Value::Array(row))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        out.insert("lcdc".into(), json!(lcdc));
+        let movdc = self.with_device("movdc");
+        let frames = &self.board["processed_frame_input"];
+        if !movdc.is_empty() && !frames.is_object() {
+            return Err("video outputs require the body's processed frame input".into());
+        }
+        let movdc = movdc
+            .into_iter()
+            .map(|b| {
+                Ok(json!([
+                    b.base(),
+                    b.interrupt(None),
+                    b.number("reset_ticks")?,
+                    frames["frame_period_ticks"],
+                    frames["luma"]
+                ]))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        out.insert("movdc".into(), json!(movdc));
+        // The PHY's reset registers are read from a body, so a body that
+        // declares none (the X-T4 2.12) runs without the PHY, as before.
+        let input = &self.board["usb_phy_input"];
+        if let Some(phy) = self.device("usb_phy").filter(|_| input.is_object()) {
+            out.insert(
+                "usb_phy".into(),
+                json!([phy.base(), input["registers"], input["parallel"]]),
+            );
+        }
+        let cable = &self.board["usb_cable"];
+        if let Some(usb) = self.device("xpp_usb").filter(|_| cable.is_object()) {
+            let speed = match cable["speed"].as_str() {
+                Some("high") => 0,
+                Some("super") => 4,
+                other => return Err(format!("unknown USB cable speed {other:?}")),
+            };
+            out.insert(
+                "xpp_usb".into(),
+                json!([
+                    usb.base(),
+                    usb.interrupt(None),
+                    usb.number("command_ticks")?,
+                    usb.number("transaction_ticks")?,
+                    speed
+                ]),
+            );
+        }
+        if let Some(gpio) = self.device("gpio") {
+            out.insert("gpio_base".into(), json!(gpio.base()));
+        }
+        let owned = self.sd_card_hosts();
+        let clocks: Vec<Value> = self
+            .sd_clock_words()?
+            .into_iter()
+            .filter(|(address, _)| !owned.contains(&(address & !0xfff)))
+            .map(|(a, t)| json!([a, t]))
+            .collect();
+        out.insert("sd_clocks".into(), json!(clocks));
+        Ok(())
+    }
+
+    /// Every SD interface clock halfword with its settle time: each host's
+    /// clock-control word and the free-standing clock blocks, sorted.
+    fn sd_clock_words(&self) -> Result<Vec<(u64, u64)>, String> {
+        let mut clocks = self
+            .with_device("sd_host_clock")
+            .into_iter()
+            .map(|b| Ok((b.base(), b.number("settle_ticks")?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let hosts = self.with_device("sd_host");
+        if let Some(&first) = hosts.first() {
+            let mut settles = hosts
+                .iter()
+                .map(|h| h.number("clock_ticks"))
+                .collect::<Result<Vec<_>, _>>()?;
+            settles.dedup();
+            if settles.len() != 1 {
+                return Err("XP4 SD hosts declare different clock settle times".into());
+            }
+            let offset = self.register_offset(first, "clock_control")?;
+            clocks.extend(hosts.iter().map(|h| (h.base() + offset, settles[0])));
+        }
+        clocks.sort_unstable();
+        Ok(clocks)
+    }
+
+    /// The XP4 imaging and still devices, each from the block that owns it.
+    fn xp4_fields(&self, out: &mut Map<String, Value>) -> Result<(), String> {
+        let required = |model: &str| {
+            self.device(model)
+                .ok_or_else(|| format!("XP4 requires a declared {model} block"))
+        };
+        let jpeg = self
+            .with_device("jpeg_codec")
+            .into_iter()
+            .find(|b| !b.id().contains("decoder"))
+            .ok_or("XP4 requires a declared JPEG encoder block")?;
+        let memory_type = self.block(
+            jpeg.field("memory_type_block_id")?
+                .as_str()
+                .unwrap_or_default(),
+        )?;
+        out.insert(
+            "jpeg_encoder".into(),
+            json!({"base": jpeg.base(), "irq": jpeg.interrupt(None),
+            "run_ticks": jpeg.number("run_ticks")?, "memory_type": memory_type.base()}),
+        );
+        // Playback decodes card JPEGs on the decoder beside the encoder.
+        if let Some(decoder) = self
+            .with_device("jpeg_codec")
+            .into_iter()
+            .find(|b| b.id().contains("decoder"))
+        {
+            out.insert(
+                "jpeg_decoder".into(),
+                json!({"base": decoder.base(), "irq": decoder.interrupt(None),
+                "run_ticks": decoder.number("run_ticks")?}),
+            );
+        }
+        // A declared still develop, on the modelled still data path only: the
+        // full-height sensor frame is the scene, RECC develops it through the
+        // firmware's colour pages and RESZ scales the result.
+        let declared = &self.board["xp4_still_develop"];
+        let develop = declared.is_object() && fujimod_emulator_imaging::frame::still_path_real();
+        if develop {
+            out.insert(
+                "imaging_still_scene".into(),
+                json!({"optical_black": declared["optical_black"],
+                "min_lines": declared["min_lines"]}),
+            );
+        }
+        let engines = self
+            .with_device("still_engine")
+            .into_iter()
+            .map(|b| {
+                let engine = b.field("engine")?;
+                let mut row = json!({"engine": engine, "base": b.base(), "irq": b.interrupt(None),
+                "run_ticks": b.number("run_ticks")?});
+                if develop && engine.as_str() == Some("recc") {
+                    if declared["file_site"].is_array() {
+                        row["file_raw_site"] = declared["file_site"].clone();
+                    }
+                    for flag in [
+                        "raw_from_sensor",
+                        "firmware_color",
+                        "firmware_chroma_matrix",
+                        "firmware_luma_bands",
+                        "firmware_lut",
+                        "firmware_tone_gain",
+                        "firmware_shared_stage",
+                        "firmware_absolute_gains",
+                        "firmware_lens_shading",
+                        "firmware_hue_window",
+                    ] {
+                        row[flag] = json!(true);
+                    }
+                }
+                if develop && engine.as_str() == Some("resz") {
+                    row["compute"] = json!(true);
+                    row["lens_distortion"] = json!(true);
+                }
+                Ok(row)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        // A developing RECC owns the shared stage's page (RECC + 0x8000) and
+        // the 3D lookup table's pages (RECC + 0xe000..+0x17000), which are
+        // otherwise plain register storage.
+        if let Some(recc) = engines
+            .iter()
+            .find(|e| develop && e["engine"] == "recc")
+            .and_then(|e| e["base"].as_u64())
+            && let Some(banks) = out.get_mut("register_banks").and_then(Value::as_array_mut)
+        {
+            // The shared stage's page (RECC + 0x8000) and the table pages.
+            for (lo, hi) in [
+                (recc + 0x8000, recc + 0x9000),
+                (recc + 0xe000, recc + 0x17000),
+            ] {
+                let mut kept = Vec::new();
+                for bank in banks.drain(..) {
+                    let (a, b) = (bank[0].as_u64().unwrap_or(0), bank[1].as_u64().unwrap_or(0));
+                    if hi <= a || b <= lo {
+                        kept.push(bank);
+                        continue;
+                    }
+                    if a < lo {
+                        kept.push(json!([a, lo]));
+                    }
+                    if hi < b {
+                        kept.push(json!([hi, b]));
+                    }
+                }
+                *banks = kept;
+            }
+        }
+        out.insert("still_engines".into(), json!(engines));
+        let dsp = required("dsp")?;
+        out.insert(
+            "dsp".into(),
+            json!({"irq": dsp.interrupt(None), "run_ticks": dsp.number("run_ticks")?}),
+        );
+        let face = required("face_detection")?;
+        out.insert(
+            "face_detector".into(),
+            json!({"base": face.base(), "irq": face.interrupt(None),
+            "run_ticks": face.number("run_ticks")?}),
+        );
+        let filter = required("filter_engine")?;
+        let types = self.block(
+            filter
+                .field("memory_types_block_id")?
+                .as_str()
+                .unwrap_or_default(),
+        )?;
+        out.insert(
+            "filter_engine".into(),
+            json!({"base": filter.base(), "memory_types": types.base(),
+            "irq": filter.interrupt(None), "run_ticks": filter.number("run_ticks")?}),
+        );
+        let countdown = required("countdown_timer")?;
+        let routes = countdown
+            .interrupts()
+            .iter()
+            .map(|row| {
+                let channel = row["output"]
+                    .as_str()
+                    .and_then(|n| n.strip_prefix("channel"))
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .ok_or("a countdown output is not a channel")?;
+                Ok((channel, row["line"].clone()))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut channels: Vec<u64> = routes.iter().map(|r| r.0).collect();
+        channels.sort_unstable();
+        if channels != (0..countdown.number("channels")?).collect::<Vec<_>>() {
+            return Err("the countdown timer block must route every channel once".into());
+        }
+        out.insert(
+            "countdown_timers".into(),
+            json!([
+                countdown.base(),
+                routes
+                    .iter()
+                    .map(|(c, l)| json!([c, l]))
+                    .collect::<Vec<_>>()
+            ]),
+        );
+        let usb = required("usb_condition")?;
+        out.insert("usb_condition".into(), json!([usb.base(), false]));
+        Ok(())
+    }
+}
+
+/// Resolve the connector's physical signals, SoC clock and mounted lens.
+fn xp4_lens_link(selection: &ResolvedSelection) -> Result<Option<lens_link::Config>, String> {
+    use fujimod_catalog::{
+        assembly::PeripheralPart,
+        reference::{ConnectionSignal, PartModel},
+        soc::BlockDevice,
+    };
+    let body = &selection.body;
+    let Some(mount) = body
+        .hardware
+        .as_ref()
+        .and_then(|hw| hw.xp4_lens_mount.as_ref())
+    else {
+        return Ok(None);
+    };
+    let block = selection
+        .soc
+        .blocks
+        .iter()
+        .find(|block| block.id == mount.controller_id)
+        .ok_or("XP4 lens mount needs a declared SPI controller")?;
+    let clock = selection
+        .soc
+        .clocks
+        .iter()
+        .find(|clock| Some(&clock.id) == block.clock_id.as_ref())
+        .ok_or("XP4 lens SPI controller needs a declared clock")?;
+    let hz = clock
+        .frequency_hz
+        .ok_or("XP4 lens clock needs a declared frequency")?;
+    if hz == 0 || !hz.is_multiple_of(1_000_000) {
+        return Err("XP4 lens SPI clock needs whole ticks per microsecond".into());
+    }
+    let ticks = |us: u64| {
+        us.checked_mul(hz / 1_000_000)
+            .ok_or("XP4 lens timing overflows")
+    };
+    let part = selection
+        .parts
+        .iter()
+        .find(|part| part.id == mount.lens_part_id)
+        .ok_or("XP4 lens mount needs an installed part")?;
+    let PartModel::Peripheral {
+        interface:
+            PeripheralPart::XMountLens {
+                preset,
+                sense_unpowered,
+                startup_us,
+                busy_us,
+                operation_us,
+            },
+    } = &part.model
+    else {
+        return Err(format!("Part {} is not an X-mount lens", part.id));
+    };
+    let signals = |id: &str| {
+        body.connections
+            .iter()
+            .find(|connection| connection.id == id)
+            .map(|connection| connection.signals.as_slice())
+            .ok_or_else(|| format!("XP4 lens mount refers to missing connection {id}"))
+    };
+    let pad = |id: &str| {
+        let mut pads = signals(id)?.iter().filter_map(|signal| match signal {
+            ConnectionSignal::Gpio {
+                port,
+                pin,
+                active_level,
+            } => Some(lens_link::Signal {
+                port: usize::from(*port),
+                pin: usize::from(*pin),
+                active_high: *active_level,
+            }),
+            _ => None,
+        });
+        match (pads.next(), pads.next()) {
+            (Some(pad), None) => Ok(pad),
+            _ => Err(format!("XP4 lens connection {id} needs one GPIO pad")),
+        }
+    };
+    let ready = pad(&mount.ready_connection_id)?;
+    let mut interrupts = signals(&mount.ready_connection_id)?
+        .iter()
+        .filter_map(|signal| match signal {
+            ConnectionSignal::Interrupt {
+                controller_id,
+                line,
+            } => Some((controller_id, *line)),
+            _ => None,
+        });
+    let (Some((controller_id, line)), None) = (interrupts.next(), interrupts.next()) else {
+        return Err("XP4 lens ready needs one interrupt route".into());
+    };
+    if !selection.soc.blocks.iter().any(|block| {
+        block.id == *controller_id
+            && matches!(block.device, Some(BlockDevice::GicV2 { lines, .. }) if line < lines)
+    }) {
+        return Err("XP4 lens ready interrupt needs a declared GIC input".into());
+    }
+    let [first, second] = &mount.supply_connection_ids;
+    let sense = mount
+        .sense_connection_ids
+        .iter()
+        .map(|id| {
+            pad(id).map(|pad| lens_link::Pad {
+                port: pad.port,
+                pin: pad.pin,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Some(lens_link::Config {
+        base: block.base,
+        detect: pad(&mount.detect_connection_id)?,
+        ready: fujimod_emulator_devices::parts::gpio::InputIrq {
+            port: ready.port,
+            pin: ready.pin,
+            line,
+            active_high: ready.active_high,
+        },
+        supplies: [pad(first)?, pad(second)?],
+        sense,
+        sense_unpowered: sense_unpowered.clone(),
+        timing: fujimod_emulator_xp4_io::lens_link::Timing {
+            ticks_per_ms: hz / 1000,
+            startup_ticks: ticks(*startup_us)?,
+            busy_ticks: ticks(*busy_us)?,
+            min_operation_ticks: ticks(*operation_us)?,
+        },
+        lens: preset.clone(),
+        mounted: mount.mounted,
+        miso_high: mount.miso_high,
+    }))
+}
+
+/// The XP4 board definition of a resolved run, checked against `Definition`: every catalog field, the
+/// boot SRAM as memory, and the caller's firmware-side inputs: each core's
+/// reset registers and the entry labels the firmware image adds.
+pub fn definition(
+    resolved: &ResolvedConfiguration,
+    registers: Vec<Vec<(fujimod_emulator_cpu::Register, u64)>>,
+    image_labels: &[u64],
+) -> Result<Value, String> {
+    let catalog = Catalog::new(resolved)?;
+    let mut fields = catalog.processor_fields()?;
+    fields.extend(catalog.body_fields()?);
+    let mut labels: Vec<u64> =
+        serde_json::from_value(fields["labels"].take()).map_err(|e| e.to_string())?;
+    labels.extend(image_labels);
+    labels.sort_unstable();
+    labels.dedup();
+    fields.insert("labels".into(), json!(labels));
+    let regions: Vec<Value> = fields
+        .remove("boot_sram")
+        .into_iter()
+        .map(|sram| json!({"base": sram[0], "size": sram[1], "permissions": 7}))
+        .collect();
+    fields.insert("memory_regions".into(), json!(regions));
+    if registers.len() != fields["cores"].as_u64().unwrap_or(0) as usize {
+        return Err("XP4 reset registers must name every processor".into());
+    }
+    fields.insert(
+        "initial_registers".into(),
+        serde_json::to_value(registers).map_err(|e| e.to_string())?,
+    );
+    fields.insert("discovery".into(), json!(false));
+    // The definition carries the statistics scene as its JSON text.
+    if let Some(scene) = fields
+        .get_mut("imaging")
+        .and_then(|imaging| imaging.pointer_mut("/3/5"))
+        && !scene.is_string()
+        && !scene.is_null()
+    {
+        *scene = json!(scene.to_string());
+    }
+    let definition = Value::Object(fields);
+    serde_json::from_value::<crate::Definition>(definition.clone())
+        .map_err(|error| format!("XP4 board definition: {error}"))?;
+    Ok(definition)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Full-boot XP4 configurations that cannot build a board yet, and why.
+    /// Each must still fail, so a fix also removes its entry here.
+    const INCOMPLETE: [(&str, &str); 1] = [(
+        "x100v-301-handoff",
+        "XP4 SPI controller and explicit MISO input must be selected together",
+    )];
+
+    /// Every bundled full-boot run configuration of an XP4 body, except
+    /// the incomplete ones, which are checked to fail as recorded.
+    fn xp4_configurations() -> Vec<(&'static str, ResolvedConfiguration)> {
+        use fujimod_catalog_configuration::{RunConfiguration, RunPurpose};
+        let mut configurations = Vec::new();
+        for id in RunConfiguration::bundled_ids() {
+            let resolved =
+                ResolvedConfiguration::bundled(id).unwrap_or_else(|e| panic!("{id}: {e}"));
+            if resolved.reference.soc.id != "xp4"
+                || resolved.configuration.purpose != RunPurpose::RomBoot
+            {
+                continue;
+            }
+            match INCOMPLETE.iter().find(|(incomplete, _)| *incomplete == id) {
+                Some((_, reason)) => {
+                    let built = Catalog::new(&resolved).and_then(|c| c.body_fields());
+                    assert_eq!(built.err().as_deref(), Some(*reason), "{id}");
+                }
+                None => configurations.push((id, resolved)),
+            }
+        }
+        assert!(configurations.iter().any(|(id, _)| *id == "xt4-212"));
+        configurations
+    }
+
+    #[test]
+    fn gfx_bank_commands_replace_only_their_own_words() {
+        let resolved = ResolvedConfiguration::bundled("gfx100s-213-cpu-entry").unwrap();
+        let catalog = Catalog::new(&resolved).unwrap();
+        let words = [0xfff4_9c10u64, 0xfff4_9c20, 0xfff4_9c30];
+        let mut fields = Map::new();
+        catalog.register_storage_fields(&mut fields).unwrap();
+        assert_eq!(fields["bank_command_registers"], json!(words));
+        let ranges = catalog.register_storage().unwrap();
+        for word in words {
+            for byte in word - 1..=word + 4 {
+                let stored = ranges.iter().any(|&(lo, hi)| lo <= byte && byte < hi);
+                assert_eq!(stored, !(word..word + 4).contains(&byte));
+            }
+        }
+        let other = xt3();
+        let mut other_fields = Map::new();
+        other.register_storage_fields(&mut other_fields).unwrap();
+        assert!(!other_fields.contains_key("bank_command_registers"));
+        assert!(
+            other
+                .register_storage()
+                .unwrap()
+                .iter()
+                .any(|&(lo, hi)| lo <= words[0] && hi >= words[2] + 4)
+        );
+    }
+
+    fn xt3() -> Catalog {
+        Catalog::new(&ResolvedConfiguration::bundled("xt3-511").unwrap()).unwrap()
+    }
+
+    /// Writes each configuration's fields to `FUJIMOD_XP4_CATALOG_DIR/<id>.json`
+    /// when set, for comparison with another builder.
+    #[test]
+    fn every_xp4_configuration_builds() {
+        let mut failures = Vec::new();
+        for (id, resolved) in xp4_configurations() {
+            let fields = Catalog::new(&resolved).and_then(|catalog| {
+                let mut fields = catalog.processor_fields()?;
+                fields.extend(catalog.body_fields()?);
+                Ok(fields)
+            });
+            match fields {
+                Ok(fields) => {
+                    if let Ok(dir) = std::env::var("FUJIMOD_XP4_CATALOG_DIR") {
+                        std::fs::write(
+                            format!("{dir}/{id}.json"),
+                            serde_json::to_string_pretty(&fields).unwrap(),
+                        )
+                        .unwrap();
+                    }
+                }
+                Err(error) => failures.push(format!("{id}: {error}")),
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn every_xp4_configuration_is_a_definition() {
+        let failures: Vec<_> = xp4_configurations()
+            .into_iter()
+            .filter_map(|(id, resolved)| {
+                let cores = resolved.reference.soc.processors.len();
+                let registers = vec![vec![(fujimod_emulator_cpu::Register::Pc, 0x40000)]; cores];
+                definition(&resolved, registers, &[0x1000])
+                    .err()
+                    .map(|error| format!("{id}: {error}"))
+            })
+            .collect();
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn gfx_selected_mask_word_uses_only_selected_profile() {
+        let resolved = ResolvedConfiguration::bundled("gfx100s-213-cpu-entry").unwrap();
+        let catalog = Catalog::new(&resolved).unwrap();
+        let blocks = catalog.register_blocks().unwrap();
+        let expected = [0xfff3_00a0u64, 0xfff3_10a0];
+        let mut words: Vec<_> = blocks
+            .iter()
+            .filter(|b| expected.contains(&b["base"].as_u64().unwrap()))
+            .collect();
+        words.sort_by_key(|word| word["base"].as_u64().unwrap());
+        assert_eq!(
+            words
+                .iter()
+                .map(|word| word["base"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        for word in &words {
+            assert_eq!(word["size"], 4);
+            assert_eq!(word["idle"], json!([]));
+            assert_eq!(word["fixed"], json!([]));
+            assert_eq!(word["commands"], json!([]));
+            assert!(word["job"].is_null() && word["frames"].is_null());
+        }
+        let other = xt3().register_blocks().unwrap();
+        assert!(
+            !other
+                .iter()
+                .any(|b| expected.contains(&b["base"].as_u64().unwrap()))
+        );
+        let fallback = catalog.register_storage().unwrap();
+        for address in expected {
+            assert!(
+                !fallback
+                    .iter()
+                    .any(|&(a, b)| a < address + 4 && b > address)
+            );
+        }
+    }
+
+    #[test]
+    fn xt3_processor_fields_come_from_its_blocks() {
+        let mut fields = xt3().processor_fields().unwrap();
+        fields.extend(xt3().body_fields().unwrap());
+        if let Ok(path) = std::env::var("FUJIMOD_XP4_CATALOG_DUMP") {
+            std::fs::write(path, serde_json::to_string_pretty(&fields).unwrap()).unwrap();
+            if let Ok(board) = std::env::var("FUJIMOD_XP4_BOARD_DUMP") {
+                std::fs::write(board, serde_json::to_string_pretty(&xt3().board).unwrap()).unwrap();
+            }
+        }
+        assert_eq!(fields["cores"], 4);
+        assert_eq!(fields["cbar"], 0xffff0000u64);
+        assert_eq!(fields["timer_base"], 0xfff3c300u64);
+        assert_eq!(fields["timer_routes"][0], json!([0, 57]));
+        assert_eq!(fields["storage_irq"], 37);
+        assert_eq!(fields["decompressor"], json!([0xfff79000u64, 128]));
+    }
+
+    /// The X-T4 reads each command dial as two ADC channels; the X-T3 counts
+    /// its dials on countdown timer channels.
+    #[test]
+    fn xt4_command_dials_are_adc_channel_pairs_at_the_declared_rest_samples() {
+        let resolved = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+        assert!(!fields.contains_key("countdown_dials"));
+        assert_eq!(
+            fields["adc_dials"],
+            json!([
+                {"name": "rear_command_dial", "channels": [8, 9], "low": 330, "high": 3620,
+                    "phase_ticks": 1080000, "rest_phase": 0},
+                {"name": "front_command_dial", "channels": [1, 2], "low": 330, "high": 3620,
+                    "phase_ticks": 1080000, "rest_phase": 3},
+            ])
+        );
+        // The declared rest samples sit on the rest phase's side of the two levels,
+        // so the ADC accepts the wiring.
+        let dials: Vec<crate::definition::AdcDial> =
+            serde_json::from_value(fields["adc_dials"].clone()).unwrap();
+        let samples: [u16; 12] = serde_json::from_value(fields["adc"][0].clone()).unwrap();
+        let wiring: Vec<_> = dials
+            .iter()
+            .map(|d| fujimod_emulator_xp4_io::adc::DialWiring {
+                channels: d.channels,
+                low: d.low,
+                high: d.high,
+                phase_ticks: d.phase_ticks,
+                rest_phase: d.rest_phase,
+            })
+            .collect();
+        let adc = fujimod_emulator_xp4_io::adc::Adc::new(samples, 16)
+            .unwrap()
+            .with_dials(&wiring)
+            .unwrap();
+        assert!(adc.dial_input(1).is_some() && adc.dial_input(2).is_none());
+        let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
+        assert!(fields.contains_key("countdown_dials") && !fields.contains_key("adc_dials"));
+    }
+
+    #[test]
+    fn xp4_bodies_take_the_jpeg_decoder_beside_the_encoder() {
+        for id in ["xt3-511", "xt4-212"] {
+            let resolved = ResolvedConfiguration::bundled(id).unwrap();
+            let fields = Catalog::new(&resolved).unwrap().processor_fields().unwrap();
+            assert_eq!(
+                fields["jpeg_decoder"],
+                json!({"base": 0xfffa1000u64, "irq": 136, "run_ticks": 54000}),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn xp4_storage_dma_lists_and_audio_reach_the_board() {
+        let xt4 = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let fields = Catalog::new(&xt4).unwrap().body_fields().unwrap();
+        assert_eq!(
+            fields["storage_dma_audio"],
+            json!({"channels": [4, 7, 8], "bytes_per_second": 384000,
+                "ticks_per_second": 54000000, "irq_at_end": true})
+        );
+        let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
+        assert_eq!(fields["storage_dma_linked"], json!([1]));
+    }
+
+    /// Both X-T3 SD hosts are built, each with its own status interrupt; the
+    /// second slot is empty at power-on until a run puts its slot 2 card in.
+    #[test]
+    fn xt3_builds_both_sd_hosts_with_the_second_slot_empty() {
+        let catalog = xt3();
+        let fields = catalog.body_fields().unwrap();
+        let hosts: Vec<(u64, u64, bool)> = fields["sd_hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|host| {
+                (
+                    host["options"]["base"].as_u64().unwrap(),
+                    host["irq"].as_u64().unwrap(),
+                    host["card_absent"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(hosts, [(0xfffc_4000, 230, false), (0xfffc_8000, 237, true)]);
+        let storage = catalog.register_storage().unwrap();
+        for (base, ..) in hosts {
+            assert!(
+                !storage
+                    .iter()
+                    .any(|&(lo, hi)| lo < base + 0x1000 && hi > base),
+                "{base:#x} is plain register storage"
+            );
+        }
+    }
+
+    #[test]
+    fn xe4_checksum_power_peer_carries_its_declared_wake_alarm() {
+        let resolved = ResolvedConfiguration::bundled("xe4-201-handoff").unwrap();
+        let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+        let peer = &fields["checksum_power_spi"];
+        assert_eq!(peer.as_array().unwrap().len(), 9);
+        assert_eq!(peer[6], json!([]));
+        assert!(peer[8].as_array().unwrap().contains(&json!(37)));
+        assert_eq!(
+            fields["checksum_power_alarm"],
+            json!({"enable": 25, "seconds": 37})
+        );
+    }
+
+    /// A body without a declared alarm keeps the device graph it had before
+    /// alarms existed, so its saved snapshots still match.
+    #[test]
+    fn checksum_power_peers_without_an_alarm_keep_their_definition() {
+        let mut peers = 0;
+        for (id, resolved) in xp4_configurations() {
+            if id == "xe4-201-handoff" {
+                continue;
+            }
+            let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+            if let Some(peer) = fields.get("checksum_power_spi") {
+                peers += 1;
+                assert_eq!(peer.as_array().unwrap().len(), 9, "{id}");
+                assert!(!fields.contains_key("checksum_power_alarm"), "{id}");
+            }
+        }
+        assert!(peers > 0);
+    }
+}

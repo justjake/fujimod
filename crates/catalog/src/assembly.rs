@@ -16,13 +16,48 @@ use crate::provenance::Evidence;
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub struct BodyHardware {
-    /// Named hardware profiles, selected explicitly by a run preset.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// The board: its device list and the controllers, imaging and controls
+    /// it models. A body has one, the same every time it is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "emscripten")),
-        tsify(type = "Record<string, BodyProfile>")
+        tsify(type = "BodyBoard | null")
     )]
-    pub profiles: BTreeMap<String, crate::profiles::BodyProfile>,
+    pub board: Option<crate::profiles::BodyBoard>,
+    /// The reset inputs the board rests at when it powers on: switch and pad
+    /// levels, battery and control ADC levels and the companion parts' replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "Record<string, unknown> | null")
+    )]
+    pub reset_inputs: Option<fujimod_catalog_run_inputs::HardwareReset>,
+    /// The processor's resting startup inputs: pad, ADC, power and serial
+    /// levels by block and part. Cable and card state here is the resting one;
+    /// a camera description connects or inserts them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "RunInputs | null")
+    )]
+    pub inputs: Option<fujimod_catalog_run_inputs::RunInputs>,
+    /// Per-byte times of the control buses; none is measured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bus_byte_times: Vec<fujimod_catalog_run_inputs::RunBusByteTime>,
+    /// Serial blocks emulated with the polled transport in place of their full model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub polled_serial_blocks: Vec<String>,
+    /// Imaging input blocks whose word 15 reports idle while their run bit is
+    /// clear: an inferred stand-in the recording task waits for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub idle_status_blocks: Vec<String>,
+    /// Serial blocks whose companion interrupt line is unknown and never
+    /// observed (no pending-register read); a raised interrupt reaches no input.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unobserved_interrupt_blocks: Vec<String>,
+    /// SD clock dividers the stock driver programs; a faster clock than its step refuses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sd_clock_steps: Vec<fujimod_catalog_run_inputs::RunSdClockSteps>,
     /// Serial endpoints and their processor-side connections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub serial_attachments: Vec<SerialAttachment>,
@@ -35,9 +70,38 @@ pub struct BodyHardware {
     /// Body connections carrying thermal sensor voltages.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thermal_connection_ids: Vec<String>,
+    /// The lens mount's serial controller, connector pads and mounted lens, when the body has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens_mount: Option<LensMount>,
+    /// An XP4 SPI controller, its lens connector and its pad-to-GIC ready route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_lens_mount: Option<Xp4LensMount>,
+    /// The sensor-shift stage, its position sensor's capture channel and its coil drive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stabilizer: Option<StabilizerMount>,
     /// Addresses the firmware reads to drain the bus past this body's DRAM map.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bus_drain: Vec<BusDrain>,
+    /// Removable-card slots wired to SoC card hosts and their contacts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub card_slots: Vec<CardSlotWiring>,
+}
+
+/// A removable-card slot on one SoC card host: the contacts the host's slot drives.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct CardSlotWiring {
+    /// SoC card-host block the slot belongs to.
+    pub controller_id: String,
+    /// Connection whose one GPIO pad is at its active level while a card is inserted.
+    pub detect_connection_id: String,
 }
 
 /// One discarded read the firmware issues to drain its write buffers: the
@@ -80,6 +144,92 @@ pub struct SerialAttachment {
     /// Connection selecting the endpoint, when declared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub select_connection_id: Option<String>,
+    /// Connection whose one GPIO pad, at its active level, switches the endpoint from its
+    /// register protocol to programming its own flash, when the endpoint has that mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub programming_mode_connection_id: Option<String>,
+    /// Size in bytes of the endpoint's own flash that programming mode erases and writes;
+    /// declared exactly when `programming_mode_connection_id` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub programming_flash_bytes: Option<u64>,
+}
+
+/// An interchangeable-lens mount: its serial controller and connector pads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct LensMount {
+    /// SoC serial controller carrying lens commands.
+    pub controller_id: String,
+    /// Connection whose pad reads low while a lens is attached.
+    pub detect_connection_id: String,
+    /// Connections whose pads read the lens-type pattern before power.
+    pub sense_connection_ids: [String; 3],
+    /// Connections driving the lens supplies, in power-up order.
+    pub supply_connection_ids: [String; 2],
+    /// Connection whose pad the lens pulls low while busy.
+    pub ready_connection_id: String,
+    /// Pad function that routes the ready pad to its interrupt lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_function: Option<u32>,
+    /// Interrupt line raised when ready falls.
+    pub ready_low_line: u32,
+    /// Interrupt line raised when ready rises.
+    pub ready_high_line: u32,
+    /// Lens mounted on the body, when one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens_part_id: Option<String>,
+}
+
+/// An XP4 X-mount connector, with ready wired through its GPIO bank.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct Xp4LensMount {
+    /// SoC SPI controller carrying X-mount commands.
+    pub controller_id: String,
+    pub detect_connection_id: String,
+    pub sense_connection_ids: Vec<String>,
+    pub supply_connection_ids: [String; 2],
+    /// Connection carrying the ready GPIO pad and its GIC interrupt.
+    pub ready_connection_id: String,
+    pub lens_part_id: String,
+    pub mounted: bool,
+    /// MISO level when the lens is not driving the bus.
+    pub miso_high: bool,
+}
+
+/// How a sensor-shift stage is wired: its position sensor and its coil drive.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct StabilizerMount {
+    /// Installed stage part.
+    pub part_id: String,
+    /// Input-capture block reading the stage's position sensor.
+    pub capture_block_id: String,
+    /// Capture channel of that block.
+    pub capture_channel: u8,
+    /// Extended-timer general channels whose PWM drives each axis's coil.
+    pub drive_channels: [u8; 3],
 }
 
 /// A declared electrical feedback connection between GPIO pads.
@@ -97,16 +247,67 @@ pub struct GpioFeedback {
     pub output_connection_id: String,
     /// Body connection exposing the input pad.
     pub input_connection_id: String,
+    /// Time from the output rising to the input reading high, when the far end answers late.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rise_ns: Option<u64>,
+    /// Whether the far end holds the input high once it has answered, whatever the output does later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub latch_high: bool,
 }
 
 impl BodyHardware {
     /// Validate installed parts and all physical connection identities.
     pub fn validate(&self, body: &crate::reference::Body) -> Result<(), String> {
-        for (id, profile) in &self.profiles {
-            fujimod_catalog_identity::validate_id(id)?;
-            if let Some(graph) = &profile.graph {
+        if let Some(board) = &self.board {
+            if let Some(graph) = &board.graph {
                 graph.validate()?;
             }
+            for (id, inputs) in &board.native_device_inputs {
+                fujimod_catalog_identity::validate_id(id)?;
+                inputs.validate()?;
+            }
+        }
+        if let Some(inputs) = &self.inputs {
+            inputs.validate()?;
+            if let fujimod_catalog_run_inputs::RunInputs::Exr2(inputs) = inputs
+                && (inputs.settings.is_some()
+                    || inputs.first_start.is_some()
+                    || inputs.usb.connected
+                    || inputs.card.present)
+            {
+                return Err(format!(
+                    "body {} resting inputs declare settings, a first start, a connected cable \
+                     or an inserted card; those belong to the camera description",
+                    body.id
+                ));
+            }
+        }
+        if let Some(linked) = self
+            .reset_inputs
+            .as_ref()
+            .and_then(|reset| reset.xp4_storage_dma_linked.as_ref())
+        {
+            linked
+                .validate()
+                .map_err(|error| format!("body {}: {error}", body.id))?;
+        }
+        if let Some(audio) = self
+            .reset_inputs
+            .as_ref()
+            .and_then(|reset| reset.xp4_storage_dma_audio.as_ref())
+        {
+            audio
+                .validate()
+                .map_err(|error| format!("body {}: {error}", body.id))?;
+        }
+        if let Some(develop) = self
+            .reset_inputs
+            .as_ref()
+            .and_then(|reset| reset.xp4_still_develop.as_ref())
+        {
+            develop
+                .validate()
+                .map_err(|error| format!("body {}: {error}", body.id))?;
         }
         let connection = |id: &str| {
             body.connections
@@ -131,6 +332,71 @@ impl BodyHardware {
             if let Some(id) = &attachment.select_connection_id {
                 connection(id)?;
             }
+            match (
+                &attachment.programming_mode_connection_id,
+                attachment.programming_flash_bytes,
+            ) {
+                (None, None) => {}
+                (Some(id), Some(bytes)) if bytes > 0 => connection(id)?,
+                _ => {
+                    return Err(format!(
+                        "body {} serial attachment {} declares programming mode without both a \
+                         mode connection and a nonzero flash size",
+                        body.id, attachment.part_id
+                    ));
+                }
+            }
+        }
+        let mut slot_controllers = std::collections::BTreeSet::new();
+        for slot in &self.card_slots {
+            fujimod_catalog_identity::validate_id(&slot.controller_id)?;
+            if !slot_controllers.insert(slot.controller_id.as_str()) {
+                return Err(format!(
+                    "body {} declares two card slots on {}",
+                    body.id, slot.controller_id
+                ));
+            }
+            connection(&slot.detect_connection_id)?;
+        }
+        if let Some(mount) = &self.lens_mount {
+            for id in std::iter::once(&mount.detect_connection_id)
+                .chain(&mount.sense_connection_ids)
+                .chain(&mount.supply_connection_ids)
+                .chain(std::iter::once(&mount.ready_connection_id))
+            {
+                connection(id)?;
+            }
+            if let Some(lens) = &mount.lens_part_id
+                && !body.parts.contains(lens)
+            {
+                return Err(format!(
+                    "body {} mounts an uninstalled lens {lens}",
+                    body.id
+                ));
+            }
+        }
+        if let Some(mount) = &self.xp4_lens_mount {
+            for id in std::iter::once(&mount.detect_connection_id)
+                .chain(&mount.sense_connection_ids)
+                .chain(&mount.supply_connection_ids)
+                .chain(std::iter::once(&mount.ready_connection_id))
+            {
+                connection(id)?;
+            }
+            if !body.parts.contains(&mount.lens_part_id) {
+                return Err(format!(
+                    "body {} mounts an uninstalled lens {}",
+                    body.id, mount.lens_part_id
+                ));
+            }
+        }
+        if let Some(stage) = &self.stabilizer
+            && !body.parts.contains(&stage.part_id)
+        {
+            return Err(format!(
+                "body {} wires an uninstalled stabilizer {}",
+                body.id, stage.part_id
+            ));
         }
         for feedback in &self.gpio_feedback {
             connection(&feedback.output_connection_id)?;
@@ -182,12 +448,61 @@ pub enum PeripheralPart {
     AudioSerialOutput,
     /// Imaging serial output endpoint.
     ImagingSerialOutput,
-    /// Image sensor whose serial register selects the readout gate.
-    ImagingSensor {
-        /// Sensor register controlling readout.
-        read_gate_register: u16,
-        /// Bits enabling the readout gate.
-        read_gate_mask: u8,
+    /// Image sensor programmed through eight-byte register command packets, streaming to the
+    /// processor's image receiver. Every field is a fact of the sensor chip.
+    ImageSensor {
+        /// Register bits that must be set before the sensor answers a register read; absent,
+        /// reads are not gated.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_gate: Option<SensorRegisterBits>,
+        /// Register bits that hold the sensor in standby: it streams once it has been
+        /// programmed and these bits are clear. They are set at reset. Absent, the sensor
+        /// streams once programmed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        standby_gate: Option<SensorRegisterBits>,
+        /// A readout whose frame length follows the sensor's frame-length register, when
+        /// decoded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fast_readout: Option<SensorFastReadout>,
+        /// How these facts were established.
+        basis: String,
+    },
+    /// Full-duplex framed peer whose frame repeats the last command frame it received.
+    FramedCommandPeer {
+        /// Frame the peer sends before its first command.
+        initial_frame: u32,
+    },
+    /// Sensor-shift stage with a position sensor and voice-coil drive.
+    StabilizerStage {
+        /// Delay from the segment-end word to the latched capture.
+        latency_ns: u64,
+        /// Raw sample of each axis at stage position zero.
+        center: [u16; 3],
+        /// Stage position of each axis at rest, in raw counts from center.
+        rest: [i32; 3],
+        /// First-order lag of the stage: position moves by (command - position) >> lag_shift.
+        lag_shift: u8,
+        /// Displacement (raw counts) per PWM count of drive, per axis.
+        drive_gain: [i32; 3],
+    },
+    /// Display panel programmed over a chip-selected serial port.
+    DisplayPanelSerial,
+    /// HDMI output connector of the body, driven by the processor's HDMI transmitter. A sink
+    /// plugged into it (a run input) drives hot plug and answers EDID and SCDC reads over DDC;
+    /// a body without this part has no sink to present.
+    HdmiConnector,
+    /// Interchangeable X-mount lens on a body's lens mount.
+    XMountLens {
+        /// Emulated lens preset.
+        preset: String,
+        /// Lens-type pattern the sense pads read before power.
+        sense_unpowered: Vec<bool>,
+        /// From both supplies high until the lens pulls ready low.
+        startup_us: u64,
+        /// From then until the lens releases ready high.
+        busy_us: u64,
+        /// Shortest ready-low pulse for a focus or aperture request.
+        operation_us: u64,
     },
     /// Power-controller register protocol.
     PowerController {
@@ -207,6 +522,32 @@ pub enum PeripheralPart {
     BisConfigurationRegisters,
     /// LSM6DS configuration-register protocol.
     Lsm6dsConfigurationRegisters,
+    /// Serial register file addressed by a command word, of unknown function.
+    SerialCommandRegisters {
+        /// Word width, 8 or 16 bits.
+        bits: u8,
+        /// Motorola SPI mode 0..3.
+        mode: u8,
+        /// Command bits that mark a read, when the command word encodes one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_flag: Option<u16>,
+        /// Data words one transaction carries at most, when bounded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        data_words: Option<u16>,
+        /// MISO level while the part is written.
+        miso_high: bool,
+    },
+    /// Serial device not yet identified: it accepts every frame and answers a fixed level.
+    UnidentifiedSerialDevice {
+        /// MISO level it answers.
+        miso_high: bool,
+    },
+    /// Battery fuel gauge on a control bus.
+    FuelGauge,
+    /// TMD2772 ambient-light and proximity sensor on a control bus.
+    Tmd2772Proximity,
+    /// Control-bus device of unknown function whose registers read back their last write.
+    RetainedRegisters,
     /// Lens image-stabilizer command and status protocol.
     Stabilizer {
         /// Supported command encodings.
@@ -264,6 +605,40 @@ pub enum PeripheralPart {
         #[serde(skip_serializing_if = "Option::is_none")]
         spare_bytes: Option<u64>,
     },
+}
+
+/// Bits of one image-sensor register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct SensorRegisterBits {
+    /// Sensor register address.
+    pub register: u16,
+    /// Bits of that register; nonzero.
+    pub mask: u8,
+}
+
+/// An image-sensor readout of decoded line length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct SensorFastReadout {
+    /// Value of sensor register 0x01 that selects the readout.
+    pub readout: u8,
+    /// Length of one line of that readout.
+    pub line_ns: u64,
 }
 
 /// One register range a power controller answers.

@@ -26,6 +26,8 @@ pub struct NandSession {
 pub struct NandStorage {
     die: Nand,
     pub session: NandSession,
+    /// Main-area pages to refresh in a linear aperture shadow.
+    dirty: std::collections::BTreeSet<u64>,
 }
 
 impl NandStorage {
@@ -47,7 +49,13 @@ impl NandStorage {
         Ok(Self {
             die,
             session: NandSession::default(),
+            dirty: Default::default(),
         })
+    }
+
+    /// Indices of the main-area pages changed since the previous call.
+    pub fn take_dirty_pages(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.dirty).into_iter().collect()
     }
 
     /// Declared initial main-area bytes, placed over the base image before the guest has
@@ -60,6 +68,21 @@ impl NandStorage {
             }],
             std::collections::BTreeMap::new(),
         )?;
+        if !bytes.is_empty() {
+            self.dirty
+                .extend(offset / PAGE as u64..=(offset + bytes.len() as u64 - 1) / PAGE as u64);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn overlay_seed(&mut self, offset: u64, bytes: Vec<u8>) -> Result<(), String> {
+        let end = offset + bytes.len() as u64;
+        self.die = self.die.overlay_input(Overlay {
+            offset,
+            bytes: Arc::from(bytes),
+        })?;
+        self.dirty
+            .extend(offset / PAGE as u64..=(end - 1) / PAGE as u64);
         Ok(())
     }
 
@@ -81,6 +104,7 @@ impl NandStorage {
             return Err("serial NAND program without WEL".into());
         }
         self.die.program(row, bytes, spare)?;
+        self.dirty.insert(u64::from(row));
         self.session.write_enable = false;
         Ok(())
     }
@@ -117,6 +141,8 @@ impl NandStorage {
             return Err("serial NAND erase without WEL".into());
         }
         self.die.erase(first_row)?;
+        self.dirty
+            .extend((first_row..first_row + PAGES_PER_BLOCK).map(u64::from));
         self.session.write_enable = false;
         Ok(())
     }
@@ -133,11 +159,28 @@ mod tests {
     }
 
     #[test]
+    fn aperture_shadow_refreshes_seeded_programmed_and_erased_pages() {
+        let mut storage = NandStorage::new(vec![0xff; 2 * PAGE]).unwrap();
+        storage.seed_bytes(PAGE as u64, &[0xaa]).unwrap();
+        assert_eq!(storage.take_dirty_pages(), [1]);
+        assert!(storage.take_dirty_pages().is_empty());
+        storage.session.write_enable = true;
+        storage.program_page(0, &[0; PAGE], &[0xff; SPARE]).unwrap();
+        assert_eq!(storage.take_dirty_pages(), [0]);
+        storage.session.write_enable = true;
+        storage.erase_block(0).unwrap();
+        assert_eq!(storage.take_dirty_pages().len(), PAGES_PER_BLOCK as usize);
+    }
+
+    #[test]
     fn seeded_bytes_read_back_over_the_base_and_the_erased_tail() {
         let storage = storage(vec![0xa5; PAGE + 2]);
         let mut die = storage.lock().unwrap();
         die.seed_bytes(PAGE as u64 - 1, &[1, 2, 3]).unwrap();
-        assert_eq!(die.read(PAGE as u64 - 2, 6).unwrap(), [0xa5, 1, 2, 3, 0xff, 0xff]);
+        assert_eq!(
+            die.read(PAGE as u64 - 2, 6).unwrap(),
+            [0xa5, 1, 2, 3, 0xff, 0xff]
+        );
         die.seed_bytes(0x40000, &[9]).unwrap();
         assert_eq!(die.read(0x40000, 2).unwrap(), [9, 0xff]);
         // A seed over a seed is refused, and so is one past the medium.

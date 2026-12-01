@@ -105,6 +105,9 @@ def resolve(repository: Repository, paths: list[str]) -> None:
     save_conflicts(repository, conflicts)
 
 
+NULL_MODE = "000000"
+
+
 def entry(repository: Repository, tree: str, path: str) -> tuple[str, str] | None:
     """(mode, object) of a path in a commit, or None when absent."""
     line = repository.output("ls-tree", "-z", tree, "--", path).rstrip("\0")
@@ -113,6 +116,38 @@ def entry(repository: Repository, tree: str, path: str) -> tuple[str, str] | Non
     meta, _ = line.split("\t", 1)
     mode, _, obj = meta.split()
     return mode, obj
+
+
+def diff_entries(
+    repository: Repository, old_tree: str, new_tree: str
+) -> dict[str, tuple[tuple[str, str] | None, tuple[str, str] | None]]:
+    """Changed paths between two trees -> ``(old, new)`` ``(mode, object)`` pairs in one git call."""
+    raw = repository.git(
+        "diff-tree",
+        "-r",
+        "--raw",
+        "--no-renames",
+        "--no-abbrev",
+        "-z",
+        old_tree,
+        new_tree,
+    ).stdout
+    if not raw:
+        return {}
+    tokens = raw.rstrip("\0").split("\0")
+    if len(tokens) % 2:
+        raise Failure(
+            f"unexpected diff-tree output between {old_tree[:10]} and {new_tree[:10]}"
+        )
+    out: dict[str, tuple[tuple[str, str] | None, tuple[str, str] | None]] = {}
+    for index in range(0, len(tokens), 2):
+        meta = tokens[index].lstrip(":").split()
+        path = tokens[index + 1]
+        old_mode, new_mode, old_oid, new_oid = meta[0], meta[1], meta[2], meta[3]
+        old = None if old_mode == NULL_MODE else (old_mode, old_oid)
+        new = None if new_mode == NULL_MODE else (new_mode, new_oid)
+        out[path] = (old, new)
+    return out
 
 
 def blob(repository: Repository, obj: str) -> bytes:
@@ -186,7 +221,10 @@ def sync(repository: Repository) -> Result:
 def fetch(repository: Repository, name: str) -> str | None:
     """Origin's commit for branch ``name``, or None when origin has no such branch."""
     fetched = repository.git(
-        "fetch", "-q", "origin", f"+refs/heads/{name}:refs/remotes/origin/{name}",
+        "fetch",
+        "-q",
+        "origin",
+        f"+refs/heads/{name}:refs/remotes/origin/{name}",
         check=False,
     )
     if fetched.returncode:
@@ -246,13 +284,21 @@ def replay(
     kept = dropped = 0
     cache: dict[tuple[str, str], str | None] = {}
     for commit in commits:
-        parents = repository.output("rev-list", "--parents", "-n", "1", commit).split()[1:]
+        parents = repository.output("rev-list", "--parents", "-n", "1", commit).split()[
+            1:
+        ]
         if len(parents) != 1:
             raise Failure(f"{commit[:10]} is a merge; rebase it by hand")
         moved = moved_pins(repository, commit, parents[0], cache, pin_maps)
         merged = repository.git(
-            "merge-tree", "--write-tree", "--name-only", "--no-messages",
-            f"--merge-base={parents[0]}", head, commit, check=False,
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            f"--merge-base={parents[0]}",
+            head,
+            commit,
+            check=False,
         )
         lines = merged.stdout.strip().splitlines()
         if merged.returncode:
@@ -317,23 +363,48 @@ def rebased_pin(
     if key in cache:
         return cache[key]
     found = None
-    if submodule.git("cat-file", "-e", f"{pinned}^{{commit}}", check=False).returncode == 0:
-        if submodule.git(
+    if submodule.git("cat-file", "-e", f"{pinned}^{{commit}}", check=False).returncode:
+        # A pin from a merged and deleted branch: fetch it to find its twin.
+        submodule.git("fetch", "-q", "origin", pinned, check=False)
+    if (
+        submodule.git("cat-file", "-e", f"{pinned}^{{commit}}", check=False).returncode
+        == 0
+        and submodule.git(
             "merge-base", "--is-ancestor", pinned, "HEAD", check=False
-        ).returncode == 0:
-            found = pinned
+        ).returncode
+        == 0
+    ):
+        found = pinned
     if found is None:
         wanted = patch_id(submodule, pinned)
         if wanted is not None:
             subject = submodule.output("log", "-1", "--format=%s", pinned)
             candidates = submodule.git(
-                "log", "--format=%H", "--fixed-strings", "--grep", subject, "HEAD",
+                "log",
+                "--format=%H",
+                "--fixed-strings",
+                "--grep",
+                subject,
+                "HEAD",
                 check=False,
             ).stdout.split()
             for candidate in candidates:
                 if patch_id(submodule, candidate) == wanted:
                     found = candidate
                     break
+            if found is None:
+                # A replay that resolved a conflict changes the patch id but
+                # keeps the subject, author and author time.
+                identity = "%an%x00%ae%x00%at%x00%s"
+                original = submodule.output("log", "-1", f"--format={identity}", pinned)
+                twins = [
+                    candidate
+                    for candidate in candidates
+                    if submodule.output("log", "-1", f"--format={identity}", candidate)
+                    == original
+                ]
+                if len(twins) == 1:
+                    found = twins[0]
     cache[key] = found
     return found
 
@@ -353,12 +424,12 @@ def moved_pins(
     alone.
     """
     targets: dict[str, str] = {}
-    for path in repository.names("diff", "--no-renames", parent, commit):
-        old = entry(repository, parent, path)
-        new = entry(repository, commit, path)
+    for path, (old, new) in diff_entries(repository, parent, commit).items():
         if (
-            old is None or new is None
-            or old[0] != GITLINK or new[0] != GITLINK
+            old is None
+            or new is None
+            or old[0] != GITLINK
+            or new[0] != GITLINK
             or old[1] == new[1]
         ):
             continue
@@ -368,9 +439,7 @@ def moved_pins(
         submodule = Repository(root)
         if submodule.git("symbolic-ref", "-q", "HEAD", check=False).returncode:
             continue
-        target = rebased_pin(
-            submodule, new[1], cache, (pin_maps or {}).get(path)
-        )
+        target = rebased_pin(submodule, new[1], cache, (pin_maps or {}).get(path))
         if target is None:
             raise Failure(
                 f"{commit[:10]} pins {path} at {new[1]}, but no commit on its branch "
@@ -381,17 +450,18 @@ def moved_pins(
     return targets
 
 
-def tree_with_pins(
-    repository: Repository, tree: str, pins: dict[str, str]
-) -> str:
+def tree_with_pins(repository: Repository, tree: str, pins: dict[str, str]) -> str:
     """``tree`` with submodule gitlinks replaced, edited in a private index."""
     with tempfile.TemporaryDirectory(prefix="fujimod-rebase-index-") as scratch:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(scratch, "index")))
         repository.git("read-tree", tree, env=env)
         for path, pinned in pins.items():
             repository.git(
-                "update-index", "--add", "--cacheinfo",
-                f"{GITLINK},{pinned},{path}", env=env,
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                f"{GITLINK},{pinned},{path}",
+                env=env,
             )
         return repository.git("write-tree", env=env).stdout.strip()
 
@@ -436,9 +506,7 @@ def resolve_pinned_submodules(
             # The commit leaves this pin alone, so the new base's pin stands.
             continue
         submodule = Repository(Path(repository.root, path))
-        target = rebased_pin(
-            submodule, new[1], cache, (pin_maps or {}).get(path)
-        )
+        target = rebased_pin(submodule, new[1], cache, (pin_maps or {}).get(path))
         if target is None:
             raise Failure(
                 f"{commit[:10]} pins {path} at {new[1]}, but no commit on its branch "
@@ -517,25 +585,23 @@ def rebase(
 def advance(repository: Repository, ref: str, current: str, remote: str) -> Result:
     # Compare files on disk with the current commit, not with stale index entries.
     repository.reset_index()
-    changed = repository.names("diff", "--no-renames", current, remote)
+    entries = diff_entries(repository, current, remote)
+    changed = list(entries)
     edited = set(repository.names("diff", "--no-renames", current)).intersection(
         changed
     )
     # Untracked files where origin adds a path.
     present = {
         path
-        for path in changed
-        if entry(repository, current, path) is None
-        and Path(repository.root, path).exists()
+        for path, (old, _new) in entries.items()
+        if old is None and Path(repository.root, path).exists()
     }
     conflicts = load_conflicts(repository)
     result = Result(remote)
     clean_present: list[str] = []
     clean_deleted: list[str] = []
 
-    for path in changed:
-        old = entry(repository, current, path)
-        new = entry(repository, remote, path)
+    for path, (old, new) in entries.items():
         if GITLINK in (old or ("",))[0] or GITLINK in (new or ("",))[0]:
             follow_pin(repository, path, old, new)
             continue
@@ -736,7 +802,9 @@ def rebase_and_report(
     rebased = rebase(repository, base, pin_maps)
     report(rebased.moved)
     if rebased.replayed or rebased.dropped:
-        dropped = f", dropped {rebased.dropped} it already has" if rebased.dropped else ""
+        dropped = (
+            f", dropped {rebased.dropped} it already has" if rebased.dropped else ""
+        )
         print(f"sync: replayed {rebased.replayed} commits onto origin/{base}{dropped}")
     print(
         f"sync: at {rebased.head[:10]}"

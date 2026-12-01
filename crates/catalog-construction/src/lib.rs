@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod parts;
+pub use parts::*;
+
 /// An explicitly empty device-reference set.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -149,16 +152,56 @@ pub struct Hardware {
     pub parts: Parts,
 }
 
-/// Declared module facts.
+/// One status frame a register write selects.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConstructionModule"))]
-pub struct Module {
-    /// Declared firmware bytes.
-    pub firmware_bytes: u64,
-    /// Declared protocol.
-    pub protocol: String,
+#[cfg_attr(feature = "schema", schemars(rename = "ConstructionStatusTransition"))]
+pub struct StatusTransition {
+    /// Register whose write selects the frame.
+    pub register: u64,
+    /// Data byte the write carries.
+    pub data: u64,
+    /// Status frame the write selects.
+    pub frame: [u64; 2],
+}
+
+/// One register-byte endpoint with declared status replies.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ConstructionStatusRegisters"))]
+pub struct StatusRegisters {
+    /// Seven-bit endpoint address.
+    pub address: u64,
+    /// Registers the endpoint accepts writes to.
+    pub writable_registers: Vec<u64>,
+    /// Status frame before any transition selects another.
+    pub status: [u64; 2],
+    /// Writes that select a different status frame.
+    pub transitions: Vec<StatusTransition>,
+}
+
+/// One command-register endpoint with its declared prefix and register frames.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ConstructionCommandRegisters"))]
+pub struct CommandRegisters {
+    /// Seven-bit endpoint address.
+    pub address: u64,
+    /// Commands that open a register transaction.
+    pub commands: Vec<u64>,
+    /// Bits of the prefix byte that select this endpoint's command bank.
+    pub prefix_mask: u64,
+    /// Value the prefix bits must carry.
+    pub prefix_value: u64,
+    /// Register address bits carried by each data byte.
+    pub register_mask: u64,
+    /// Registers that accept writes and the mask each write keeps.
+    pub write_masks: Vec<Vec<u64>>,
+    /// Read frames keyed by the register that selects them.
+    pub read_frames: Vec<(u64, Vec<u64>)>,
 }
 
 /// Declared focus facts.
@@ -173,126 +216,6 @@ pub struct Focus {
     pub output: String,
     /// Declared steps per mm.
     pub steps_per_mm: f64,
-}
-
-/// Declared optics facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConstructionOptics"))]
-pub struct Optics {
-    /// Declared output.
-    pub output: String,
-    /// Declared positions.
-    pub positions: Vec<Vec<f64>>,
-}
-
-/// Declared counters facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConstructionCounters"))]
-pub struct Counters {
-    /// Declared channel.
-    pub channel: u64,
-    /// Declared divider.
-    pub divider: u64,
-}
-
-/// Declared home facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConstructionHome"))]
-pub struct Home {
-    /// Declared pin.
-    pub pin: Pin,
-    /// Declared side.
-    pub side: String,
-    /// Declared threshold.
-    pub threshold: u64,
-}
-
-/// Declared motors facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConstructionMotors"))]
-pub struct Motors {
-    /// Declared counters.
-    pub counters: Vec<Counters>,
-    /// Declared home.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<Home>,
-    /// Declared initial position.
-    pub initial_position: u64,
-    /// Declared settle ticks.
-    pub settle_ticks: u64,
-    /// Declared ticks per step.
-    pub ticks_per_step: u64,
-    /// Declared travel limits.
-    pub travel_limits: Vec<i64>,
-}
-
-/// Declared lensunit options facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConstructionLensunitOptions"))]
-pub struct LensunitOptions {
-    /// Declared encoder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub encoder: Option<String>,
-    /// Declared motors.
-    pub motors: Vec<Motors>,
-    /// Declared protocol.
-    pub protocol: Protocol,
-    /// Declared zoom.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub zoom: Option<String>,
-}
-
-/// Declared panel options facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConstructionPanelOptions"))]
-pub struct PanelOptions {
-    /// Declared used mask.
-    pub used_mask: u64,
-}
-
-/// Declared options clock facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConstructionOptionsClock"))]
-pub struct OptionsClock {
-    /// Declared maximum seconds.
-    pub maximum_seconds: u64,
-    /// Declared registers.
-    pub registers: Vec<u64>,
-    /// Declared started.
-    pub started: u64,
-    /// Declared ticks per second.
-    pub ticks_per_second: u64,
-}
-
-/// Declared registers options facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConstructionRegistersOptions"))]
-pub struct RegistersOptions {
-    /// Declared clock.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clock: Option<OptionsClock>,
-    /// Declared readable.
-    pub readable: bool,
-    /// Declared registers.
-    pub registers: Vec<Vec<u64>>,
-    /// Declared status registers.
-    pub status_registers: Vec<u64>,
 }
 
 /// Declared transports facts.
@@ -335,7 +258,7 @@ pub struct RoutesOptions {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "ConstructionRoutes"))]
 pub struct Routes {
-    /// Declared endpoint.
+    /// The part on the route.
     pub endpoint: Endpoint,
     /// Declared gpio.
     pub gpio: String,
@@ -386,6 +309,16 @@ pub struct ConstructionProfile {
     pub wires: BTreeMap<String, Wire>,
 }
 
+/// One serial audio transmitter sink's declared connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ConstructionSerialAudioSink"))]
+pub struct SerialAudioSink {
+    /// Declared connection state.
+    pub connected: bool,
+}
+
 /// Closed Parts implementation and its hardware connections.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -396,11 +329,12 @@ pub enum Parts {
     #[serde(rename = "primary")]
     Primary {
         /// commands.
-        commands: Vec<String>,
+        commands: Vec<CommandRegisters>,
         /// heartbeat register.
         heartbeat_register: u64,
         /// prefix address.
-        prefix_address: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prefix_address: Option<u64>,
         /// prefix high.
         prefix_high: u64,
         /// sensor address.
@@ -410,17 +344,19 @@ pub enum Parts {
         /// stationary.
         stationary: bool,
         /// status.
-        status: Vec<String>,
+        status: Vec<StatusRegisters>,
         /// topology.
         topology: Vec<u64>,
         /// touch.
-        touch: Touch,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        touch: Option<Touch>,
     },
     /// secondary hardware.
     #[serde(rename = "secondary")]
     Secondary {
         /// connected.
-        connected: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connected: Option<bool>,
         /// pwic address.
         pwic_address: u64,
         /// pwic masks.
@@ -441,7 +377,26 @@ pub enum Parts {
         register_values: Vec<Vec<u64>>,
         /// topology.
         topology: Vec<u64>,
+        /// Further register chips on the bus.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        extra_registers: Vec<ExtraRegisters>,
     },
+}
+
+/// A further register chip on a secondary control bus.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ConstructionExtraRegisters"))]
+pub struct ExtraRegisters {
+    /// Bus address.
+    pub address: u64,
+    /// Transfer modes it answers.
+    pub modes: Vec<u64>,
+    /// Register values as `[register, value]`.
+    pub values: Vec<Vec<u64>>,
+    /// Writable bits as `[register, mask]`.
+    pub masks: Vec<Vec<u64>>,
 }
 
 /// Closed Clock implementation and its hardware connections.
@@ -450,6 +405,9 @@ pub enum Parts {
 #[serde(tag = "kind", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "ConstructionClock"))]
 pub enum Clock {
+    /// fixed hardware.
+    #[serde(rename = "fixed")]
+    Fixed,
     /// encoder_stages hardware.
     #[serde(rename = "encoder_stages")]
     EncoderStages {
@@ -480,41 +438,33 @@ pub enum Protocol {
         /// stop response.
         stop_response: String,
     },
+    /// Mixed-width frames at a fixed period.
+    #[serde(rename = "mixed_width")]
+    MixedWidth {
+        /// Ticks per frame.
+        period_ticks: u64,
+    },
+    /// Three-byte frames on a divided clock.
+    #[serde(rename = "three_byte")]
+    ThreeByte {
+        /// Serial clock.
+        clock: SerialClock,
+    },
 }
 
-/// Closed Endpoint implementation and its hardware connections.
+/// A lens serial clock.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ConstructionEndpoint"))]
-pub enum Endpoint {
-    /// lens-unit hardware.
-    #[serde(rename = "lens-unit")]
-    LensUnit {
-        /// completion.
-        completion: Vec<Irqs>,
-        /// focus.
-        focus: Focus,
-        /// gpio.
-        gpio: String,
-        /// optics.
-        optics: Optics,
-        /// options.
-        options: LensunitOptions,
-        /// pulses.
-        pulses: String,
-    },
-    /// panel hardware.
-    #[serde(rename = "panel")]
-    Panel {
-        /// options.
-        options: PanelOptions,
-    },
-    /// registers hardware.
-    #[serde(rename = "registers")]
-    Registers {
-        /// options.
-        options: RegistersOptions,
+#[cfg_attr(feature = "schema", schemars(rename = "ConstructionSerialClock"))]
+pub enum SerialClock {
+    /// A divided clock: its period at each divider setting.
+    #[serde(rename = "divided")]
+    Divided {
+        /// Period at each divider setting.
+        period_picoseconds: Vec<u64>,
+        /// Guest ticks per second.
+        ticks_per_second: u64,
     },
 }
 
@@ -529,23 +479,6 @@ pub enum Endpoint {
 pub enum VideoEncoderBackend {
     Videotoolbox,
     Software,
-}
-
-/// Explicit selection of SoC and body hardware profiles.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(
-    all(target_arch = "wasm32", not(target_os = "emscripten")),
-    derive(tsify::Tsify),
-    tsify(hashmap_as_object, missing_as_null)
-)]
-pub struct HardwareSelection {
-    /// Profile identity within the selected SoC, when the processor declares one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub soc_profile_id: Option<String>,
-    /// Profile identity within the selected body.
-    pub body_profile_id: String,
 }
 
 /// Compression backend selection; register and DMA behavior is shared.
@@ -579,6 +512,9 @@ pub enum ConstructionModel {
     /// clocks hardware.
     #[serde(rename = "clocks")]
     Clocks,
+    /// companion hardware.
+    #[serde(rename = "companion")]
+    Companion,
     /// core-release hardware.
     #[serde(rename = "core-release")]
     CoreRelease {
@@ -614,6 +550,22 @@ pub enum ConstructionModel {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         adc: Option<String>,
     },
+    /// contact-actuator hardware.
+    #[serde(rename = "contact-actuator")]
+    ContactActuator {
+        /// GPIO output connection.
+        gpio: String,
+    },
+    /// A motor-driven contact cam; its travel is the body's attached
+    /// contact-cam part.
+    #[serde(rename = "contact-cam")]
+    ContactCam {
+        /// GPIO output connection.
+        gpio: String,
+        /// Logic-level wire whose rising edge releases the cam's latch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        release: Option<String>,
+    },
     /// exr2-interrupt-controller hardware.
     #[serde(rename = "exr2-interrupt-controller")]
     Exr2InterruptController {
@@ -642,15 +594,33 @@ pub enum ConstructionModel {
     #[serde(rename = "external-frames")]
     ExternalFrames {
         /// activity.
-        activity: Activity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activity: Option<Activity>,
         /// images.
         images: String,
         /// statistics.
         statistics: String,
+        /// Sensor frame clock the frames follow, when the sensor drives them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sensor_clock: Option<String>,
+        /// Radiometric capture: the sensor frames, exposure and aperture wires,
+        /// calibration and lens projection.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        radiometric: Option<Radiometric>,
+        /// Focus position wire.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<String>,
+        /// Phase-detection edge wire.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase_edges: Option<String>,
     },
     /// face-detector hardware.
     #[serde(rename = "face-detector")]
-    FaceDetector,
+    FaceDetector {
+        /// IRQ routes that carry declared external results' completions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        routes: Option<String>,
+    },
     /// fe80-processing hardware.
     #[serde(rename = "fe80-processing")]
     Fe80Processing {
@@ -710,21 +680,26 @@ pub enum ConstructionModel {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame_period: Option<String>,
         /// memory outputs.
-        memory_outputs: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory_outputs: Option<String>,
         /// parameters.
-        parameters: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parameters: Option<String>,
         /// phase irqs.
         phase_irqs: Vec<Core>,
         /// raw irq.
         raw_irq: Core,
         /// readback irq.
         readback_irq: Core,
-        /// sensor.
+        /// The sensor: its frame wire, or its frames, controls and calibration.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        sensor: Option<String>,
-        /// shutter output.
+        sensor: Option<ImageSensor>,
+        /// The shutter output: its wire or its output index.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        shutter_output: Option<String>,
+        shutter_output: Option<ShutterOutput>,
+        /// Logic-level wires the six comparator outputs drive.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        comparator_outputs: Option<[Option<String>; 6]>,
         /// statistics grid.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         statistics_grid: Option<String>,
@@ -765,7 +740,8 @@ pub enum ConstructionModel {
         /// irq.
         irq: u64,
         /// memory outputs.
-        memory_outputs: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory_outputs: Option<String>,
         /// routes.
         routes: String,
     },
@@ -777,6 +753,82 @@ pub enum ConstructionModel {
         /// Bitstream completion interrupt.
         irq: Core,
     },
+    /// Window analysis: per-window gradient and tracking statistics.
+    #[serde(rename = "window-analysis")]
+    WindowAnalysis {
+        /// Interrupt routes the completion raises.
+        routes: String,
+    },
+    /// A lens motor driven through an I2C bridge and pulse outputs.
+    #[serde(rename = "i2c-motor-bridge")]
+    I2cMotorBridge {
+        /// Bridge register file on the control bus.
+        registers: String,
+        /// Pulse-output node stepping the motor.
+        pulses: String,
+        /// GPIO node carrying the bridge's pins.
+        gpio: String,
+        /// Interrupt raised by the bridge clock.
+        clock_irq: Irqs,
+        /// Aperture and ND optics the motor positions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optics: Option<Optics>,
+    },
+    /// Image scaler.
+    #[serde(rename = "scaler")]
+    Scaler {
+        /// Completion interrupt.
+        irq: Core,
+    },
+    /// Duplex serial audio: a receiver and a transmitter.
+    #[serde(rename = "serial-audio-duplex")]
+    SerialAudioDuplex {
+        /// Interrupt routes the transfers raise.
+        routes: String,
+    },
+    /// Still prefilter.
+    #[serde(rename = "prefilter")]
+    Prefilter {
+        /// Completion interrupt.
+        irq: Core,
+    },
+    /// Still RAW statistics.
+    #[serde(rename = "raw-statistics")]
+    RawStatistics {
+        /// Completion interrupt.
+        irq: Core,
+    },
+    /// Still image processor.
+    #[serde(rename = "still-processor")]
+    StillProcessor {
+        /// Completion interrupt.
+        irq: Core,
+    },
+    /// Still warp, feeding the capture stream.
+    #[serde(rename = "warp")]
+    Warp {
+        /// Completion interrupt.
+        irq: Core,
+        /// Capture stream it writes.
+        stream: String,
+    },
+    /// JPEG encoder reading the capture stream.
+    #[serde(rename = "jpeg-encoder")]
+    JpegEncoder {
+        /// Completion interrupt.
+        irq: Core,
+        /// Capture stream it reads.
+        stream: String,
+    },
+    /// JPEG decoder.
+    #[serde(rename = "jpeg-decoder")]
+    JpegDecoder {
+        /// Completion interrupt.
+        irq: Core,
+    },
+    /// SATA host register window.
+    #[serde(rename = "sata-host")]
+    SataHost,
     /// Addressed image transfer registers.
     #[serde(rename = "image-transfer")]
     ImageTransfer {
@@ -818,7 +870,7 @@ pub enum ConstructionModel {
     SdioHost {
         /// irq.
         irq: Irqs,
-        /// module.
+        /// The SDIO module: its firmware size, protocol and replies.
         module: Module,
     },
     /// serial-audio hardware.
@@ -826,6 +878,14 @@ pub enum ConstructionModel {
     SerialAudio {
         /// sinks.
         sinks: Vec<Empty>,
+    },
+    /// serial-audio-transmitter hardware.
+    #[serde(rename = "serial-audio-transmitter")]
+    SerialAudioTransmitter {
+        /// routes.
+        routes: String,
+        /// sinks.
+        sinks: Vec<SerialAudioSink>,
     },
     /// serial-dma hardware.
     #[serde(rename = "serial-dma")]
@@ -845,15 +905,19 @@ pub enum ConstructionModel {
         images: String,
         /// routes.
         routes: String,
+        /// Statistics grid wire, when the sensor publishes one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grid: Option<String>,
     },
     /// usb hardware.
     #[serde(rename = "usb")]
     Usb {
         /// cable.
-        cable: String,
-        /// endpoints.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        endpoints: Option<String>,
+        cable: Option<String>,
+        /// The endpoint engine's interrupts and the RAM it transfers to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoints: Option<UsbEndpointWiring>,
     },
     /// vector-gpu hardware.
     #[serde(rename = "vector-gpu")]
@@ -861,6 +925,20 @@ pub enum ConstructionModel {
         /// controllers.
         controllers: Vec<String>,
     },
+}
+
+/// The interrupts of a USB endpoint engine and the RAM it transfers to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ConstructionUsbEndpointWiring"))]
+pub struct UsbEndpointWiring {
+    /// Endpoint interrupt.
+    pub irq: Irqs,
+    /// DMA completion interrupt.
+    pub dma_irq: Irqs,
+    /// RAM extent the DMA addresses.
+    pub ram_bytes: u64,
 }
 
 /// A named signal wire or its declared initial logic level.
@@ -885,6 +963,18 @@ pub enum Wire {
 pub enum WireKind {
     /// Software-triggered pulse.
     SoftwarePulse,
+    /// Registers a bridge exposes on a control bus.
+    BridgeRegisters,
+    /// Sensor exposure.
+    Exposure,
+    /// Sensor frame period.
+    FramePeriod,
+    /// Sensor statistics grid.
+    ImageGrid,
+    /// Focus lens optical position.
+    OpticalPosition,
+    /// Capture stream between still stages.
+    Stream,
     /// Lens aperture output.
     Aperture,
     /// Lens focus output.

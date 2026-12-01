@@ -1,6 +1,6 @@
 //! Synthetic seqlock publication through a different CPU view of canonical RAM.
-use fujimod_catalog_configuration::RunEngine;
 use super::super::{bus, factory};
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator_cpu::{Model, Register, arm, timeline::Ratio};
 use fujimod_emulator_cpu_unicorn::rprofile;
 
@@ -34,13 +34,15 @@ fn two_view_board() -> (super::super::Board, Vec<factory::MemoryMap>) {
     ];
     let graph = Graph {
         processors: vec![Processor {
+            cpu_backend: Default::default(),
             model: Model::CortexR5F,
-            released: true, parked_until_sgi: false,
+            released: true,
+            parked_until_sgi: false,
             mprofile: None,
             rprofile: Some(rprofile::core::Options {
                 cp14_identity: 0,
-                tcm: rprofile::tcm::Options {
-                    atcm: rprofile::tcm::BankOptions {
+                tcm: fujimod_emulator_cpu::armv7r::tcm::Options {
+                    atcm: fujimod_emulator_cpu::armv7r::tcm::BankOptions {
                         bytes: 0x1000,
                         reset: 0xffff0001,
                     },
@@ -113,8 +115,10 @@ fn two_core_store_board() -> (super::super::Board, Vec<factory::MemoryMap>) {
     let graph = Graph {
         processors: (0..2)
             .map(|_| Processor {
+                cpu_backend: Default::default(),
                 model: Model::CortexR5F,
-                released: true, parked_until_sgi: false,
+                released: true,
+                parked_until_sgi: false,
                 mprofile: None,
                 rprofile: Some(Default::default()),
                 registers: vec![(Register::Pc, 0x20000), (Register::Pstate, 0xd3)],
@@ -458,4 +462,18 @@ fn a_new_watch_set_replaces_the_retained_hooks() {
     // Retained hooks leave an unwatched run alone.
     assert_eq!(run(&mut board, 4, None), (20, false));
     assert_eq!(run(&mut board, 5, second), (2, true));
+}
+
+#[test]
+fn outputs_state_is_the_outputs_member_of_state_and_reads_every_device() {
+    let (board, _) = two_view_board();
+    assert_eq!(board.outputs_state(), board.state()["outputs"]);
+
+    board.read_set_begin().unwrap();
+    board.outputs_state();
+    let outputs = board.read_set_end().unwrap();
+    board.read_set_begin().unwrap();
+    board.state();
+    let whole = board.read_set_end().unwrap();
+    assert_eq!(outputs.devices, whole.devices);
 }

@@ -117,14 +117,14 @@ impl Gic {
             self.levels[line] = high;
             if update_pending && self.pending[0][line] != high {
                 self.pending[0][line] = high;
-                self.refresh();
+                self.spi_pending_changed(line, high);
             }
         }
     }
     pub fn pulse(&mut self, line: usize) {
         if line < self.lines && line >= 32 && !self.pending[0][line] {
             self.pending[0][line] = true;
-            self.refresh();
+            self.spi_pending_changed(line, true);
         }
     }
     pub fn next_irq(&self, core: usize) -> Option<usize> {
@@ -135,28 +135,60 @@ impl Gic {
     pub fn pulse_would_wake(&self, line: usize) -> bool {
         line >= 32
             && line < self.lines
-            && (0..self.cores).any(|core| self.choose_irq_with_pulse(core, Some(line)).is_some())
+            && (0..self.cores).any(|core| self.eligible_with(core, line).is_some())
     }
     fn refresh(&mut self) {
         for core in 0..self.cores {
             self.eligible[core] = self.choose_irq(core);
         }
     }
+    /// Update `eligible` after only SPI `line`'s pending bit changed.
+    ///
+    /// `eligible` always holds `choose_irq` for the current registers (every
+    /// other change ends in `refresh`, and `restore` checks it). A pending
+    /// SPI changes no candidate's other conditions, so a newly pending line
+    /// is the only new candidate, and a line that stops pending changes the
+    /// choice only of a core that had chosen it.
+    fn spi_pending_changed(&mut self, line: usize, pending: bool) {
+        for core in 0..self.cores {
+            if pending {
+                self.eligible[core] = self.eligible_with(core, line);
+            } else if self.eligible[core] == Some(line) {
+                self.eligible[core] = self.choose_irq(core);
+            }
+        }
+        debug_assert!(
+            (0..self.cores).all(|core| self.eligible[core] == self.choose_irq(core)),
+            "incremental GICv2 eligibility differs from a full scan"
+        );
+    }
+    /// `choose_irq_with_pulse(core, Some(line))` for an SPI `line`, from the
+    /// current choice: the choice passes every condition, and no other
+    /// pending line can win over it.
+    fn eligible_with(&self, core: usize, line: usize) -> Option<usize> {
+        self.choose_among(core, self.eligible[core].into_iter().chain(Some(line)))
+    }
     fn choose_irq(&self, core: usize) -> Option<usize> {
         self.choose_irq_with_pulse(core, None)
     }
     fn choose_irq_with_pulse(&self, core: usize, pulse: Option<usize>) -> Option<usize> {
+        self.choose_among(
+            core,
+            asserted_lines(&self.pending[core][..32])
+                .chain(asserted_lines(&self.pending[0][32..]).map(|line| line + 32))
+                .chain(pulse),
+        )
+    }
+    /// The interrupt `core` takes among `candidates`: the lowest priority
+    /// value, then the lowest line, of those it can be signalled now.
+    fn choose_among(&self, core: usize, candidates: impl Iterator<Item = usize>) -> Option<usize> {
         if self.control & 1 == 0 || self.cpu_control[core] & 1 == 0 {
             return None;
         }
         let group_mask = (0xffu16 << (self.binary_point[core] + 1)) & 0xff;
-        let running = asserted_lines(&self.active[core])
-            .map(|line| self.priority[Self::bank(core, line)][line] as u16 & group_mask)
-            .min()
-            .unwrap_or(256);
-        asserted_lines(&self.pending[core][..32])
-            .chain(asserted_lines(&self.pending[0][32..]).map(|line| line + 32))
-            .chain(pulse)
+        // Scan the active bank only when a pending interrupt can reach this core.
+        let mut running = None;
+        candidates
             .filter(|&line| {
                 let bank = Self::bank(core, line);
                 self.enabled[bank][line]
@@ -166,8 +198,17 @@ impl Gic {
                         !self.active.iter().any(|a| a[line])
                     }
                     && self.priority[bank][line] < self.mask[core]
-                    && (u16::from(self.priority[bank][line]) & group_mask) < running
                     && (line < 32 || self.targets[line] & (1 << core) != 0)
+                    && (u16::from(self.priority[bank][line]) & group_mask)
+                        < *running.get_or_insert_with(|| {
+                            asserted_lines(&self.active[core])
+                                .map(|active| {
+                                    u16::from(self.priority[Self::bank(core, active)][active])
+                                        & group_mask
+                                })
+                                .min()
+                                .unwrap_or(256)
+                        })
             })
             .min_by_key(|&line| (self.priority[Self::bank(core, line)][line], line))
     }
@@ -181,7 +222,10 @@ impl Gic {
         value: u32,
     ) -> Result<u32, String> {
         let result = self.access_inner(core, distributor, offset, size, write, value);
-        if write || (!distributor && offset == 0xc) {
+        let acknowledged = !distributor
+            && offset == 0xc
+            && result.as_ref().is_ok_and(|value| value & 1023 != 1023);
+        if write || acknowledged {
             self.refresh();
         }
         result
@@ -398,11 +442,24 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
         }
         Ok((self.next_irq(core).is_some(), false))
     }
+    fn eligible(&self, core: usize) -> Result<Option<usize>, String> {
+        if core >= self.cores {
+            return Err("GICv2 output targets absent processor".into());
+        }
+        Ok(self.next_irq(core))
+    }
     fn set_spi(&mut self, id: usize, high: bool) -> Result<(), String> {
         if !(32..self.lines).contains(&id) {
             return Err("GICv2 SPI outside configured lines".into());
         }
         self.set_line(id, high);
+        Ok(())
+    }
+    fn pulse_spi(&mut self, id: usize) -> Result<(), String> {
+        if !(32..self.lines).contains(&id) {
+            return Err("GICv2 SPI outside configured lines".into());
+        }
+        self.pulse(id);
         Ok(())
     }
     fn set_ppi(&mut self, _core: usize, _id: usize, _high: bool) -> Result<(), String> {
@@ -475,6 +532,72 @@ impl Gic {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn line_changes_keep_the_same_choice_as_a_full_scan() {
+        let mut g = Gic::new(4, 96);
+        g.access(0, true, 0, 4, true, 1).unwrap();
+        for core in 0..4 {
+            g.access(core, false, 0, 4, true, 1).unwrap();
+            g.access(core, false, 4, 4, true, 0xf0).unwrap();
+            g.access(core, false, 8, 4, true, 3).unwrap();
+        }
+        let mut seed = 0x2545f4914f6cdd1du64;
+        let mut next = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for _ in 0..20_000 {
+            let line = 32 + next(64) as usize;
+            let core = next(4) as usize;
+            match next(10) {
+                0..=3 => g.set_line(line, next(2) == 0),
+                4 => g.pulse(line),
+                5 => {
+                    let offset = 0x400 + line as u32;
+                    g.access(core, true, offset, 1, true, next(16) as u32 * 0x10)
+                        .unwrap();
+                }
+                6 => {
+                    let offset = 0x800 + line as u32;
+                    g.access(core, true, offset, 1, true, 1 + next(15) as u32)
+                        .unwrap();
+                }
+                7 => {
+                    let offset = if next(4) == 0 { 0x180 } else { 0x100 } + line as u32 / 32 * 4;
+                    g.access(core, true, offset, 4, true, 1 << (line % 32))
+                        .unwrap();
+                }
+                8 => {
+                    let irq = g.access(core, false, 12, 4, false, 0).unwrap();
+                    if irq != 1023 && next(2) == 0 {
+                        g.access(core, false, 16, 4, true, irq).unwrap();
+                    }
+                }
+                _ => {
+                    let offset = 0xc00 + line as u32 / 16 * 4;
+                    g.access(
+                        core,
+                        true,
+                        offset,
+                        4,
+                        true,
+                        (next(2) as u32 * 2) << (line % 16 * 2),
+                    )
+                    .unwrap();
+                }
+            }
+            for core in 0..4 {
+                assert_eq!(g.next_irq(core), g.choose_irq(core));
+            }
+            let probe = 32 + next(64) as usize;
+            assert_eq!(
+                g.pulse_would_wake(probe),
+                (0..4).any(|core| g.choose_irq_with_pulse(core, Some(probe)).is_some())
+            );
+        }
+    }
     #[test]
     fn banked_sgi_pending_bytes_preserve_sources_active_state_and_other_targets() {
         let mut g = Gic::new(2, 64);

@@ -5,10 +5,10 @@
 //! are read from the selected catalog identities.
 
 use fujimod_catalog::reference::{
-    AddressMapping, DecoderSelection, MemoryRegion, ProcessorArchitecture, ProcessorModel,
-    ProcessorRegister, RegionSize, ResolvedSelection, Soc,
+    AddressMapping, DecoderSelection, MemoryRegion, ProcessorArchitecture, ProcessorCore,
+    ProcessorModel, ProcessorRegister, RegionSize, ResolvedSelection, Soc,
 };
-use fujimod_catalog_configuration::RunInstructionRate;
+use fujimod_catalog_configuration::{RunCpuBackend, RunInstructionRate};
 use fujimod_emulator::board::{factory, memory::BusMapping};
 use fujimod_emulator_cpu::{Model, Register, arm};
 use serde_json::{Value, json};
@@ -110,28 +110,35 @@ fn register(register: ProcessorRegister) -> Register {
     }
 }
 
+fn supports_dynarmic(model: ProcessorModel) -> bool {
+    matches!(
+        model,
+        ProcessorModel::CortexA7 | ProcessorModel::CortexR5f | ProcessorModel::CortexM4
+    )
+}
+
 fn build_processor(
-    model: ProcessorModel,
+    processor: &ProcessorCore,
     registers: &[(Register, u64)],
     released: bool,
     parked_until_sgi: bool,
     mprofile: Option<fujimod_emulator::board::mprofile::Config>,
-    rprofile: Option<&fujimod_catalog::reference::RProfileState>,
     architecture: ProcessorArchitecture,
+    cpu_backend: RunCpuBackend,
 ) -> Result<factory::Processor, String> {
-    let model = match (architecture, model) {
+    let model = match (architecture, processor.model) {
         (ProcessorArchitecture::Arm32, ProcessorModel::CortexR5f) => Model::CortexR5F,
         (ProcessorArchitecture::Arm32, ProcessorModel::CortexA7) => Model::CortexA7,
         (ProcessorArchitecture::Aarch64, ProcessorModel::CortexA53) => Model::ArmV8A,
         (ProcessorArchitecture::Aarch64, ProcessorModel::CortexM4) => Model::CortexM4,
         _ => return Err("processor model does not match its SoC architecture".into()),
     };
-    let rprofile = rprofile
+    let rprofile = processor
+        .rprofile
+        .as_ref()
         .map(|state| {
-            use fujimod_emulator_cpu_unicorn::rprofile::{
-                core::Options,
-                tcm::{BankOptions, Options as TcmOptions},
-            };
+            use fujimod_emulator_cpu::armv7r::tcm::{BankOptions, Options as TcmOptions};
+            use fujimod_emulator_cpu_unicorn::rprofile::core::Options;
             let bank = |state: fujimod_catalog::reference::TcmState| {
                 Ok::<_, String>(BankOptions {
                     bytes: usize::try_from(state.bytes)
@@ -160,6 +167,11 @@ fn build_processor(
         .transpose()?;
     Ok(factory::Processor {
         model,
+        cpu_backend: if supports_dynarmic(processor.model) {
+            cpu_backend
+        } else {
+            RunCpuBackend::Unicorn
+        },
         registers: registers.to_vec(),
         released,
         parked_until_sgi,
@@ -235,12 +247,14 @@ pub fn assemble(
     dram_address_space_limit_bytes: u64,
     rate: RunInstructionRate,
     board_ticks_per_second: Option<u64>,
+    cpu_backend: RunCpuBackend,
 ) -> Result<factory::Graph, String> {
     assemble_with_starts(
         selection,
         dram_address_space_limit_bytes,
         rate,
         board_ticks_per_second,
+        cpu_backend,
         &[],
     )
 }
@@ -253,10 +267,18 @@ pub fn assemble_with_starts(
     dram_address_space_limit_bytes: u64,
     rate: RunInstructionRate,
     board_ticks_per_second: Option<u64>,
+    cpu_backend: RunCpuBackend,
     starts: &[ProcessorStart],
 ) -> Result<factory::Graph, String> {
     let soc = &selection.soc;
     let body = &selection.body;
+    if cpu_backend == RunCpuBackend::Dynarmic
+        && !soc.processors.iter().any(|p| supports_dynarmic(p.model))
+    {
+        return Err(
+            "cpu_backend=dynarmic requires a Cortex-A7, Cortex-R5F, or Cortex-M4 processor".into(),
+        );
+    }
     if dram_address_space_limit_bytes == 0 || !dram_address_space_limit_bytes.is_multiple_of(4096) {
         return Err("DRAM address-space limit must be positive and page-aligned".into());
     }
@@ -308,10 +330,7 @@ pub fn assemble_with_starts(
                     )
                 })?;
                 let clock_id = processor.clock_id.as_ref().ok_or_else(|| {
-                    format!(
-                        "SoC {} has no clock for processor {}",
-                        soc.id, processor.id
-                    )
+                    format!("SoC {} has no clock for processor {}", soc.id, processor.id)
                 })?;
                 let clock_hz = soc
                     .clocks
@@ -319,10 +338,7 @@ pub fn assemble_with_starts(
                     .find(|clock| clock.id == *clock_id)
                     .and_then(|clock| clock.frequency_hz)
                     .ok_or_else(|| {
-                        format!(
-                            "SoC {} has no frequency for clock {clock_id}",
-                            soc.id
-                        )
+                        format!("SoC {} has no frequency for clock {clock_id}", soc.id)
                     })?;
                 Some(fujimod_emulator::board::mprofile::Config {
                     clock_hz,
@@ -335,7 +351,7 @@ pub fn assemble_with_starts(
                 None
             };
             build_processor(
-                processor.model,
+                processor,
                 &registers,
                 start
                     .map(|state| state.released)
@@ -348,8 +364,8 @@ pub fn assemble_with_starts(
                     })?,
                 start.is_some_and(|state| state.parked_until_sgi),
                 mprofile,
-                processor.rprofile.as_ref(),
                 soc.architecture.clone(),
+                cpu_backend,
             )
         })
         .collect::<Result<_, _>>()?;
@@ -589,7 +605,7 @@ pub fn value(
                     },
                 })
             });
-            json!({
+            let mut value = json!({
                 "model": processor_model(processor.model),
                 "released": processor.released,
                 "registers": processor.registers.iter().map(|(register, value)| {
@@ -601,7 +617,11 @@ pub fn value(
                     "vector_base": profile.vector_base,
                 })),
                 "rprofile": rprofile,
-            })
+            });
+            if processor.cpu_backend != RunCpuBackend::Unicorn {
+                value["cpu_backend"] = json!(processor.cpu_backend);
+            }
+            value
         })
         .collect::<Vec<_>>();
     let decoders = graph
@@ -639,8 +659,8 @@ pub fn value(
 mod tests {
     use super::*;
     use fujimod_catalog::reference::{
-        AddressDecoder, Body, DecoderChoice, Firmware, MemoryKind, ProcessorCore, RProfileState,
-        SocReset, TcmState,
+        AddressDecoder, Body, DecoderChoice, Firmware, MemoryKind, RProfileState, SocReset,
+        TcmState,
     };
 
     #[test]
@@ -652,6 +672,7 @@ mod tests {
             size,
         };
         let processor = |model| factory::Processor {
+            cpu_backend: RunCpuBackend::Unicorn,
             model,
             registers: vec![],
             released: true,
@@ -834,6 +855,7 @@ mod tests {
             microcontroller: None,
             power_control: None,
             card_slot: None,
+            storage_slots: Vec::new(),
             control_bus_chips: vec![],
             connections: vec![],
             parts: vec![],
@@ -849,6 +871,8 @@ mod tests {
                 id: "test-firmware".into(),
                 body_id: "test-body".into(),
                 version: "test".into(),
+                start: None,
+                dram_address_space: None,
                 update: None,
                 boot_rom: None,
                 installation: None,
@@ -861,6 +885,8 @@ mod tests {
             control_ids: None,
             first_start: None,
             ui_scene_names: None,
+            rec_readiness: None,
+            application_startup: None,
             ui_setting_names: None,
             ui_event_codes: None,
             bulk: None,
@@ -879,6 +905,7 @@ mod tests {
                 denominator: 1,
             },
             None,
+            RunCpuBackend::Unicorn,
         )
         .unwrap();
         assert_eq!(graph.mappings.len(), 1);
@@ -904,7 +931,14 @@ mod tests {
             numerator: 24,
             denominator: 1,
         };
-        let graph = assemble(&selection, selection.body.dram_bytes.unwrap(), rate, None).unwrap();
+        let graph = assemble(
+            &selection,
+            selection.body.dram_bytes.unwrap(),
+            rate,
+            None,
+            RunCpuBackend::Unicorn,
+        )
+        .unwrap();
         let decoder = &graph.decoders[0];
         assert_eq!(decoder.initial, 0);
         assert_eq!(decoder.choices.len(), 2);
@@ -913,12 +947,45 @@ mod tests {
         assert_eq!(decoder.choices[1].dma[0].physical, 0);
 
         selection.soc.decoders[0].initial = selection.soc.decoders[0].choices[1].selection.clone();
-        let graph = assemble(&selection, selection.body.dram_bytes.unwrap(), rate, None).unwrap();
+        let graph = assemble(
+            &selection,
+            selection.body.dram_bytes.unwrap(),
+            rate,
+            None,
+            RunCpuBackend::Unicorn,
+        )
+        .unwrap();
         let decoder = &graph.decoders[0];
         assert_eq!(decoder.initial, 1);
         assert_eq!(decoder.choices.len(), 2);
         assert_eq!(decoder.choices[0].processors[0].physical, 0x8000_0000);
         assert_eq!(decoder.choices[1].processors[0].physical, 0);
+    }
+
+    #[test]
+    fn xp5_selects_dynarmic_for_the_m4_companion() {
+        let selection = fujimod_catalog::ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve("xt5", "xt5-431")
+            .unwrap();
+        for processor in &selection.soc.processors {
+            let core = build_processor(
+                processor,
+                &[],
+                false,
+                false,
+                None,
+                selection.soc.architecture.clone(),
+                RunCpuBackend::Dynarmic,
+            )
+            .unwrap();
+            let expected = match core.model {
+                Model::CortexM4 => RunCpuBackend::Dynarmic,
+                Model::ArmV8A => RunCpuBackend::Unicorn,
+                model => panic!("unexpected XP5 processor model: {model:?}"),
+            };
+            assert_eq!(core.cpu_backend, expected, "{}", processor.id);
+        }
     }
 
     #[test]
@@ -946,8 +1013,20 @@ mod tests {
                     registers: vec![],
                 })
                 .collect();
-            let graph = assemble_with_starts(&selection, limit, rate, Some(1_000_000_000), &starts).unwrap();
-            let other = if drain == 0x6800_0000 { 0x6000_0000 } else { 0x6800_0000 };
+            let graph = assemble_with_starts(
+                &selection,
+                limit,
+                rate,
+                Some(1_000_000_000),
+                RunCpuBackend::Unicorn,
+                &starts,
+            )
+            .unwrap();
+            let other = if drain == 0x6800_0000 {
+                0x6000_0000
+            } else {
+                0x6800_0000
+            };
             let cores = |address: u64| {
                 graph
                     .peripherals
@@ -990,9 +1069,16 @@ mod tests {
                 registers: vec![],
             })
             .collect();
-        let error = assemble_with_starts(&selection, 0x4000_0000, rate, Some(1_000_000_000), &starts)
-            .err()
-            .unwrap();
+        let error = assemble_with_starts(
+            &selection,
+            0x4000_0000,
+            rate,
+            Some(1_000_000_000),
+            RunCpuBackend::Unicorn,
+            &starts,
+        )
+        .err()
+        .unwrap();
         assert!(error.contains("core9"), "{error}");
     }
 }

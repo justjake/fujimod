@@ -916,7 +916,8 @@ pub struct DigitalKey {
 }
 
 /// The GPIO contact a debug key name or body connection id drives, when it
-/// is one direct GPIO contact.
+/// is one direct GPIO contact. Interrupt lines the connection also declares
+/// (the line the contact's edges raise) do not change the contact.
 pub fn digital_key(
     selection: &ResolvedSelection,
     name: &str,
@@ -950,13 +951,18 @@ pub fn digital_key(
     else {
         return Ok(None);
     };
-    let [
-        ConnectionSignal::Gpio {
+    let mut contacts = connection
+        .signals
+        .iter()
+        .filter(|signal| !matches!(signal, ConnectionSignal::Interrupt { .. }));
+    let (
+        Some(ConnectionSignal::Gpio {
             port,
             pin,
             active_level,
-        },
-    ] = connection.signals.as_slice()
+        }),
+        None,
+    ) = (contacts.next(), contacts.next())
     else {
         return Ok(None);
     };
@@ -972,9 +978,192 @@ pub fn digital_key(
     }))
 }
 
+/// A key read from one ADC channel as a band of samples, with the bands of
+/// every other input on that channel.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AnalogKey {
+    pub channel: u8,
+    /// The band that reads as this key pressed.
+    pub band: AdcInterval,
+    /// Bands of the other inputs on the same channel.
+    pub others: Vec<AdcInterval>,
+    /// Where the running firmware keeps the configuration that
+    /// configuration-offset bounds are read from.
+    pub calibration: Option<ConfigurationLocation>,
+    /// Number of distinct values the body's ADC reports.
+    pub analog_levels: u32,
+}
+
+/// The ADC band a key name reads, when the key is one unconditional band on
+/// one channel.
+pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<AnalogKey>, String> {
+    let located = locate(selection)?;
+    let kinds = |control: &LocatedControl| {
+        control
+            .input
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+            .flat_map(|(_, wires)| wires)
+            .map(|wire| wire.kind.clone())
+            .collect::<Vec<_>>()
+    };
+    let Some(kinds) = located
+        .controls
+        .iter()
+        .map(kinds)
+        .find(|kinds| !kinds.is_empty())
+    else {
+        return Ok(None);
+    };
+    let [
+        WireKind::Adc {
+            channel, intervals, ..
+        },
+    ] = kinds.as_slice()
+    else {
+        return Ok(None);
+    };
+    let [band] = intervals.as_slice() else {
+        return Ok(None);
+    };
+    if band.condition().is_some() || !band.exclusions().is_empty() {
+        return Ok(None);
+    }
+    let others = located
+        .controls
+        .iter()
+        .flat_map(|control| &control.input)
+        .filter(|(key, _)| !key.eq_ignore_ascii_case(name))
+        .flat_map(|(_, wires)| wires)
+        .flat_map(|wire| wire.kind.analog_terms())
+        .filter(|(other, _)| other == channel)
+        .map(|(_, interval)| interval.clone())
+        .collect();
+    Ok(Some(AnalogKey {
+        channel: *channel,
+        band: band.clone(),
+        others,
+        calibration: located.calibration,
+        analog_levels: located.analog_levels,
+    }))
+}
+
+/// One step of a command dial whose count input is a countdown-timer channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DialStep {
+    /// The physical control id, which also names the dial on the board.
+    pub control: String,
+    /// The countdown-timer channel the dial's quadrature phases drive.
+    pub channel: u8,
+    /// 1 for the dial's increase step, -1 for its decrease step.
+    pub direction: i8,
+}
+
+/// The dial step a debug key name stands for, when the key is the increase or
+/// decrease step of a stepped dial wired to one countdown-timer channel.
+pub fn dial_step(selection: &ResolvedSelection, name: &str) -> Result<Option<DialStep>, String> {
+    let Some(physical) = selection.physical_controls.as_ref() else {
+        return Ok(None);
+    };
+    let physical: PhysicalControls = decode(physical, "physical controls")?;
+    let named = |binding: &Option<InputBinding>| match binding {
+        Some(InputBinding::DebugKey { name: key }) => key.eq_ignore_ascii_case(name),
+        _ => false,
+    };
+    for (id, control) in &physical.controls {
+        let Some(ControlBehavior::Dial {
+            motion: ControlMotion::Steps { decrease, increase },
+            ..
+        }) = &control.behavior
+        else {
+            continue;
+        };
+        let direction = if named(increase) {
+            1
+        } else if named(decrease) {
+            -1
+        } else {
+            continue;
+        };
+        let mut channels = control
+            .connection_ids
+            .iter()
+            .filter_map(|connection| {
+                selection
+                    .body
+                    .connections
+                    .iter()
+                    .find(|wire| &wire.id == connection)
+            })
+            .flat_map(|wire| &wire.signals)
+            .filter_map(|signal| match signal {
+                ConnectionSignal::CountdownTimer { channel, .. } => Some(*channel),
+                _ => None,
+            });
+        return match (channels.next(), channels.next()) {
+            (Some(channel), None) => Ok(Some(DialStep {
+                control: id.clone(),
+                channel,
+                direction,
+            })),
+            (None, _) => Err(format!(
+                "{name} steps {id}, whose body connections declare no countdown-timer channel"
+            )),
+            _ => Err(format!(
+                "{name} steps {id}, which drives several countdown-timer channels"
+            )),
+        };
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use fujimod_catalog::reference::ReferenceCatalog;
+
+    #[test]
+    fn xt3_command_dial_steps_resolve_to_their_countdown_channels() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt3-511")
+            .unwrap();
+        let step = |name| super::dial_step(&selection, name).unwrap();
+        let expect = |control: &str, channel, direction| {
+            Some(super::DialStep {
+                control: control.into(),
+                channel,
+                direction,
+            })
+        };
+        assert_eq!(step("CMD_RIGHT"), expect("rear_command_dial", 2, 1));
+        assert_eq!(step("CMD_LEFT"), expect("rear_command_dial", 2, -1));
+        assert_eq!(step("CMD2_R"), expect("front_command_dial", 4, 1));
+        assert_eq!(step("CMD2_L"), expect("front_command_dial", 4, -1));
+        // A dial's press, an ordinary key and an unknown name are not steps.
+        assert_eq!(step("CMD_PUSH"), None);
+        assert_eq!(step("DOWN"), None);
+        assert_eq!(step("CMD_NOWHERE"), None);
+    }
+
+    #[test]
+    fn a_dial_step_without_a_countdown_channel_is_refused() {
+        let mut selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt3-511")
+            .unwrap();
+        for connection in &mut selection.body.connections {
+            if connection.id == "xt3-rear-dial-count" {
+                connection.signals.clear();
+            }
+        }
+        let error = super::dial_step(&selection, "CMD_RIGHT").unwrap_err();
+        assert_eq!(
+            error,
+            "CMD_RIGHT steps rear_command_dial, whose body connections declare no countdown-timer channel"
+        );
+        // The other dial still resolves.
+        assert!(super::dial_step(&selection, "CMD2_R").unwrap().is_some());
+    }
 
     #[test]
     fn every_firmware_with_located_inputs_resolves_its_controls() {
@@ -990,6 +1179,125 @@ mod tests {
             resolved += 1;
         }
         assert!(resolved >= 31, "only {resolved} firmwares resolved");
+    }
+
+    #[test]
+    fn xt3_shutter_contacts_are_keys_beside_their_interrupt_lines() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt3-511")
+            .unwrap();
+        for (name, pin) in [("xt3-shutter-s1", 0), ("xt3-shutter-s2", 1)] {
+            let wire = selection
+                .body
+                .connections
+                .iter()
+                .find(|wire| wire.id == name)
+                .unwrap();
+            assert!(wire.signals.iter().any(|signal| matches!(
+                signal,
+                fujimod_catalog::reference::ConnectionSignal::Interrupt { .. }
+            )));
+            assert_eq!(
+                super::digital_key(&selection, name).unwrap(),
+                Some(super::DigitalKey {
+                    port: 0,
+                    pin,
+                    active: false
+                })
+            );
+        }
+        // The firmware's S1 and S2 rows are not claimed by a wired input yet.
+        assert_eq!(super::digital_key(&selection, "S1").unwrap(), None);
+    }
+
+    #[test]
+    fn xt4_buttons_press_their_active_low_gpio_contacts() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt4-212")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        for (control, key, port, pin) in [
+            ("menu_ok_button", "EXE_M", 7, 12),
+            ("selector_up_button", "UP", 7, 11),
+            ("selector_down_button", "DOWN", 7, 10),
+            ("selector_left_button", "LEFT", 7, 9),
+            ("selector_right_button", "RIGHT", 7, 8),
+            ("disp_back_button", "DISP_B", 9, 5),
+            ("q_button", "K_Q", 7, 14),
+            ("playback_button", "K_PLAY", 8, 6),
+            ("delete_button", "DELETE", 8, 5),
+            ("view_mode_button", "VIEW", 9, 3),
+            ("fn1_button", "FUNCTION", 0, 14),
+            ("fn2_button", "FUNCTION2", 6, 1),
+        ] {
+            let row = located
+                .controls
+                .iter()
+                .find(|row| row.id == control)
+                .unwrap_or_else(|| panic!("{control} is not located"));
+            assert_eq!(
+                row.action("press"),
+                Some(&[key.to_owned()][..]),
+                "{control}"
+            );
+            assert_eq!(
+                super::digital_key(&selection, key).unwrap(),
+                Some(super::DigitalKey {
+                    port,
+                    pin,
+                    active: false
+                }),
+                "{key}"
+            );
+        }
+    }
+
+    /// The X-T4's dial keys come from its encoder records, not from scanner
+    /// rows; the body's ADC dial input turns them.
+    #[test]
+    fn xt4_command_dials_name_their_rotation_keys() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt4-212")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        for (id, decrease, increase) in [
+            ("rear_command_dial", "CMD_LEFT", "CMD_RIGHT"),
+            ("front_command_dial", "CMD2_L", "CMD2_R"),
+        ] {
+            let dial = located.controls.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(dial.unavailable, None, "{id}");
+            assert_eq!(dial.action("decrease"), Some(&[decrease.to_owned()][..]));
+            assert_eq!(dial.action("increase"), Some(&[increase.to_owned()][..]));
+            assert!(dial.input.is_empty(), "{id}");
+        }
+    }
+
+    #[test]
+    fn xt3_front_dial_press_is_an_active_low_key_beside_the_dial_count() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt3-511")
+            .unwrap();
+        assert_eq!(
+            super::digital_key(&selection, "xt3-front-dial-press").unwrap(),
+            Some(super::DigitalKey {
+                port: 2,
+                pin: 2,
+                active: false
+            })
+        );
+        // The contact leaves the dial's located keys as they were.
+        let located = super::locate(&selection).unwrap();
+        let dial = located
+            .controls
+            .iter()
+            .find(|control| control.id == "front_command_dial")
+            .unwrap();
+        assert_eq!(dial.unavailable, None);
+        assert_eq!(dial.keys, ["CMD2_L", "CMD2_R", "CMD2_PUSH"]);
     }
 
     #[test]
@@ -1023,5 +1331,22 @@ mod tests {
         assert!(wire.scanner_record.is_some());
         assert_eq!(located.analog_levels, 1024);
         assert!(located.calibration.is_some());
+    }
+
+    #[test]
+    fn x70_menu_ok_resolves_to_one_configuration_band_on_its_adc_channel() {
+        use fujimod_catalog_controls::AdcInterval;
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("x70-110")
+            .unwrap();
+        let menu = super::analog_key(&selection, "exe_m").unwrap().unwrap();
+        assert_eq!(menu.channel, 8);
+        assert!(matches!(menu.band, AdcInterval::ConfigurationU16 { .. }));
+        assert!(!menu.others.is_empty());
+        assert!(menu.others.iter().all(|band| *band != menu.band));
+        assert_eq!(menu.analog_levels, 1024);
+        assert!(menu.calibration.is_some());
+        assert_eq!(super::analog_key(&selection, "NOT_A_KEY").unwrap(), None);
     }
 }

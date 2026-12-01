@@ -67,6 +67,66 @@ struct Job {
     status: u32,
     writes: Vec<(u64, Vec<u8>)>,
     banks: Option<(Stream, Stream)>,
+    #[serde(skip)]
+    paint: Option<PendingPaint>,
+}
+struct PendingPaint {
+    output_bytes: u64,
+    thread: PaintThread,
+}
+enum PaintThread {
+    #[cfg(target_arch = "wasm32")]
+    Finished(Result<Vec<(u64, Vec<u8>)>, String>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Running(std::thread::JoinHandle<Result<Vec<(u64, Vec<u8>)>, String>>),
+}
+impl PendingPaint {
+    fn start(prepared: PreparedRectangles, mode: (bool, bool)) -> Result<Self, String> {
+        let output_bytes = prepared.output_bytes();
+        #[cfg(not(target_arch = "wasm32"))]
+        let thread = PaintThread::Running(
+            std::thread::Builder::new()
+                .name("dmp-rectangle-paint".into())
+                .stack_size(4 * 1024 * 1024)
+                .spawn(move || paint_rectangles(prepared, mode))
+                .map_err(|e| format!("DMP rectangle paint startup: {e}"))?,
+        );
+        #[cfg(target_arch = "wasm32")]
+        let thread = PaintThread::Finished(paint_rectangles(prepared, mode));
+        Ok(Self {
+            output_bytes,
+            thread,
+        })
+    }
+    fn join(self) -> Result<Vec<(u64, Vec<u8>)>, String> {
+        match self.thread {
+            #[cfg(target_arch = "wasm32")]
+            PaintThread::Finished(result) => result,
+            #[cfg(not(target_arch = "wasm32"))]
+            PaintThread::Running(handle) => handle
+                .join()
+                .map_err(|_| "DMP rectangle paint thread panicked".to_owned())?,
+        }
+    }
+}
+impl Job {
+    fn output_bytes(&self) -> u64 {
+        self.paint.as_ref().map_or_else(
+            || {
+                self.writes
+                    .iter()
+                    .map(|(_, bytes)| bytes.len() as u64)
+                    .sum()
+            },
+            |paint| paint.output_bytes,
+        )
+    }
+    fn join_paint(&mut self) -> Result<(), String> {
+        if let Some(paint) = self.paint.take() {
+            self.writes = paint.join()?;
+        }
+        Ok(())
+    }
 }
 struct PendingHostRequest {
     id: u64,
@@ -89,6 +149,7 @@ pub enum PixmapReadback {
 }
 pub struct Renderer {
     state: Arc<Mutex<State>>,
+    coverage: scanline::CoverageCache,
     base: u64,
     irq: u32,
     readback: PixmapReadback,
@@ -101,6 +162,7 @@ impl Renderer {
         }
         Ok(Self {
             state: Arc::new(Mutex::new(State::default())),
+            coverage: scanline::CoverageCache::default(),
             base,
             irq,
             readback,
@@ -704,8 +766,7 @@ fn blend_pixel(source: [u8; 4], dest: &[u8], order: u32, coverage: f64, mode: u3
     }
 }
 
-struct PreparedPaint<'a> {
-    fill: &'a FillDraw,
+struct PreparedPaint {
     address: u64,
     width: u32,
     height: u32,
@@ -719,27 +780,58 @@ struct PreparedPaint<'a> {
     texture: Option<Texture>,
     gradient: Option<Gradient>,
     solid: [u8; 4],
+    regs: Bank,
+    gamma: Vec<u8>,
+    gradient_deltas: Vec<u32>,
 }
 
-fn rectangles(
-    cx: &mut Cx<'_>,
-    paths: &[PathDraw],
-    fills: &[FillDraw],
-) -> Result<Vec<(u64, Vec<u8>)>, String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    let mode = gpu_mode();
-    #[cfg(target_arch = "wasm32")]
-    let mode = (false, false);
-    rectangles_on(cx, paths, fills, mode)
+struct PreparedRectangles {
+    output: BTreeMap<u64, (u32, u32, Vec<u8>)>,
+    coverage_inputs: Vec<scanline::CoverageInput>,
+    coverages: Vec<Arc<[u32]>>,
+    written: BTreeMap<u64, Vec<bool>>,
+    prepared: Vec<PreparedPaint>,
+}
+
+impl PreparedRectangles {
+    fn output_bytes(&self) -> u64 {
+        self.written
+            .values()
+            .map(|flags| flags.iter().filter(|written| **written).count() as u64 * 4)
+            .sum()
+    }
 }
 
 /// `rectangles` with an explicit host renderer: `(gpu_requested, verify_gpu)`.
+#[cfg(test)]
 fn rectangles_on(
     cx: &mut Cx<'_>,
     paths: &[PathDraw],
     fills: &[FillDraw],
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] mode: (bool, bool),
 ) -> Result<Vec<(u64, Vec<u8>)>, String> {
+    let prepared = prepare_rectangles(cx, paths, fills, &mut scanline::CoverageCache::default())?;
+    paint_rectangles(prepared, mode)
+}
+
+fn rectangle_mode() -> (bool, bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        gpu_mode()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        (false, false)
+    }
+}
+
+/// Read every target, texture, path, and fill input a rectangle batch needs.
+fn prepare_rectangles(
+    cx: &mut Cx<'_>,
+    paths: &[PathDraw],
+    fills: &[FillDraw],
+    coverage: &mut scanline::CoverageCache,
+) -> Result<PreparedRectangles, String> {
     if paths.len() != fills.len() || paths.len() > 4096 {
         return Err("DMP unmatched/bounded draw lists".into());
     }
@@ -930,7 +1022,6 @@ fn rectangles_on(
             return Err("DMP target resized within batch".into());
         }
         prepared.push(PreparedPaint {
-            fill: f,
             address,
             width,
             height,
@@ -944,8 +1035,37 @@ fn rectangles_on(
             texture,
             gradient,
             solid,
+            regs: r.clone(),
+            gamma: f.stream.gamma.clone(),
+            gradient_deltas: f.stream.gradient_deltas.clone(),
         });
     }
+    let coverages: Vec<_> = coverage_inputs
+        .iter()
+        .map(|input| coverage.image(input))
+        .collect();
+    let written = written_pixels(&prepared, &coverage_inputs, &coverages);
+    Ok(PreparedRectangles {
+        output,
+        coverage_inputs,
+        coverages,
+        written,
+        prepared,
+    })
+}
+
+/// Paint a prepared rectangle batch. Reads only the owned prepared inputs.
+fn paint_rectangles(
+    prepared_rectangles: PreparedRectangles,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] mode: (bool, bool),
+) -> Result<Vec<(u64, Vec<u8>)>, String> {
+    let PreparedRectangles {
+        mut output,
+        coverage_inputs,
+        coverages,
+        written,
+        prepared,
+    } = prepared_rectangles;
 
     #[cfg(not(target_arch = "wasm32"))]
     let (gpu_requested, verify_gpu) = mode;
@@ -965,15 +1085,11 @@ fn rectangles_on(
     if gpu_enabled {
         let gpu_context = fujimod_emulator_gpu::context()?;
         let _gpu_guard = gpu_context.acquire()?;
-        let gpu_coverages = gpu_coverage::coverage_batch(&coverage_inputs)?;
         let mut verified = None;
         if verify_gpu {
-            let cpu_coverages: Vec<_> = coverage_inputs
-                .iter()
-                .map(scanline::coverage_image)
-                .collect();
-            for (index, (cpu, gpu)) in cpu_coverages.iter().zip(&gpu_coverages).enumerate() {
-                if cpu != gpu {
+            let gpu_coverages = gpu_coverage::coverage_batch(&coverage_inputs)?;
+            for (index, (cpu, gpu)) in coverages.iter().zip(&gpu_coverages).enumerate() {
+                if cpu.as_ref() != gpu.as_slice() {
                     let offset = cpu
                         .iter()
                         .zip(gpu)
@@ -985,7 +1101,7 @@ fn rectangles_on(
                 }
             }
             let mut cpu_output = output.clone();
-            paint_cpu_draws(&prepared, &coverage_inputs, &cpu_coverages, &mut cpu_output)?;
+            paint_cpu_draws(&prepared, &coverage_inputs, &coverages, &mut cpu_output)?;
             verified = Some(cpu_output);
         }
 
@@ -1028,7 +1144,9 @@ fn rectangles_on(
 
         for draw in &prepared {
             let input = &coverage_inputs[draw.coverage_index];
-            let coverage = &gpu_coverages[draw.coverage_index];
+            // Submission already computed these samples to identify the DMA
+            // writes. Use that same coverage for painting.
+            let coverage = &coverages[draw.coverage_index];
             let target = &output.get(&draw.address).unwrap().2;
             gpu_paint::paint_resident(
                 surfaces.get(&draw.address).unwrap(),
@@ -1037,8 +1155,8 @@ fn rectangles_on(
                 [draw.width as usize, draw.height as usize],
                 target,
                 draw.samples,
-                &draw.fill.stream.regs,
-                &draw.fill.stream.gamma,
+                &draw.regs,
+                &draw.gamma,
                 draw.order,
                 draw.tiled,
                 draw.flip,
@@ -1047,16 +1165,14 @@ fn rectangles_on(
                 draw.blend,
                 draw.texture.as_ref(),
                 draw.gradient.as_ref(),
-                &draw.fill.stream.gradient_deltas,
+                &draw.gradient_deltas,
             )?;
         }
-        let write_flags = written_pixels(&prepared, &coverage_inputs, &gpu_coverages);
-
         let limits = gpu_context.device().limits();
         let mask_batch_limit = (limits.max_storage_buffer_binding_size as usize / 12)
             .min(limits.max_compute_workgroups_per_dimension as usize * 64)
             .max(1);
-        for (address, flags) in &write_flags {
+        for (address, flags) in &written {
             let surface = surfaces.get(address).unwrap();
             let width = surface.key().extent.width as usize;
             let writes: Vec<_> = flags
@@ -1079,12 +1195,24 @@ fn rectangles_on(
             let readback = gpu_context.readback(surface.key())?;
             if let Some(cpu_output) = &verified {
                 let cpu_bytes = &cpu_output.get(address).unwrap().2;
-                if cpu_bytes != &readback.bytes {
-                    let offset = cpu_bytes
-                        .iter()
-                        .zip(&readback.bytes)
-                        .position(|(cpu, gpu)| cpu != gpu)
-                        .unwrap_or(cpu_bytes.len().min(readback.bytes.len()));
+                // Vulkan §36.1 only requires basic blend operations to have "a
+                // precision and dynamic range no lower than that used to
+                // represent destination components", so an RGBA8 driver may
+                // round each blend term to eight bits. Blended color channels
+                // may therefore land one byte from the CPU reference; lengths
+                // and every larger difference stay exact.
+                if cpu_bytes.len() != readback.bytes.len() {
+                    return Err(format!(
+                        "SMAPH GPU paint length differs from CPU at target {address:#x}: {} and {} bytes",
+                        cpu_bytes.len(),
+                        readback.bytes.len()
+                    ));
+                }
+                if let Some(offset) = cpu_bytes
+                    .iter()
+                    .zip(&readback.bytes)
+                    .position(|(cpu, gpu)| cpu.abs_diff(*gpu) > 1)
+                {
                     return Err(format!(
                         "SMAPH GPU paint differs from CPU at target {address:#x}, byte {offset}"
                     ));
@@ -1101,27 +1229,22 @@ fn rectangles_on(
             }
         }
         if let Some(cpu_output) = verified {
-            return Ok(written_ranges(&cpu_output, &write_flags, &prepared));
+            return Ok(written_ranges(&cpu_output, &written, &prepared));
         }
         return Ok(gpu_writes);
     }
 
-    let coverages: Vec<_> = coverage_inputs
-        .iter()
-        .map(scanline::coverage_image)
-        .collect();
     paint_cpu_draws(&prepared, &coverage_inputs, &coverages, &mut output)?;
-    let write_flags = written_pixels(&prepared, &coverage_inputs, &coverages);
-    Ok(written_ranges(&output, &write_flags, &prepared))
+    Ok(written_ranges(&output, &written, &prepared))
 }
 
 /// Pixels a batch writes, per target, row-major in target rows (after the
 /// flip): covered by a draw's path and inside one of its scissors. The raster
 /// stores only these pixels, so they alone are published and timed.
 fn written_pixels(
-    prepared: &[PreparedPaint<'_>],
+    prepared: &[PreparedPaint],
     coverage_inputs: &[scanline::CoverageInput],
-    coverages: &[Vec<u32>],
+    coverages: &[Arc<[u32]>],
 ) -> BTreeMap<u64, Vec<bool>> {
     let mut written: BTreeMap<u64, Vec<bool>> = BTreeMap::new();
     for draw in prepared {
@@ -1158,7 +1281,7 @@ fn written_pixels(
 fn written_ranges(
     output: &BTreeMap<u64, (u32, u32, Vec<u8>)>,
     written: &BTreeMap<u64, Vec<bool>>,
-    prepared: &[PreparedPaint<'_>],
+    prepared: &[PreparedPaint],
 ) -> Vec<(u64, Vec<u8>)> {
     let mut ranges = Vec::new();
     for (address, flags) in written {
@@ -1192,15 +1315,21 @@ fn written_ranges(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn gpu_mode() -> (bool, bool) {
-    let enabled = |name| std::env::var(name).is_ok_and(|value| value == "1");
-    let verify = enabled("FUJIMOD_SMAPH_VERIFY_GPU");
-    (verify || !enabled("FUJIMOD_SMAPH_CPU"), verify)
+    let verify = std::env::var("FUJIMOD_SMAPH_VERIFY_GPU").is_ok_and(|value| value == "1");
+    let cpu = match std::env::var("FUJIMOD_SMAPH_CPU").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        // These batches publish their pixels back to guest RAM. On Apple
+        // Silicon, CPU paint can finish sooner than GPU upload and readback.
+        _ => cfg!(all(target_os = "macos", target_arch = "aarch64")),
+    };
+    (verify || !cpu, verify)
 }
 
 fn paint_cpu_draws(
-    prepared: &[PreparedPaint<'_>],
+    prepared: &[PreparedPaint],
     coverage_inputs: &[scanline::CoverageInput],
-    coverages: &[Vec<u32>],
+    coverages: &[Arc<[u32]>],
     output: &mut BTreeMap<u64, (u32, u32, Vec<u8>)>,
 ) -> Result<(), String> {
     if prepared.len() != coverage_inputs.len() || prepared.len() != coverages.len() {
@@ -1211,8 +1340,8 @@ fn paint_cpu_draws(
         let coverage = &coverages[draw.coverage_index];
         let [x0, x1, y0, y1] = input.bounds;
         let bbox_width = x1.saturating_sub(x0);
-        let regs = &draw.fill.stream.regs;
-        let gamma = &draw.fill.stream.gamma;
+        let regs = &draw.regs;
+        let gamma = &draw.gamma;
         let bytes = &mut output.get_mut(&draw.address).unwrap().2;
         for y in y0..y1 {
             for x in x0..x1 {
@@ -1283,7 +1412,11 @@ mod tests {
         }
     }
     fn register(bus: &mut TestBus, base: u64, size: u64) -> Result<(), String> {
-        bus.register(base, size, Box::new(Renderer::new(base, 153, PixmapReadback::RotatesChannels)?))?;
+        bus.register(
+            base,
+            size,
+            Box::new(Renderer::new(base, 153, PixmapReadback::RotatesChannels)?),
+        )?;
         bus.register(0xff90e73c, 4, Box::new(AddressHigh))?;
         Ok(())
     }
@@ -1611,6 +1744,46 @@ mod tests {
         assert_eq!(texture.sample(15, 0).unwrap(), [112, 0, 0, 255]);
     }
 
+    #[test]
+    fn save_and_checkpoint_join_pending_rectangle_paint_before_publication() {
+        let path = path_program(1, [0, 0, 8, 8]);
+        let fill = fill_program(1, false);
+        let mut host = RecordingHost {
+            ram: vec![0xaa; 0x4000],
+            events: Vec::new(),
+            irqs: Vec::new(),
+            ram_base: 0x100000,
+            ..RecordingHost::default()
+        };
+        put(&mut host, 0x100000, &path);
+        put(&mut host, 0x100800, &fill);
+        let mut renderer = Renderer::new(0xff93c000, 153, PixmapReadback::RotatesChannels).unwrap();
+        for (offset, value) in [
+            (0x10d4, 0x100000),
+            (0x10dc, (path.len() / 2) as u32),
+            (0x10d0, 1),
+            (0x10e4, 0x100800),
+            (0x10ec, (fill.len() / 2) as u32),
+            (0x10e0, 1),
+        ] {
+            let mut cx = Cx::new(&mut host, 0, 0x1000, 0);
+            renderer.write(&mut cx, 0xff93c000 + offset, 4, u64::from(value));
+            assert!(cx.refusal().is_none());
+        }
+        let (_, at, token) = host.events.pop().unwrap();
+        assert_eq!(at, 1000 + 5 * 64 * 4);
+        let _ = renderer.save();
+        let checkpoint = renderer.checkpoint().unwrap();
+        assert!(host.ram[0x2000..].iter().all(|byte| *byte == 0xaa));
+
+        let mut restored = Renderer::new(0xff93c000, 153, PixmapReadback::RotatesChannels).unwrap();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        host.now = at;
+        restored.event(&mut Cx::new(&mut host, 0, 0, 0), token);
+        assert!(host.ram[0x2000..0x2100].iter().all(|byte| *byte == 0));
+        assert!(host.ram[0x2100..].iter().all(|byte| *byte == 0xaa));
+    }
+
     /// A draw publishes only the pixels it covers, and its completion time
     /// counts only those bytes, whichever host renderer painted it: guest
     /// stores to other pixels during the DMA stay, and the CPU and GPU
@@ -1655,6 +1828,10 @@ mod tests {
         assert_eq!((cpu[0].0, cpu[0].1.len()), (0x102000, 256));
         if fujimod_emulator_gpu::context().is_ok() {
             assert_eq!(
+                rectangles_on(&mut cx, &paths, &fills, (true, false)).unwrap(),
+                cpu
+            );
+            assert_eq!(
                 rectangles_on(&mut cx, &paths, &fills, (true, true)).unwrap(),
                 cpu
             );
@@ -1673,8 +1850,14 @@ impl State {
             Ok(())
         }
     }
+    fn join_pending(&mut self) -> Result<(), String> {
+        if let Some(job) = &mut self.pending {
+            job.join_paint()?;
+        }
+        Ok(())
+    }
     fn begin(&mut self, cx: &mut Cx<'_>, job: Job) {
-        let count = job.writes.iter().map(|(_, b)| b.len() as u64).sum::<u64>();
+        let count = job.output_bytes();
         let Some(at) = cx.now().checked_add(1000 + count * 5) else {
             cx.fail("DMP DMA deadline overflow");
             return;
@@ -1710,6 +1893,7 @@ impl State {
             status: FILL,
             writes: vec![(start, bytes)],
             banks: None,
+            paint: None,
         })
     }
     fn copy_job(&self, cx: &Cx<'_>, trigger: u32, readback: PixmapReadback) -> Result<Job, String> {
@@ -1815,6 +1999,7 @@ impl State {
             status: COPY,
             writes: vec![(dest, bytes)],
             banks: None,
+            paint: None,
         })
     }
 }
@@ -1864,6 +2049,9 @@ fn known(o: u64) -> bool {
     )
 }
 impl Device for Renderer {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "dmp-smaph-h"
     }
@@ -1934,11 +2122,13 @@ impl Device for Renderer {
                         .path_pending
                         .as_ref()
                         .ok_or("DMP fill submission without path list")?;
-                    let writes = rectangles(cx, paths, &draws)?;
+                    let prepared = prepare_rectangles(cx, paths, &draws, &mut self.coverage)?;
+                    let paint = PendingPaint::start(prepared, rectangle_mode())?;
                     let job = Job {
                         status: COMMAND,
-                        writes,
+                        writes: Vec::new(),
                         banks: Some((path.clone(), fill)),
+                        paint: Some(paint),
                     };
                     s.path_pending = None;
                     s.command_ack = 0;
@@ -1971,6 +2161,7 @@ impl Device for Renderer {
                                 status: COMMAND,
                                 writes,
                                 banks: None,
+                                paint: None,
                             },
                         );
                     }
@@ -2029,7 +2220,11 @@ impl Device for Renderer {
             return;
         }
         s.deadline = None;
-        if let Some(job) = s.pending.take() {
+        if let Some(mut job) = s.pending.take() {
+            if let Err(e) = job.join_paint() {
+                cx.fail(e);
+                return;
+            }
             for (a, b) in &job.writes {
                 if let Err(e) = cx.ram_write(*a, b) {
                     cx.fail(e);
@@ -2093,12 +2288,16 @@ impl Device for Renderer {
                 status: COMMAND,
                 writes,
                 banks: None,
+                paint: None,
             },
         );
         Ok(())
     }
     fn diagnostic_state(&self) -> Value {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        state
+            .join_pending()
+            .expect("DMP pending rectangle paint failed");
         let mut value = serde_json::to_value(&*state).unwrap();
         if let Some(gles) = value.get_mut("gles").and_then(Value::as_object_mut) {
             gles.insert(
@@ -2110,7 +2309,11 @@ impl Device for Renderer {
         value
     }
     fn save(&self) -> Value {
-        serde_json::to_value(&*self.state.lock().unwrap()).unwrap()
+        let mut state = self.state.lock().unwrap();
+        state
+            .join_pending()
+            .expect("DMP pending rectangle paint failed");
+        serde_json::to_value(&*state).unwrap()
     }
     fn restore(&mut self, v: &Value) -> Result<(), String> {
         let state: State = serde_json::from_value(v.clone())
@@ -2125,10 +2328,11 @@ impl Device for Renderer {
     /// the diagnostic encoding skips. A request waiting for its host result
     /// is outside a checkpoint: the host owns the other half of it.
     fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
-        let state = self.state.lock().map_err(|_| "DMP state poisoned")?;
+        let mut state = self.state.lock().map_err(|_| "DMP state poisoned")?;
         if state.host_request.is_some() {
             return Err("DMP checkpoint requires no pending host request".into());
         }
+        state.join_pending()?;
         fujimod_emulator_devices::checkpoint::Checkpoint::encode(
             self.name(),
             &(&*state, state.next_host_request, state.gpu_lists),

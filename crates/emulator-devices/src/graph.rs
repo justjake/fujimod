@@ -9,6 +9,9 @@ pub struct DeviceWindow {
     pub base: u64,
     pub size: u64,
     pub kind: String,
+    /// Device domain serving this window, when the catalog assigns one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     #[serde(default)]
     pub options: toml::Table,
 }
@@ -18,10 +21,20 @@ pub struct Mapping {
     pub base: u64,
     pub size: u64,
 }
+/// A named MMIO window that needs a hardware clock before it will answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ClockGate {
+    pub block: String,
+    pub mapping: Mapping,
+    pub stall: bool,
+}
 pub struct Node {
     pub mappings: Vec<Mapping>,
     pub device: Box<dyn Device>,
     pub native_dependencies: Vec<usize>,
+    /// Device domain served by another bus, when the design assigns one.
+    pub domain: Option<String>,
+    pub clock_gates: Vec<ClockGate>,
 }
 #[derive(Default)]
 pub struct DeviceGraph {
@@ -56,8 +69,35 @@ impl DeviceGraph {
             mappings,
             device,
             native_dependencies: vec![],
+            domain: None,
+            clock_gates: vec![],
         });
         id
+    }
+    /// Put every node whose mappings fall inside `base..base+size` in `domain`.
+    ///
+    /// A block may register several devices from one window, such as the DMA
+    /// channel pairs of its bank range; they all follow the window's domain.
+    pub fn assign_domain(&mut self, base: u64, size: u64, domain: &str) -> Result<(), String> {
+        let end = base
+            .checked_add(size)
+            .filter(|_| size != 0)
+            .ok_or("invalid device domain range")?;
+        let mut assigned = 0;
+        for node in &mut self.nodes {
+            if node
+                .mappings
+                .iter()
+                .any(|mapping| mapping.base >= base && mapping.base + mapping.size <= end)
+            {
+                node.domain = Some(domain.to_owned());
+                assigned += 1;
+            }
+        }
+        if assigned == 0 {
+            return Err(format!("no device in domain range {base:#x}..{end:#x}"));
+        }
+        Ok(())
     }
     pub fn at(&self, address: u64) -> Result<usize, String> {
         self.nodes
@@ -69,6 +109,20 @@ impl DeviceGraph {
             })
             .ok_or_else(|| format!("no device at {address:#x}"))
     }
+    pub fn gate_mmio(&mut self, device: usize, gate: ClockGate) -> Result<(), String> {
+        let node = self.nodes.get_mut(device).ok_or("no clock-gated device")?;
+        if !node.mappings.contains(&gate.mapping)
+            || node
+                .clock_gates
+                .iter()
+                .any(|other| other.mapping == gate.mapping)
+        {
+            return Err(format!("invalid clock-gated window for {}", gate.block));
+        }
+        node.clock_gates.push(gate);
+        Ok(())
+    }
+
     pub fn depend_on(&mut self, device: usize, sources: Vec<usize>) -> Result<(), String> {
         if device >= self.nodes.len()
             || sources
@@ -130,6 +184,10 @@ mod tests {
         graph.depend_on(first, vec![source, second]).unwrap();
         assert!(graph.nodes[source].mappings.is_empty());
         assert_eq!(graph.nodes[first].native_dependencies, vec![source, second]);
+        graph.assign_domain(0x1100, 0x100, "m4").unwrap();
+        assert_eq!(graph.nodes[first].domain, None);
+        assert_eq!(graph.nodes[second].domain.as_deref(), Some("m4"));
+        assert!(graph.assign_domain(0x2000, 0x100, "m4").is_err());
     }
     #[test]
     fn multiple_windows_keep_one_owner_and_validate_atomically() {

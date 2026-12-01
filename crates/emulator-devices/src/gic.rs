@@ -31,8 +31,30 @@ impl ProcessorSecurity {
     };
 }
 
-/// An Arm GIC: distributor, redistributors and CPU interfaces.
+/// The scope of pending or active software interrupts.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub enum SoftwareInterruptWork {
+    #[default]
+    None,
+    Unicast,
+    Multicast,
+}
+
+impl SoftwareInterruptWork {
+    pub fn active(self) -> bool {
+        self != Self::None
+    }
+}
+
+/// An Arm GIC with a distributor, redistributors and CPU interfaces.
 pub trait InterruptController: Send {
+    fn distributor_class(&self) -> crate::bus::DeviceClass {
+        crate::bus::DeviceClass::Shared
+    }
+    /// The CPU interface is banked by core.
+    fn cpu_interface_class(&self) -> crate::bus::DeviceClass {
+        crate::bus::DeviceClass::CoreLocal
+    }
     /// The (IRQ, FIQ) outputs to one core. Inspection never acknowledges.
     fn pins(&self, core: usize) -> Result<(bool, bool), String>;
     /// Whether an SGI is latched for `core`, regardless of enable or priority (a wake
@@ -40,7 +62,20 @@ pub trait InterruptController: Send {
     fn sgi_pending(&self, _core: usize) -> Result<bool, String> {
         Ok(false)
     }
+    /// The widest delivery scope of runnable or active software interrupts.
+    fn software_interrupt_work(&self) -> SoftwareInterruptWork {
+        SoftwareInterruptWork::None
+    }
+    /// The interrupt `core`'s CPU interface would signal now, or None.
+    fn eligible(&self, core: usize) -> Result<Option<usize>, String>;
     fn set_spi(&mut self, id: usize, high: bool) -> Result<(), String>;
+    /// Latch an edge on shared interrupt `id`: it pends whatever the line's
+    /// configuration, and stays pending until acknowledged. Default: the
+    /// line rises and falls.
+    fn pulse_spi(&mut self, id: usize) -> Result<(), String> {
+        self.set_spi(id, true)?;
+        self.set_spi(id, false)
+    }
     fn set_ppi(&mut self, core: usize, id: usize, high: bool) -> Result<(), String>;
     /// A guest CPU interface system-register access that trapped.
     fn system(&mut self, core: usize, register: u16, value: Option<u64>) -> Result<u64, String>;

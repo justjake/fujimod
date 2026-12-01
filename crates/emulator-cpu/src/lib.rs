@@ -7,15 +7,23 @@ use std::any::Any;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
+pub mod a64_round;
 pub mod arm;
 pub mod arm64;
 pub mod armv7a;
+pub mod armv7r;
+pub mod code;
+pub mod domain;
+pub mod events;
 pub mod exclusive;
+pub mod loop_proof;
 pub mod loops;
 pub mod memory;
 pub mod timeline;
+mod turn;
+pub use turn::{RunCohort, RunTurn};
 #[cfg(target_os = "emscripten")]
 mod wasm_backing;
 
@@ -102,6 +110,7 @@ pub struct RunToken {
     owner: Identity,
     sequence: u64,
 }
+
 impl RunToken {
     pub const fn new(owner: Identity, sequence: u64) -> Self {
         Self { owner, sequence }
@@ -124,41 +133,223 @@ pub enum RunStatus {
 }
 #[derive(Default)]
 struct WakeupState {
-    generation: Mutex<u64>,
+    published: std::sync::atomic::AtomicU64,
+    waiters: std::sync::atomic::AtomicUsize,
+    gate: Mutex<()>,
     changed: Condvar,
+}
+/// How long a thread waiting for its peer's answer spins before it blocks.
+/// A blocked thread takes several microseconds to wake, as long as a whole
+/// turn of guest work; `FUJIMOD_HANDOFF_SPIN_US` sets the spin (0 blocks at
+/// once).
+pub fn handoff_spin() -> std::time::Duration {
+    static SPIN: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+    *SPIN.get_or_init(|| {
+        std::time::Duration::from_micros(
+            std::env::var("FUJIMOD_HANDOFF_SPIN_US")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(50),
+        )
+    })
+}
+/// Receive a peer's message, spinning for `handoff_spin` before blocking.
+pub fn handoff_recv<T>(
+    receiver: &std::sync::mpsc::Receiver<T>,
+) -> Result<T, std::sync::mpsc::RecvError> {
+    let spin = handoff_spin();
+    if !spin.is_zero() {
+        let started = std::time::Instant::now();
+        loop {
+            for _ in 0..64 {
+                match receiver.try_recv() {
+                    Ok(value) => return Ok(value),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        return Err(std::sync::mpsc::RecvError);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => std::hint::spin_loop(),
+                }
+            }
+            if started.elapsed() >= spin {
+                break;
+            }
+        }
+    }
+    receiver.recv()
 }
 /// Lossless event notification shared by the owner and asynchronous CPUs.
 #[derive(Clone, Default)]
 pub struct RunWakeup(Arc<WakeupState>);
 impl RunWakeup {
     pub fn generation(&self) -> u64 {
-        *self
-            .0
-            .generation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0.published.load(std::sync::atomic::Ordering::Acquire)
     }
     pub fn notify(&self) {
-        let mut generation = self
-            .0
-            .generation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *generation = generation.wrapping_add(1);
-        self.0.changed.notify_all();
+        self.0.published.fetch_add(1, Ordering::SeqCst);
+        // The waiter registers before rechecking the generation. With both
+        // pairs sequentially consistent, it must see the publication if
+        // the publisher saw no waiters.
+        if self.0.waiters.load(Ordering::SeqCst) != 0 {
+            let _gate = self
+                .0
+                .gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.0.changed.notify_all();
+        }
     }
     pub fn wait_for_change(&self, observed: u64) {
-        let mut generation = self
+        let spin = handoff_spin();
+        if !spin.is_zero() {
+            let started = std::time::Instant::now();
+            while started.elapsed() < spin {
+                for _ in 0..64 {
+                    if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
+                        return;
+                    }
+                    std::hint::spin_loop();
+                }
+            }
+        }
+        let mut gate = self
             .0
-            .generation
+            .gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while *generation == observed {
-            generation = self
+        self.0.waiters.fetch_add(1, Ordering::SeqCst);
+        while self.0.published.load(Ordering::SeqCst) == observed {
+            gate = self
                 .0
                 .changed
-                .wait(generation)
+                .wait(gate)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        self.0.waiters.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Threads prepare their native entries before releasing the group together.
+pub struct RunStart {
+    remaining: std::sync::atomic::AtomicUsize,
+    ready: RunWakeup,
+    closed: AtomicBool,
+}
+
+impl RunStart {
+    pub fn new(participants: usize) -> Self {
+        assert!(participants > 0);
+        Self {
+            remaining: std::sync::atomic::AtomicUsize::new(participants),
+            ready: RunWakeup::default(),
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    pub fn arrive(&self) {
+        if self.remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.release();
+        } else {
+            self.ready.wait_for_change(0);
+        }
+    }
+
+    pub fn closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    /// Returns true for the participant that closes the group.
+    pub fn close(&self) -> bool {
+        !self.closed.swap(true, Ordering::AcqRel)
+    }
+
+    /// Release admitted runs if another participant could not start.
+    pub fn release(&self) {
+        self.ready.notify();
+    }
+}
+
+#[cfg(test)]
+mod run_wakeup_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn releasing_an_incomplete_cohort_wakes_its_ready_workers() {
+        let cohort = Arc::new(RunStart::new(2));
+        let member = cohort.clone();
+        let (finished, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            member.arrive();
+            finished.send(()).unwrap();
+        });
+        assert!(result.recv_timeout(Duration::from_millis(10)).is_err());
+        cohort.release();
+        result.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn a_notification_during_the_check_to_park_transition_is_not_lost() {
+        let wakeup = RunWakeup::default();
+        let (ready, await_ready) = mpsc::sync_channel(0);
+        let (changed, await_changed) = mpsc::sync_channel(0);
+        let reader = wakeup.clone();
+        let worker = std::thread::spawn(move || {
+            for _ in 0..128 {
+                let observed = reader.generation();
+                ready.send(observed).unwrap();
+                reader.wait_for_change(observed);
+                changed.send(reader.generation()).unwrap();
+            }
+        });
+        let timeout = Duration::from_secs(3);
+        for _ in 0..128 {
+            let observed = await_ready.recv_timeout(timeout).unwrap();
+            wakeup.notify();
+            assert_eq!(await_changed.recv_timeout(timeout).unwrap(), observed + 1);
+        }
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn concurrent_publishers_release_every_waiter() {
+        let wakeup = RunWakeup::default();
+        let start = Arc::new(std::sync::Barrier::new(5));
+        let (finished, results) = mpsc::channel();
+        let waiters: Vec<_> = (0..2)
+            .map(|_| {
+                let reader = wakeup.clone();
+                let start = start.clone();
+                let finished = finished.clone();
+                std::thread::spawn(move || {
+                    let observed = reader.generation();
+                    start.wait();
+                    reader.wait_for_change(observed);
+                    finished.send(reader.generation()).unwrap();
+                })
+            })
+            .collect();
+        let publishers: Vec<_> = (0..2)
+            .map(|_| {
+                let publisher = wakeup.clone();
+                let start = start.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    publisher.notify();
+                })
+            })
+            .collect();
+        start.wait();
+        for publisher in publishers {
+            publisher.join().unwrap();
+        }
+        assert_eq!(wakeup.generation(), 2);
+        for _ in 0..2 {
+            assert!(results.recv_timeout(Duration::from_secs(3)).unwrap() > 0);
+        }
+        for waiter in waiters {
+            waiter.join().unwrap();
         }
     }
 }
@@ -188,7 +379,7 @@ impl ExecutionPolicy {
 }
 /// Guest-clock anchor for architectural registers implemented by a backend.
 /// Its phase and ratio are supplied by the execution owner, never host time.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Clock {
     pub now: u64,
     pub phase: u64,
@@ -204,6 +395,103 @@ impl Clock {
         Ok(Self { now, phase, ..self })
     }
 }
+/// A device region a backend may serve inside translated code, on the
+/// thread that runs the processor. The handler answers an access at a
+/// region offset, or declines with None and the backend takes its ordinary
+/// device path, which must then see the same access as if the handler had
+/// not been called.
+#[derive(Clone)]
+pub struct InlineDevice {
+    pub base: u64,
+    pub bytes: u64,
+    pub access: std::rc::Rc<dyn Fn(u64, u8, Option<u64>) -> Option<u64>>,
+}
+
+/// Exact count-clock pair at an ordered board frontier with no processor lag.
+#[derive(Clone, Copy)]
+pub struct DeviceReadAnchor {
+    pub entries: u64,
+    pub clock: Clock,
+}
+
+#[derive(Clone, Copy)]
+pub struct ProjectedDeviceRead {
+    pub value: u64,
+    pub window: Option<ProjectedDeviceWindow>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ProjectedDeviceWindow {
+    pub before: u64,
+    pub countdown_expiry: Option<u64>,
+    pub source: usize,
+    pub account: unsafe fn(usize, u64, *mut c_void),
+}
+
+/// A side-effect-free device read at an exact guest tick. An optional window
+/// permits consecutive reads until its exclusive frontier within this CPU
+/// run. The processor accounts for those reads before returning to the board
+/// or making any different device access.
+pub type DeviceReadProjection =
+    unsafe fn(u64, u32, u64, *mut c_void) -> Option<ProjectedDeviceRead>;
+
+/// Read-only state published by an A-profile architectural counter model.
+/// The owner continues to handle writes, timer controls, and interrupts.
+#[derive(Clone, Copy, Debug)]
+pub struct FastCounters {
+    pub counter_hz: u64,
+    pub ticks_per_second: u64,
+    pub pmu_hz: u64,
+    pub pmu_control: u32,
+    pub pmu_enabled: bool,
+    pub pmu_offset: u64,
+    pub pmu_anchor: u64,
+}
+
+impl FastCounters {
+    /// Cycle count before architectural wrap, shared with PMU overflow logic.
+    pub fn pmu_raw(self, now: u64) -> Result<u128, String> {
+        let elapsed = now
+            .checked_sub(self.pmu_anchor)
+            .ok_or("PMU clock moved backward")?;
+        let cycles = if self.pmu_control & 1 != 0 && self.pmu_enabled {
+            (u128::from(elapsed) * u128::from(self.pmu_hz))
+                .checked_div(u128::from(self.ticks_per_second))
+                .ok_or("invalid architectural counter clock")?
+                / if self.pmu_control & 8 != 0 { 64 } else { 1 }
+        } else {
+            0
+        };
+        Ok(u128::from(self.pmu_offset) + cycles)
+    }
+}
+
+/// Convert a guest tick to an architectural counter value.
+pub fn architectural_counter_count(
+    now: u64,
+    counter_hz: u64,
+    ticks_per_second: u64,
+) -> Result<u64, String> {
+    if ticks_per_second == 0 {
+        return Err("invalid architectural counter clock".into());
+    }
+    // The common product fits 64 bits; the wide form is the same value.
+    if let Some(product) = now.checked_mul(counter_hz) {
+        return Ok(product / ticks_per_second);
+    }
+    // floor((a * t + b) * h / t) = a * h + floor(b * h / t) for b < t.
+    let (whole, rest) = (now / ticks_per_second, now % ticks_per_second);
+    if let Some(count) = rest.checked_mul(counter_hz).and_then(|part| {
+        whole
+            .checked_mul(counter_hz)?
+            .checked_add(part / ticks_per_second)
+    }) {
+        return Ok(count);
+    }
+    u64::try_from(now as u128 * counter_hz as u128 / ticks_per_second as u128)
+        .map_err(|_| "architectural counter overflow".into())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     Read,
@@ -215,6 +503,77 @@ pub enum Interrupt {
     Irq,
     Fiq,
 }
+
+/// An exit request backed by the native engine's atomic halt word.
+pub struct RunExitSignal {
+    word: AtomicU32,
+    mask: u32,
+}
+
+impl RunExitSignal {
+    pub fn new(mask: u32) -> Self {
+        Self {
+            word: AtomicU32::new(0),
+            mask,
+        }
+    }
+
+    pub fn request(&self) {
+        self.word.fetch_or(self.mask, Ordering::Release);
+    }
+
+    pub fn halt_word(&self) -> &AtomicU32 {
+        &self.word
+    }
+}
+
+/// Interrupt levels published to a processor from another host thread.
+#[derive(Default)]
+pub struct InterruptPins {
+    levels: AtomicU32,
+    exit: OnceLock<Arc<RunExitSignal>>,
+}
+
+impl InterruptPins {
+    pub fn set_exit_signal(&self, signal: Arc<RunExitSignal>) -> Result<(), String> {
+        self.exit
+            .set(signal)
+            .map_err(|_| "interrupt pins already have an exit signal".into())
+    }
+
+    pub fn levels(&self) -> (bool, bool) {
+        let bits = self.levels.load(Ordering::Acquire);
+        (bits & 1 != 0, bits & 2 != 0)
+    }
+
+    pub fn publish(&self, irq: bool, fiq: bool) {
+        let bits = u32::from(irq) | (u32::from(fiq) << 1);
+        if let Some(signal) = self.exit.get() {
+            if self.levels.swap(bits, Ordering::Release) != bits {
+                signal.request();
+            }
+        } else {
+            self.levels.store(bits, Ordering::Release);
+        }
+    }
+
+    pub fn set(&self, line: Interrupt, asserted: bool) {
+        let mask = match line {
+            Interrupt::Irq => 1,
+            Interrupt::Fiq => 2,
+        };
+        let previous = if asserted {
+            self.levels.fetch_or(mask, Ordering::Release)
+        } else {
+            self.levels.fetch_and(!mask, Ordering::Release)
+        };
+        if (previous & mask != 0) != asserted
+            && let Some(signal) = self.exit.get()
+        {
+            signal.request();
+        }
+    }
+}
 /// Guest accesses to a mapped device. Offsets are relative to the mapping;
 /// widths are in bytes. Host inspection never invokes these callbacks.
 #[derive(Clone, Copy)]
@@ -223,9 +582,66 @@ pub struct Mmio {
     pub write: unsafe fn(u64, u32, u64, *mut c_void),
     pub data: *mut c_void,
 }
+/// A mapped access that may be serviced directly by a CPU worker.
+pub trait SharedMmio: Send + Sync {
+    /// An unowned access returns None before applying any effects.
+    fn access(
+        &self,
+        tick: u64,
+        offset: u64,
+        size: u32,
+        value: Option<u64>,
+    ) -> Option<Result<u64, String>>;
+
+    /// Until this worker returns, only it can execute guest instructions
+    /// or change a device publication. The owner grants this after joining
+    /// every other worker for the current window.
+    fn clocked_polls_are_isolated(&self) -> bool {
+        false
+    }
+
+    /// Serve a native access and report whether admission changed.
+    fn access_native(
+        &self,
+        tick: u64,
+        offset: u64,
+        size: u32,
+        value: Option<u64>,
+    ) -> Option<Result<(u64, bool), String>> {
+        self.access(tick, offset, size, value)
+            .map(|result| result.map(|word| (word, false)))
+    }
+
+    /// A core-local device may also use registers of its owning processor.
+    fn access_on(
+        &self,
+        _cpu: &dyn Cpu,
+        tick: u64,
+        offset: u64,
+        size: u32,
+        value: Option<u64>,
+    ) -> Option<Result<u64, String>> {
+        self.access(tick, offset, size, value)
+    }
+}
+
+/// Interrupt-controller system registers accessed directly by their CPU worker.
+pub trait InterruptRegisterPort: Send + Sync {
+    /// Returns the value and whether the scheduler must reconsider software
+    /// interrupt work. None asks the scheduler to retry an unstarted access.
+    fn access(
+        &self,
+        register: u16,
+        value: Option<u64>,
+        el3: bool,
+        non_secure: bool,
+    ) -> Result<Option<(u64, bool)>, String>;
+}
 /// A device-published register value or bounded FIFO word that can be read
 /// directly by an execution backend. Clocked values are evaluated against an
 /// approximate guest tick and may decline reads outside their valid interval.
+/// A clocked read returns its value and the first tick at which a scheduled
+/// device event may change it; bus accesses can change it sooner.
 #[derive(Clone)]
 pub struct FastMmioRead {
     pub register_offset: u64,
@@ -236,9 +652,12 @@ pub struct FastMmioRead {
 enum FastMmioReadKind {
     AtomicU16(Arc<AtomicU16>),
     AtomicU32(Arc<AtomicU32>),
-    ClockedU32(Arc<dyn Fn(u64) -> Option<u32> + Send + Sync>),
+    ClockedU16(Arc<dyn Fn(u64) -> Option<u16> + Send + Sync>),
+    ClockedU32(ClockedRead),
     ConsumingU32(Arc<dyn Fn() -> Option<u32> + Send + Sync>),
 }
+/// A clocked read at a guest tick: the value and the tick it holds until.
+pub type ClockedRead = Arc<dyn Fn(u64) -> Option<(u32, u64)> + Send + Sync>;
 impl FastMmioRead {
     pub fn atomic_u16(register_offset: u64, value: Arc<AtomicU16>) -> Self {
         Self {
@@ -254,13 +673,20 @@ impl FastMmioRead {
             enabled: Arc::new(AtomicBool::new(false)),
         }
     }
-    pub fn clocked_u32(
-        register_offset: u64,
-        read: Arc<dyn Fn(u64) -> Option<u32> + Send + Sync>,
-    ) -> Self {
+    pub fn clocked_u32(register_offset: u64, read: ClockedRead) -> Self {
         Self {
             register_offset,
             kind: FastMmioReadKind::ClockedU32(read),
+            enabled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+    pub fn clocked_u16(
+        register_offset: u64,
+        read: Arc<dyn Fn(u64) -> Option<u16> + Send + Sync>,
+    ) -> Self {
+        Self {
+            register_offset,
+            kind: FastMmioReadKind::ClockedU16(read),
             enabled: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -278,6 +704,9 @@ impl FastMmioRead {
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Release);
     }
+    pub fn has_clocked_deadline(&self) -> bool {
+        matches!(self.kind, FastMmioReadKind::ClockedU32(_))
+    }
     /// Return a constant snapshot only for the exact declared access width.
     /// Clocked and consuming reads are excluded from instruction-loop proofs.
     pub fn read(&self, offset: u64, size: u32) -> Option<u64> {
@@ -287,34 +716,58 @@ impl FastMmioRead {
         match &self.kind {
             FastMmioReadKind::AtomicU16(value) => Some(u64::from(value.load(Ordering::Acquire))),
             FastMmioReadKind::AtomicU32(value) => Some(u64::from(value.load(Ordering::Acquire))),
-            FastMmioReadKind::ClockedU32(_) | FastMmioReadKind::ConsumingU32(_) => None,
+            FastMmioReadKind::ClockedU16(_)
+            | FastMmioReadKind::ClockedU32(_)
+            | FastMmioReadKind::ConsumingU32(_) => None,
         }
     }
     fn width(&self) -> u32 {
         match self.kind {
-            FastMmioReadKind::AtomicU16(_) => 2,
+            FastMmioReadKind::AtomicU16(_) | FastMmioReadKind::ClockedU16(_) => 2,
             _ => 4,
         }
     }
     /// Return a fast value for the declared access width in the enabled policy.
     /// Clocked descriptors receive the backend's approximate guest tick.
     pub fn read_at(&self, offset: u64, size: u32, tick: Option<u64>) -> Option<u64> {
+        self.held_at(offset, size, tick).map(|(value, _)| value)
+    }
+    /// `read_at` with the first tick at which a scheduled device event may
+    /// change a clocked value. Other values have no such promise: the
+    /// device can change them at any moment, so they hold only at `tick`.
+    pub fn held_at(&self, offset: u64, size: u32, tick: Option<u64>) -> Option<(u64, Option<u64>)> {
         if !self.enabled.load(Ordering::Acquire) {
             return None;
         }
-        self.published_at(offset, size, tick)
+        self.published_held_at(offset, size, tick)
     }
     /// Evaluate the publication after an execution owner has checked its
     /// interactive policy, access observation and guest clock.
     pub fn published_at(&self, offset: u64, size: u32, tick: Option<u64>) -> Option<u64> {
+        self.published_held_at(offset, size, tick)
+            .map(|(value, _)| value)
+    }
+    pub fn published_held_at(
+        &self,
+        offset: u64,
+        size: u32,
+        tick: Option<u64>,
+    ) -> Option<(u64, Option<u64>)> {
         if offset != self.register_offset || size != self.width() {
             return None;
         }
         match &self.kind {
-            FastMmioReadKind::AtomicU16(value) => Some(u64::from(value.load(Ordering::Acquire))),
-            FastMmioReadKind::AtomicU32(value) => Some(u64::from(value.load(Ordering::Acquire))),
-            FastMmioReadKind::ClockedU32(read) => read(tick?).map(u64::from),
-            FastMmioReadKind::ConsumingU32(read) => read().map(u64::from),
+            FastMmioReadKind::AtomicU16(value) => {
+                Some((u64::from(value.load(Ordering::Acquire)), None))
+            }
+            FastMmioReadKind::AtomicU32(value) => {
+                Some((u64::from(value.load(Ordering::Acquire)), None))
+            }
+            FastMmioReadKind::ClockedU16(read) => read(tick?).map(|value| (u64::from(value), None)),
+            FastMmioReadKind::ClockedU32(read) => {
+                read(tick?).map(|(value, until)| (u64::from(value), Some(until)))
+            }
+            FastMmioReadKind::ConsumingU32(read) => read().map(|value| (u64::from(value), None)),
         }
     }
 }
@@ -347,11 +800,61 @@ pub enum Exit {
     /// A framework-owned instruction has not entered. PC names its unchanged
     /// entry and progress excludes it; the owner completes and charges it.
     BeforeInstruction(u32),
+    /// A Thumb branch completed with the given EXC_RETURN target.
+    MProfileExceptionReturn(u32),
     Stopped,
     Hint(Hint),
     Trap(Trap),
     Timer,
 }
+/// Owner work needed between M-profile instructions, with the core stopped
+/// and its retired instruction count available.
+#[derive(Clone, Copy)]
+pub enum MProfileObservation {
+    Instruction {
+        pc: u32,
+        first: u16,
+    },
+    /// An instruction changed inputs to interrupt admission or scheduling.
+    Recheck {
+        pc: u32,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub enum MProfileAction {
+    /// Continue, executing the observed instruction if there is one.
+    Execute,
+    /// End the batch before the next instruction.
+    Stop,
+    /// End the batch and count the instruction already emulated by the owner.
+    Emulated,
+}
+
+pub type MProfileObserver<'a> =
+    dyn FnMut(MProfileObservation) -> Result<MProfileAction, ExecutionError> + 'a;
+
+/// An exception exit that the local controller may settle within the run.
+pub type MProfileExitObserver<'a> = dyn FnMut(Exit) -> Result<Option<Exit>, ExecutionError> + 'a;
+
+/// An architectural controller executing with its CPU's thread-local handle.
+pub trait LocalMProfile: Send + Sync {
+    fn run(
+        &self,
+        cpu: &dyn Cpu,
+        request: Run,
+        paused: &dyn Fn() -> bool,
+    ) -> Result<Exit, ExecutionError>;
+}
+
+/// Owner-side observation of a remotely executing M-profile batch.
+#[derive(Clone, Copy)]
+pub struct MProfileBatchCallback {
+    pub observe:
+        unsafe fn(*mut c_void, MProfileObservation) -> Result<MProfileAction, ExecutionError>,
+    pub data: *mut c_void,
+}
+
 #[derive(Clone, Debug)]
 pub enum ExecutionError {
     InvalidInstruction(String),
@@ -401,8 +904,8 @@ pub struct Features {
     /// Architectural counters consume an explicit guest-clock anchor per run.
     pub guest_clock: bool,
     pub instruction_limit: bool,
-    /// RAM map/unmap/protect operations affect every CPU in the owning VM.
-    /// MMIO callback installation remains per processor.
+    /// RAM map/unmap/protect and backing-write notifications affect every
+    /// CPU in the owning VM. MMIO callbacks remain per processor.
     pub shared_physical_maps: bool,
     /// Bounded runs expose their entered-instruction count through
     /// `instruction_progress`, including while stopped in a callback.
@@ -421,6 +924,9 @@ pub struct Features {
     pub watched_stores: bool,
     pub backing_observation: bool,
     pub store_pc_control: bool,
+    /// The backend reports each store that covers translated bytes
+    /// (`observe_code_stores`), before retiring that translation.
+    pub code_store_observation: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum HookRange {
@@ -432,6 +938,9 @@ pub struct Block {
     pub address: u64,
     pub bytes: u32,
     pub thumb: Option<bool>,
+    /// The backend proved that the translated block can only change local
+    /// registers and control flow.
+    pub local_only: bool,
 }
 /// The externally selected input phase used by optional guest block profiles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -500,14 +1009,7 @@ pub enum Hook {
         data: *mut c_void,
     },
 }
-unsafe fn memory_restart_boundary_noop(
-    _: Access,
-    _: u64,
-    _: i32,
-    _: i64,
-    _: *mut c_void,
-) {
-}
+unsafe fn memory_restart_boundary_noop(_: Access, _: u64, _: i32, _: i64, _: *mut c_void) {}
 #[derive(Clone, Copy, Debug)]
 pub enum InstructionDisposition {
     Execute,
@@ -560,7 +1062,8 @@ pub struct ThumbBlockAccounting {
     pub accounting: BlockAccounting,
     pub thumb_page: u64,
 }
-/// Optional append-only record for recovering precharged Thumb blocks.
+/// Optional append-only record for recovering precharged Thumb blocks and
+/// tracking proven 1 KiB pages across the low 1 MiB (`0x0000_0000..0x0010_0000`).
 /// Available only when [`Features::thumb_block_recovery`] is true; a zero
 /// `last_block_bytes` means there is no current recovery record.
 #[repr(C)]
@@ -570,7 +1073,19 @@ pub struct ThumbBlockRecoveryAccounting {
     pub last_block_remaining_budget: i64,
     pub last_block_bytes: u32,
     pub last_block_icount: u32,
+    pub thumb_page_bitmap: [u64; 16],
 }
+const _: () = {
+    assert!(std::mem::size_of::<BlockAccounting>() == 48);
+    assert!(std::mem::size_of::<ThumbBlockAccounting>() == 56);
+    assert!(std::mem::offset_of!(ThumbBlockAccounting, thumb_page) == 48);
+    assert!(std::mem::size_of::<ThumbBlockRecoveryAccounting>() == 208);
+    assert!(std::mem::offset_of!(ThumbBlockRecoveryAccounting, last_block_start) == 56);
+    assert!(std::mem::offset_of!(ThumbBlockRecoveryAccounting, last_block_remaining_budget) == 64);
+    assert!(std::mem::offset_of!(ThumbBlockRecoveryAccounting, last_block_bytes) == 72);
+    assert!(std::mem::offset_of!(ThumbBlockRecoveryAccounting, last_block_icount) == 76);
+    assert!(std::mem::offset_of!(ThumbBlockRecoveryAccounting, thumb_page_bitmap) == 80);
+};
 /// A checkpoint associated with an owning processor. Durable export carries
 /// data only; `Cpu::import_snapshot` binds that data to a receiving processor.
 pub trait Snapshot: Any {
@@ -619,6 +1134,16 @@ pub trait Cpu {
     fn set_armv7a_affinity(&self, _mpidr: u32) -> Result<(), String> {
         Ok(())
     }
+    /// Exit before every ARM-state LDREX/STREX (all widths) and CLREX, so the
+    /// board performs them against its cluster-wide exclusive monitor (exact
+    /// execution), or run them natively (`false`).
+    fn set_armv7a_owner_exclusives(&self, _on: bool) -> Result<(), String> {
+        Err("backend does not exit before ARMv7-A exclusives".into())
+    }
+    /// Supply the same reservation owner and monitor used by the ordered board.
+    /// Engines that adopt this domain must observe every conflicting guest store.
+    fn set_armv7a_exclusive_context(&self, _monitors: exclusive::Shared, _owner: exclusive::Owner) {
+    }
     /// Select the board's MPIDR execution path before a scheduler run.
     fn select_armv7a_affinity_policy(&self, _policy: ExecutionPolicy) -> Result<(), String> {
         Ok(())
@@ -631,8 +1156,10 @@ pub trait Cpu {
             Err("backend has no exact loop acceleration".into())
         }
     }
-    /// The execution owner guarantees no RAM/input changes before this run's
-    /// instruction cap: stop at device, DMA, interrupt and runnable-peer events.
+    /// The execution owner caps this run at the first device, DMA, interrupt
+    /// or runnable-peer event. The processor may perform its own memory and
+    /// device accesses within the window. If one can change that bound, the
+    /// backend must reenter the scheduler before running more instructions.
     /// The permission expires when the bounded run returns.
     fn set_loop_window(&self, _stable: bool) -> Result<(), String> {
         Ok(())
@@ -690,12 +1217,122 @@ pub trait Cpu {
     fn exclusive_domain(&self) -> Option<exclusive::Shared> {
         None
     }
+    /// Whether every relevant write reaches the exclusive domain without a
+    /// board store observer.
+    fn reports_exclusive_writes(&self) -> bool {
+        self.exclusive_domain().is_some()
+    }
+    /// The owner's write hooks only clear reservations in `domain`. A backend
+    /// that accepts (returns true) may skip them while no reservation in
+    /// `domain` is live, provided its stores reach the hooks again as soon
+    /// as one becomes live. `None` restores ordinary hooks.
+    fn gate_store_hooks(&self, _domain: Option<exclusive::Shared>) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    /// Reservation identity of a mapped address, shared by all bus aliases.
+    /// Private RAM must use a domain that no bus alias can name.
+    fn exclusive_address(
+        &self,
+        mapped: u64,
+        _bytes: usize,
+        _access: Access,
+    ) -> Result<u64, String> {
+        Ok(mapped)
+    }
     fn model(&self) -> Model;
     fn features(&self) -> Features;
     fn set_guest_clock(&self, _clock: Clock) -> Result<(), String> {
         Err("backend does not consume a guest-clock anchor".into())
     }
+    /// The scheduler supplies `true` only while every peer is parked for
+    /// this run. The processor owner clears it when the run ends.
+    fn set_window_sole_processor(&self, _sole: bool) {}
+    /// Anchor a fixed window. Backends that budget by native time can scale
+    /// their progress independently of the board's device clock.
+    fn set_window_guest_clock(
+        &self,
+        clock: Clock,
+        _native_time_scale: std::num::NonZeroU64,
+    ) -> Result<(), String> {
+        self.set_guest_clock(clock)
+    }
+    /// Serve `device` inside translated code. Returns whether the backend
+    /// installed it; one that does not keeps every access on its callbacks.
+    fn set_inline_device(&self, _device: InlineDevice) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// The backend uses worker-side MMIO routes to prove isolated poll rounds.
+    fn supports_isolated_clocked_polls(&self) -> bool {
+        false
+    }
+    fn supports_projected_device_reads(&self) -> bool {
+        false
+    }
+    fn set_device_read_anchor(&self, _anchor: Option<DeviceReadAnchor>) {}
+
+    /// Move a device domain onto this processor's execution thread. Domain
+    /// windows are then served there; the owner reaches the domain through
+    /// requests and reads its accumulated report at synchronization points.
+    fn owns_domain_thread(&self) -> bool {
+        false
+    }
+    fn adopt_domain(
+        &self,
+        _service: Box<dyn domain::DomainService>,
+        _windows: Vec<domain::DomainWindow>,
+        _core: usize,
+    ) -> Result<(), String> {
+        Err("this processor backend cannot own a device domain".into())
+    }
+    /// Effects, wakes and position the adopted domain accumulated.
+    fn take_domain_report(&self) -> Option<domain::DomainReport> {
+        None
+    }
+    /// Place the adopted domain's clock at this processor position.
+    fn set_domain_anchor(&self, _anchor: Option<domain::DomainAnchor>) {}
+    /// Run one domain request on the processor thread.
+    fn domain_request(&self, _request: Box<dyn Any + Send>) -> Result<Box<dyn Any + Send>, String> {
+        Err("this processor backend owns no device domain".into())
+    }
+    /// Post a domain notice whose reply the owner does not read.
+    fn domain_notice(&self, _notice: Box<dyn Any + Send>) -> Result<(), String> {
+        Err("this processor backend owns no device domain".into())
+    }
+
+    fn set_fast_counters(&self, _counters: Option<FastCounters>) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_interrupt_register_port(
+        &self,
+        _port: Arc<dyn InterruptRegisterPort>,
+    ) -> Result<(), String> {
+        Err("CPU worker does not support interrupt-controller registers".into())
+    }
+    fn set_window_events(
+        &self,
+        _events: Arc<events::WindowEvents>,
+        _core: usize,
+    ) -> Result<(), String> {
+        Err("CPU worker does not support window events".into())
+    }
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String>;
+    /// Read 4- or 8-byte registers at one stop, in order, as `read_register`
+    /// reads each. A backend that serves several in one engine call
+    /// overrides it.
+    fn read_scalars(&self, registers: &[Register], values: &mut [u64]) -> Result<(), String> {
+        if registers.len() != values.len() {
+            return Err("register and value counts differ".into());
+        }
+        for (&register, value) in registers.iter().zip(values) {
+            let mut bytes = [0; 8];
+            if !matches!(self.read_register(register, &mut bytes)?, 4 | 8) {
+                return Err("invalid scalar register width".into());
+            }
+            *value = u64::from_le_bytes(bytes);
+        }
+        Ok(())
+    }
     fn write_register(&self, register: Register, bytes: &[u8]) -> Result<(), String>;
     fn coprocessor(&self, register: arm::Coprocessor, value: Option<u64>) -> Result<u64, String>;
     fn read_memory(&self, address: u64, bytes: &mut [u8]) -> Result<(), String>;
@@ -817,21 +1454,122 @@ pub trait Cpu {
     ) -> Result<(), String> {
         unsafe { self.map_mmio(address, bytes, callbacks) }
     }
+    /// Map a worker-side route that can decline and use the owner callback.
+    ///
+    /// # Safety
+    /// The callback and publication requirements of `map_mmio_fast` apply.
+    unsafe fn map_mmio_shared(
+        &self,
+        _address: u64,
+        _bytes: usize,
+        _callbacks: Mmio,
+        _fast_reads: Vec<FastMmioRead>,
+        _shared: Arc<dyn SharedMmio>,
+    ) -> Result<(), String> {
+        Err("backend does not support worker-side MMIO".into())
+    }
+    /// # Safety
+    /// The callback requirements of `map_mmio_fast` apply. A successful
+    /// projected read may not advance or otherwise change the device or board.
+    unsafe fn map_mmio_projected(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        fast_reads: Vec<FastMmioRead>,
+        _project: DeviceReadProjection,
+    ) -> Result<(), String> {
+        unsafe { self.map_mmio_fast(address, bytes, callbacks, fast_reads) }
+    }
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String>;
     fn protect(&self, address: u64, bytes: usize, permissions: u32) -> Result<(), String>;
     fn invalidate_code(&self, range: Option<(u64, u64)>) -> Result<(), String>;
+    /// Recheck translated code after backing could have changed without a
+    /// write notification. The owner must quiesce all backing writers first.
+    fn revalidate_code(&self) -> Result<(), String> {
+        self.invalidate_code(None)
+    }
     fn run(&self, request: Run) -> Result<Exit, ExecutionError>;
+    /// Run until the controller stops the batch, an architectural exit occurs,
+    /// or the instruction budget expires. Internal translation and replay
+    /// boundaries do not need an observation.
+    fn run_mprofile_batch(
+        &self,
+        _request: Run,
+        _observe: &mut MProfileObserver<'_>,
+    ) -> Result<Exit, ExecutionError> {
+        Err("backend does not support M-profile batches".into())
+    }
+    fn run_mprofile_batch_with_exits(
+        &self,
+        _request: Run,
+        _observe: &mut MProfileObserver<'_>,
+        _exit: &mut MProfileExitObserver<'_>,
+    ) -> Result<Exit, ExecutionError> {
+        Err("backend does not support M-profile exception handling during a batch".into())
+    }
     /// Start a run without waiting for its next callback or completion.
     fn start_run(&self, _request: Run) -> Result<RunToken, ExecutionError> {
         Err(ExecutionError::Backend(
             "backend does not support asynchronous runs".into(),
         ))
     }
+    /// Queue a run alongside peers that will enter native execution together.
+    fn try_start_window_run(
+        &self,
+        request: Run,
+        _start: Option<Arc<RunStart>>,
+    ) -> Result<Option<RunToken>, ExecutionError> {
+        self.try_start_run(request)
+    }
+    /// Whether the worker can enforce nonoverlapping grants of counted instructions.
+    fn supports_instruction_grants(&self) -> bool {
+        false
+    }
+    /// Recommended counted grant size for this backend, in guest instructions.
+    fn instruction_grant_hint(&self) -> Option<std::num::NonZeroU64> {
+        None
+    }
+    /// Wake a running native backend after the owner publishes a pause.
+    fn run_exit_signal(&self) -> Option<Arc<RunExitSignal>> {
+        None
+    }
+    /// Execute an admitted turn on the backend's host thread.
+    fn run_with_turn(&self, _request: Run, _turn: RunTurn) -> Result<Exit, ExecutionError> {
+        Err("backend does not support shared instruction credit".into())
+    }
+    /// Start a run whose block admissions honor shared instruction credit.
+    fn start_turn(&self, _request: Run, _turn: RunTurn) -> Result<RunToken, ExecutionError> {
+        Err("backend does not support shared instruction credit".into())
+    }
+    fn start_local_mprofile(
+        &self,
+        _request: Run,
+        _controller: Arc<dyn LocalMProfile>,
+    ) -> Result<RunToken, ExecutionError> {
+        Err("backend does not support a worker-local M-profile controller".into())
+    }
+    /// Start a batch and return its token before serving observations.
+    /// # Safety
+    /// Callback data must remain valid on the owner thread through run
+    /// completion, including cancellation. The worker must never dereference it.
+    unsafe fn start_mprofile_batch(
+        &self,
+        _request: Run,
+        _callback: MProfileBatchCallback,
+    ) -> Result<RunToken, ExecutionError> {
+        Err("backend does not support asynchronous M-profile batches".into())
+    }
     /// Observe one asynchronous run without dispatching pending callbacks.
     fn poll_run(&self, _run: RunToken) -> Result<RunStatus, ExecutionError> {
         Err(ExecutionError::Backend(
             "backend does not support asynchronous runs".into(),
         ))
+    }
+    /// Attempt to start a run, returning None if peers must first be parked
+    /// to install shared execution state.
+    fn try_start_run(&self, request: Run) -> Result<Option<RunToken>, ExecutionError> {
+        self.start_run(request).map(Some)
     }
     /// Request a pause at the next backend block boundary.
     fn request_pause(&self, _run: RunToken) -> Result<(), ExecutionError> {
@@ -844,6 +1582,15 @@ pub trait Cpu {
         Err(ExecutionError::Backend(
             "backend does not support owner-serviced callbacks".into(),
         ))
+    }
+    /// Whether the callback parked by [`Cpu::poll_run`] may be serviced and
+    /// its run resumed while peers execute.
+    fn pending_callback_runs_beside_peers(&self, _run: RunToken) -> bool {
+        false
+    }
+    /// Whether a run may start while peers execute.
+    fn runs_beside_peers(&self) -> bool {
+        true
     }
     /// Reject one callback parked by [`Cpu::poll_run`] without invoking its
     /// owner callback. This lets a failed cluster barrier drain worker threads
@@ -868,7 +1615,16 @@ pub trait Cpu {
     fn instruction_progress(&self) -> Option<u64> {
         None
     }
+    /// Virtual time the current run spent waiting, in entry-equivalent units.
+    /// A worker publishes this with its callbacks and completion.
+    fn idle_progress(&self) -> u64 {
+        0
+    }
     fn stop(&self) -> Result<(), String>;
+    /// Ask a window worker to stop at its next translated block entry.
+    fn stop_after_current_block(&self) -> Result<(), String> {
+        Err("CPU does not support stopping after a window block".into())
+    }
     /// Explicit isolated-call interception: omit the current instruction entry.
     /// Valid only inside an instruction observer, before any guest effects.
     fn stop_before_instruction(&self) -> Result<(), String> {
@@ -877,6 +1633,9 @@ pub trait Cpu {
     /// Declared R-profile CP14 identity input, changed only while paused.
     fn rprofile_identity(&self, _value: Option<u32>) -> Result<u32, String> {
         Err("backend has no R-profile identity input".into())
+    }
+    fn interrupt_pins(&self) -> Option<Arc<InterruptPins>> {
+        None
     }
     fn set_interrupt(&self, _line: Interrupt, _asserted: bool) -> Result<(), String> {
         Err("this backend does not expose architectural interrupt inputs".into())
@@ -902,6 +1661,27 @@ pub trait Cpu {
     /// is destroyed; callbacks must not unwind and must obey the owner's
     /// bounded reentrancy rules.
     unsafe fn install_hook(&self, hook: Hook) -> Result<HookId, String>;
+
+    /// Install the execution owner's instruction-boundary callback. The owner
+    /// supplies the run budget and stable window. The callback sees each
+    /// instruction that can require owner work inside the window. Guest
+    /// observers still see their requested instruction boundaries.
+    ///
+    /// # Safety
+    /// The callback and data must obey the instruction-hook lifetime contract.
+    unsafe fn install_scheduler_hook(
+        &self,
+        callback: unsafe fn(u64, u32, *mut c_void),
+        data: *mut c_void,
+    ) -> Result<HookId, String> {
+        unsafe {
+            self.install_hook(Hook::Instruction {
+                callback,
+                data,
+                range: HookRange::All,
+            })
+        }
+    }
     /// Install a mapped memory boundary that ends translated blocks before
     /// the selected accesses. Backends with native restart-only hooks can
     /// avoid a host callback; other backends use an inert memory hook.
@@ -945,6 +1725,20 @@ pub trait Cpu {
     /// # Safety
     /// The callback context must outlive installation, as for install_hook.
     unsafe fn translation_hooks(&self, hooks: Option<TranslationHooks>) -> Result<(), String>;
+    /// Report each store that covers bytes a translation was made from, with
+    /// the physical first byte and width, before that translation is retired.
+    /// None removes the observer. A store on a code page that covers no
+    /// translated byte never reports.
+    ///
+    /// # Safety
+    /// The callback context must outlive installation, as for install_hook.
+    unsafe fn observe_code_stores(
+        &self,
+        _callback: Option<unsafe fn(*mut c_void, u64, usize)>,
+        _data: *mut c_void,
+    ) -> Result<(), String> {
+        Err("CPU backend has no code-store observer".into())
+    }
     fn retry_block(&self, instructions: u32) -> Result<(), String>;
     fn request_restart(&self) -> Result<(), String>;
     fn accounting(&self) -> Option<NonNull<BlockAccounting>>;
@@ -1017,8 +1811,10 @@ mod fast_mmio_read_tests {
 
     #[test]
     fn clocked_reads_are_not_constant_loop_inputs_and_decline_past_validity() {
-        let read =
-            FastMmioRead::clocked_u32(0x20, Arc::new(|tick| (tick < 20).then_some(tick as u32)));
+        let read = FastMmioRead::clocked_u32(
+            0x20,
+            Arc::new(|tick| (tick < 20).then_some((tick as u32, tick + 1))),
+        );
         assert_eq!(read.read(0x20, 4), None);
         assert_eq!(read.read_at(0x20, 4, Some(19)), None);
         read.set_enabled(true);

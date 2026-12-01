@@ -15,6 +15,11 @@ export type Status = EmulatorModule['Status']['prototype'];
 export interface ModuleFactoryOptions {
   wasmBinary: ArrayBuffer;
   locateFile(path: string): string;
+  /** Instantiates `wasmBinary`, so the generated loader never fetches the module itself. */
+  instantiateWasm(
+    imports: WebAssembly.Imports,
+    receive: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
+  ): object;
 }
 
 export type EmulatorModuleFactory = (options: ModuleFactoryOptions) => Promise<unknown>;
@@ -30,7 +35,22 @@ export async function instantiateEmulatorModule(
   locateFile: (path: string) => string,
   options: ModuleOptions = {},
 ): Promise<EmulatorModule> {
-  const loaded = await factory({ wasmBinary, locateFile });
+  let failInstantiation: (reason: unknown) => void = () => {};
+  const instantiationFailed = new Promise<never>((_, reject) => (failInstantiation = reject));
+  const loaded = await Promise.race([
+    factory({
+      wasmBinary,
+      locateFile,
+      instantiateWasm(imports, receive) {
+        WebAssembly.instantiate(wasmBinary, imports).then(
+          ({ instance, module }) => receive(instance, module),
+          failInstantiation,
+        );
+        return {};
+      },
+    }),
+    instantiationFailed,
+  ]);
   if (
     !record(loaded) ||
     typeof loaded.configure !== 'function' ||
@@ -148,6 +168,7 @@ export function parseEmulatorManifest(value: unknown): EmulatorManifest {
     manifest.module.length === 0 ||
     typeof manifest.wasm !== 'string' ||
     manifest.wasm.length === 0 ||
+    (manifest.wasmEncoding !== undefined && manifest.wasmEncoding !== 'gzip') ||
     !['resolved', 'session', 'prepared'].includes(manifest.construction) ||
     (manifest.construction === 'prepared' &&
       (!record(manifest.prepared) ||
@@ -193,7 +214,9 @@ export function parseEmulatorManifest(value: unknown): EmulatorManifest {
       new Set(manifest.displays).size !== manifest.displays.length ||
       manifest.displays.some(
         (output: unknown) =>
-          !Number.isSafeInteger(output) || (output as number) < 0 || (output as number) > 0xffffffff,
+          !Number.isSafeInteger(output) ||
+          (output as number) < 0 ||
+          (output as number) > 0xffffffff,
       ))
   )
     throw new Error('Invalid emulator displays.');
@@ -212,6 +235,8 @@ export interface EmulatorManifest {
   abi: 1;
   module: string;
   wasm: string;
+  /** Set when `wasm` names a gzip-compressed module the loader inflates. */
+  wasmEncoding?: 'gzip';
   construction: 'resolved' | 'session' | 'prepared';
   /** Native prepared run: the document is JSON text, the boot ROM is raw bytes. */
   prepared?: { document: string; bootRom: string };

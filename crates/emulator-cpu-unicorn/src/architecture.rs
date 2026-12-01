@@ -27,7 +27,7 @@ impl Context {
         self.read(register)?
             .as_u64()
             .and_then(|v| u32::try_from(v).ok())
-            .ok_or("context scalar exceeds 32 bits".into())
+            .ok_or_else(|| "context scalar exceeds 32 bits".into())
     }
     fn set_scalar(&self, register: Register, value: u32) -> Result<(), String> {
         let mut size = 4;

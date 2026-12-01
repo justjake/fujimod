@@ -3,8 +3,8 @@
 //! A declared `pl011` window takes two options: `irq`, the port's level interrupt line, and
 //! `rl78`, a virtual RL78 programming target with its code-flash size. Without a peer the
 //! receiver stays empty. See `fujimod_emulator_ip_arm::pl011`.
-use fujimod_emulator_ip_arm::pl011::{Pl011, Rl78Config, WINDOW};
 use fujimod_emulator_devices::graph::DeviceWindow;
+use fujimod_emulator_ip_arm::pl011::{Pl011, Rl78Config, WINDOW};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -39,17 +39,10 @@ mod tests {
     const MIS: u64 = 0x40;
     const ICR: u64 = 0x44;
 
-    /// The X-T5 4.31 catalog fragment that declares port 0.
+    /// The X-T5 4.31 window of port 0.
     fn xt5_window() -> DeviceWindow {
-        #[derive(Deserialize)]
-        struct Fragment {
-            device: Vec<DeviceWindow>,
-        }
-        let text = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../catalog/firmware/xt5/4.31/xp5-boot/manifest.d/65-uart.toml"
-        ));
-        let mut windows = toml::from_str::<Fragment>(text).unwrap().device;
+        let mut windows = crate::boot::xt5_windows(&["pl011"]);
+        windows.retain(|window| window.base == BASE);
         assert_eq!(windows.len(), 1);
         windows.remove(0)
     }
@@ -94,7 +87,9 @@ mod tests {
         window.size = 0x2000;
         assert!(port(&window).is_err());
         let mut window = xt5_window();
-        window.options.insert("baud".into(), toml::Value::Integer(115200));
+        window
+            .options
+            .insert("baud".into(), toml::Value::Integer(115200));
         assert!(port(&window).is_err());
     }
 }

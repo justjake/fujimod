@@ -1,0 +1,20 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "xm5-image-sensor",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "image-sensor",
+      "read_gate": {
+        "register": 81,
+        "mask": 8
+      },
+      "standby_gate": {
+        "register": 0,
+        "mask": 1
+      },
+      "basis": "The 26 MP X-Trans CMOS 4 of the X-M5. Read gate: register 0x51 bit 3, as on the X-T3 record of the same sensor: the X-M5 1.30 REC boot writes 0x08 to register 0x51 before its first register read and never writes register 0x59. Standby: register 0 bit 0, carried over and not measured on this sensor. Its fast readout is not decoded."
+    }
+  }
+}

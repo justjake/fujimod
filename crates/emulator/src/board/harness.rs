@@ -89,6 +89,125 @@ pub struct Options {
     pub coverage: bool,
     pub count_ranges: Vec<Span>,
     pub trace: usize,
+    /// Device accesses the caller may make, and the RAM device models may
+    /// read and write, while the session runs. Absent: devices are unguarded.
+    #[serde(default)]
+    pub device_policy: Option<arm32::DevicePolicy>,
+    /// Refuse A32 coprocessor instructions (CDP, MCR, MRC, LDC, STC) other
+    /// than the MPIDR read before they execute: an isolated routine may not
+    /// change or depend on system control state.
+    #[serde(default)]
+    pub coprocessor_guard: bool,
+}
+
+/// An A32 coprocessor instruction other than `MRC p15,0,Rt,c0,c0,5` (MPIDR).
+fn guarded_coprocessor(word: u32) -> bool {
+    if word >> 28 == 15 {
+        return false;
+    }
+    let coprocessor = (word >> 24) & 15 == 0b1110 || (word >> 25) & 7 == 0b110;
+    let mpidr = word & 0x0fff0fff == 0x0e100fb0 && (word >> 12) & 15 != 15;
+    coprocessor && !mpidr
+}
+
+/// An isolated caller's device policy (`Options::device_policy`). Processor
+/// register accesses outside `mmio`, and device-model RAM transfers outside
+/// the model spans, refuse before the device or RAM sees them.
+pub struct DeviceGuard {
+    mmio: Vec<arm32::MmioAccess>,
+    model_readable: Vec<Span>,
+    model_writable: Vec<Span>,
+    limit: usize,
+    accesses: Vec<(u64, u32, bool)>,
+    model_writes: Vec<(u64, u64)>,
+}
+fn within(spans: &[Span], address: u64, size: u64) -> bool {
+    address.checked_add(size).is_some_and(|end| {
+        spans
+            .iter()
+            .any(|&(low, high)| low <= address && end <= high)
+    })
+}
+impl DeviceGuard {
+    fn new(policy: &arm32::DevicePolicy, limit: usize) -> Result<Self, String> {
+        let mut mmio = policy.mmio.clone();
+        mmio.sort_unstable_by_key(|entry| entry.start);
+        if mmio.len() > 4096
+            || mmio.iter().any(|e| {
+                !matches!(e.width, 1 | 2 | 4)
+                    || e.start >= e.end
+                    || e.end > 1 << 32
+                    || e.start % u64::from(e.width) != 0
+                    || e.end % u64::from(e.width) != 0
+                    || !(e.read || e.write)
+            })
+            || mmio.windows(2).any(|pair| pair[0].end > pair[1].start)
+        {
+            return Err("Device policy MMIO entries must be aligned, disjoint, readable or writable 1-, 2- or 4-byte spans".into());
+        }
+        for spans in [&policy.model_readable, &policy.model_writable] {
+            if spans.len() > 4096
+                || spans
+                    .iter()
+                    .any(|&(low, high)| low >= high || high > 1 << 32)
+            {
+                return Err("Device policy model spans must be nonempty 32-bit spans".into());
+            }
+        }
+        Ok(Self {
+            mmio,
+            model_readable: policy.model_readable.clone(),
+            model_writable: policy.model_writable.clone(),
+            limit,
+            accesses: Vec::new(),
+            model_writes: Vec::new(),
+        })
+    }
+    pub(super) fn mmio(&mut self, address: u64, size: u8, write: bool) -> Result<(), String> {
+        let width = u32::from(size);
+        let allowed = self.mmio.iter().any(|e| {
+            e.width == width
+                && e.start <= address
+                && address + u64::from(width) <= e.end
+                && address.is_multiple_of(u64::from(width))
+                && if write { e.write } else { e.read }
+        });
+        if !allowed {
+            return Err(format!(
+                "Device policy refuses a {width}-byte MMIO {} at {address:#x}",
+                if write { "write" } else { "read" }
+            ));
+        }
+        if self.accesses.len() >= self.limit {
+            return Err("Device policy MMIO record limit reached".into());
+        }
+        self.accesses.push((address, width, write));
+        Ok(())
+    }
+    pub(super) fn model_read(&self, address: u64, size: u64) -> Result<(), String> {
+        if within(&self.model_readable, address, size) {
+            Ok(())
+        } else {
+            Err(format!(
+                "Device policy refuses a {size}-byte model read at {address:#x}"
+            ))
+        }
+    }
+    pub(super) fn model_write(&mut self, address: u64, size: u64) -> Result<(), String> {
+        if !within(&self.model_writable, address, size) {
+            return Err(format!(
+                "Device policy refuses a {size}-byte model write at {address:#x}"
+            ));
+        }
+        if self.model_writes.len() >= self.limit {
+            return Err("Device policy model-write record limit reached".into());
+        }
+        self.model_writes.push((address, size));
+        Ok(())
+    }
+    fn state(&self) -> Value {
+        json!({"mmio": self.accesses, "model_writes": self.model_writes})
+    }
 }
 #[derive(Default)]
 struct Observations {
@@ -106,6 +225,9 @@ struct Observations {
     range_fetches: Vec<u64>,
     vector_range_fetches: Vec<u64>,
     halt: Option<Value>,
+    /// The bytes a refused store replaced. The engine completes a store
+    /// whose hook stops it, so the session writes them back once stopped.
+    denied: Option<(u64, Vec<u8>)>,
     faults: Vec<Value>,
     irq_events: Vec<Value>,
     pending_block: Option<(usize, u64)>,
@@ -118,6 +240,8 @@ pub struct Session {
     pause: Rc<Cell<bool>>,
     observed: RefCell<Observations>,
     hooks: Vec<HookId>,
+    /// The device policy's record once the session ended.
+    devices: Option<Value>,
 }
 fn contains(ranges: &[Span], address: u64, size: u64) -> Option<usize> {
     address.checked_add(size).and_then(|end| {
@@ -316,6 +440,19 @@ impl Session {
             self.stop(&*cpu, json!({"kind":"breakpoint","pc":pc}), true);
             return Ok(());
         }
+        if self.options.coprocessor_guard && size == 4 {
+            let mut bytes = [0; 4];
+            cpu.read_memory(pc, &mut bytes)?;
+            let word = u32::from_le_bytes(bytes);
+            if guarded_coprocessor(word) {
+                drop(o);
+                let message = format!(
+                    "Driver guard unsupported coprocessor/system instruction {word:#010x} at {pc:#x}"
+                );
+                self.stop(&*cpu, json!({"kind":"failure","message":message}), true);
+                return Ok(());
+            }
+        }
         o.entered = true;
         if self.options.coverage {
             o.executed.insert(pc);
@@ -380,7 +517,7 @@ impl Session {
             Some(format!(
                 "Store outside allowed ranges at {physical:#x} width {width} value {value:#x} (pc {pc:#x})"
             ))
-        } else if o.stores.len() >= self.options.store_limit {
+        } else if self.options.record_stores && o.stores.len() >= self.options.store_limit {
             Some(format!(
                 "Store log exceeded its {} entry bound at pc {pc:#x}",
                 self.options.store_limit
@@ -389,13 +526,21 @@ impl Session {
             None
         };
         if let Some(message) = violation {
+            if !stack {
+                // The hook runs before the store: these are the bytes it replaces.
+                let mut bytes = vec![0; width as usize];
+                cpu.read_memory(physical, &mut bytes)?;
+                o.denied.get_or_insert((physical, bytes));
+            }
             drop(o);
             self.stop(
                 &*cpu,
                 json!({"kind":"failure","message":format!("Isolated driver store log: {message}")}),
                 false,
             );
-        } else {
+        } else if self.options.record_stores {
+            // An unrecorded run still checks every store against the allowed
+            // ranges, but keeps no records and so has no record bound.
             let mut bytes = [0; 4];
             cpu.read_memory(pc, &mut bytes)?;
             let word = u32::from_le_bytes(bytes);
@@ -429,12 +574,28 @@ impl Session {
                 && (pc == self.options.return_address || self.options.stop_addresses.contains(&pc)))
         .then_some(step)
     }
+    /// Undo a refused store the engine completed after its hook stopped it.
+    fn restore_denied(&self) {
+        let Some((physical, bytes)) = self.observed.borrow_mut().denied.take() else {
+            return;
+        };
+        let result = self
+            .cpu
+            .upgrade()
+            .ok_or_else(|| "isolated caller processor is gone".to_string())
+            .and_then(|cpu| cpu.write_memory(physical, &bytes));
+        if let Err(error) = result {
+            self.observed.borrow_mut().event = Some(json!({"kind":"failure","message":error}));
+        }
+    }
     pub fn resume(&self, skip_once: Option<u64>) {
+        self.restore_denied();
         let mut o = self.observed.borrow_mut();
         o.event = None;
         o.skip_once = skip_once;
     }
     pub fn state(&self) -> Value {
+        self.restore_denied();
         if self.block_guard
             && let Some(cpu) = self.cpu.upgrade()
             && let Ok(through) = self.progress(&*cpu)
@@ -444,6 +605,8 @@ impl Session {
         let o = self.observed.borrow();
         json!({"memory":self.options.memory,"event":o.event,"faults":o.faults,"irq_events":o.irq_events,"executed":o.executed,"records":o.stores,"counts":o.counts,
             "trace":o.trace,"trace_total":o.trace_total,
+            "devices":self.devices.clone().or_else(|| self.board_state.upgrade()
+                .and_then(|state| state.try_borrow().ok()?.device_guard.as_ref().map(DeviceGuard::state))),
             "guard":{"enabled":self.options.ranges.is_some(),"block_accounting":self.block_guard,"checked_fetches":o.checked,
                 "accepted_fetches":o.accepted,"vector_fetches":o.vector_fetches,"range_fetches":o.range_fetches,
                 "vector_range_fetches":o.vector_range_fetches,"ranges":self.options.ranges,
@@ -537,6 +700,11 @@ impl Board {
         {
             return Err("invalid isolated caller observation bounds".into());
         }
+        let device_guard = options
+            .device_policy
+            .as_ref()
+            .map(|policy| DeviceGuard::new(policy, options.store_limit))
+            .transpose()?;
         let block_hooks = (cpu.model() == Model::CortexR5F && cpu.features().instruction_progress)
             .then(|| block_guard_hooks(&options))
             .flatten();
@@ -553,7 +721,15 @@ impl Board {
             block_guard: block_hooks.is_some(),
             pause: self.host_pause.clone(),
             hooks: vec![],
+            devices: None,
         });
+        {
+            let mut state = self.state.borrow_mut();
+            if state.device_guard.is_some() {
+                return Err("another isolated caller holds the device policy".into());
+            }
+            state.device_guard = device_guard;
+        }
         let data = (&*session as *const Session).cast_mut().cast();
         if let Some(ranges) = block_hooks {
             session.hooks.push(unsafe {
@@ -622,17 +798,22 @@ impl Board {
             }
         }
         self.isolated_core.set(Some(session.options.core));
+        self.isolated_caller.set(true);
         self.state.borrow_mut().interrupt_delivery[session.options.core] =
             session.options.inject_interrupts;
         Ok(session)
     }
     pub fn harness_end(&self, session: &mut Session) -> Result<(), String> {
+        session.restore_denied();
         let cpu = self.cpu(session.options.core)?;
         for hook in session.hooks.drain(..) {
             cpu.remove_hook(hook)?;
         }
         self.isolated_core.set(None);
-        self.state.borrow_mut().interrupt_delivery.fill(true);
+        self.isolated_caller.set(false);
+        let mut state = self.state.borrow_mut();
+        state.interrupt_delivery.fill(true);
+        session.devices = state.device_guard.take().map(|guard| guard.state());
         Ok(())
     }
     /// Explicit single-caller scheduling input; no device sees this selection.
@@ -648,6 +829,52 @@ impl Board {
         self.next_core.set(core);
         self.slice_left.set(0);
         Ok(())
+    }
+    /// Run at most `count` instructions on `core` alone, the other cores held
+    /// as they are: an explicit host scheduling input, as for an isolated
+    /// caller; no device sees it. The run ends once the core starts waiting;
+    /// a core already waiting runs on from its wake.
+    pub fn run_core(&mut self, core: usize, count: u64, quantum: usize) -> Result<(), String> {
+        if core >= self.cpus.len() {
+            return Err("invalid core".into());
+        }
+        let (released, waiting, waiting_event) = {
+            let s = self.state.borrow();
+            (
+                s.released.clone(),
+                s.waiting.clone(),
+                s.waiting_event.clone(),
+            )
+        };
+        {
+            let mut s = self.state.borrow_mut();
+            for c in 0..self.cpus.len() {
+                s.released[c] = c == core;
+                s.waiting[c] = c == core && waiting[c];
+            }
+        }
+        self.next_core.set(core);
+        self.slice_left.set(0);
+        let isolated = self.isolated_core.get();
+        if !waiting[core] {
+            self.isolated_core.set(Some(core));
+        }
+        let result = self.run_for_instructions(count, quantum);
+        self.isolated_core.set(isolated);
+        let mut s = self.state.borrow_mut();
+        let ran = s.waiting[core];
+        s.released = released;
+        // A held peer that an event or a raised interrupt woke during the run
+        // stays awake: its WFE was satisfied, or its WFI ends on the pin.
+        for c in 0..waiting.len() {
+            if c != core {
+                let event_woke = waiting_event[c] && !s.waiting_event[c];
+                let pin_woke = s.pins.get(c).is_some_and(|&(irq, fiq)| irq || fiq);
+                s.waiting[c] = waiting[c] && !event_woke && !pin_woke;
+            }
+        }
+        s.waiting[core] = ran;
+        result
     }
     pub fn harness_interrupt_delivery(&self, core: usize, allowed: bool) {
         self.state.borrow_mut().interrupt_delivery[core] = allowed;

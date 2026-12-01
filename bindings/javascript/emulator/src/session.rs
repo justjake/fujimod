@@ -8,10 +8,13 @@ use fujimod_emulator::board::{
     factory,
 };
 use fujimod_emulator_cpu::{Model, Register, arm, timeline::Ratio};
-use fujimod_emulator_devices::{graph::{DeviceGraph, DeviceWindow}, graphics::scanout::Frame};
-use fujimod_framebuffer::raster::PixelOrder;
+use fujimod_emulator_devices::{
+    graph::{DeviceGraph, DeviceWindow},
+    graphics::scanout::Frame,
+};
 use fujimod_emulator_xp5_board::board;
 use fujimod_emulator_xp5_display::display;
+use fujimod_framebuffer::raster::PixelOrder;
 use serde::Deserialize;
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
@@ -197,6 +200,7 @@ impl Session {
                     }
                 }
                 let mut resources = board::Resources {
+                    adc_samples: None,
                     counting_dial: None,
                     pins,
                     clocks: fujimod_emulator_devices::xp5::panel_clocks::Clocks::new(),
@@ -251,6 +255,7 @@ impl Session {
                         registers.push((Register::Arm32(arm::Register::R(r)), u64::from(value)));
                     }
                     Ok(factory::Processor {
+                        cpu_backend: Default::default(),
                         model: match c.model {
                             ModelName::CortexR5f => Model::CortexR5F,
                             ModelName::CortexA7 => Model::CortexA7,
@@ -301,7 +306,7 @@ impl Session {
         };
         let mut board = graph.build(
             factory::Options::new(RunEngine::Unicorn),
-            Bus::from_graph(Mode::Strict, devices)?,
+            Bus::from_graph(Mode::Strict, devices)?.shared,
             interrupts,
         )?;
         for image in images {
@@ -543,7 +548,11 @@ mod tests {
         let until = session.core.board.now() + 200;
         session.run(until).unwrap();
         let mut bytes = [0; 2];
-        session.core.board.read_memory(0, RESULT, &mut bytes).unwrap();
+        session
+            .core
+            .board
+            .read_memory(0, RESULT, &mut bytes)
+            .unwrap();
         u16::from_le_bytes(bytes)
     }
 

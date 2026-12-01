@@ -12,7 +12,9 @@ use fujimod_emulator_ip_arm::gicv3::Gic;
 fn board() -> Result<Board, String> {
     Graph {
         processors: vec![Processor {
+            cpu_backend: Default::default(),
             model: Model::ArmV8A,
+            cpu_backend: Default::default(),
             released: true,
             parked_until_sgi: false,
             registers: vec![

@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { validateCatalog, type Catalog } from '../src/catalog.ts';
 import { validateFeatureMedia, type FeatureMedia } from '../src/home/feature-media.ts';
 import { validateRuntimeApi } from './runtime-api.ts';
@@ -18,16 +19,14 @@ export function featureMediaFiles(media: FeatureMedia, shownCards: Iterable<stri
   const cards = Object.entries(media.cards)
     .filter(([id]) => shown.has(id))
     .map(([, recording]) => recording);
-  return new Set(
-    [
-      ...cards.flatMap(({ video, still, photos = [] }) => [
-        video,
-        still,
-        ...photos.flatMap(({ image, full }) => [image, full]),
-      ]),
-      ...Object.values(media.reels ?? {}).flatMap(({ video, still }) => [video, still]),
-    ],
-  );
+  return new Set([
+    ...cards.flatMap(({ video, still, photos = [] }) => [
+      video,
+      still,
+      ...photos.flatMap(({ image, full }) => [image, full]),
+    ]),
+    ...Object.values(media.reels ?? {}).flatMap(({ video, still }) => [video, still]),
+  ]);
 }
 
 /** Cold inputs named by prepared manifests accompany the ordinary runtime files. */
@@ -77,7 +76,9 @@ export async function stageSite(inputs: SiteInputs, destination = 'public') {
   const temporary = await mkdtemp(join(dirname(target), '.site-assets-'));
   const files: { path: string; bytes: number; sha256: string }[] = [];
   async function copy(source: string, path: string) {
-    const data = await readFile(source);
+    await put(await readFile(source), path);
+  }
+  async function put(data: Buffer, path: string) {
     if (!data.length || data.length > 25 * 1024 * 1024) throw Error(`Invalid asset size: ${path}`);
     const staged = join(temporary, path);
     await mkdir(dirname(staged), { recursive: true });
@@ -90,8 +91,18 @@ export async function stageSite(inputs: SiteInputs, destination = 'public') {
   }
   async function copyBundle(directory: string, bundle: string) {
     const manifest: unknown = JSON.parse(await readFile(join(directory, 'wasm.json'), 'utf8'));
-    for (const name of runtimeBundleFiles(manifest))
-      await copy(join(directory, name), bundle + name);
+    for (const name of runtimeBundleFiles(manifest)) {
+      if (name === 'camera.wasm') {
+        // Cloudflare serves at most 25 MiB per asset; the worker inflates the module as it loads.
+        await put(
+          gzipSync(await readFile(join(directory, name)), { level: 9 }),
+          bundle + 'camera.wasm.gz',
+        );
+      } else if (name === 'wasm.json') {
+        const staged = { ...(manifest as object), wasm: 'camera.wasm.gz', wasmEncoding: 'gzip' };
+        await put(Buffer.from(JSON.stringify(staged)), bundle + name);
+      } else await copy(join(directory, name), bundle + name);
+    }
     validateRuntimeApi(
       await readFile(join(directory, 'camera.mjs'), 'utf8'),
       await readFile(

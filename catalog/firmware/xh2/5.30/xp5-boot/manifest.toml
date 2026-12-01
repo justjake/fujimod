@@ -9,29 +9,30 @@ load_firmware = true
 # same either way.
 mprofile_block_execution = true
 
-# Device windows: manifest.d/*.toml, merged in filename order.
+# Stage one leaves the MT35XU flash reading with 20 dummy cycles: the loader's first aperture
+# read (octal I/O 0xfd at PC 0x457c8) comes before any volatile configuration write.
+[flash]
+volatile_dummy_cycles = 20
 
 # The body's DRAM extent: the stock bus-drain classifier 0x14d1a1c splits memory at
 # 0x80000000 (body hardware.bus_drain). PROVISIONAL: installed capacity is unmeasured.
 [[ram]]
 base = 0
 size = 0x80000000
+dram = true
 
 # The firmware uses DRAM past the body's 0x80000000: the still subject-detection arena is
 # 0x80001000+0x13ff000 (0x2e1f63c; the AI task 0x2ea34d8 clears 0x10c1000 bytes of it,
 # 0x2ea367c). The DDR setup 0x13af5a0 maps the four regions of the table 0x18f49f8 (mask
 # 0xf at 0x18f49f4): 0+0x80000000, 0x80000000+0x70000000, 0x100000000+0x80000000 and
 # 0x180000000+0x80000000. The drain helper's 0x80000000 read (0x14d1c44) therefore reads
-# RAM, as the X-T5's slot 1 does; the body's drain peripheral moves past the last region
-# only so that it does not overlap RAM. Installed capacity is unmeasured; the two regions
-# above 4 GiB are not declared until the firmware reaches them.
-[dram]
-limit = 0xf0000000
-bus_drain = 0x200000000
-
+# RAM, as the X-T5's slot 1 does: the body's bus drain there lies in DRAM and is not built.
+# Installed capacity is unmeasured; the two regions above 4 GiB are not declared until the
+# firmware reaches them.
 [[ram]]
 base = 0x80000000
 size = 0x70000000
+dram = true
 
 # Companion SRAM, main view (the SoC's companion-sram region): 0x13fb120 copies the
 # companion image from flash 0xf01c0000 to 0xfa200000 and the shared configuration
@@ -69,6 +70,18 @@ size = 0x40000
 # run that inserts a card without an image would see; it is unused while the slot is empty.
 [[sd]]
 base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+
+[[sd]]
+base = 0xff9b4000
 present = false
 protected = false
 files = []

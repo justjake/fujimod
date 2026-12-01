@@ -14,6 +14,11 @@
   "device": {
     "model": "dsp",
     "run_ticks": 108000,
+    "control_block_ids": [
+      "still-dsp-system",
+      "still-dsp-program",
+      "still-dsp-status"
+    ],
     "evidence": [
       {
         "kind": "stand-in"
@@ -240,6 +245,482 @@
     {
       "name": "mailbox-57",
       "offset": 87,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-58",
+      "offset": 88,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-59",
+      "offset": 89,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-5a",
+      "offset": 90,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-5b",
+      "offset": 91,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-5c",
+      "offset": 92,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-5d",
+      "offset": 93,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-5e",
+      "offset": 94,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-5f",
+      "offset": 95,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-60",
+      "offset": 96,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-61",
+      "offset": 97,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-62",
+      "offset": 98,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-63",
+      "offset": 99,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-64",
+      "offset": 100,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-65",
+      "offset": 101,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-66",
+      "offset": 102,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-67",
+      "offset": 103,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-68",
+      "offset": 104,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-69",
+      "offset": 105,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-6a",
+      "offset": 106,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-6b",
+      "offset": 107,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-6c",
+      "offset": 108,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-6d",
+      "offset": 109,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-6e",
+      "offset": 110,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-6f",
+      "offset": 111,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-70",
+      "offset": 112,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-71",
+      "offset": 113,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-72",
+      "offset": 114,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-73",
+      "offset": 115,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-74",
+      "offset": 116,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-75",
+      "offset": 117,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-76",
+      "offset": 118,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-77",
+      "offset": 119,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-78",
+      "offset": 120,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-79",
+      "offset": 121,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-7a",
+      "offset": 122,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-7b",
+      "offset": 123,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-7c",
+      "offset": 124,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-7d",
+      "offset": 125,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-7e",
+      "offset": 126,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-7f",
+      "offset": 127,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-80",
+      "offset": 128,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-81",
+      "offset": 129,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-82",
+      "offset": 130,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-83",
+      "offset": 131,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-84",
+      "offset": 132,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-85",
+      "offset": 133,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-86",
+      "offset": 134,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-87",
+      "offset": 135,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-88",
+      "offset": 136,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-89",
+      "offset": 137,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-8a",
+      "offset": 138,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-8b",
+      "offset": 139,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-8c",
+      "offset": 140,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-8d",
+      "offset": 141,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-8e",
+      "offset": 142,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-8f",
+      "offset": 143,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-90",
+      "offset": 144,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-91",
+      "offset": 145,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-92",
+      "offset": 146,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-93",
+      "offset": 147,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-94",
+      "offset": 148,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-95",
+      "offset": 149,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-96",
+      "offset": 150,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-97",
+      "offset": 151,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-98",
+      "offset": 152,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-99",
+      "offset": 153,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-9a",
+      "offset": 154,
+      "width_bytes": 1,
+      "write_mask": 255,
+      "access": "read-write"
+    },
+    {
+      "name": "mailbox-9b",
+      "offset": 155,
       "width_bytes": 1,
       "write_mask": 255,
       "access": "read-write"

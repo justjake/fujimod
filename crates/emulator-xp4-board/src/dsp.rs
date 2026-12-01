@@ -18,7 +18,11 @@
 //!   bit 1 to read clear, then clears 0xfff4aa10 bit 1.
 //! - A command registers the driver's handler on interrupt line 145 (level),
 //!   copies the command words to 0xfa000040, writes its length to
-//!   0xfa00001c, waits for 0xfa000000 bit 16 and sets bit 0.
+//!   0xfa00001c, waits for 0xfa000000 bit 16 and sets bit 0. The still
+//!   capture's commands end below 0xfa000058. The playback menu's RAW
+//!   CONVERSION stores a double word at 0xfa000058; the lengths at the
+//!   driver's call sites are 0x18, 0x24 and 0x5c bytes (a static reading),
+//!   so the command words are held up to 0xfa00009b.
 //! - The handler (and the driver's end) halts the DSP: it sets 0xfff4aa10
 //!   bit 3, waits for 0xfa000000 bit 0 to read clear and clears bit 3.
 //!
@@ -42,8 +46,9 @@ const GATES: u64 = 0xfff4_aa20;
 const READY: u32 = 1 << 16;
 const RUN: u32 = 1;
 const HALT: u32 = 1 << 3;
-/// Command words 0xfa000040.., copied with any access size.
-const MAILBOX: std::ops::Range<u64> = 0x40..0x58;
+/// Command words 0xfa000040.., copied with any access size. The driver's
+/// messages are 0x18, 0x24 or 0x5c bytes long, so the longest ends at 0x9b.
+const MAILBOX: std::ops::Range<u64> = 0x40..0x9c;
 
 /// Words outside the control page and the bits the driver may set.
 fn outside(address: u64) -> Option<u32> {
@@ -135,6 +140,9 @@ impl Dsp {
 }
 
 impl Device for Dsp {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "xp4-dsp"
     }
@@ -146,10 +154,7 @@ impl Device for Dsp {
                 cx.unmodeled();
                 return 0;
             };
-            return bytes
-                .iter()
-                .rev()
-                .fold(0, |v, &b| v << 8 | u64::from(b));
+            return bytes.iter().rev().fold(0, |v, &b| v << 8 | u64::from(b));
         }
         if size != 4 || address & 3 != 0 {
             cx.unmodeled();
@@ -175,11 +180,7 @@ impl Device for Dsp {
         let offset = address.wrapping_sub(CONTROL);
         if offset < CONTROL_WINDOW && MAILBOX.contains(&offset) {
             let start = (offset - MAILBOX.start) as usize;
-            let Some(bytes) = self
-                .state
-                .mailbox
-                .get_mut(start..start + usize::from(size))
-            else {
+            let Some(bytes) = self.state.mailbox.get_mut(start..start + usize::from(size)) else {
                 return cx.unmodeled();
             };
             for (i, b) in bytes.iter_mut().enumerate() {
@@ -311,12 +312,38 @@ mod tests {
     }
 
     #[test]
+    fn the_longest_command_fills_the_words_up_to_0x9b() {
+        let mut d = Dsp::new(IRQ, 30).unwrap();
+        let mut h = RecordingHost::default();
+        // The memory copy stores double words: 0x58 and 0x5c go together.
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.write(&mut cx, CONTROL + 0x58, 8, 0x0123_4567_89ab_cdef);
+        assert_eq!(d.read(&mut cx, CONTROL + 0x58, 8), 0x0123_4567_89ab_cdef);
+        assert!(cx.refusal().is_none());
+        assert_eq!(access(&mut d, &mut h, CONTROL + 0x5c, 4, None), 0x0123_4567);
+        // The last word of a 0x5c-byte command.
+        access(&mut d, &mut h, CONTROL + 0x98, 4, Some(0xfeed_f00d));
+        assert_eq!(access(&mut d, &mut h, CONTROL + 0x9b, 1, None), 0xfe);
+        // A store that runs past the last command byte refuses.
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.write(&mut cx, CONTROL + 0x98, 8, 0);
+        assert!(cx.refusal().is_some());
+        let saved = d.save();
+        let mut other = Dsp::new(IRQ, 30).unwrap();
+        other.restore(&saved).unwrap();
+        assert_eq!(
+            access(&mut other, &mut h, CONTROL + 0x98, 4, None),
+            0xfeed_f00d
+        );
+    }
+
+    #[test]
     fn undeclared_words_and_bits_refuse() {
         let mut d = Dsp::new(IRQ, 30).unwrap();
         let mut h = RecordingHost::default();
         for (a, v) in [
             (CONTROL + 0x04, 0),
-            (CONTROL + 0x60, 0),
+            (CONTROL + 0x9c, 0),
             (CONTROL, 2),
             (CLOCK[0], 0x10000),
             (SYSTEM, 0x10),

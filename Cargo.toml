@@ -44,6 +44,7 @@ members = [
   "crates/perf",
   "crates/emulator-boot",
   "crates/emulator-camera",
+  "crates/fujimod-camera",
   "crates/emulator-board-graph",
   "crates/emulator-session",
   "crates/emulator-cli",
@@ -55,6 +56,7 @@ members = [
   "crates/mcp-camera",
   "crates/mcp",
   "crates/emulator-cpu",
+  "crates/emulator-cpu-dynarmic",
   "crates/emulator-cpu-hvf",
   "crates/emulator-cpu-unicorn",
   "crates/emulator-cpu-unicorn/sys",
@@ -152,6 +154,7 @@ publish = false
 license = "GPL-2.0-only"
 
 [workspace.dependencies]
+arc-swap = "1.9.5"
 fujimod-framebuffer-xp5 = { path = "crates/framebuffer-xp5", version = "0.1.0" }
 fujimod-framebuffer-xp4 = { path = "crates/framebuffer-xp4", version = "0.1.0" }
 fujimod-framebuffer-xpp = { path = "crates/framebuffer-xpp", version = "0.1.0" }
@@ -185,6 +188,7 @@ fujimod-perf = { path = "crates/perf", version = "0.1.0" }
 fujimod-emulator-board-graph = { path = "crates/emulator-board-graph", version = "0.1.0" }
 fujimod-emulator-boot = { path = "crates/emulator-boot", version = "0.1.0" }
 fujimod-emulator-camera = { path = "crates/emulator-camera", version = "0.1.0" }
+fujimod-camera = { path = "crates/fujimod-camera", version = "0.1.0" }
 fujimod-emulator-session = { path = "crates/emulator-session", version = "0.1.0" }
 fujimod-emulator-gui = { path = "crates/emulator-gui", version = "0.1.0" }
 fujimod-emulator-devices = { path = "crates/emulator-devices", version = "0.1.0" }
@@ -240,6 +244,7 @@ fujimod-emulator-exr2-board = { path = "crates/emulator-exr2-board", version = "
 fujimod-emulator-exr2-plan = { path = "crates/emulator-exr2-plan", version = "0.1.0" }
 fujimod-emulator-exr2-resources = { path = "crates/emulator-exr2-resources", version = "0.1.0" }
 fujimod-emulator-exr2-images = { path = "crates/emulator-exr2-images", version = "0.1.0" }
+fujimod-emulator-cpu-dynarmic = { path = "crates/emulator-cpu-dynarmic", version = "0.1.0" }
 fujimod-emulator-cpu = { path = "crates/emulator-cpu", version = "0.1.0" }
 fujimod-emulator-cpu-unicorn = { path = "crates/emulator-cpu-unicorn", version = "0.1.0" }
 fujimod-runtime-install = { path = "crates/runtime-install", version = "0.1.0" }
@@ -258,9 +263,17 @@ ureq = { version = "2.12", default-features = false, features = ["tls"] }
 base64 = "0.23"
 serde = "1"
 serde_json = "1"
+serde_path_to_error = "0.1"
 schemars = "1.2.3"
 ciborium = "0.2"
-smoltcp = { version = "0.12", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns", "socket-udp"] }
+smoltcp = { version = "0.12", default-features = false, features = [
+  "std",
+  "medium-ethernet",
+  "proto-ipv4",
+  "proto-dhcpv4",
+  "proto-dns",
+  "socket-udp",
+] }
 fujimod-usb = { path = "crates/usb", version = "0.1.0" }
 fujimod-usb-app80 = { path = "crates/usb-app80", version = "0.1.0" }
 fujimod-usb-app80-types = { path = "crates/usb-app80-types", version = "0.1.0" }
@@ -272,7 +285,12 @@ sha2 = "0.10"
 thiserror = "2"
 futures-lite = "2"
 futures-timer = { version = "3", features = ["wasm-bindgen"] }
-pyo3 = { version = "=0.30.1", features = ["extension-module", "abi3-py310", "experimental-async", "multiple-pymethods"] }
+pyo3 = { version = "=0.30.1", features = [
+  "extension-module",
+  "abi3-py310",
+  "experimental-async",
+  "multiple-pymethods",
+] }
 
 js-sys = "0.3"
 wasm-bindgen-test = "0.3"
@@ -287,12 +305,25 @@ futures-channel = "0.3"
 # fast as one unit did and cut an emulator-device rebuild from about 1,040 to
 # 260 CPU seconds; ThinLTO keeps cross-crate inlining (without it the boot took
 # 7% more CPU). CI's rust-cache disables incremental compilation.
-# Every optimized local build: `cargo build --release`, the Python extension,
+# Fast optimized development builds: `cargo build --release`, the Python extension,
 # and the worker share this one set of artifacts. FujiMod crates use
 # opt-level 2 without LTO and with incremental compilation, dependencies
 # opt-level 3. A device edit rebuilds the X70 boot binary in about 9 CPU
 # seconds; ThinLTO would add about 40 seconds of linking to each build for a
 # boot about 5% faster.
+# CI test builds: no incremental state, line tables for backtraces in our
+# crates, no debug info in dependencies. Debug info dominates link time and the
+# size of the test binaries CI archives and hands to its test shards.
+[profile.ci]
+inherits = "dev"
+debug = "line-tables-only"
+incremental = false
+# The standard library ships its own debug info in every test binary.
+strip = "debuginfo"
+
+[profile.ci.package."*"]
+debug = false
+
 [profile.release]
 opt-level = 2
 lto = "off"
@@ -313,10 +344,8 @@ lto = "thin"
 codegen-units = 16
 strip = "debuginfo"
 
-# The native emulator executable for long boots: `cargo build --profile release-emulator
-# -p fujimod-emulator-cli --bin fujimod-emulator` (output in target/release-emulator). ThinLTO
-# inlines the execution core across crates, which `release` cannot. A separate profile, because
-# its builds are slower and `release` is tuned for fast rebuilds of every other artifact.
+# The native `mise run emulator-build -- --pgo` uses ThinLTO and Rust PGO together.
+# Keep its slower builds separate from fast `release` development builds.
 [profile.release-emulator]
 inherits = "release"
 opt-level = 3

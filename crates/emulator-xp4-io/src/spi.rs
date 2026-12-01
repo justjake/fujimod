@@ -14,11 +14,26 @@ use std::collections::VecDeque;
 
 pub trait Input: Send {
     fn exchange(&mut self, bits: u32, tx: u16, tick: u64) -> Result<u16, String>;
+    /// A peer that observes clock polarity and phase can validate the SPI mode.
+    fn exchange_in_mode(
+        &mut self,
+        bits: u32,
+        _mode: u32,
+        tx: u16,
+        tick: u64,
+    ) -> Result<u16, String> {
+        self.exchange(bits, tx, tick)
+    }
     fn checkpoint(&self) -> Result<Checkpoint, String>;
     fn validate_checkpoint(&self, data: &Checkpoint) -> Result<(), String>;
     fn restore_checkpoint(&mut self, data: &Checkpoint) -> Result<(), String>;
     fn save(&self) -> Value;
     fn restore(&mut self, value: &Value) -> Result<(), String>;
+    /// Move a word the outside world drives (a switch the user moves).
+    /// `Ok(false)`: this part has no such word.
+    fn set_input(&mut self, _register: u8, _value: u16) -> Result<bool, String> {
+        Ok(false)
+    }
 }
 pub struct FixedPin(pub bool);
 impl Input for FixedPin {
@@ -75,6 +90,10 @@ pub struct Spi {
     exchange: Option<(u64, u64)>,
 }
 impl Spi {
+    /// Forward `Input::set_input` to the part behind this controller.
+    pub fn set_input(&mut self, register: u8, value: u16) -> Result<bool, String> {
+        self.input.set_input(register, value)
+    }
     pub fn new(base: u64, input: Box<dyn Input>) -> Self {
         Self {
             base,
@@ -95,6 +114,11 @@ impl Spi {
     /// more than the prescaler (`+0x0` bits 8..15).
     fn word_ticks(&self) -> u64 {
         u64::from(((self.control & 15) + 1) * self.divider * ((self.control >> 8 & 255) + 1))
+    }
+    fn mode(&self) -> u32 {
+        let polarity = self.control >> 6 & 1;
+        let phase = self.control >> 7 & 1;
+        (polarity << 1) | phase
     }
     /// The data register: a DMA channel whose fixed side is this address moves
     /// words through the controller.
@@ -172,7 +196,9 @@ impl Spi {
         let rx = if self.enable & 1 != 0 {
             tx & mask
         } else {
-            self.input.exchange(bits, tx & mask, tick)? & mask
+            self.input
+                .exchange_in_mode(bits, self.mode(), tx & mask, tick)?
+                & mask
         };
         self.causes |= 1;
         Ok(rx)
@@ -203,6 +229,13 @@ impl Spi {
         let at = now + self.word_ticks();
         self.pending = Some((at, self.generation, word, bits));
         cx.schedule(at, self.generation);
+    }
+    fn status(&self) -> u32 {
+        u32::from(self.tx.is_empty())
+            | (u32::from(self.tx.len() < 8) << 1)
+            | (u32::from(!self.rx.is_empty()) << 2)
+            | (u32::from(self.rx.len() == 8) << 3)
+            | (u32::from(self.pending.is_some() || self.exchange.is_some()) << 4)
     }
     fn access(
         &mut self,
@@ -236,13 +269,7 @@ impl Spi {
                             .ok_or("XP4 SPI receive FIFO underflow")?,
                     )
                 }
-                0xc => {
-                    u32::from(self.tx.is_empty())
-                        | (u32::from(self.tx.len() < 8) << 1)
-                        | (u32::from(!self.rx.is_empty()) << 2)
-                        | (u32::from(self.rx.len() == 8) << 3)
-                        | (u32::from(self.pending.is_some() || self.exchange.is_some()) << 4)
-                }
+                0xc => self.status(),
                 0x10 => self.divider,
                 0x14 => self.causes,
                 0x24 => self.requests,
@@ -360,9 +387,18 @@ fn is_zero(value: &u32) -> bool {
 impl Spi {
     fn capture<T>(&self, input: T) -> SpiState<T> {
         SpiState {
-            base: self.base, input, control: self.control, enable: self.enable, divider: self.divider,
-            causes: self.causes, tx: self.tx.clone(), rx: self.rx.clone(), pending: self.pending,
-            generation: self.generation, requests: self.requests, exchange: self.exchange,
+            base: self.base,
+            input,
+            control: self.control,
+            enable: self.enable,
+            divider: self.divider,
+            causes: self.causes,
+            tx: self.tx.clone(),
+            rx: self.rx.clone(),
+            pending: self.pending,
+            generation: self.generation,
+            requests: self.requests,
+            exchange: self.exchange,
         }
     }
 
@@ -415,6 +451,9 @@ impl Spi {
 }
 
 impl Device for Spi {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         match self.base {
             0xfff32000 => "xp4-spi0",
@@ -426,6 +465,29 @@ impl Device for Spi {
             0xfff38000 => "xp4-spi6",
             _ => "xp4-spi",
         }
+    }
+    fn projected_value_until(
+        &self,
+        address: u64,
+        size: u8,
+    ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
+        if size != 4 || address.wrapping_sub(self.base) != 0xc {
+            return None;
+        }
+        Some(fujimod_emulator_devices::bus::ReadValidity {
+            before: self
+                .exchange
+                .map_or(u64::MAX, |(_, end)| end)
+                .min(self.pending.map_or(u64::MAX, |pending| pending.0)),
+            countdown_expiry: None,
+        })
+    }
+    fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
+        (size == 4
+            && address.wrapping_sub(self.base) == 0xc
+            && self.exchange.is_none_or(|(_, end)| end > now)
+            && self.pending.is_none_or(|pending| pending.0 > now))
+        .then(|| u64::from(self.status()))
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         match self.access(cx, address, size, false, 0) {
@@ -472,7 +534,10 @@ impl Device for Spi {
         let rx = if self.enable & 1 != 0 {
             tx & mask
         } else {
-            match self.input.exchange(bits, tx & mask, at) {
+            match self
+                .input
+                .exchange_in_mode(bits, self.mode(), tx & mask, at)
+            {
                 Ok(value) => value & mask,
                 Err(error) => {
                     cx.fail(error);
@@ -507,7 +572,8 @@ impl Device for Spi {
         state
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
-        Ok(Checkpoint::encode(self.name(), &self.capture(()))?.with_children(vec![self.input.checkpoint()?]))
+        Ok(Checkpoint::encode(self.name(), &self.capture(()))?
+            .with_children(vec![self.input.checkpoint()?]))
     }
     fn validate_checkpoint(&self, data: &Checkpoint) -> Result<(), String> {
         let state: SpiState<()> = data.decode(self.name())?;
@@ -524,7 +590,8 @@ impl Device for Spi {
         self.apply(state)
     }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
-        let state: SpiState<Value> = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        let state: SpiState<Value> =
+            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
         self.validate(&state)?;
         self.input.restore(&state.input)?;
         self.apply(state)
@@ -599,6 +666,52 @@ mod tests {
         for pin in [false, true] {
             assert_eq!(trace(0x2000, pin), trace(0x123456, pin));
         }
+    }
+    #[test]
+    fn status_projection_preserves_fifo_state_and_declines_at_the_edge() {
+        let mut device = Spi::new(0x1000, Box::new(FixedPin(false)));
+        let mut host = Clock::default();
+        write_all(
+            &mut device,
+            &mut host,
+            &[(0, 0xc7), (0x10, 2), (4, 0xa), (8, 0x12)],
+        );
+        let deadline = device.next_deadline(0).unwrap();
+        assert_eq!(
+            device
+                .projected_value_until(0x100c, 4)
+                .map(|read| read.before),
+            Some(deadline)
+        );
+        assert_eq!(
+            device
+                .projected_value_until(0x1008, 4)
+                .map(|read| read.before),
+            None
+        );
+        let before = device.save();
+        for now in [0, deadline - 1] {
+            host.now = now;
+            assert_eq!(
+                device.read_without_advance(0x100c, 4, now),
+                Some(device.read(&mut Cx::new(&mut host, 0, 0, 0), 0x100c, 4))
+            );
+        }
+        assert_eq!(device.save(), before);
+        assert_eq!(device.read_without_advance(0x1008, 4, 0), None);
+        assert_eq!(device.read_without_advance(0x100c, 2, 0), None);
+        assert_eq!(device.read_without_advance(0x100c, 4, deadline), None);
+
+        let (mut dma, _) = linked(false);
+        let transfer = dma.dma_begin(100, 2, 1).unwrap();
+        assert_eq!(
+            dma.projected_value_until(0x100c, 4).map(|read| read.before),
+            Some(transfer.end)
+        );
+        let before = dma.save();
+        assert_eq!(dma.read_without_advance(0x100c, 4, 100), Some(0x13));
+        assert_eq!(dma.read_without_advance(0x100c, 4, transfer.end), None);
+        assert_eq!(dma.save(), before);
     }
     #[test]
     fn pending_fifo_words_keep_their_edges_after_restore() {

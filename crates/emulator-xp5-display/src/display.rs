@@ -2,11 +2,15 @@
 //! physical phase interrupts and DMA scanout; host publication is separate.
 //! Register behavior and sampling limits are explicit in the scanout model.
 
+use arc_swap::ArcSwap;
+use fujimod_emulator_devices::bus::FastReadWord;
+use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::xp5::panel_clocks::Clocks;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_framebuffer::raster::{self, PixelOrder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct State {
@@ -16,7 +20,7 @@ struct State {
     phase: usize,
     deadline: Option<u64>,
     frames: u64,
-    last_rgba: Vec<u8>,
+    last_rgba: Arc<[u8]>,
 }
 #[derive(Debug)]
 struct Timing {
@@ -36,9 +40,14 @@ pub struct Config {
     /// Diagnostic transport overrides; converter transport is the default.
     pub raw_formats: [Option<PixelOrder>; 4],
 }
+struct DisplayFastView {
+    regs: Vec<u32>,
+    deadline: Option<u64>,
+}
 pub struct Display {
     bank: usize,
     state: State,
+    fast_view: Arc<ArcSwap<DisplayFastView>>,
     period_ns: Option<u64>,
     clocks: Clocks,
     formats: [Option<PixelOrder>; 4],
@@ -59,17 +68,23 @@ impl Display {
         {
             return Err("display period must be 1ms..1s".into());
         }
+        let regs = vec![0; 0x7d4 / 4];
+        let fast_view = Arc::new(ArcSwap::from_pointee(DisplayFastView {
+            regs: regs.clone(),
+            deadline: None,
+        }));
         Ok(Self {
             bank,
             state: State {
-                regs: vec![0; 0x7d4 / 4],
+                regs,
                 enabled: false,
                 generation: 0,
                 phase: 0,
                 deadline: None,
                 frames: 0,
-                last_rgba: Vec::new(),
+                last_rgba: Arc::default(),
             },
+            fast_view,
             period_ns: config.period_ns,
             formats: config.raw_formats,
             clocks,
@@ -77,6 +92,12 @@ impl Display {
             blank: None,
             input: None,
         })
+    }
+    fn publish_fast_view(&self) {
+        self.fast_view.store(Arc::new(DisplayFastView {
+            regs: self.state.regs.clone(),
+            deadline: self.state.deadline,
+        }));
     }
     fn base(&self) -> u64 {
         0xff990000 + self.bank as u64 * 0x10000
@@ -147,10 +168,20 @@ impl Display {
         })
     }
     fn scanout(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
-        let decoder=fujimod_framebuffer_xp5::Decoder{bank:self.bank,regs:&self.state.regs,
-            formats:self.formats.map(|p|p.map_or(fujimod_framebuffer_xp5::Encoding::EmulatorConverted,fujimod_framebuffer_xp5::Encoding::Linear))};
-        let (planes,messages)=decoder.planes(|a,n|cx.ram_bytes(a,n))?;
-        for message in messages {cx.log(&message);}
+        let decoder = fujimod_framebuffer_xp5::Decoder {
+            bank: self.bank,
+            regs: &self.state.regs,
+            formats: self.formats.map(|p| {
+                p.map_or(
+                    fujimod_framebuffer_xp5::Encoding::EmulatorConverted,
+                    fujimod_framebuffer_xp5::Encoding::Linear,
+                )
+            }),
+        };
+        let (planes, messages) = decoder.planes(|a, n| cx.ram_bytes(a, n))?;
+        for message in messages {
+            cx.log(&message);
+        }
         let work_width = planes
             .iter()
             .map(|p| p.work_x + p.work_width)
@@ -180,7 +211,7 @@ impl Display {
         }
         let captured = planes
             .into_iter()
-            .map(|p| raster::capture(|a, n| cx.ram_bytes(a, n), p, width, height))
+            .map(|p| raster::capture_into(|a, row| cx.ram_read(a, row), p, width, height))
             .collect::<Result<Vec<_>, _>>()?;
         if self
             .input
@@ -197,14 +228,14 @@ impl Display {
             raster::composite_snapshot(p, width, height, &mut rgba)?;
         }
         self.input = Some((width, height, captured));
-        let changed = rgba != self.state.last_rgba;
+        let changed = rgba.as_slice() != self.state.last_rgba.as_ref();
         if changed {
             self.state.frames = self
                 .state
                 .frames
                 .checked_add(1)
                 .ok_or("scanout sequence overflow")?;
-            self.state.last_rgba = rgba.clone();
+            self.state.last_rgba = rgba.into();
         } else if !self.needs_publication {
             if blank {
                 self.blank = Some((width, height));
@@ -216,7 +247,7 @@ impl Display {
             sequence: self.state.frames,
             width,
             height,
-            rgba,
+            rgba: self.state.last_rgba.clone(),
         })?;
         self.needs_publication = false;
         if changed {
@@ -246,6 +277,40 @@ impl Display {
 impl Device for Display {
     fn name(&self) -> &'static str {
         "lcdc"
+    }
+    fn fast_reads(&self, window_base: u64, window_size: u64) -> Vec<FastReadWord> {
+        let Some(window_end) = window_base.checked_add(window_size) else {
+            return Vec::new();
+        };
+        let base = self.base();
+        let mut words = Vec::new();
+        for o in (0u64..0x7d4).step_by(4) {
+            if !register(self.bank, o) {
+                continue;
+            }
+            let Some(address) = base.checked_add(o) else {
+                continue;
+            };
+            let Some(end) = address.checked_add(4) else {
+                continue;
+            };
+            if address < window_base || end > window_end {
+                continue;
+            }
+            let view = self.fast_view.clone();
+            words.push(FastReadWord::clocked_u32(
+                address - window_base,
+                Arc::new(move |now| {
+                    let view = view.load();
+                    if view.deadline.is_some_and(|d| now >= d) {
+                        return None;
+                    }
+                    let value = if o == 0 { 1 } else { view.regs[o as usize / 4] };
+                    Some((value, view.deadline.unwrap_or(now + 1)))
+                }),
+            ));
+        }
+        words
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, n: u8) -> u64 {
         self.advance(cx);
@@ -299,10 +364,12 @@ impl Device for Display {
                     }
                 }
             }
+            self.publish_fast_view();
             self.status(cx);
             return;
         }
         self.state.regs[o as usize / 4] = v;
+        self.publish_fast_view();
         if matches!(o, 8 | 0x14 | 0x18 | 0x20 | 0x24 | 0x28) {
             self.status(cx);
         }
@@ -316,6 +383,7 @@ impl Device for Display {
         while let Some(at) = self.state.deadline.filter(|at| *at <= cx.now()) {
             if !self.state.enabled {
                 self.state.deadline = None;
+                self.publish_fast_view();
                 return;
             }
             // Category2 invokes the native commit. Scanout at the following
@@ -358,7 +426,25 @@ impl Device for Display {
     fn next_deadline(&self, _: u64) -> Option<u64> {
         self.state.deadline
     }
-    fujimod_emulator_devices::checkpoint_state!(state: State, Self::validate_state);
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Checkpoint::encode(self.name(), &self.state)
+    }
+    fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
+        if !saved.children().is_empty() || !saved.blobs().is_empty() {
+            return Err(format!("{} snapshot has unexpected parts", self.name()));
+        }
+        let state: State = saved.decode(self.name())?;
+        self.validate_state(&state)
+    }
+    fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.validate_checkpoint(saved)?;
+        self.state = saved.decode(self.name())?;
+        self.publish_fast_view();
+        Ok(())
+    }
+    fn fingerprint(&self) -> Result<Value, String> {
+        Ok(self.checkpoint()?.state())
+    }
     fn save(&self) -> Value {
         serde_json::to_value(&self.state).unwrap()
     }
@@ -367,6 +453,7 @@ impl Device for Display {
             .map_err(|e| format!("display checkpoint: {e}"))?;
         self.validate_state(&state)?;
         self.state = state;
+        self.publish_fast_view();
         // Republish the same deterministic sequence into a new host run;
         // publication is not a new modeled image change.
         self.needs_publication = true;
@@ -379,6 +466,7 @@ impl Display {
     fn schedule(&mut self, cx: &mut Cx<'_>, from: u64, delay: f64) {
         if let Some(at) = from.checked_add(delay.ceil().max(1.0) as u64) {
             self.state.deadline = Some(at);
+            self.publish_fast_view();
             cx.schedule(at, self.state.generation);
         } else {
             cx.fail("display phase deadline overflow");
@@ -702,8 +790,8 @@ mod tests {
             assert_eq!(h.frames.len(), 1);
             assert_eq!(h.logs, [format!("display bank{bank} frame1 2x2")]);
             assert_eq!(
-                h.frames[0].rgba,
-                [
+                h.frames[0].rgba.as_ref(),
+                &[
                     255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255
                 ]
             );
@@ -764,8 +852,14 @@ mod tests {
         due(&mut d, &mut h);
         due(&mut d, &mut h);
         assert_eq!(h.frames.len(), 1);
-        assert_eq!((h.frames[0].output, h.frames[0].width, h.frames[0].height), (1, 2, 2));
-        assert_eq!(h.frames[0].rgba, [0, 0, 0, 255].repeat(4));
+        assert_eq!(
+            (h.frames[0].output, h.frames[0].width, h.frames[0].height),
+            (1, 2, 2)
+        );
+        assert_eq!(
+            h.frames[0].rgba.as_ref(),
+            [0, 0, 0, 255].repeat(4).as_slice()
+        );
         let blank_sequence = h.frames[0].sequence;
 
         // The preconfigured 2x2 OSD uses synthetic pixels from the host's RAM.
@@ -777,10 +871,12 @@ mod tests {
         assert_eq!(h.frames.len(), 2);
         assert_eq!(h.frames[1].sequence, blank_sequence + 1);
         assert_eq!(h.frames[1].output, 1);
-        assert_eq!(h.frames[1].rgba, [
-            255, 0, 0, 255, 0, 255, 0, 255,
-            0, 0, 255, 255, 255, 255, 255, 255,
-        ]);
+        assert_eq!(
+            h.frames[1].rgba.as_ref(),
+            &[
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+            ]
+        );
 
         let token = d.state.generation;
         write(&mut d, &mut h, base + 4, 0);
@@ -817,8 +913,8 @@ mod tests {
         due(&mut d, &mut h);
         due(&mut d, &mut h);
         assert_eq!(
-            h.frames[0].rgba,
-            [
+            h.frames[0].rgba.as_ref(),
+            &[
                 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255
             ]
         );
@@ -858,7 +954,9 @@ mod tests {
         let next = (1 << 32) + 160;
         h.ram[128..144].copy_from_slice(&[0, 0, 255, 255].repeat(4));
         h.ram[160..176].copy_from_slice(&[255; 16]);
-        let header = fujimod_framebuffer_xp5::emulator_codec::encode(primary, 2, 2, &h.ram[128..144]).unwrap();
+        let header =
+            fujimod_framebuffer_xp5::emulator_codec::encode(primary, 2, 2, &h.ram[128..144])
+                .unwrap();
         h.ram[80..112].copy_from_slice(&header);
         for (o, v) in [
             (8, 1 << 20),
@@ -878,11 +976,12 @@ mod tests {
         write(&mut d, &mut h, base + a + 4, 160);
         d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
         assert_eq!(h.frames.len(), 1);
-        let header = fujimod_framebuffer_xp5::emulator_codec::encode(next, 2, 2, &h.ram[160..176]).unwrap();
+        let header =
+            fujimod_framebuffer_xp5::emulator_codec::encode(next, 2, 2, &h.ram[160..176]).unwrap();
         h.ram[80..112].copy_from_slice(&header);
         d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
         assert_eq!(h.frames.len(), 2);
-        assert_eq!(h.frames[1].rgba, [255; 16]);
+        assert_eq!(h.frames[1].rgba.as_ref(), &[255; 16]);
         assert_eq!(h.frames[1].sequence, 2);
         h.ram[108] = 1;
         assert!(d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).is_err());
@@ -908,5 +1007,85 @@ mod tests {
         late.event(&mut Cx::new(&mut lh, 0, 0, 0), 0);
         assert_eq!(late.save(), state);
         assert_eq!(late.next_deadline(lh.now), None);
+    }
+
+    #[test]
+    fn fast_reads_match_device_read_and_decline_at_phase_deadline() {
+        use fujimod_emulator_devices::bus::FastReadValue;
+        use std::collections::BTreeMap;
+
+        for bank in 0..2 {
+            let (mut d, mut h) = setup(bank);
+            let base = d.base();
+            let fast: BTreeMap<u64, Arc<dyn Fn(u64) -> Option<u32> + Send + Sync>> = d
+                .fast_reads(base, 0x1000)
+                .into_iter()
+                .map(|word| {
+                    let FastReadValue::ClockedU32(read) = word.value else {
+                        panic!("expected ClockedU32 at {:#x}", word.offset);
+                    };
+                    (
+                        word.offset,
+                        fujimod_emulator_devices::test_host::clocked_values(read),
+                    )
+                })
+                .collect();
+
+            let deadline = d.next_deadline(0).unwrap();
+            assert_eq!(fast[&0x00](deadline - 1), Some(1));
+            assert_eq!(fast[&0x04](deadline - 1), Some(1));
+            assert_eq!(fast[&0x08](deadline - 1), Some(1 << 20));
+            assert_eq!(fast[&0x00](deadline), None);
+            assert_eq!(fast[&0x08](deadline + 1), None);
+
+            // Every valid offset matches Device::read before the deadline, and holes are omitted.
+            let assert_parity = |d: &mut Display, h: &mut OutputHost| {
+                let now = h.now;
+                for o in (0u64..0x7d8).step_by(4) {
+                    let mut cx = Cx::new(h, 0, 0, 0);
+                    let expected = d.read(&mut cx, base + o, 4);
+                    if cx.is_unmodeled() {
+                        assert!(!fast.contains_key(&o), "bank={bank} unmodeled {o:#x}");
+                    } else {
+                        assert_eq!(
+                            fast[&o](now),
+                            Some(expected as u32),
+                            "bank={bank} offset={o:#x} at {now}"
+                        );
+                    }
+                }
+            };
+            assert_parity(&mut d, &mut h);
+
+            let enabled_checkpoint = d.checkpoint().unwrap();
+            let enabled_json = d.save();
+
+            // Advancing past the deadline schedules the next phase and restores fast reads.
+            due(&mut d, &mut h);
+            let next_deadline = d.next_deadline(h.now).unwrap();
+            assert!(next_deadline > h.now);
+            assert_parity(&mut d, &mut h);
+            assert_eq!(fast[&0x04](next_deadline), None);
+
+            // Disabling clears the deadline and keeps registers readable at any tick.
+            write(&mut d, &mut h, base + 4, 0);
+            write(&mut d, &mut h, base + 0x14, 0x0010_0100);
+            assert_eq!(fast[&0x04](u64::MAX - 1), Some(0));
+            assert_eq!(fast[&0x14](u64::MAX - 1), Some(0x0010_0100));
+
+            // JSON restore and binary checkpoint restore re-sync both registers and deadline.
+            d.restore(&enabled_json).unwrap();
+            h.now = 0;
+            assert_eq!(fast[&0x14](0), Some(0));
+            assert_eq!(fast[&0x04](deadline), None);
+            assert_parity(&mut d, &mut h);
+
+            write(&mut d, &mut h, base + 4, 0);
+            assert_eq!(fast[&0x04](deadline), Some(0));
+
+            d.restore_checkpoint(&enabled_checkpoint).unwrap();
+            assert_eq!(fast[&0x04](deadline - 1), Some(1));
+            assert_eq!(fast[&0x04](deadline), None);
+        }
     }
 }

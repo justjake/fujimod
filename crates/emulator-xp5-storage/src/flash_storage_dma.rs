@@ -9,6 +9,8 @@ struct State {
     channels: [[u32; 14]; 8],
     generation: [u64; 8],
     start: u32,
+    #[serde(default)]
+    started_at: [u64; 8],
     busy: u32,
     enabled: u32,
     pending: u32,
@@ -44,6 +46,15 @@ impl Dma {
     }
     fn irq(&self, cx: &mut Cx<'_>) {
         cx.set_irq(225, self.state.pending != 0);
+    }
+    fn started_by(&self, tick: u64) -> u32 {
+        self.state
+            .started_at
+            .iter()
+            .enumerate()
+            .fold(self.state.start, |start, (channel, &at)| {
+                start & !(u32::from(at > tick) << channel)
+            })
     }
     /// The NOR controller's completion flag; the NAND boot path polls the DMA
     /// pending register directly and has no controller handshake to notify.
@@ -85,19 +96,30 @@ impl Dma {
         {
             return Err("invalid DMA row geometry".into());
         }
-        let mut bytes = Vec::with_capacity(total);
-        for row in 0..sc {
-            let a = src
-                .checked_add(row as u64 * ss)
-                .ok_or("DMA source overflow")?;
-            let b = if (flash_storage::BASE..flash_storage::BASE + flash_storage::SIZE).contains(&a)
-            {
-                self.medium.read_device(a - flash_storage::BASE, sr)?
+        // Rows a stride apart are one span when the stride is the row length;
+        // a zero stride repeats one row (a fill). Either is one source read.
+        let read = |cx: &mut Cx<'_>, a: u64, len: usize| -> Result<Vec<u8>, String> {
+            if (flash_storage::BASE..flash_storage::BASE + flash_storage::SIZE).contains(&a) {
+                self.medium.read_device(a - flash_storage::BASE, len)
             } else {
-                cx.ram_bytes(a, sr)?
-            };
-            bytes.extend_from_slice(&b);
-        }
+                cx.ram_bytes(a, len)
+            }
+        };
+        let bytes = if ss == sr as u64 {
+            src.checked_add(total as u64).ok_or("DMA source overflow")?;
+            read(cx, src, total)?
+        } else if ss == 0 {
+            read(cx, src, sr)?.repeat(sc)
+        } else {
+            let mut bytes = Vec::with_capacity(total);
+            for row in 0..sc {
+                let a = src
+                    .checked_add(row as u64 * ss)
+                    .ok_or("DMA source overflow")?;
+                bytes.extend_from_slice(&read(cx, a, sr)?);
+            }
+            bytes
+        };
         if (flash_storage::BASE..flash_storage::BASE + flash_storage::SIZE).contains(&dst) {
             let mut s = match &self.medium {
                 crate::flash_storage::Medium::Nor(s) => s.lock().unwrap(),
@@ -126,6 +148,10 @@ impl Dma {
                 return Err("DMA to flash storage without controller program mode".into());
             }
             s.program(dst - flash_storage::BASE, &bytes)?;
+        } else if ds == dr as u64 {
+            dst.checked_add(total as u64)
+                .ok_or("DMA destination overflow")?;
+            cx.ram_write(dst, &bytes)?;
         } else {
             for row in 0..dc {
                 let a = dst
@@ -219,7 +245,11 @@ impl Device for Dma {
                         cx.log(&format!("flash storage DMA ignored disabled requests{disabled:#x}, enabled{:#x}, vcpu{}", self.state.enabled, cx.cpu));
                     }
                 }
-                let v = v & self.state.enabled;
+                // Workers can reach the controller out of guest-time order.
+                // A write can clear only requests that had started at its tick.
+                let now = cx.now();
+                let future = self.state.start & !self.started_by(now);
+                let v = (v & self.state.enabled) | future;
                 for c in 0..8 {
                     let bit = 1 << c;
                     if v & bit != 0 && self.state.start & bit == 0 {
@@ -231,9 +261,10 @@ impl Device for Dma {
                         if self.touches_flash(c) {
                             self.set_controller_complete(false);
                         }
+                        self.state.started_at[c] = now;
                         self.state.generation[c] += 1;
                         // Timing is an explicit functional approximation, not measured silicon latency.
-                        cx.schedule(cx.now() + 1000, (self.state.generation[c] << 3) | c as u64);
+                        cx.schedule(now + 1000, (self.state.generation[c] << 3) | c as u64);
                     } else if v & bit == 0 && self.state.start & bit != 0 {
                         self.state.busy &= !bit;
                         self.state.generation[c] += 1;
@@ -311,8 +342,12 @@ mod tests {
             flash_storage::Storage::new((0..32).collect()).unwrap(),
         ));
         let mut bus = TestBus::default();
-        bus.register(0xff939000, 0x1000, Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage.clone()))))
-            .unwrap();
+        bus.register(
+            0xff939000,
+            0x1000,
+            Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage.clone()))),
+        )
+        .unwrap();
         let mut h = RecordingHost {
             ram: vec![0xff; 64],
             events: vec![],
@@ -368,6 +403,50 @@ mod tests {
         bus.event(&mut Cx::new(&mut h, 0, 0, 0), d, t).unwrap();
         assert!(h.irq);
     }
+    #[test]
+    fn zero_stride_source_fills_contiguous_rows() {
+        let storage = std::sync::Arc::new(std::sync::Mutex::new(
+            flash_storage::Storage::new((0..32).collect()).unwrap(),
+        ));
+        let mut bus = TestBus::default();
+        bus.register(
+            0xff939000,
+            0x1000,
+            Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage))),
+        )
+        .unwrap();
+        let mut h = RecordingHost {
+            ram: vec![0xff; 64],
+            events: vec![],
+            irq: false,
+            ..RecordingHost::default()
+        };
+        h.ram[0..3].copy_from_slice(&[1, 2, 3]);
+        // One 3-byte RAM row repeated five times into 15 contiguous bytes.
+        for (o, v) in [
+            (0x108, 0),
+            (0x10c, 0),
+            (0x110, 3),
+            (0x114, 5),
+            (0x11c, 16),
+            (0x120, 3),
+            (0x124, 3),
+            (0x128, 5),
+            (0x12c, 3),
+            (0x130, 2),
+            (0x10, 3),
+            (0x20, 0x10001),
+            (4, 1),
+        ] {
+            wr(&mut bus, &mut h, o, v);
+        }
+        let (d, at, t) = h.events[0];
+        h.now = at;
+        bus.event(&mut Cx::new(&mut h, 0, 0, 0), d, t).unwrap();
+        assert_eq!(&h.ram[16..31], &[1, 2, 3].repeat(5)[..]);
+        assert_eq!(h.ram[31], 0xff);
+        assert_eq!(rd(&mut bus, &mut h, 0x18), 1);
+    }
     fn setup_two_channels(bus: &mut TestBus, h: &mut RecordingHost) {
         for c in 0..2 {
             let b = 0x100 + c * 0x100;
@@ -389,13 +468,58 @@ mod tests {
         wr(bus, h, 0x10, 3);
     }
     #[test]
+    fn an_older_start_write_preserves_a_request_from_a_later_tick() {
+        let storage = std::sync::Arc::new(std::sync::Mutex::new(
+            flash_storage::Storage::new((0..32).collect()).unwrap(),
+        ));
+        let mut bus = TestBus::default();
+        bus.register(
+            BASE,
+            0x1000,
+            Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage))),
+        )
+        .unwrap();
+        let mut h = RecordingHost {
+            ram: vec![0xff; 64],
+            ..RecordingHost::default()
+        };
+        setup_two_channels(&mut bus, &mut h);
+        wr(&mut bus, &mut h, 0x20, 0x30003);
+        wr(&mut bus, &mut h, 4, 1);
+        let (device, at, token) = h.events[0];
+        h.now = at;
+        bus.event(&mut Cx::new(&mut h, 0, 0, device), device, token)
+            .unwrap();
+
+        h.now = 2_900;
+        let saved_start = rd(&mut bus, &mut h, 4);
+        assert_eq!(saved_start, 1);
+        h.now = 3_000;
+        bus.write(&mut Cx::new(&mut h, 1, 0, 0), BASE + 4, 4, 3)
+            .unwrap();
+        h.now = 2_901;
+        assert_eq!(rd(&mut bus, &mut h, 4), 3);
+        wr(&mut bus, &mut h, 4, saved_start);
+
+        let (device, at, token) = h.events[1];
+        h.now = at;
+        bus.event(&mut Cx::new(&mut h, 0, 0, device), device, token)
+            .unwrap();
+        assert_eq!(&h.ram[24..28], &[4, 5, 6, 7]);
+        assert_eq!(rd(&mut bus, &mut h, 0x18), 3);
+    }
+    #[test]
     fn two_core_stop_rmw_replay_does_not_restart_disabled_channels() {
         let storage = std::sync::Arc::new(std::sync::Mutex::new(
             flash_storage::Storage::new((0..32).collect()).unwrap(),
         ));
         let mut bus = TestBus::default();
-        bus.register(0xff939000, 0x1000, Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage.clone()))))
-            .unwrap();
+        bus.register(
+            0xff939000,
+            0x1000,
+            Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage.clone()))),
+        )
+        .unwrap();
         let mut h = RecordingHost {
             ram: vec![0xff; 64],
             events: vec![],
@@ -496,7 +620,9 @@ mod tests {
         bus.register(
             0xff939000,
             0x1000,
-            Box::new(Dma::new(crate::flash_storage::Medium::Nand(storage.clone()))),
+            Box::new(Dma::new(crate::flash_storage::Medium::Nand(
+                storage.clone(),
+            ))),
         )
         .unwrap();
         let mut h = RecordingHost {
@@ -529,7 +655,10 @@ mod tests {
         let mut nand = storage.lock().unwrap();
         nand.session.write_enable = true;
         nand.execute_program(0).unwrap();
-        assert_eq!(nand.read(6, 8).unwrap(), [0xff, 0xff, 9, 8, 7, 6, 0xff, 0xff]);
+        assert_eq!(
+            nand.read(6, 8).unwrap(),
+            [0xff, 0xff, 9, 8, 7, 6, 0xff, 0xff]
+        );
     }
     #[test]
     fn disable_cancels_deadline_and_stale_start_is_not_latched() {
@@ -537,8 +666,12 @@ mod tests {
             flash_storage::Storage::new((0..32).collect()).unwrap(),
         ));
         let mut bus = TestBus::default();
-        bus.register(0xff939000, 0x1000, Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage.clone()))))
-            .unwrap();
+        bus.register(
+            0xff939000,
+            0x1000,
+            Box::new(Dma::new(crate::flash_storage::Medium::Nor(storage.clone()))),
+        )
+        .unwrap();
         let mut h = RecordingHost {
             ram: vec![0xff; 64],
             events: vec![],

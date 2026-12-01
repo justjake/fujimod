@@ -11,6 +11,9 @@ const generated = [
   'apps/web/public/runtime/**',
   'apps/web/public/artifacts/**',
   'mods/lib/settings/upstream/**',
+  'crates/emulator-cpu-dynarmic/vendor/**',
+  'crates/emulator-cpu-unicorn/vendor/**',
+  'crates/workspace-hack/Cargo.toml',
   '**/*.generated.*',
 ];
 
@@ -22,6 +25,7 @@ export default defineConfig({
   },
   fmt: {
     singleQuote: true,
-    ignorePatterns: generated,
+    // Catalog records have their own canonical form (mise run catalog-format).
+    ignorePatterns: [...generated, 'catalog/**'],
   },
 });

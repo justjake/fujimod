@@ -27,20 +27,29 @@ install a software Vulkan driver (Mesa's lavapipe).
 
 ## Camera module
 
-`camera_open` takes a catalog firmware id and a boot. The firmware update,
-boot ROM and reference camera sections come from the directory named by
-`FUJIMOD_FIRMWARE_LIBRARY`. It restores the library's saved boot for the same
+`camera_open` takes a camera `name` and `camera`, the camera description every
+front door takes: a catalog `body`, optionally its `firmware`, and a boot. The
+firmware update, boot ROM and reference camera sections come from its source
+record under
+`FUJIMOD_FIRMWARE_LIBRARY`, or the current directory when it is unset. It
+restores the library's saved boot for the same
 inputs when it holds one, boots to REC otherwise, or restores a checkpoint
 file written by a camera built from the same inputs. `boot_cache: false` boots
-from scratch and saves nothing.
+from scratch and saves nothing. On ARM64 and x86-64 macOS and Linux, exact
+EXR II, XP4, and X-Processor Pro boots use Dynarmic by default. The open report
+includes the selected CPU backend. Named checkpoints reopen with their saved
+backend.
 
 To SD boot an X70 1.10 from its current release card:
 
 ```json
 {
-  "firmware": "x70-110",
-  "boot": "sd-card",
-  "execution_policy": "interactive"
+  "camera": {
+    "body": "x70",
+    "firmware": "1.10",
+    "boot": "sd-card",
+    "execution_policy": "interactive"
+  }
 }
 ```
 
@@ -48,44 +57,44 @@ Give `sd_card` to boot a FujiMod tree from a directory instead:
 
 ```json
 {
-  "firmware": "x70-110",
-  "boot": "sd-card",
-  "sd_card": "path/to/sd-card",
-  "execution_policy": "interactive"
+  "camera": {
+    "body": "x70",
+    "boot": "sd-card",
+    "sd_card": { "directory": "path/to/sd-card" },
+    "execution_policy": "interactive"
+  }
 }
 ```
 
-For automatic boot, let the card's installer write internal flash once:
+For autostart, let the card's installer write internal flash once:
 
 ```json
 {
-  "firmware": "x70-110",
-  "boot": "automatic-boot",
-  "execution_policy": "interactive"
+  "camera": { "body": "x70", "boot": "autostart", "execution_policy": "interactive" }
 }
 ```
 
 The builder holds the body's SD boot controls from power-on and releases
-them at REC; an automatic boot holds nothing and starts from the kept flash.
-The first automatic open boots the card, chooses AUTOMATIC on its FUJIMOD
+them at REC; an autostart holds nothing and starts from the kept flash.
+The first autostart open boots the card, chooses AUTOMATIC on its FUJIMOD
 SET-UP BOOT SETUP page, and keeps the stage-1 blocks the card's installer
 wrote.
-It fetches a release card once into the firmware library and checks every
+It downloads a release card once into the state directory and checks every
 file's SHA-256 before booting. A `stock` boot takes no `sd_card`, or uses
 its files as extra files on the otherwise empty card. `execution_policy`
 defaults to `exact`.
 
-| Tool | Does |
-|---|---|
-| `camera_open`, `camera_list`, `camera_close` | Open, list and close cameras |
-| `camera_checkpoint`, `camera_restore` | Save and return to named checkpoints, optionally files |
-| `camera_run` | Advance guest seconds, or until REC |
-| `camera_controls` | Control ids, kinds and positions |
-| `camera_press`, `camera_turn` | Press a control or turn a rotary control, each edge confirmed by the firmware's key scanner, then settle |
-| `camera_set` | Move a dial, switch, ring or lever to a named position through the contact driver, confirmed by the firmware's own observation of the control, then settle |
-| `camera_screen`, `camera_state` | Screen and state without advancing time |
-| `camera_read_memory` | Physical memory as a hex dump or file |
-| `camera_profile_start`, `camera_profile_collect`, `camera_profile_show`, `camera_profile_diff` | Instructions executed per basic block, and what changed between two runs |
+| Tool                                                                                           | Does                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `camera_open`, `camera_list`, `camera_close`                                                   | Open, list and close cameras                                                                                                                               |
+| `camera_checkpoint`, `camera_restore`                                                          | Save and return to named checkpoints, optionally files                                                                                                     |
+| `camera_run`                                                                                   | Advance guest seconds, or until REC                                                                                                                        |
+| `camera_controls`                                                                              | Control ids, kinds and positions                                                                                                                           |
+| `camera_press`, `camera_turn`                                                                  | Press a control or turn a rotary control, each edge confirmed by the firmware's key scanner, then settle                                                   |
+| `camera_set`                                                                                   | Move a dial, switch, ring or lever to a named position through the contact driver, confirmed by the firmware's own observation of the control, then settle |
+| `camera_screen`, `camera_state`                                                                | Screen and state without advancing time                                                                                                                    |
+| `camera_read_memory`                                                                           | Physical memory as a hex dump or file                                                                                                                      |
+| `camera_profile_start`, `camera_profile_collect`, `camera_profile_show`, `camera_profile_diff` | Instructions executed per basic block, and what changed between two runs                                                                                   |
 
 Every camera runs on its own thread; calls to different cameras proceed in
 parallel. Open cameras with `execution_policy` `exact` when their runs will

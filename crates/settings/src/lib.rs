@@ -270,7 +270,9 @@ fn profile<'a>(
         Some(located) => {
             let mut header = stores.remove("header").expect("validated profile header");
             let checksum = header.len() - 1;
-            header[checksum] = header[..checksum].iter().fold(0u8, |sum, b| sum.wrapping_sub(*b));
+            header[checksum] = header[..checksum]
+                .iter()
+                .fold(0u8, |sum, b| sum.wrapping_sub(*b));
             let mut records = Vec::new();
             for (name, record) in &located.records {
                 let mut bytes = stores.remove(name.as_str()).expect("record store");
@@ -282,6 +284,9 @@ fn profile<'a>(
                     }
                     seal_journal(&mut bytes, record.parity_offset as usize)?;
                     sealed.extend_from_slice(&bytes);
+                }
+                if let Some(extent) = record.nor_extent_bytes {
+                    sealed.resize(extent as usize, 0xff);
                 }
                 records.push(Record {
                     bytes: sealed,
@@ -324,6 +329,14 @@ fn apply_requested(
             .get_mut(setting.store.as_str())
             .ok_or_else(|| format!("setting {name} names an absent store"))?;
         put(store, setting.offset, encoded);
+        if let Some(writes) = setting.additional_writes.get(value) {
+            for write in writes {
+                let store = stores
+                    .get_mut(write.store.as_str())
+                    .ok_or_else(|| format!("setting {name} names an absent store"))?;
+                put(store, write.offset, &write.bytes);
+            }
+        }
     }
     Ok(())
 }

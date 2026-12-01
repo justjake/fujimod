@@ -52,7 +52,7 @@ pub(super) fn capture(cpu: &Core, context: &Context) -> Result<Architecture, Str
     match cpu.model {
         Model::CortexR5F => Ok(Architecture::CortexR5f(r5::State::capture(cpu, context)?)),
         Model::CortexA7 => Ok(Architecture::CortexA7(a7::State::capture(cpu, context)?)),
-        Model::ArmV8A => Ok(Architecture::ArmV8A(aarch64::State::capture(cpu, context)?)),
+        Model::ArmV8A => Ok(Architecture::ArmV8A(aarch64::State::capture(cpu)?)),
         Model::CortexM4 => Ok(Architecture::CortexM4(m4::State::capture(context)?)),
     }
 }

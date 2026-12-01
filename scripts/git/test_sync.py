@@ -3,7 +3,15 @@ from pathlib import Path
 
 import pytest
 from commit import Failure, Repository
-from sync import follows_superproject, load_conflicts, rebase, resolve, sync
+from sync import (
+    diff_entries,
+    follows_superproject,
+    load_conflicts,
+    moved_pins,
+    rebase,
+    resolve,
+    sync,
+)
 
 
 def run(*arguments: str, cwd: Path) -> str:
@@ -39,7 +47,9 @@ def push(other: Path, files: dict[str, str | None]) -> str:
         if content is None:
             run("git", "rm", "-q", name, cwd=other)
         else:
-            (other / name).write_text(content)
+            target = other / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
             run("git", "add", name, cwd=other)
     run("git", "commit", "-qm", "upstream", cwd=other)
     run("git", "push", "-q", "origin", "main", cwd=other)
@@ -253,11 +263,16 @@ def test_onto_drops_commits_of_a_stacked_base_that_landed_by_rebase(
     push(other, {"b.txt": "base\n"})
     rebased = rebase(Repository(shared), "main")
     assert (rebased.replayed, rebased.dropped) == (1, 1)
-    assert run("git", "log", "--format=%s", "origin/main..HEAD", cwd=shared).split("\n")[0] == (
-        "stacked change"
+    assert run("git", "log", "--format=%s", "origin/main..HEAD", cwd=shared).split(
+        "\n"
+    )[0] == ("stacked change")
+    assert (
+        run("git", "rev-list", "--count", "origin/main..HEAD", cwd=shared).strip()
+        == "1"
     )
-    assert run("git", "rev-list", "--count", "origin/main..HEAD", cwd=shared).strip() == "1"
-    assert run("git", "rev-parse", "someone/stacked", cwd=remote).strip() == rebased.head
+    assert (
+        run("git", "rev-parse", "someone/stacked", cwd=remote).strip() == rebased.head
+    )
 
 
 def test_onto_drops_a_landed_base_series_that_rewrote_its_own_lines(
@@ -279,7 +294,65 @@ def test_onto_drops_a_landed_base_series_that_rewrote_its_own_lines(
     push(other, {"b.txt": "second\n"})
     rebased = rebase(Repository(shared), "main")
     assert (rebased.replayed, rebased.dropped) == (1, 2)
-    assert run("git", "log", "--format=%s", "origin/main..HEAD", cwd=shared).strip() == (
-        "stacked change"
+    assert run(
+        "git", "log", "--format=%s", "origin/main..HEAD", cwd=shared
+    ).strip() == ("stacked change")
+    assert (
+        run("git", "rev-parse", "someone/stacked", cwd=remote).strip() == rebased.head
     )
-    assert run("git", "rev-parse", "someone/stacked", cwd=remote).strip() == rebased.head
+
+
+def test_diff_entries_reports_added_modified_deleted_and_spaced_paths(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    _, shared, other = repos
+    base = run("git", "rev-parse", "HEAD", cwd=other).strip()
+    head = push(
+        other,
+        {
+            "a.txt": "changed\n",
+            "gone.txt": None,
+            "dir with space/added file.txt": "new\n",
+        },
+    )
+    run("git", "fetch", "-q", "origin", cwd=shared)
+    entries = diff_entries(Repository(shared), base, head)
+    assert set(entries) == {"a.txt", "gone.txt", "dir with space/added file.txt"}
+    assert entries["a.txt"][0] is not None and entries["a.txt"][1] is not None
+    assert entries["a.txt"][0][0] == "100644" and entries["a.txt"][1][0] == "100644"
+    assert entries["a.txt"][0][1] != entries["a.txt"][1][1]
+    assert entries["gone.txt"][0] is not None and entries["gone.txt"][1] is None
+    assert (
+        entries["dir with space/added file.txt"][0] is None
+        and entries["dir with space/added file.txt"][1] is not None
+    )
+
+
+def test_moved_pins_uses_one_diff_tree_call_regardless_of_file_count(
+    repos: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, shared, _ = repos
+    base = run("git", "rev-parse", "HEAD", cwd=shared).strip()
+    for i in range(25):
+        (shared / f"file_{i}.txt").write_text(f"{i}\n")
+    run("git", "add", ".", cwd=shared)
+    run("git", "commit", "-qm", "many files", cwd=shared)
+    head = run("git", "rev-parse", "HEAD", cwd=shared).strip()
+
+    repository = Repository(shared)
+    calls: list[tuple[str, ...]] = []
+    original_git = repository.git
+
+    def counting_git(
+        *arguments: str,
+        env: dict[str, str] | None = None,
+        input: str | None = None,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(arguments)
+        return original_git(*arguments, env=env, input=input, check=check)
+
+    monkeypatch.setattr(repository, "git", counting_git)
+    assert moved_pins(repository, head, base, {}) == {}
+    assert len(calls) == 1
+    assert calls[0][0] == "diff-tree"

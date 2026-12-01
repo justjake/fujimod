@@ -4,6 +4,13 @@
   "id": "xt3-511",
   "body_id": "xt3",
   "version": "5.11",
+  "start": {
+    "kind": "loader"
+  },
+  "dram_address_space": {
+    "limit_bytes": 4026531840,
+    "basis": "The X-T3 5.11 still memory plan places buffers up to 0xf0000000: the last of its eight still buffers ends there, and the JPEG file buffer of the still capture lies within that space. The software-visible DRAM space therefore ends at 0xf0000000; the installed capacity is not measured."
+  },
   "update": {
     "size": 50136252,
     "sha256": "9f2c75fd8a16a1d71b9218f6dbd3144b1f11820bcecd3a9608c8cda9f25f95a3"
@@ -56,7 +63,7 @@
       {
         "name": "unit-5",
         "address": 15863808,
-        "size": 6193152,
+        "size": 6191112,
         "sha256": "7cd5f9f8cce57fc3d9100bf303ac01ae74735e5daa7392138ef73759a343d673",
         "native_flash_offset": 2490368
       },
@@ -70,7 +77,7 @@
       {
         "name": "unit-7",
         "address": 54202368,
-        "size": 8224768,
+        "size": 9494528,
         "sha256": "72178b9fff8a9931cc352d6400a578dad9483dedff317eb31b96b50f5cf9208a",
         "native_flash_offset": 10223616
       }

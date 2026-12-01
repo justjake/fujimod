@@ -100,6 +100,9 @@ pub enum SensorControls {
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+// Plans are deserialized once and converted immediately; boxing the largest
+// field would buy nothing and would change how a missing field is accepted.
+#[allow(clippy::large_enum_variant)]
 pub enum SerialEndpoint {
     #[serde(rename = "lens-unit")]
     LensUnit {
@@ -184,6 +187,8 @@ pub struct InputSignal {
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+// As above: a transient deserialization value, not a stored plan.
+#[allow(clippy::large_enum_variant)]
 pub enum Model {
     Power {
         options: super::serial::Options,
@@ -630,6 +635,22 @@ impl Model {
             Model::Adapter { .. } => "adapter",
         }
     }
+
+    /// Whether a plan node of `kind` carries an options object.
+    ///
+    /// Every model variant reads `options` except these structural ones, whose
+    /// fields are entirely declared by the construction topology.
+    pub fn carries_options(kind: &str) -> bool {
+        !matches!(
+            kind,
+            "adapter"
+                | "face-results"
+                | "image-transfer"
+                | "sdhci-clocks"
+                | "spi-controller"
+                | "x-mount-lens"
+        )
+    }
 }
 
 impl Model {
@@ -638,9 +659,7 @@ impl Model {
         match self {
             Self::Power { gpio, .. }
             | Self::ContactActuator { gpio, .. }
-            | Self::ContactCam { gpio, .. } => {
-                refs.push(gpio.as_str())
-            }
+            | Self::ContactCam { gpio, .. } => refs.push(gpio.as_str()),
             Self::SdHost {
                 pins, clock_gate, ..
             } => {

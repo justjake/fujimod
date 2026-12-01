@@ -43,11 +43,13 @@ fn main() {
     let browser = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("emscripten");
     // Stream the JSON records from one compressed frame in the browser build.
     let mut packed = browser.then(|| {
-        let file = fs::File::create(out.join("bundled_catalog.zst")).expect("create packed catalog");
+        let file =
+            fs::File::create(out.join("bundled_catalog.zst")).expect("create packed catalog");
         zstd::stream::write::Encoder::new(file, 9).expect("start packed catalog")
     });
     let document_type = if browser { "usize" } else { "&str" };
-    let mut source = format!("const BUNDLED_CATALOG: &[(ReferenceKind, &str, {document_type})] = &[\n");
+    let mut source =
+        format!("const BUNDLED_CATALOG: &[(ReferenceKind, &str, {document_type})] = &[\n");
     for path in files {
         let Some(layer) = path.strip_prefix(&catalog).ok().and_then(|relative| {
             relative
@@ -64,13 +66,21 @@ fn main() {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
+        // Hand-authored locator inputs are not catalog documents.
+        if name == "osd-anchors.json" {
+            continue;
+        }
         let kind = match (*kind, name) {
             ("Body", "controls.json") => "PhysicalControls",
             ("Firmware", "control-ids.generated.json") => "ControlIds",
             ("Firmware", "first-start.generated.json") => "FirstStart",
             ("Firmware", "ui-scene-names.generated.json") => "UiSceneNames",
+            ("Firmware", "rec-readiness.generated.json") => "RecReadiness",
+            ("Firmware", "application-startup.generated.json") => "ApplicationStartup",
             ("Firmware", "ui-setting-names.generated.json") => "UiSettingNames",
             ("Firmware", "ui-event-codes.generated.json") => "UiEventCodes",
+            ("Firmware", "osd-items.generated.json") => "OsdItems",
+            ("Firmware", "stock-artwork-colors.generated.json") => "StockArtworkColors",
             ("Firmware", "bulk.generated.json") => "Bulk",
             ("Firmware", "sd-boot-v2-autostart.generated.json") => "NandBoot",
             ("Firmware", "boot-patch.generated.json") => "BootPatch",
@@ -114,7 +124,9 @@ fn main() {
         } else {
             format!("include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../{include}\"))")
         };
-        source.push_str(&format!("    (ReferenceKind::{kind}, {label:?}, {document}),\n"));
+        source.push_str(&format!(
+            "    (ReferenceKind::{kind}, {label:?}, {document}),\n"
+        ));
         println!("cargo:rerun-if-changed={}", path.display());
     }
     source.push_str("];\n");

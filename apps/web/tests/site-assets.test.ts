@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib';
 import { test } from 'vite-plus/test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -179,6 +180,17 @@ test('local preparation gates qualification and stages complete runtime bundles'
     ])
       assert.equal(await readFile(join(destination, name), 'utf8'), expected);
     await assert.rejects(readFile(join(destination, 'artifacts/patches.json')), /ENOENT/);
+    assert.equal(
+      gunzipSync(
+        await readFile(join(destination, 'runtime/test-100-usb/camera.wasm.gz')),
+      ).toString(),
+      'usb camera.wasm',
+    );
+    await assert.rejects(readFile(join(destination, 'runtime/test-100-usb/camera.wasm')), /ENOENT/);
+    assert.deepEqual(
+      JSON.parse(await readFile(join(destination, 'runtime/test-100-usb/wasm.json'), 'utf8')),
+      { construction: 'session', wasm: 'camera.wasm.gz', wasmEncoding: 'gzip' },
+    );
     const manifest = JSON.parse(await readFile(join(destination, 'site-assets.json'), 'utf8')) as {
       files: { path: string }[];
     };

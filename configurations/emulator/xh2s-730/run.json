@@ -5,9 +5,6 @@
   "purpose": "rom_boot",
   "body_id": "xh2s",
   "firmware_id": "xh2s-730",
-  "start": {
-    "kind": "loader"
-  },
   "execution": {
     "mode": "strict",
     "engine": "hypervisor",
@@ -17,64 +14,83 @@
       "denominator": 1
     }
   },
-  "inputs": {
-    "kind": "xp5",
-    "ticks_per_second": 1000000000,
-    "blocks": [
-      {
-        "kind": "adc",
-        "block_id": "adc",
-        "samples": [
-          2713,
-          4095,
-          4095,
-          4095,
-          4095,
-          4095,
-          4095,
-          4095,
-          4095,
-          4095,
-          4095,
-          4095,
-          4095,
-          4095,
-          4095
-        ]
-      },
-      {
-        "kind": "flash",
-        "block_id": "flash-aperture",
-        "part_id": "xh2s-serial-nor",
-        "source": "firmware_update",
-        "erased_tail": 255,
-        "seeds": []
-      }
-    ],
-    "parts": [
-      {
-        "kind": "clock",
-        "part_id": "power-controller",
-        "seconds": 845151906,
-        "valid": true
-      }
-    ],
-    "timings": [],
-    "ladders": []
-  },
   "scene": {
     "kind": "xp5",
-    "frames": [],
+    "frames": [
+      {
+        "block_ids": ["receiver0"],
+        "period_ticks": 33333000,
+        "active_ticks": 10000000,
+        "luma": null
+      },
+      {
+        "block_ids": ["receiver1"],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": null
+      },
+      {
+        "block_ids": ["input"],
+        "period_ticks": 33333000,
+        "active_ticks": 10000000,
+        "luma": null
+      },
+      {
+        "block_ids": ["movdc0"],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      },
+      {
+        "block_ids": ["movdc1"],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      },
+      {
+        "block_ids": ["movdc2"],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      },
+      {
+        "block_ids": ["preview"],
+        "period_ticks": 33333000,
+        "active_ticks": null,
+        "luma": 128
+      }
+    ],
     "statistics": [],
-    "command_images": []
+    "command_images": [
+      {
+        "block_ids": ["rifp"],
+        "luma": 128
+      }
+    ]
   },
   "overlays": [],
   "preset": {
     "factory_options": {},
-    "hardware_selection": {
-      "soc_profile_id": "xp5",
-      "body_profile_id": "xh2s"
+    "firmware_profile_id": "xh2s-730",
+    "settings": {
+      "requested": {
+        "language": "en",
+        "setup": "done"
+      }
+    }
+  },
+  "audio_signals": [
+    {
+      "block_id": "audio-serial-0",
+      "sample_rate_hz": 48000,
+      "tone_hz": 1000,
+      "tone_amplitude_thousandths": 250
     },
-    "firmware_profile_id": "xh2s-730"
-  }
+    {
+      "block_id": "audio-serial-1",
+      "sample_rate_hz": 48000,
+      "tone_hz": 1000,
+      "tone_amplitude_thousandths": 250
+    }
+  ]
 }

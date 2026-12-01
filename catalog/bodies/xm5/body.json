@@ -5,18 +5,135 @@
   "soc_id": "xp5",
   "dram_bytes": 1744830464,
   "hardware": {
-    "profiles": {
-      "xm5": {
-        "dram_basis": "Catalog extent of the X-M5 body; installed capacity is unmeasured.",
-        "limits": []
-      }
+    "board": {
+      "dram_basis": "Catalog extent of the X-M5 body; installed capacity is unmeasured.",
+      "limits": []
     },
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2713,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "winbond-w35n01jw",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": []
+        }
+      ],
+      "parts": [
+        {
+          "kind": "clock",
+          "part_id": "power-controller",
+          "seconds": 845151906,
+          "valid": true,
+          "registers": [
+            {
+              "register": 0,
+              "value": 33280
+            },
+            {
+              "register": 16,
+              "value": 2
+            }
+          ]
+        }
+      ],
+      "timings": [
+        {
+          "kind": "delay",
+          "block_ids": [
+            "resize"
+          ],
+          "operation": "complete",
+          "ticks": 1000000
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "rifp"
+          ],
+          "operation": "complete",
+          "ticks": 1000000
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "sensor"
+          ],
+          "operation": "command",
+          "ticks": 1000
+        }
+      ]
+    },
+    "bus_byte_times": [
+      {
+        "block_id": "i2c1",
+        "ticks": 25000
+      },
+      {
+        "block_id": "i2c2",
+        "ticks": 25000
+      }
+    ],
+    "polled_serial_blocks": [
+      "spi2",
+      "spi3",
+      "spi4",
+      "spi8"
+    ],
     "serial_attachments": [
       {
         "part_id": "power-controller",
         "controller_id": "spi8",
         "connection_id": "power-controller-bus",
         "select_connection_id": "power-controller-select"
+      },
+      {
+        "part_id": "serial-command-8-mode3",
+        "controller_id": "serial",
+        "connection_id": "serial-command-8-mode3-serial-bus",
+        "select_connection_id": "serial-command-8-mode3-serial-select"
+      },
+      {
+        "part_id": "serial-command-16-read-burst",
+        "controller_id": "spi4",
+        "connection_id": "serial-command-16-read-burst-spi4-bus",
+        "select_connection_id": "serial-command-16-read-burst-spi4-select"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi3",
+        "connection_id": "unidentified-serial-device-spi3-bus",
+        "select_connection_id": "unidentified-serial-device-spi3-select"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi2",
+        "connection_id": "unidentified-serial-device-spi2-bus",
+        "select_connection_id": "unidentified-serial-device-spi2-select"
       }
     ],
     "gpio_feedback": [
@@ -41,6 +158,12 @@
       }
     ]
   },
+  "storage_slots": [
+    {
+      "id": "sd_card",
+      "basis": "X-M5 specifications: one SD card slot (UHS-I)."
+    }
+  ],
   "connections": [
     {
       "id": "power-controller-bus",
@@ -91,11 +214,81 @@
           "channel": 0
         }
       ]
+    },
+    {
+      "id": "serial-command-8-mode3-serial-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-8-mode3-serial-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 3,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-16-read-burst-spi4-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-16-read-burst-spi4-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 7,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "unidentified-serial-device-spi3-bus",
+      "kind": "control"
+    },
+    {
+      "id": "unidentified-serial-device-spi3-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 4,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "unidentified-serial-device-spi2-bus",
+      "kind": "control"
+    },
+    {
+      "id": "unidentified-serial-device-spi2-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 6,
+          "active_level": false
+        }
+      ]
     }
   ],
   "parts": [
     "power-controller",
-    "winbond-w35n01jw"
+    "winbond-w35n01jw",
+    "control-bus-device-66",
+    "control-bus-device-68",
+    "serial-command-8-mode3",
+    "xm5-image-sensor",
+    "serial-command-16-read-burst",
+    "unidentified-serial-device"
   ],
   "wiring": [
     {
@@ -107,6 +300,18 @@
       "source_id": "flash",
       "target_id": "winbond-w35n01jw",
       "signal": "storage"
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-66",
+      "signal": "serial_data",
+      "address": 102
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-68",
+      "signal": "serial_data",
+      "address": 104
     }
   ]
 }

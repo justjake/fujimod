@@ -1,9 +1,9 @@
 //! What sessions and bindings do with devices, without naming their models. A model implements
 //! a capability trait and returns itself from the matching `Device` accessor.
-use fujimod_framebuffer::frame::Frame;
 use crate::parts::sd_card::faults::{DataFault, DataFaultEvent};
 use crate::parts::{nand::Nand, sd_card::Card, touch_input::ContactInput};
 use crate::{Cx, Device};
+use fujimod_framebuffer::frame::Frame;
 
 /// Finds a capability on a device.
 pub trait Capability: 'static {
@@ -40,12 +40,27 @@ impl Capability for dyn GravityInput {
     }
 }
 
+/// External raw proximity counts supplied to a sensor on an I2C bus.
+pub trait ProximityInput {
+    fn admit_sample(&self, address: u8, sample: u16) -> Result<(), String>;
+    fn set_sample(&mut self, cx: &mut Cx<'_>, address: u8, sample: u16) -> Result<(), String>;
+}
+impl Capability for dyn ProximityInput {
+    fn of(device: &dyn Device) -> Option<&Self> {
+        device.proximity_input()
+    }
+    fn of_mut(device: &mut dyn Device) -> Option<&mut Self> {
+        device.proximity_input_mut()
+    }
+}
+
 /// External electrical levels on a GPIO controller's input pins.
 pub trait GpioInputs {
     /// Refuse changes the controller cannot accept, without applying any.
     fn admit_inputs(&self, changes: &[(crate::parts::pins::Pin, bool)]) -> Result<(), String>;
     /// Apply changes; the board wakes the controller afterwards.
-    fn request_inputs(&mut self, changes: &[(crate::parts::pins::Pin, bool)]) -> Result<(), String>;
+    fn request_inputs(&mut self, changes: &[(crate::parts::pins::Pin, bool)])
+    -> Result<(), String>;
 }
 impl Capability for dyn GpioInputs {
     fn of(device: &dyn Device) -> Option<&Self> {
@@ -194,6 +209,23 @@ impl Capability for dyn CardSlot {
     }
 }
 
+/// A memory device whose windows the processors may execute from. The board
+/// reads a fetched page once through the device's ordinary reads, in the
+/// device's state at the fetch, and maps that copy read-execute. The copy
+/// holds until `epoch` moves: the device advances it whenever a read of the
+/// window could return different bytes (array contents or read mode).
+pub trait ExecuteInPlace {
+    fn epoch(&self) -> u64;
+}
+impl Capability for dyn ExecuteInPlace {
+    fn of(device: &dyn Device) -> Option<&Self> {
+        device.execute_in_place()
+    }
+    fn of_mut(_device: &mut dyn Device) -> Option<&mut Self> {
+        None
+    }
+}
+
 /// A display controller's scanout, read through board RAM.
 pub trait ScanoutSource {
     fn metadata(&self) -> serde_json::Value;
@@ -223,7 +255,12 @@ impl Capability for dyn ScanoutSource {
 
 /// A clocked frame source: its frame period and the cadence of its statistics frames.
 pub trait FrameSource {
-    fn configure(&mut self, period: u64, cadence: StatisticsCadence, now: u64) -> Result<(), String>;
+    fn configure(
+        &mut self,
+        period: u64,
+        cadence: StatisticsCadence,
+        now: u64,
+    ) -> Result<(), String>;
     /// The source's clock, cadence and latched exposure, for diagnostics.
     fn frame_state(&self) -> serde_json::Value;
     /// Frame index and latched sensor exposure in seconds and analog gain.

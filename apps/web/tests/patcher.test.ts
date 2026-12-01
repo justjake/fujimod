@@ -2,8 +2,15 @@ import { inflateRawSync } from 'node:zlib';
 import type { PatchMetadata, FileIdentity } from '../src/patch/patcher.ts';
 import { test } from 'vite-plus/test';
 import assert from 'node:assert/strict';
-import { patch, sha256, inspectPatch } from '../src/patch/patcher.ts';
-import { validateIndex } from '../src/patch/catalog.ts';
+import {
+  patch,
+  sha256,
+  inspectPatch,
+  outputSet,
+  rescueCardPaths,
+  rescuePatch,
+} from '../src/patch/patcher.ts';
+import { validateIndex, verifyPatch } from '../src/patch/catalog.ts';
 import { modifiedDownload } from '../src/patch/download.ts';
 import { unzipSync } from 'fflate';
 import { crc32 } from '@fujimod/emulator-ui/archive';
@@ -216,11 +223,14 @@ test('validates hash-to-filename catalog and rejects path traversal, missing map
   duplicate.firmwares.push(duplicate.firmwares[0]);
   assert.throws(() => validateIndex(duplicate));
   const sd_boot_v1_installable = index();
-  Object.assign(sd_boot_v1_installable.firmwares[0], { downloads: { sd_boot_v1_installable: true } });
+  Object.assign(sd_boot_v1_installable.firmwares[0], {
+    downloads: { sd_boot_v1_installable: true },
+  });
   assert.throws(() => validateIndex(sd_boot_v1_installable), /update file name/);
   for (const name of ['FWUP0009.DAT', '../FPUPDATE.DAT', 'fwup0009.dat', 7]) {
     Object.assign(sd_boot_v1_installable.firmwares[0], { update_filename: name });
-    if (name === 'FWUP0009.DAT') assert.equal(validateIndex(sd_boot_v1_installable).firmwares.length, 1);
+    if (name === 'FWUP0009.DAT')
+      assert.equal(validateIndex(sd_boot_v1_installable).firmwares.length, 1);
     else assert.throws(() => validateIndex(sd_boot_v1_installable), /update file name/);
   }
 });
@@ -312,4 +322,128 @@ test('optional FP update output is reconstructed and hash checked', async () => 
   assert.deepEqual(result.fpupdate, expected.fpupdate);
   const corrupt = await encode(base, commands, { ...expected, fpupdate: text('broken') });
   await assert.rejects(patch(base, corrupt), /output hash/);
+});
+
+/** An update holding a synthetic block 0 inverted at a bias, and an ffinit that copies part of it. */
+async function rescueFixture() {
+  const block = Uint8Array.from({ length: 64 }, (_, n) => (n * 73 + 19) & 255),
+    bias = 5,
+    base = concat(
+      text('head!'),
+      block.map((n) => n ^ 255),
+      text('tail'),
+    ),
+    loader = text('LDR!');
+  const commands = [
+    op(1, 1, 0, block.length, bias, block.length, 1),
+    op(1, 0, loader.length, 32, bias + 8, 32, 1),
+    op(3, 0, 0, loader.length, 0, 0, 0, loader),
+  ];
+  const expected = { ffinit: concat(loader, block.subarray(8, 40)), block0: block };
+  return { base, block, commands, expected, compiled: await encode(base, commands, expected) };
+}
+test('a rescue patch rebuilds ffinit and block 0 from inverted update bytes and literals', async () => {
+  const f = await rescueFixture(),
+    result = await rescuePatch(f.base, f.compiled);
+  assert.deepEqual(result.ffinit, f.expected.ffinit);
+  assert.deepEqual(result.block0, f.expected.block0);
+  assert.deepEqual(Object.keys(result.metadata.outputs), ['ffinit', 'block0']);
+  assert.equal(inspectPatch(f.compiled).set, 'rescue');
+  assert.deepEqual(rescueCardPaths, { ffinit: 'ffinit.bin', block0: 'FUJIMOD/BLOCK0.BIN' });
+  // Command targets follow the set's order whatever order the metadata lists its outputs in.
+  const reordered = await encode(f.base, f.commands, {
+    block0: f.expected.block0,
+    ffinit: f.expected.ffinit,
+  });
+  assert.deepEqual((await rescuePatch(f.base, reordered)).ffinit, f.expected.ffinit);
+});
+test('each interpreter refuses the other output set, and a third target', async () => {
+  const rescue = await rescueFixture(),
+    boot = await fixture();
+  await assert.rejects(patch(rescue.base, rescue.compiled), /does not build SD boot files/);
+  await assert.rejects(rescuePatch(boot.base, boot.compiled), /does not build rescue SD card/);
+  await assert.rejects(
+    rescuePatch(rescue.base, await encode(rescue.base, [op(1, 2, 0, 1, 0, 1)], rescue.expected)),
+    /bounds/,
+  );
+  const changed = await encode(rescue.base, rescue.commands, {
+    ...rescue.expected,
+    block0: rescue.block.map((n) => n ^ 1),
+  });
+  await assert.rejects(rescuePatch(rescue.base, changed), /output hash/);
+  await assert.rejects(rescuePatch(text('different'), rescue.compiled), /Stock DAT/);
+});
+test('output names form exactly one set: boot with optional fpupdate, or both rescue files', () => {
+  const name = (...names: string[]) => Object.fromEntries(names.map((n) => [n, {}]));
+  assert.deepEqual(outputSet(name('ffsys', 'ffboot')), {
+    set: 'boot',
+    outputNames: ['ffboot', 'ffsys'],
+  });
+  assert.deepEqual(outputSet(name('fpupdate', 'ffsys', 'ffboot')).outputNames, [
+    'ffboot',
+    'ffsys',
+    'fpupdate',
+  ]);
+  assert.deepEqual(outputSet(name('block0', 'ffinit')), {
+    set: 'rescue',
+    outputNames: ['ffinit', 'block0'],
+  });
+  for (const value of [
+    name('ffboot'),
+    name('ffinit'),
+    name('ffinit', 'block0', 'ffsys'),
+    name('ffboot', 'ffsys', 'block0'),
+    name('ffboot', 'ffsys', 'extra'),
+    name(),
+    null,
+    [],
+  ])
+    assert.throws(() => outputSet(value), /output names/);
+});
+test('the release index check requires the expected output set', async () => {
+  const f = await rescueFixture();
+  const compiled = await encode(f.base, f.commands, f.expected, (meta) => ({
+    ...meta,
+    firmware: 'xt4-212',
+    release: 'test',
+    mods: [],
+  }));
+  const catalog = index();
+  const entry = {
+    ...catalog.firmwares[0],
+    id: 'xt4-212',
+    sha256: await sha256(f.base),
+    bytes: f.base.length,
+    patch_bytes: compiled.length,
+    patch_sha256: await sha256(compiled),
+  };
+  const validated = validateIndex({
+    ...catalog,
+    patches: { [entry.sha256]: 'xt4-212.fmpatch' },
+    firmwares: [entry],
+  });
+  const meta = await verifyPatch(validated, validated.firmwares[0], compiled, 'rescue');
+  assert.equal(meta.outputs.block0.bytes, f.block.length);
+  await assert.rejects(verifyPatch(validated, validated.firmwares[0], compiled), /release index/);
+});
+test('firmware-scoped card files: one firmware’s install and rescue cards may share a path', () => {
+  const card = (extra: object) => ({
+    path: 'FFBOOT.BIN',
+    asset: 'X70-110-ffboot.bin',
+    sha256: 'c'.repeat(64),
+    bytes: 3,
+    ...extra,
+  });
+  const scoped = [
+    card({ firmware: 'x70-110', card: 'install' }),
+    card({ firmware: 'x70-110', card: 'rescue', asset: 'X70-110-rescue-ffboot.bin' }),
+  ];
+  assert.equal(validateIndex({ ...index(), sd_card_files: scoped }).sd_card_files?.length, 2);
+  for (const bad of [
+    [scoped[0], scoped[0]],
+    [card({ firmware: 'unknown-100', card: 'install' })],
+    [card({ card: 'rescue' })],
+    [card({ firmware: 'x70-110', card: 'other' })],
+  ])
+    assert.throws(() => validateIndex({ ...index(), sd_card_files: bad }), /card file/);
 });

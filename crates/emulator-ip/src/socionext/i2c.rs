@@ -29,7 +29,7 @@
 //! bus errors and clock stretching are not modeled, and the commands that
 //! would need them refuse, as does any command while a byte is in flight.
 use fujimod_emulator_devices::checkpoint::Checkpoint;
-use fujimod_emulator_devices::parts::i2c::Bus;
+use fujimod_emulator_devices::parts::i2c::{Bus, TARGET_EVENT};
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -121,10 +121,17 @@ fn note_address(base: u64, address: u8, ack: bool) {
     use std::sync::{Mutex, OnceLock};
     static SEEN: OnceLock<Mutex<BTreeSet<(u64, u8, bool)>>> = OnceLock::new();
     let seen = SEEN.get_or_init(|| Mutex::new(BTreeSet::new()));
-    if seen.lock().is_ok_and(|mut seen| seen.insert((base, address, ack))) {
+    if seen
+        .lock()
+        .is_ok_and(|mut seen| seen.insert((base, address, ack)))
+    {
         eprintln!(
             "FUJIMOD XP5 i2c: controller {base:#x} address {address:#04x} {}",
-            if ack { "acknowledged" } else { "not acknowledged" }
+            if ack {
+                "acknowledged"
+            } else {
+                "not acknowledged"
+            }
         );
     }
 }
@@ -137,7 +144,8 @@ pub struct Controller<B: Bus> {
 
 impl<B: Bus> Controller<B> {
     fn validate_state(state: &State) -> Result<(), String> {
-        if state.low_drives & !(BC2R_SCLL | BC2R_SDAL) != 0
+        if state.generation >= TARGET_EVENT
+            || state.low_drives & !(BC2R_SCLL | BC2R_SDAL) != 0
             || state.ccr & CCR_RESERVED != 0
             || state.bcr & (BCR_INT | BCR_GCAA | BCR_BER) != 0
             || (state.phase == Phase::Idle) != (state.bsr & BSR_BB == 0)
@@ -192,7 +200,9 @@ impl<B: Bus> Controller<B> {
     }
     fn control(&mut self, cx: &mut Cx<'_>, value: u8) -> Result<(), String> {
         if value & (BCR_INT | BCR_GCAA | BCR_BER) != 0 {
-            return Err(format!("I2C control {value:#04x} sets status or general-call bits"));
+            return Err(format!(
+                "I2C control {value:#04x} sets status or general-call bits"
+            ));
         }
         if self.state.pending.is_some() {
             return Err("I2C control written while a byte is in flight".into());
@@ -248,7 +258,7 @@ impl<B: Bus> Controller<B> {
             s.phase = Phase::Addressing;
         }
         s.pending = Some(operation);
-        s.generation += 1;
+        s.generation = (s.generation + 1) & !TARGET_EVENT;
         cx.schedule(cx.now() + self.options.byte_ns, s.generation);
         Ok(())
     }
@@ -314,6 +324,7 @@ impl<B: Bus> Controller<B> {
             }
             Operation::Write(byte) => {
                 self.bus.write(byte)?;
+                self.bus.update_targets(cx, false);
                 s.bsr = BSR_BB | BSR_TRX;
             }
             Operation::Read { ack } => {
@@ -359,8 +370,16 @@ impl<B: Bus> Device for Controller<B> {
             FSR => s.fsr,
             BC2R => {
                 s.low_drives
-                    | if s.low_drives & BC2R_SCLL == 0 { BC2R_SCLS } else { 0 }
-                    | if s.low_drives & BC2R_SDAL == 0 { BC2R_SDAS } else { 0 }
+                    | if s.low_drives & BC2R_SCLL == 0 {
+                        BC2R_SCLS
+                    } else {
+                        0
+                    }
+                    | if s.low_drives & BC2R_SDAL == 0 {
+                        BC2R_SDAS
+                    } else {
+                        0
+                    }
             }
             _ => unreachable!(),
         };
@@ -379,7 +398,21 @@ impl<B: Bus> Device for Controller<B> {
     fn pollable(&self, address: u64, size: u8) -> bool {
         matches!(self.offset(address, size), Ok(BSR | BCR | BC2R))
     }
+    fn proximity_input(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::ProximityInput + 'static)> {
+        self.bus.proximity_input()
+    }
+    fn proximity_input_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::ProximityInput + 'static)> {
+        self.bus.proximity_input_mut()
+    }
     fn event(&mut self, cx: &mut Cx<'_>, token: u64) {
+        if token == TARGET_EVENT {
+            self.bus.update_targets(cx, true);
+            return;
+        }
         if token != self.state.generation {
             return;
         }
@@ -391,12 +424,16 @@ impl<B: Bus> Device for Controller<B> {
         }
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
-        Ok(Checkpoint::encode(self.name(), &(&self.options, &self.state))?
-            .with_children(vec![self.bus.checkpoint()?]))
+        Ok(
+            Checkpoint::encode(self.name(), &(&self.options, &self.state))?
+                .with_children(vec![self.bus.checkpoint()?]),
+        )
     }
     fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
         let (options, state): (Options, State) = saved.decode(self.name())?;
-        let [bus] = saved.children() else { return Err("I2C checkpoint lacks target state".into()); };
+        let [bus] = saved.children() else {
+            return Err("I2C checkpoint lacks target state".into());
+        };
         if options != self.options {
             return Err("I2C controller wiring differs from checkpoint".into());
         }

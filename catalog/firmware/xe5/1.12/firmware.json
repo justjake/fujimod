@@ -4,16 +4,23 @@
   "id": "xe5-112",
   "body_id": "xe5",
   "version": "1.12",
+  "start": {
+    "kind": "loader"
+  },
+  "dram_address_space": {
+    "limit_bytes": 2147483648,
+    "basis": "The vendor X-E5 device tree maps 366 MiB of Linux DRAM at 0x40000000 plus the AMP (0x56E00000), rpmsg (0x66D00000) and ISGC (0x66E00000) shared arenas, but the application also writes 0x7ec00000 (a memset from 0x3271124) and drains 0x68000000 and 0x80000000, so the software-visible DRAM space is taken to end at 0x80000000, where the stock early mappings of the X-T5 end too. The installed capacity is unmeasured."
+  },
   "update": {
     "size": 110561552,
     "sha256": "0982ffa51332e148134df378ecd3e485e798eeb4ce91738509bfa0b6629e1e52"
   },
   "boot_rom": {
     "content": {
-      "size": 262144,
-      "sha256": "151bc5d7863a4028a315eebf361f1db986d64f55076929351d207c23c027b165"
+      "size": 65536,
+      "sha256": "41d68e8cf37b5fb6ba14238fe678eb106cf7c471075ec8e71e8d838afab859eb"
     },
-    "address": 4290772992
+    "address": 4293918720
   },
   "installation": {
     "flash_offset": 700,

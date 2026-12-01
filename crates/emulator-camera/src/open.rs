@@ -1,89 +1,75 @@
-//! Turn a firmware, a boot choice and a request into a camera at REC.
-use crate::{Library, LibraryError, automatic};
-use fujimod_catalog_configuration::{RunEngine, RunInputs};
+//! Turn a body, a firmware choice, media and a start choice into a camera at
+//! REC.
+//!
+//! This is the emulator layer: it knows cameras, not FujiMod. A request names
+//! the body and optionally its firmware, the firmware's files (the library's,
+//! or two named files), the internal flash, the storage cards, the session's
+//! settings and how the camera starts: from the boot ROM with nothing held,
+//! from the boot ROM with a catalog power-on combination held, or at the
+//! native loader with a caller-verified RAM image. The body and firmware
+//! resolve to the firmware's canonical run configuration, and the
+//! configuration's processor decides the startup path. Opening writes nothing
+//! to disk unless the caller asked for the boot cache.
+use crate::{
+    FirmwareChoice, Library, LibraryError, Stage, StateDir, flash,
+    library::{FirmwareFiles, processor_name},
+};
+use fujimod_catalog::reference::StorageSlotId;
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine, RunInputs};
 use fujimod_catalog_controls::{BootCombination, BootMode, PhysicalControls};
 use fujimod_catalog_remote::{Facts, Selection};
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_emulator_boot::{self as boot, Camera, CardLayout};
+use fujimod_catalog_run_inputs::RunFaceResultProfile;
+use fujimod_emulator_boot::{self as boot, BootRomUse, Camera, CardLayout, StartupPath};
 use fujimod_emulator_cpu::ExecutionPolicy;
-use fujimod_emulator_devices::parts::{nand::Nand, sd_card::Card};
+use fujimod_emulator_devices::parts::{nand::Nand, sd_card::Card as CardMedium};
 use fujimod_emulator_session::Session;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fmt, fs,
     path::{Path, PathBuf},
 };
 
 /// Largest instruction budget an open run may execute.
 const INSTRUCTION_LIMIT: u64 = 2_000_000_000;
+/// The instructions of all cores an X-Processor 5 open runs to REC: its four
+/// cores reach REC at about 1.5 billion each.
+const XP5_INSTRUCTION_LIMIT: u64 = 12_000_000_000;
 
-/// Guest instructions a FujiMod release may take to confirm after REC.
-const CONFIRM_INSTRUCTION_LIMIT: u64 = 1_000_000_000;
-
-/// Instructions per observation while waiting for a release confirmation.
-const CONFIRM_WINDOW: u64 = 50_000_000;
+/// Where a request's firmware files come from.
+#[derive(Clone, Debug)]
+pub enum FirmwareInput {
+    /// The library's records for the firmware.
+    Library,
+    /// Named files, which must match the catalog's entry for the firmware.
+    /// The boot ROM is needed only by a start that runs it.
+    Files {
+        update: PathBuf,
+        boot_rom: Option<PathBuf>,
+    },
+}
 
 /// How a camera starts.
 #[derive(Clone, Debug)]
-pub enum Boot {
-    /// The firmware installed in internal flash.
-    Stock,
-    /// FujiMod loaded from the SD card by the boot ROM.
-    SdCard(CardSource),
-    /// FujiMod from the SD card, started by the automatic-boot installer.
-    AutomaticBoot(CardSource),
+pub enum Start {
+    /// The boot ROM with nothing held.
+    Rom,
+    /// The boot ROM with a catalog power-on combination held: a name from the
+    /// body's controls document such as `sd`, `firmware_update` or `service`.
+    Held { combination: String },
+    /// A verified image at address zero, starting at the native loader.
+    Loader(LoaderImage),
 }
 
-impl Boot {
-    /// The SD card source a boot loads, when it loads one.
-    pub fn card_source(&self) -> Option<&CardSource> {
+impl Start {
+    /// The combination this start holds, when it holds one.
+    pub fn combination(&self) -> Option<&str> {
         match self {
-            Self::Stock => None,
-            Self::SdCard(source) | Self::AutomaticBoot(source) => Some(source),
+            Self::Held { combination } => Some(combination),
+            Self::Rom | Self::Loader(_) => None,
         }
     }
-}
-
-/// Where an SD card's files come from.
-#[derive(Clone, Debug)]
-pub enum CardSource {
-    /// The current release's SD card, fetched once into the firmware library.
-    Release,
-    /// A folder holding an SD card tree.
-    Directory(PathBuf),
-    /// Name and bytes pairs, for callers without a host filesystem.
-    Files(Vec<(String, Vec<u8>)>),
-}
-
-/// One camera to open.
-#[derive(Clone)]
-pub struct Request {
-    /// Catalog firmware identity, for example x70-110.
-    pub firmware: String,
-    pub boot: Boot,
-    pub policy: ExecutionPolicy,
-    /// Scheduler engine override; the run configuration's engine otherwise.
-    pub engine: Option<RunEngine>,
-    /// Extra files written to the camera's SD card after the boot source's.
-    pub card_files: Vec<(String, PathBuf)>,
-    /// Whether the open may restore a saved boot and keep a new one.
-    pub cache: BootCache,
-    /// Run the camera to REC before returning. When false, the open applies
-    /// the boot holds and returns before the first instruction; the caller
-    /// runs the session and calls [`Opened::release_holds`]. The boot cache is
-    /// not used either way.
-    pub run_to_rec: bool,
-    /// The SD card in the slot at power-on.
-    pub card: CardModel,
-    /// Internal flash and SD card kept from an earlier open.
-    pub kept: KeptMedia,
-    /// The SD card source a held power-on loads when `boot` is not itself a
-    /// card boot. Kept across power-ons that start from internal flash.
-    pub card_source: Option<CardSource>,
-    /// A verified image placed at address zero before execution, starting at
-    /// the native loader instead of the boot ROM.
-    pub image: Option<LoaderImage>,
 }
 
 /// A caller-verified RAM image and its SHA-256.
@@ -94,25 +80,245 @@ pub struct LoaderImage {
     pub sha256: String,
 }
 
-/// Media a power-on keeps from the camera's last use. Each part replaces what
-/// the open would otherwise build: the catalog's reference internal flash and
-/// the boot source's SD card files.
+impl fmt::Debug for LoaderImage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LoaderImage")
+            .field("bytes", &self.bytes.len())
+            .field("sha256", &self.sha256)
+            .finish()
+    }
+}
+
+impl LoaderImage {
+    /// A RAM image and its SHA-256, computed here.
+    pub fn new(bytes: Vec<u8>) -> Self {
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        Self { bytes, sha256 }
+    }
+}
+
+/// The camera's internal flash at power-on.
+#[derive(Clone)]
+pub enum Flash {
+    /// The catalog's reference internal flash.
+    Stock,
+    /// A saved image of the catalog's stage-1 blocks.
+    Image(Vec<u8>),
+}
+
+/// One file on a card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardFile {
+    /// A host file, read when the camera is built.
+    Source(PathBuf),
+    /// Bytes the host already holds.
+    Bytes(Vec<u8>),
+}
+
+/// What a card holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardContents {
+    /// A freshly formatted card holding these files, by their full path on
+    /// the card. Empty is a blank card.
+    Files(BTreeMap<String, CardFile>),
+    /// A raw card image, read without being written.
+    Image(PathBuf),
+}
+
+/// A card in one of the body's storage slots.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Card {
+    /// Whether the card is in the slot at power-on.
+    pub present: bool,
+    /// Whether the card's write-protect switch is set.
+    pub write_protected: bool,
+    pub contents: CardContents,
+    /// FAT geometry for a freshly formatted card, in place of the run's.
+    pub layout: Option<CardLayout>,
+    /// Guest ticks the host charges for each SD data transfer; the run's
+    /// catalog value when absent.
+    pub transfer_ticks: Option<u64>,
+    /// The modeled SD host's initialization fault, as the device model names
+    /// it; none otherwise.
+    pub initialization_fault: Option<serde_json::Value>,
+}
+
+impl Default for Card {
+    fn default() -> Self {
+        Self {
+            present: true,
+            write_protected: false,
+            contents: CardContents::Files(BTreeMap::new()),
+            layout: None,
+            transfer_ticks: None,
+            initialization_fault: None,
+        }
+    }
+}
+
+impl Card {
+    /// A present card holding these files.
+    pub fn with_files(files: impl IntoIterator<Item = (String, Vec<u8>)>) -> Self {
+        Self {
+            contents: CardContents::Files(
+                files
+                    .into_iter()
+                    .map(|(name, bytes)| (name, CardFile::Bytes(bytes)))
+                    .collect(),
+            ),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the card holds files a host named.
+    fn has_contents(&self) -> bool {
+        match &self.contents {
+            CardContents::Files(files) => !files.is_empty(),
+            CardContents::Image(_) => true,
+        }
+    }
+
+    /// The card's files read into memory; an image card has none.
+    pub fn read_files(&self) -> Result<Vec<(String, Vec<u8>)>, OpenError> {
+        let CardContents::Files(files) = &self.contents else {
+            return Ok(Vec::new());
+        };
+        files
+            .iter()
+            .map(|(name, file)| match file {
+                CardFile::Bytes(bytes) => Ok((name.clone(), bytes.clone())),
+                CardFile::Source(path) => fs::read(path)
+                    .map(|bytes| (name.clone(), bytes))
+                    .map_err(|error| {
+                        OpenError::at(Stage::BootRom, format!("{}: {error}", path.display()))
+                    }),
+            })
+            .collect()
+    }
+}
+
+/// The cards in the body's storage slots. An omitted SD card is one blank
+/// card in the first slot; the other slots stay empty unless named.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cards {
+    pub sd_card: Option<Card>,
+    pub sd_card_2: Option<Card>,
+    pub cfexpress_card: Option<Card>,
+}
+
+impl Cards {
+    /// The card in the first SD slot, as the open builds it.
+    pub fn first(&self) -> Card {
+        self.sd_card.clone().unwrap_or_default()
+    }
+
+    /// The named slots, with the first SD slot always present.
+    fn named(&self) -> Vec<(StorageSlotId, Card)> {
+        let mut slots = vec![(StorageSlotId::SdCard, self.first())];
+        if let Some(card) = &self.sd_card_2 {
+            slots.push((StorageSlotId::SdCard2, card.clone()));
+        }
+        if let Some(card) = &self.cfexpress_card {
+            slots.push((StorageSlotId::CfexpressCard, card.clone()));
+        }
+        slots
+    }
+}
+
+/// One camera to open.
+#[derive(Clone)]
+pub struct Request {
+    /// Catalog body identity, for example xh2s.
+    pub body: String,
+    /// The body's firmware.
+    pub firmware: FirmwareChoice,
+    /// Where the firmware's update and boot ROM come from.
+    pub files: FirmwareInput,
+    /// The application startup plan an X-Processor 4 or X-Processor Pro
+    /// firmware starts from.
+    pub application_plan: Option<PathBuf>,
+    /// Catalog overlays of the firmware's run configuration.
+    pub overlays: Vec<String>,
+    /// How the camera starts.
+    pub start: Start,
+    /// The internal flash it starts with.
+    pub flash: Flash,
+    /// Its storage cards.
+    pub cards: Cards,
+    pub policy: ExecutionPolicy,
+    /// Scheduler engine override; the run configuration's engine otherwise.
+    pub engine: Option<RunEngine>,
+    /// CPU backend override, including a backend taken from a saved boot.
+    pub cpu_backend: Option<RunCpuBackend>,
+    /// Whether the open may restore a saved boot and keep a new one.
+    pub cache: BootCache,
+    /// Run the camera to REC before returning. When false, the open applies
+    /// the boot holds and returns before the first instruction; the caller
+    /// runs the session and calls [`Opened::release_holds`]. The boot cache is
+    /// not used either way.
+    pub run_to_rec: bool,
+    /// A saved internal-flash image, restored before the first instruction.
+    pub nand_image: Option<Vec<u8>>,
+    /// External face detector results, in place of the run's passive face
+    /// bank: a declared result the guest's own detector start consumes.
+    pub face_result_profile: Option<RunFaceResultProfile>,
+    /// Named camera settings, such as `language: en`, written through the
+    /// firmware's settings record before the first instruction.
+    pub settings: BTreeMap<String, String>,
+    /// The camera clock at power-on, in seconds since 2000-01-01 00:00.
+    pub clock_seconds_2000: Option<u32>,
+    /// A scene document the sensor sees, in place of the run's.
+    pub scene: Option<PathBuf>,
+    /// Internal flash and SD card kept from an earlier open, for a power-on.
+    pub kept: KeptMedia,
+}
+
+impl Request {
+    /// A stock open of a body's firmware from the library, with every other
+    /// choice at its default.
+    pub fn new(body: impl Into<String>, firmware: FirmwareChoice) -> Self {
+        Self {
+            body: body.into(),
+            firmware,
+            files: FirmwareInput::Library,
+            application_plan: None,
+            overlays: Vec::new(),
+            start: Start::Rom,
+            flash: Flash::Stock,
+            cards: Cards::default(),
+            policy: ExecutionPolicy::Exact,
+            engine: None,
+            cpu_backend: None,
+            cache: BootCache::Bypass,
+            run_to_rec: true,
+            nand_image: None,
+            face_result_profile: None,
+            settings: BTreeMap::new(),
+            clock_seconds_2000: None,
+            scene: None,
+            kept: KeptMedia::default(),
+        }
+    }
+}
+
+/// Media a request keeps from a camera's last use. Each part replaces what the
+/// open would otherwise build.
 #[derive(Clone, Default)]
 pub struct KeptMedia {
     /// The medium the internal-flash controller last held.
     pub nand: Option<Nand>,
     /// The SD card's medium, including every file the camera wrote.
-    pub card: Option<Card>,
+    pub card: Option<CardMedium>,
 }
 
 /// A power-on that keeps a camera's internal flash and SD card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PowerOn {
-    /// Hold the catalog's SD-boot controls from power-on. Otherwise the
-    /// firmware starts from internal flash with nothing held.
-    pub hold_controls: bool,
-    /// Put the boot source's files on a fresh card instead of the one the
-    /// camera had.
+    /// Hold this catalog power-on combination from power-on.
+    pub hold: Option<String>,
+    /// Put the open's card files on a fresh card instead of the one the camera
+    /// had.
     pub fresh_card: bool,
     /// Run to REC before returning; otherwise stop before the first
     /// instruction with the boot holds applied.
@@ -122,34 +328,9 @@ pub struct PowerOn {
 impl Default for PowerOn {
     fn default() -> Self {
         Self {
-            hold_controls: false,
+            hold: None,
             fresh_card: false,
             run_to_rec: true,
-        }
-    }
-}
-
-/// How the modeled SD card starts a run.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CardModel {
-    /// Whether the card is inserted at power-on.
-    pub present: bool,
-    /// Whether the card's write-protect contact is asserted.
-    pub protected: bool,
-    /// Guest ticks the host charges for each SD data transfer; the run's
-    /// catalog value when absent.
-    pub transfer_ticks: Option<u64>,
-    /// FAT geometry for a stock card, in place of the run's catalog layout.
-    pub layout: Option<CardLayout>,
-}
-
-impl Default for CardModel {
-    fn default() -> Self {
-        Self {
-            present: true,
-            protected: false,
-            transfer_ticks: None,
-            layout: None,
         }
     }
 }
@@ -163,38 +344,23 @@ pub enum BootCache {
     Bypass,
 }
 
-/// The last boot stage a camera reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
-    /// The boot ROM ran, or the camera could not start it.
-    BootRom,
-    /// The stock firmware started but did not present REC.
-    FirmwareLoaded,
-    /// The boot ROM handed off to the SD card's loader.
-    SdLoader,
-    /// The card's stage 3 applied the firmware patch and the stock firmware
-    /// started from RAM.
-    FujiModApplied,
-    /// The firmware loaded and presented its REC user interface.
-    Rec,
-}
-
-impl Stage {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::BootRom => "boot ROM",
-            Self::FirmwareLoaded => "firmware loaded",
-            Self::SdLoader => "SD loader",
-            Self::FujiModApplied => "FujiMod applied",
-            Self::Rec => "REC",
-        }
-    }
-}
-
-impl fmt::Display for Stage {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.name())
-    }
+/// What a request resolves to before any firmware byte is read: the firmware,
+/// its run configuration and the startup path its processor takes.
+#[derive(Clone)]
+pub struct Plan {
+    /// The firmware identity the body and firmware choice select.
+    pub firmware: String,
+    /// The firmware's canonical run configuration with the request's choices
+    /// applied.
+    pub resolved: ResolvedConfiguration,
+    /// The startup path of the configuration's processor.
+    pub path: StartupPath,
+    /// Whether the start reads the boot ROM.
+    pub boot_rom: BootRomUse,
+    /// Why the open cannot observe REC, when the firmware declares no REC
+    /// readiness facts. Such a camera is built and returned before its first
+    /// instruction.
+    pub rec_unobserved: Option<String>,
 }
 
 /// Opening stopped before REC.
@@ -206,7 +372,7 @@ pub struct OpenError {
 }
 
 impl OpenError {
-    pub(crate) fn at(stage: Stage, detail: impl Into<String>) -> Self {
+    pub fn at(stage: Stage, detail: impl Into<String>) -> Self {
         Self {
             stage,
             detail: detail.into(),
@@ -237,28 +403,27 @@ impl From<LibraryError> for OpenError {
 pub struct Opened {
     pub camera: Camera,
     pub firmware: String,
-    pub boot: Boot,
+    pub start: Start,
     pub policy: ExecutionPolicy,
     pub engine: RunEngine,
     /// The boot stage the camera reached: `Stage::Rec` after a boot, or
-    /// `Stage::BootRom` from `open_unbooted`. An SD card boot that reached REC
-    /// has necessarily passed `Stage::FujiModApplied`.
+    /// `Stage::BootRom` from `open_unbooted`.
     pub stage: Stage,
-    pub card_files: Vec<(String, PathBuf)>,
+    /// Every file the request put on the first SD card.
+    pub card_files: Vec<(String, Vec<u8>)>,
     /// The catalog resolution the camera was built from.
     pub resolved: ResolvedConfiguration,
-    /// The release tag when the boot used the release card.
-    pub release: Option<String>,
     /// Whether the camera was restored from the boot cache instead of booted.
     pub cached: bool,
-    /// The controls the boot holds from power-on.
+    /// The controls the start holds from power-on.
     pub holds: BootHolds,
+    /// Why the camera was returned before its first instruction although the
+    /// request asked for REC: the firmware declares no REC readiness facts.
+    pub rec_unobserved: Option<String>,
     /// Whether the holds are applied and not yet released.
     holds_applied: bool,
     /// The request that opened the camera, for a later power-on.
     request: Request,
-    /// The SD card source this camera boots from when its controls are held.
-    card_source: Option<CardSource>,
 }
 
 impl Opened {
@@ -268,6 +433,11 @@ impl Opened {
 
     pub fn session_mut(&mut self) -> &mut Session {
         &mut self.camera.session
+    }
+
+    /// Where the firmware files came from, so a power-on reads the same ones.
+    pub fn firmware_input(&self) -> &FirmwareInput {
+        &self.request.files
     }
 
     /// Hold the boot controls without running the guest.
@@ -303,8 +473,13 @@ impl Opened {
 
     /// Power the camera off and on again, keeping its internal flash and the
     /// SD card it last had. The new session starts from those media instead of
-    /// the catalog's reference flash and the boot source's fresh card.
-    pub fn power_on(&self, library: &Library, options: PowerOn) -> Result<Opened, OpenError> {
+    /// the catalog's reference flash and the request's card files.
+    pub fn power_on(
+        &self,
+        library: &Library,
+        state: &StateDir,
+        options: PowerOn,
+    ) -> Result<Opened, OpenError> {
         let nand = self.camera.session.nand_medium("nand").map_err(|error| {
             OpenError::at(
                 Stage::BootRom,
@@ -316,32 +491,25 @@ impl Opened {
         } else {
             Some(self.card_medium()?)
         };
-        let boot = if options.hold_controls {
-            let source = self.card_source.as_ref().ok_or_else(|| {
-                OpenError::at(
-                    Stage::BootRom,
-                    "this boot has no SD card source to hold the card's boot controls",
-                )
-            })?;
-            Boot::SdCard(source.clone())
-        } else {
-            Boot::Stock
+        let start = match &options.hold {
+            Some(combination) => Start::Held {
+                combination: combination.clone(),
+            },
+            None => Start::Rom,
         };
         let mut request = self.request.clone();
-        request.boot = boot;
+        request.start = start;
         request.run_to_rec = options.run_to_rec;
         request.cache = BootCache::Bypass;
-        request.card_source = self.card_source.clone();
-        request.image = None;
         request.kept = KeptMedia {
             nand: Some(nand),
             card,
         };
-        open(library, request)
+        open(library, state, request)
     }
 
     /// The SD card medium the camera currently holds.
-    fn card_medium(&self) -> Result<Card, OpenError> {
+    fn card_medium(&self) -> Result<CardMedium, OpenError> {
         let name = self
             .camera
             .session
@@ -359,7 +527,7 @@ impl Opened {
     }
 }
 
-/// The controls a boot holds from power-on, and what releasing them needs.
+/// The controls a start holds from power-on, and what releasing them needs.
 #[derive(Clone)]
 pub struct BootHolds {
     resolved: ResolvedConfiguration,
@@ -368,7 +536,7 @@ pub struct BootHolds {
 }
 
 impl BootHolds {
-    /// The catalog ids of the controls the boot holds.
+    /// The catalog ids of the controls the start holds.
     pub fn controls(&self) -> impl Iterator<Item = &str> {
         self.holds.iter().map(|hold| hold.id.as_str())
     }
@@ -379,51 +547,212 @@ impl BootHolds {
     }
 }
 
+/// Resolve a request to the point just before any firmware byte is read: the
+/// firmware the body and choice select, its canonical run configuration with
+/// the request's choices applied, and the processor's startup path. Every
+/// refusal names the gap that stops the request.
+pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
+    fujimod_emulator_exr2_board::register_board_builder();
+    fujimod_emulator_models::register();
+    let firmware = library.select(&request.body, &request.firmware)?;
+    let mut resolved = library.resolved(&firmware, &request.overlays)?;
+    let refuse = |detail: String| OpenError::at(Stage::BootRom, detail);
+    let path = boot::startup_path(&resolved).map_err(refuse)?;
+    let processor = processor_name(&resolved.reference.soc.id);
+    if path == StartupPath::Application
+        && request.application_plan.is_none()
+        && resolved.reference.application_startup.is_none()
+    {
+        return Err(refuse(format!(
+            "firmware {firmware} starts from an application startup plan, which the catalog \
+             does not hold yet; name one in application_plan"
+        )));
+    }
+    let boot_rom = boot::boot_rom_use(&resolved).map_err(refuse)?;
+    if boot_rom == BootRomUse::Required && resolved.reference.firmware.boot_rom.is_none() {
+        return Err(refuse(format!(
+            "firmware {firmware} starts from the boot ROM, and the catalog has no boot ROM identity for it"
+        )));
+    }
+    if let Some(engine) = request.engine {
+        resolved.override_engine(engine).map_err(refuse)?;
+    }
+    if let Some(backend) = request.cpu_backend {
+        resolved.override_cpu_backend(backend).map_err(refuse)?;
+    } else if request.engine.is_none() && request.policy == ExecutionPolicy::Exact {
+        boot::prefer_dynarmic(&mut resolved).map_err(refuse)?;
+    }
+    if let Some(profile) = request.face_result_profile.clone() {
+        let preset = resolved.configuration.preset.as_mut().ok_or_else(|| {
+            refuse("a face result profile needs a run configuration with a preset".into())
+        })?;
+        preset.factory_options.face_result_profile = Some(profile);
+    }
+    if path == StartupPath::Exr2 && !request.settings.is_empty() {
+        let settings = match resolved.inputs.as_mut() {
+            Some(RunInputs::Exr2(inputs)) => inputs.settings.as_mut(),
+            _ => resolved
+                .configuration
+                .preset
+                .as_mut()
+                .and_then(|preset| preset.settings.as_mut()),
+        }
+        .ok_or_else(|| {
+            refuse(format!(
+                "firmware {firmware} has no power-on settings record for camera settings"
+            ))
+        })?;
+        settings.requested.extend(request.settings.clone());
+    }
+    if request.clock_seconds_2000.is_some() && path != StartupPath::Exr2 {
+        return Err(refuse(format!(
+            "the {processor} camera clock is not modeled yet"
+        )));
+    }
+    if request.scene.is_some() && path == StartupPath::Application {
+        return Err(refuse(format!(
+            "the {processor} application start takes no scene document yet"
+        )));
+    }
+    check_cards(library, &request.body, &request.cards, path, &processor)?;
+    if matches!(request.start, Start::Loader(_)) && path != StartupPath::Exr2 {
+        return Err(refuse(format!(
+            "a native loader start with a RAM image is modeled for EXR II only, not {processor}"
+        )));
+    }
+    if (!matches!(request.flash, Flash::Stock) || request.nand_image.is_some())
+        && path != StartupPath::Exr2
+    {
+        return Err(refuse(format!(
+            "an internal-flash image is modeled for EXR II only, not {processor}"
+        )));
+    }
+    let observed = match path {
+        StartupPath::Exr2 => resolved
+            .reference
+            .firmware
+            .generated_facts
+            .as_ref()
+            .is_some_and(|facts| facts.observation.is_some()),
+        StartupPath::Xp5 => resolved.reference.rec_readiness.is_some(),
+        StartupPath::Application => false,
+    };
+    let rec_unobserved = (!observed).then(|| {
+        format!(
+            "firmware {firmware} declares no REC readiness facts, so the open cannot observe \
+             REC; the camera is built and returned before its first instruction"
+        )
+    });
+    Ok(Plan {
+        firmware,
+        resolved,
+        path,
+        boot_rom,
+        rec_unobserved,
+    })
+}
+
+/// Refuse a card in a slot the body lacks, a slot the emulator does not model
+/// yet, or an option the processor's card does not take.
+fn check_cards(
+    library: &Library,
+    body_id: &str,
+    cards: &Cards,
+    path: StartupPath,
+    processor: &str,
+) -> Result<(), OpenError> {
+    let refuse = |detail: String| OpenError::at(Stage::BootRom, detail);
+    let body = library.body(body_id)?;
+    let slots: Vec<StorageSlotId> = body.storage_slots.iter().map(|slot| slot.id).collect();
+    let names = || {
+        if slots.is_empty() {
+            "none".to_owned()
+        } else {
+            slots
+                .iter()
+                .map(|slot| slot.name())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    for (slot, card) in [
+        (StorageSlotId::SdCard, cards.sd_card.as_ref()),
+        (StorageSlotId::SdCard2, cards.sd_card_2.as_ref()),
+        (StorageSlotId::CfexpressCard, cards.cfexpress_card.as_ref()),
+    ] {
+        let Some(card) = card else { continue };
+        if !slots.contains(&slot) {
+            return Err(refuse(format!(
+                "body {body_id} has no {} slot; its slots: {}",
+                slot.name(),
+                names()
+            )));
+        }
+        if slot == StorageSlotId::CfexpressCard {
+            return Err(refuse("CFexpress is not modeled yet".into()));
+        }
+        if (card.layout.is_some()
+            || card.transfer_ticks.is_some()
+            || card.initialization_fault.is_some())
+            && path != StartupPath::Exr2
+        {
+            return Err(refuse(format!(
+                "card layout, transfer ticks and initialization faults are modeled for EXR II only, not {processor}"
+            )));
+        }
+        if card.layout.is_some() && !card.present {
+            return Err(refuse("a card layout needs the card present".into()));
+        }
+        if card.layout.is_some() && matches!(card.contents, CardContents::Image(_)) {
+            return Err(refuse("a card image has its own layout".into()));
+        }
+        if let Some(layout) = &card.layout {
+            layout.validate().map_err(refuse)?;
+        }
+        if card.transfer_ticks == Some(0) {
+            return Err(refuse("card transfer ticks must be positive".into()));
+        }
+        if !card.present && card.has_contents() {
+            return Err(refuse(format!(
+                "the {} is absent, so it holds no files",
+                slot.name()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Open a camera and run it to REC or its first-start setup. A request with
-/// `run_to_rec` false builds it and applies its boot holds instead.
-pub fn open(library: &Library, request: Request) -> Result<Opened, OpenError> {
-    let resolved = resolve(library, &request)?;
-    if !request.card.present && matches!(request.boot, Boot::SdCard(_) | Boot::AutomaticBoot(_)) {
+/// `run_to_rec` false builds it and applies its boot holds instead, as does a
+/// firmware that declares no REC readiness facts.
+pub fn open(library: &Library, state: &StateDir, request: Request) -> Result<Opened, OpenError> {
+    let plan = plan(library, &request)?;
+    let first = request.cards.first();
+    if !first.present && matches!(request.start, Start::Held { .. }) {
         return Err(OpenError::at(
             Stage::BootRom,
-            "an SD card boot needs the card present",
+            "a held power-on needs the card present",
         ));
     }
-    if request.image.is_some() && !matches!(request.boot, Boot::Stock) {
+    if matches!(request.start, Start::Loader(_)) && !matches!(request.flash, Flash::Stock) {
         return Err(OpenError::at(
             Stage::BootRom,
-            "a RAM image starts at the loader; use a stock boot",
+            "a RAM image starts at the loader from the catalog's flash",
         ));
     }
-    if request.card.layout.is_some() && !matches!(request.boot, Boot::Stock) {
-        return Err(OpenError::at(
-            Stage::BootRom,
-            "a card layout applies only to a stock SD card boot",
-        ));
-    }
-    if request.card.layout.is_some() && !request.card.present {
-        return Err(OpenError::at(
-            Stage::BootRom,
-            "a card layout needs the card present",
-        ));
-    }
-    if !request.run_to_rec {
-        return open_held(library, request, resolved);
+    if !request.run_to_rec || plan.rec_unobserved.is_some() {
+        return open_held(library, request, plan);
     }
     let key = match request.cache {
-        BootCache::Reuse => Some(crate::cache::Key::new(library, &request, &resolved)?),
+        BootCache::Reuse => Some(crate::cache::Key::new(state, &request, &plan)?),
         BootCache::Bypass => None,
     };
     if let Some(key) = &key
-        && let Some(opened) = crate::cache::restore(library, &request, &resolved, key)?
+        && let Some(opened) = crate::cache::restore(library, &request, &plan, key)?
     {
         return Ok(opened);
     }
-    let opened = if matches!(request.boot, Boot::AutomaticBoot(_)) {
-        open_automatic(library, request, resolved)?
-    } else {
-        open_booted(library, request, resolved)?
-    };
+    let opened = open_booted(library, request, plan)?;
     if let Some(key) = &key {
         crate::cache::save(&opened, key);
     }
@@ -431,74 +760,53 @@ pub fn open(library: &Library, request: Request) -> Result<Opened, OpenError> {
 }
 
 /// Build a camera, hold its boot controls and stop before the first instruction.
-fn open_held(
-    library: &Library,
-    request: Request,
-    resolved: ResolvedConfiguration,
-) -> Result<Opened, OpenError> {
-    if matches!(request.boot, Boot::AutomaticBoot(_)) {
-        return Err(OpenError::at(
-            Stage::BootRom,
-            "an automatic boot runs the card's installer and cannot stop before REC",
-        ));
-    }
-    let mut opened = construct(library, request, resolved)?;
+fn open_held(library: &Library, request: Request, plan: Plan) -> Result<Opened, OpenError> {
+    let mut opened = construct(library, request, plan)?;
     opened.apply_holds()?;
     Ok(opened)
 }
 
-/// The catalog resolution a request runs: the firmware's registered
-/// configuration with the request's engine override applied.
-fn resolve(library: &Library, request: &Request) -> Result<ResolvedConfiguration, OpenError> {
-    fujimod_emulator_exr2_board::register_board_builder();
-    fujimod_emulator_models::register();
-    let mut resolved = library.resolved(&request.firmware)?;
-    if let Some(engine) = request.engine {
-        resolved
-            .override_engine(engine)
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    }
-    Ok(resolved)
-}
-
-fn open_booted(
-    library: &Library,
-    request: Request,
-    resolved: ResolvedConfiguration,
-) -> Result<Opened, OpenError> {
-    let mut opened = construct(library, request, resolved)?;
+fn open_booted(library: &Library, request: Request, plan: Plan) -> Result<Opened, OpenError> {
+    let mut opened = construct(library, request, plan)?;
     boot_camera(&mut opened)?;
     Ok(opened)
 }
 
-/// The controls a boot holds from power-on, from the catalog's boot entry.
+/// The controls a start holds from power-on, from the catalog's boot entry.
 fn boot_holds(
-    boot: &Boot,
+    start: &Start,
     resolved: &ResolvedConfiguration,
 ) -> Result<Vec<fujimod_catalog_controls::BootHold>, OpenError> {
-    match boot {
-        Boot::Stock | Boot::AutomaticBoot(_) => Ok(Vec::new()),
-        Boot::SdCard(_) => sd_holds(resolved),
+    match start {
+        Start::Rom | Start::Loader(_) => Ok(Vec::new()),
+        Start::Held { combination } => combination_holds(combination, resolved),
     }
 }
 
 /// Run a constructed camera to REC, holding and releasing its controls around it.
 fn boot_camera(opened: &mut Opened) -> Result<(), OpenError> {
-    let before = release_attempt(&opened.camera.session, &opened.firmware);
     opened.apply_holds()?;
-    let card_before = card_revision(&opened.camera.session, &opened.boot);
-    let report = boot::to_rec(&mut opened.camera.session, INSTRUCTION_LIMIT)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    let card_before = card_revision(&opened.camera.session, &opened.start);
+    let report = match &opened.resolved.reference.rec_readiness {
+        Some(readiness) => boot::xp5_rec::to_rec(
+            &mut opened.camera.session,
+            readiness,
+            opened.camera.quantum,
+            opened.camera.ticks_per_second,
+            XP5_INSTRUCTION_LIMIT,
+        ),
+        None => boot::to_rec(&mut opened.camera.session, INSTRUCTION_LIMIT),
+    }
+    .map_err(|error| OpenError::at(Stage::BootRom, error))?;
     if report.status == "rec" && !report.pending && report.scanout_instance.is_some() {
         opened.release_holds()?;
         opened.stage = Stage::Rec;
-        confirm_release(opened, before)?;
         return Ok(());
     }
     let stage = reached_stage(
         &opened.camera.session,
         &opened.resolved,
-        &opened.boot,
+        &opened.start,
         card_before,
         &report,
     );
@@ -522,142 +830,545 @@ fn boot_camera(opened: &mut Opened) -> Result<(), OpenError> {
     ))
 }
 
-/// Wait for FujiMod's runtime to confirm the release this boot applied. A
-/// card without a FujiMod release, or one already confirmed, needs nothing.
-fn confirm_release(opened: &mut Opened, before: Option<u64>) -> Result<(), OpenError> {
-    let Some(state) = release_state(&opened.camera.session, &opened.firmware) else {
-        return Ok(());
+/// Build a camera's board and media without running its guest. A checkpoint
+/// restores into the session this returns, built from the same catalog facts
+/// the boot would use.
+pub fn open_unbooted(library: &Library, request: Request) -> Result<Opened, OpenError> {
+    let plan = plan(library, &request)?;
+    construct(library, request, plan)
+}
+
+/// A request card as the startup path inserts it.
+fn card_insert(card: &Card) -> boot::media::CardInsert {
+    let (image, files) = match &card.contents {
+        CardContents::Image(path) => (Some(path.clone()), Vec::new()),
+        CardContents::Files(files) => (
+            None,
+            files
+                .iter()
+                .map(|(name, file)| {
+                    (
+                        name.clone(),
+                        match file {
+                            CardFile::Source(path) => boot::media::CardFile::Path(path.clone()),
+                            CardFile::Bytes(bytes) => boot::media::CardFile::Bytes(bytes.clone()),
+                        },
+                    )
+                })
+                .collect(),
+        ),
     };
-    let last = state.get("last_boot");
-    let attempt = last
-        .and_then(|last| last.get("attempt"))
-        .and_then(Value::as_u64);
-    let result = last
-        .and_then(|last| last.get("result"))
-        .and_then(Value::as_str);
-    // A card the boot never touched keeps the previous boot's confirmation.
-    if result != Some("running") && attempt == before {
-        return Ok(());
-    }
-    let quantum = opened.camera.quantum;
-    let mut spent = 0u64;
-    while spent < CONFIRM_INSTRUCTION_LIMIT {
-        let state = release_state(&opened.camera.session, &opened.firmware);
-        let last = state.as_ref().and_then(|state| state.get("last_boot"));
-        if let Some(result) = last
-            .and_then(|last| last.get("result"))
-            .and_then(Value::as_str)
-        {
-            if result == "confirmed" {
-                return Ok(());
-            }
-            if result != "running" {
-                return Err(OpenError::at(
-                    Stage::Rec,
-                    format!("the release ended as {result}"),
-                ));
-            }
-        }
-        let window = CONFIRM_WINDOW.min(CONFIRM_INSTRUCTION_LIMIT - spent);
-        opened
-            .camera
-            .session
-            .run_with_limits(window, quantum, None, None)
-            .map_err(|error| OpenError::at(Stage::Rec, error))?;
-        spent += window;
-    }
-    Err(OpenError::at(
-        Stage::Rec,
-        format!("the release did not confirm within {CONFIRM_INSTRUCTION_LIMIT} instructions"),
-    ))
-}
-
-/// The attempt number the card's release state names, if any.
-fn release_attempt(session: &Session, firmware: &str) -> Option<u64> {
-    release_state(session, firmware)?
-        .get("last_boot")?
-        .get("attempt")?
-        .as_u64()
-}
-
-/// The release's persisted state, when the card has one.
-fn release_state(session: &Session, firmware: &str) -> Option<Value> {
-    let name = session.contacts.keys().next()?.clone();
-    let folder = release_folder(firmware);
-    let path = format!("FUJIMOD/SYSTEM/{folder}/STATE.JSN");
-    let bytes = session.card_read(&name, &path, None, 1 << 20).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-/// The release's 8.3 directory under FUJIMOD/SYSTEM: the upper-case identity,
-/// or its hyphens removed when it is longer than eight characters.
-fn release_folder(firmware: &str) -> String {
-    let identity = firmware.to_ascii_uppercase();
-    if identity.len() <= 8 {
-        identity
-    } else {
-        identity.replace('-', "")
+    boot::media::CardInsert {
+        present: card.present,
+        write_protected: card.write_protected,
+        image,
+        files,
     }
 }
 
-/// Open the installed automatic boot, creating its internal flash once with
-/// the card's own installer.
-fn open_automatic(
+pub(crate) fn construct(
     library: &Library,
     request: Request,
-    resolved: ResolvedConfiguration,
+    plan: Plan,
 ) -> Result<Opened, OpenError> {
-    let Boot::AutomaticBoot(source) = &request.boot else {
-        return Err(OpenError::at(Stage::BootRom, "not an automatic boot"));
-    };
-    let facts = library.nand_boot(&request.firmware)?;
-    let contents = card_contents(library, &request.firmware, source)?;
-    let key = automatic_key(&request.firmware, &contents);
-    let directory = library
-        .path()
-        .join(crate::library::AUTOMATIC_DIRECTORY)
-        .join(&request.firmware);
-    let flash = directory.join(format!("{key}.flash"));
-    let kept = match fs::read(&flash) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let installed =
-                install_automatic(library, &request, &contents, facts, resolved.clone())?;
-            fs::create_dir_all(&directory)
-                .map_err(|error| OpenError::at(Stage::Rec, error.to_string()))?;
-            fs::write(&flash, &installed)
-                .map_err(|error| OpenError::at(Stage::Rec, error.to_string()))?;
-            installed
+    let opened_request = request.clone();
+    let Plan {
+        firmware,
+        resolved,
+        path,
+        boot_rom,
+        rec_unobserved,
+    } = plan;
+    let refuse = |error: String| OpenError::at(Stage::BootRom, error);
+    let engine = match resolved.configuration.execution {
+        Some(execution) => execution.engine,
+        None if path == StartupPath::Exr2 => {
+            return Err(refuse(format!(
+                "{} declares no execution policy",
+                resolved.configuration.id
+            )));
         }
-        Err(error) => {
-            return Err(OpenError::at(
-                Stage::BootRom,
-                format!("{}: {error}", flash.display()),
-            ));
-        }
+        None => RunEngine::Unicorn,
     };
-    let mut opened = construct(library, request, resolved)?;
-    automatic::write_kept_flash(opened.session_mut(), facts, &kept)?;
-    boot_camera(&mut opened)?;
-    fujimod_resident(&opened, facts.load_range.address)?;
-    Ok(opened)
+    let read_rom = match boot_rom {
+        BootRomUse::Required => true,
+        BootRomUse::Optional => resolved.reference.firmware.boot_rom.is_some(),
+        BootRomUse::Unused => false,
+    };
+    let files = firmware_files(library, &firmware, &request.files, read_rom)?;
+    let camera_directory = settings_camera(library, &resolved)?;
+    let first = request.cards.first();
+    // EXR II formats its card after the board opens, so the open puts the
+    // card in itself, after any kept media; the other paths insert theirs
+    // before the board is built.
+    let mut cards = BTreeMap::new();
+    if path != StartupPath::Exr2 {
+        for (slot, card) in request.cards.named() {
+            let number = match slot {
+                StorageSlotId::SdCard => 1,
+                StorageSlotId::SdCard2 => 2,
+                StorageSlotId::CfexpressCard => continue,
+            };
+            // An omitted card on these paths keeps the slot as the startup
+            // declares it.
+            if slot == StorageSlotId::SdCard && request.cards.sd_card.is_none() {
+                continue;
+            }
+            cards.insert(number, card_insert(&card));
+        }
+    }
+    let mut camera = boot::open_request(
+        resolved.clone(),
+        boot::Request {
+            update: boot::FirmwareFile::Measured(files.update),
+            boot_rom: files.boot_rom.map(boot::FirmwareFile::Bytes),
+            nand: None,
+            settings: None,
+            camera: camera_directory,
+            application_plan: request.application_plan.clone(),
+            cards,
+            discovery: false,
+            execution_policy: request.policy,
+            sd_card_transfer_ticks: first.transfer_ticks,
+            card_layout: first.layout.clone(),
+            card_initialization_fault: first.initialization_fault.clone(),
+            camera_settings: if path == StartupPath::Exr2 {
+                BTreeMap::new()
+            } else if request.settings.is_empty() {
+                // The run's power-on settings are the session default.
+                resolved
+                    .configuration
+                    .preset
+                    .as_ref()
+                    .and_then(|preset| preset.settings.as_ref())
+                    .map(|settings| settings.requested.clone())
+                    .unwrap_or_default()
+            } else {
+                request.settings.clone()
+            },
+            clock_seconds_2000: request.clock_seconds_2000,
+            scene: request.scene.clone(),
+        },
+    )
+    .map_err(refuse)?;
+    camera
+        .session
+        .board
+        .set_execution_policy(request.policy)
+        .map_err(refuse)?;
+    let mut card_files = Vec::new();
+    if path == StartupPath::Exr2 {
+        card_files = first.read_files()?;
+        let image = match &first.contents {
+            CardContents::Image(path) => Some(boot::media::read_image(path).map_err(refuse)?),
+            CardContents::Files(_) => None,
+        };
+        install_files(&mut camera.session, image, &card_files)?;
+    }
+    if let Some(bytes) = request.nand_image.as_ref() {
+        let medium = camera.session.nand_medium("nand").map_err(refuse)?;
+        let restored = medium.restore_committed(bytes).map_err(|error| {
+            OpenError::at(Stage::BootRom, format!("saved internal flash: {error}"))
+        })?;
+        camera
+            .session
+            .retain_nand("nand", restored)
+            .map_err(|error| {
+                OpenError::at(Stage::BootRom, format!("saved internal flash: {error}"))
+            })?;
+    }
+    // A power-on's kept medium replaces the flash this request would build.
+    apply_kept_media(&mut camera.session, request.kept.clone())?;
+    if let Flash::Image(bytes) = &request.flash {
+        flash::write(&mut camera.session, library.nand_boot(&firmware)?, bytes)?;
+    }
+    if path == StartupPath::Exr2 {
+        apply_card_contacts(&mut camera.session, &first)?;
+    }
+    if let Start::Loader(image) = request.start.clone() {
+        place_loader_image(&mut camera.session, image)?;
+    }
+    let holds = BootHolds {
+        resolved: resolved.clone(),
+        holds: boot_holds(&request.start, &resolved)?,
+        ticks_per_second: camera.ticks_per_second,
+    };
+    Ok(Opened {
+        camera,
+        firmware,
+        start: request.start,
+        policy: request.policy,
+        engine,
+        stage: Stage::BootRom,
+        card_files,
+        resolved,
+        cached: false,
+        holds,
+        rec_unobserved,
+        holds_applied: false,
+        request: opened_request,
+    })
 }
 
-/// Boot the card through the body's SD holds and let its installer write the
-/// stage-1 blocks, returning the blocks it kept.
-fn install_automatic(
+/// The catalog-named files a request's firmware resolves to, hashed once.
+fn firmware_files(
     library: &Library,
-    request: &Request,
-    contents: &[(String, Vec<u8>)],
-    facts: &fujimod_catalog::nand_boot::FirmwareNandBoot,
-    resolved: ResolvedConfiguration,
-) -> Result<Vec<u8>, OpenError> {
-    let mut installer = request.clone();
-    installer.boot = Boot::SdCard(CardSource::Files(automatic::stock_menus(contents)?));
-    installer.cache = BootCache::Bypass;
-    let mut installer = construct(library, installer, resolved)?;
-    boot_camera(&mut installer)?;
-    automatic::install(&mut installer, facts)
+    firmware: &str,
+    input: &FirmwareInput,
+    boot_rom: bool,
+) -> Result<FirmwareFiles, OpenError> {
+    match input {
+        FirmwareInput::Library => Ok(library.files(firmware, boot_rom)?),
+        FirmwareInput::Files {
+            update,
+            boot_rom: named,
+        } => {
+            let rom = match (boot_rom, named) {
+                (true, Some(path)) => Some(path.as_path()),
+                (true, None) => {
+                    return Err(OpenError::at(
+                        Stage::BootRom,
+                        format!("firmware {firmware} starts from the boot ROM; name its file"),
+                    ));
+                }
+                (false, _) => None,
+            };
+            Ok(library.files_from(firmware, update, rom)?)
+        }
+    }
+}
+
+/// Restore the media a power-on keeps: internal flash and the SD card medium.
+fn apply_kept_media(session: &mut Session, kept: KeptMedia) -> Result<(), OpenError> {
+    if let Some(nand) = kept.nand {
+        session.retain_nand("nand", nand).map_err(|error| {
+            OpenError::at(Stage::BootRom, format!("retained internal flash: {error}"))
+        })?;
+    }
+    if let Some(card) = kept.card {
+        let name = session.contacts.keys().next().cloned().ok_or_else(|| {
+            OpenError::at(Stage::BootRom, "the run declares no modeled SD card slot")
+        })?;
+        session
+            .insert_card(&name, card, true, false)
+            .map(|_| ())
+            .map_err(|error| OpenError::at(Stage::BootRom, format!("retained SD card: {error}")))?;
+    }
+    Ok(())
+}
+
+/// Place a caller-verified image at address zero and start the first core at
+/// the native loader, before any instruction runs.
+fn place_loader_image(session: &mut Session, image: LoaderImage) -> Result<(), OpenError> {
+    let digest = format!("{:x}", Sha256::digest(&image.bytes));
+    if digest != image.sha256.to_ascii_lowercase() {
+        return Err(OpenError::at(
+            Stage::BootRom,
+            format!("RAM image sha256 is {digest}, not {}", image.sha256),
+        ));
+    }
+    // Where the board declares a decoding that maps RAM at address zero, the
+    // boot ROM selects it before entering the loader it copied there, so the
+    // image is placed and entered in that decoding. Boards that declare none
+    // keep their reset decoding.
+    if session.board.can_decode_to(0, 0, 0) {
+        session
+            .board
+            .decode_to(0, 0, 0)
+            .map_err(|error| OpenError::at(Stage::BootRom, format!("loader handoff: {error}")))?;
+    }
+    session
+        .board
+        .write_physical(0, &image.bytes)
+        .map_err(|error| OpenError::at(Stage::BootRom, format!("RAM image: {error}")))?;
+    session
+        .board
+        .write_register(0, fujimod_emulator_cpu::arm::CORE[15], 0)
+        .map_err(|error| OpenError::at(Stage::BootRom, format!("loader entry: {error}")))?;
+    Ok(())
+}
+
+/// Put the caller's card into the modeled slot: its presence and write
+/// protection, after every source has installed its files.
+fn apply_card_contacts(session: &mut Session, card: &Card) -> Result<(), OpenError> {
+    if card.present && !card.write_protected {
+        return Ok(());
+    }
+    let name =
+        session.contacts.keys().next().cloned().ok_or_else(|| {
+            OpenError::at(Stage::BootRom, "the run declares no modeled SD card slot")
+        })?;
+    let medium = session
+        .card_medium(&name)
+        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    session
+        .insert_card(&name, medium, card.present, card.write_protected)
+        .map(|_| ())
+        .map_err(|error| OpenError::at(Stage::BootRom, error))
+}
+
+/// Release the boot holds and connect the controls the running firmware loads.
+fn finish_boot(
+    session: &mut Session,
+    resolved: &ResolvedConfiguration,
+    holds: &[fujimod_catalog_controls::BootHold],
+    ticks_per_second: u64,
+) -> Result<(), OpenError> {
+    if !holds.is_empty() {
+        for hold in holds {
+            let driver = session
+                .contact_driver
+                .as_ref()
+                .ok_or_else(|| OpenError::at(Stage::Rec, "boot holds lost the contact driver"))?;
+            let control = driver
+                .hold_control(&hold.id)
+                .map_err(|error| OpenError::at(Stage::Rec, error))?;
+            let position = driver
+                .boot_release_position(&hold.id)
+                .map_err(|error| OpenError::at(Stage::Rec, error))?;
+            session
+                .set_position(&control, &position)
+                .map_err(|error| OpenError::at(Stage::Rec, error))?;
+        }
+        // The boot panel was compiled before the firmware's calibration existed;
+        // connect again so presses answer the loaded firmware.
+        session.controls = None;
+        session.contact_driver = None;
+    }
+    fujimod_emulator_controls::connect(session, &resolved.reference, ticks_per_second)
+        .map(|_| ())
+        .map_err(|error| OpenError::at(Stage::Rec, error))
+}
+
+/// The boot combination a name selects from the body's controls document.
+fn boot_mode(combination: &str) -> Result<BootMode, OpenError> {
+    serde_json::from_value(serde_json::Value::String(combination.to_owned())).map_err(|_| {
+        OpenError::at(
+            Stage::BootRom,
+            format!(
+                "unknown power-on combination {combination:?}; use sd, firmware_update or service"
+            ),
+        )
+    })
+}
+
+/// The body controls document's hold list for a named combination.
+fn combination_holds(
+    combination: &str,
+    resolved: &ResolvedConfiguration,
+) -> Result<Vec<fujimod_catalog_controls::BootHold>, OpenError> {
+    let mode = boot_mode(combination)?;
+    let value = resolved
+        .reference
+        .physical_controls
+        .as_ref()
+        .ok_or_else(|| {
+            OpenError::at(
+                Stage::BootRom,
+                format!(
+                    "body {} has no physical controls document",
+                    resolved.reference.body.id
+                ),
+            )
+        })?;
+    let controls: PhysicalControls = serde_json::from_value(value.clone()).map_err(|error| {
+        OpenError::at(
+            Stage::BootRom,
+            format!(
+                "body {} physical controls: {error}",
+                resolved.reference.body.id
+            ),
+        )
+    })?;
+    let combination: &BootCombination = controls.boot.get(&mode).ok_or_else(|| {
+        OpenError::at(
+            Stage::BootRom,
+            format!(
+                "body {} declares no {} power-on controls",
+                resolved.reference.body.id, combination
+            ),
+        )
+    })?;
+    Ok(combination.hold.clone())
+}
+
+/// Hold the catalog's boot controls through the session's contact driver.
+fn hold_boot_inputs(
+    session: &mut Session,
+    resolved: &ResolvedConfiguration,
+    holds: &[fujimod_catalog_controls::BootHold],
+    ticks_per_second: u64,
+) -> Result<(), OpenError> {
+    if holds.is_empty() {
+        return Ok(());
+    }
+    let located = fujimod_catalog_wiring::locate(&resolved.reference)
+        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    let controls =
+        fujimod_emulator_controls::compile(&located, &session.definition, None, ticks_per_second)
+            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    session
+        .configure_controls(controls.wiring)
+        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    session
+        .configure_contact_driver(controls.confirmation)
+        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    for hold in holds {
+        let driver = session
+            .contact_driver
+            .as_ref()
+            .ok_or_else(|| OpenError::at(Stage::BootRom, "boot holds need the contact driver"))?;
+        let control = driver
+            .hold_control(&hold.id)
+            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+        let position = driver
+            .boot_position(&hold.id, hold.stage.as_deref())
+            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+        session
+            .set_position(&control, &position)
+            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    }
+    Ok(())
+}
+
+fn card_revision(session: &Session, start: &Start) -> Option<u64> {
+    if !matches!(start, Start::Held { .. }) {
+        return None;
+    }
+    let name = session.contacts.keys().next()?;
+    session
+        .card_state(name)
+        .ok()
+        .and_then(|state| state.revision)
+}
+
+fn reached_stage(
+    session: &Session,
+    resolved: &ResolvedConfiguration,
+    start: &Start,
+    card_before: Option<u64>,
+    report: &boot::RecReport,
+) -> Stage {
+    if report.instructions == 0 {
+        return Stage::BootRom;
+    }
+    let held = matches!(start, Start::Held { .. });
+    if held
+        && let Some(before) = card_before
+        && card_revision(session, start).is_some_and(|after| after != before)
+    {
+        return Stage::FujiModApplied;
+    }
+    let loaded = configuration_loaded(session, resolved);
+    if held {
+        return if loaded || report.ui_mode != u32::MAX {
+            Stage::FujiModApplied
+        } else {
+            Stage::SdLoader
+        };
+    }
+    if loaded || report.ui_mode != u32::MAX {
+        Stage::FirmwareLoaded
+    } else {
+        Stage::BootRom
+    }
+}
+
+/// Whether the firmware's generated configuration is readable from the session.
+fn configuration_loaded(session: &Session, resolved: &ResolvedConfiguration) -> bool {
+    resolved
+        .reference
+        .firmware
+        .generated_facts
+        .as_ref()
+        .and_then(|facts| facts.cfgdata_location.as_ref())
+        .and_then(|location| {
+            serde_json::from_value::<fujimod_catalog_controls::facts::ConfigurationLocation>(
+                location.clone(),
+            )
+            .ok()
+        })
+        .is_some_and(|location| {
+            fujimod_emulator_controls::LiveCalibration::new(session, location).is_ok()
+        })
+}
+
+fn install_files(
+    session: &mut Session,
+    image: Option<CardMedium>,
+    files: &[(String, Vec<u8>)],
+) -> Result<(), OpenError> {
+    if image.is_none() && files.is_empty() {
+        return Ok(());
+    }
+    let name =
+        session.contacts.keys().next().cloned().ok_or_else(|| {
+            OpenError::at(Stage::BootRom, "the run declares no modeled SD card slot")
+        })?;
+    session
+        .install_card_files(&name, image, files)
+        .map_err(|error| OpenError::at(Stage::BootRom, error))
+}
+
+/// Read every file under a directory, named by its path relative to it.
+pub fn directory_files(directory: &Path) -> Result<Vec<(String, Vec<u8>)>, OpenError> {
+    let mut files = Vec::new();
+    let mut pending = vec![directory.to_owned()];
+    while let Some(next) = pending.pop() {
+        let entries = std::fs::read_dir(&next).map_err(|error| {
+            OpenError::at(Stage::BootRom, format!("{}: {error}", next.display()))
+        })?;
+        for entry in entries {
+            let path = entry
+                .map_err(|error| OpenError::at(Stage::BootRom, error.to_string()))?
+                .path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let name = path
+                .strip_prefix(directory)
+                .map_err(|error| OpenError::at(Stage::BootRom, error.to_string()))?
+                .to_str()
+                .ok_or_else(|| OpenError::at(Stage::BootRom, "SD card file name is not UTF-8"))?
+                .replace('\\', "/");
+            let bytes = fs::read(&path).map_err(|error| {
+                OpenError::at(Stage::BootRom, format!("{}: {error}", path.display()))
+            })?;
+            files.push((name, bytes));
+        }
+    }
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    if files.is_empty() {
+        return Err(OpenError::at(
+            Stage::BootRom,
+            format!("SD card directory {} is empty", directory.display()),
+        ));
+    }
+    Ok(files)
+}
+
+/// The directory of the body camera whose NAND sections a run's settings name, when
+/// they name one.
+pub fn settings_camera(
+    library: &Library,
+    resolved: &ResolvedConfiguration,
+) -> Result<Option<PathBuf>, OpenError> {
+    let camera = match resolved.inputs.as_ref() {
+        Some(RunInputs::Exr2(inputs)) => inputs
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.camera.clone()),
+        Some(_) | None => None,
+    };
+    let Some(camera) = camera else {
+        // A run without a settings camera builds its bank from the update.
+        return Ok(None);
+    };
+    library
+        .camera(&resolved.reference.body.id, &camera)
+        .map(Some)
+        .map_err(OpenError::from)
 }
 
 /// The `fujimod-remote` facts for a resolved camera: the menu, control and
@@ -703,492 +1414,4 @@ pub fn remote_options(
         frame_counter_kind: "display-timing".into(),
         frame_counter_pointer: "/0/banks/1/frames".into(),
     })
-}
-
-/// Every file on a card source, sorted by its name.
-pub(crate) fn card_contents(
-    library: &Library,
-    firmware: &str,
-    source: &CardSource,
-) -> Result<Vec<(String, Vec<u8>)>, OpenError> {
-    let mut files = match source {
-        CardSource::Release => {
-            let directory = library.release_card(firmware)?;
-            read_files(&directory_files(&directory)?)?
-        }
-        CardSource::Directory(directory) => read_files(&directory_files(directory)?)?,
-        CardSource::Files(files) => files.clone(),
-    };
-    files.sort_by(|left, right| left.0.cmp(&right.0));
-    Ok(files)
-}
-
-/// Hash the firmware and the card's names and bytes, so a changed card gets
-/// its own installed flash.
-fn automatic_key(firmware: &str, contents: &[(String, Vec<u8>)]) -> String {
-    let mut hash = Sha256::new();
-    hash.update(firmware.as_bytes());
-    for (name, bytes) in contents {
-        hash.update([0]);
-        hash.update(name.as_bytes());
-        hash.update([0]);
-        hash.update(bytes);
-    }
-    format!("{:x}", hash.finalize())
-}
-
-fn read_files(files: &[(String, PathBuf)]) -> Result<Vec<(String, Vec<u8>)>, OpenError> {
-    files
-        .iter()
-        .map(|(name, path)| {
-            fs::read(path)
-                .map(|bytes| (name.clone(), bytes))
-                .map_err(|error| {
-                    OpenError::at(Stage::BootRom, format!("{}: {error}", path.display()))
-                })
-        })
-        .collect()
-}
-
-/// The FujiMod stage-2 loader carries its own UI strings; finding one proves
-/// FujiMod is resident rather than the stock firmware.
-fn fujimod_resident(opened: &Opened, start: u64) -> Result<(), OpenError> {
-    const MARKER: &[u8] = b"FUJIMOD SET-UP";
-    const BYTES: u64 = 1 << 24;
-    const CHUNK: u64 = 1 << 20;
-    let mut chunk = vec![0u8; CHUNK as usize];
-    for base in (start..start + BYTES).step_by(CHUNK as usize) {
-        if opened
-            .session()
-            .board
-            .read_physical(base, &mut chunk)
-            .is_ok()
-            && chunk.windows(MARKER.len()).any(|window| window == MARKER)
-        {
-            return Ok(());
-        }
-    }
-    Err(OpenError::at(
-        Stage::Rec,
-        "FujiMod is not resident after the automatic boot",
-    ))
-}
-
-/// Build a camera's board and media without running its guest. A checkpoint
-/// restores into the session this returns, built from the same catalog facts
-/// the boot would use.
-pub fn open_unbooted(library: &Library, request: Request) -> Result<Opened, OpenError> {
-    let resolved = resolve(library, &request)?;
-    construct(library, request, resolved)
-}
-
-pub(crate) fn construct(
-    library: &Library,
-    request: Request,
-    resolved: ResolvedConfiguration,
-) -> Result<Opened, OpenError> {
-    let opened_request = request.clone();
-    let Request {
-        firmware,
-        boot,
-        policy,
-        cache: _,
-        engine: _,
-        card_files,
-        run_to_rec: _,
-        card,
-        kept,
-        card_source,
-        image,
-    } = request;
-    let card_source = boot.card_source().cloned().or(card_source);
-    let engine = resolved
-        .configuration
-        .execution
-        .ok_or_else(|| {
-            OpenError::at(
-                Stage::BootRom,
-                format!("{} declares no execution policy", resolved.configuration.id),
-            )
-        })?
-        .engine;
-    let (boot_card_files, release) = match &boot {
-        Boot::Stock => (Vec::new(), None),
-        Boot::SdCard(source) | Boot::AutomaticBoot(source) => {
-            source_card_files(library, &firmware, source)?
-        }
-    };
-    let update = library.update(&firmware)?;
-    let boot_rom = library.boot_rom(&firmware)?;
-    let camera_directory = camera_directory(library, &resolved)?;
-    let mut camera = boot::open_request(
-        resolved.clone(),
-        boot::Request {
-            update,
-            boot_rom: Some(boot_rom),
-            nand: None,
-            settings: None,
-            camera: camera_directory,
-            application_plan: None,
-            card_files: boot_card_files,
-            discovery: false,
-            sd_card_transfer_ticks: card.transfer_ticks,
-            card_layout: card.layout.clone(),
-        },
-    )
-    .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    camera
-        .session
-        .board
-        .set_execution_policy(policy)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    if let Boot::SdCard(CardSource::Files(files)) | Boot::AutomaticBoot(CardSource::Files(files)) =
-        &boot
-    {
-        install_files(&mut camera.session, files)?;
-    }
-    if !card_files.is_empty() {
-        boot::media::attach(&mut camera.session, None, &card_files)
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    }
-    apply_kept_media(&mut camera.session, kept)?;
-    apply_card_contacts(&mut camera.session, card)?;
-    if let Some(image) = image {
-        place_loader_image(&mut camera.session, image)?;
-    }
-    let holds = BootHolds {
-        resolved: resolved.clone(),
-        holds: boot_holds(&boot, &resolved)?,
-        ticks_per_second: camera.ticks_per_second,
-    };
-    Ok(Opened {
-        camera,
-        firmware,
-        boot,
-        policy,
-        engine,
-        stage: Stage::BootRom,
-        card_files,
-        release,
-        resolved,
-        cached: false,
-        holds,
-        holds_applied: false,
-        request: opened_request,
-        card_source,
-    })
-}
-
-/// Restore the media a power-on keeps: internal flash and the SD card medium.
-fn apply_kept_media(session: &mut Session, kept: KeptMedia) -> Result<(), OpenError> {
-    if let Some(nand) = kept.nand {
-        session.retain_nand("nand", nand).map_err(|error| {
-            OpenError::at(Stage::BootRom, format!("retained internal flash: {error}"))
-        })?;
-    }
-    if let Some(card) = kept.card {
-        let name = session.contacts.keys().next().cloned().ok_or_else(|| {
-            OpenError::at(Stage::BootRom, "the run declares no modeled SD card slot")
-        })?;
-        session
-            .insert_card(&name, card, true, false)
-            .map(|_| ())
-            .map_err(|error| OpenError::at(Stage::BootRom, format!("retained SD card: {error}")))?;
-    }
-    Ok(())
-}
-
-/// Place a caller-verified image at address zero and start the first core at
-/// the native loader, before any instruction runs.
-fn place_loader_image(session: &mut Session, image: LoaderImage) -> Result<(), OpenError> {
-    let digest = format!("{:x}", Sha256::digest(&image.bytes));
-    if digest != image.sha256.to_ascii_lowercase() {
-        return Err(OpenError::at(
-            Stage::BootRom,
-            format!("RAM image sha256 is {digest}, not {}", image.sha256),
-        ));
-    }
-    session
-        .board
-        .write_physical(0, &image.bytes)
-        .map_err(|error| OpenError::at(Stage::BootRom, format!("RAM image: {error}")))?;
-    session
-        .board
-        .write_register(0, fujimod_emulator_cpu::arm::CORE[15], 0)
-        .map_err(|error| OpenError::at(Stage::BootRom, format!("loader entry: {error}")))?;
-    Ok(())
-}
-
-/// Put the caller's card into the modeled slot: its presence and write
-/// protection, after every source has installed its files.
-fn apply_card_contacts(session: &mut Session, card: CardModel) -> Result<(), OpenError> {
-    if card.present && !card.protected {
-        return Ok(());
-    }
-    let name =
-        session.contacts.keys().next().cloned().ok_or_else(|| {
-            OpenError::at(Stage::BootRom, "the run declares no modeled SD card slot")
-        })?;
-    let medium = session
-        .card_medium(&name)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    session
-        .insert_card(&name, medium, card.present, card.protected)
-        .map(|_| ())
-        .map_err(|error| OpenError::at(Stage::BootRom, error))
-}
-
-/// The card files a source contributes and the release tag when it is published.
-fn source_card_files(
-    library: &Library,
-    firmware: &str,
-    source: &CardSource,
-) -> Result<(Vec<(String, PathBuf)>, Option<String>), OpenError> {
-    match source {
-        CardSource::Release => {
-            let directory = library.release_card(firmware)?;
-            let tag = directory
-                .parent()
-                .and_then(Path::file_name)
-                .and_then(|name| name.to_str())
-                .map(str::to_owned);
-            Ok((directory_files(&directory)?, tag))
-        }
-        CardSource::Directory(directory) => Ok((directory_files(directory)?, None)),
-        CardSource::Files(_) => Ok((Vec::new(), None)),
-    }
-}
-
-/// Release the boot holds and connect the controls the running firmware loads.
-fn finish_boot(
-    session: &mut Session,
-    resolved: &ResolvedConfiguration,
-    holds: &[fujimod_catalog_controls::BootHold],
-    ticks_per_second: u64,
-) -> Result<(), OpenError> {
-    if !holds.is_empty() {
-        for hold in holds {
-            let position = session
-                .contact_driver
-                .as_ref()
-                .ok_or_else(|| OpenError::at(Stage::Rec, "boot holds lost the contact driver"))?
-                .boot_release_position(&hold.id)
-                .map_err(|error| OpenError::at(Stage::Rec, error))?;
-            session
-                .set_position(&hold.id, &position)
-                .map_err(|error| OpenError::at(Stage::Rec, error))?;
-        }
-        // The boot panel was compiled before the firmware's calibration existed;
-        // connect again so presses answer the loaded firmware.
-        session.controls = None;
-        session.contact_driver = None;
-    }
-    fujimod_emulator_controls::connect(session, &resolved.reference, ticks_per_second)
-        .map(|_| ())
-        .map_err(|error| OpenError::at(Stage::Rec, error))
-}
-
-/// The body controls document's boot.sd.hold list.
-fn sd_holds(
-    resolved: &ResolvedConfiguration,
-) -> Result<Vec<fujimod_catalog_controls::BootHold>, OpenError> {
-    let value = resolved
-        .reference
-        .physical_controls
-        .as_ref()
-        .ok_or_else(|| {
-            OpenError::at(
-                Stage::BootRom,
-                format!(
-                    "body {} has no physical controls document",
-                    resolved.reference.body.id
-                ),
-            )
-        })?;
-    let controls: PhysicalControls = serde_json::from_value(value.clone()).map_err(|error| {
-        OpenError::at(
-            Stage::BootRom,
-            format!(
-                "body {} physical controls: {error}",
-                resolved.reference.body.id
-            ),
-        )
-    })?;
-    let combination: &BootCombination = controls.boot.get(&BootMode::Sd).ok_or_else(|| {
-        OpenError::at(
-            Stage::BootRom,
-            format!(
-                "body {} declares no boot.sd controls",
-                resolved.reference.body.id
-            ),
-        )
-    })?;
-    Ok(combination.hold.clone())
-}
-
-/// Hold the catalog's boot controls through the session's contact driver.
-fn hold_boot_inputs(
-    session: &mut Session,
-    resolved: &ResolvedConfiguration,
-    holds: &[fujimod_catalog_controls::BootHold],
-    ticks_per_second: u64,
-) -> Result<(), OpenError> {
-    if holds.is_empty() {
-        return Ok(());
-    }
-    let located = fujimod_catalog_wiring::locate(&resolved.reference)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    let controls =
-        fujimod_emulator_controls::compile(&located, &session.definition, None, ticks_per_second)
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    session
-        .configure_controls(controls.wiring)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    session
-        .configure_contact_driver(controls.confirmation)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    for hold in holds {
-        let position = session
-            .contact_driver
-            .as_ref()
-            .ok_or_else(|| OpenError::at(Stage::BootRom, "boot holds need the contact driver"))?
-            .boot_position(&hold.id, hold.stage.as_deref())
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-        session
-            .set_position(&hold.id, &position)
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    }
-    Ok(())
-}
-
-fn card_revision(session: &Session, boot: &Boot) -> Option<u64> {
-    if matches!(boot, Boot::Stock) {
-        return None;
-    }
-    let name = session.contacts.keys().next()?;
-    session
-        .card_state(name)
-        .ok()
-        .and_then(|state| state.revision)
-}
-
-fn reached_stage(
-    session: &Session,
-    resolved: &ResolvedConfiguration,
-    boot: &Boot,
-    card_before: Option<u64>,
-    report: &boot::RecReport,
-) -> Stage {
-    if report.instructions == 0 {
-        return Stage::BootRom;
-    }
-    let sd = matches!(boot, Boot::SdCard(_) | Boot::AutomaticBoot(_));
-    if sd
-        && let Some(before) = card_before
-        && card_revision(session, boot).is_some_and(|after| after != before)
-    {
-        return Stage::FujiModApplied;
-    }
-    let loaded = configuration_loaded(session, resolved);
-    if sd {
-        return if loaded || report.ui_mode != u32::MAX {
-            Stage::FujiModApplied
-        } else {
-            Stage::SdLoader
-        };
-    }
-    if loaded || report.ui_mode != u32::MAX {
-        Stage::FirmwareLoaded
-    } else {
-        Stage::BootRom
-    }
-}
-
-/// Whether the firmware's generated configuration is readable from the session.
-fn configuration_loaded(session: &Session, resolved: &ResolvedConfiguration) -> bool {
-    resolved
-        .reference
-        .firmware
-        .generated_facts
-        .as_ref()
-        .and_then(|facts| facts.cfgdata_location.as_ref())
-        .and_then(|location| {
-            serde_json::from_value::<fujimod_catalog_controls::facts::ConfigurationLocation>(
-                location.clone(),
-            )
-            .ok()
-        })
-        .is_some_and(|location| {
-            fujimod_emulator_controls::LiveCalibration::new(session, location).is_ok()
-        })
-}
-
-fn install_files(session: &mut Session, files: &[(String, Vec<u8>)]) -> Result<(), OpenError> {
-    if files.is_empty() {
-        return Ok(());
-    }
-    let name =
-        session.contacts.keys().next().cloned().ok_or_else(|| {
-            OpenError::at(Stage::BootRom, "the run declares no modeled SD card slot")
-        })?;
-    session
-        .install_card_files(&name, None, files)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))
-}
-
-/// Every file under a directory, named by its path relative to it, as the
-/// files a boot adds to a card.
-pub fn directory_files(directory: &Path) -> Result<Vec<(String, PathBuf)>, OpenError> {
-    let mut files = Vec::new();
-    let mut pending = vec![directory.to_owned()];
-    while let Some(next) = pending.pop() {
-        let entries = std::fs::read_dir(&next).map_err(|error| {
-            OpenError::at(Stage::BootRom, format!("{}: {error}", next.display()))
-        })?;
-        for entry in entries {
-            let path = entry
-                .map_err(|error| OpenError::at(Stage::BootRom, error.to_string()))?
-                .path();
-            if path.is_dir() {
-                pending.push(path);
-            } else {
-                let name = path
-                    .strip_prefix(directory)
-                    .map_err(|error| OpenError::at(Stage::BootRom, error.to_string()))?
-                    .to_str()
-                    .ok_or_else(|| OpenError::at(Stage::BootRom, "SD card file name is not UTF-8"))?
-                    .replace('\\', "/");
-                files.push((name, path));
-            }
-        }
-    }
-    files.sort();
-    if files.is_empty() {
-        return Err(OpenError::at(
-            Stage::BootRom,
-            format!("SD card directory {} is empty", directory.display()),
-        ));
-    }
-    Ok(files)
-}
-
-fn camera_directory(
-    library: &Library,
-    resolved: &ResolvedConfiguration,
-) -> Result<Option<PathBuf>, OpenError> {
-    let camera = match resolved.configuration.inputs.as_ref() {
-        Some(RunInputs::Exr2(inputs)) => inputs
-            .settings
-            .as_ref()
-            .and_then(|settings| settings.camera.clone()),
-        Some(_) | None => None,
-    };
-    let Some(camera) = camera else {
-        // A run without a settings camera builds its bank from the update.
-        return Ok(None);
-    };
-    library
-        .camera(&resolved.reference.body.id, &camera)
-        .map(Some)
-        .map_err(OpenError::from)
 }

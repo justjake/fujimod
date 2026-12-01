@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
-import { ACCENT, CHOSEN, CHOSEN_INK, HEADING, SMALL, TEXT, TRACK, WELL } from './materials';
+import { CHOSEN, CHOSEN_INK, EDITED, FINE, NOTE, TEXT, TRACK, VALUE, WELL } from './materials';
 
 /* The editors' row controls: the choice strip and the slider card, shared by
    the custom settings editor and the film editor. Both take touch (a tap
@@ -15,8 +15,21 @@ export function Chevron(props: { dir: 'down' | 'left' | 'right'; size?: number; 
   const d = { down: 'M2 3l6 6 6-6', left: 'M10 2L4 8l6 6', right: 'M6 2l6 6-6 6' }[props.dir];
   const size = props.size ?? 16;
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" class="shrink-0" style={{ color: props.color ?? 'currentColor' }}>
-      <path d={d} fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      class="shrink-0"
+      style={{ color: props.color ?? 'currentColor' }}
+    >
+      <path
+        d={d}
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
     </svg>
   );
 }
@@ -36,11 +49,17 @@ function useDialGesture(o: {
   onFocus?: () => void;
   /** A press without a drag, at a client x. */
   tap?: (x: number, box: DOMRect) => void;
+  /** What the finger moves: the scale under a fixed mark, coasting when let go (a dial), or
+   * the mark itself along a still scale, stopping where it is let go (a strip's highlight). */
+  moves?: 'scale' | 'mark';
 }) {
+  const sign = o.moves === 'mark' ? 1 : -1;
   const [pos, setPos] = createSignal<number | null>(null);
   const shown = () => pos() ?? o.index();
   const active = () => pos() !== null;
-  let gesture: { x: number; y: number; start: number; axis: 'x' | 'y' | null; samples: [number, number][] } | undefined;
+  let gesture:
+    | { x: number; y: number; start: number; axis: 'x' | 'y' | null; samples: [number, number][] }
+    | undefined;
   let dragged = false;
   let frame = 0;
   const stop = () => cancelAnimationFrame(frame);
@@ -52,7 +71,8 @@ function useDialGesture(o: {
     const i = Math.max(0, Math.min(o.count() - 1, held));
     if (i !== Math.round(o.index())) o.commit(i);
   };
-  const band = (p: number) => (p < 0 ? p / 3 : p > o.count() - 1 ? o.count() - 1 + (p - o.count() + 1) / 3 : p);
+  const band = (p: number) =>
+    p < 0 ? p / 3 : p > o.count() - 1 ? o.count() - 1 + (p - o.count() + 1) / 3 : p;
   const settle = () => {
     const from = pos() ?? o.index();
     const to = Math.max(0, Math.min(o.count() - 1, held));
@@ -82,13 +102,20 @@ function useDialGesture(o: {
     };
     frame = requestAnimationFrame(tick);
   };
-  const scaleOf = (el: Element) => (el as HTMLElement).offsetWidth / el.getBoundingClientRect().width;
+  const scaleOf = (el: Element) =>
+    (el as HTMLElement).offsetWidth / el.getBoundingClientRect().width;
   const handlers = {
     onPointerDown: (e: PointerEvent & { currentTarget: HTMLElement }) => {
       stop();
       dragged = false;
       o.onFocus?.();
-      gesture = { x: e.clientX, y: e.clientY, start: pos() ?? o.index(), axis: null, samples: [[performance.now(), e.clientX]] };
+      gesture = {
+        x: e.clientX,
+        y: e.clientY,
+        start: pos() ?? o.index(),
+        axis: null,
+        samples: [[performance.now(), e.clientX]],
+      };
       held = Math.round(gesture.start);
     },
     onPointerMove: (e: PointerEvent & { currentTarget: HTMLElement }) => {
@@ -105,7 +132,7 @@ function useDialGesture(o: {
       }
       if (gesture.axis !== 'x') return;
       gesture.samples = [...gesture.samples.slice(-4), [performance.now(), e.clientX]];
-      const p = band(gesture.start - dx / o.spacing());
+      const p = band(gesture.start + (sign * dx) / o.spacing());
       setPos(p);
       commit(p);
     },
@@ -121,7 +148,7 @@ function useDialGesture(o: {
         const [t0, x0] = recent[0] ?? [now, e.clientX];
         const [t1, x1] = recent[recent.length - 1] ?? [now, e.clientX];
         const velocity = t1 > t0 ? (-(x1 - x0) * scaleOf(e.currentTarget)) / (t1 - t0) : 0;
-        if (Math.abs(velocity) > 0.3) coast(velocity);
+        if (o.moves !== 'mark' && Math.abs(velocity) > 0.3) coast(velocity);
         else settle();
       } else if (!g.axis) o.tap?.(e.clientX, e.currentTarget.getBoundingClientRect());
     },
@@ -147,6 +174,8 @@ function RowCard(props: {
   height?: number;
   focused: boolean;
   changed?: boolean;
+  /** The row this card sits in draws the surface and the focus; the card draws only its well. */
+  bare?: boolean;
   /** The value is at its first or last step: that end's chevron is dim. */
   atStart: boolean;
   atEnd: boolean;
@@ -171,32 +200,57 @@ function RowCard(props: {
   return (
     <div
       class="relative shrink-0 overflow-hidden select-none"
-      style={{ width: `${props.width}px`, height: `${props.height ?? 88}px`, 'touch-action': 'pan-y', ...TRACK(props.focused) }}
+      style={{
+        width: `${props.width}px`,
+        height: `${props.height ?? 88}px`,
+        'touch-action': 'pan-y',
+        ...(props.bare ? {} : TRACK(props.focused)),
+      }}
       {...props.handlers}
     >
       <Show when={props.name !== undefined}>
-        <Show when={props.focused}>{chevrons(true)}</Show>
-        <span class={`absolute top-[9px] left-[34px] flex items-center gap-[6px] ${TEXT} tracking-[0.06em]`} style={{ color: props.focused ? '#fff' : 'rgb(255 255 255 / 0.7)' }}>
+        <span
+          class={`absolute top-[11px] left-[14px] flex items-center gap-[6px] ${VALUE} tracking-[0.05em]`}
+          style={{ color: props.focused ? '#fff' : 'rgb(255 255 255 / 0.7)' }}
+        >
           {props.name}
           {/* Changed from the film as opened: the same dot the rail uses. */}
           <Show when={props.changed}>
-            <span class="size-[8px] rounded-full" style={{ background: ACCENT }} />
+            <span class="size-[8px] rounded-full" style={{ background: EDITED }} />
           </Show>
         </span>
         {props.trailing}
       </Show>
-      <div class="absolute inset-x-0 bottom-0 overflow-hidden" style={{ top: props.name === undefined ? '0' : 'auto', height: props.name === undefined ? 'auto' : '44px', ...WELL, 'border-radius': props.name === undefined ? 'inherit' : '0 0 13px 13px' }}>
+      <div
+        class="absolute inset-x-0 bottom-0 overflow-hidden"
+        style={{
+          top: props.name === undefined ? '0' : 'auto',
+          height: props.name === undefined ? 'auto' : '44px',
+          ...WELL,
+          'border-radius': props.bare
+            ? '0'
+            : props.name === undefined
+              ? 'inherit'
+              : '0 0 13px 13px',
+        }}
+      >
         {props.children}
         <Show when={props.focused && props.name === undefined}>{chevrons(false)}</Show>
       </div>
       {/* Focus is drawn last, over the recessed strip, so it is the same
           bright outline as everywhere else. */}
-      <Show when={props.focused}>
-        <span class="pointer-events-none absolute inset-0 z-20 rounded-[inherit]" style={{ 'box-shadow': 'var(--m-focus-edge)' }} />
+      <Show when={props.focused && !props.bare}>
+        <span
+          class="pointer-events-none absolute inset-0 z-20 rounded-[inherit]"
+          style={{ 'box-shadow': 'var(--m-focus-edge)' }}
+        />
       </Show>
       {/* Without a name, changed is a dot at the card's left edge. */}
       <Show when={props.name === undefined && props.changed}>
-        <span class="absolute top-1/2 left-[3px] z-10 size-[6px] -translate-y-1/2 rounded-full" style={{ background: ACCENT }} />
+        <span
+          class="absolute top-1/2 left-[3px] z-10 size-[6px] -translate-y-1/2 rounded-full"
+          style={{ background: EDITED }}
+        />
       </Show>
     </div>
   );
@@ -209,7 +263,9 @@ function RowCard(props: {
    chooses each cell as it reaches the middle; a swipe coasts and settles. A
    tap on a cell chooses it; LEFT, RIGHT and the dial step. */
 /** A choice: a word, or artwork drawn in the given ink. */
-export type ChoiceItem = string | { name: string; art: (ink: string) => JSX.Element };
+/* The artwork is built once and takes its ink as it changes, so a choice elsewhere never
+   rebuilds an image. */
+export type ChoiceItem = string | { name: string; art: (ink: () => string) => JSX.Element };
 
 export function Choice(props: {
   /** The top line's name; without one the strip fills the card. */
@@ -220,6 +276,7 @@ export function Choice(props: {
   height?: number;
   focused: boolean;
   changed?: boolean;
+  bare?: boolean;
   pick: (i: number) => void;
   onFocus?: () => void;
 }) {
@@ -231,7 +288,9 @@ export function Choice(props: {
     () => {
       requestAnimationFrame(() => {
         const list = track ? (Array.from(track.children) as HTMLElement[]) : [];
-        setCells(list.map((c) => ({ center: c.offsetLeft + c.offsetWidth / 2, width: c.offsetWidth })));
+        setCells(
+          list.map((c) => ({ center: c.offsetLeft + c.offsetWidth / 2, width: c.offsetWidth })),
+        );
       });
     },
   );
@@ -245,7 +304,8 @@ export function Choice(props: {
     if (c.length === 0) return key === 'width' ? 56 : 0;
     const last = c.length - 1;
     if (p <= 0) return key === 'center' ? c[0].center + p * spacing() : c[0].width;
-    if (p >= last) return key === 'center' ? c[last].center + (p - last) * spacing() : c[last].width;
+    if (p >= last)
+      return key === 'center' ? c[last].center + (p - last) * spacing() : c[last].width;
     const i = Math.floor(p);
     return c[i][key] + (c[i + 1][key] - c[i][key]) * (p - i);
   };
@@ -255,6 +315,9 @@ export function Choice(props: {
     spacing,
     commit: (i) => props.pick(i),
     onFocus: () => props.onFocus?.(),
+    /* The finger moves the highlight: right is the next choice, left the one before. The
+       strip itself only scrolls to keep the highlight in view. */
+    moves: 'mark',
     /* A tap chooses the cell under the finger. */
     tap: (x, box) => {
       const local = (x - box.left) * (props.width / box.width) + offset();
@@ -267,9 +330,26 @@ export function Choice(props: {
       props.pick(best);
     },
   });
-  /* The chosen cell always sits under the fixed plate in the middle. */
-  const offset = createMemo(() => at(dial.shown(), 'center') - props.width / 2);
+  /* Left-aligned clamped scroll: starts flush left with no empty void when item 0
+     is selected, then scrolls smoothly to keep later items centered until the end. */
+  const maxScroll = createMemo(() => {
+    const c = cells();
+    if (c.length === 0) return 0;
+    const last = c[c.length - 1];
+    return Math.max(0, last.center + last.width / 2 + 8 - props.width);
+  });
+  const offset = createMemo(() => {
+    const raw = at(dial.shown(), 'center') - props.width / 2;
+    return Math.max(0, Math.min(maxScroll(), raw));
+  });
   const plate = createMemo(() => at(dial.shown(), 'width'));
+  const plateLeft = createMemo(() => at(dial.shown(), 'center') - offset() - plate() / 2);
+  const mask = createMemo(() => {
+    const leftFade = offset() > 2 ? 'transparent, #000 22px' : '#000 0px';
+    const rightFade =
+      offset() < maxScroll() - 2 ? '#000 calc(100% - 22px), transparent' : '#000 100%';
+    return `linear-gradient(to right, ${leftFade}, ${rightFade})`;
+  });
   const motion = () => (dial.active() ? 'none' : 'transform 150ms ease-out, width 150ms ease-out');
   return (
     <RowCard
@@ -278,31 +358,44 @@ export function Choice(props: {
       height={props.height}
       focused={props.focused || dial.active()}
       changed={props.changed}
+      bare={props.bare}
       atStart={props.value <= 0}
       atEnd={props.value >= props.items.length - 1}
       handlers={dial.handlers}
     >
-      {/* The fixed plate: it stays in the middle and takes the chosen cell's width. */}
-      <span
-        class="absolute inset-y-[5px] left-1/2 -translate-x-1/2 rounded-[9px]"
-        style={{ width: `${plate()}px`, ...CHOSEN, transition: dial.active() ? 'none' : 'width 150ms ease-out' }}
-      />
-      <div class="absolute inset-0" style={{ 'mask-image': 'linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent)' }}>
+      {/* Chosen cell plate, tracking the chosen cell cleanly. */}
+      <Show when={cells().length > 0}>
+        <span
+          class="absolute inset-y-[5px] rounded-[9px]"
+          style={{
+            left: `${plateLeft()}px`,
+            width: `${plate()}px`,
+            ...CHOSEN,
+            transition: dial.active() ? 'none' : 'left 150ms ease-out, width 150ms ease-out',
+          }}
+        />
+      </Show>
+      <div class="absolute inset-0" style={{ 'mask-image': mask() }}>
         <div
           ref={(element) => (track = element)}
-          class="absolute inset-y-0 left-0 flex items-stretch gap-[2px] py-[5px]"
-          style={{ transform: `translateX(${-offset()}px)`, transition: motion(), 'will-change': 'transform' }}
+          class="absolute inset-y-0 left-0 flex items-stretch gap-[2px] py-[5px] pl-[6px]"
+          style={{
+            transform: `translateX(${-offset()}px)`,
+            transition: motion(),
+            'will-change': 'transform',
+          }}
         >
           <For each={[...props.items]}>
             {(item, i) => {
-              const distance = () => Math.abs(i() - dial.shown());
-              const ink = () => (distance() < 0.5 ? CHOSEN_INK : 'rgb(255 255 255 / 0.7)');
+              const chosen = createMemo(() => Math.abs(i() - dial.shown()) < 0.5);
+              const ink = () => (chosen() ? CHOSEN_INK : 'rgb(255 255 255 / 0.72)');
+              const art = typeof item === 'string' ? undefined : item.art(ink);
               return (
                 <span
-                  class={`relative flex shrink-0 items-center justify-center font-medium whitespace-nowrap ${TEXT} ${typeof item === 'string' ? 'px-[7px]' : 'px-[3px]'}`}
+                  class={`relative flex shrink-0 items-center justify-center font-medium tracking-[0.02em] whitespace-nowrap ${VALUE} ${typeof item === 'string' ? 'px-[7px]' : 'px-[4px]'}`}
                   style={{ color: ink() }}
                 >
-                  {typeof item === 'string' ? item : item.art(ink())}
+                  {typeof item === 'string' ? item : art}
                 </span>
               );
             }}
@@ -333,17 +426,31 @@ export function Dial(props: {
   width: number;
   focused: boolean;
   changed: boolean;
+  bare?: boolean;
   track?: string;
   set: (value: number) => void;
   onFocus?: () => void;
 }) {
+  const named = props.name !== undefined;
   const count = () => Math.round((props.max - props.min) / props.step) + 1;
   /* Ticks every step, as far apart as the step count allows; a labeled major
      tick every few steps, counted from zero. */
   /* Without a name every step is labeled, so steps sit as far apart as the
      widest label needs (the noise-reduction mod's words). */
-  const widest = Math.max(...Array.from({ length: count() }, (_, i) => (props.format ?? signed)(props.min + i * props.step).length));
-  const SPACING = props.name === undefined ? Math.max(38, widest * 13 + 10) : count() <= 11 ? 30 : count() <= 21 ? 20 : 15;
+  const widest = Math.max(
+    ...Array.from(
+      { length: count() },
+      (_, i) => (props.format ?? signed)(props.min + i * props.step).length,
+    ),
+  );
+  const SPACING =
+    props.name === undefined
+      ? Math.max(38, widest * 13 + 10)
+      : count() <= 11
+        ? 30
+        : count() <= 21
+          ? 20
+          : 15;
   const MAJOR = props.name === undefined ? 1 : SPACING >= 30 ? 2 : SPACING >= 20 ? 4 : 5;
   const label = (v: number) => (props.format ?? signed)(v);
   const indexOf = (v: number) => (v - props.min) / props.step;
@@ -355,7 +462,13 @@ export function Dial(props: {
     commit: (i) => props.set(props.min + i * props.step),
     onFocus: () => props.onFocus?.(),
     tap: (x, box) => {
-      const i = Math.max(0, Math.min(count() - 1, Math.round(indexOf(props.value)) + (x > box.left + box.width / 2 ? 1 : -1)));
+      const i = Math.max(
+        0,
+        Math.min(
+          count() - 1,
+          Math.round(indexOf(props.value)) + (x > box.left + box.width / 2 ? 1 : -1),
+        ),
+      );
       props.set(props.min + i * props.step);
     },
   });
@@ -365,7 +478,10 @@ export function Dial(props: {
     <RowCard
       name={props.name}
       trailing={
-        <span class={`absolute top-[6px] right-[34px] origin-right font-semibold tabular-nums transition-transform duration-100 ${HEADING}`} style={{ color: '#fff', transform: active() ? 'scale(1.2)' : 'none' }}>
+        <span
+          class="absolute top-[9px] right-[12px] text-[22px] leading-none font-medium tabular-nums"
+          style={{ color: '#fff' }}
+        >
           {label(props.value)}
         </span>
       }
@@ -373,14 +489,28 @@ export function Dial(props: {
       height={props.height}
       focused={props.focused || active()}
       changed={props.changed}
+      bare={props.bare}
       atStart={props.value <= props.min}
       atEnd={props.value >= props.max}
       handlers={dial.handlers}
     >
       {/* The scale: labels over the major ticks, the track's colors on the
           well's bottom edge, the mark at the center. */}
-      <div class="absolute inset-0" style={{ 'mask-image': 'linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent)' }}>
-        <div class="absolute inset-y-0 left-0" style={{ transform: `translateX(${props.width / 2 - shown() * SPACING}px)`, transition: active() ? 'none' : 'transform 160ms ease-out', 'will-change': 'transform' }}>
+      <div
+        class="absolute inset-0"
+        style={{
+          'mask-image':
+            'linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent)',
+        }}
+      >
+        <div
+          class="absolute inset-y-0 left-0"
+          style={{
+            transform: `translateX(${props.width / 2 - shown() * SPACING}px)`,
+            transition: active() ? 'none' : 'transform 160ms ease-out',
+            'will-change': 'transform',
+          }}
+        >
           <For each={Array.from({ length: count() }, (_, i) => i)}>
             {(i) => {
               const major = () => (i - Math.round(zero())) % MAJOR === 0;
@@ -388,17 +518,40 @@ export function Dial(props: {
               return (
                 <>
                   <Show when={major()}>
-                    <span class={`absolute top-[3px] -translate-x-1/2 font-medium tabular-nums ${SMALL}`} style={{ left: `${i * SPACING}px`, color: `rgb(255 255 255 / ${0.55 + near() * 0.45})` }}>
+                    <span
+                      class={`absolute -translate-x-1/2 tabular-nums ${named ? `top-[5px] ${FINE}` : `top-[3px] font-medium ${NOTE}`}`}
+                      style={{
+                        left: `${i * SPACING}px`,
+                        color: `rgb(255 255 255 / ${(named ? 0.5 : 0.55) + near() * 0.45})`,
+                      }}
+                    >
                       {label(props.min + i * props.step)}
                     </span>
                   </Show>
                   <span
-                    class="fm-round absolute bottom-[6px] w-[3px] -translate-x-1/2 rounded-[1.5px]"
-                    style={{ left: `${i * SPACING}px`, height: `${major() ? 20 : 12}px`, background: `rgb(255 255 255 / ${(major() ? 0.75 : 0.45) + near() * 0.25})` }}
+                    class="fm-round absolute -translate-x-1/2 rounded-[1px]"
+                    style={{
+                      left: `${i * SPACING}px`,
+                      bottom: named ? '8px' : '6px',
+                      width: named ? (major() ? '2px' : '1px') : '3px',
+                      height: named ? `${major() ? 15 : 11}px` : `${major() ? 20 : 12}px`,
+                      background: `rgb(255 255 255 / ${(major() ? (named ? 0.85 : 0.75) : 0.45) + near() * 0.25})`,
+                    }}
                   />
                   <Show when={i < count() - 1 && SPACING >= 15}>
                     <For each={[1, 2]}>
-                      {(third) => <span class="fm-round absolute bottom-[6px] h-[7px] w-[2px] -translate-x-1/2 rounded-[1px]" style={{ left: `${(i + third / 3) * SPACING}px`, background: 'rgb(255 255 255 / 0.28)' }} />}
+                      {(third) => (
+                        <span
+                          class="fm-round absolute -translate-x-1/2 rounded-[1px]"
+                          style={{
+                            left: `${(i + third / 3) * SPACING}px`,
+                            bottom: named ? '8px' : '6px',
+                            width: named ? '1px' : '2px',
+                            height: named ? '8px' : '7px',
+                            background: 'rgb(255 255 255 / 0.28)',
+                          }}
+                        />
+                      )}
                     </For>
                   </Show>
                 </>
@@ -407,17 +560,198 @@ export function Dial(props: {
           </For>
         </div>
       </div>
-      <Show when={props.track}>{(track) => <div class="absolute inset-x-0 bottom-0 h-[4px]" style={{ background: track() }} />}</Show>
-      <span class="fm-round absolute bottom-[4px] w-[4px] -translate-x-1/2 rounded-[2px] transition-[height] duration-100" style={{ left: `${props.width / 2}px`, height: active() ? '30px' : '24px', background: 'var(--m-mark)', 'box-shadow': '0 0 0 1px rgb(0 0 0 / 0.55)' }} />
+      <Show when={props.track}>
+        {(track) => (
+          <div
+            class="absolute inset-x-0 bottom-0"
+            style={{ height: named ? '3px' : '4px', background: track() }}
+          />
+        )}
+      </Show>
+      {/* The mark: on a named dial a thin line over the ticks only, never across the labels. */}
+      <span
+        class="fm-round absolute -translate-x-1/2 rounded-[2px] transition-[height] duration-100"
+        style={{
+          left: `${props.width / 2}px`,
+          bottom: named ? '5px' : '4px',
+          width: named ? '2px' : '4px',
+          height: named ? (active() ? '25px' : '21px') : active() ? '30px' : '24px',
+          background: 'var(--m-mark)',
+          'box-shadow': named ? 'none' : '0 0 0 1px rgb(0 0 0 / 0.55)',
+        }}
+      />
     </RowCard>
+  );
+}
+
+/* A stepped setting as a slider, drawn on the row itself: a track with a stop
+   at each step, filled from zero to the thumb, and the value at the row's
+   right end. It is quiet until its row is focused, then the fill and thumb
+   turn white. A sideways drag moves the thumb with the finger, a step at a
+   time; a tap steps once toward the tap; LEFT, RIGHT and the dial step
+   through the owner's state. A vertical drag scrolls the column. */
+export function Slider(props: {
+  /** The value the fill starts from; 0 by default. */
+  zero?: number;
+  /** A step's label; signed numbers by default. */
+  format?: (value: number) => string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  width: number;
+  height?: number;
+  focused: boolean;
+  changed: boolean;
+  /** The row this slider sits in draws the surface and the focus. */
+  bare?: boolean;
+  set: (value: number) => void;
+  onFocus?: () => void;
+}) {
+  const VALUE_WIDTH = 56;
+  const LEFT = 12;
+  const count = () => Math.round((props.max - props.min) / props.step) + 1;
+  const indexOf = (v: number) => (v - props.min) / props.step;
+  const length = () => props.width - LEFT - VALUE_WIDTH - 14;
+  const pitch = () => length() / Math.max(1, count() - 1);
+  const zero = () => Math.max(0, Math.min(count() - 1, indexOf(props.zero ?? 0)));
+  const label = (v: number) => (props.format ?? signed)(v);
+  /* The thumb's position in steps while a finger holds it. */
+  const [held, setHeld] = createSignal<number | null>(null);
+  const shown = () => held() ?? indexOf(props.value);
+  const lit = () => props.focused || held() !== null;
+  let gesture: { x: number; y: number; start: number; axis: 'x' | 'y' | null } | undefined;
+  const clamp = (i: number) => Math.max(0, Math.min(count() - 1, i));
+  const commit = (i: number) => {
+    const step = Math.round(clamp(i));
+    if (step !== Math.round(indexOf(props.value))) props.set(props.min + step * props.step);
+  };
+  const scaleOf = (el: Element) =>
+    (el as HTMLElement).offsetWidth / el.getBoundingClientRect().width;
+  const motion = () => (held() === null ? 'left 150ms ease-out, width 150ms ease-out' : 'none');
+  return (
+    <div
+      class="relative shrink-0 overflow-hidden select-none"
+      style={{
+        width: `${props.width}px`,
+        height: `${props.height ?? 44}px`,
+        'touch-action': 'pan-y',
+        ...(props.bare ? {} : TRACK(lit())),
+      }}
+      onPointerDown={(e) => {
+        props.onFocus?.();
+        gesture = { x: e.clientX, y: e.clientY, start: indexOf(props.value), axis: null };
+      }}
+      onPointerMove={(e) => {
+        if (!gesture) return;
+        const k = scaleOf(e.currentTarget);
+        const dx = (e.clientX - gesture.x) * k;
+        const dy = (e.clientY - gesture.y) * k;
+        if (!gesture.axis) {
+          if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+            gesture.axis = 'x';
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } else if (Math.abs(dy) > 8) gesture.axis = 'y';
+        }
+        if (gesture.axis !== 'x') return;
+        const at = clamp(gesture.start + dx / pitch());
+        setHeld(at);
+        commit(at);
+      }}
+      onPointerUp={(e) => {
+        const g = gesture;
+        gesture = undefined;
+        if (!g) return;
+        if (g.axis === 'x') setHeld(null);
+        else if (!g.axis) {
+          const box = e.currentTarget.getBoundingClientRect();
+          const x = (e.clientX - box.left) * scaleOf(e.currentTarget) - LEFT;
+          const at = indexOf(props.value);
+          commit(at + (x > at * pitch() ? 1 : -1));
+        }
+      }}
+      onPointerCancel={() => {
+        gesture = undefined;
+        setHeld(null);
+      }}
+    >
+      <div
+        class="absolute top-1/2"
+        style={{ left: `${LEFT}px`, width: `${length()}px`, height: '0' }}
+      >
+        <span
+          class="absolute inset-x-0 -top-[3px] h-[5px] rounded-[3px]"
+          style={{
+            background: 'rgb(0 0 0 / 0.6)',
+            'box-shadow': 'inset 0 1px 1px rgb(0 0 0 / 0.8), 0 1px 0 rgb(255 255 255 / 0.08)',
+          }}
+        />
+        <For each={Array.from({ length: count() }, (_, i) => i)}>
+          {(i) => (
+            <span
+              class="absolute top-[7px] w-[2px] -translate-x-1/2"
+              style={{
+                left: `${i * pitch()}px`,
+                height: i === Math.round(zero()) ? '8px' : '5px',
+                background: `rgb(255 255 255 / ${i === Math.round(zero()) ? 0.5 : 0.24})`,
+              }}
+            />
+          )}
+        </For>
+        <span
+          class="absolute -top-[3px] h-[5px] rounded-[3px]"
+          style={{
+            left: `${Math.min(zero(), shown()) * pitch()}px`,
+            width: `${Math.abs(shown() - zero()) * pitch()}px`,
+            background: lit() ? '#fff' : 'rgb(255 255 255 / 0.4)',
+            transition: `${motion()}, background 120ms`,
+          }}
+        />
+        <span
+          class="absolute -top-[12px] h-[24px] w-[12px] -translate-x-1/2 rounded-[4px]"
+          style={{
+            left: `${shown() * pitch()}px`,
+            background: lit() ? '#fff' : 'rgb(164 164 168)',
+            'box-shadow': '0 1px 3px rgb(0 0 0 / 0.7)',
+            transition: `${motion()}, background 120ms`,
+          }}
+        />
+      </div>
+      <span
+        class="absolute inset-y-0 right-[10px] flex items-center gap-[7px] text-[22px] leading-none font-medium tabular-nums"
+        style={{ color: lit() ? '#fff' : 'rgb(255 255 255 / 0.8)' }}
+      >
+        <Show when={props.changed}>
+          <span class="size-[6px] rounded-full" style={{ background: EDITED }} />
+        </Show>
+        {label(props.value)}
+      </span>
+      <Show when={props.focused && !props.bare}>
+        <span
+          class="pointer-events-none absolute inset-0 z-20 rounded-[inherit]"
+          style={{ 'box-shadow': 'var(--m-focus-edge)' }}
+        />
+      </Show>
+    </div>
   );
 }
 
 /** Two to four options side by side, the chosen one a white plate: ON/OFF and
  * other short choices, where a strip would hide what there is to choose. */
-export function Switch(props: { items: readonly string[]; value: number; focused: boolean; width?: number; pick: (i: number) => void; onFocus?: () => void }) {
+export function Switch(props: {
+  items: readonly string[];
+  value: number;
+  focused: boolean;
+  width?: number;
+  pick: (i: number) => void;
+  onFocus?: () => void;
+}) {
   return (
-    <div class="flex h-[47px] shrink-0 items-center gap-[4px] px-[5px]" style={{ ...TRACK(props.focused), width: props.width ? `${props.width}px` : undefined }} onPointerDown={() => props.onFocus?.()}>
+    <div
+      class="flex h-[47px] shrink-0 items-center gap-[4px] px-[5px]"
+      style={{ ...TRACK(props.focused), width: props.width ? `${props.width}px` : undefined }}
+      onPointerDown={() => props.onFocus?.()}
+    >
       <For each={[...props.items]}>
         {(item, i) => (
           <button

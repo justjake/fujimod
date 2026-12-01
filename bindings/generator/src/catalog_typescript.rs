@@ -9,34 +9,23 @@ const ROOTS: &[&str] = &[
     "HomeSwitchSide",
     "FirmwareLayouts",
     "PartAttachment",
-    "BodyProfile",
-    "SocProfile",
+    "BodyBoard",
     "StabilizerCommand",
+];
+
+/// Catalog types the Wasm module already declares through their own TypeScript
+/// derives: they are referenced by name here and never declared again.
+const WASM_DECLARED: &[&str] = &[
     "PhysicalControls",
     "PhysicalControl",
     "ControlIcon",
     "BootCombination",
     "BootHold",
-];
-
-/// Catalog types that Tsify-derived bindings name by their Rust identifier, with their schema definition.
-const ALIASES: &[(&str, &str)] = &[
-    ("BlockFrameSource", "BlockFrameSource"),
-    ("BlockRegisterBlockFrames", "BlockRegisterBlockFrames"),
-    ("BlockRegisterBlockJob", "BlockRegisterBlockJob"),
-    ("BlockSensorReadout", "BlockSensorReadout"),
-    ("DisplayScanout", "HardwareDisplayScanout"),
-    ("DisplayStatusBits", "HardwareDisplayStatusBits"),
-    ("DisplayTimingBanks", "HardwareDisplayTimingBanks"),
-    ("RegisterBlockCommand", "HardwareRegisterBlockCommand"),
-    ("RegisterFixedWord", "HardwareRegisterFixedWord"),
-    ("RegisterIdleBits", "HardwareRegisterIdleBits"),
-    ("ResetRelease", "HardwareResetRelease"),
-    ("TimerLayout", "HardwareTimerLayout"),
+    "BootMode",
 ];
 
 fn name(value: &str) -> String {
-    if ROOTS.contains(&value) {
+    if ROOTS.contains(&value) || WASM_DECLARED.contains(&value) {
         value.into()
     } else {
         format!("Catalog_{value}")
@@ -155,12 +144,8 @@ pub fn generate(directory: &Path, output: &Path) -> Result<(), String> {
     let mut pending: BTreeSet<String> = ROOTS.iter().map(|s| s.to_string()).collect();
     let mut emitted = BTreeSet::new();
     let mut source = String::from("// Generated from Rust catalog schemas.\n");
-    for (alias, key) in ALIASES {
-        pending.insert(key.to_string());
-        source.push_str(&format!("export type {alias} = {};\n", name(key)));
-    }
     while let Some(key) = pending.pop_first() {
-        if !emitted.insert(key.clone()) {
+        if WASM_DECLARED.contains(&key.as_str()) || !emitted.insert(key.clone()) {
             continue;
         }
         let schema = definitions
@@ -169,7 +154,6 @@ pub fn generate(directory: &Path, output: &Path) -> Result<(), String> {
         let value = render(schema, &mut pending)?;
         source.push_str(&format!("export type {} = {value};\n", name(&key)));
     }
-    source.push_str("export type BootMode = keyof NonNullable<PhysicalControls[\"boot\"]>;\n");
     fs::write(output, source).map_err(|e| e.to_string())
 }
 

@@ -1,5 +1,5 @@
-use fujimod_catalog_configuration::RunEngine;
 use super::*;
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator_cpu::{Model, arm, memory::Backing};
 use fujimod_emulator_cpu_unicorn::rprofile;
 use fujimod_emulator_devices::{Cx, Device};
@@ -28,9 +28,11 @@ fn physical_ranges_are_checked_before_any_byte_changes() {
     assert_eq!(bytes, [0, 0, 1, 2, 3, 4, 0, 0]);
     assert!(memory.host_bytes_equal(0x1000, &bytes).unwrap());
     assert!(!memory.host_bytes_equal(0x1002, &[1, 2, 3, 5]).unwrap());
-    assert!(memory
-        .write_dma(&[], &domain, 0x1007, &[9, 9, 9], |_, _| {})
-        .is_err());
+    assert!(
+        memory
+            .write_dma(&[], &domain, 0x1007, &[9, 9, 9], |_, _| {})
+            .is_err()
+    );
     memory.read_host(0x1000, &mut bytes).unwrap();
     assert_eq!(bytes, [0, 0, 1, 2, 3, 4, 0, 0]);
     bytes.fill(0x55);
@@ -78,9 +80,11 @@ fn bus_permissions_preflight_a_whole_transfer_and_host_loading_is_explicit() {
         .unwrap();
     let owner = domain.lock().unwrap().register(4).unwrap();
     domain.lock().unwrap().load(owner, 0x1000, 4);
-    assert!(memory
-        .write_dma(&[], &domain, 0x1002, &[9; 4], |_, _| {})
-        .is_err());
+    assert!(
+        memory
+            .write_dma(&[], &domain, 0x1002, &[9; 4], |_, _| {})
+            .is_err()
+    );
     assert!(domain.lock().unwrap().reservation(owner).is_some());
     let mut bytes = [0; 8];
     memory.read_host(0x1000, &mut bytes).unwrap();
@@ -106,7 +110,9 @@ fn high_canonical_backing_and_invalid_bus_maps_do_not_wrap_or_fall_back() {
     };
     let memory = memory::Memory::new(vec![(base, Backing::zeros(0x1000))], vec![map]).unwrap();
     let domain = fujimod_emulator_cpu::exclusive::Shared::default();
-    memory.write_dma(&[], &domain, 0x2001, &[42], |_, _| {}).unwrap();
+    memory
+        .write_dma(&[], &domain, 0x2001, &[42], |_, _| {})
+        .unwrap();
     let mut byte = [0];
     memory.read_dma(0x2001, &mut byte).unwrap();
     assert_eq!(byte, [42]);
@@ -183,20 +189,27 @@ impl Device for Dma {
     }
 }
 fn board(released: Vec<bool>) -> (Board, Readings) {
+    board_with_clock_gate(released, None)
+}
+
+fn board_with_clock_gate(released: Vec<bool>, stall: Option<bool>) -> (Board, Readings) {
     use factory::*;
+    use fujimod_emulator_devices::graph::{ClockGate, DeviceGraph, Mapping};
+
     let graph = Graph {
         decoders: vec![],
         processors: released
             .into_iter()
             .map(|released| Processor {
+                cpu_backend: Default::default(),
                 model: Model::CortexR5F,
                 released,
                 parked_until_sgi: false,
                 mprofile: None,
                 rprofile: Some(rprofile::core::Options {
                     cp14_identity: 0,
-                    tcm: rprofile::tcm::Options {
-                        atcm: rprofile::tcm::BankOptions {
+                    tcm: fujimod_emulator_cpu::armv7r::tcm::Options {
+                        atcm: fujimod_emulator_cpu::armv7r::tcm::BankOptions {
                             bytes: 0x1000,
                             reset: 0x10001,
                         },
@@ -270,15 +283,32 @@ fn board(released: Vec<bool>) -> (Board, Readings) {
         instructions_per_tick: Ratio::new(1, 1).unwrap(),
     };
     let reads = Arc::new(Mutex::new(Vec::with_capacity(4)));
-    let mut bus = Bus::new(bus::Mode::Strict);
-    bus.register(
-        0x8000000,
-        4,
-        Box::new(Dma {
-            reads: reads.clone(),
-        }),
-    )
-    .unwrap();
+    let mut devices = DeviceGraph::new();
+    let device = devices
+        .register(
+            0x8000000,
+            4,
+            Box::new(Dma {
+                reads: reads.clone(),
+            }),
+        )
+        .unwrap();
+    if let Some(stall) = stall {
+        devices
+            .gate_mmio(
+                device,
+                ClockGate {
+                    block: "synthetic-peripheral".into(),
+                    mapping: Mapping {
+                        base: 0x8000000,
+                        size: 4,
+                    },
+                    stall,
+                },
+            )
+            .unwrap();
+    }
+    let bus = Bus::from_graph_one_bus(bus::Mode::Strict, devices).unwrap();
     let board = graph
         .build(
             Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1024 * 1024),
@@ -304,6 +334,42 @@ fn word(board: &Board, core: usize, address: u64) -> u32 {
     let mut bytes = [0; 4];
     board.read_memory(core, address, &mut bytes).unwrap();
     u32::from_le_bytes(bytes)
+}
+
+#[test]
+fn unclocked_mmio_records_the_guest_access_and_can_stop_the_core() {
+    // Exercise a synthetic guest access through the generic clock gate.
+    for stall in [false, true] {
+        let (mut board, reads) = board_with_clock_gate(vec![true, false], Some(stall));
+        // ldr r2,[r1]; str r0,[r1]; mov r3,#1; b .
+        words(
+            &board,
+            0,
+            0x30000,
+            &[0xe5912000, 0xe5810000, 0xe3a03001, 0xeafffffe],
+        );
+        board.write_register(0, arm::CORE[1], 0x8000000).unwrap();
+        let run = board.run_until(5, 50);
+        let faults = board.clock_faults().unwrap();
+        assert_eq!(faults.len(), if stall { 1 } else { 2 });
+        assert_eq!(faults[0]["kind"], "unclocked-mmio");
+        assert_eq!(faults[0]["cpu"], 0);
+        assert_eq!(faults[0]["pc"], 0x30000);
+        assert_eq!(faults[0]["address"], 0x8000000);
+        assert_eq!(faults[0]["write"], false);
+        assert!(reads.lock().unwrap().is_empty());
+        if stall {
+            assert!(run.unwrap_err().contains("CPU0 stalled at PC=0x30000"));
+        } else {
+            run.unwrap();
+            assert_eq!(faults[1]["write"], true);
+            assert_eq!(board.read_register(0, arm::CORE[2]).unwrap(), 0);
+        }
+        assert_eq!(
+            board.read_register(0, arm::CORE[3]).unwrap(),
+            u64::from(!stall)
+        );
+    }
 }
 
 #[test]
@@ -461,8 +527,10 @@ fn continuation_stops_after_a_completed_store_and_tracks_physical_alias_reads() 
     assert!(board.continuation_end().unwrap());
     assert_eq!(board.instruction_counts(), vec![2, 0]);
     assert_eq!(word(&board, 0, 0x20000), 42);
-    assert!(board
-        .physical_bytes_equal(0x40010000, &42u32.to_le_bytes())
-        .unwrap());
+    assert!(
+        board
+            .physical_bytes_equal(0x40010000, &42u32.to_le_bytes())
+            .unwrap()
+    );
     assert_eq!(board.read_register(0, Register::Pc).unwrap(), 0x30008);
 }

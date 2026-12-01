@@ -1,19 +1,228 @@
+import { createSignal } from 'solid-js';
+
 import { DesignFrame } from '../../../design/looks';
 import { States } from '../../../design/screen';
 import { SiteFrame } from '../../../ui/SiteFrame';
 import { CustomSettingsApp } from './app';
-import { Editor as SettingsEditor, SETTINGS_STATES } from './custom-settings';
-import { FILM_STATES, FilmScreen } from './film-editor';
+import { SPLIT, createEditedLeicaFilm, createInitialState, type UnifiedState } from './model';
+import { UnifiedEditor } from './unified-editor';
 
-/** /docs/design/custom-settings-editor/: the custom settings editor and the
- * film editor over it, live, then each screen state for review. */
+const ALL_OPEN = {
+  raw: false,
+  recipe: false,
+  film: false,
+  light: false,
+  color: false,
+  detail: false,
+  effects: false,
+};
+
+const REVIEW_STATES: { id: string; title: string; state: UnifiedState }[] = [
+  {
+    id: 'collapsed',
+    title: 'Collapsed casual view',
+    state: createInitialState({
+      focus: { kind: 'film-tiles' },
+    }),
+  },
+  {
+    id: 'recipe-open',
+    title: 'Custom settings opened: the file as a grid of menu rows',
+    state: createInitialState({
+      collapsed: { ...ALL_OPEN, film: true },
+      recipe: { ...createInitialState().recipe, shadow: 4 },
+      focus: { kind: 'recipe', item: 'save' },
+    }),
+  },
+  {
+    id: 'setting-control',
+    title: "Setting control: the camera's menu as a sheet from the right",
+    state: createInitialState({
+      collapsed: { ...ALL_OPEN, film: true },
+      focus: { kind: 'recipe', item: 'control' },
+      control: { at: 2 },
+    }),
+  },
+  {
+    id: 'show-qr-code',
+    title: 'Show QR code (a stand-in pattern: the prototype has no encoder)',
+    state: createInitialState({
+      collapsed: { ...ALL_OPEN, film: true },
+      focus: { kind: 'recipe', item: 'share' },
+      qr: 'recipe',
+    }),
+  },
+  {
+    id: 'film-expanded',
+    title: 'Expanded film simulation well (Tone Curve ALL/R/G/B + LEICA X actions)',
+    state: createInitialState({
+      filmId: 'leica-x',
+      film: createEditedLeicaFilm(),
+      collapsed: ALL_OPEN,
+      curveChannel: 'all',
+      focus: { kind: 'film-curve' },
+      inside: true,
+      knot: 6,
+      scrollTo: 'film',
+    }),
+  },
+  {
+    id: 'film-only',
+    title: 'FILM ONLY isolation active',
+    state: createInitialState({
+      filmId: 'leica-x',
+      film: createEditedLeicaFilm(),
+      collapsed: ALL_OPEN,
+      filmOnly: true,
+      focus: { kind: 'film-luma' },
+      scrollTo: 'luma',
+    }),
+  },
+  {
+    id: 'switch-modal',
+    title: 'SAVE FILM CHANGES? modal on film switch',
+    state: createInitialState({
+      filmId: 'leica-x',
+      film: createEditedLeicaFilm(),
+      collapsed: ALL_OPEN,
+      focus: { kind: 'film-tiles' },
+      switchModal: { targetFilmId: 'velvia', focus: 0 },
+      scrollTo: 'film',
+    }),
+  },
+  {
+    id: 'wb-shift',
+    title: 'WB SHIFT 2D flyout',
+    state: createInitialState({
+      focus: { kind: 'setting', id: 'wb' },
+      wbShift: { open: true, from: [2, -3] },
+      scrollTo: 'color',
+    }),
+  },
+  {
+    id: 'raw-conversion',
+    title: 'RAW CONVERSION mode',
+    state: createInitialState({
+      mode: 'raw',
+      crop: 1,
+      focus: { kind: 'raw', item: 'strip' },
+      scrollTo: 'raw',
+    }),
+  },
+  {
+    id: 'compare',
+    title: 'Compare A|B',
+    state: createInitialState({
+      filmId: 'leica-x',
+      film: createEditedLeicaFilm(),
+      compare: { b: 'opened', split: SPLIT },
+      focus: { kind: 'film-tiles' },
+    }),
+  },
+];
+
+function ReviewScreen(props: { start: UnifiedState }) {
+  const [state, setState] = createSignal(props.start);
+  return <UnifiedEditor s={state()} set={setState} />;
+}
+
+function DesignBrief() {
+  return (
+    <article class="mx-auto mt-[28px] max-w-[720px] space-y-[20px] text-[15px] leading-[1.6] text-white/80">
+      <section class="space-y-[8px]">
+        <h2 class="text-[18px] font-semibold tracking-tight text-white">Why one unified editor</h2>
+        <p>
+          Photographers do not think of custom settings, custom film simulations, and in-camera RAW
+          conversion as three separate apps—they think of shaping one look. Traditional camera menus
+          scatter those controls across nested lists and separate modes, forcing you to bounce in
+          and out just to judge a single tweak.
+        </p>
+        <p>
+          Just as importantly, a shooter who wants to deeply customize their image—bending a tone
+          curve, shifting chroma, or tuning color mix—should be able to do that directly inside a
+          custom setting without having to buy into the &ldquo;film simulation&rdquo; analogy or
+          curate a standalone film library. Fusing the advanced film tools into the custom settings
+          editor lets every adjustment live in one non-modal workspace, judged directly against the
+          picture.
+        </p>
+      </section>
+
+      <section class="space-y-[8px]">
+        <h2 class="text-[18px] font-semibold tracking-tight text-white">Who it is for</h2>
+        <ul class="list-disc space-y-[6px] pl-[20px]">
+          <li>
+            <strong class="text-white">The Recipe Shooter</strong>: Picks a favorite recipe, nudges
+            white balance, tone, or color on location, and keeps shooting—never wading through
+            curves or color matrices unless they ask for them.
+          </li>
+          <li>
+            <strong class="text-white">The Professional</strong>: Wants full creative control over
+            tone curves, color mix, chroma, and luma saturation as part of their custom setting or
+            current shot, without having to invent, name, or manage separate &ldquo;film
+            simulation&rdquo; files.
+          </li>
+          <li>
+            <strong class="text-white">The Film Curator</strong>: Intentionally builds and shares
+            reusable custom film simulations, judging a film both in isolation (<em>Film Only</em>)
+            and inside a full recipe, and promoting edits to a standalone film when worth reusing.
+          </li>
+          <li>
+            <strong class="text-white">The In-Camera RAW Developer</strong>: Experiments with looks
+            on a captured frame in playback and exports JPEGs without relearning a different tool.
+            Switching between live view and RAW playback changes the canvas, not the workflow.
+          </li>
+        </ul>
+      </section>
+
+      <section class="space-y-[8px]">
+        <h2 class="text-[18px] font-semibold tracking-tight text-white">Design principles</h2>
+        <ul class="list-disc space-y-[6px] pl-[20px]">
+          <li>
+            <strong class="text-white">Keep the picture in view</strong>: Leave the image
+            unobstructed beside the controls so adjustments are judged visually rather than by
+            reading numbers in a blind menu.
+          </li>
+          <li>
+            <strong class="text-white">Progressive disclosure over separate modes</strong>: Film
+            Simulation starts as a single quiet row like any other setting. Expanding it reveals the
+            deeper color and tone tools in place, visually recessed so it stays clear when you are
+            bending the underlying film look versus the surrounding recipe.
+          </li>
+          <li>
+            <strong class="text-white">No curation tax, no silent loss</strong>: Deep film tweaks
+            made while editing a custom setting save inline with that recipe by default instead of
+            requiring a standalone film slot. Promoting a look to a reusable film is an explicit
+            choice, and switching away from unsaved edits always asks first.
+          </li>
+          <li>
+            <strong class="text-white">First-class on touch and camera controls</strong>: Direct,
+            physical touch manipulation alongside fast D-pad, dial, and button navigation for
+            one-handed use.
+          </li>
+          <li>
+            <strong class="text-white">Native to the camera&rsquo;s look</strong>: Adapts cleanly to
+            the chosen menu aesthetic—matching FujiMod&rsquo;s menu feel by default while honoring
+            High Contrast and Glass without inventing bespoke chrome.
+          </li>
+        </ul>
+      </section>
+    </article>
+  );
+}
+
+/** /docs/design/custom-settings-editor/: the unified custom settings and film
+ * simulation editor, live, followed by its design philosophy and review states. */
 export default function CustomSettingsEditorPage() {
   return (
     <SiteFrame class="design-page">
       <DesignFrame title="Custom settings editor">
         <CustomSettingsApp />
-        <States title="Custom settings editor" states={SETTINGS_STATES} render={(state) => <SettingsEditor state={state} />} />
-        <States title="Film editor" states={FILM_STATES} render={(start) => <FilmScreen start={start} />} />
+        <DesignBrief />
+        <States
+          title="Review states"
+          states={REVIEW_STATES}
+          render={(state) => <ReviewScreen start={state} />}
+        />
       </DesignFrame>
     </SiteFrame>
   );

@@ -62,8 +62,7 @@
 //!
 //! A block's base only has to be word-aligned, so a block can cover the rest
 //! of a page whose first words another model owns, as long as it stays inside
-//! that page: on the XP4 the sensor command window owns 0xfff6c000..0xfff6c244,
-//! and the block that holds 0xfff6c400 starts at 0xfff6c244.
+//! that page.
 //!
 //! A job may declare [`Work`]: when it finishes, before its interrupt rises,
 //! the block develops or scales a still from the registers the firmware
@@ -1062,9 +1061,7 @@ impl Block {
     fn access_offset(&self, address: u64, size: u8) -> Option<u64> {
         let offset = address.checked_sub(self.base)?;
         let width = u64::from(size);
-        ((1..=4).contains(&size)
-            && offset % width == 0
-            && offset.checked_add(width)? <= self.size)
+        ((1..=4).contains(&size) && offset % width == 0 && offset.checked_add(width)? <= self.size)
             .then_some(offset)
     }
     /// The four-byte word at a four-byte-aligned offset, with its fixed, idle
@@ -1130,11 +1127,14 @@ impl Block {
             sequence,
             width: width as u32,
             height: lines as u32,
-            rgba,
+            rgba: rgba.into(),
         })
     }
 }
 impl Device for Block {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "xpp-register-block"
     }
@@ -2264,6 +2264,33 @@ mod tests {
     }
 
     #[test]
+    fn four_byte_retained_mask_word_has_no_job_or_irq() {
+        let mut h = TestHost::new();
+        let address = 0x1234_5000;
+        let mut block = Block::new(address, 4, vec![], None).unwrap();
+        assert_eq!(read(&mut block, &mut h, address), 0);
+        write(&mut block, &mut h, address, 0x1234_5601);
+        let prior = read(&mut block, &mut h, address);
+        write(&mut block, &mut h, address, (prior | 0x40) as u32);
+        assert_eq!(read(&mut block, &mut h, address), 0x1234_5641);
+        let checkpoint = block.checkpoint().unwrap();
+        write(&mut block, &mut h, address, 0);
+        block.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(read(&mut block, &mut h, address), 0x1234_5641);
+        let mut cx = h.cx();
+        block.read(&mut cx, address + 4, 4);
+        assert!(cx.is_unmodeled());
+        let mut cx = h.cx();
+        block.write(&mut cx, address - 4, 4, 0);
+        assert!(cx.is_unmodeled());
+        // Subword access is a property of the stand-in, not observed hardware.
+        let mut cx = h.cx();
+        assert_eq!(block.read(&mut cx, address, 1), 0x41);
+        assert!(!cx.is_unmodeled());
+        assert!(h.effects.is_empty() && h.irqs.is_empty());
+    }
+
+    #[test]
     fn a_command_may_name_its_own_word_as_its_status() {
         // X-T3 5.11: 0xfff78000 is enabled by writing 1 to +0x1c and reading
         // it back until bit 0 is clear; the power-off path writes 0 to bit 0
@@ -2286,20 +2313,20 @@ mod tests {
         write(&mut block, &mut h, 0xfff7_801c, 3);
         assert_eq!(read(&mut block, &mut h, 0xfff7_801c), 3);
         let request = Command {
-            word: 0x1bc,
+            word: 0,
             value: 0,
-            status: 0x1bc,
+            status: 0,
             mask: 1,
             state: 1,
         };
-        let mut sensor = Block::new(0xfff6_c244, 0xdbc, vec![], None)
+        let mut sensor = Block::new(0xfff6_c400, 0xc00, vec![], None)
             .unwrap()
             .with_commands(vec![request])
             .unwrap();
         write(&mut sensor, &mut h, 0xfff6_c400, 0);
         assert_eq!(read(&mut sensor, &mut h, 0xfff6_c400), 1);
         let saved = sensor.save();
-        let mut other = Block::new(0xfff6_c244, 0xdbc, vec![], None)
+        let mut other = Block::new(0xfff6_c400, 0xc00, vec![], None)
             .unwrap()
             .with_commands(vec![request])
             .unwrap();
@@ -2322,7 +2349,7 @@ mod tests {
 
     #[test]
     fn a_word_aligned_block_covers_the_rest_of_its_page() {
-        // On the XP4 the sensor command window owns 0xfff6c000..0xfff6c244.
+        // Another model owns 0xfff6c000..0xfff6c244 of this page.
         let mut rest = Block::new(0xfff6_c244, 0xdbc, vec![(0x100, 1)], None).unwrap();
         assert_eq!(rest.window(), 0xdbc);
         let mut h = TestHost::new();

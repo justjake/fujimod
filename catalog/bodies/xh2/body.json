@@ -5,20 +5,189 @@
   "soc_id": "xp5",
   "dram_bytes": 2147483648,
   "hardware": {
-    "profiles": {
-      "xh2": {
-        "dram_basis": "The stock bus-drain classifier 0x14d1a1c splits memory at 0x80000000 and the kernel's initial identity maps (0x59324) request 0..0x40000000 and 0x40000000+0x40000000 below it. Memory above it (0x80000000 and 0x90000000, 128 MiB each) is mapped by the routine at 0x2d547e8, so installed capacity may be larger and is unmeasured.",
-        "limits": [
-          "UNVERIFIED: dram_bytes is the firmware's first memory region (0..0x80000000), not a measured installed capacity."
-        ]
-      }
+    "board": {
+      "dram_basis": "The stock bus-drain classifier 0x14d1a1c splits memory at 0x80000000 and the kernel's initial identity maps (0x59324) request 0..0x40000000 and 0x40000000+0x40000000 below it. Memory above it (0x80000000 and 0x90000000, 128 MiB each) is mapped by the routine at 0x2d547e8, so installed capacity may be larger and is unmeasured.",
+      "limits": [
+        "UNVERIFIED: dram_bytes is the firmware's first memory region (0..0x80000000), not a measured installed capacity."
+      ]
     },
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2713,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "xh2-serial-nor",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": []
+        },
+        {
+          "kind": "gpio",
+          "block_id": "gpio",
+          "levels": [],
+          "outputs": [
+            {
+              "port": 15,
+              "levels": 40960
+            }
+          ],
+          "pins": [
+            {
+              "port": 11,
+              "pin": 4,
+              "high": false
+            }
+          ]
+        }
+      ],
+      "parts": [
+        {
+          "kind": "clock",
+          "part_id": "power-controller",
+          "seconds": 845151906,
+          "valid": true
+        },
+        {
+          "kind": "bis_revision",
+          "part_id": "bis-configuration",
+          "revision": [
+            0,
+            0
+          ],
+          "samples": [
+            0,
+            0
+          ],
+          "block": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "idle_high": false
+        },
+        {
+          "kind": "motion",
+          "part_id": "lsm6ds",
+          "temperature": 0,
+          "angular_rate": [
+            0,
+            0,
+            0
+          ],
+          "acceleration": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "timings": []
+    },
+    "bus_byte_times": [
+      {
+        "block_id": "i2c1",
+        "ticks": 1000000
+      },
+      {
+        "block_id": "i2c2",
+        "ticks": 1000000
+      }
+    ],
+    "polled_serial_blocks": [
+      "spi2",
+      "spi8"
+    ],
+    "unobserved_interrupt_blocks": [
+      "spi5"
+    ],
+    "sd_clock_steps": [
+      {
+        "block_id": "sd-host-0",
+        "interface": 2,
+        "default_speed": 4,
+        "high_speed": 2
+      }
+    ],
+    "serial_attachments": [
+      {
+        "part_id": "power-controller",
+        "controller_id": "spi2",
+        "connection_id": "power-controller-spi2-bus",
+        "select_connection_id": "power-controller-spi2-select"
+      },
+      {
+        "part_id": "bis-configuration",
+        "controller_id": "spi5",
+        "connection_id": "bis-configuration-spi5-bus",
+        "select_connection_id": "bis-configuration-spi5-select"
+      },
+      {
+        "part_id": "lsm6ds",
+        "controller_id": "spi5",
+        "connection_id": "lsm6ds-spi5-bus",
+        "select_connection_id": "lsm6ds-spi5-select"
+      },
+      {
+        "part_id": "serial-command-16-read",
+        "controller_id": "spi8",
+        "connection_id": "serial-command-16-read-spi8-bus",
+        "select_connection_id": "serial-command-16-read-spi8-select"
+      },
+      {
+        "part_id": "serial-command-16",
+        "controller_id": "spi7",
+        "connection_id": "serial-command-16-spi7-bus",
+        "select_connection_id": "serial-command-16-spi7-select"
+      },
+      {
+        "part_id": "serial-command-8",
+        "controller_id": "spi7",
+        "connection_id": "serial-command-8-spi7-bus",
+        "select_connection_id": "serial-command-8-spi7-select"
+      }
+    ],
     "gpio_feedback": [
       {
         "output_connection_id": "sensor-power-enable",
         "input_connection_id": "sensor-power-sense"
       }
     ],
+    "stabilizer": {
+      "part_id": "xt5-stabilizer-stage",
+      "capture_block_id": "capture1",
+      "capture_channel": 0,
+      "drive_channels": [
+        2,
+        4,
+        0
+      ]
+    },
     "bus_drain": [
       {
         "address": 2147483648,
@@ -32,6 +201,18 @@
       }
     ]
   },
+  "storage_slots": [
+    {
+      "id": "cfexpress_card",
+      "label": "1",
+      "basis": "X-H2 specifications: a CFexpress Type B slot (1) and an SD card slot (2, UHS-II); the SD socket is wired to the first SD host."
+    },
+    {
+      "id": "sd_card",
+      "label": "2",
+      "basis": "X-H2 specifications: a CFexpress Type B slot (1) and an SD card slot (2, UHS-II); the SD socket is wired to the first SD host."
+    }
+  ],
   "connections": [
     {
       "id": "sensor-power-enable",
@@ -110,10 +291,180 @@
           "channel": 13
         }
       ]
+    },
+    {
+      "id": "power-controller-spi2-bus",
+      "kind": "power-control"
+    },
+    {
+      "id": "power-controller-spi2-select",
+      "kind": "power-control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 6,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "bis-configuration-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "bis-configuration-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 8,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lsm6ds-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "lsm6ds-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 9,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-16-read-spi8-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-16-read-spi8-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 11,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-16-spi7-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-16-spi7-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-8-spi7-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-8-spi7-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 15,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 5
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 4,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-15",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 15,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 14
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-15-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 7,
+          "active_level": false
+        }
+      ]
     }
   ],
   "parts": [
-    "xh2-serial-nor"
+    "xh2-serial-nor",
+    "power-controller",
+    "bis-configuration",
+    "lsm6ds",
+    "serial-command-16-read",
+    "xt5-stabilizer-stage",
+    "serial-command-16",
+    "serial-command-8",
+    "x-trans-5-hr-image-sensor"
   ],
   "wiring": [
     {

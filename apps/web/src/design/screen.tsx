@@ -1,7 +1,7 @@
 import { For, Show, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
-import { ACCENT, GLASS, SMALL } from './materials';
+import { ACCENT, FINE, GLASS, NOTE } from './materials';
 
 /** The camera's screen, in its own pixels. */
 export const SCREEN = { width: 720, height: 480 } as const;
@@ -55,28 +55,24 @@ export function loadCalibration() {
 /** A camera screen at its own size, scaled down to fit a narrow page; with
  * ACTUAL SIZE on, at the camera screen's physical size. */
 export function Fit(props: { children: JSX.Element }) {
-  let host: HTMLDivElement | undefined;
-  const [fitScale, setFitScale] = createSignal(1);
-  onSettled(() => {
-    const element = host;
-    if (!element) return;
-    const observer = new ResizeObserver(() => setFitScale(Math.min(1, element.clientWidth / SCREEN.width)));
-    observer.observe(element);
-    return () => observer.disconnect();
-  });
-  const scale = () => (actualSize() ? (SCREEN_INCHES * pxPerInch()) / SCREEN.width : fitScale());
+  const actualWidth = () => SCREEN_INCHES * pxPerInch();
+  // tan(atan2(a, b)) gives a unitless a / b even without CSS typed division.
+  const transform = `scale(tan(atan2(100cqw, ${SCREEN.width}px)))`;
   return (
     <div
-      ref={(element) => (host = element)}
-      class="overflow-hidden"
-      style={
-        actualSize()
-          ? /* Centered on the page, past its side padding if it must be. */
-            { width: `${SCREEN.width * scale()}px`, height: `${SCREEN.height * scale()}px`, 'margin-left': `calc(50% - ${(SCREEN.width * scale()) / 2}px)` }
-          : { width: '100%', 'max-width': `${SCREEN.width}px`, height: `${SCREEN.height * scale()}px` }
-      }
+      class="relative overflow-hidden"
+      style={{
+        'container-type': 'inline-size',
+        width: actualSize() ? `${actualWidth()}px` : '100%',
+        'max-width': actualSize() ? undefined : `${SCREEN.width}px`,
+        'aspect-ratio': `${SCREEN.width} / ${SCREEN.height}`,
+        'margin-left': actualSize() ? `calc(50% - ${actualWidth() / 2}px)` : undefined,
+      }}
     >
-      <div class="origin-top-left" style={{ transform: `scale(${scale()})`, width: `${SCREEN.width}px` }}>
+      <div
+        class="absolute top-0 left-0 origin-top-left"
+        style={{ transform, width: `${SCREEN.width}px` }}
+      >
         {props.children}
       </div>
     </div>
@@ -84,7 +80,18 @@ export function Fit(props: { children: JSX.Element }) {
 }
 
 /** The camera's keys a prototype answers. */
-export type CameraKey = 'left' | 'right' | 'up' | 'down' | 'ok' | 'back' | 'dial-' | 'dial+' | 'q' | 'fn' | 'play';
+export type CameraKey =
+  | 'left'
+  | 'right'
+  | 'up'
+  | 'down'
+  | 'ok'
+  | 'back'
+  | 'dial-'
+  | 'dial+'
+  | 'q'
+  | 'fn'
+  | 'play';
 
 /** The camera's keys on screen, under a prototype, for touch. */
 export function CameraKeys(props: { send: (key: CameraKey) => void }) {
@@ -124,20 +131,29 @@ export function CameraKeys(props: { send: (key: CameraKey) => void }) {
 }
 
 /** A key hint over the picture: the key's glyph on a white plate, and what it does. */
-export function KeyHint(props: { glyph: string; label?: string; tap?: () => void; accent?: boolean }) {
+export function KeyHint(props: {
+  glyph: string;
+  label?: string;
+  tap?: () => void;
+  accent?: boolean;
+}) {
   return (
     <button
       type="button"
-      class="flex h-[36px] items-center gap-[8px] rounded-[12px] px-[7px] whitespace-nowrap"
+      class="flex h-[34px] items-center gap-[7px] rounded-[12px] px-[6px] whitespace-nowrap"
       style={{ ...GLASS, ...(props.accent ? { background: ACCENT } : {}) }}
       onClick={(e) => {
         e.stopPropagation();
         props.tap?.();
       }}
     >
-      <span class={`flex h-[26px] min-w-[26px] items-center justify-center rounded-[6px] bg-white px-[4px] font-semibold text-black ${SMALL}`}>{props.glyph}</span>
+      <span
+        class={`flex h-[24px] min-w-[24px] items-center justify-center rounded-[6px] bg-white px-[4px] font-bold text-black ${FINE}`}
+      >
+        {props.glyph}
+      </span>
       <Show when={props.label}>
-        <span class={`pr-[3px] font-light tracking-[0.04em] ${SMALL}`}>{props.label}</span>
+        <span class={`pr-[3px] font-medium tracking-[0.05em] ${NOTE}`}>{props.label}</span>
       </Show>
     </button>
   );
@@ -146,14 +162,21 @@ export function KeyHint(props: { glyph: string; label?: string; tap?: () => void
 /** A glass card over the picture: names, values and notes, and fly-out bodies. */
 export function Card(props: { class?: string; style?: JSX.CSSProperties; children: JSX.Element }) {
   return (
-    <div class={`rounded-[12px] font-semibold ${props.class ?? ''}`} style={{ ...GLASS, ...props.style }}>
+    <div
+      class={`rounded-[12px] font-semibold ${props.class ?? ''}`}
+      style={{ ...GLASS, ...props.style }}
+    >
       {props.children}
     </div>
   );
 }
 
 /** A prototype's review states: each under its title, linkable by its id. */
-export function States<T>(props: { title: string; states: { id: string; title: string; state: T }[]; render: (state: T) => JSX.Element }) {
+export function States<T>(props: {
+  title: string;
+  states: { id: string; title: string; state: T }[];
+  render: (state: T) => JSX.Element;
+}) {
   return (
     <>
       <h2 class="mt-[40px] text-[22px] font-semibold">{props.title}</h2>
@@ -176,14 +199,18 @@ export function States<T>(props: { title: string; states: { id: string; title: s
 /** The camera's 720 by 480 screen. The chosen look's materials apply inside it. */
 export function CameraScreen(props: { style?: JSX.CSSProperties; children: JSX.Element }) {
   return (
-    <div class="fm-screen relative h-[480px] w-[720px] overflow-hidden bg-black font-sans text-white select-none" style={props.style}>
+    <div
+      class="fm-screen relative h-[480px] w-[720px] overflow-hidden bg-black font-sans text-white select-none"
+      style={props.style}
+    >
       {props.children}
     </div>
   );
 }
 
-/** Builds its children once they come near the viewport, and keeps them;
- * until then holds a screen's space. */
+/** Builds its children while they are near the viewport and drops them once they are far
+ * from it, holding a screen's space meanwhile: a page of many screens keeps only the few in
+ * view alive. A screen scrolled away and back starts again from its opening state. */
 function Lazy(props: { children: JSX.Element }) {
   const [shown, setShown] = createSignal(false);
   let box: HTMLDivElement | undefined;
@@ -191,12 +218,9 @@ function Lazy(props: { children: JSX.Element }) {
     if (!box) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setShown(true);
-          observer.disconnect();
-        }
+        for (const entry of entries) setShown(entry.isIntersecting);
       },
-      { rootMargin: '400px 0px' },
+      { rootMargin: '900px 0px' },
     );
     observer.observe(box);
     return () => observer.disconnect();

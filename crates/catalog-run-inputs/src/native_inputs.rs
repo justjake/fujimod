@@ -1,5 +1,5 @@
 //! Closed startup inputs and scheduling limits for native device models.
-//! Physical windows, IRQ wiring and device dependencies belong to hardware profiles.
+//! Physical windows, IRQ wiring and device dependencies belong to the body's construction.
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +29,8 @@ pub enum RunNativeDeviceInputs {
     Reset(NativeResetInputs),
     #[serde(rename = "clocks")]
     Clocks(NativeClocksInputs),
+    #[serde(rename = "companion")]
+    Companion(NativeCompanionInputs),
     #[serde(rename = "block-98000")]
     Block98000(NativeBlock98000Inputs),
     #[serde(rename = "sdhci-clocks")]
@@ -61,6 +63,8 @@ pub enum RunNativeDeviceInputs {
     Power(NativePowerInputs),
     #[serde(rename = "serial-audio")]
     SerialAudio(NativeSerialAudioInputs),
+    #[serde(rename = "serial-audio-transmitter")]
+    SerialAudioTransmitter(NativeSerialAudioTransmitterInputs),
     #[serde(rename = "exr2-pulse")]
     Exr2Pulse(NativeExr2PulseInputs),
     #[serde(rename = "fe80-processing")]
@@ -89,8 +93,168 @@ pub enum RunNativeDeviceInputs {
     ImageCombination(NativeImageCombinationInputs),
     #[serde(rename = "encoder")]
     Encoder(NativeEncoderInputs),
+    #[serde(rename = "contact-actuator")]
+    ContactActuator(NativeContactActuatorInputs),
     #[serde(rename = "i2c")]
     I2c(NativeControlBusInputs),
+    #[serde(rename = "window-analysis")]
+    WindowAnalysis(NativeWindowAnalysisInputs),
+    #[serde(rename = "i2c-motor-bridge")]
+    I2cMotorBridge(NativeI2cMotorBridgeInputs),
+    #[serde(rename = "scaler")]
+    Scaler(NativeCompletionInputs),
+    #[serde(rename = "serial-audio-duplex")]
+    SerialAudioDuplex(NativeSerialAudioDuplexInputs),
+    #[serde(rename = "prefilter")]
+    Prefilter(NativeStillStageInputs),
+    #[serde(rename = "raw-statistics")]
+    RawStatistics(NativeStillStageInputs),
+    #[serde(rename = "still-processor")]
+    StillProcessor(NativeStillProcessorInputs),
+    #[serde(rename = "warp")]
+    Warp(NativeWarpInputs),
+    #[serde(rename = "jpeg-encoder")]
+    JpegEncoder(NativeStillStageInputs),
+    #[serde(rename = "jpeg-decoder")]
+    JpegDecoder(NativeStillStageInputs),
+}
+
+/// Window analysis arithmetic and its time per window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeWindowAnalysisInputs {
+    pub arithmetic: String,
+    pub ticks_per_window: u64,
+}
+
+/// A bridged lens motor's resting position and its pulse output.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeI2cMotorBridgeInputs {
+    pub initial_position: i64,
+    pub position_units_per_step: u64,
+    pub pulse_channel: u64,
+    pub pulse_function: u64,
+    pub pulse_pin: NativeGpioInputsOutputLevelsItemPin,
+    /// The motor's mechanical travel stops, when declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub travel_limits: Option<Vec<i64>>,
+}
+
+/// Ticks a stage takes to complete one job.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeCompletionInputs {
+    pub completion_ticks: u64,
+}
+
+/// Ticks a still stage takes to complete a job and to reset.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeStillStageInputs {
+    pub completion_ticks: u64,
+    pub reset_ticks: u64,
+}
+
+/// The still processor's completion time and its sensor colour filter array.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeStillProcessorInputs {
+    pub completion_ticks: u64,
+    pub cfa: Vec<u8>,
+}
+
+/// The warp stage's completion and stop times.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeWarpInputs {
+    pub completion_ticks: u64,
+    pub stop_ticks: u64,
+}
+
+/// Duplex serial audio: the receiver's signal and the transmitter's pacing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeSerialAudioDuplexInputs {
+    pub receive: NativeSerialAudioReceive,
+    pub transmit: NativeSerialAudioTransmit,
+    /// Whether each transmit sink is connected.
+    pub sinks: Vec<bool>,
+}
+
+/// A serial audio receiver's DMA limits and constant input sample.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeSerialAudioReceive {
+    pub ram_bytes: u64,
+    pub max_transfer_bytes: u64,
+    pub ticks_per_second: u64,
+    pub sample_rate: u64,
+    pub sample: i64,
+}
+
+/// A serial audio transmitter's DMA limits and pacing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeSerialAudioTransmit {
+    pub ram_bytes: u64,
+    pub max_transfer_bytes: u64,
+    pub ticks_per_byte: u64,
+    pub minimum_ticks: u64,
 }
 
 /// Closed NativeExr2InterruptControllerInputsArbitration selection.
@@ -284,31 +448,19 @@ pub struct NativeAdcInputs {
     pub samples: Vec<u64>,
 }
 
-/// Closed NativeStatisticsInputsClockKind selection.
+/// How the statistics engine paces its output: a fixed time per frame or a
+/// throughput in bytes per tick.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(
     all(target_arch = "wasm32", not(target_os = "emscripten")),
     derive(tsify::Tsify),
     tsify(hashmap_as_object, missing_as_null)
 )]
-pub enum NativeStatisticsInputsClockKind {
-    #[serde(rename = "fixed")]
-    Fixed,
-}
-
-/// Declared NativeStatisticsInputsClock startup inputs and execution limits.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(
-    all(target_arch = "wasm32", not(target_os = "emscripten")),
-    derive(tsify::Tsify),
-    tsify(hashmap_as_object, missing_as_null)
-)]
-pub struct NativeStatisticsInputsClock {
-    pub kind: NativeStatisticsInputsClockKind,
-    pub ticks: u64,
+pub enum NativeStatisticsInputsClock {
+    Fixed { ticks: u64 },
+    Throughput { bytes_per_tick: u64 },
 }
 
 /// Declared NativeStatisticsInputs startup inputs and execution limits.
@@ -326,33 +478,32 @@ pub struct NativeStatisticsInputs {
     pub stop_ticks: u64,
     pub histogram: bool,
     pub external_statistics: bool,
+    #[serde(default)]
+    pub diagnostic_reads: bool,
+    /// Contrast arithmetic of a body with contrast autofocus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contrast: Option<Contrast>,
+    /// Metering arithmetic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metering: Option<String>,
+    /// Statistics throughput.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixels_per_tick: Option<u64>,
 }
 
-/// Closed NativeOutputChannelInputsClockKind selection.
+/// How an output channel paces its frames: a fixed time per frame or a
+/// throughput in bytes per tick.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(
     all(target_arch = "wasm32", not(target_os = "emscripten")),
     derive(tsify::Tsify),
     tsify(hashmap_as_object, missing_as_null)
 )]
-pub enum NativeOutputChannelInputsClockKind {
-    #[serde(rename = "fixed")]
-    Fixed,
-}
-
-/// Declared NativeOutputChannelInputsClock startup inputs and execution limits.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(
-    all(target_arch = "wasm32", not(target_os = "emscripten")),
-    derive(tsify::Tsify),
-    tsify(hashmap_as_object, missing_as_null)
-)]
-pub struct NativeOutputChannelInputsClock {
-    pub kind: NativeOutputChannelInputsClockKind,
-    pub ticks: u64,
+pub enum NativeOutputChannelInputsClock {
+    Fixed { ticks: u64 },
+    Throughput { bytes_per_tick: u64 },
 }
 
 /// Closed NativeOutputChannelInputsGeometry selection.
@@ -381,6 +532,8 @@ pub struct NativeOutputChannelInputs {
     pub stop_ticks: u64,
     pub clock: NativeOutputChannelInputsClock,
     pub geometry: NativeOutputChannelInputsGeometry,
+    #[serde(default)]
+    pub diagnostic_reads: bool,
 }
 
 /// Closed NativeFaceDetectorInputsMode selection.
@@ -392,6 +545,8 @@ pub struct NativeOutputChannelInputs {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub enum NativeFaceDetectorInputsMode {
+    #[serde(rename = "configuration")]
+    Configuration,
     #[serde(rename = "retained_words")]
     RetainedWords,
 }
@@ -448,6 +603,12 @@ pub struct NativePhaseDetectionInputs {
 )]
 pub struct NativeExternalFramesInputs {
     pub period_ticks: u64,
+    /// Focus optics the frames' sharpness follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optics: Option<FocusImagingOptics>,
+    /// Phase-detection source index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase_source: Option<u64>,
 }
 
 /// Declared NativeSdioHostInputs startup inputs and execution limits.
@@ -641,6 +802,33 @@ pub struct NativePowerInputs {
 )]
 pub struct NativeSerialAudioInputs {}
 
+/// Declared companion startup inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeCompanionInputs {}
+
+/// Declared serial-audio-transmitter startup inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeSerialAudioTransmitterInputs {
+    pub ram_bytes: u64,
+    pub max_transfer_bytes: u64,
+    pub ticks_per_byte: u64,
+    pub minimum_ticks: u64,
+}
+
 /// Declared NativeExr2PulseInputs startup inputs and execution limits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -656,6 +844,9 @@ pub struct NativeExr2PulseInputs {
     pub quadrature: bool,
     pub initial_phase: u64,
     pub capture_channel: Option<u64>,
+    /// Channel clock counts per guest tick (1 when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts_per_tick: Option<u64>,
 }
 
 /// Declared NativeFe80ProcessingInputs startup inputs and execution limits.
@@ -683,6 +874,8 @@ pub struct NativeFe80ProcessingInputs {
 pub enum NativeImageInputInputsCommand {
     #[serde(rename = "packed_writes")]
     PackedWrites,
+    #[serde(rename = "packed_words")]
+    PackedWords,
 }
 
 /// Closed NativeImageInputInputsPhaseAck selection.
@@ -694,8 +887,14 @@ pub enum NativeImageInputInputsCommand {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub enum NativeImageInputInputsPhaseAck {
+    #[serde(rename = "disabled")]
+    Disabled,
     #[serde(rename = "inactive")]
     Inactive,
+    #[serde(rename = "enabled")]
+    Enabled,
+    #[serde(rename = "preserve_fields")]
+    PreserveFields,
 }
 
 /// Closed NativeImageInputInputsClockMode selection.
@@ -709,34 +908,27 @@ pub enum NativeImageInputInputsPhaseAck {
 pub enum NativeImageInputInputsClockMode {
     #[serde(rename = "input_enable")]
     InputEnable,
+    #[serde(rename = "register_periods")]
+    RegisterPeriods,
+    #[serde(rename = "source_mask")]
+    SourceMask,
 }
 
-/// Closed NativeImageInputInputsClockSourceKind selection.
+/// What clocks the image input: a periodic timer, or the sensor's frames.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(
     all(target_arch = "wasm32", not(target_os = "emscripten")),
     derive(tsify::Tsify),
     tsify(hashmap_as_object, missing_as_null)
 )]
-pub enum NativeImageInputInputsClockSourceKind {
-    #[serde(rename = "periodic")]
-    Periodic,
-}
-
-/// Declared NativeImageInputInputsClockSource startup inputs and execution limits.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(
-    all(target_arch = "wasm32", not(target_os = "emscripten")),
-    derive(tsify::Tsify),
-    tsify(hashmap_as_object, missing_as_null)
-)]
-pub struct NativeImageInputInputsClockSource {
-    pub kind: NativeImageInputInputsClockSourceKind,
-    pub period_ticks: u64,
-    pub first_delay_ticks: Option<u64>,
+pub enum NativeImageInputInputsClockSource {
+    Periodic {
+        period_ticks: u64,
+        first_delay_ticks: Option<u64>,
+    },
+    Sensor,
 }
 
 /// Declared NativeImageInputInputsClock startup inputs and execution limits.
@@ -753,6 +945,9 @@ pub struct NativeImageInputInputsClock {
     pub source: NativeImageInputInputsClockSource,
     pub secondary: bool,
     pub companion_secondary: bool,
+    /// A phase gate that turns on starts a sensor frame at once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gate_start_edges: bool,
 }
 
 /// Declared NativeImageInputInputs startup inputs and execution limits.
@@ -775,7 +970,7 @@ pub struct NativeImageInputInputs {
     pub sensor_period_ticks: Option<u64>,
     pub raw_dma_ticks: u64,
     pub readback_ticks: u64,
-    pub cfa: Vec<u64>,
+    pub cfa: Option<Vec<u64>>,
 }
 
 /// Declared NativeBlock11000InputsControlModeClearbit0ack startup inputs and execution limits.
@@ -981,6 +1176,8 @@ pub enum NativeScanoutInputsBackdropProfile {
 pub enum NativeScanoutInputsRectangleProfile {
     #[serde(rename = "exr2-signed-ycbcr-rectangle-overlay-unmeasured")]
     Exr2SignedYcbcrRectangleOverlayUnmeasured,
+    #[serde(rename = "xm1-150-declared-luma-rectangle-overlay-unmeasured")]
+    Xm1150DeclaredLumaRectangleOverlayUnmeasured,
 }
 
 /// Declared NativeScanoutInputs startup inputs and execution limits.
@@ -998,7 +1195,8 @@ pub struct NativeScanoutInputs {
     pub matrix: NativeScanoutInputsMatrix,
     pub graphics_profile: NativeScanoutInputsGraphicsProfile,
     pub backdrop_profile: NativeScanoutInputsBackdropProfile,
-    pub rectangle_profile: NativeScanoutInputsRectangleProfile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rectangle_profile: Option<NativeScanoutInputsRectangleProfile>,
     pub max_pixels: u64,
     pub reset_ticks: u64,
 }
@@ -1012,6 +1210,8 @@ pub struct NativeScanoutInputs {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub enum NativeDisplayTimingInputsMode {
+    #[serde(rename = "external")]
+    External,
     #[serde(rename = "configured_clocked")]
     ConfiguredClocked,
 }
@@ -1029,6 +1229,8 @@ pub struct NativeDisplayTimingInputs {
     pub mode: NativeDisplayTimingInputsMode,
     pub frame_ticks: u64,
     pub stop_ticks: u64,
+    #[serde(default)]
+    pub output_hold: bool,
 }
 
 /// Declared NativeFormatterInputs startup inputs and execution limits.
@@ -1123,9 +1325,59 @@ pub struct NativeEncoderInputsPinsItem {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub struct NativeEncoderInputs {
+    /// GPIO pins the encoder drives; empty for an encoder read through ADC levels.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<NativeEncoderInputsPinsItem>,
+    /// ADC channels and their levels, for an encoder read through the ADC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<EncoderOutputs>,
     pub phase_ticks: u64,
     pub rest_phase: u64,
+}
+
+/// One contact or drive pin of a mechanical actuator.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeContactActuatorInputsPin {
+    pub port: u64,
+    pub pin: u64,
+}
+
+/// One detent of a mechanical actuator's travel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeContactActuatorInputsPosition {
+    pub contacts: Vec<bool>,
+    pub drive: u64,
+}
+
+/// Declared contact-actuator startup inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NativeContactActuatorInputs {
+    pub contacts: Vec<NativeContactActuatorInputsPin>,
+    pub drive: Vec<NativeContactActuatorInputsPin>,
+    pub initial_position: u64,
+    pub positions: Vec<NativeContactActuatorInputsPosition>,
+    pub settle_ticks: u64,
 }
 
 /// Control-bus startup model selection.
@@ -1140,7 +1392,7 @@ pub struct NativeEncoderInputs {
 pub struct NativeControlBusInputs {
     pub modes: Vec<u8>,
     pub transfer_ticks: u64,
-    pub profile: NativeControlBusProfile,
+    pub profile: Option<NativeControlBusProfile>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1150,10 +1402,18 @@ pub struct NativeControlBusInputs {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub enum NativeControlBusProfile {
+    #[serde(rename = "endpoint7-and9-virtual-write-ack")]
+    SensorWrite,
     #[serde(rename = "endpoint7-stationary-and9-heartbeat-latched-irq-unmeasured")]
     Primary,
+    #[serde(rename = "declared-register-status-pair-latched-irq-unmeasured")]
+    RegisterStatus,
     #[serde(rename = "usbcharge-disconnected-pwic-startup-tagged")]
     Secondary,
+    #[serde(rename = "declared-bus1-register-replies-unmeasured")]
+    DeclaredRegisterReplies,
+    #[serde(rename = "endpoint7-stationary-z-plus-1g")]
+    StationaryGravity,
 }
 
 /// External raw-NAND scene selection; geometry must match the selected medium.
@@ -1268,8 +1528,10 @@ impl RunNativeDeviceInputs {
                 }
             }
             Self::ImageInput(input) => {
-                if input.cfa.len() != 36
-                    || input.cfa.iter().any(|color| *color > 2)
+                if input
+                    .cfa
+                    .as_ref()
+                    .is_some_and(|cfa| cfa.len() != 36 || cfa.iter().any(|color| *color > 2))
                     || input.raw_dma_ticks == 0
                     || input.readback_ticks == 0
                 {
@@ -1301,4 +1563,71 @@ impl RunNativeDeviceInputs {
         }
         Ok(())
     }
+}
+
+/// Raw ADC codes for one encoder phase channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct EncoderLevels {
+    pub low: u16,
+    pub high: u16,
+}
+
+/// Physical encoder output levels; channel order is high phase bit, low phase bit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum EncoderOutputs {
+    Gpio,
+    Adc {
+        channels: [usize; 2],
+        levels: [EncoderLevels; 2],
+    },
+}
+
+/// Declared contrast facts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "HardwareContrast"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct Contrast {
+    /// Declared kind.
+    pub kind: String,
+    /// Declared luma bits.
+    pub luma_bits: u64,
+}
+
+/// Declared focus imaging optics facts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "HardwareFocusImagingOptics"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct FocusImagingOptics {
+    /// Declared maximum radius.
+    pub maximum_radius: u64,
+    /// Declared pulses per radius.
+    pub pulses_per_radius: u64,
+    /// Declared target position.
+    pub target_position: i64,
 }

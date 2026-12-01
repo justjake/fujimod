@@ -43,6 +43,18 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         ),
     );
     documents.insert(
+        "emulator-camera.generated.schema.json",
+        schema::<fujimod_catalog_run_inputs::CameraDescription>(
+            fujimod_catalog_run_inputs::camera::CAMERA_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
+        "emulator-actions.generated.schema.json",
+        schema::<fujimod_catalog_run_inputs::Actions>(
+            fujimod_catalog_run_inputs::camera::ACTIONS_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
         "emulator-rehearsal.generated.schema.json",
         schema::<fujimod_catalog::rehearsal::Rehearsal>(
             fujimod_catalog::rehearsal::REHEARSAL_SCHEMA_URI,
@@ -52,12 +64,6 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         "catalog-annotations.generated.schema.json",
         schema::<fujimod_catalog::provenance::CatalogAnnotations>(
             fujimod_catalog::provenance::ANNOTATIONS_SCHEMA_URI,
-        ),
-    );
-    documents.insert(
-        "emulator-hardware-inputs.generated.schema.json",
-        schema::<fujimod_catalog_run_inputs::HardwareInputs>(
-            fujimod_catalog_run_inputs::HARDWARE_INPUTS_SCHEMA_URI,
         ),
     );
     documents.insert(
@@ -147,6 +153,18 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         ),
     );
     documents.insert(
+        "application-startup.generated.schema.json",
+        schema::<fujimod_catalog::application_startup::ApplicationStartup>(
+            fujimod_catalog::application_startup::APPLICATION_STARTUP_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
+        "rec-readiness.generated.schema.json",
+        schema::<fujimod_catalog::rec_readiness::RecReadiness>(
+            fujimod_catalog::rec_readiness::REC_READINESS_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
         "ui-scene-names.generated.schema.json",
         schema::<fujimod_catalog::ui_scene_names::UiSceneNames>(
             fujimod_catalog::ui_scene_names::UI_SCENE_NAMES_SCHEMA_URI,
@@ -168,9 +186,8 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         "ip.schema.json",
         schema::<fujimod_catalog::ip::Ip>(fujimod_catalog::ip::IP_SCHEMA_URI),
     );
-    let mut soc = schema::<fujimod_catalog::reference::Soc>(
-        "https://fujimod.com/schemas/soc.schema.json",
-    );
+    let mut soc =
+        schema::<fujimod_catalog::reference::Soc>("https://fujimod.com/schemas/soc.schema.json");
     // A processor document lists no blocks; each block is its own record file.
     if let Some(properties) = soc.get_mut("properties").and_then(Value::as_object_mut) {
         properties.remove("blocks");

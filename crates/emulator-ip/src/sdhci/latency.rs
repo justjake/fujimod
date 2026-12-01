@@ -11,6 +11,7 @@
 //!   on an SDHCI host;
 //! - after a write the card may start internal garbage collection
 //!   (`gc_permille`, `gc_us`): the next data command waits until it ends.
+//!
 //! Ranges are inclusive [min, max] microseconds, drawn uniformly. The model
 //! state (random stream, busy deadline, statistics) is not checkpointed; a
 //! restored run restarts the stream from `seed`.
@@ -228,7 +229,11 @@ mod tests {
         let mut a = Model::new(latency(7)).unwrap();
         let mut b = Model::new(latency(7)).unwrap();
         let mut c = Model::new(latency(8)).unwrap();
-        let steps = |m: &mut Model| (0..32).map(|i| m.step(i * 1000, 17, Some(false), 4, 0, false, false)).collect::<Vec<_>>();
+        let steps = |m: &mut Model| {
+            (0..32)
+                .map(|i| m.step(i * 1000, 17, Some(false), 4, 0, false, false))
+                .collect::<Vec<_>>()
+        };
         let first = steps(&mut a);
         assert_eq!(first, steps(&mut b));
         assert_ne!(first, steps(&mut c));

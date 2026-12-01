@@ -3,11 +3,27 @@
   "schema": 1,
   "releases": [
     {
+      "firmware_id": "gfx100rf-112",
+      "product": "GFX100RF",
+      "version": "1.12",
+      "internal_version": "1.56",
+      "update_sha256": "8d4d9a14fc53eebacac79246adabd7e8f70c5bf3c2c24a754608c56ec08ab1d3",
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx100rf/"
+    },
+    {
       "firmware_id": "gfx100rf-113",
       "product": "GFX100RF",
       "version": "1.13",
       "internal_version": "1.57",
       "update_sha256": "33ad2dc787defdbdac3bb0a95e914407f768b0532f119cfac1e034c18648397f",
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx100rf/"
+    },
+    {
+      "firmware_id": "gfx100rf-114",
+      "product": "GFX100RF",
+      "version": "1.14",
+      "internal_version": "1.59",
+      "update_sha256": "414a5ddec3c858c24e0193f0a1c0e7720b95dc6f7d47422b60030c06a165db84",
       "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx100rf/"
     },
     {
@@ -123,7 +139,14 @@
       "version": "1.31",
       "internal_version": "1.79",
       "update_sha256": "0d48d2ae26ac7ebab9b0e4cac56324807ec1ea8ae30df06b0b9e79066dc0a14a",
-      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x100vi/"
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x100vi/",
+      "boot_rom": {
+        "content": {
+          "size": 65536,
+          "sha256": "41d68e8cf37b5fb6ba14238fe678eb106cf7c471075ec8e71e8d838afab859eb"
+        },
+        "address": 4293918720
+      }
     },
     {
       "firmware_id": "x20-103",
@@ -311,6 +334,14 @@
       "version": "5.30",
       "internal_version": "3.51",
       "update_sha256": "be47168cb075ef726e67cb4bb08175a896047a3b0de2bcb6e65333b22cfcb203",
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-h2/"
+    },
+    {
+      "firmware_id": "xh2-533",
+      "product": "X-H2",
+      "version": "5.33",
+      "internal_version": "3.55",
+      "update_sha256": "6f9d3d86e5a93ffc3666712e31c9bb83cb798bfaec581fa27fc5a21882546d58",
       "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-h2/"
     },
     {

@@ -4,6 +4,7 @@
 //! the update, encoding, load address, size, SHA-256). The update must match the layout's digest,
 //! and every section is hash-checked before it is mapped.
 
+use crate::firmware_file::FirmwareBytes;
 use fujimod_firmware::{Encoding, Mapping};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -50,7 +51,10 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn decode(update: &[u8], section: &Section) -> Result<Region, String> {
-    let size = section.size.or(section.decoded_size).ok_or("section without a size")?;
+    let size = section
+        .size
+        .or(section.decoded_size)
+        .ok_or("section without a size")?;
     let encoding = match section.encoding.as_str() {
         "raw" => Encoding::Raw,
         "method4" => Encoding::Method4,
@@ -66,7 +70,11 @@ fn decode(update: &[u8], section: &Section) -> Result<Region, String> {
     };
     let image = fujimod_firmware::decode(update, std::slice::from_ref(&mapping))
         .map_err(|error| format!("{}: {error}", section.name))?;
-    let unit = image.units.into_iter().next().ok_or("decoder returned no unit")?;
+    let unit = image
+        .units
+        .into_iter()
+        .next()
+        .ok_or("decoder returned no unit")?;
     let sha256 = sha256_hex(&unit.bytes);
     if sha256 != section.sha256 {
         return Err(format!(
@@ -74,7 +82,52 @@ fn decode(update: &[u8], section: &Section) -> Result<Region, String> {
             section.name
         ));
     }
-    Ok(Region { name: section.name.clone(), address: section.address, bytes: unit.bytes, sha256 })
+    Ok(Region {
+        name: section.name.clone(),
+        address: section.address,
+        bytes: unit.bytes,
+        sha256,
+    })
+}
+
+fn decode_sections(update: &[u8], sections: &[&Section]) -> Result<Vec<Region>, String> {
+    sections
+        .iter()
+        .map(|section| decode(update, section))
+        .collect()
+}
+
+fn decode_layout(
+    update: &[u8],
+    layout: &Layout,
+    parallel: bool,
+) -> Result<(Vec<Region>, Vec<Region>), String> {
+    let sections: Vec<_> = layout.sections.iter().chain(&layout.verification).collect();
+    let mut decoded = if parallel
+        && sections.len() > 1
+        && std::thread::available_parallelism().is_ok_and(|count| count.get() > 1)
+    {
+        let (first, second) = sections.split_at(sections.len() / 2);
+        let context = fujimod_perf::capture_context();
+        std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
+                fujimod_perf::run_on_worker(context, || decode_sections(update, second))
+            });
+            let Ok(worker) = worker else {
+                return decode_sections(update, &sections);
+            };
+            let first = decode_sections(update, first);
+            let second = worker.join();
+            // Report the first failing section in catalog order.
+            let mut decoded = first?;
+            decoded.extend(second.map_err(|_| "firmware decode worker panicked")??);
+            Ok(decoded)
+        })?
+    } else {
+        decode_sections(update, &sections)?
+    };
+    let verification = decoded.split_off(layout.sections.len());
+    Ok((decoded, verification))
 }
 
 impl Firmware {
@@ -108,27 +161,41 @@ impl Firmware {
     }
 
     /// Decode `firmware`'s bundled stream layout from `update`.
-    pub fn from_update(firmware: &str, update: Vec<u8>, load_sections: bool) -> Result<Self, String> {
+    pub fn from_update(
+        firmware: &str,
+        update: FirmwareBytes,
+        load_sections: bool,
+    ) -> Result<Self, String> {
+        Self::from_update_with_parallel_decode(firmware, update, load_sections, false)
+    }
+
+    pub(super) fn from_update_with_parallel_decode(
+        firmware: &str,
+        update: FirmwareBytes,
+        load_sections: bool,
+        parallel_decode: bool,
+    ) -> Result<Self, String> {
         let layout: Layout = toml::from_str(super::manifest::bundled(firmware)?.streams)
             .map_err(|error| format!("{firmware} stream layout: {error}"))?;
-        let source_sha256 = sha256_hex(&update);
+        let (update, source_sha256) = update.into_parts();
         if source_sha256 != layout.update_sha256 {
             return Err(format!(
                 "update SHA-256 {source_sha256} is not the {firmware} update ({})",
                 layout.update_sha256
             ));
         }
-        let mut regions = Vec::new();
-        let mut verification_regions = Vec::new();
-        if load_sections {
-            for section in &layout.sections {
-                regions.push(decode(&update, section)?);
-            }
-            for section in &layout.verification {
-                verification_regions.push(decode(&update, section)?);
-            }
-        }
-        Ok(Firmware { id: firmware.to_string(), source_sha256, regions, update, verification_regions })
+        let (regions, verification_regions) = if load_sections {
+            decode_layout(&update, &layout, parallel_decode)?
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        Ok(Firmware {
+            id: firmware.to_string(),
+            source_sha256,
+            regions,
+            update,
+            verification_regions,
+        })
     }
 
     pub fn bytes(&self, address: u64, len: usize) -> Option<&[u8]> {
