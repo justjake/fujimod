@@ -2579,21 +2579,16 @@ impl Board {
                 }
                 // The engine counts each run from zero: account the faulted run
                 // before resuming, and resume with what is left of the budget.
+                // Observers may have accounted part of the run already, so
+                // what is left follows the slice's accounted entries, not the
+                // part of the run accounted here.
                 {
                     let mut s = self.state.borrow_mut();
-                    let consumed = cpu
-                        .instruction_progress()
-                        .unwrap_or(0)
-                        .saturating_sub(s.accounted[core]);
                     s.sync(&**cpu, core)?;
                     s.accounted[core] = 0;
                     s.run_entries[core] = 0;
                     if !blocks {
-                        limit = if native_mprofile {
-                            budget.saturating_sub((s.instructions[core] - entered) as usize)
-                        } else {
-                            limit.saturating_sub(consumed as usize)
-                        };
+                        limit = budget.saturating_sub((s.instructions[core] - entered) as usize);
                         if limit == 0 {
                             result = Ok(fujimod_emulator_cpu::Exit::Stopped);
                             break;
