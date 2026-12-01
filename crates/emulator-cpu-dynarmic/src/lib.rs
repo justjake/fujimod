@@ -2141,6 +2141,16 @@ pub struct Core {
 }
 
 impl Core {
+    fn count_abort_entry(&self, access: Access) {
+        let mut entries = self.exception_entries.get();
+        if access == Access::Fetch {
+            entries.prefetch_abort += 1;
+        } else {
+            entries.data_abort += 1;
+        }
+        self.exception_entries.set(entries);
+    }
+
     pub fn new(model: Model) -> Result<Self, String> {
         Self::new_with_code_tracker(model, CodeTracker::default())
     }
@@ -3422,6 +3432,7 @@ impl Cpu for Core {
                 Err(status) => {
                     armv7a::abort::enter_reported(self, pc, status, Access::Fetch)?;
                     self.shared.clear_reservation()?;
+                    self.count_abort_entry(Access::Fetch);
                     self.shared.notify_exception(arm::Exception::PrefetchAbort);
                     return Ok(Exit::Stopped);
                 }
@@ -3556,6 +3567,7 @@ impl Cpu for Core {
                 armv7a::abort::enter_reported(self, address, status, access)
                     .map_err(|error| format!("ARMv7 abort at {pc:#010x}, {access:?} {address:#010x}, FSR {status:#04x}: {error}"))?;
                 self.shared.clear_reservation()?;
+                self.count_abort_entry(access);
                 self.shared.notify_exception(if access == Access::Fetch {
                     arm::Exception::PrefetchAbort
                 } else {
@@ -4661,6 +4673,7 @@ mod tests {
         cpu.coprocessor(cp(2), Some(0x4000)).unwrap();
         cpu.coprocessor(cp(3), Some(1)).unwrap();
         cpu.coprocessor(cp(1), Some(0x0080_0001)).unwrap();
+        let entries_before = cpu.exception_entries().unwrap();
         assert!(matches!(
             cpu.run(Run {
                 begin: 0x1000,
@@ -4675,6 +4688,52 @@ mod tests {
         assert_eq!(cpu.spsr().unwrap(), 0x1d3);
         assert_eq!(cpu.coprocessor(cp(5), None).unwrap(), 5);
         assert_eq!(cpu.coprocessor(cp(6), None).unwrap(), 0x0200_0000);
+        let entries_after = cpu.exception_entries().unwrap();
+        assert_eq!(entries_after.data_abort, entries_before.data_abort + 1);
+        assert_eq!(entries_after.prefetch_abort, entries_before.prefetch_abort);
+        assert_eq!(cpu.exception_entries().unwrap(), entries_after);
+    }
+
+    #[test]
+    fn an_instruction_fetch_translation_fault_counts_once() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0, 0x8000, 7).unwrap();
+        // Leave the first-level section descriptor for 0x0200_0000 absent.
+        cpu.write_memory(0x4000, &(0x0000_0c02u32).to_le_bytes())
+            .unwrap();
+        let cp = |crn, opc2| arm::Coprocessor {
+            cp: 15,
+            crn,
+            crm: 0,
+            opc1: 0,
+            opc2,
+            secure: 0,
+            wide: false,
+        };
+        cpu.coprocessor(cp(2, 0), Some(0x4000)).unwrap();
+        cpu.coprocessor(cp(3, 0), Some(1)).unwrap();
+        cpu.coprocessor(cp(1, 0), Some(0x0080_0001)).unwrap();
+        let entries_before = cpu.exception_entries().unwrap();
+
+        assert!(matches!(
+            cpu.run(Run {
+                begin: 0x0200_0000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1),
+            })
+            .unwrap(),
+            Exit::Stopped
+        ));
+
+        assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x0c);
+        assert_eq!(cpu.spsr().unwrap(), 0x1d3);
+        assert_eq!(cpu.coprocessor(cp(5, 2), None).unwrap(), 5);
+        assert_eq!(cpu.coprocessor(cp(6, 2), None).unwrap(), 0x0200_0000);
+        let entries_after = cpu.exception_entries().unwrap();
+        assert_eq!(entries_after.prefetch_abort, entries_before.prefetch_abort + 1);
+        assert_eq!(entries_after.data_abort, entries_before.data_abort);
+        assert_eq!(cpu.exception_entries().unwrap(), entries_after);
     }
 
     #[test]
