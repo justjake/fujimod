@@ -4140,7 +4140,15 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-10-9-10-10",
+        "expected_levels": [
+          true,
+          false
+        ],
+        "callback": 13154604
+      }
     },
     {
       "id": "row-72",
@@ -4160,7 +4168,15 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-10-9-10-10",
+        "expected_levels": [
+          true,
+          true
+        ],
+        "callback": 13154460
+      }
     },
     {
       "id": "row-73",
@@ -4180,7 +4196,15 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-10-9-10-10",
+        "expected_levels": [
+          false,
+          true
+        ],
+        "callback": 13154532
+      }
     },
     {
       "id": "row-74",

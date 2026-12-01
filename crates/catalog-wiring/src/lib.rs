@@ -991,6 +991,74 @@ pub fn digital_key(
     }))
 }
 
+/// The GPIO contact levels a switch position's key name holds: one level
+/// per contact of one body connection, which the firmware reads together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ContactPattern {
+    /// `(port, pin, level)` of each contact.
+    pub contacts: Vec<(u8, u8, bool)>,
+}
+
+/// The contact levels a debug key name stands for, when its firmware input
+/// is a conjunction of the GPIO contacts of one connection, such as a focus
+/// mode selector.
+pub fn contact_pattern(
+    selection: &ResolvedSelection,
+    name: &str,
+) -> Result<Option<ContactPattern>, String> {
+    let ids = selection
+        .control_ids
+        .as_ref()
+        .map(|ids| decode::<FirmwareControlIds>(ids, "firmware control IDs"))
+        .transpose()?;
+    let found = ids.iter().flat_map(|ids| &ids.inputs).find_map(|input| {
+        let named = input
+            .debug_key
+            .as_ref()
+            .is_some_and(|key| key.eq_ignore_ascii_case(name))
+            && matches!(input.target, InputTarget::Control { .. });
+        match &input.electrical {
+            Some(ElectricalInput::GpioContacts {
+                connection_id,
+                expected_levels,
+                ..
+            }) if named => Some((connection_id.clone(), expected_levels.clone())),
+            _ => None,
+        }
+    });
+    let Some((connection_id, levels)) = found else {
+        return Ok(None);
+    };
+    let connection = selection
+        .body
+        .connections
+        .iter()
+        .find(|wire| wire.id == connection_id)
+        .ok_or_else(|| format!("{name} reads undeclared connection {connection_id}"))?;
+    let pins: Vec<(u8, u8)> = connection
+        .signals
+        .iter()
+        .filter_map(|signal| match signal {
+            ConnectionSignal::Gpio { port, pin, .. } => Some((*port, *pin)),
+            _ => None,
+        })
+        .collect();
+    if pins.len() != levels.len() {
+        return Err(format!(
+            "{name} expects {} contact levels on {connection_id}, which has {} GPIO contacts",
+            levels.len(),
+            pins.len()
+        ));
+    }
+    Ok(Some(ContactPattern {
+        contacts: pins
+            .into_iter()
+            .zip(levels)
+            .map(|((port, pin), level)| (port, pin, level))
+            .collect(),
+    }))
+}
+
 /// A key read from one ADC channel as a band of samples, with the bands of
 /// every other input on that channel.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1365,6 +1433,24 @@ mod tests {
         // Keys of an ordinary ladder have no shifts.
         let up = super::analog_key(&selection, "UP").unwrap().unwrap();
         assert!(up.shifted.is_empty());
+    }
+
+    #[test]
+    fn xt20_focus_mode_positions_are_contact_patterns_on_bank_10() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        let pattern = |name| {
+            super::contact_pattern(&selection, name)
+                .unwrap()
+                .unwrap()
+                .contacts
+        };
+        assert_eq!(pattern("MF_AF_A"), [(10, 9, true), (10, 10, false)]);
+        assert_eq!(pattern("MF_AF_C"), [(10, 9, true), (10, 10, true)]);
+        assert_eq!(pattern("MF_AF_M"), [(10, 9, false), (10, 10, true)]);
+        assert_eq!(super::contact_pattern(&selection, "UP").unwrap(), None);
     }
 
     #[test]

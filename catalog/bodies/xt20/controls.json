@@ -544,6 +544,9 @@
       "location": "front",
       "manual_page": 78,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-contacts-10-9-10-10"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
