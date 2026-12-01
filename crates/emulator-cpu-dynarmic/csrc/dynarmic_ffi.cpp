@@ -239,10 +239,8 @@ private:
     };
 
     std::optional<std::uint32_t> ReadCheckedCode(VAddr address);
-#if defined(__aarch64__)
     std::optional<Dynarmic::IR::A32RestoringDivision> MatchRestoringDivision(VAddr pc, uint32_t first);
     std::optional<Dynarmic::IR::A32CountedShift> MatchCountedShift(VAddr pc, uint32_t first);
-#endif
     std::optional<PrefetchedCode> prefetched_code;
     bool compiled_multiple_transfer = false;
     bool compiled_thumb_access = false;
@@ -335,7 +333,6 @@ extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t
 constexpr uint32_t exit_before_instruction = 0x01000000;
 constexpr uint32_t max_block_instructions = 24;
 
-#if defined(__aarch64__)
 std::optional<Dynarmic::IR::A32CountedShift> UserCallbacksImpl::MatchCountedShift(VAddr pc, uint32_t first) {
     using Dynarmic::IR::A32CountedShift;
     constexpr uint32_t bytes = A32CountedShift::instruction_count * 4;
@@ -406,7 +403,6 @@ std::optional<Dynarmic::IR::A32RestoringDivision> UserCallbacksImpl::MatchRestor
     return A32RestoringDivision{static_cast<uint8_t>(remainder), static_cast<uint8_t>(divisor),
                                 static_cast<uint8_t>(place), static_cast<uint8_t>(quotient)};
 }
-#endif
 
 bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     prefetched_code.reset();
@@ -515,7 +511,6 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     }
     if (entry) compiled_multiple_transfer = false;
     const auto word = thumb ? std::nullopt : ReadCheckedCode(pc);
-#if defined(__aarch64__)
     if (word && instance->loop_acceleration) {
         if (auto counted_shift = MatchCountedShift(pc, *word)) {
             if (!entry) {
@@ -531,7 +526,6 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
             }
         }
     }
-#endif
     const auto consume_word = [&] {
         if (word) {
             prefetched_code = PrefetchedCode{pc, *word, std::nullopt};

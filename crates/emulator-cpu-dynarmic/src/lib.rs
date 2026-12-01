@@ -3588,7 +3588,7 @@ impl Cpu for Core {
         use fujimod_emulator_cpu::loops::LoopMode;
         let previous = self.loops.mode.replace(mode);
         let enabled = mode == LoopMode::Accelerate;
-        if cfg!(target_arch = "aarch64") && (previous == LoopMode::Accelerate) != enabled {
+        if (previous == LoopMode::Accelerate) != enabled {
             unsafe { ffi::dynarmic_set_native_loop_acceleration(self.inst, enabled) };
         }
         Ok(())
@@ -5729,9 +5729,8 @@ mod tests {
         assert!(skipped_inside_loop);
     }
 
-    #[cfg(target_arch = "aarch64")]
     #[test]
-    fn arm64_shift_count_loop_keeps_exact_budget_and_code_visibility() {
+    fn shift_count_loop_keeps_exact_budget_and_code_visibility() {
         let cpu = Core::new(Model::CortexA7).unwrap();
         cpu.map_zeroed(0x1000, 4096, 7).unwrap();
         for (index, word) in [
@@ -6106,7 +6105,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_arch = "aarch64")]
     #[test]
     fn restoring_division_matches_steps_and_watches_its_back_edge() {
         let code = 0x1000;
