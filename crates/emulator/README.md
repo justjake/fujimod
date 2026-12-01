@@ -5,6 +5,9 @@ and inputs. Native camera startup supports EXR II, X-Processor Pro, XP4, and
 XP5. Unsupported hardware stops execution and remains visible in the JSON
 report.
 
+[XP4-PERFORMANCE.md](XP4-PERFORMANCE.md) has notes on X-T4 emulation speed: profiles,
+the speed changes, and the gate used to keep both CPU backends exact.
+
 ## Build on Linux or macOS
 
 Install the platform's C/C++ development tools (the Xcode Command Line Tools
