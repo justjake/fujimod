@@ -5125,7 +5125,8 @@ mod tests {
                         ..
                     })
                 ));
-                assert_eq!(cpu.instruction_progress(), Some(2));
+                // The failed third load is entered before its read faults.
+                assert_eq!(cpu.instruction_progress(), Some(3));
                 assert_eq!(loaded, 12);
             }
         }
@@ -5358,7 +5359,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(cpu.instruction_progress(), Some(3));
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, 5);
         assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } >> 28, 6);
     }
@@ -5951,7 +5952,7 @@ mod tests {
         assert_eq!(mapped, run(false, 0x2000));
         let unmapped = run(true, 0x4000);
         assert_eq!(unmapped.0.unwrap_err(), "read-unmapped");
-        assert_eq!(unmapped.1, Some(1));
+        assert_eq!(unmapped.1, Some(2));
         assert_eq!(unmapped, run(false, 0x4000));
     }
 
@@ -6030,7 +6031,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(cpu.instruction_progress(), Some(3));
         assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } >> 28, 2);
         cpu.read_memory(ram, &mut output).unwrap();
         assert_eq!(u16::from_le_bytes(output), 0x8002);
