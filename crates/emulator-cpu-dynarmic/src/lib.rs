@@ -456,7 +456,8 @@ struct CoreShared {
     direct_read: UnsafeCell<ffi::DynarmicDirectRead>,
     #[cfg(test)]
     inline_device_reads: Cell<u64>,
-    native_read_window: RefCell<Option<NativeReadWindow>>,
+    native_read_windows: RefCell<[Option<NativeReadWindow>; 32]>,
+    direct_read_slot: Cell<usize>,
     replay_memory: Cell<Option<u32>>,
     /// The core's entry count while a Thumb device access is served inside
     /// a batch: the instructions before it, and itself.
@@ -1956,8 +1957,9 @@ impl CoreShared {
 
     #[inline]
     fn repeat_projected_read(&self, address: u32, elapsed: u64) -> Option<u32> {
-        let mut window = self.native_read_window.borrow_mut();
-        let cached = window.as_mut()?;
+        let slot = (address as usize >> 2) & 31;
+        let mut windows = self.native_read_windows.borrow_mut();
+        let cached = windows[slot].as_mut()?;
         if cached.address != address
             || cached.generation != self.native_generation.get()
             || self.transfer.get().is_some()
@@ -2047,6 +2049,24 @@ impl CoreShared {
         (device.access)(address - device.base, size as u8, output)
     }
 
+    fn flush_direct_read(&self) {
+        let cache = unsafe { &mut *self.direct_read.get() };
+        let inline = cache.count;
+        cache.address = u32::MAX;
+        cache.remaining_floor = u64::MAX;
+        cache.count = 0;
+        if inline != 0 {
+            #[cfg(test)]
+            self.inline_device_reads
+                .set(self.inline_device_reads.get() + inline);
+            self.projected_reads
+                .set(self.projected_reads.get() + inline);
+            if let Some(cached) = self.native_read_windows.borrow_mut()[self.direct_read_slot.get()].as_mut() {
+                cached.additional_reads += inline;
+            }
+        }
+    }
+
     fn project_read(
         &self,
         address: u32,
@@ -2061,7 +2081,7 @@ impl CoreShared {
             .get()
             .checked_add(self.entered_at(elapsed?))?;
         let relative = entries.checked_sub(anchor.entries)?;
-        self.account_read_window();
+        self.flush_direct_read();
         let at = anchor.clock.after(relative).ok()?.now;
         let read = unsafe { project(prepared.offset, 4, at, prepared.callbacks.data) }?;
         if let Some(window) = read.window
@@ -2072,7 +2092,8 @@ impl CoreShared {
                     .budget(anchor.clock.now, anchor.clock.phase, window.before)
             && relative < entry_limit
         {
-            self.native_read_window.replace(Some(NativeReadWindow {
+            let slot = (address as usize >> 2) & 31;
+            let evicted = self.native_read_windows.borrow_mut()[slot].replace(NativeReadWindow {
                 address,
                 generation: page.generation,
                 descriptors: page.descriptors,
@@ -2081,7 +2102,12 @@ impl CoreShared {
                 value: read.value,
                 window,
                 additional_reads: 0,
-            }));
+            });
+            if let Some(old) = evicted
+                && old.additional_reads != 0
+            {
+                unsafe { (old.window.account)(old.window.source, old.additional_reads, old.data) };
+            }
             if cfg!(all(target_arch = "aarch64", target_endian = "little"))
                 && let Some(cache) = self.direct_read_cache(
                     address,
@@ -2092,6 +2118,7 @@ impl CoreShared {
                     entry_limit,
                 )
             {
+                self.direct_read_slot.set(slot);
                 // JIT execution and its callbacks are on this CPU's Rust thread.
                 unsafe { self.direct_read.get().write(cache) };
             }
@@ -2100,22 +2127,15 @@ impl CoreShared {
     }
 
     fn account_read_window(&self) {
-        let cache = unsafe { &mut *self.direct_read.get() };
-        let inline = cache.count;
-        cache.address = u32::MAX;
-        cache.remaining_floor = u64::MAX;
-        cache.count = 0;
-        if inline != 0 {
-            #[cfg(test)]
-            self.inline_device_reads
-                .set(self.inline_device_reads.get() + inline);
-            self.projected_reads
-                .set(self.projected_reads.get() + inline);
-        }
-        if let Some(cached) = self.native_read_window.take() {
-            let count = inline + cached.additional_reads;
-            if count != 0 {
-                unsafe { (cached.window.account)(cached.window.source, count, cached.data) };
+        self.flush_direct_read();
+        let mut windows = self.native_read_windows.borrow_mut();
+        for slot in windows.iter_mut() {
+            if let Some(cached) = slot.take()
+                && cached.additional_reads != 0
+            {
+                unsafe {
+                    (cached.window.account)(cached.window.source, cached.additional_reads, cached.data)
+                };
             }
         }
     }
@@ -2613,7 +2633,8 @@ impl Core {
             direct_read: UnsafeCell::new(ffi::DynarmicDirectRead::DISABLED),
             #[cfg(test)]
             inline_device_reads: Cell::new(0),
-            native_read_window: RefCell::new(None),
+            native_read_windows: RefCell::new([const { None }; 32]),
+            direct_read_slot: Cell::new(0),
             replay_memory: Cell::new(None),
             access_progress: Cell::new(None),
             served_in_batch: Cell::new(false),
