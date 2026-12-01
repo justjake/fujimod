@@ -413,6 +413,7 @@ struct CoreShared {
     batch_memory_control: Cell<Option<ffi::DynarmicMemoryControl>>,
     contexts: RefCell<Vec<TranslationContext>>,
     fault_hooks: RefCell<Vec<FaultHook>>,
+    exception_hooks: RefCell<Vec<(usize, Hook)>>,
     next_hook_id: Cell<usize>,
     observers: RefCell<Vec<(usize, Hook)>>,
     stopped: Cell<bool>,
@@ -722,6 +723,16 @@ impl CoreShared {
             self.observing_entry.set(false);
             if self.stopped.get() {
                 break;
+            }
+        }
+    }
+
+    fn notify_exception(&self, exception: arm::Exception) {
+        // Callbacks may remove themselves or another hook.
+        let hooks = self.exception_hooks.borrow().clone();
+        for (_, hook) in hooks {
+            if let Hook::Exception { callback, data } = hook {
+                unsafe { callback(exception, data) };
             }
         }
     }
@@ -2156,6 +2167,7 @@ impl Core {
             batch_memory_control: Cell::new(None),
             contexts: Default::default(),
             fault_hooks: RefCell::new(Vec::new()),
+            exception_hooks: RefCell::new(Vec::new()),
             next_hook_id: Cell::new(0),
             observers: RefCell::new(Vec::new()),
             stopped: Cell::new(false),
@@ -3234,6 +3246,10 @@ impl Cpu for Core {
                 let mut entries = self.exception_entries.get();
                 entries.irq += 1;
                 self.exception_entries.set(entries);
+                self.shared.notify_exception(arm::Exception::Irq);
+                if self.shared.stopped.get() {
+                    return Ok(Exit::Stopped);
+                }
                 if allow_batch
                     && self.last_progress.get() == 0
                     && !self.shared.device_accessed.get()
@@ -3323,6 +3339,7 @@ impl Cpu for Core {
                 Err(status) => {
                     armv7a::abort::enter_reported(self, pc, status, Access::Fetch)?;
                     self.shared.clear_reservation()?;
+                    self.shared.notify_exception(arm::Exception::PrefetchAbort);
                     return Ok(Exit::Stopped);
                 }
             };
@@ -3382,6 +3399,8 @@ impl Cpu for Core {
                     entries.undefined += 1;
                     self.exception_entries.set(entries);
                     self.last_progress.set(self.last_progress.get() + 1);
+                    self.shared
+                        .notify_exception(arm::Exception::UndefinedInstruction);
                     return Ok(Exit::Stopped);
                 }
                 // The refused instruction was entered, as Unicorn counts it
@@ -3423,6 +3442,11 @@ impl Cpu for Core {
                 armv7a::abort::enter_reported(self, address, status, access)
                     .map_err(|error| format!("ARMv7 abort at {pc:#010x}, {access:?} {address:#010x}, FSR {status:#04x}: {error}"))?;
                 self.shared.clear_reservation()?;
+                self.shared.notify_exception(if access == Access::Fetch {
+                    arm::Exception::PrefetchAbort
+                } else {
+                    arm::Exception::DataAbort
+                });
                 return Ok(Exit::Stopped);
             }
             if let Some(error) = self.shared.fault.take() {
@@ -3608,7 +3632,12 @@ impl Cpu for Core {
     unsafe fn install_hook(&self, hook: Hook) -> Result<HookId, String> {
         let key = self.shared.next_hook_id.get() + 1;
         self.shared.next_hook_id.set(key);
-        if let Hook::Fault { callback, data } = hook {
+        if matches!(hook, Hook::Exception { .. }) && self.model == Model::CortexM4 {
+            return Err("Dynarmic Cortex-M4 does not support architectural exception hooks".into());
+        }
+        if matches!(hook, Hook::Exception { .. }) {
+            self.shared.exception_hooks.borrow_mut().push((key, hook));
+        } else if let Hook::Fault { callback, data } = hook {
             self.shared.fault_hooks.borrow_mut().push(FaultHook {
                 id: key,
                 callback,
@@ -3630,6 +3659,10 @@ impl Cpu for Core {
         if hook.owner == self.identity {
             self.shared
                 .observers
+                .borrow_mut()
+                .retain(|(id, _)| *id != hook.key);
+            self.shared
+                .exception_hooks
                 .borrow_mut()
                 .retain(|(id, _)| *id != hook.key);
             self.shared.watched.replace(None);
@@ -5455,6 +5488,70 @@ mod tests {
                 assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } & 0x9f, 0x92);
             }
         }
+    }
+
+    #[test]
+    fn architectural_exception_hook_observes_irq_entry_without_watching_instructions() {
+        struct Probe {
+            cpu: *const Core,
+            hook: Cell<Option<HookId>>,
+            seen: RefCell<Vec<(arm::Exception, u32, u32, u32, u32)>>,
+        }
+        unsafe fn entered(exception: arm::Exception, data: *mut c_void) {
+            let probe = unsafe { &*data.cast::<Probe>() };
+            let cpu = unsafe { &*probe.cpu };
+            let mut spsr = [0; 4];
+            cpu.read_register(arm::SPSR, &mut spsr).unwrap();
+            probe.seen.borrow_mut().push((
+                exception,
+                cpu.reg(15),
+                cpu.reg(14),
+                cpu.cpsr(),
+                u32::from_le_bytes(spsr),
+            ));
+            // Removing a hook from its callback must not hold a borrow across
+            // callback invocation or invalidate instruction observers.
+            cpu.remove_hook(probe.hook.get().unwrap()).unwrap();
+        }
+
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0, 4096, 7).unwrap();
+        cpu.write_memory(0x18, &0xe3a0_0007u32.to_le_bytes())
+            .unwrap(); // mov r0, #7
+        cpu.write_memory(0x1c, &0xe280_0001u32.to_le_bytes())
+            .unwrap(); // add r0, r0, #1
+        let probe = Probe {
+            cpu: &cpu,
+            hook: Cell::new(None),
+            seen: RefCell::new(Vec::new()),
+        };
+        let hook = unsafe {
+            cpu.install_hook(Hook::Exception {
+                callback: entered,
+                data: (&probe as *const Probe).cast_mut().cast(),
+            })
+        }
+        .unwrap();
+        probe.hook.set(Some(hook));
+
+        assert_eq!(cpu.shared.watched_pcs().unwrap().as_ref(), &[]);
+        cpu.set_loop_window(true).unwrap();
+        cpu.set_cpsr(0x13).unwrap();
+        cpu.set_interrupt(Interrupt::Irq, true).unwrap();
+        cpu.run(Run {
+            begin: 0x100,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(2),
+        })
+        .unwrap();
+
+        assert_eq!(
+            probe.seen.borrow().as_slice(),
+            &[(arm::Exception::Irq, 0x18, 0x104, 0x193, 0x13)]
+        );
+        assert!(cpu.shared.exception_hooks.borrow().is_empty());
+        assert_eq!(cpu.reg(0), 8);
     }
 
     #[test]
