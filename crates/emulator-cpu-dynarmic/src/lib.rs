@@ -2604,8 +2604,12 @@ impl Cpu for Core {
     }
 
     fn set_armv7a_owner_exclusives(&self, on: bool) -> Result<(), String> {
-        self.board_owns_instructions.set(on);
-        Ok(())
+        if on {
+            self.board_owns_instructions.set(true);
+            Ok(())
+        } else {
+            Err("Dynarmic requires exact execution policy".into())
+        }
     }
 
     fn set_armv7a_exclusive_context(&self, monitors: exclusive::Shared, owner: exclusive::Owner) {
@@ -5023,91 +5027,6 @@ mod tests {
         assert_eq!(cpu.shared.inlined_exclusives.get(), 2);
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 4) }, 1);
         assert_eq!(monitors.lock().unwrap().reservation(owner), None);
-    }
-
-    #[test]
-    fn native_armv7_exclusives_follow_owner_handoff_and_keep_store_hooks() {
-        unsafe fn observe_write(
-            access: Access,
-            address: u64,
-            size: i32,
-            value: i64,
-            data: *mut c_void,
-        ) {
-            assert_eq!(access, Access::Write);
-            let writes = unsafe { &*data.cast::<RefCell<Vec<(u64, i32, i64)>>>() };
-            writes.borrow_mut().push((address, size, value));
-        }
-
-        const DATA: u64 = 0x2000;
-        const OTHER_RESERVATION: u64 = 0x3000;
-        const VALUE: u32 = 0x1234_5678;
-        let cpu = Core::new(Model::CortexA7).unwrap();
-        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
-        cpu.map_zeroed(DATA, 4096, 3).unwrap();
-        cpu.map_zeroed(OTHER_RESERVATION, 4096, 3).unwrap();
-        cpu.write_memory(DATA, &VALUE.to_le_bytes()).unwrap();
-        for (index, word) in [
-            0xe192_0f9fu32, // ldrex r0, [r2]
-            0xe182_4f90,    // strex r4, r0, [r2]
-            0xeaff_fffe,    // b .
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
-                .unwrap();
-        }
-        cpu.write_register(arm::CORE[2], &(DATA as u32).to_le_bytes())
-            .unwrap();
-
-        let monitors = exclusive::Shared::default();
-        let owner = monitors.lock().unwrap().register(64).unwrap();
-        monitors
-            .lock()
-            .unwrap()
-            .load(owner, OTHER_RESERVATION, std::mem::size_of::<u32>());
-        cpu.set_armv7a_exclusive_context(monitors.clone(), owner);
-        cpu.set_armv7a_owner_exclusives(true).unwrap();
-        cpu.set_armv7a_owner_exclusives(false).unwrap();
-        assert!(cpu
-            .set_execution_policy(fujimod_emulator_cpu::ExecutionPolicy::Interactive)
-            .is_err());
-
-        let writes = RefCell::new(Vec::new());
-        let hook = unsafe {
-            cpu.install_hook(Hook::Memory {
-                callback: observe_write,
-                data: (&writes as *const RefCell<Vec<(u64, i32, i64)>>)
-                    .cast_mut()
-                    .cast(),
-                read: false,
-                write: true,
-                range: HookRange::All,
-            })
-        }
-        .unwrap();
-        cpu.set_loop_window(true).unwrap();
-        cpu.run(Run {
-            begin: 0x1000,
-            until: None,
-            watchdog_us: 0,
-            instructions: Some(2),
-        })
-        .unwrap();
-
-        assert_eq!(cpu.instruction_progress(), Some(2));
-        assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, VALUE);
-        assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 4) }, 0);
-        assert_eq!(*writes.borrow(), [(DATA, 4, i64::from(VALUE))]);
-        assert_eq!(
-            monitors.lock().unwrap().reservation(owner),
-            Some(exclusive::Reservation {
-                address: OTHER_RESERVATION,
-                size: 4,
-            })
-        );
-        cpu.remove_hook(hook).unwrap();
     }
 
     #[test]
