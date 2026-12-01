@@ -6244,7 +6244,7 @@ mod tests {
         let cpacr = cp15(1, 0, 2);
         let scr = cp15(1, 1, 0);
         let nsacr = cp15(1, 1, 2);
-        let run_one = |address| {
+        let run_one = |address: u64| {
             cpu.set_loop_window(true).unwrap();
             cpu.run(Run {
                 begin: address,
@@ -6257,7 +6257,7 @@ mod tests {
             run_one(0x1000).unwrap();
             cpu.reg(1)
         };
-        let guest_write = |value| {
+        let guest_write = |value: u32| {
             cpu.write_register(arm::CORE[0], &value.to_le_bytes())
                 .unwrap();
             run_one(0x1004).unwrap();
