@@ -21,7 +21,9 @@ own ``origin`` copy, each commit not on ``origin/main`` is replayed onto it
 with ``git merge-tree`` (nothing touches the working tree until every commit
 applies), the working tree moves to the result carrying uncommitted edits the
 same three-way way, and the branch is pushed with ``--force-with-lease``. A
-commit that does not apply cleanly stops the rebase with nothing changed.
+commit that does not apply cleanly stops the rebase with nothing changed. Commits
+of a base that was itself rebased since the topic forked from it are left
+behind, found through the base's remote-tracking reflog as ``git rebase`` does.
 
 ``--install-service`` installs a macOS launchd agent that runs the sync every
 ``--interval`` seconds; a run with origin unchanged costs one ``ls-remote``.
@@ -542,9 +544,26 @@ def rebase(
         if onto is None:
             raise Failure(f"origin has no {base}")
         current = repository.output("rev-parse", "HEAD")
+        # A base rewritten since the topic forked from it (itself rebased)
+        # leaves its old commits under the topic. The remote-tracking ref's
+        # reflog still names the commit the topic forked from, as
+        # `git rebase` finds it; everything up to it belongs to the base.
+        fork = repository.git(
+            "merge-base",
+            "--fork-point",
+            f"refs/remotes/origin/{base}",
+            current,
+            check=False,
+        ).stdout.strip()
+        excluded = [f"^{fork}"] if fork else []
         commits = repository.output(
-            "rev-list", "--reverse", "--topo-order", f"{onto}..{current}"
+            "rev-list", "--reverse", "--topo-order", f"{onto}..{current}", *excluded
         ).split()
+        old_base = (
+            int(repository.output("rev-list", "--count", f"{onto}..{fork}"))
+            if fork
+            else 0
+        )
         # A commit whose patch already landed under another ID, such as a
         # stacked base merged by rebase, is dropped before replaying: replaying
         # an early commit of a landed series onto its final state conflicts.
@@ -565,7 +584,7 @@ def rebase(
                 pin_maps,
                 commits_mapped,
             )
-            dropped += sum(commit in landed for commit in commits)
+            dropped += sum(commit in landed for commit in commits) + old_base
             moved = advance(repository, ref, current, head)
         if pushed_before == head:
             return Rebased(head, kept, False, moved, dropped, commits_mapped)
