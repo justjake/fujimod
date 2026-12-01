@@ -130,7 +130,8 @@ closed model variants, ordered nodes, windows, dependencies, boot eligibility,
 and typed endpoint parameters; the board's `native_device_inputs` hold each
 node's startup values. A firmware record says how the firmware starts
 (`start`) and, for a body of unknown DRAM capacity, the address space its
-memory plan reaches (`dram_address_space`). Firmware `layouts` retain
+memory plan reaches (`dram_address_space`), with `bus_limit_bytes` when the
+plan places bus-master buffers in DRAM above what the processors map. Firmware `layouts` retain
 qualified boot plans, immutable table identities, and persistent record
 formats. Reusable persistent asset/placement
 types are shared rather than declaring types for individual named assets.

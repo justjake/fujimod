@@ -279,6 +279,9 @@ impl Catalog {
             .or_else(|| self.body["dram_bytes"].as_u64())
             .ok_or("neither the body nor the firmware declares a DRAM size")?;
         out.insert("ram_size".into(), json!(ram));
+        if let Some(bus) = self.firmware["dram_address_space"]["bus_limit_bytes"].as_u64() {
+            out.insert("bus_dram_limit".into(), json!(bus));
+        }
         let mut labels = self.firmware["installation"]["entry_labels"]
             .as_object()
             .into_iter()
@@ -1382,6 +1385,20 @@ mod tests {
         let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
         let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
         assert!(fields.contains_key("countdown_dials") && !fields.contains_key("adc_dials"));
+    }
+
+    /// The X-T4 2.12 memory plan's FINE+RAW buffers lie above its 0xf0000000
+    /// processor DRAM space, so its bus masters reach DRAM to 4 GiB; the X-T3
+    /// declares no such buffers.
+    #[test]
+    fn xt4_bus_masters_reach_dram_above_the_processor_space() {
+        let xt4 = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let fields = Catalog::new(&xt4).unwrap().body_fields().unwrap();
+        assert_eq!(fields["ram_size"], json!(0xf000_0000u64));
+        assert_eq!(fields["bus_dram_limit"], json!(0x1_0000_0000u64));
+        let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
+        assert!(!fields.contains_key("bus_dram_limit"));
     }
 
     #[test]

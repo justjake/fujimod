@@ -6409,6 +6409,7 @@ type RunCpuBackend = Literal["unicorn", "dynarmic"]
 
 class RunDramAddressSpace(TypedDict, total=False):
     basis: Required[str]
+    bus_limit_bytes: NotRequired[int | None]
     limit_bytes: Required[int]
 
 

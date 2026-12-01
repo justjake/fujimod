@@ -122,6 +122,9 @@ pub fn build_with_spi_inputs(
             }
         };
     let cache_sizes = definition.cache_sizes;
+    let bus_dram = definition
+        .bus_dram_limit
+        .map(|limit| (definition.ram_size as u64, limit));
     let coherence = definition.coherent_ranges.take();
     let dials = definition
         .countdown_dials
@@ -185,6 +188,42 @@ pub fn build_with_spi_inputs(
         ));
     }
     windows.extend(fixed);
+    // DRAM the bus masters address above the processors' DRAM space, where
+    // the physical map holds no device or memory. No processor maps it. One
+    // backing holds every span; it sits above the bus limit, so it does not
+    // alias the on-chip memories that share these bus addresses.
+    let bus_spans = match bus_dram {
+        Some((start, limit)) => {
+            let occupied: Vec<(u64, u64)> = graph
+                .ram
+                .iter()
+                .map(|ram| (ram.base, ram.base + ram.size as u64))
+                .chain(windows.iter().copied())
+                .collect();
+            let spans = bus_dram_spans(start, limit, &occupied)?;
+            let mut physical = limit;
+            for &(address, end) in &spans {
+                let size =
+                    usize::try_from(end - address).map_err(|_| "XP4 bus DRAM exceeds the host")?;
+                graph
+                    .dma_mappings
+                    .push(fujimod_emulator::board::memory::BusMapping {
+                        address,
+                        physical,
+                        size,
+                        permissions: 3,
+                    });
+                physical += size as u64;
+            }
+            if physical > limit {
+                let size = usize::try_from(physical - limit)
+                    .map_err(|_| "XP4 bus DRAM exceeds the host")?;
+                graph.ram.push(factory::Ram { base: limit, size });
+            }
+            spans
+        }
+        None => Vec::new(),
+    };
     if device_space == DeviceSpace::Undeclared && mode == Mode::Discovery {
         // Every page outside memory and the declared windows is hardware the
         // discovery bus has yet to learn.
@@ -193,6 +232,7 @@ pub fn build_with_spi_inputs(
             .iter()
             .map(|ram| (ram.base, ram.base + ram.size as u64))
             .chain(windows.iter().copied())
+            .chain(bus_spans.iter().copied())
             .map(|(lo, hi)| (lo & !0xfff, (hi + 0xfff) & !0xfff))
             .collect();
         used.sort_unstable();
@@ -392,6 +432,35 @@ pub fn from_definition_with_spi_inputs(
         DeviceSpace::Undeclared,
         spi_inputs,
     )
+}
+
+/// The whole pages of `[start, limit)` outside every `occupied` range, in
+/// address order.
+fn bus_dram_spans(
+    start: u64,
+    limit: u64,
+    occupied: &[(u64, u64)],
+) -> Result<Vec<(u64, u64)>, String> {
+    if limit <= start || !start.is_multiple_of(0x1000) || !limit.is_multiple_of(0x1000) {
+        return Err(format!(
+            "XP4 bus DRAM limit {limit:#x} must be page-aligned and above the DRAM size {start:#x}"
+        ));
+    }
+    let mut taken: Vec<(u64, u64)> = occupied
+        .iter()
+        .filter(|&&(lo, hi)| lo < limit && start < hi)
+        .map(|&(lo, hi)| (lo & !0xfff, hi.saturating_add(0xfff) & !0xfff))
+        .collect();
+    taken.sort_unstable();
+    let mut spans = Vec::new();
+    let mut next = start;
+    for (lo, hi) in taken.into_iter().chain([(limit, limit)]) {
+        if next < lo.min(limit) {
+            spans.push((next, lo.min(limit)));
+        }
+        next = next.max(hi);
+    }
+    Ok(spans)
 }
 
 /// Whether the board's processor blocks are declared. A bare definition
@@ -850,6 +919,40 @@ pub fn turn_adc_dial(session: &mut Session, index: usize, edges: i32) -> Result<
 mod tests {
     use super::*;
     use fujimod_emulator_devices::test_host::{TestHost, write};
+
+    /// The X-T4's DRAM above its 0xf0000000 processor space reaches the bus
+    /// around the flash window, the device pages and the on-chip memories;
+    /// partly covered pages stay with the device.
+    #[test]
+    fn bus_dram_spans_skip_every_device_and_memory_page() {
+        let occupied = [
+            (0, 0xf000_0000),
+            (0xf000_0000, 0xf800_0000),
+            (0xfa00_0010, 0xfa00_0020),
+            (0xff50_0000, 0xff50_5000),
+            (0xffff_1000, 0xffff_3000),
+            (0x1_2000_0000, 0x1_3000_0000),
+        ];
+        let spans = bus_dram_spans(0xf000_0000, 0x1_0000_0000, &occupied).unwrap();
+        assert_eq!(
+            spans,
+            [
+                (0xf800_0000, 0xfa00_0000),
+                (0xfa00_1000, 0xff50_0000),
+                (0xff50_5000, 0xffff_1000),
+                (0xffff_3000, 0x1_0000_0000),
+            ]
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|&(lo, hi)| lo <= 0xfc1f_6000 && 0xfdac_2000 <= hi)
+        );
+        assert_eq!(bus_dram_spans(0x1000, 0x8000, &[(0, 0x10000)]).unwrap(), []);
+        for (start, limit) in [(0x2000, 0x2000), (0x2000, 0x1000), (0x2000, 0x3004)] {
+            assert!(bus_dram_spans(start, limit, &[]).is_err());
+        }
+    }
 
     #[test]
     fn interval_count_read_without_advance_preserves_state_until_expiry() {
