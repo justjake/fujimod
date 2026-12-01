@@ -5958,6 +5958,9 @@ mod tests {
         assert_eq!(u32::from_le_bytes(r2), 0xdead_beef);
         cpu.read_register(arm::PC, &mut pc).unwrap();
         assert_eq!(u32::from_le_bytes(pc), 0x1010);
+        // The following host-rounding comparison requires guest CP10/CP11
+        // access, so declare that permission explicitly.
+        cpu.coprocessor(cpacr, Some(0x0050_0000)).unwrap();
 
         #[cfg(target_arch = "aarch64")]
         {
