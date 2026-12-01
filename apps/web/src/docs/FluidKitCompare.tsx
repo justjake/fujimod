@@ -313,6 +313,7 @@ function Playground() {
                       caseId={current().id}
                       steps={current().steps}
                       speed={speed()}
+                      allowedActionIds={previewFor(item.component, item.preview)?.actions ?? []}
                       frame={() => frame}
                     />
                   )}
