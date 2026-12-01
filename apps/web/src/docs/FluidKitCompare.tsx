@@ -134,7 +134,7 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
                           when={section.tiles}
                           fallback={
                             <>
-                              <FocalUIPreview preview={found()} title={example.title} />
+                              <FocalUIPreview preview={found()} title={example.title} sourceTabs={example.sourceTabs} />
                               <Show when={example.caseId}>
                                 {(caseId) => (
                                   <a href={fluidKitUpstream + '/playground/#' + caseId()}>

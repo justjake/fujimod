@@ -752,6 +752,16 @@ try {
       await touchPage.touchscreen.tap(4, 4);
       await touchPage.locator('.catalog-card.on').waitFor({ state: 'detached' });
       if (sdk) {
+        await touchPage.goto(base + '/docs/fluid-kit/text/#a-total');
+        const total = touchPage.locator('#a-total figure');
+        const original = await total.locator('iframe').elementHandle();
+        assert.ok(original);
+        await total.getByRole('tab', { name: 'Svelte', exact: true }).click();
+        assert.match(await total.locator('.sdk-preview-source code').innerText(), /from "torph\/svelte"/);
+        assert.equal(await total.locator('iframe').isVisible(), false);
+        await total.getByRole('tab', { name: 'Preview', exact: true }).click();
+        assert.ok(await total.locator('iframe').evaluate((frame, previous) => frame === previous, original));
+        await original.dispose();
         await touchPage.goto(base + fluidKitPlayground + '#layout-pill');
         const layoutCase = touchPage.locator('#layout-pill iframe');
         await layoutCase.scrollIntoViewIfNeeded();

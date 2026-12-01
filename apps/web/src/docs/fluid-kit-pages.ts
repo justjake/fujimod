@@ -1,10 +1,12 @@
-import { fluidKitGuideCopy } from './fluid-kit-guide-copy.generated.ts';
+import type { PreviewSourceTab } from './FocalUIPreview';
+import { fluidKitExampleSources, fluidKitGuideCopy } from './fluid-kit-guide-copy.generated.ts';
 
 export const fluidKitRoot = '/docs/fluid-kit/';
 export const fluidKitPlayground = fluidKitRoot + 'playground/';
 export const fluidKitUpstream = 'https://fluidkit.mogilnikov.dev';
 
 type Example = {
+  sourceTabs?: readonly PreviewSourceTab[];
   caseId: string | undefined;
   title: string;
   component: string;
@@ -33,8 +35,10 @@ const example = (
   title: string,
   component: string,
   preview: string,
+  sourceTabs?: readonly PreviewSourceTab[],
 ): Example => ({
   caseId,
+  sourceTabs,
   title,
   component,
   preview,
@@ -267,18 +271,21 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
             'Plain Focal surface',
             'fluid-morph',
             'a-button-unfolding-into-a-panel',
+            fluidKitExampleSources.morph.plain,
           ),
           example(
             undefined,
             'From solid to glass',
             'fluid-morph',
             'a-solid-pill-opening-into-glass',
+            fluidKitExampleSources.morph.glassify,
           ),
           example(
             undefined,
             'Share from a glass toolbar',
             'fluid-morph',
             'share-from-a-glass-toolbar',
+            fluidKitExampleSources.morph.group,
           ),
           example('morph-corner', 'Corner menu', 'fluid-morph', 'corner-menu'),
           example('morph-upward', 'Upward', 'fluid-morph', 'upward'),
@@ -322,6 +329,7 @@ In the Sort menu, the icon moves into the heading and the selected label moves i
             'Capsule with a label',
             'fluid-morph',
             'a-sort-pill-moving-into-its-menu',
+            fluidKitExampleSources.morph.match,
           ),
         ],
       },
@@ -330,7 +338,7 @@ In the Sort menu, the icon moves into the heading and the selected label moves i
         title: 'More than two states',
         content:
           'Any state can open any other. The tabs jump directly between Button, Bar, and Card. Play is shared across all three states. The artwork and title are shared between the bar and card.',
-        examples: [example(undefined, 'Player', 'fluid-morph', 'a-player-in-three-states')],
+        examples: [example(undefined, 'Player', 'fluid-morph', 'a-player-in-three-states', fluidKitExampleSources.morph.steps)],
       },
       {
         id: 'options',
@@ -452,12 +460,14 @@ Set \`vertical\` for a menu. Each row fits the track width, and \`height\` sets 
             'Menu: separator and disabled',
             'fluid-indicator',
             'a-menu-with-a-moving-highlight',
+            fluidKitExampleSources.indicator.menu,
           ),
           example(
             'indicator-tabs',
             'Tabs',
             'fluid-indicator',
             'segmented-tabs-with-a-moving-thumb',
+            fluidKitExampleSources.indicator.tabs,
           ),
           example('indicator-grow', 'A tab that grows', 'fluid-indicator', 'a-tab-that-grows'),
           example(
@@ -595,20 +605,22 @@ FOCAL_FLUID_DRAG("sheet", .snaps = snaps, .snap_count = 3, .initial = 1,
           example('drag-switch', 'Switch', 'fluid-drag', 'wi-fi-switch'),
           example('drag-sheet', 'Sheet with a list', 'fluid-drag', 'a-sheet-with-a-list-inside'),
           example('drag-nested', 'Nested handles', 'fluid-drag', 'slider-inside-a-draggable-card'),
-          example(undefined, 'Swipe actions', 'fluid-drag', 'mail-actions-revealed-by-a-swipe'),
-          example(undefined, 'Switches', 'fluid-drag', 'switches-that-follow-the-finger'),
-          example(undefined, 'A slider', 'fluid-drag', 'sliders-with-glass-thumbs'),
+          example(undefined, 'Swipe actions', 'fluid-drag', 'mail-actions-revealed-by-a-swipe', fluidKitExampleSources.drag.swipe),
+          example(undefined, 'Switches', 'fluid-drag', 'switches-that-follow-the-finger', fluidKitExampleSources.drag.switch),
+          example(undefined, 'A slider', 'fluid-drag', 'sliders-with-glass-thumbs', fluidKitExampleSources.drag.slider),
           example(
             undefined,
             'Picture in picture',
             'fluid-drag',
             'picture-in-picture-that-snaps-to-corners',
+            fluidKitExampleSources.drag.pip,
           ),
           example(
             undefined,
             'A sheet between snap points',
             'fluid-drag',
             'a-sheet-dragged-between-its-snap-points',
+            fluidKitExampleSources.drag.sheet,
           ),
           example(undefined, 'Drag by the handle', 'fluid-drag', 'a-card-dragged-by-its-grabber'),
         ],
@@ -744,7 +756,7 @@ Hold the target and slide onto an action, or release on the target and tap an ac
           example('lift-above', 'Menu above', 'fluid-lift', 'menu-above'),
           example('lift-edges', 'At the edges', 'fluid-lift', 'at-the-edges'),
           example('lift-tall', 'Moved up for its menu', 'fluid-lift', 'moved-up-for-its-menu'),
-          example('lift-message', 'A message', 'fluid-lift', 'a-message-lifted-with-reactions'),
+          example('lift-message', 'A message', 'fluid-lift', 'a-message-lifted-with-reactions', fluidKitExampleSources.lift.message),
           example('lift-preview', 'A bigger preview', 'fluid-lift', 'a-bigger-preview'),
           example('lift-keys', 'From the keyboard', 'fluid-lift', 'from-the-keyboard'),
           example(
@@ -761,8 +773,8 @@ Hold the target and slide onto an action, or release on the target and tap an ac
             'fluid-lift',
             'a-row-lifted-from-a-scrolling-list',
           ),
-          example(undefined, 'Photos', 'fluid-lift', 'photos-lifted-from-a-grid'),
-          example(undefined, 'An app icon', 'fluid-lift', 'an-app-icon-opening-its-menu'),
+          example(undefined, 'Photos', 'fluid-lift', 'photos-lifted-from-a-grid', fluidKitExampleSources.lift.photos),
+          example(undefined, 'An app icon', 'fluid-lift', 'an-app-icon-opening-its-menu', fluidKitExampleSources.lift.icon),
         ],
       },
       {
@@ -885,6 +897,7 @@ When state changes, pass the new keys in the next layout pass. Give an item a \`
             'Sections that open',
             'fluid-layout',
             'sections-opening-in-place',
+            fluidKitExampleSources.layout.settings,
           ),
           example('layout-grid', 'Grid filtered', 'fluid-layout', 'grid-filtered'),
           example('layout-pill', 'A label that grows', 'fluid-layout', 'a-pill-that-changes-width'),
@@ -896,8 +909,8 @@ When state changes, pass the new keys in the next layout pass. Give an item a \`
           ),
           example('layout-glass', 'Glass group', 'fluid-layout', 'glass-toolbar-in-layout'),
           example('layout-bench', 'Over five hundred rows', 'fluid-layout', 'layout-frame-timing'),
-          example(undefined, 'Reminders', 'fluid-layout', 'list-rows-settling-into-place'),
-          example(undefined, 'Photos', 'fluid-layout', 'a-grid-filtered-by-color'),
+          example(undefined, 'Reminders', 'fluid-layout', 'list-rows-settling-into-place', fluidKitExampleSources.layout.list),
+          example(undefined, 'Photos', 'fluid-layout', 'a-grid-filtered-by-color', fluidKitExampleSources.layout.grid),
         ],
       },
       {
@@ -1154,9 +1167,9 @@ Keep the label ID stable and pass the new text on the next layout. Shared charac
         id: 'examples',
         title: 'Examples',
         examples: [
-          example(undefined, 'On glass', 'fluid-text', 'on-glass'),
-          example(undefined, 'Tabs with counts', 'fluid-text', 'tabs-with-counts'),
-          example(undefined, 'A total', 'fluid-text', 'a-total'),
+          example(undefined, 'On glass', 'fluid-text', 'on-glass', fluidKitExampleSources.text.buttons),
+          example(undefined, 'Tabs with counts', 'fluid-text', 'tabs-with-counts', fluidKitExampleSources.text.tabs),
+          example(undefined, 'A total', 'fluid-text', 'a-total', fluidKitExampleSources.text.cart),
         ],
       },
       {

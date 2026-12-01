@@ -211,12 +211,14 @@
 
 .sdk-preview-toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
 }
 
 .sdk-preview-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
 }
 
@@ -252,6 +254,10 @@
 .sdk-preview-title {
   margin: 0 0 12px;
   font-size: 17px;
+}
+
+.sdk-preview-stage[hidden] {
+  display: none;
 }
 
 .sdk-preview-stage {
