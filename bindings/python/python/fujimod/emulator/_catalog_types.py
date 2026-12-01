@@ -5975,6 +5975,7 @@ class ResetResultQuery(TypedDict, total=False):
 class ResetRtc(TypedDict, total=False):
     commit_value: Required[int]
     control: Required[int]
+    idempotent_retained_commit: NotRequired[bool]
     initial_control: Required[int]
     initial_seconds: Required[int]
     read_high: Required[int]
@@ -5982,6 +5983,7 @@ class ResetRtc(TypedDict, total=False):
     retained_valid_mask: Required[int]
     stage_high: Required[int]
     stage_low: Required[int]
+    stage_readback: NotRequired[bool]
     strobe: Required[ResetStrobe]
     ticks_per_second: Required[int]
     valid_mask: Required[int]
