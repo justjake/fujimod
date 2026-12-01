@@ -5552,7 +5552,7 @@ mod tests {
         }
         .unwrap();
         probe.hook.set(Some(hook));
-        let later_calls = Cell::new(0);
+        let later_calls = Cell::<u32>::new(0);
         let later_hook = unsafe {
             cpu.install_hook(Hook::Exception {
                 callback: removed,
