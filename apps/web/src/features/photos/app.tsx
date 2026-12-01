@@ -16,7 +16,6 @@ function Choice<T extends string | number>(props: {
   value: T;
   set: (value: T) => void;
   label: (value: T) => string;
-  swatch?: (value: T) => string;
 }) {
   return (
     <div class="flex flex-wrap gap-[6px]">
@@ -32,9 +31,6 @@ function Choice<T extends string | number>(props: {
             }
             onClick={() => props.set(option)}
           >
-            {props.swatch && (
-              <span class="size-[16px] rounded-full" style={{ background: props.swatch(option) }} />
-            )}
             {props.label(option)}
           </button>
         )}
@@ -89,13 +85,26 @@ export function PhotosApp() {
           }}
           label={(id) => THEMES[id].name}
         />
-        <Choice
-          options={SWATCHES.map((_, i) => i)}
-          value={accent()}
-          set={setAccent}
-          label={() => ''}
-          swatch={(i) => SWATCHES[i]}
-        />
+        <div class="flex flex-wrap items-center gap-[8px]">
+          <span class="mr-[4px] text-[14px] font-semibold tracking-[0.08em] text-[#aaa]">
+            PLAY COLOR
+          </span>
+          <For each={SWATCHES}>
+            {(color, i) => (
+              <button
+                type="button"
+                aria-label={`PLAY COLOR ${i() + 1}`}
+                aria-pressed={accent() === i() ? 'true' : 'false'}
+                class="size-[28px] rounded-full"
+                style={{
+                  background: color,
+                  'box-shadow': accent() === i() ? '0 0 0 2px #000, 0 0 0 4px #fff' : undefined,
+                }}
+                onClick={() => setAccent(i())}
+              />
+            )}
+          </For>
+        </div>
       </div>
       <div class="flex flex-wrap items-start gap-[20px]">
         <div class="w-full max-w-[720px]">

@@ -70,8 +70,8 @@ export function Fit(props: { children: JSX.Element }) {
       }}
     >
       <div
-        class="absolute top-0 left-0 origin-top-left"
-        style={{ transform, width: `${SCREEN.width}px` }}
+        class="absolute top-0 left-0"
+        style={{ transform, 'transform-origin': '0 0', width: `${SCREEN.width}px` }}
       >
         {props.children}
       </div>

@@ -10,7 +10,13 @@ import { QuestionView } from '../../../design/kit/question';
 import type { Legend, Menu, Question } from '../../../design/kit/terms';
 import { ThemedScreen } from '../../../design/kit/theme';
 import { Fit } from '../../../design/screen';
-import { DEFAULT_ACCENTS, SWATCHES, THEMES, THEME_ORDER, type ThemeId } from '../../../design/themes';
+import {
+  DEFAULT_ACCENTS,
+  SWATCHES,
+  THEMES,
+  THEME_ORDER,
+  type ThemeId,
+} from '../../../design/themes';
 import { SiteFrame } from '../../../ui/SiteFrame';
 
 const nothing = () => {};
@@ -21,12 +27,44 @@ const FRAME_MENU: Menu = {
   sections: [
     {
       items: [
-        { term: 'setting', id: 'pick', label: 'PICK', value: { kind: 'on-off', on: true }, set: nothing },
-        { term: 'setting', id: 'rating', label: 'RATING', value: { kind: 'rating', count: 3, max: 5 }, set: nothing },
-        { term: 'setting', id: 'protect', label: 'PROTECT', value: { kind: 'on-off', on: false }, set: nothing },
-        { term: 'action', id: 'raw', label: 'RAW CONVERSION', detail: 'Kodachrome 64', follows: 'opens', run: nothing },
+        {
+          term: 'setting',
+          id: 'pick',
+          label: 'PICK',
+          value: { kind: 'on-off', on: true },
+          set: nothing,
+        },
+        {
+          term: 'setting',
+          id: 'rating',
+          label: 'RATING',
+          value: { kind: 'rating', count: 3, max: 5 },
+          set: nothing,
+        },
+        {
+          term: 'setting',
+          id: 'protect',
+          label: 'PROTECT',
+          value: { kind: 'on-off', on: false },
+          set: nothing,
+        },
+        {
+          term: 'action',
+          id: 'raw',
+          label: 'RAW CONVERSION',
+          detail: 'Kodachrome 64',
+          follows: 'opens',
+          run: nothing,
+        },
         { term: 'action', id: 'crop', label: 'CROP', follows: 'opens', run: nothing },
-        { term: 'action', id: 'load', label: 'LOAD RECIPE TO SHOOT', detail: 'NO RECIPE', disabled: true, run: nothing },
+        {
+          term: 'action',
+          id: 'load',
+          label: 'LOAD RECIPE TO SHOOT',
+          detail: 'NO RECIPE',
+          disabled: true,
+          run: nothing,
+        },
       ],
     },
   ],
@@ -38,7 +76,14 @@ const PLAY_MENU: Menu = {
     {
       title: 'SD CARD',
       items: [
-        { term: 'action', id: 'purge', label: 'ERASE REJECTS', detail: '12 · 444 MB', follows: 'destroys', run: nothing },
+        {
+          term: 'action',
+          id: 'purge',
+          label: 'ERASE REJECTS',
+          detail: '12 · 444 MB',
+          follows: 'destroys',
+          run: nothing,
+        },
         { term: 'action', id: 'slides', label: 'SLIDE SHOW', follows: 'opens', run: nothing },
       ],
     },
@@ -64,8 +109,22 @@ const ERASE_MENU: Menu = {
   sections: [
     {
       items: [
-        { term: 'action', id: 'all', label: 'ERASE THIS FRAME', detail: 'JPEG+RAW · NO UNDO', follows: 'destroys', run: nothing },
-        { term: 'action', id: 'jpeg', label: 'ERASE JPEG ONLY', detail: 'KEEP RAW', follows: 'done', run: nothing },
+        {
+          term: 'action',
+          id: 'all',
+          label: 'ERASE THIS FRAME',
+          detail: 'JPEG+RAW · NO UNDO',
+          follows: 'destroys',
+          run: nothing,
+        },
+        {
+          term: 'action',
+          id: 'jpeg',
+          label: 'ERASE JPEG ONLY',
+          detail: 'KEEP RAW',
+          follows: 'done',
+          run: nothing,
+        },
         { term: 'action', id: 'cancel', label: 'CANCEL', follows: 'done', run: nothing },
       ],
     },
@@ -110,7 +169,9 @@ const PICTURE_LEGEND: Legend = [
 ];
 
 function Photo() {
-  return <img src={PHOTO} alt="" class="absolute inset-0 size-full object-cover" draggable={false} />;
+  return (
+    <img src={PHOTO} alt="" class="absolute inset-0 size-full object-cover" draggable={false} />
+  );
 }
 
 const TERMS: { name: string; draw: () => JSX.Element }[] = [
@@ -126,7 +187,13 @@ const TERMS: { name: string; draw: () => JSX.Element }[] = [
         <div class="k-layer">
           <div class="k-scrim" />
           <div class="k-sheet" style={{ left: '280px', animation: 'none' }}>
-            <MenuView menu={FRAME_MENU} focus="rating" scroll={0} legend={MENU_LEGEND} counter={[2, 6]} />
+            <MenuView
+              menu={FRAME_MENU}
+              focus="rating"
+              scroll={0}
+              legend={MENU_LEGEND}
+              counter={[2, 6]}
+            />
           </div>
         </div>
       </>
@@ -230,7 +297,7 @@ export default function KitGallery() {
               <div class="grid grid-cols-1 gap-[14px] md:grid-cols-2">
                 <For each={THEME_ORDER}>
                   {(theme) => (
-                    <figure>
+                    <figure style={{ margin: 0, 'min-width': 0 }}>
                       <figcaption class="mb-[6px] text-[14px] tracking-[0.12em] opacity-70">
                         {THEMES[theme].name}
                       </figcaption>
