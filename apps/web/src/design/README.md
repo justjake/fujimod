@@ -22,5 +22,9 @@ same thing, it belongs here.
   serves it, and a published page draws the fallback instead.
 - `design.css`: Tailwind sources and the look variables.
 
+[unified-look.md](unified-look.md) is the look the playback demo and the
+custom settings editor are converging on: themes, type, focus and each shared
+part.
+
 Add a prototype to `PROTOTYPES` in `src/docs/design/Index.tsx` and to the
 routes in `src/app.tsx`, `scripts/prerender.ts` and `src/page-metadata.ts`.
