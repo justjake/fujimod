@@ -1226,10 +1226,18 @@ mod tests {
 
     /// Full-boot XP4 configurations that cannot build a board yet, and why.
     /// Each must still fail, so a fix also removes its entry here.
-    const INCOMPLETE: [(&str, &str); 1] = [(
-        "x100v-301-handoff",
-        "XP4 SPI controller and explicit MISO input must be selected together",
-    )];
+    const INCOMPLETE: [(&str, &str); 2] = [
+        (
+            "x100v-301-handoff",
+            "XP4 SPI controller and explicit MISO input must be selected together",
+        ),
+        // The X-Pro3 2.00 discovery run: its ADC's external inputs are not
+        // located yet.
+        (
+            "xpro3-200",
+            "XP4 ADC controller requires its explicit external inputs",
+        ),
+    ];
 
     /// Every bundled full-boot run configuration of an XP4 body, except
     /// the incomplete ones, which are checked to fail as recorded.
