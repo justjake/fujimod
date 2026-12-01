@@ -222,6 +222,13 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
     }
 }
 
+fn unprivileged_transfer_word(word: u32) -> bool {
+    let body = word & 0x0fff_ffff;
+    let single = body & 0x0c00_0000 == 0x0400_0000;
+    let extra = body & 0x0e00_0090 == 0x0000_0090 && body & 0x60 != 0;
+    word >> 28 != 15 && body & (1 << 24) == 0 && body & (1 << 21) != 0 && (single || extra)
+}
+
 struct FaultHook {
     id: usize,
     callback: unsafe fn(Fault, u64, i32, i64, *mut c_void) -> bool,
@@ -820,7 +827,17 @@ impl CoreShared {
     }
 
     fn walk(&self, address: u32, bytes: usize, access: Access) -> Result<Result<u64, u32>, String> {
-        self.walk_descriptors(address, bytes, access, |_, _| {})
+        self.walk_with_user_access(address, bytes, access, false)
+    }
+
+    fn walk_with_user_access(
+        &self,
+        address: u32,
+        bytes: usize,
+        access: Access,
+        user_access: bool,
+    ) -> Result<Result<u64, u32>, String> {
+        self.walk_descriptors_with_user_access(address, bytes, access, user_access, |_, _| {})
     }
 
     fn walk_native_page(
@@ -851,6 +868,17 @@ impl CoreShared {
         address: u32,
         bytes: usize,
         access: Access,
+        descriptor: impl FnMut(*const [u8; 4], u32),
+    ) -> Result<Result<u64, u32>, String> {
+        self.walk_descriptors_with_user_access(address, bytes, access, false, descriptor)
+    }
+
+    fn walk_descriptors_with_user_access(
+        &self,
+        address: u32,
+        bytes: usize,
+        access: Access,
+        user_access: bool,
         mut descriptor: impl FnMut(*const [u8; 4], u32),
     ) -> Result<Result<u64, u32>, String> {
         let control = if self.batching.get() {
@@ -891,7 +919,7 @@ impl CoreShared {
             })
         };
         let mmu = armv7a::mmu::Mmu::read(cp15, cpsr)?;
-        mmu.translate(address, access, mmu.user, |physical| {
+        mmu.translate(address, access, mmu.user || user_access, |physical| {
             let Some((Mapping::Backing { ptr, .. }, offset)) = self.mapping(physical.into(), 4)
             else {
                 return Err(format!(
@@ -1159,14 +1187,15 @@ impl CoreShared {
         unsafe { ffi::dynarmic_abort_access(self.inst.get()) };
     }
 
-    fn walk_for_guest(
+    fn walk_for_guest_with_user_access(
         &self,
         address: u32,
         bytes: usize,
         access: Access,
         protected: Fault,
+        user_access: bool,
     ) -> Option<u64> {
-        match self.walk(address, bytes, access) {
+        match self.walk_with_user_access(address, bytes, access, user_access) {
             Ok(Ok(physical)) => Some(physical),
             Ok(Err(status)) => {
                 self.abort.set(Some((address, status, access)));
@@ -1188,6 +1217,7 @@ impl CoreShared {
         access: Access,
         protected: Fault,
         output: Option<u64>,
+        user_access: bool,
     ) -> u64 {
         let pieces = [
             (address, split),
@@ -1196,8 +1226,13 @@ impl CoreShared {
         let mut addresses = [(std::ptr::null_mut(), 0); 2];
         let needed = if output.is_some() { 2 } else { 1 };
         for (index, &(virtual_address, count)) in pieces.iter().enumerate() {
-            let Some(physical) = self.walk_for_guest(virtual_address, count, access, protected)
-            else {
+            let Some(physical) = self.walk_for_guest_with_user_access(
+                virtual_address,
+                count,
+                access,
+                protected,
+                user_access,
+            ) else {
                 return 0;
             };
             let Some((Mapping::Backing { ptr, permissions, canonical_base, .. }, offset)) = self
@@ -1602,7 +1637,7 @@ impl CoreShared {
     }
 
     fn access(&self, address: u32, size: usize, output: Option<u64>) -> u64 {
-        self.access_at(address, size, output, None)
+        self.access_at(address, size, output, None, false)
     }
 
     /// Entries of a native run at an access `elapsed` instructions in. The
@@ -1800,7 +1835,7 @@ impl CoreShared {
         self.access_progress
             .set(Some(self.batch_access_progress()?));
         self.batching.set(false);
-        let value = self.access_at(address, size, output, None);
+        let value = self.access_at(address, size, output, None, false);
         self.batching.set(true);
         self.access_progress.set(None);
         if self.limit_lowered.replace(false)
@@ -1820,6 +1855,7 @@ impl CoreShared {
         size: usize,
         output: Option<u64>,
         elapsed: Option<u64>,
+        user_access: bool,
     ) -> u64 {
         if self.thumb_only && self.batching.get() {
             if let Some(value) = output
@@ -2014,9 +2050,19 @@ impl CoreShared {
         };
         let room = 4096 - (address as usize & 4095);
         if size > room {
-            return self.cross_page_ram(address, size, room, access, protected, output);
+            return self.cross_page_ram(
+                address,
+                size,
+                room,
+                access,
+                protected,
+                output,
+                user_access,
+            );
         }
-        let Some(physical) = self.walk_for_guest(address, size, access, protected) else {
+        let Some(physical) =
+            self.walk_for_guest_with_user_access(address, size, access, protected, user_access)
+        else {
             return 0;
         };
         let mut mapped = self.mapping(physical, size);
@@ -2529,6 +2575,125 @@ impl Core {
         true
     }
 
+    /// Execute the A32 post-indexed user-access transfers Dynarmic leaves
+    /// undefined. The memory callback receives an explicit user permission
+    /// context; the current CPSR and its banked registers remain untouched.
+    fn execute_unprivileged_transfer(
+        &self,
+        pc: u32,
+        cpsr: u32,
+        word: u32,
+    ) -> Result<Option<bool>, ExecutionError> {
+        if self.model != Model::CortexA7 || !unprivileged_transfer_word(word) {
+            return Ok(None);
+        }
+        if !arm::condition_passes(word >> 28, cpsr) {
+            unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
+            self.last_progress.set(self.last_progress.get() + 1);
+            return Ok(Some(false));
+        }
+        let transfer = match armv7a::abort::transfer(self, pc, word) {
+            Ok(transfer) if transfer.user => transfer,
+            Ok(_) | Err(_) => return Ok(None),
+        };
+        let rn = ((word >> 16) & 15) as usize;
+        let rd = ((word >> 12) & 15) as usize;
+        let Some((writeback_register, updated_base)) = transfer.writeback else {
+            return Ok(None);
+        };
+        if rn == 15
+            || rd == 15
+            || rn != writeback_register
+            || transfer.bytes == 0
+            || transfer.bytes > 8
+            || transfer.bytes == 8
+            || (transfer.access == Access::Read && rn == rd)
+        {
+            return Ok(None);
+        }
+
+        let control = self.shared.read_memory_control();
+        if control.sctlr & 2 != 0 && transfer.address & (transfer.alignment.saturating_sub(1)) != 0
+        {
+            self.enter_data_abort(transfer.address, 1, transfer.access)?;
+            self.last_progress.set(self.last_progress.get() + 1);
+            return Ok(Some(true));
+        }
+
+        // Do not use a cached privileged native-page translation here. Check
+        // each page with the transfer's user permission before any memory or
+        // register write, then use the same explicit context for the access.
+        let mut checked = 0;
+        while checked < transfer.bytes {
+            let address = transfer.address.wrapping_add(checked);
+            match self
+                .shared
+                .walk_with_user_access(address, 1, transfer.access, true)?
+            {
+                Ok(_) => {}
+                Err(status) => {
+                    self.enter_data_abort(address, status, transfer.access)?;
+                    self.last_progress.set(self.last_progress.get() + 1);
+                    return Ok(Some(true));
+                }
+            }
+            checked += (4096 - (address & 4095)).min(transfer.bytes - checked);
+        }
+
+        let output = if transfer.access == Access::Write {
+            Some(u64::from(unsafe {
+                ffi::dynarmic_get_reg(self.inst, rd as u32)
+            }))
+        } else {
+            None
+        };
+        let value = self.shared.access_at(
+            transfer.address,
+            transfer.bytes as usize,
+            output,
+            None,
+            true,
+        );
+        if let Some((address, status, access)) = self.shared.abort.take() {
+            self.enter_data_abort(address, status, access)?;
+            self.last_progress.set(self.last_progress.get() + 1);
+            return Ok(Some(true));
+        }
+        if let Some(error) = self.shared.fault.borrow_mut().take() {
+            return Err(error);
+        }
+
+        if transfer.access == Access::Read {
+            let extra = word & 0x0e00_0090 == 0x0000_0090 && word & 0x60 != 0;
+            let load_kind = if extra { (word >> 5) & 3 } else { 0 };
+            let loaded = match (transfer.bytes, load_kind) {
+                (1, 2) => (value as u8 as i8 as i32) as u32,
+                (2, 3) => (value as u16 as i16 as i32) as u32,
+                (1, _) => value as u8 as u32,
+                (2, _) => value as u16 as u32,
+                _ => value as u32,
+            };
+            unsafe { ffi::dynarmic_set_reg(self.inst, rd as u32, loaded) };
+        }
+        unsafe { ffi::dynarmic_set_reg(self.inst, writeback_register as u32, updated_base) };
+        unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
+        self.last_progress.set(self.last_progress.get() + 1);
+        Ok(Some(false))
+    }
+
+    fn enter_data_abort(
+        &self,
+        address: u32,
+        status: u32,
+        access: Access,
+    ) -> Result<(), ExecutionError> {
+        armv7a::abort::enter_reported(self, address, status, access)?;
+        self.shared.clear_reservation()?;
+        self.count_abort_entry(access);
+        self.shared.notify_exception(arm::Exception::DataAbort);
+        Ok(())
+    }
+
     unsafe extern "C" fn guard_transfer(user_data: *mut c_void, word: u32, base: u32) {
         let shared = unsafe { &*user_data.cast::<CoreShared>() };
         #[cfg(test)]
@@ -2582,7 +2747,7 @@ impl Core {
         if let Some(value) = shared.repeat_projected_read(address, elapsed) {
             return value;
         }
-        shared.access_at(address, 4, None, Some(elapsed)) as u32
+        shared.access_at(address, 4, None, Some(elapsed), false) as u32
     }
 
     unsafe extern "C" fn write(user_data: *mut c_void, address: u32, size: u32, value: u64) {
@@ -3465,6 +3630,13 @@ impl Cpu for Core {
             self.shared.observe_instruction(pc, 4);
             if self.shared.stopped.get() || remaining() == 0 {
                 break ffi::DynarmicExitReason::Stopped;
+            }
+            if let Some(aborted) = self.execute_unprivileged_transfer(pc, cpsr, word)? {
+                if aborted {
+                    return Ok(Exit::Stopped);
+                }
+                check_irq = true;
+                continue;
             }
             if stable
                 && word & 0x0f80_0000 == 0x0a80_0000

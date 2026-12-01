@@ -58,13 +58,16 @@ impl Cluster<'_> {
     }
 }
 
-struct Transfer {
-    address: u32,
-    bytes: u32,
-    access: Access,
-    user: bool,
-    alignment: u32,
-    exclusive: bool,
+/// Decoded A32 memory-transfer operands used by abort diagnosis and execution.
+#[derive(Clone, Copy)]
+pub struct Transfer {
+    pub address: u32,
+    pub bytes: u32,
+    pub access: Access,
+    pub user: bool,
+    pub alignment: u32,
+    pub exclusive: bool,
+    pub writeback: Option<(usize, u32)>,
 }
 fn operand(c: &Cluster, core: usize, register: usize, pc: u32) -> Result<u32, String> {
     if register == 15 {
@@ -73,7 +76,11 @@ fn operand(c: &Cluster, core: usize, register: usize, pc: u32) -> Result<u32, St
         c.reg(core, arm::CORE[register])
     }
 }
-fn transfer(c: &Cluster, core: usize, pc: u32, word: u32) -> Result<Transfer, String> {
+pub fn transfer(cpu: &dyn Cpu, pc: u32, word: u32) -> Result<Transfer, String> {
+    decode_transfer(&Cluster(cpu), 0, pc, word)
+}
+
+fn decode_transfer(c: &Cluster, core: usize, pc: u32, word: u32) -> Result<Transfer, String> {
     let rn = ((word >> 16) & 15) as usize;
     let base = operand(c, core, rn, pc)?;
     let pre = word & (1 << 24) != 0;
@@ -110,6 +117,7 @@ fn transfer(c: &Cluster, core: usize, pc: u32, word: u32) -> Result<Transfer, St
             user: false,
             alignment: bytes,
             exclusive: true,
+            writeback: None,
         });
     }
     if word & 0x0c000000 == 0x04000000 {
@@ -148,6 +156,14 @@ fn transfer(c: &Cluster, core: usize, pc: u32, word: u32) -> Result<Transfer, St
             user: unprivileged,
             alignment: bytes,
             exclusive: false,
+            writeback: unprivileged.then_some((
+                rn,
+                if up {
+                    base.wrapping_add(offset)
+                } else {
+                    base.wrapping_sub(offset)
+                },
+            )),
         });
     }
     if word & 0x0e000090 == 0x00000090 && word & 0x60 != 0 {
@@ -171,6 +187,14 @@ fn transfer(c: &Cluster, core: usize, pc: u32, word: u32) -> Result<Transfer, St
             user: unprivileged,
             alignment: bytes.min(4),
             exclusive: false,
+            writeback: unprivileged.then_some((
+                rn,
+                if up {
+                    base.wrapping_add(offset)
+                } else {
+                    base.wrapping_sub(offset)
+                },
+            )),
         });
     }
     if word & 0x0e000000 == 0x08000000 {
@@ -191,6 +215,7 @@ fn transfer(c: &Cluster, core: usize, pc: u32, word: u32) -> Result<Transfer, St
             user: false,
             alignment: 4,
             exclusive: false,
+            writeback: None,
         });
     }
     if word & 0x0e000000 == 0x0c000000 && matches!((word >> 8) & 15, 10 | 11) {
@@ -207,6 +232,7 @@ fn transfer(c: &Cluster, core: usize, pc: u32, word: u32) -> Result<Transfer, St
                 user: false,
                 alignment: 4,
                 exclusive: false,
+                writeback: None,
             });
         }
         return Ok(Transfer {
@@ -216,6 +242,7 @@ fn transfer(c: &Cluster, core: usize, pc: u32, word: u32) -> Result<Transfer, St
             user: false,
             alignment: 4,
             exclusive: false,
+            writeback: None,
         });
     }
     Err(format!(
@@ -239,7 +266,7 @@ pub fn enter(cpu: &dyn Cpu, fetch: bool) -> Result<(), String> {
         if fetch {
             return Err("Prefetch abort with the MMU off is unmodeled".into());
         }
-        let transfer = transfer(&c, core, pc, c.word(core, u64::from(pc))?)?;
+        let transfer = decode_transfer(&c, core, pc, c.word(core, u64::from(pc))?)?;
         if transfer.address & (transfer.alignment - 1) == 0 {
             return Err("Data abort with the MMU off is not an alignment fault".into());
         }
@@ -260,7 +287,7 @@ pub fn enter(cpu: &dyn Cpu, fetch: bool) -> Result<(), String> {
             c.reg(core, arm::CPSR)?,
         )?;
         let word = c.word(core, u64::from(pc))?;
-        let transfer = transfer(&c, core, pc, word)?;
+        let transfer = decode_transfer(&c, core, pc, word)?;
         if transfer.address & (transfer.alignment - 1) != 0 {
             if mmu.sctlr & 2 == 0 && !transfer.exclusive {
                 return Err("Unaligned ARM data-abort diagnosis is unsupported".into());
