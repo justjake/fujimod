@@ -5996,6 +5996,76 @@ mod tests {
     }
 
     #[test]
+    fn a7_guest_actlr_writes_obey_nonsecure_nsacr_permission() {
+        const SMP: u32 = 1 << 6;
+        const NS_SMP: u32 = 1 << 18;
+        const ACTLR_MASK: u32 = 0x1000_fc40;
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        cpu.write_memory(0x1000, &0xee01_0f30u32.to_le_bytes())
+            .unwrap(); // mcr p15, 0, r0, c1, c0, 1: ACTLR.
+        cpu.set_cpsr(0xd3).unwrap();
+
+        let cp15 = |crn, crm, opc2| arm::Coprocessor {
+            cp: 15,
+            opc1: 0,
+            crn,
+            crm,
+            opc2,
+            secure: 0,
+            wide: false,
+        };
+        let actlr = cp15(1, 0, 1);
+        let scr = cp15(1, 1, 0);
+        let nsacr = cp15(1, 1, 2);
+        let guest_write = |value: u32| {
+            cpu.write_register(arm::CORE[0], &value.to_le_bytes())
+                .unwrap();
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: Some(0x1004),
+                watchdog_us: 1_000_000,
+                instructions: Some(1),
+            })
+            .unwrap();
+        };
+
+        // Host register setup remains raw apart from architectural writable bits.
+        cpu.coprocessor(actlr, Some(u64::from(u32::MAX))).unwrap();
+        assert_eq!(cpu.coprocessor(actlr, None).unwrap(), u64::from(ACTLR_MASK));
+
+        // Non-secure SVC cannot alter ACTLR without NSACR.NS_SMP.
+        cpu.coprocessor(scr, Some(1)).unwrap();
+        cpu.coprocessor(nsacr, Some(0)).unwrap();
+        guest_write(0);
+        assert_eq!(cpu.coprocessor(actlr, None).unwrap(), u64::from(ACTLR_MASK));
+
+        // With NSACR.NS_SMP set, Non-secure code can alter SMP only.
+        cpu.coprocessor(nsacr, Some(u64::from(NS_SMP))).unwrap();
+        guest_write(0);
+        assert_eq!(
+            cpu.coprocessor(actlr, None).unwrap(),
+            u64::from(ACTLR_MASK & !SMP)
+        );
+
+        // Monitor is Secure even while SCR.NS is set, so it can write all bits.
+        cpu.coprocessor(actlr, Some(u64::from(ACTLR_MASK))).unwrap();
+        cpu.coprocessor(nsacr, Some(0)).unwrap();
+        cpu.set_cpsr(0xd6).unwrap();
+        guest_write(0);
+        assert_eq!(cpu.coprocessor(actlr, None).unwrap(), 0);
+
+        // Hyp follows SCR.NS and cannot bypass the same denied Non-secure write.
+        cpu.coprocessor(actlr, Some(u64::from(ACTLR_MASK))).unwrap();
+        // This wrapper does not expose Hyp mode through its public bank model;
+        // set only the backend mode needed to exercise the CP15 callback.
+        unsafe { ffi::dynarmic_set_cpsr(cpu.inst, 0xda) };
+        guest_write(0);
+        assert_eq!(cpu.coprocessor(actlr, None).unwrap(), u64::from(ACTLR_MASK));
+    }
+
+    #[test]
     fn same_guest_pc_uses_the_current_translation_context() {
         let core = Core::new(Model::CortexA7).unwrap();
         core.map_zeroed(0, 0x102000, 7).unwrap();
