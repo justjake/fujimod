@@ -134,8 +134,11 @@ fn a7_reset_cpacr_permissions_control_vfp_access() {
     let cpacr = cp(0, 0, 2, 1);
     assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
     cpu.write_memory(READ, &0xee10_0a10u32.to_le_bytes()).unwrap(); // vmov r0, s0.
-    cpu.write_register(arm::Register::S(0).into(), &0x4140_0000u32.to_le_bytes())
-        .unwrap();
+    cpu.write_register(
+        Register::Arm32(arm::Register::S(0)),
+        &0x4140_0000u32.to_le_bytes(),
+    )
+    .unwrap();
     cpu.write_register(arm::CORE[0], &0xdead_beefu32.to_le_bytes())
         .unwrap();
     cpu.write_register(
