@@ -683,7 +683,7 @@ impl CoreShared {
         }
     }
 
-    /// The addresses of every observer when all of them watch a few ARM
+    /// The addresses of every observer when all of them watch a few
     /// instruction entries: native blocks exit before those, and the step
     /// path observes them. None when an observer needs every instruction or
     /// memory access.
@@ -710,7 +710,11 @@ impl CoreShared {
             if end < begin || end - begin >= 4 * 64 || *end > u64::from(u32::MAX) {
                 return None;
             }
-            pcs.extend((*begin..=*end).step_by(4).map(|pc| pc as u32));
+            // List every halfword entry. Thumb entries sit between word
+            // addresses: the step path refuses Thumb today, but a wider range
+            // stays exact if it ever runs some. ARM entries are word aligned,
+            // so the extra halfwords never match one.
+            pcs.extend(((*begin + 1) & !1..=*end).step_by(2).map(|pc| pc as u32));
             if pcs.len() > MAX_WATCHED {
                 return None;
             }
@@ -6796,6 +6800,49 @@ mod tests {
         .unwrap();
         cpu.set_loop_window(true).unwrap();
         cpu
+    }
+
+    #[test]
+    fn a_watched_range_lists_its_halfword_entries() {
+        let mut entries = Entries {
+            cpu: std::ptr::null(),
+            seen: vec![],
+            stop_at: None,
+        };
+        let cpu = Box::new(Core::new(Model::CortexA7).unwrap());
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        for i in 0..8 {
+            cpu.write_memory(0x1000 + i * 4, &0xe280_0001u32.to_le_bytes())
+                .unwrap();
+        }
+        entries.cpu = &*cpu;
+        unsafe {
+            cpu.install_hook(Hook::Instruction {
+                callback: record_entry,
+                data: (&mut entries as *mut Entries).cast(),
+                range: HookRange::Inclusive {
+                    begin: 0x1003,
+                    end: 0x100c,
+                },
+            })
+        }
+        .unwrap();
+        // Thumb entries would sit at the halfwords between the words.
+        assert_eq!(
+            cpu.shared.watched_pcs().as_deref(),
+            Some(&[0x1004u32, 0x1006, 0x1008, 0x100a, 0x100c][..])
+        );
+        // ARM code still exits at, and observes, only its own entries.
+        cpu.set_loop_window(true).unwrap();
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(8),
+        })
+        .unwrap();
+        assert_eq!(cpu.reg(0), 8);
+        assert_eq!(entries.seen, [0x1004, 0x1008, 0x100c]);
     }
 
     #[test]
