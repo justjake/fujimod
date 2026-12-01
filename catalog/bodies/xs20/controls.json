@@ -515,10 +515,10 @@
     {
       "wire": {
         "kind": "adc",
-        "channel": 6
+        "channel": 5
       },
       "levels": 4096,
-      "basis": "The scanner readers at 0x0140838c, 0x014080e4 and 0x01408238 and 0x01407ff4 compare the cached ADC halfword at 0x02069a12 (channel 6: the cache starts at 0x02069a06, channel 14 is 0x02069a22) against bands held in the configuration blob at the pointer 0x020a6e38, read at 1.5 billion instructions of a strict boot. The same read reproduces the declared channel 13 and 14 bands. The released level is the run's ADC sample, which is unmeasured on this body.",
+      "basis": "The scanner readers at 0x0140838c, 0x014080e4, 0x01408238 and 0x01407ff4 compare the cached ADC halfword at 0x02069a12 against bands held in the configuration blob at the pointer 0x020a6e38, read at 1.5 billion instructions of a strict boot. The firmware's cache holds channel k at 0x02069a08 + 2 * k (observed in an emulator run with a distinct level on every channel), so 0x02069a12 is channel 5. The same read reproduces the declared channel 13 and 14 bands. The released level is the run's ADC sample, which is unmeasured on this body.",
       "rungs": [
         {
           "control_id": "playback_button",
@@ -571,6 +571,13 @@
           "band_high": 2393,
           "sample": 1677,
           "basis": "DISP_B row, configuration tags 14403 and 14401. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick",
+          "band_low": 2394,
+          "band_high": 3459,
+          "sample": 2926,
+          "basis": "8DIR_PUSH row, configuration tags 14399 and 14397: its reader 0x01407fa8 compares the cached halfword at 0x02069a22, which is channel 13, and the band follows the display rung's."
         }
       ]
     },
