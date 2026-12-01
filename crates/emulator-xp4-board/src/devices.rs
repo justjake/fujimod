@@ -299,6 +299,12 @@ pub struct Devices {
     /// `serial_links` also change when they start or finish an exchange.
     serial_controllers: Vec<usize>,
     serial_drivers: Vec<usize>,
+    /// The GPIO bank and the models that drive its shared pins, whose
+    /// deadline reads the pins' levels and queued input changes. An
+    /// X-Processor Pro peer leaves the bank undeclared.
+    gpio: Option<usize>,
+    pin_peers: Vec<usize>,
+    undeclared_pin_peers: bool,
     /// The declared imaging sensor, for engines that develop its pictures.
     sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
 }
@@ -370,6 +376,7 @@ impl Devices {
             self.windows.push((lo, end, id));
         }
         self.pins = Some(pins);
+        self.gpio = Some(id);
         Ok(())
     }
     pub fn temperature(&mut self, value: i32, ticks: u64) -> Result<(), String> {
@@ -422,6 +429,7 @@ impl Devices {
         )?
         .with_bank_inputs(bank_inputs)?
         .with_eye_commit(eye_commit);
+        self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(part))
     }
 
@@ -455,6 +463,7 @@ impl Devices {
             retained_registers,
             alarm,
         )?;
+        self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(part))
     }
 
@@ -805,6 +814,9 @@ impl Devices {
         let id = self.models.len();
         self.windows.extend(windows.map(|(lo, hi)| (lo, hi, id)));
         self.models.push(Some(Box::new(model)));
+        // Its armed channels' expiries and the dial edges the host queues
+        // through the model.
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn jpeg_encoder(&mut self, wiring: &crate::definition::JpegEncoder) -> Result<(), String> {
@@ -1158,6 +1170,7 @@ impl Devices {
             active,
         )?;
         let mut extra: Vec<(u64, u64, Box<dyn Device>)> = vec![];
+        let has_input_buffer = ibuf.is_some();
         if let Some((base, irq, reset, sram, bank_size, scene)) = ibuf {
             use fujimod_emulator_sensor_input::{
                 input_buffer::{InputBuffer, Output, Wiring},
@@ -1224,6 +1237,7 @@ impl Devices {
         // trigger channels 0x280, 0x2c0, 0x300 and 0x340 (setters 0x104d5e0..0x104d8xx: FUN_01dcd514
         // configures a channel, writing 0x40100 to +0x288; FUN_01dcd818 starts and stops it through
         // +0x284 bit 0; FUN_01dcd9d4 reads it back). The sensor command model owns those channels.
+        let extra_count = extra.len();
         for (base, size, model) in [
             (command_base, 0x400, Box::new(command) as Box<dyn Device>),
             (receiver_base, 0x254, Box::new(receiver) as Box<dyn Device>),
@@ -1242,6 +1256,18 @@ impl Devices {
             self.models.push(Some(model));
             self.windows.push((base, base + size, id));
         }
+        // The sensor command model's deadline is its own command and trigger
+        // channel ticks. The receiver's also reads whether the sensor
+        // streams, which only the command model's packets change, and the
+        // input buffer's reads its clocks, which the receiver's frames also
+        // set. The statistics block, when it is its own model, stays
+        // undeclared.
+        let command = self.models.len() - 2 - extra_count;
+        self.deadline_inputs.insert(command, Vec::new());
+        self.deadline_inputs.insert(command + 1, vec![command]);
+        if has_input_buffer {
+            self.deadline_inputs.insert(command + 2, vec![command + 1]);
+        }
         self.sensor = Some(shared_sensor);
         Ok(())
     }
@@ -1251,7 +1277,7 @@ impl Devices {
     /// The models as a device graph, each node named by its model (a second
     /// model of a name takes its node index as a suffix).
     pub fn into_graph(
-        self,
+        mut self,
     ) -> Result<
         (
             fujimod_emulator_devices::graph::DeviceGraph,
@@ -1329,6 +1355,20 @@ impl Devices {
                 (0..count).filter(|&source| source != device).collect(),
             )?;
         }
+        if let Some(gpio) = self.gpio
+            && !self.undeclared_pin_peers
+        {
+            // The pins change in the bank's own callbacks, in its peers'
+            // exchanges (their own accesses, or the DMA engines' transfers
+            // through them) and from the host through the bank.
+            let mut sources: BTreeSet<usize> = self.pin_peers.iter().copied().collect();
+            if !self.pin_peers.is_empty() {
+                sources.extend(&self.serial_drivers);
+            }
+            sources.remove(&gpio);
+            self.deadline_inputs
+                .insert(gpio, sources.into_iter().collect());
+        }
         for (device, sources) in self.deadline_inputs {
             graph.deadline_inputs(device, sources)?;
         }
@@ -1353,6 +1393,9 @@ impl Devices {
             deadline_inputs: BTreeMap::new(),
             serial_controllers: Vec::new(),
             serial_drivers: Vec::new(),
+            gpio: None,
+            pin_peers: Vec::new(),
+            undeclared_pin_peers: false,
             sensor: None,
         }
     }
@@ -1411,6 +1454,7 @@ impl Devices {
             .clone();
         let base = config.base;
         let link = fujimod_emulator_xp4_io::stabilizer_link::StabilizerLink::new(pins, config)?;
+        self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(link))
     }
     /// Attach the X-mount lens to its declared SPI and GPIO controllers.
@@ -1424,6 +1468,7 @@ impl Devices {
             .ok_or("The XP4 lens link requires GPIO wiring")?;
         let base = config.base;
         let lens = fujimod_emulator_xp4_io::lens_link::LensLink::new(pins, config)?;
+        self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(lens.clone()))?;
         Ok(lens)
     }
@@ -1591,6 +1636,9 @@ impl Devices {
             deadline_inputs: BTreeMap::from([(0, vec![1]), (1, vec![0])]),
             serial_controllers: Vec::new(),
             serial_drivers: vec![1],
+            gpio: None,
+            pin_peers: Vec::new(),
+            undeclared_pin_peers: false,
             sensor: None,
         };
         if let Some(pad) = pad {
@@ -1886,6 +1934,7 @@ impl Devices {
             .as_ref()
             .ok_or("The lens requires GPIO wiring")?
             .clone();
+        self.undeclared_pin_peers = true;
         let model = LensPort::new(
             link,
             Profile {
@@ -1920,6 +1969,7 @@ impl Devices {
             .as_ref()
             .ok_or("The shutter requires GPIO wiring")?
             .clone();
+        self.undeclared_pin_peers = true;
         let model = Shutter::new(
             Wiring {
                 mode: shutter.mode,
@@ -1947,6 +1997,7 @@ impl Devices {
             .as_ref()
             .ok_or("Key lines require GPIO wiring")?
             .clone();
+        self.undeclared_pin_peers = true;
         let model =
             fujimod_emulator_xpp::keys::KeyLines::new(&keys.lines, keys.poll_ticks, pins, lines)?;
         self.models.push(Some(Box::new(model)));
