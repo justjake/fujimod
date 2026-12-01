@@ -403,6 +403,15 @@
         "null"
       ]
     },
+    "image_work_data_ticks": {
+      "description": "Virtual ticks of one image output DMA, in place of the body's timing.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "loader_image": {
       "anyOf": [
         {
@@ -447,6 +456,15 @@
       "description": "The lens position at which the picture is in focus: `N` in lens units,\nor `N%` of the lens travel from its low end. A position outside the\ntravel cannot be reached, which is how a run asks for an autofocus\nfailure. Omitted, the picture is in focus at every lens position. It\ncan be changed while the camera runs.",
       "type": [
         "string",
+        "null"
+      ]
+    },
+    "raw_readback_ticks": {
+      "description": "Virtual ticks of one RAW readback, in place of the body's still\nreadout timing; movie readout reads a smaller frame.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
         "null"
       ]
     },

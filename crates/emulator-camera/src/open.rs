@@ -266,6 +266,10 @@ pub struct Request {
     /// Microphone input for the guest's audio receive channel, in place of a
     /// transmit-only audio channel.
     pub audio_input_profile: Option<RunAudioInputProfile>,
+    /// Virtual ticks of one RAW readback, in place of the body's timing.
+    pub raw_readback_ticks: Option<u64>,
+    /// Virtual ticks of one image output DMA, in place of the body's timing.
+    pub image_work_data_ticks: Option<u64>,
     /// Named camera settings, such as `language: en`, written through the
     /// firmware's settings record before the first instruction.
     pub settings: BTreeMap<String, String>,
@@ -305,6 +309,8 @@ impl Request {
             nand_image: None,
             face_result_profile: None,
             audio_input_profile: None,
+            raw_readback_ticks: None,
+            image_work_data_ticks: None,
             settings: BTreeMap::new(),
             clock_seconds_2000: None,
             scene: None,
@@ -607,6 +613,18 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
             refuse("an audio input profile needs a run configuration with a preset".into())
         })?;
         preset.factory_options.audio_input_profile = Some(profile);
+    }
+    if let Some(ticks) = request.raw_readback_ticks {
+        let preset = resolved.configuration.preset.as_mut().ok_or_else(|| {
+            refuse("a RAW readback timing needs a run configuration with a preset".into())
+        })?;
+        preset.factory_options.raw_readback_ticks = Some(ticks);
+    }
+    if let Some(ticks) = request.image_work_data_ticks {
+        let preset = resolved.configuration.preset.as_mut().ok_or_else(|| {
+            refuse("an image output timing needs a run configuration with a preset".into())
+        })?;
+        preset.factory_options.image_work_data_ticks = Some(ticks);
     }
     if path == StartupPath::Exr2 && !request.settings.is_empty() {
         let settings = match resolved.inputs.as_mut() {

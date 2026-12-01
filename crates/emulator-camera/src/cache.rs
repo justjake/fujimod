@@ -334,6 +334,14 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
         })?;
         part(&bytes);
     }
+    if let Some(ticks) = request.raw_readback_ticks {
+        part(b"raw-readback-ticks");
+        part(&ticks.to_le_bytes());
+    }
+    if let Some(ticks) = request.image_work_data_ticks {
+        part(b"image-work-data-ticks");
+        part(&ticks.to_le_bytes());
+    }
     match &request.start {
         Start::Rom => part(b"stock"),
         Start::Held { combination } => {

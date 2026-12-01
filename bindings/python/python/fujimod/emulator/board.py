@@ -440,6 +440,8 @@ class Board:
         application_plan: str | PathLike[str] | None = None,
         face_result_profile: Literal["empty", "box64x20", "box172x120"] | None = None,
         audio_input_profile: Literal["declared-silent-stereo-pcm48000"] | None = None,
+        raw_readback_ticks: int | None = None,
+        image_work_data_ticks: int | None = None,
         overlays: Sequence[str] = (),
         run_to_rec: bool | None = None,
         boot_cache: bool | None = None,
@@ -565,6 +567,14 @@ class Board:
                 if type(flag) is not bool:
                     raise TypeError(f"{name} must be a bool")
                 request[name] = flag
+        for name, ticks in (
+            ("raw_readback_ticks", raw_readback_ticks),
+            ("image_work_data_ticks", image_work_data_ticks),
+        ):
+            if ticks is not None:
+                if type(ticks) is not int or ticks < 1:
+                    raise TypeError(f"{name} must be a positive int")
+                request[name] = ticks
         native = _native.Board.open_camera(json.dumps(request))
         quantum = native.boot_quantum
         if type(quantum) is not int or quantum < 1:

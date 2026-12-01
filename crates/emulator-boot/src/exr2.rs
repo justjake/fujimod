@@ -150,6 +150,22 @@ pub(super) fn assemble(
     {
         declare_face_results(&mut nodes, profile);
     }
+    if let Some(ticks) = preset.and_then(|preset| preset.factory_options.image_work_data_ticks) {
+        // The run's output DMA latency replaces the body's, as on the X70.
+        for node in nodes
+            .iter_mut()
+            .filter(|node| node["model"]["kind"] == "output-channel")
+        {
+            node["model"]["options"]["clock"] = json!({"kind": "fixed", "ticks": ticks});
+        }
+    }
+    if let Some(ticks) = preset.and_then(|preset| preset.factory_options.raw_readback_ticks) {
+        if ticks == 0 {
+            return Err("RAW readback requires positive virtual transfer ticks".into());
+        }
+        node_named(&mut nodes, "image-input", &selection.body.id)?["model"]["options"]
+            ["readback_ticks"] = json!(ticks);
+    }
     if let Some(profile) =
         preset.and_then(|preset| preset.factory_options.audio_input_profile.as_ref())
     {

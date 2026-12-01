@@ -1399,3 +1399,29 @@ fn exr2_construction_receives_the_declared_microphone_input() {
         (&json!(48_000), &json!(0))
     );
 }
+
+#[test]
+fn exr2_construction_takes_declared_movie_readout_timings() {
+    let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
+    resolved
+        .configuration
+        .preset
+        .as_mut()
+        .unwrap()
+        .factory_options
+        .raw_readback_ticks = Some(100_000);
+    let stills = prepared(resolved.clone()).unwrap();
+    assert_eq!(model(&stills, "image_output_0")["options"]["clock"]["ticks"], 400_000);
+    resolved
+        .configuration
+        .preset
+        .as_mut()
+        .unwrap()
+        .factory_options
+        .image_work_data_ticks = Some(100_000);
+    let timed = prepared(resolved).unwrap();
+    assert_eq!(model(&timed, "peripheral_13_image_input")["options"]["readback_ticks"], 100_000);
+    for bank in ["image_output_0", "image_output_1"] {
+        assert_eq!(model(&timed, bank)["options"]["clock"]["ticks"], 100_000);
+    }
+}

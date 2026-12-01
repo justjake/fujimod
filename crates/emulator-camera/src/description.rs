@@ -106,6 +106,8 @@ pub fn request(camera: &CameraDescription, base: &Path) -> Result<Request, Strin
         nand_image: camera.nand_image.as_deref().map(read).transpose()?,
         face_result_profile: camera.face_result_profile.clone(),
         audio_input_profile: camera.audio_input_profile.clone(),
+        raw_readback_ticks: camera.raw_readback_ticks,
+        image_work_data_ticks: camera.image_work_data_ticks,
         settings: camera.settings.clone(),
         clock_seconds_2000: camera.date.as_deref().map(clock_seconds).transpose()?,
         scene: camera.scene.as_deref().map(path),

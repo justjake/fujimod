@@ -129,6 +129,13 @@ pub struct CameraDescription {
     /// `declared-silent-stereo-pcm48000`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_input_profile: Option<crate::RunAudioInputProfile>,
+    /// Virtual ticks of one RAW readback, in place of the body's still
+    /// readout timing; movie readout reads a smaller frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_readback_ticks: Option<u64>,
+    /// Virtual ticks of one image output DMA, in place of the body's timing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_work_data_ticks: Option<u64>,
     /// Catalog overlays of the firmware's run configuration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overlays: Vec<String>,
