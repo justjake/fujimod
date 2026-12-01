@@ -71,9 +71,26 @@ runs:
       if: inputs.build == 'true'
       shell: bash
       run: pnpm install --frozen-lockfile
-    - if: inputs.javascript == 'true'
+    # The wasm-bindgen CLI comes from GitHub release assets, which throttle
+    # busy runners with HTTP 618. Each version is downloaded once and cached.
+    - id: wasm-bindgen
+      if: inputs.javascript == 'true'
       shell: bash
       run: |
+        version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+        [ -n "$version" ] || { echo 'No wasm-bindgen version in Cargo.lock' >&2; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: wasm-bindgen-cache
+      if: inputs.javascript == 'true'
+      with:
+        path: target/tooling/bin
+        key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
+    - if: inputs.javascript == 'true'
+      shell: bash
+      env:
+        CACHED: ${{ steps.wasm-bindgen-cache.outputs.cache-hit }}
+      run: |
         pnpm install --frozen-lockfile
-        pnpm --filter fujimod run setup:tooling
+        if [ "$CACHED" != true ]; then pnpm --filter fujimod run setup:tooling; fi
         echo "$GITHUB_WORKSPACE/target/tooling/bin" >> "$GITHUB_PATH"

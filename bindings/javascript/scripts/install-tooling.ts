@@ -20,11 +20,28 @@ const target = targets[`${process.platform}-${process.arch}`];
 if (!target) throw Error('Install wasm-bindgen-cli with cargo for this host.');
 const name = `wasm-bindgen-${version}-${target}`;
 const base = `https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${version}/${name}.tar.gz`;
-const responses = await Promise.all([fetch(base), fetch(`${base}.sha256sum`)]);
-for (const response of responses)
-  if (!response.ok) throw Error(`${response.url}: HTTP ${response.status}`);
-const data = Buffer.from(await responses[0].arrayBuffer());
-const expected = (await responses[1].text()).trim().split(/\s+/)[0];
+/** GitHub release assets throttle busy hosts (HTTP 618, 429, 5xx) and drop
+ * connections; retry those with backoff. A 404 or a checksum mismatch fails at once. */
+async function download(url: string): Promise<Buffer> {
+  for (let attempt = 1; ; attempt++) {
+    let failure: string;
+    try {
+      const response = await fetch(url);
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      failure = `HTTP ${response.status}`;
+      if (response.status < 500 && response.status !== 429 && response.status !== 618)
+        throw Error(`${url}: ${failure}`);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith(url)) throw error;
+      failure = String(error);
+    }
+    if (attempt === 5) throw Error(`${url}: ${failure} after ${attempt} attempts`);
+    console.warn(`${url}: ${failure}; retrying`);
+    await new Promise((resolve) => setTimeout(resolve, 2000 * 2 ** attempt));
+  }
+}
+const [data, checksum] = await Promise.all([download(base), download(`${base}.sha256sum`)]);
+const expected = checksum.toString('utf8').trim().split(/\s+/)[0];
 if (createHash('sha256').update(data).digest('hex') !== expected)
   throw Error('wasm-bindgen CLI checksum mismatch');
 const directory = await mkdtemp(join(tmpdir(), 'fujimod-bindgen-'));
