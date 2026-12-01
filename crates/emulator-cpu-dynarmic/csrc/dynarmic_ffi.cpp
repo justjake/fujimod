@@ -27,6 +27,17 @@ public:
     static constexpr uint32_t A7ActlrMask = 0x1000fc40u;
     static constexpr uint32_t A7ActlrSmp = 1u << 6;
     static constexpr uint32_t A7NsacrNsSmp = 1u << 18;
+    // Cortex-A7 MPCore TRM DDI0464F 4.3.32/4.3.34: NSACR controls the
+    // Non-secure CPACR CP10/CP11 fields and can force ASEDIS/D32DIS to one.
+    static constexpr uint32_t A7CpacrMask = 0xc0f00000u;
+    static constexpr uint32_t A7CpacrAseDis = 1u << 31;
+    static constexpr uint32_t A7CpacrD32Dis = 1u << 30;
+    static constexpr uint32_t A7CpacrCp11 = 3u << 22;
+    static constexpr uint32_t A7CpacrCp10 = 3u << 20;
+    static constexpr uint32_t A7NsacrNsAseDis = 1u << 15;
+    static constexpr uint32_t A7NsacrNsD32Dis = 1u << 14;
+    static constexpr uint32_t A7NsacrCp11 = 1u << 11;
+    static constexpr uint32_t A7NsacrCp10 = 1u << 10;
 
     explicit CP15Impl(DynarmicInstance* inst, bool rprofile) : instance(inst), rprofile(rprofile) {
         regs.fill(0);
@@ -60,6 +71,12 @@ public:
     }
 
     static std::uint64_t WriteACTLR(void* user_arg, std::uint32_t val, std::uint32_t);
+    static std::uint64_t ReadCPACR(void* user_arg, std::uint32_t, std::uint32_t);
+    static std::uint64_t WriteCPACR(void* user_arg, std::uint32_t val, std::uint32_t);
+
+    bool IsNonSecure() const;
+    uint32_t ReadGuestCPACR() const;
+    void WriteGuestCPACR(uint32_t value);
 
     std::optional<Callback> CompileInternalOperation(bool, unsigned, CoprocReg, CoprocReg, CoprocReg, unsigned) override {
         return std::nullopt;
@@ -74,6 +91,9 @@ public:
         if (!rprofile && opc1 == 0 && crn == 1 && crm == 0 && opc2 == 1) {
             return Callback{ &WriteACTLR, this };
         }
+        if (!rprofile && opc1 == 0 && crn == 1 && crm == 0 && opc2 == 2) {
+            return Callback{ &WriteCPACR, this };
+        }
         size_t key = encode(opc1, crn, crm, opc2);
         return &regs[key];
     }
@@ -85,6 +105,9 @@ public:
     CallbackOrAccessOneWord CompileGetOneWord(bool, unsigned opc1, CoprocReg CRn, CoprocReg CRm, unsigned opc2) override {
         unsigned crn = static_cast<unsigned>(CRn);
         unsigned crm = static_cast<unsigned>(CRm);
+        if (!rprofile && opc1 == 0 && crn == 1 && crm == 0 && opc2 == 2) {
+            return Callback{ &ReadCPACR, this };
+        }
         size_t key = encode(opc1, crn, crm, opc2);
         return &regs[key];
     }
@@ -261,6 +284,47 @@ std::uint64_t CP15Impl::WriteACTLR(void* user_arg, std::uint32_t val, std::uint3
     }
     const uint32_t current = self->Read(0, 1, 0, 1);
     self->Write(0, 1, 0, 1, (current & ~mask) | (val & mask));
+    return 0;
+}
+
+bool CP15Impl::IsNonSecure() const {
+    const uint32_t mode = instance->jit->Cpsr() & 0x1f;
+    // Monitor mode is Secure regardless of SCR.NS.
+    return mode != 0x16 && (Read(0, 1, 1, 0) & 1) != 0;
+}
+
+uint32_t CP15Impl::ReadGuestCPACR() const {
+    uint32_t value = Read(0, 1, 0, 2) & A7CpacrMask;
+    if (!IsNonSecure()) {
+        return value;
+    }
+    const uint32_t nsacr = Read(0, 1, 1, 2);
+    if ((nsacr & A7NsacrCp10) == 0) value &= ~A7CpacrCp10;
+    if ((nsacr & A7NsacrCp11) == 0) value &= ~A7CpacrCp11;
+    if ((nsacr & A7NsacrNsAseDis) != 0) value |= A7CpacrAseDis;
+    if ((nsacr & A7NsacrNsD32Dis) != 0) value |= A7CpacrD32Dis;
+    return value;
+}
+
+void CP15Impl::WriteGuestCPACR(uint32_t value) {
+    uint32_t writable = A7CpacrMask;
+    if (IsNonSecure()) {
+        const uint32_t nsacr = Read(0, 1, 1, 2);
+        if ((nsacr & A7NsacrCp10) == 0) writable &= ~A7CpacrCp10;
+        if ((nsacr & A7NsacrCp11) == 0) writable &= ~A7CpacrCp11;
+        if ((nsacr & A7NsacrNsAseDis) != 0) writable &= ~A7CpacrAseDis;
+        if ((nsacr & A7NsacrNsD32Dis) != 0) writable &= ~A7CpacrD32Dis;
+    }
+    const uint32_t current = Read(0, 1, 0, 2);
+    Write(0, 1, 0, 2, (current & ~writable) | (value & writable));
+}
+
+std::uint64_t CP15Impl::ReadCPACR(void* user_arg, std::uint32_t, std::uint32_t) {
+    return static_cast<CP15Impl*>(user_arg)->ReadGuestCPACR();
+}
+
+std::uint64_t CP15Impl::WriteCPACR(void* user_arg, std::uint32_t val, std::uint32_t) {
+    static_cast<CP15Impl*>(user_arg)->WriteGuestCPACR(val);
     return 0;
 }
 
@@ -897,6 +961,13 @@ void dynarmic_set_cp15(DynarmicInstance* inst, uint32_t opc1, uint32_t crn, uint
 uint32_t dynarmic_get_cp15(DynarmicInstance* inst, uint32_t opc1, uint32_t crn, uint32_t crm, uint32_t opc2) {
     if (inst && inst->cp15_impl) {
         return inst->cp15_impl->Read(opc1, crn, crm, opc2);
+    }
+    return 0;
+}
+
+uint32_t dynarmic_get_cpacr_guest_view(DynarmicInstance* inst) {
+    if (inst && inst->cp15_impl) {
+        return inst->cp15_impl->ReadGuestCPACR();
     }
     return 0;
 }

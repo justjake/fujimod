@@ -6212,6 +6212,115 @@ mod tests {
     }
 
     #[test]
+    fn a7_guest_cpacr_fields_obey_nsacr_security_permissions() {
+        const CPACR_FULL: u32 = 0xc0f0_0000;
+        const CPACR_CP_FIELDS: u32 = 0x00f0_0000;
+        const NSACR_CP10_CP11: u32 = (1 << 10) | (1 << 11);
+        const NSACR_ASE_D32: u32 = (1 << 15) | (1 << 14);
+
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        for (index, word) in [
+            0xee11_1f50u32, // mrc p15, 0, r1, c1, c0, 2: CPACR.
+            0xee01_0f50,    // mcr p15, 0, r0, c1, c0, 2: CPACR.
+            0xee00_0a10,    // vmov s0, r0.
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
+                .unwrap();
+        }
+
+        let cp15 = |crn, crm, opc2| arm::Coprocessor {
+            cp: 15,
+            opc1: 0,
+            crn,
+            crm,
+            opc2,
+            secure: 0,
+            wide: false,
+        };
+        let cpacr = cp15(1, 0, 2);
+        let scr = cp15(1, 1, 0);
+        let nsacr = cp15(1, 1, 2);
+        let run_one = |address| {
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin: address,
+                until: Some(address + 4),
+                watchdog_us: 0,
+                instructions: Some(1),
+            })
+        };
+        let guest_read = || {
+            run_one(0x1000).unwrap();
+            cpu.reg(1)
+        };
+        let guest_write = |value| {
+            cpu.write_register(arm::CORE[0], &value.to_le_bytes())
+                .unwrap();
+            run_one(0x1004).unwrap();
+        };
+
+        // Host register setup is raw. Non-secure CPACR reads show denied
+        // CP10/CP11 as zero and writes preserve their shared Secure fields.
+        cpu.coprocessor(cpacr, Some(u64::from(CPACR_FULL)))
+            .unwrap();
+        assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), u64::from(CPACR_FULL));
+        cpu.coprocessor(scr, Some(1)).unwrap();
+        cpu.coprocessor(nsacr, Some(0)).unwrap();
+        cpu.set_cpsr(0xd3).unwrap(); // Non-secure SVC, with SCR.NS set.
+        assert_eq!(guest_read(), 0xc000_0000); // ASEDIS and D32DIS remain visible.
+        guest_write(0);
+        assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), u64::from(CPACR_CP_FIELDS));
+        assert_eq!(guest_read(), 0);
+        cpu.set_fpexc(1 << 30).unwrap();
+        assert!(matches!(run_one(0x1008), Err(ExecutionError::InvalidInstruction(_))));
+
+        // Secure PL1 sees the underlying shared CP10/CP11 fields and can
+        // update them despite NSACR denying Non-secure access.
+        cpu.coprocessor(scr, Some(0)).unwrap();
+        cpu.set_cpsr(0xd3).unwrap();
+        assert_eq!(guest_read(), CPACR_CP_FIELDS);
+        guest_write(0);
+        assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
+
+        // Granting both coprocessors exposes the fields and lets Non-secure
+        // VFP execution pass the same effective-permission check.
+        cpu.coprocessor(cpacr, Some(u64::from(CPACR_FULL)))
+            .unwrap();
+        cpu.coprocessor(scr, Some(1)).unwrap();
+        cpu.coprocessor(nsacr, Some(u64::from(NSACR_CP10_CP11)))
+            .unwrap();
+        cpu.set_cpsr(0xd3).unwrap();
+        assert_eq!(guest_read(), CPACR_FULL);
+        run_one(0x1008).unwrap();
+        guest_write(0);
+        assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
+
+        // NSASEDIS and NSD32DIS force their CPACR bits high and make their
+        // writes read-only in Non-secure state.
+        cpu.coprocessor(cpacr, Some(u64::from(CPACR_FULL)))
+            .unwrap();
+        cpu.coprocessor(nsacr, Some(u64::from(NSACR_CP10_CP11 | NSACR_ASE_D32)))
+            .unwrap();
+        guest_write(0);
+        assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0xc000_0000);
+        assert_eq!(guest_read(), 0xc000_0000);
+
+        // Monitor remains Secure even with SCR.NS set, so it sees and writes
+        // all CPACR fields while NSACR denies them to Non-secure modes.
+        cpu.coprocessor(cpacr, Some(u64::from(CPACR_FULL)))
+            .unwrap();
+        cpu.coprocessor(nsacr, Some(0)).unwrap();
+        cpu.set_cpsr(0xd6).unwrap();
+        assert_eq!(guest_read(), CPACR_FULL);
+        guest_write(0);
+        assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
+    }
+
+    #[test]
     fn same_guest_pc_uses_the_current_translation_context() {
         let core = Core::new(Model::CortexA7).unwrap();
         core.map_zeroed(0, 0x102000, 7).unwrap();
