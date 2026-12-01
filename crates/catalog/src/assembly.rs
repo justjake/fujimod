@@ -313,6 +313,15 @@ impl BodyHardware {
                 .validate()
                 .map_err(|error| format!("body {}: {error}", body.id))?;
         }
+        if let Some(video) = self
+            .reset_inputs
+            .as_ref()
+            .and_then(|reset| reset.xp4_video.as_ref())
+        {
+            video
+                .validate()
+                .map_err(|error| format!("body {}: {error}", body.id))?;
+        }
         if let Some(develop) = self
             .reset_inputs
             .as_ref()

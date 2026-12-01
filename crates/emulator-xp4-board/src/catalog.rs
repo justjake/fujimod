@@ -583,6 +583,15 @@ impl Catalog {
                 "clock_hz": timing["clock_hz"], "ticks_per_second": hz}),
             );
         }
+        let video = &board["xp4_video"];
+        if video.is_object() {
+            out.insert(
+                "mali_v61".into(),
+                json!({"base": video["base"], "irq": video["irq"], "ticks": video["ticks"],
+                "queues": video["queues"], "h265": video["h265"].as_bool().unwrap_or(false), "go_state_change": true,
+                "stop_state_change": true}),
+            );
+        }
         if let Some(dials) = board["countdown_dials"]["dials"].as_array() {
             out.insert("countdown_dials".into(), json!(dials.iter().map(|d| json!({"name": d["control"],
                 "channel": d["channel"], "phase_ticks": d["phase_ticks"], "rest_phase": d["rest_phase"]}))
@@ -1471,6 +1480,25 @@ mod tests {
         let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
         let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
         assert!(fields.get("imaging_frame_timing").is_none());
+    }
+
+    /// The X-T4 declares its video unit (page 0xffe00000, line 138, queues at
+    /// VPU address 0x10079000, H.265 stand-in NAL units); no other XP4 body does.
+    #[test]
+    fn xt4_declares_its_video_unit_and_no_other_body_does() {
+        let xt4 = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let fields = Catalog::new(&xt4).unwrap().body_fields().unwrap();
+        assert_eq!(
+            fields["mali_v61"],
+            json!({"base": 0xffe0_0000u64, "irq": 138, "ticks": 54000, "queues": 0x1007_9000u64,
+                "h265": true, "go_state_change": true, "stop_state_change": true})
+        );
+        for (id, resolved) in xp4_configurations() {
+            if id != "xt4-212" {
+                let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+                assert!(fields.get("mali_v61").is_none(), "{id}");
+            }
+        }
     }
 
     /// Both X-T3 SD hosts are built, each with its own status interrupt; the
