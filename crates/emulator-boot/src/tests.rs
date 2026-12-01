@@ -76,6 +76,35 @@ fn startup_presentation_uses_active_outputs_and_rejects_inactive_buffers() {
 }
 
 #[test]
+fn x70_movie_start_reaches_the_avc_codec_and_isp_diagnostics() {
+    let prepared = prepare("x70-110-rec", &[]).unwrap();
+    // Stock movie start writes the AVC codec at 0xfff60c00, reads output
+    // register 0xd0 (PC 0x11fa274) and statistics global register 0x58.
+    for core in [0, 1] {
+        assert!(
+            prepared.execution_value["peripherals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["core"] == core
+                    && p["address"].as_u64().unwrap() <= 0xfff6_0c00
+                    && 0xfff6_0c00 < p["address"].as_u64().unwrap() + p["size"].as_u64().unwrap()),
+            "core{core} maps no AVC codec page"
+        );
+    }
+    for output in ["image_output_0", "image_output_1"] {
+        assert_eq!(
+            model(&prepared, output)["options"]["diagnostic_reads"],
+            true
+        );
+    }
+    assert_eq!(
+        model(&prepared, "statistics")["options"]["diagnostic_reads"],
+        true
+    );
+}
+
+#[test]
 fn display_timing_does_not_publish_an_output_hold_wire() {
     let prepared = prepare("x70-110-rec", &[]).unwrap();
     assert!(!prepared.plan.wires.contains_key("display_output_hold"));
