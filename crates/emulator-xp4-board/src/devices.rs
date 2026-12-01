@@ -1176,7 +1176,7 @@ impl Devices {
         };
         let shared_sensor = sensor.clone();
         let mut command = sensor::Command::new(command_base, sensor.clone(), command_ticks)?
-            .with_retained_words();
+            .with_retained_words_and_channels();
         if single_read_descriptor {
             command = command.with_single_read_descriptor();
         }
