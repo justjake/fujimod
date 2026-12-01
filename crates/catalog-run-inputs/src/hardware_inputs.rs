@@ -1495,7 +1495,8 @@ impl Xp4SensorFrameTiming {
 }
 
 /// The XP4 video unit (an Arm Mali-V61 style host interface; the X-T4 drives
-/// it with its H.265 encoder firmware). Read by the board option `mali_v61`.
+/// it from both its H.264 and H.265 encoder paths). Read by the board option
+/// `mali_v61`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
