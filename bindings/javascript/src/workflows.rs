@@ -20,6 +20,17 @@ pub(crate) fn workflow_error(message: impl std::fmt::Display) -> JsValue {
     fail(ErrorKind::Workflow, &message.to_string())
 }
 impl Session {
+    /// Session limits bounded by the firmware's located service setup, so a
+    /// firmware that accepts fewer bytes per read than a packet holds (X-T1
+    /// 5.52: 248) is never asked for more.
+    fn firmware_limits(&self, firmware_id: &str) -> Result<Limits, JsValue> {
+        Limits {
+            memory: self.limits.memory,
+            configuration: self.limits.configuration,
+        }
+        .for_firmware(crate::reference::bundled()?.workflow(firmware_id))
+        .map_err(workflow_error)
+    }
     fn workflow(
         &self,
         workflow_facts: &str,
@@ -256,10 +267,7 @@ impl Session {
             state,
             sink,
             progress: progress_callback(progress)?,
-            limits: Limits {
-                memory: self.limits.memory,
-                configuration: self.limits.configuration,
-            },
+            limits: self.firmware_limits(firmware_id)?,
         }))
     }
     #[wasm_bindgen(js_name=backupFlash, unchecked_return_type="Promise<FlashBackupResult>")]
@@ -307,10 +315,7 @@ impl Session {
             image,
             sink,
             progress: progress_callback(progress)?,
-            limits: Limits {
-                memory: self.limits.memory,
-                configuration: self.limits.configuration,
-            },
+            limits: self.firmware_limits(firmware_id)?,
         })))
     }
 }
@@ -375,10 +380,7 @@ impl Session {
         self.call(Operation::Restart(Restart {
             restart,
             recover,
-            limits: Limits {
-                memory: self.limits.memory,
-                configuration: self.limits.configuration,
-            },
+            limits: self.firmware_limits(firmware_id)?,
         }))
     }
 }

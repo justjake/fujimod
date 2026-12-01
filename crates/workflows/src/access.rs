@@ -1,5 +1,5 @@
 //! Memory and configuration access for one workflow on one session.
-use fujimod_catalog_workflows::ServiceSetup;
+use fujimod_catalog_workflows::{ServiceSetup, WorkflowDefinition};
 use fujimod_usb::{
     ff80::{
         Session,
@@ -20,6 +20,20 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// Bound session limits by the firmware's located service setup, when it
+    /// has one. A firmware may accept fewer bytes per memory read than the
+    /// packet size advertises, so every workflow on that firmware uses this
+    /// bound, not only service-mode preparation.
+    pub fn for_firmware(
+        self,
+        workflow: Option<&WorkflowDefinition>,
+    ) -> Result<Self, fujimod_catalog_workflows::WorkflowError> {
+        match workflow.and_then(|workflow| workflow.setup().ok()) {
+            Some(setup) => self.for_setup(setup),
+            None => Ok(self),
+        }
+    }
+
     pub(crate) fn for_setup(
         self,
         setup: &ServiceSetup,
