@@ -5913,7 +5913,9 @@ mod tests {
         let mut r2 = [0; 4];
         cpu.read_register(arm::CORE[2], &mut r2).unwrap();
         assert_eq!(u32::from_le_bytes(r2), 0xdead_beef);
-        assert_eq!(cpu.exception_entries().unwrap().undefined, 1);
+        let mut pc = [0; 4];
+        cpu.read_register(arm::PC, &mut pc).unwrap();
+        assert_eq!(u32::from_le_bytes(pc), 0x1010);
         cpu.coprocessor(cpacr, Some(0x0050_0000)).unwrap();
         assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0x0050_0000);
         run(0x1000, 5).unwrap();
@@ -5954,7 +5956,8 @@ mod tests {
         ));
         cpu.read_register(arm::CORE[2], &mut r2).unwrap();
         assert_eq!(u32::from_le_bytes(r2), 0xdead_beef);
-        assert_eq!(cpu.exception_entries().unwrap().undefined, 2);
+        cpu.read_register(arm::PC, &mut pc).unwrap();
+        assert_eq!(u32::from_le_bytes(pc), 0x1010);
 
         #[cfg(target_arch = "aarch64")]
         {
