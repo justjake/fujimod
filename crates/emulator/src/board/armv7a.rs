@@ -206,7 +206,7 @@ impl Profile {
                 (4, 15, 0, 0) => Some(self.config.configuration_base),
                 (1, 0, 0, 0) => match self.config.cache_ids() {
                     Some(ids) => {
-                        let selector = cpu.coprocessor(cp(2, 0, 0, 0), None)? as usize;
+                        let selector = cpu.coprocessor(banked(cpu, cp(2, 0, 0, 0)), None)? as usize;
                         Some(
                             *ids.get(selector)
                                 .ok_or("Reserved Cortex-A7 cache selector")?,
@@ -227,6 +227,20 @@ impl Profile {
         cpu.stop()?;
         Ok(true)
     }
+}
+/// `register` in the bank of the core's current security state. A Cortex-A7
+/// resets Secure (SCR.NS clear), and Monitor mode is always Secure; banked
+/// CP15 registers such as CSSELR then hold the guest's values in the Secure
+/// bank. A backend that has no SCR keeps the Non-secure bank.
+pub(super) fn banked(cpu: &dyn Cpu, mut register: arm::Coprocessor) -> arm::Coprocessor {
+    let scr = arm::Coprocessor {
+        secure: 1,
+        ..cp(0, 1, 1, 0)
+    };
+    let monitor = scalar(cpu, arm::CPSR).is_ok_and(|cpsr| cpsr & 0x1f == 0x16);
+    let non_secure = cpu.coprocessor(scr, None).map_or(true, |scr| scr & 1 != 0);
+    register.secure = u32::from(monitor || !non_secure);
+    register
 }
 fn cp(opc1: u32, crn: u32, crm: u32, opc2: u32) -> arm::Coprocessor {
     arm::Coprocessor {
