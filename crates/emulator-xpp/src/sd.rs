@@ -9,7 +9,7 @@
 //! line resets the SDHCI bank once per pulse, before the next access.
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_ip::sdhci::host::{self, SdHost};
-use fujimod_emulator_parts_wifi::{WifiModule, sdhci as sdio};
+use fujimod_emulator_ip::sdhci::sdio;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -44,7 +44,7 @@ pub struct Options {
 type Saved = (Options, Option<u64>, BTreeMap<u64, u32>, Option<u64>);
 enum Bank {
     Memory(Box<SdHost>),
-    Io(Box<sdio::SdioHost>),
+    Io(Box<dyn sdio::Host>),
 }
 impl Bank {
     fn hardware_reset(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
@@ -119,13 +119,13 @@ impl Controller {
     }
     pub fn new_sdio(
         options: Options,
-        module: WifiModule,
+        module: Value,
         irq: fujimod_emulator_devices::bus::InterruptLine,
     ) -> Result<Self, String> {
         if options.register_offset != 0x100 || options.reset_ticks == 0 {
             return Err("Invalid X-Processor Pro SDIO register wiring".into());
         }
-        let host = sdio::SdioHost::new(
+        let host = sdio::build(
             options.base,
             "xpp-sdio-host",
             sdio::Options {
@@ -134,10 +134,10 @@ impl Controller {
                 rca: options.rca,
                 ram_bytes: options.ram_bytes,
             },
-            sdio::Wiring { module, irq },
-        )?
-        .with_buffered_io();
-        Ok(Self::with_host(options, Bank::Io(Box::new(host))))
+            module,
+            irq,
+        )?;
+        Ok(Self::with_host(options, Bank::Io(host)))
     }
     fn with_host(options: Options, host: Bank) -> Self {
         Self {
@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn channel_two_routes_sdio_enumeration_and_acknowledges_interrupts() {
         use fujimod_emulator_devices::test_host::ram::{Effect, Ram};
-        use fujimod_emulator_parts_wifi::{Options as ModuleOptions, Protocol};
+        fujimod_emulator_parts_wifi::sdhci::register();
 
         let base = 0xfff94000;
         let bank = base + 0x100;
@@ -405,12 +405,7 @@ mod tests {
                 ram_banks: vec![],
                 latency: None,
             },
-            WifiModule::new(ModuleOptions {
-                protocol: Protocol::Enumeration,
-                firmware_bytes: 0,
-                mt5931: None,
-            })
-            .unwrap(),
+            json!({"protocol": "enumeration", "firmware_bytes": 0}),
             InterruptLine::Shared(85),
         )
         .unwrap();
