@@ -4728,7 +4728,7 @@ mod tests {
 
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x0c);
         assert_eq!(cpu.spsr().unwrap(), 0x1d3);
-        assert_eq!(cpu.coprocessor(cp(5, 2), None).unwrap(), 5);
+        assert_eq!(cpu.coprocessor(cp(5, 1), None).unwrap(), 5);
         assert_eq!(cpu.coprocessor(cp(6, 2), None).unwrap(), 0x0200_0000);
         let entries_after = cpu.exception_entries().unwrap();
         assert_eq!(
