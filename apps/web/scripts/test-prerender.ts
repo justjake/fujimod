@@ -206,8 +206,18 @@ try {
             'limitations',
             'api',
           ]);
-          assert.equal(await page.locator('#springs table tbody tr').count(), 4);
-          assert.equal(await page.locator('#transitions table tbody tr').count(), 4);
+          for (const [section, upstream, focal] of [
+            ['springs', 'springs.', 'FOCAL_FLUID_SPRING_'],
+            ['transitions', 'transitions.', 'Focal_FluidTransition_'],
+          ]) {
+            for (const [source, prefix] of [['upstream', upstream], ['focal', focal]]) {
+              const names = await page
+                .locator(`#${section} .fluid-kit-${source}-copy table tbody tr td:first-child`)
+                .allTextContents();
+              assert.equal(names.length, 4);
+              assert.ok(names.every((name) => name.startsWith(prefix)));
+            }
+          }
         }
         if (route === '/docs/fluid-kit/text/' && sdk) {
           const sections = await page
