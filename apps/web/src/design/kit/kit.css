@@ -385,7 +385,9 @@
   font-size: 24px;
   letter-spacing: 1px;
   background: var(--k-plate);
-  box-shadow: var(--k-plate-edge), inset 0 0 0 1px var(--k-ink-dim);
+  box-shadow:
+    var(--k-plate-edge),
+    inset 0 0 0 1px var(--k-ink-dim);
   border-radius: var(--k-radius);
 }
 
@@ -486,4 +488,11 @@
   justify-content: center;
   border-radius: 50%;
   background: var(--k-check);
+}
+
+/* GLASS panels blur what is under them, so rows below never show through. */
+.k-theme-glass .k-sheet,
+.k-theme-glass .k-panel,
+.k-theme-glass .k-menu {
+  backdrop-filter: blur(22px) saturate(1.4);
 }

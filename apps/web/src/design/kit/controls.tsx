@@ -5,7 +5,13 @@ import type { Key } from './keys';
 
 const HOLD_MS = 600;
 
-function Control(props: { label: string; key: Key; hold?: Key; send: (key: Key) => void; wide?: boolean }) {
+function Control(props: {
+  label: string;
+  key: Key;
+  hold?: Key;
+  send: (key: Key) => void;
+  wide?: boolean;
+}) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let held = false;
   return (
@@ -62,12 +68,16 @@ export function CameraControls(props: { send: (key: Key) => void }) {
     <div class="flex flex-wrap items-start gap-[16px]">
       <div class="grid w-[168px] grid-cols-3 gap-[6px]">
         <For each={pad}>
-          {(cell) => (cell ? <Control label={cell[0]} key={cell[1]} send={props.send} /> : <span />)}
+          {(cell) =>
+            cell ? <Control label={cell[0]} key={cell[1]} send={props.send} /> : <span />
+          }
         </For>
       </div>
       <div class="grid w-[260px] grid-cols-3 gap-[6px]">
         <For each={keys}>
-          {([label, key, hold]) => <Control label={label} key={key} hold={hold} send={props.send} />}
+          {([label, key, hold]) => (
+            <Control label={label} key={key} hold={hold} send={props.send} />
+          )}
         </For>
       </div>
     </div>

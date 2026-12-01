@@ -63,7 +63,11 @@ export function PhotosApp() {
     if (match) setTheme(match);
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
-      if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+      )
+        return;
       const key = keyOf(event);
       if (!key) return;
       event.preventDefault();

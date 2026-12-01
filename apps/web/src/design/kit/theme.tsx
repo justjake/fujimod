@@ -1,7 +1,14 @@
 import { createContext, useContext } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
-import { GLASS_DEFAULT, THEMES, themeDeclarations, type GlassDials, type Theme, type ThemeId } from '../themes';
+import {
+  GLASS_DEFAULT,
+  THEMES,
+  themeDeclarations,
+  type GlassDials,
+  type Theme,
+  type ThemeId,
+} from '../themes';
 import './kit.css';
 
 /** The theme the kit's drawings read. */

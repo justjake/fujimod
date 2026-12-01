@@ -18,13 +18,20 @@ function rowItem(row: ListRow, index: number): Item {
   const value = row.value ?? '';
   const disabled = Boolean(row.dim);
   if (value === 'ON' || value === 'OFF')
-    return { term: 'setting', id, label: row.label, value: { kind: 'on-off', on: value === 'ON' }, disabled, set: nothing };
+    return {
+      term: 'setting',
+      id,
+      label: row.label,
+      value: { kind: 'on-off', on: value === 'ON' },
+      disabled,
+      set: nothing,
+    };
   if (/^[★☆]+$/.test(value))
     return {
       term: 'setting',
       id,
       label: row.label,
-      value: { kind: 'rating', count: [...value].filter((c) => c === '★').length, max: 5 },
+      value: { kind: 'rating', count: value.split('★').length - 1, max: 5 },
       disabled,
       set: nothing,
     };

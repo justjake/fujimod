@@ -490,7 +490,6 @@ export class PlaybackEngine {
     screenEl.addEventListener('dragstart', prevent);
     screenEl.addEventListener('contextmenu', prevent);
 
-
     this.cleanups = [
       () => screenEl.removeEventListener('pointerdown', onDown),
       () => screenEl.removeEventListener('pointermove', onMove),
@@ -2584,7 +2583,10 @@ export class PlaybackEngine {
   private renderSlotPick(): string {
     const s = this.st.slot;
     if (!s) return this.canvasBg();
-    return this.menuBg(s.back === 'actions' ? this.st.act.from : (this.st.qFrom ?? 'single'), this.st.photo);
+    return this.menuBg(
+      s.back === 'actions' ? this.st.act.from : (this.st.qFrom ?? 'single'),
+      this.st.photo,
+    );
   }
 
   private renderErase(): string {

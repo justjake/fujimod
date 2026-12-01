@@ -1,5 +1,5 @@
 /* A Menu: its drawing, and the screen that moves the focus through it. */
-import { For, Show, createSignal } from 'solid-js';
+import { For, Match, Show, Switch, createSignal } from 'solid-js';
 
 import type { Key } from './keys';
 import { CheckGlyph, Chevron, EditedDot, LegendBar, Stars } from './pieces';
@@ -53,56 +53,69 @@ function valueName(setting: Setting): string {
 /** What a row shows at its right. Rows are keyed by their item, so a
  * changed item draws a new row. */
 function RowValue(props: { item: Item }) {
-  const item = props.item;
-  if (item.term === 'fact') return <span>{item.value}</span>;
-  if (item.term === 'action')
-    return (
-      <>
-        <Show when={item.detail}>
-          <span>{item.detail}</span>
-        </Show>
-        <Show when={item.checked}>
-          <span class="k-check">
-            <CheckGlyph size={18} />
-          </span>
-        </Show>
-        <Show when={item.follows === 'opens'}>
-          <Chevron />
-        </Show>
-      </>
-    );
-  const v = item.value;
   return (
-    <>
-      <Show when={v.kind === 'rating' && v.count > 0}>
-        <Stars count={v.kind === 'rating' ? v.count : 0} max={v.kind === 'rating' ? v.max : 0} />
-      </Show>
-      <span>{valueName(item)}</span>
-      <Show when={v.kind === 'choices' || v.kind === 'steps'}>
-        <Chevron />
-      </Show>
-    </>
+    <Switch>
+      <Match when={props.item.term === 'fact' && props.item}>
+        {(fact) => <span>{fact().value}</span>}
+      </Match>
+      <Match when={props.item.term === 'action' && props.item}>
+        {(action) => (
+          <>
+            <Show when={action().detail}>
+              <span>{action().detail}</span>
+            </Show>
+            <Show when={action().checked}>
+              <span class="k-check k-round">
+                <CheckGlyph size={18} />
+              </span>
+            </Show>
+            <Show when={action().follows === 'opens'}>
+              <Chevron />
+            </Show>
+          </>
+        )}
+      </Match>
+      <Match when={props.item.term === 'setting' && props.item}>
+        {(setting) => {
+          const v = () => setting().value;
+          const rating = () => {
+            const value = v();
+            return value.kind === 'rating' && value.count > 0 ? value : undefined;
+          };
+          return (
+            <>
+              <Show when={rating()}>{(r) => <Stars count={r().count} max={r().max} />}</Show>
+              <span>{valueName(setting())}</span>
+              <Show when={v().kind === 'choices' || v().kind === 'steps'}>
+                <Chevron />
+              </Show>
+            </>
+          );
+        }}
+      </Match>
+    </Switch>
   );
 }
 
 function Row(props: { item: Item; focused: boolean }) {
-  const item = props.item;
   return (
     <div
       class="k-row"
       data-focus={props.focused ? '' : undefined}
-      data-dim={item.term !== 'fact' && item.disabled ? '' : undefined}
-      data-destroys={item.term === 'action' && item.follows === 'destroys' ? '' : undefined}
-      data-fact={item.term === 'fact' ? '' : undefined}
+      data-dim={props.item.term !== 'fact' && props.item.disabled ? '' : undefined}
+      data-destroys={
+        props.item.term === 'action' && props.item.follows === 'destroys' ? '' : undefined
+      }
+      data-fact={props.item.term === 'fact' ? '' : undefined}
     >
       <span class="k-row-label">
-        {item.label}
-        <Show when={item.term === 'setting' && item.edited}>
+        {props.item.label}
+        <Show when={props.item.term === 'setting' && props.item.edited}>
           <EditedDot />
         </Show>
       </span>
       <span class="k-row-value">
-        <RowValue item={item} />
+        <RowValue item={props.item} />
       </span>
     </div>
   );
@@ -172,7 +185,9 @@ export function MenuView(props: {
           </For>
         </div>
         <Show when={laid().height === 0}>
-          <div class="k-row" data-dim="">NONE</div>
+          <div class="k-row" data-dim="">
+            NONE
+          </div>
         </Show>
       </div>
       <LegendBar legend={props.legend} send={props.send} />
@@ -254,7 +269,9 @@ export function menuScreen(o: MenuScreenOptions): Screen {
   };
   const move = (by: 1 | -1) => {
     const all = stops();
-    const at = all.indexOf(focused());
+    const current = focused();
+    /* Each declaration makes new items: find the focus by its id. */
+    const at = current ? all.findIndex((item) => itemId(item) === itemId(current)) : 0;
     const next = all[Math.max(0, Math.min(all.length - 1, at + by))];
     if (next) setFocusId(itemId(next));
   };
@@ -285,10 +302,12 @@ export function menuScreen(o: MenuScreenOptions): Screen {
   const legend = (): Legend => {
     const item = focused();
     const own: Legend = [];
-    if (item?.term === 'setting' && item.value.kind !== 'text') own.push({ cap: 'left-right', label: 'CHANGE' });
+    if (item?.term === 'setting' && item.value.kind !== 'text')
+      own.push({ cap: 'left-right', label: 'CHANGE' });
     if (item?.term === 'setting' && (item.value.kind === 'choices' || item.value.kind === 'steps'))
       own.push({ cap: 'ok', label: 'OPEN' });
-    else if (item?.term === 'action') own.push({ cap: 'ok', label: item.follows === 'opens' ? 'OPEN' : 'SELECT' });
+    else if (item?.term === 'action')
+      own.push({ cap: 'ok', label: item.follows === 'opens' ? 'OPEN' : 'SELECT' });
     return [...(o.legend?.(item) ?? []), ...own, { cap: 'back', label: 'BACK' }];
   };
   return {
@@ -306,12 +325,16 @@ export function menuScreen(o: MenuScreenOptions): Screen {
         case 'front-':
         case 'front+':
           if (!menu.scope) return false;
-          menu.scope.set((menu.scope.index + (key === 'front+' ? 1 : -1) + menu.scope.names.length) % menu.scope.names.length);
+          menu.scope.set(
+            (menu.scope.index + (key === 'front+' ? 1 : -1) + menu.scope.names.length) %
+              menu.scope.names.length,
+          );
           return true;
         case 'left':
         case 'right':
           if (item?.term === 'setting' && stepSetting(item, key === 'right' ? 1 : -1)) return true;
-          if (key === 'right' && item?.term === 'action' && item.follows === 'opens') return activate(item);
+          if (key === 'right' && item?.term === 'action' && item.follows === 'opens')
+            return activate(item);
           if (key === 'left') o.screens.pop();
           return key === 'left';
         case 'ok':
@@ -329,7 +352,11 @@ export function menuScreen(o: MenuScreenOptions): Screen {
           focus={item ? itemId(item) : null}
           scroll={scrollFor()}
           legend={legend()}
-          counter={o.counter ? [all.indexOf(item) + 1, all.length] : undefined}
+          counter={
+            o.counter && item
+              ? [all.findIndex((i) => itemId(i) === itemId(item)) + 1, all.length]
+              : undefined
+          }
           send={o.screens.press}
         />
       );
@@ -342,7 +369,11 @@ export function menuScreen(o: MenuScreenOptions): Screen {
 export function choicesScreen(screens: Screens, setting: Setting): Screen {
   const v = setting.value;
   const names =
-    v.kind === 'choices' ? v.choices.map((c) => c.name) : v.kind === 'steps' ? v.steps.map(String) : [];
+    v.kind === 'choices'
+      ? v.choices.map((c) => c.name)
+      : v.kind === 'steps'
+        ? v.steps.map(String)
+        : [];
   const start = v.kind === 'choices' || v.kind === 'steps' ? v.index : 0;
   const [cursor, setCursor] = createSignal(start);
   const menu = (): Menu => ({

@@ -50,14 +50,15 @@ const NOTICE_MS = 2200;
 export function createScreens(first: (screens: Screens) => Screen): Screens {
   /* The first screen is made with the stack it starts, before the stack's
      signal exists; it only keeps the stack, so nothing reads it yet. */
-  let stack!: Accessor<Screen[]>;
-  let setStack!: Setter<Screen[]>;
+  const held = {} as { stack: Accessor<Screen[]>; set: Setter<Screen[]> };
+  const stack = () => held.stack();
+  const setStack: Setter<Screen[]> = (next) => held.set(next);
   const [notice, setNotice] = createSignal<string | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   const top = () => stack()[stack().length - 1];
   const pop = () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
   const screens: Screens = {
-    stack: () => stack(),
+    stack,
     top,
     push: (screen) => setStack((s) => [...s, screen]),
     pop,
@@ -74,7 +75,9 @@ export function createScreens(first: (screens: Screens) => Screen): Screens {
       noticeTimer = setTimeout(() => setNotice(null), NOTICE_MS);
     },
   };
-  [stack, setStack] = createSignal<Screen[]>([first(screens)]);
+  const [stackSignal, setStackSignal] = createSignal<Screen[]>([first(screens)]);
+  held.stack = stackSignal;
+  held.set = setStackSignal;
   return screens;
 }
 
