@@ -772,6 +772,17 @@ try {
           .locator('#status[data-state="ready"]')
           .waitFor({ state: 'attached' });
         assert.equal(await touchPage.locator('.fluid-kit-playground iframe').count(), 1);
+        const motionFrame = motionCase.contentFrame();
+        await motionFrame.locator('#status').evaluate((status) => {
+          status.setAttribute('data-before-loss', '');
+          const gl = document.querySelector('canvas')?.getContext('webgl');
+          const extension = gl?.getExtension('WEBGL_lose_context');
+          if (!extension) throw new Error('Preview context loss is unavailable.');
+          extension.loseContext();
+        });
+        await motionFrame.locator('#status[data-state="ready"]:not([data-before-loss])').waitFor({
+          state: 'attached',
+        });
         await touchPage.goBack();
         await layoutCase.waitFor();
         await openPicker();

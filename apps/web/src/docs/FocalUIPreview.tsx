@@ -1,8 +1,9 @@
-import { Show, createSignal } from 'solid-js';
+import { Show, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { KeyFace, PadFace } from '@fujimod/emulator-ui/ui/control-faces';
 import type { FocalPreview } from './sdk-data';
 import { highlightC } from './Markdown';
+import { recoverPreviewContext } from './preview-context';
 
 const directionKeys = new Map([
   ['up', { key: 'ArrowUp', label: 'Up' }],
@@ -52,13 +53,18 @@ export function FocalPreviewFrame(props: {
   title: string;
   onFrame?: (element: HTMLIFrameElement) => void;
 }) {
+  let frame!: HTMLIFrameElement;
+  onSettled(() => recoverPreviewContext(frame));
   return (
     <div
       class="sdk-preview-screen"
       style={{ 'aspect-ratio': `${props.preview.width} / ${props.preview.height}` }}
     >
       <iframe
-        ref={(element) => props.onFrame?.(element)}
+        ref={(element) => {
+          frame = element;
+          props.onFrame?.(element);
+        }}
         src={props.preview.page}
         title={props.title}
         width={props.preview.width}
