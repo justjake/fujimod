@@ -1135,6 +1135,9 @@ pub trait Cpu {
     fn set_armv7a_affinity(&self, _mpidr: u32) -> Result<(), String> {
         Ok(())
     }
+    fn set_armv7a_configuration_base(&self, _cbar: u32, _cycles_per_tick: u64) -> Result<(), String> {
+        Ok(())
+    }
     /// Exit before every ARM-state LDREX/STREX (all widths) and CLREX, so the
     /// board performs them against its cluster-wide exclusive monitor (exact
     /// execution), or run them natively (`false`).

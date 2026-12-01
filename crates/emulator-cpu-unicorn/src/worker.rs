@@ -738,6 +738,7 @@ enum Operation {
     ExitCounters,
     GateStoreHooks(Option<exclusive::Shared>),
     SetArmv7aAffinity(u32),
+    SetArmv7aConfigurationBase(u32, u64),
     SetArmv7aOwnerExclusives(bool),
     SetArmv7aExclusiveContext(exclusive::Shared, exclusive::Owner),
     SelectArmv7aAffinityPolicy(ExecutionPolicy),
@@ -936,6 +937,7 @@ impl Operation {
             | Self::ExitCounters
             | Self::GateStoreHooks(_)
             | Self::SetArmv7aAffinity(_)
+            | Self::SetArmv7aConfigurationBase(_, _)
             | Self::SetArmv7aOwnerExclusives(_)
             | Self::SetArmv7aExclusiveContext(_, _)
             | Self::SelectArmv7aAffinityPolicy(_)
@@ -2362,6 +2364,10 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             cpu.set_armv7a_affinity(mpidr)?;
             Value::Unit
         }
+        Operation::SetArmv7aConfigurationBase(cbar, cycles_per_tick) => {
+            cpu.set_armv7a_configuration_base(cbar, cycles_per_tick)?;
+            Value::Unit
+        }
         Operation::SetArmv7aOwnerExclusives(on) => {
             cpu.set_armv7a_owner_exclusives(on)?;
             Value::Unit
@@ -2879,6 +2885,9 @@ impl Cpu for CpuWorker {
     }
     fn set_armv7a_affinity(&self, mpidr: u32) -> Result<(), String> {
         self.unit(Operation::SetArmv7aAffinity(mpidr))
+    }
+    fn set_armv7a_configuration_base(&self, cbar: u32, cycles_per_tick: u64) -> Result<(), String> {
+        self.unit(Operation::SetArmv7aConfigurationBase(cbar, cycles_per_tick))
     }
     fn set_armv7a_owner_exclusives(&self, on: bool) -> Result<(), String> {
         self.unit(Operation::SetArmv7aOwnerExclusives(on))

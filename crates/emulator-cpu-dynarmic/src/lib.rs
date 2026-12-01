@@ -114,7 +114,7 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
     if word == 0xf10c_0080 {
         return 5;
     }
-    if armv7a::mpidr_read(word) && word >> 28 != 15 {
+    if (armv7a::mpidr_read(word) || armv7a::cbar_read(word)) && word >> 28 != 15 {
         return 6;
     }
     if word >> 28 == 15
@@ -2449,6 +2449,26 @@ impl CoreShared {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct LocalPmu {
+    pmcr: u32,
+    enabled: bool,
+    counter: u32,
+    anchor: u64,
+    cycles_per_tick: u64,
+}
+
+impl LocalPmu {
+    fn cycles(&self, now: u64) -> u32 {
+        if self.pmcr & 1 == 0 || !self.enabled {
+            return self.counter;
+        }
+        let cycles = u128::from(now.saturating_sub(self.anchor)) * u128::from(self.cycles_per_tick);
+        self.counter
+            .wrapping_add((cycles / if self.pmcr & 8 != 0 { 64 } else { 1 }) as u32)
+    }
+}
+
 pub struct Core {
     inst: *mut ffi::DynarmicInstance,
     identity: Identity,
@@ -2473,6 +2493,7 @@ pub struct Core {
     window_pause: RefCell<Option<Arc<std::sync::atomic::AtomicU32>>>,
     window_events: RefCell<Option<(Arc<events::WindowEvents>, usize)>>,
     execution_policy: Cell<fujimod_emulator_cpu::ExecutionPolicy>,
+    local_pmu: Cell<LocalPmu>,
 }
 
 impl Core {
@@ -2697,6 +2718,7 @@ impl Core {
             window_pause: RefCell::new(None),
             window_events: RefCell::new(None),
             execution_policy: Cell::new(fujimod_emulator_cpu::ExecutionPolicy::Exact),
+            local_pmu: Cell::new(LocalPmu::default()),
         })
     }
 
@@ -3015,6 +3037,14 @@ impl Cpu for Core {
 
     fn set_armv7a_affinity(&self, mpidr: u32) -> Result<(), String> {
         unsafe { ffi::dynarmic_set_cp15(self.inst, 0, 0, 0, 5, mpidr) };
+        Ok(())
+    }
+
+    fn set_armv7a_configuration_base(&self, cbar: u32, cycles_per_tick: u64) -> Result<(), String> {
+        unsafe { ffi::dynarmic_set_cp15(self.inst, 4, 15, 0, 0, cbar) };
+        let mut pmu = self.local_pmu.get();
+        pmu.cycles_per_tick = cycles_per_tick;
+        self.local_pmu.set(pmu);
         Ok(())
     }
 
@@ -3863,9 +3893,77 @@ impl Cpu for Core {
                     _ => unreachable!(),
                 }
             }
+            if self.shared.parallel_ram.get()
+                && self.shared.rprofile.is_none()
+                && (word & 0x0f00_0f10 == 0x0e00_0f10)
+                && ((word >> 16) & 15 == 9)
+                && ((word >> 21) & 7 == 0)
+                && matches!(word & 15, 12 | 13)
+            {
+                let rd = (word >> 12) & 15;
+                if rd != 15 {
+                    if word >> 28 == 15 || arm::condition_passes(word >> 28, cpsr) {
+                        let crm = word & 15;
+                        let op2 = (word >> 5) & 7;
+                        let read = word & (1 << 20) != 0;
+                        let now = self
+                            .shared
+                            .guest_clock
+                            .get()
+                            .and_then(|clock| clock.after(self.last_progress.get()).ok())
+                            .map_or(0, |clock| clock.now);
+                        let mut pmu = self.local_pmu.get();
+                        let counter = pmu.cycles(now);
+                        let mut handled = true;
+                        if read {
+                            let val = match (crm, op2) {
+                                (12, 0) => Some(0x4103_3000 | pmu.pmcr),
+                                (12, 1 | 2) => Some(u32::from(pmu.enabled) << 31),
+                                (13, 0) => Some(counter),
+                                _ => None,
+                            };
+                            if let Some(v) = val {
+                                unsafe { ffi::dynarmic_set_reg(self.inst, rd, v) };
+                            } else {
+                                handled = false;
+                            }
+                        } else {
+                            let val = unsafe { ffi::dynarmic_get_reg(self.inst, rd) };
+                            pmu.counter = counter;
+                            pmu.anchor = now;
+                            match (crm, op2) {
+                                (12, 0) if val & !15 == 0 => {
+                                    pmu.pmcr = val & 9;
+                                    if val & 4 != 0 {
+                                        pmu.counter = 0;
+                                    }
+                                }
+                                (12, 1) if val & !0x8000_0000 == 0 => pmu.enabled |= val != 0,
+                                (12, 2) if val & !0x8000_0000 == 0 => pmu.enabled &= val == 0,
+                                (13, 0) => pmu.counter = val,
+                                _ => handled = false,
+                            }
+                            if handled {
+                                self.local_pmu.set(pmu);
+                            }
+                        }
+                        if handled {
+                            unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
+                            self.last_progress.set(self.last_progress.get() + 1);
+                            continue;
+                        }
+                    } else {
+                        unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
+                        self.last_progress.set(self.last_progress.get() + 1);
+                        continue;
+                    }
+                }
+            }
             if (self.board_owns_instructions.get() || self.shared.parallel_ram.get())
                 && self.shared.rprofile.is_none()
-                && ((armv7a::framework_instruction(word) && !armv7a::mpidr_read(word))
+                && ((armv7a::framework_instruction(word)
+                    && !armv7a::mpidr_read(word)
+                    && !armv7a::cbar_read(word))
                     || (self.board_owns_instructions.get() && armv7a::exclusive_instruction(word)))
             {
                 return Ok(Exit::BeforeInstruction(word));
