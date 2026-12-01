@@ -187,6 +187,16 @@
       ],
       "type": "object"
     },
+    "RunAudioInputProfile": {
+      "description": "External PCM supplied by the selected run, independent of guest execution.",
+      "oneOf": [
+        {
+          "const": "declared-silent-stereo-pcm48000",
+          "description": "Constant zero, 48 kHz, stereo signed 16-bit PCM.",
+          "type": "string"
+        }
+      ]
+    },
     "RunFaceResultProfile": {
       "description": "Closed selection of external face detector results.",
       "enum": [
@@ -280,6 +290,17 @@
         "string",
         "null"
       ]
+    },
+    "audio_input_profile": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunAudioInputProfile"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Microphone input the guest's audio receive channel reads:\n`declared-silent-stereo-pcm48000`."
     },
     "body": {
       "description": "Catalog body identity, for example `xh2s`.",

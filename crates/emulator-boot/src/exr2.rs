@@ -11,7 +11,7 @@ use fujimod_catalog::profiles::{BodyBoard, Radiometry};
 use fujimod_catalog::reference::PartModel;
 use fujimod_catalog_configuration::{Exr2RunScene, RunVirtualCard};
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_catalog_run_inputs::{RunFaceResultProfile, RunSensorFrameClock};
+use fujimod_catalog_run_inputs::{RunAudioInputProfile, RunFaceResultProfile, RunSensorFrameClock};
 use fujimod_emulator_exr2_plan::{BootEntry, Model, Plan};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -149,6 +149,11 @@ pub(super) fn assemble(
         preset.and_then(|preset| preset.factory_options.face_result_profile.as_ref())
     {
         declare_face_results(&mut nodes, profile);
+    }
+    if let Some(profile) =
+        preset.and_then(|preset| preset.factory_options.audio_input_profile.as_ref())
+    {
+        declare_audio_input(&mut nodes, profile, &selection.body.id)?;
     }
     let browser = configuration.browser_camera.is_some();
     let sensor_clock = preset.and_then(|preset| preset.factory_options.sensor_frame_clock.as_ref());
@@ -371,6 +376,32 @@ fn declare_face_results(nodes: &mut [Value], profile: &RunFaceResultProfile) {
     } else {
         *model = json!({"kind": "face-results", "profile": profile, "routes": model["routes"]});
     }
+}
+
+/// A run's declared microphone input turns the body's audio transmitter into
+/// a duplex channel whose receiver delivers that input at the given rate.
+fn declare_audio_input(
+    nodes: &mut [Value],
+    profile: &RunAudioInputProfile,
+    body: &str,
+) -> Result<(), String> {
+    let model = &mut node_named(nodes, "serial-audio-transmitter", body)?["model"];
+    let transmit = model["options"].clone();
+    let sinks: Vec<bool> = model["sinks"]
+        .as_array()
+        .ok_or_else(|| format!("body {body} audio transmitter declares no sinks"))?
+        .iter()
+        .map(|sink| sink["connected"] == true)
+        .collect();
+    let (sample_rate, sample) = match profile {
+        RunAudioInputProfile::DeclaredSilentStereoPcm48000 => (48_000, 0),
+    };
+    *model = json!({"kind": "serial-audio-duplex", "routes": model["routes"], "options": {
+        "receive": {"ram_bytes": transmit["ram_bytes"],
+            "max_transfer_bytes": transmit["max_transfer_bytes"],
+            "ticks_per_second": 12_000_000, "sample_rate": sample_rate, "sample": sample},
+        "transmit": transmit, "sinks": sinks}});
+    Ok(())
 }
 
 /// The one construction node of a model kind.

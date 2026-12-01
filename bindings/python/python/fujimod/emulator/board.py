@@ -439,6 +439,7 @@ class Board:
         firmware_files: Mapping[str, object] | None = None,
         application_plan: str | PathLike[str] | None = None,
         face_result_profile: Literal["empty", "box64x20", "box172x120"] | None = None,
+        audio_input_profile: Literal["declared-silent-stereo-pcm48000"] | None = None,
         overlays: Sequence[str] = (),
         run_to_rec: bool | None = None,
         boot_cache: bool | None = None,
@@ -510,6 +511,7 @@ class Board:
             ("boot", boot),
             ("hold", hold),
             ("face_result_profile", face_result_profile),
+            ("audio_input_profile", audio_input_profile),
         ):
             if text is not None:
                 if type(text) is not str:

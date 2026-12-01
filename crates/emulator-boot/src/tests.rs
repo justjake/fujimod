@@ -1372,3 +1372,30 @@ fn exr2_construction_answers_its_face_detector_with_declared_results() {
         (&json!("face-results"), &json!("box64x20"))
     );
 }
+
+#[test]
+fn exr2_construction_receives_the_declared_microphone_input() {
+    use fujimod_catalog_run_inputs::RunAudioInputProfile;
+    let audio = |profile: Option<RunAudioInputProfile>| {
+        let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
+        resolved
+            .configuration
+            .preset
+            .as_mut()
+            .unwrap()
+            .factory_options
+            .audio_input_profile = profile;
+        model(&prepared(resolved).unwrap(), "serial_audio_transmitter").clone()
+    };
+    let stills = audio(None);
+    assert_eq!(stills["kind"], "serial-audio-transmitter");
+    let movie = audio(Some(RunAudioInputProfile::DeclaredSilentStereoPcm48000));
+    assert_eq!(movie["kind"], "serial-audio-duplex");
+    assert_eq!(movie["routes"], stills["routes"]);
+    assert_eq!(movie["options"]["transmit"], stills["options"]);
+    assert_eq!(movie["options"]["sinks"], json!([true, true]));
+    assert_eq!(
+        (&movie["options"]["receive"]["sample_rate"], &movie["options"]["receive"]["sample"]),
+        (&json!(48_000), &json!(0))
+    );
+}

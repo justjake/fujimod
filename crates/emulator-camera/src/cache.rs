@@ -327,6 +327,13 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
         }
         None => part(b"passive-face-bank"),
     }
+    if let Some(profile) = &request.audio_input_profile {
+        part(b"audio-input-profile");
+        let bytes = serde_json::to_vec(profile).map_err(|failure| {
+            OpenError::at(Stage::BootRom, format!("audio input profile: {failure}"))
+        })?;
+        part(&bytes);
+    }
     match &request.start {
         Start::Rom => part(b"stock"),
         Start::Held { combination } => {

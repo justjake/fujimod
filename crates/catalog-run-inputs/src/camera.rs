@@ -125,6 +125,10 @@ pub struct CameraDescription {
     /// `empty`, `box64x20` or `box172x120`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_result_profile: Option<crate::RunFaceResultProfile>,
+    /// Microphone input the guest's audio receive channel reads:
+    /// `declared-silent-stereo-pcm48000`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_input_profile: Option<crate::RunAudioInputProfile>,
     /// Catalog overlays of the firmware's run configuration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overlays: Vec<String>,
