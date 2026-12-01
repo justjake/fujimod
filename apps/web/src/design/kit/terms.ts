@@ -15,8 +15,9 @@ export interface Choice {
 export type Value =
   /** One of a set of choices, by index. */
   | { kind: 'choices'; choices: Choice[]; index: number }
-  /** A stepped range: each step a number or a word. */
-  | { kind: 'steps'; steps: (number | string)[]; index: number }
+  /** A stepped range: each step a number or a word. A slider's fill starts
+   * at `zero`, the step that means no change. */
+  | { kind: 'steps'; steps: (number | string)[]; index: number; zero?: number }
   /** A rating, from none to `max` stars. */
   | { kind: 'rating'; count: number; max: number }
   | { kind: 'on-off'; on: boolean }
@@ -27,6 +28,9 @@ export interface Setting {
   term: 'setting';
   id: string;
   label: string;
+  /** The setting's artwork. A row with artwork, or one drawn as a control,
+   * is focused with a ring, never the accent stripe. */
+  icon?: () => JSX.Element;
   value: Value;
   /** Differs from the saved value. */
   edited?: boolean;
@@ -45,6 +49,7 @@ export interface Action {
   term: 'action';
   id: string;
   label: string;
+  icon?: () => JSX.Element;
   /** A value or a count shown with it. */
   detail?: string;
   /** It opens something (a chevron); it cannot be undone (red words); or
@@ -109,8 +114,9 @@ export type Legend = LegendEntry[];
 
 /** The destinations of a mode, as tabs, a rail or a strip. */
 export interface Places {
-  places: { name: string; icon?: () => JSX.Element; count?: number }[];
+  places: { name: string; icon?: () => JSX.Element; count?: number; edited?: boolean }[];
   index: number;
+  set: (index: number) => void;
 }
 
 /** Whether OK can act on an item. */

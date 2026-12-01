@@ -102,6 +102,30 @@ const BLACK_KIT = {
   'message-ink': '#000',
   radius: '0px',
   'over-text': '0 1px 2px rgb(0 0 0 / 0.9), 0 0 6px rgb(0 0 0 / 0.6)',
+  /* A slider: a hairline, a thin bar for the thumb. */
+  'slider-track': '#3a3a3a',
+  'slider-track-h': '2px',
+  'slider-track-edge': 'none',
+  'slider-track-radius': '0px',
+  'slider-fill': '#8a8a8a',
+  'slider-fill-on': '#fff',
+  'slider-stop': '#4a4a4a',
+  'slider-thumb': '#bdbdbd',
+  'slider-thumb-on': '#fff',
+  'slider-thumb-w': '4px',
+  'slider-thumb-h': '22px',
+  'slider-thumb-radius': '0px',
+  'slider-thumb-edge': 'none',
+  /* The chosen segment of a strip: a light pill; with artwork, a plate
+     underlined in the ink. */
+  chosen: '#e6e6e6',
+  'chosen-ink': '#000',
+  'chosen-edge': 'none',
+  'chosen-art': '#262626',
+  'chosen-art-ink': '#fff',
+  'chosen-art-edge': 'inset 0 -2px 0 #fff',
+  rail: '#000',
+  'rail-edge': 'inset 1px 0 0 #1c1c1c',
 };
 
 const EMBOSSED_KIT = {
@@ -127,6 +151,27 @@ const EMBOSSED_KIT = {
   'track-edge': 'inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 -1px 0 rgb(0 0 0 / 0.8)',
   well: 'linear-gradient(#060606, #121212)',
   'well-edge': 'inset 0 2px 3px rgb(0 0 0 / 0.9), inset 0 -1px 0 rgb(255 255 255 / 0.1)',
+  /* A slider: a sunken well, a raised block for the thumb. */
+  'slider-track': 'linear-gradient(#050505, #121212)',
+  'slider-track-h': '6px',
+  'slider-track-edge': 'inset 0 1px 2px rgb(0 0 0 / 0.9), 0 1px 0 rgb(255 255 255 / 0.09)',
+  'slider-track-radius': '3px',
+  'slider-fill': 'rgb(255 255 255 / 0.3)',
+  'slider-fill-on': 'rgb(255 255 255 / 0.85)',
+  'slider-stop': 'rgb(255 255 255 / 0.22)',
+  'slider-thumb': 'linear-gradient(#5c5c5e, #38383a)',
+  'slider-thumb-on': 'linear-gradient(#f6f6f6, #c4c4c6)',
+  'slider-thumb-w': '12px',
+  'slider-thumb-h': '24px',
+  'slider-thumb-radius': '2px',
+  'slider-thumb-edge':
+    'inset 0 1px 0 rgb(255 255 255 / 0.35), inset 0 -1px 0 rgb(0 0 0 / 0.55), 0 1px 3px rgb(0 0 0 / 0.9)',
+  chosen: 'linear-gradient(#f0f0f0, #cfcfcf)',
+  'chosen-edge': 'inset 0 1px 0 #fff, 0 1px 2px rgb(0 0 0 / 0.8)',
+  'chosen-art': 'linear-gradient(#4a4a4c, #323234)',
+  'chosen-art-edge': 'inset 0 1px 0 rgb(255 255 255 / 0.25), 0 1px 2px rgb(0 0 0 / 0.8)',
+  rail: '#080808',
+  'rail-edge': 'inset 1px 0 0 #000, inset 2px 0 0 #323234',
 };
 
 const HIGH_CONTRAST_KIT = {
@@ -146,6 +191,20 @@ const HIGH_CONTRAST_KIT = {
   'track-edge': 'inset 0 0 0 1px #fff',
   'well-edge': 'inset 0 0 0 1px #fff',
   'section-ink': '#c8c8c8',
+  /* A slider: white lines and a white block outlined in black. */
+  'slider-track': '#fff',
+  'slider-fill': '#fff',
+  'slider-fill-on': '#fff',
+  'slider-stop': '#fff',
+  'slider-thumb': '#c8c8c8',
+  'slider-thumb-w': '8px',
+  'slider-thumb-h': '28px',
+  'slider-thumb-edge': '0 0 0 2px #000',
+  chosen: '#fff',
+  'chosen-art': '#fff',
+  'chosen-art-ink': '#000',
+  'chosen-art-edge': 'none',
+  'rail-edge': 'inset 2px 0 0 #fff',
 };
 
 const GLASS_KIT = {
@@ -170,6 +229,23 @@ const GLASS_KIT = {
   well: 'rgb(0 0 0 / 0.3)',
   'well-edge': 'inset 0 1px 0 rgb(0 0 0 / 0.3)',
   radius: '12px',
+  /* A slider: a translucent pill, a round thumb. */
+  'slider-track': 'rgb(255 255 255 / 0.18)',
+  'slider-track-h': '6px',
+  'slider-track-radius': '3px',
+  'slider-fill': 'rgb(255 255 255 / 0.45)',
+  'slider-fill-on': '#fff',
+  'slider-stop': 'transparent',
+  'slider-thumb': 'rgb(235 235 240)',
+  'slider-thumb-w': '20px',
+  'slider-thumb-h': '20px',
+  'slider-thumb-radius': '10px',
+  'slider-thumb-edge': '0 1px 4px rgb(0 0 0 / 0.5)',
+  chosen: 'rgb(255 255 255 / 0.9)',
+  'chosen-art': 'rgb(255 255 255 / 0.24)',
+  'chosen-art-edge': 'inset 0 0 0 1px rgb(255 255 255 / 0.3)',
+  rail: 'rgb(0 0 0 / 0.25)',
+  'rail-edge': 'inset 1px 0 0 rgb(255 255 255 / 0.14)',
 };
 
 /** The custom settings editor's materials for the flat themes. */

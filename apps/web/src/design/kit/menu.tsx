@@ -5,16 +5,24 @@ import type { Key } from './keys';
 import { CheckGlyph, Chevron, EditedDot, LegendBar, Stars } from './pieces';
 import type { Presentation, Screen, Screens } from './screens';
 import { focusable, type Item, type Legend, type Menu, type Setting } from './terms';
+import { SliderValue, StripValue } from './values';
 
-const TITLE = 48;
-const LEGEND = 44;
-const SECTION = 34;
-const ROW = 57;
+/** The room a menu has: the full screen (a page or a sheet), or a narrow
+ * column beside a picture, which uses the smaller tier and draws a Setting's
+ * value as a control on its row. */
+export type Room = 'full' | 'column';
+
+const METRICS: Record<Room, { title: number; legend: number; section: number; row: number }> = {
+  full: { title: 48, legend: 44, section: 34, row: 57 },
+  column: { title: 40, legend: 36, section: 28, row: 50 },
+};
+
 /** The rows' room on the camera's screen. */
-const ROOM = 480 - TITLE - LEGEND;
+const roomOf = (room: Room) => 480 - METRICS[room].title - METRICS[room].legend;
 
 /** Each item's top and height, and the sections' headers, in order. */
-function layout(menu: Menu) {
+function layout(menu: Menu, room: Room) {
+  const { section: SECTION, row: ROW } = METRICS[room];
   const rows: { item: Item; top: number }[] = [];
   const heads: { title: string; note?: string; top: number }[] = [];
   let y = 0;
@@ -30,6 +38,22 @@ function layout(menu: Menu) {
   }
   return { rows, heads, height: y };
 }
+
+/** How a Setting's value is drawn in a room: as words (with a chevron when
+ * it opens a panel), or as a control on the row. */
+function drawing(item: Item, room: Room): 'words' | 'slider' | 'strip' {
+  if (room !== 'column' || item.term !== 'setting') return 'words';
+  const v = item.value;
+  if (v.kind === 'steps') return 'slider';
+  if (v.kind === 'choices' && (v.choices.some((c) => c.art) || v.choices.length <= 4))
+    return 'strip';
+  return 'words';
+}
+
+/** A row with artwork or a control takes the ring; only a plain text row
+ * takes the accent stripe. */
+const ringed = (item: Item, room: Room) =>
+  (item.term !== 'fact' && item.icon !== undefined) || drawing(item, room) !== 'words';
 
 export const itemId = (item: Item) => (item.term === 'fact' ? `fact:${item.label}` : item.id);
 
@@ -52,9 +76,51 @@ function valueName(setting: Setting): string {
 
 /** What a row shows at its right. Rows are keyed by their item, so a
  * changed item draws a new row. */
-function RowValue(props: { item: Item }) {
+function RowValue(props: { item: Item; room: Room }) {
   return (
     <Switch>
+      <Match
+        when={
+          drawing(props.item, props.room) === 'slider' &&
+          props.item.term === 'setting' &&
+          props.item.value.kind === 'steps' &&
+          props.item
+        }
+      >
+        {(setting) => {
+          const v = () => setting().value as Extract<Setting['value'], { kind: 'steps' }>;
+          return (
+            <>
+              <SliderValue
+                count={v().steps.length}
+                index={v().index}
+                zero={v().zero ?? 0}
+                set={(i) => !setting().disabled && setting().set(i)}
+              />
+              <span class="k-row-number">{valueName(setting())}</span>
+            </>
+          );
+        }}
+      </Match>
+      <Match
+        when={
+          drawing(props.item, props.room) === 'strip' &&
+          props.item.term === 'setting' &&
+          props.item.value.kind === 'choices' &&
+          props.item
+        }
+      >
+        {(setting) => {
+          const v = () => setting().value as Extract<Setting['value'], { kind: 'choices' }>;
+          return (
+            <StripValue
+              choices={v().choices}
+              index={v().index}
+              set={(i) => !setting().disabled && setting().set(i)}
+            />
+          );
+        }}
+      </Match>
       <Match when={props.item.term === 'fact' && props.item}>
         {(fact) => <span>{fact().value}</span>}
       </Match>
@@ -97,11 +163,24 @@ function RowValue(props: { item: Item }) {
   );
 }
 
-function Row(props: { item: Item; focused: boolean; tap?: () => void }) {
+function Row(props: {
+  item: Item;
+  room: Room;
+  focused: boolean;
+  tap?: () => void;
+  touch?: () => void;
+}) {
+  const icon = () => (props.item.term === 'fact' ? undefined : props.item.icon);
+  /* In a column a row with artwork shows the artwork for its name. */
+  const named = () => props.room !== 'column' || !icon();
   return (
     <div
       class="k-row"
+      aria-label={props.item.label}
       data-focus={props.focused ? '' : undefined}
+      data-ring={ringed(props.item, props.room) ? '' : undefined}
+      data-control={drawing(props.item, props.room) !== 'words' ? '' : undefined}
+      onPointerDown={() => props.touch?.()}
       data-dim={props.item.term !== 'fact' && props.item.disabled ? '' : undefined}
       data-destroys={
         props.item.term === 'action' && props.item.follows === 'destroys' ? '' : undefined
@@ -110,13 +189,14 @@ function Row(props: { item: Item; focused: boolean; tap?: () => void }) {
       onClick={() => props.tap?.()}
     >
       <span class="k-row-label">
-        {props.item.label}
+        <Show when={icon()}>{(draw) => <span class="k-row-icon">{draw()()}</span>}</Show>
+        <Show when={named()}>{props.item.label}</Show>
         <Show when={props.item.term === 'setting' && props.item.edited}>
           <EditedDot />
         </Show>
       </span>
       <span class="k-row-value">
-        <RowValue item={props.item} />
+        <RowValue item={props.item} room={props.room} />
       </span>
     </div>
   );
@@ -189,15 +269,19 @@ export function MenuView(props: {
   tapScope?: (index: number) => void;
   /** A drag on the rows ended at this scroll. */
   scrolled?: (scroll: number) => void;
+  /** A finger came down on an item that can take the focus. */
+  touch?: (id: string) => void;
+  room?: Room;
 }) {
-  const laid = () => layout(props.menu);
+  const room = () => props.room ?? 'full';
+  const laid = () => layout(props.menu, room());
   const drag = createDrag(
     () => props.scroll,
     (to) => props.scrolled?.(to),
     () => laid().height,
   );
   return (
-    <div class={`k-menu ${props.fit ? 'k-menu-fit' : ''}`}>
+    <div class={`k-menu k-room-${room()} ${props.fit ? 'k-menu-fit' : ''}`}>
       <div class="k-title">
         <span class="k-title-text">{props.menu.title}</span>
         <Show when={props.note}>
@@ -251,8 +335,10 @@ export function MenuView(props: {
                   {(item) => (
                     <Row
                       item={item}
+                      room={room()}
                       focused={itemId(item) === props.focus}
                       tap={focusable(item) ? () => props.tap?.(itemId(item)) : undefined}
+                      touch={focusable(item) ? () => props.touch?.(itemId(item)) : undefined}
                     />
                   )}
                 </For>
@@ -274,8 +360,15 @@ export function MenuView(props: {
 /** The rows' scroll that keeps the focused item in view, moving from
  * `scroll` only as far as it must, with a row of context where there is
  * one. */
-export function followFocus(menu: Menu, focus: string | null, scroll: number): number {
-  const laid = layout(menu);
+export function followFocus(
+  menu: Menu,
+  focus: string | null,
+  scroll: number,
+  room: Room = 'full',
+): number {
+  const { section: SECTION, row: ROW } = METRICS[room];
+  const ROOM = roomOf(room);
+  const laid = layout(menu, room);
   const row = laid.rows.find((r) => itemId(r.item) === focus);
   const max = Math.max(0, laid.height - ROOM);
   if (!row) return Math.min(scroll, max);
@@ -286,8 +379,10 @@ export function followFocus(menu: Menu, focus: string | null, scroll: number): n
 }
 
 /** The items the rows show whole at `scroll`, as followFocus keeps them. */
-export function visibleAt(menu: Menu, scroll: number): Item[] {
-  return layout(menu)
+export function visibleAt(menu: Menu, scroll: number, room: Room = 'full'): Item[] {
+  const { section: SECTION, row: ROW } = METRICS[room];
+  const ROOM = roomOf(room);
+  return layout(menu, room)
     .rows.filter(
       (r) => Math.max(0, r.top - SECTION) >= scroll && r.top + ROW + ROW / 2 <= scroll + ROOM,
     )
@@ -334,6 +429,9 @@ export interface MenuScreenOptions {
   editText?: (setting: Setting) => void;
   /** Shows "3/12" at the title's right. */
   counter?: boolean;
+  room?: Room;
+  /** The item in focus changed. */
+  focused?: (item: Item | undefined) => void;
 }
 
 /** A screen that moves the focus through a declared Menu. ▲▼ move, ◀▶ step
@@ -341,10 +439,15 @@ export interface MenuScreenOptions {
 export function menuScreen(o: MenuScreenOptions): Screen {
   const items = () => o.declare().sections.flatMap((section) => section.items);
   const stops = () => items().filter(focusable);
-  const [focusId, setFocusId] = createSignal<string | null>(o.start ?? null);
+  const room = o.room ?? 'full';
+  const [focusId, setFocus] = createSignal<string | null>(o.start ?? null);
   const focused = () => {
     const all = stops();
     return all.find((item) => itemId(item) === focusId()) ?? all[0];
+  };
+  const setFocusId = (id: string) => {
+    setFocus(id);
+    o.focused?.(focused());
   };
   let scroll = 0;
   /* A drag sets the scroll the focus is followed from. */
@@ -352,13 +455,13 @@ export function menuScreen(o: MenuScreenOptions): Screen {
   const scrollFor = () => {
     dragged();
     const item = focused();
-    scroll = followFocus(o.declare(), item ? itemId(item) : null, scroll);
+    scroll = followFocus(o.declare(), item ? itemId(item) : null, scroll, room);
     return scroll;
   };
   /* A drag leaves the focus on the first item it shows whole. */
   const scrolled = (to: number) => {
     const menu = o.declare();
-    const visible = visibleAt(menu, to).filter(focusable);
+    const visible = visibleAt(menu, to, room).filter(focusable);
     scroll = to;
     setDragged((n) => n + 1);
     if (visible[0]) setFocusId(itemId(visible[0]));
@@ -453,11 +556,17 @@ export function menuScreen(o: MenuScreenOptions): Screen {
               ? [all.findIndex((i) => itemId(i) === itemId(item)) + 1, all.length]
               : undefined
           }
+          room={room}
           send={o.screens.press}
           tap={(id) => {
             setFocusId(id);
-            activate(focused());
+            /* In a column a tap focuses a control's row; its control takes
+               the touch itself. */
+            const item = focused();
+            if (item && drawing(item, room) !== 'words') return;
+            activate(item);
           }}
+          touch={setFocusId}
           tapScope={(index) => o.declare().scope?.set(index)}
           scrolled={scrolled}
         />

@@ -4,10 +4,12 @@
 import { For } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
+import { Artwork, modArtwork, stockArtwork } from '../../../design/artwork';
 import { MenuView } from '../../../design/kit/menu';
 import { LegendChips } from '../../../design/kit/pieces';
+import { PlacesRail } from '../../../design/kit/places';
 import { QuestionView } from '../../../design/kit/question';
-import type { Legend, Menu, Question } from '../../../design/kit/terms';
+import type { Legend, Menu, Places, Question } from '../../../design/kit/terms';
 import { ThemedScreen } from '../../../design/kit/theme';
 import { Fit } from '../../../design/screen';
 import {
@@ -141,6 +143,84 @@ const QUESTION: Question = {
   safe: 0,
 };
 
+const stock = (id: number) => () => <Artwork src={stockArtwork(id)} color="currentColor" />;
+const mod = (slug: string) => () => <Artwork src={modArtwork(slug)} color="currentColor" />;
+const LEVELS = [-2, -1, 0, 1, 2].map((n) => (n > 0 ? `+${n}` : n < 0 ? `\u2212${-n}` : '0'));
+
+const LIGHT_MENU: Menu = {
+  title: 'LIGHT',
+  sections: [
+    {
+      items: [
+        {
+          term: 'setting',
+          id: 'dr',
+          label: 'DYNAMIC RANGE',
+          icon: stock(0x5f1),
+          value: {
+            kind: 'choices',
+            choices: [0x575, 0x572, 0x573, 0x574].map((id, i) => ({
+              name: ['AUTO', 'DR100', 'DR200', 'DR400'][i],
+              art: stock(id),
+            })),
+            index: 1,
+          },
+          set: nothing,
+        },
+        {
+          term: 'setting',
+          id: 'priority',
+          label: 'D RANGE PRIORITY',
+          icon: mod('d_range_priority'),
+          value: {
+            kind: 'choices',
+            choices: ['OFF', 'WEAK', 'STRONG', 'AUTO'].map((name) => ({ name })),
+            index: 0,
+          },
+          set: nothing,
+        },
+        {
+          term: 'setting',
+          id: 'highlight',
+          label: 'HIGHLIGHT TONE',
+          icon: stock(0x5f6),
+          value: { kind: 'steps', steps: LEVELS, index: 1, zero: 2 },
+          edited: true,
+          set: nothing,
+        },
+        {
+          term: 'setting',
+          id: 'shadow',
+          label: 'SHADOW TONE',
+          icon: stock(0x607),
+          value: { kind: 'steps', steps: LEVELS, index: 3, zero: 2 },
+          set: nothing,
+        },
+        {
+          term: 'setting',
+          id: 'push',
+          label: 'PUSH/PULL',
+          value: { kind: 'steps', steps: ['\u22121', '0', '+1', '+2', '+3'], index: 1, zero: 1 },
+          set: nothing,
+        },
+        { term: 'action', id: 'reset', label: 'RESET LIGHT', follows: 'done', run: nothing },
+      ],
+    },
+  ],
+};
+
+const EDITOR_PLACES: Places = {
+  places: [
+    { name: 'FILM', icon: stock(0x5f3) },
+    { name: 'LIGHT', icon: stock(0x5f1), edited: true },
+    { name: 'COLOR', icon: stock(0x5f0) },
+    { name: 'DETAIL', icon: stock(0x605) },
+    { name: 'EFFECTS', icon: mod('film_grain') },
+  ],
+  index: 1,
+  set: nothing,
+};
+
 const MENU_LEGEND: Legend = [
   { cap: 'left-right', label: 'CHANGE' },
   { cap: 'ok', label: 'OPEN' },
@@ -158,7 +238,37 @@ function Photo() {
   );
 }
 
+function Column(props: { focus: string }) {
+  return (
+    <>
+      <Photo />
+      <div class="k-column">
+        <MenuView
+          menu={LIGHT_MENU}
+          room="column"
+          focus={props.focus}
+          scroll={0}
+          legend={[
+            { cap: 'left-right', label: 'CHANGE' },
+            { cap: 'q', label: 'EDIT' },
+            { cap: 'back', label: 'BACK' },
+          ]}
+        />
+        <PlacesRail places={EDITOR_PLACES} />
+      </div>
+    </>
+  );
+}
+
 const TERMS: { name: string; draw: () => JSX.Element }[] = [
+  {
+    name: 'Column beside a picture: a slider in focus',
+    draw: () => <Column focus="highlight" />,
+  },
+  {
+    name: 'Column beside a picture: a strip in focus',
+    draw: () => <Column focus="priority" />,
+  },
   {
     name: 'Menu, full screen',
     draw: () => <MenuView menu={PLAY_MENU} focus="cols" scroll={0} legend={MENU_LEGEND} />,
