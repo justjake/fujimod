@@ -71,7 +71,7 @@ export function FocalPreviewFrame(props: {
         width={props.preview.width}
         height={props.preview.height}
         loading="lazy"
-        onLoad={props.onLoad}
+        onLoad={() => props.onLoad?.()}
       />
     </div>
   );
@@ -163,7 +163,7 @@ export default function FocalUIPreview(props: {
             <FocalPreviewFrame
               preview={props.preview}
               title={title()}
-              onLoad={props.speed === undefined ? undefined : sendCurrentSpeed}
+              onLoad={sendCurrentSpeed}
               onFrame={(element) => {
                 frame = element;
               }}
