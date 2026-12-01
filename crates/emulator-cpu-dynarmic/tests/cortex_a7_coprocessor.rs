@@ -85,11 +85,12 @@ fn generic_timer_matches_unicorn() {
         // CNTFRQ resets to 62.5 MHz.
         assert_eq!(r[0], 62_500_000);
         let (physical, virtual_count, later) = (count(&r, 3), count(&r, 5), count(&r, 7));
-        // CNTVOFF applies in Secure state too.
-        let offset = 0x101_0000_0102;
-        assert!(
-            physical != 0 && physical <= virtual_count + offset && virtual_count + offset <= later
-        );
+        // CNTVOFF applies in Secure state too. The count is 64 bits modulo:
+        // on a host up for less than the offset (a fresh CI runner) the
+        // virtual count wraps below zero.
+        let offset: u64 = 0x101_0000_0102;
+        let restored = virtual_count.wrapping_add(offset);
+        assert!(physical != 0 && physical <= restored && restored <= later);
         first.push(physical);
     }
     // Both count the host's monotonic clock in 16 ns steps.
