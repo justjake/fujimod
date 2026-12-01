@@ -116,7 +116,7 @@ pub fn execute_exclusive(
     let mut monitors = monitors.lock().map_err(|_| "exclusive monitors poisoned")?;
     if word == CLREX {
         monitors.clear(owner);
-        return Ok(());
+        return Ok(ExclusiveExecution::Completed);
     }
     if cpsr & 0x200 != 0 {
         return Err("big-endian ARMv7-A exclusives are unsupported".into());
