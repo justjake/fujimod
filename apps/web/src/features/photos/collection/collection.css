@@ -272,3 +272,78 @@
   place-items: center;
   background: var(--k-scrim);
 }
+
+/* ---- the larger display: the pane beside the camera's screen ---- */
+.cz-large {
+  /* The whole window's width, not the page's column. */
+  width: calc(100vw - 32px);
+  margin-left: calc(50% - 50vw + 16px);
+  display: grid;
+  align-items: start;
+  gap: 20px;
+  grid-template-columns: minmax(560px, 1fr) minmax(480px, 1fr);
+  grid-template-areas:
+    'pane screen'
+    'pane keys';
+}
+.cz-large-pane {
+  grid-area: pane;
+  position: sticky;
+  top: 12px;
+  height: max(640px, calc(100vh - 140px));
+}
+/* A tablet held upright, or a phone: the screen over the pane. */
+@media (max-width: 1100px) {
+  .cz-large {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'screen'
+      'pane'
+      'keys';
+  }
+  .cz-large-pane {
+    position: static;
+    height: 640px;
+  }
+}
+@media (max-width: 640px) {
+  .cz-large {
+    width: 100vw;
+    margin-left: calc(50% - 50vw);
+    gap: 8px;
+  }
+  /* Places become a row across the top. */
+  .cz {
+    flex-direction: column;
+  }
+  .cz-side {
+    width: auto;
+    flex-direction: row;
+    padding: 6px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--k-separator);
+  }
+  .cz-side-head {
+    display: none;
+  }
+  .cz-place {
+    flex: none;
+    min-height: 36px;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .cz-head {
+    gap: 4px;
+    padding: 6px 8px;
+  }
+  .cz-act,
+  .cz-seg > button {
+    padding: 0 8px;
+  }
+  .cz-grid {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    padding: 8px;
+    gap: 8px;
+  }
+}

@@ -231,31 +231,10 @@ export function PhotosApp() {
           </For>
         </div>
       </div>
-      <div
-        class={
-          large()
-            ? 'grid items-start gap-[20px]'
-            : 'flex flex-wrap items-start gap-[20px] max-sm:gap-[4px]'
-        }
-        style={
-          large()
-            ? {
-                /* A desk-sized window: the whole width, not the page's column. */
-                width: 'calc(100vw - 32px)',
-                'margin-left': 'calc(50% - 50vw + 16px)',
-                'grid-template-columns': 'minmax(560px, 1fr) minmax(480px, 1fr)',
-                'grid-template-areas': '"pane screen" "pane keys"',
-              }
-            : undefined
-        }
-      >
+      <div class={large() ? 'cz-large' : 'flex flex-wrap items-start gap-[20px] max-sm:gap-[4px]'}>
         <Show when={large()}>
-          <div class="sticky top-[12px]" style={{ 'grid-area': 'pane' }}>
-            <ThemedPane
-              theme={theme()}
-              accent={SWATCHES[accent()]}
-              class="h-[max(640px,calc(100vh-140px))] rounded-[14px]"
-            >
+          <div class="cz-large-pane">
+            <ThemedPane theme={theme()} accent={SWATCHES[accent()]} class="h-full rounded-[14px]">
               {collectionPane(playback)}
             </ThemedPane>
           </div>
