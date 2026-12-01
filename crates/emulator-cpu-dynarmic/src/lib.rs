@@ -730,7 +730,18 @@ impl CoreShared {
     fn notify_exception(&self, exception: arm::Exception) {
         // Callbacks may remove themselves or another hook.
         let hooks = self.exception_hooks.borrow().clone();
-        for (_, hook) in hooks {
+        for (id, hook) in hooks {
+            // A preceding callback may have removed this hook and freed its
+            // data. Drop the borrow before invoking any callback.
+            let registered = {
+                self.exception_hooks
+                    .borrow()
+                    .iter()
+                    .any(|(registered, _)| *registered == id)
+            };
+            if !registered {
+                continue;
+            }
             if let Hook::Exception { callback, data } = hook {
                 unsafe { callback(exception, data) };
             }
@@ -5495,6 +5506,7 @@ mod tests {
         struct Probe {
             cpu: *const Core,
             hook: Cell<Option<HookId>>,
+            later_hook: Cell<Option<HookId>>,
             seen: RefCell<Vec<(arm::Exception, u32, u32, u32, u32)>>,
         }
         unsafe fn entered(exception: arm::Exception, data: *mut c_void) {
@@ -5512,6 +5524,12 @@ mod tests {
             // Removing a hook from its callback must not hold a borrow across
             // callback invocation or invalidate instruction observers.
             cpu.remove_hook(probe.hook.get().unwrap()).unwrap();
+            cpu.remove_hook(probe.later_hook.get().unwrap()).unwrap();
+        }
+        unsafe fn removed(exception: arm::Exception, data: *mut c_void) {
+            assert_eq!(exception, arm::Exception::Irq);
+            let calls = unsafe { &*data.cast::<Cell<u32>>() };
+            calls.set(calls.get() + 1);
         }
 
         let cpu = Core::new(Model::CortexA7).unwrap();
@@ -5523,6 +5541,7 @@ mod tests {
         let probe = Probe {
             cpu: &cpu,
             hook: Cell::new(None),
+            later_hook: Cell::new(None),
             seen: RefCell::new(Vec::new()),
         };
         let hook = unsafe {
@@ -5533,6 +5552,15 @@ mod tests {
         }
         .unwrap();
         probe.hook.set(Some(hook));
+        let later_calls = Cell::new(0);
+        let later_hook = unsafe {
+            cpu.install_hook(Hook::Exception {
+                callback: removed,
+                data: (&later_calls as *const Cell<u32>).cast_mut().cast(),
+            })
+        }
+        .unwrap();
+        probe.later_hook.set(Some(later_hook));
 
         assert!(cpu.shared.watched_pcs().unwrap().is_empty());
         cpu.set_loop_window(true).unwrap();
@@ -5551,6 +5579,7 @@ mod tests {
             &[(arm::Exception::Irq, 0x18, 0x104, 0x192, 0x13)]
         );
         assert!(cpu.shared.exception_hooks.borrow().is_empty());
+        assert_eq!(later_calls.get(), 0);
         assert_eq!(cpu.reg(0), 8);
     }
 
