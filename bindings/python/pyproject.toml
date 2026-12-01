@@ -1,3 +1,7 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
 [project]
 name = "fujimod"
 version = "0.1.0"
@@ -5,6 +9,13 @@ requires-python = ">=3.14"
 description = "FujiMod camera tools"
 readme = "README.md"
 license-files = ["NOTICE"]
+
+[tool.maturin]
+manifest-path = "module/Cargo.toml"
+python-source = "python"
+module-name = "fujimod._native"
+bindings = "pyo3"
+locked = true
 
 [project.optional-dependencies]
 test = ["pytest>=9", "pytest-asyncio>=1"]
