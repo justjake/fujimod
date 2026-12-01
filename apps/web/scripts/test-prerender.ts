@@ -103,7 +103,10 @@ try {
             'Motion',
           ]);
           assert.equal(await cases.getByRole('link').count(), 52);
-          assert.equal(await cases.locator('a[aria-current]').getAttribute('href'), '#blur-dock');
+          assert.equal(
+            await cases.locator('a[aria-current]').getAttribute('href'),
+            fluidKitPlayground + '#blur-dock',
+          );
         }
         if (route === '/docs/fluid-kit/core/') {
           assert.deepEqual(
@@ -752,13 +755,16 @@ try {
             await picker.locator('summary').click();
         };
         await openPicker();
-        assert.equal(await picker.locator('a[aria-current]').getAttribute('href'), '#layout-pill');
+        assert.equal(
+          await picker.locator('a[aria-current]').getAttribute('href'),
+          fluidKitPlayground + '#layout-pill',
+        );
         const search = picker.getByRole('searchbox');
         await search.fill('no such case');
         await picker.getByText('No case matches.').waitFor();
         await search.fill('motion');
-        await picker.locator('a[href="#motion-glass"]').click();
-        await touchPage.waitForURL('**/#motion-glass');
+        await picker.locator('a[href$="#motion-glass"]').click();
+        await touchPage.waitForURL(base + fluidKitPlayground + '#motion-glass');
         const motionCase = touchPage.locator('#motion-glass iframe');
         await motionCase.scrollIntoViewIfNeeded();
         await motionCase
@@ -770,7 +776,10 @@ try {
         await layoutCase.waitFor();
         await openPicker();
         await search.fill('');
-        assert.equal(await picker.locator('a[aria-current]').getAttribute('href'), '#layout-pill');
+        assert.equal(
+          await picker.locator('a[aria-current]').getAttribute('href'),
+          fluidKitPlayground + '#layout-pill',
+        );
 
         await touchPage.goto(base + '/docs/fluid-kit/lift/#examples');
         const demo = touchPage.locator('iframe[title="A message"]');

@@ -63,7 +63,11 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
         <a href={original()}>Upstream Fluid Kit docs</a>
       </p>
       <nav class="fluid-kit-jumps" aria-label="On this page">
-        <For each={sections()}>{(section) => <a href={'#' + section.id}>{section.title}</a>}</For>
+        <For each={sections()}>
+          {(section) => (
+            <a href={fluidKitPagePath(props.page.slug) + '#' + section.id}>{section.title}</a>
+          )}
+        </For>
       </nav>
       <For each={sections()}>
         {(section) => (
@@ -197,7 +201,7 @@ function Playground() {
                   <For each={group.cases}>
                     {(c) => (
                       <a
-                        href={'#' + c.id}
+                        href={fluidKitPlayground + '#' + c.id}
                         aria-current={current().id === c.id ? 'true' : undefined}
                         onClick={() => {
                           if (window.matchMedia('(max-width: 860px)').matches) picker.open = false;
