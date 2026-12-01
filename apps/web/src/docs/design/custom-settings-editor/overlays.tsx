@@ -17,7 +17,7 @@ import {
   type KeyCap,
   type Typing,
   type UnifiedState,
-} from './model';
+} from '../../../features/photos/edit/develop/model';
 
 /* ---- WB SHIFT 19x19 2D grid ------------------------------------------------------ */
 

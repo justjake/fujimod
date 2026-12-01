@@ -7,7 +7,11 @@ import {
   Fit,
   type CameraKey,
 } from '../../../design/screen';
-import { createInitialState, press, type UnifiedState } from './model';
+import {
+  createInitialState,
+  press,
+  type UnifiedState,
+} from '../../../features/photos/edit/develop/model';
 import { UnifiedEditor } from './unified-editor';
 
 /** The unified Custom Settings + Film Simulation Editor, live, with the

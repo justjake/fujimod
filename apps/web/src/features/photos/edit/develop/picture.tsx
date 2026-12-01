@@ -1,4 +1,4 @@
-import PHOTO from '../../../engine/assets/default-scene.png';
+import PHOTO from '../../../../engine/assets/default-scene.png';
 import { Show, createEffect, createSignal } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 

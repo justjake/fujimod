@@ -13,12 +13,7 @@ import { PlacesRail } from '../../../design/kit/places';
 import { questionScreen } from '../../../design/kit/question';
 import type { Screen, Screens } from '../../../design/kit/screens';
 import type { Item, Legend, Menu, Section, Setting } from '../../../design/kit/terms';
-import {
-  RECIPE_SETTINGS,
-  fmtStep,
-  type RecipeSetting,
-  type SettingGroupId,
-} from '../../../docs/design/custom-settings-editor/model';
+import { RECIPE_SETTINGS, fmtStep, type RecipeSetting, type SettingGroupId } from './develop/model';
 import { fno } from '../playback/sample-card';
 import type { Photo } from '../playback/types';
 import {

@@ -1,7 +1,7 @@
 /* A version's picture as a JPEG would hold it: developed, pushed, cropped,
    straightened, turned and mirrored. Playback draws versions from these;
    each is made once, off screen, and kept while its edit is the same. */
-import { develop, drawOverlays, source } from '../../../docs/design/custom-settings-editor/picture';
+import { develop, drawOverlays, source } from './develop/picture';
 import type { Photo } from '../playback/types';
 import { PHOTO_H, PHOTO_W, PUSH_ZERO, photoUrl, type Edit } from './edit';
 import { filmOf } from './picture';

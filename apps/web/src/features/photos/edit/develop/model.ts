@@ -1,6 +1,6 @@
-import type { CameraKey } from '../../../design/screen';
-import { pickerStep } from '../../../design/picker';
-import { padStep, padType, padValue, type PadKey } from '../../../design/numberpad';
+import type { CameraKey } from '../../../../design/screen';
+import { pickerStep } from '../../../../design/picker';
+import { padStep, padType, padValue, type PadKey } from '../../../../design/numberpad';
 
 /* ---- Constants & layout metrics -------------------------------------------------- */
 

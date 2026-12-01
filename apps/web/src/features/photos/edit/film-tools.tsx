@@ -7,12 +7,7 @@ import { createSignal } from 'solid-js';
 import { menuScreen } from '../../../design/kit/menu';
 import type { Screen, Screens } from '../../../design/kit/screens';
 import type { Item, Setting } from '../../../design/kit/terms';
-import {
-  CurveGraph,
-  ColorWheel,
-  Scope,
-  ToneGraph,
-} from '../../../docs/design/custom-settings-editor/film-tools';
+import { CurveGraph, ColorWheel, Scope, ToneGraph } from './develop/film-tools';
 import {
   BAND_NAMES,
   curveKnots,
@@ -21,8 +16,8 @@ import {
   setCurveData,
   type CurveChannel,
   type Film,
-} from '../../../docs/design/custom-settings-editor/model';
-import { useHistogram, type Shot } from '../../../docs/design/custom-settings-editor/picture';
+} from './develop/model';
+import { useHistogram, type Shot } from './develop/picture';
 
 export type FilmTool = 'curve' | 'color' | 'mix' | 'bands';
 

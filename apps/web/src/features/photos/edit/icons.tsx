@@ -4,11 +4,7 @@
 import { Show } from 'solid-js';
 
 import { Artwork, Wordmark, stockArtwork } from '../../../design/artwork';
-import {
-  ICON_WORDS,
-  type RailId,
-  type RowIcon,
-} from '../../../docs/design/custom-settings-editor/model';
+import { ICON_WORDS, type RailId, type RowIcon } from './develop/model';
 import modIcons from '../../../ui/assets/mod-icons.generated.svg?url';
 
 export type SectionIconId = RailId | 'crop' | 'output';

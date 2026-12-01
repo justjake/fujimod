@@ -5,8 +5,8 @@
    drag on a corner sizes it. */
 import { For, Show, createMemo } from 'solid-js';
 
-import { initialFilmCatalog, type Film } from '../../../docs/design/custom-settings-editor/model';
-import { Picture } from '../../../docs/design/custom-settings-editor/picture';
+import { initialFilmCatalog, type Film } from './develop/model';
+import { Picture } from './develop/picture';
 import './edit.css';
 import { ASPECTS, PHOTO_H, PHOTO_W, PUSH_ZERO, fitted, moved, type Crop, type Edit } from './edit';
 

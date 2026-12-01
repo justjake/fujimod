@@ -36,7 +36,7 @@ import {
   Swatch,
   ToneGraph,
   knotReadout,
-} from './film-tools';
+} from '../../../features/photos/edit/develop/film-tools';
 import {
   AUTO_UPDATE,
   PLACES,
@@ -103,7 +103,7 @@ import {
   type SliderSetting,
   type TopSection,
   type UnifiedState,
-} from './model';
+} from '../../../features/photos/edit/develop/model';
 import {
   FilmSwitchModal,
   Keyboard,
@@ -114,7 +114,7 @@ import {
   SHIFT_HEIGHT,
   ShiftGrid,
 } from './overlays';
-import { Picture, shotOf, useHistogram } from './picture';
+import { Picture, shotOf, useHistogram } from '../../../features/photos/edit/develop/picture';
 
 /* ---- Constants ------------------------------------------------------------------- */
 

@@ -4,7 +4,12 @@ import { DesignFrame } from '../../../design/looks';
 import { States } from '../../../design/screen';
 import { SiteFrame } from '../../../ui/SiteFrame';
 import { CustomSettingsApp } from './app';
-import { SPLIT, createEditedLeicaFilm, createInitialState, type UnifiedState } from './model';
+import {
+  SPLIT,
+  createEditedLeicaFilm,
+  createInitialState,
+  type UnifiedState,
+} from '../../../features/photos/edit/develop/model';
 import { UnifiedEditor } from './unified-editor';
 
 const ALL_OPEN = {

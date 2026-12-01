@@ -7,7 +7,7 @@
    is the only file an edit rewrites. */
 import { createSignal } from 'solid-js';
 
-import { CARD_RECIPES } from '../../../docs/design/custom-settings-editor/model';
+import { CARD_RECIPES } from './develop/model';
 import type { Photo } from '../playback/types';
 import { asShot, sameEdit, type Edit } from './edit';
 

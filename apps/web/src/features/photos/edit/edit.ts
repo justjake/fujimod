@@ -8,7 +8,7 @@ import {
   NR_LEVELS,
   type Film,
   type RecipeValues,
-} from '../../../docs/design/custom-settings-editor/model';
+} from './develop/model';
 import type { Photo } from '../playback/types';
 
 /** A crop, in the frame of the straightened photo: its center and size as

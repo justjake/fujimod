@@ -1,8 +1,8 @@
 import { For, Show, createEffect, createSignal } from 'solid-js';
 
-import { Artwork, Monogram, stockArtwork } from '../../../design/artwork';
-import { Chevron, signed } from '../../../design/controls';
-import { ACCENT, COLUMN, HEADING, SMALL, TRACK } from '../../../design/materials';
+import { Artwork, Monogram, stockArtwork } from '../../../../design/artwork';
+import { Chevron, signed } from '../../../../design/controls';
+import { ACCENT, COLUMN, HEADING, SMALL, TRACK } from '../../../../design/materials';
 import {
   CHROMA_SCALES,
   FILM_TOOL_NAMES,
@@ -255,11 +255,11 @@ export function CurveGraph(props: CurveProps) {
   const handlePoints = () => {
     const i = props.focus;
     if (i < 0) return [];
-    const k = knots();
-    const m = slopesOf(k, tilt())[i];
+    const staticKnots = knots();
+    const staticSlope = slopesOf(staticKnots, tilt())[i];
     const left = i > 0 ? US[i] - (US[i] - US[i - 1]) / 3 : undefined;
     const right = i < 9 ? US[i] + (US[i + 1] - US[i]) / 3 : undefined;
-    const at = (u: number) => ({ u, v: k[i] + m * (u - US[i]) });
+    const at = (u: number) => ({ u, v: staticKnots[i] + staticSlope * (u - US[i]) });
     return [left, right].filter((u): u is number => u !== undefined).map(at);
   };
 
@@ -889,9 +889,9 @@ export function NumbersSheet(props: { s: UnifiedState; update: (s: UnifiedState)
                       onPointerDown={(e) => {
                         if (fixed()) return;
                         const y0 = e.clientY;
-                        const v0 = values()[cell()];
-                        const at = cell();
-                        props.update({ ...props.s, numbers: { ...n(), cell: at } });
+                        const initialValue = values()[cell()];
+                        const initialCell = cell();
+                        props.update({ ...props.s, numbers: { ...n(), cell: initialCell } });
                         e.currentTarget.setPointerCapture(e.pointerId);
                         const el = e.currentTarget;
                         const move = (ev: PointerEvent) =>
@@ -900,8 +900,8 @@ export function NumbersSheet(props: { s: UnifiedState; update: (s: UnifiedState)
                             film: putMatrixCell(
                               props.s.film,
                               n().tool,
-                              at,
-                              v0 + (y0 - ev.clientY) / 300,
+                              initialCell,
+                              initialValue + (y0 - ev.clientY) / 300,
                             ),
                           });
                         const up = () => {
