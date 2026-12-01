@@ -1,0 +1,127 @@
+diff --git a/src/dynarmic/ir/basic_block.h b/src/dynarmic/ir/basic_block.h
+--- a/src/dynarmic/ir/basic_block.h
++++ b/src/dynarmic/ir/basic_block.h
+@@ -5,6 +5,7 @@
+
+ #pragma once
+
++#include <array>
+ #include <initializer_list>
+ #include <memory>
+ #include <optional>
+@@ -26,6 +27,15 @@
+
+ enum class Cond;
+ enum class Opcode;
++
++struct ThumbRamLoad {
++    s16 displacement;
++    s16 writeback;
++    u8 base;
++    u8 count;
++    bool atomic_doubleword;
++    std::array<u8, 16> destination;
++};
+
+ struct A32CountedShift {
+     static constexpr u32 instruction_count = 4;
+@@ -118,6 +128,9 @@
+     /// Guest ticks before this Thumb block's one trailing scalar access.
+     std::optional<size_t> ThumbAccessPrefix() const { return thumb_access_prefix; }
+     void SetThumbAccessPrefix(size_t prefix) { thumb_access_prefix = prefix; }
++    const std::optional<ThumbRamLoad>& GetThumbRamLoad() const { return thumb_ram_load; }
++    void SetThumbRamLoad(const ThumbRamLoad& load) { thumb_ram_load = load; }
++
+     /// Sets the end location for this basic block.
+     void SetEndLocation(const LocationDescriptor& descriptor);
+
+@@ -168,6 +181,7 @@
+     /// Description of the end location of this block
+     LocationDescriptor end_location;
+     std::optional<size_t> thumb_access_prefix;
++    std::optional<ThumbRamLoad> thumb_ram_load;
+     /// Conditional to pass in order to execute this block
+     Cond cond;
+     /// Block to execute next if `cond` did not pass.
+diff --git a/src/dynarmic/backend/arm64/emit_arm64.cpp b/src/dynarmic/backend/arm64/emit_arm64.cpp
+--- a/src/dynarmic/backend/arm64/emit_arm64.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64.cpp
+@@ -302,6 +302,53 @@
+         code.MOV(Xscratch1, cycles_to_add);
+         code.SUB(Xticks, Xticks, Xscratch1);
+     }
++}
++
++static void EmitThumbRamLoad(oaknut::CodeGenerator& code, const IR::ThumbRamLoad& span,
++                             unsigned pointer_mask_bits, oaknut::Label& retire) {
++    constexpr unsigned ram_page_size = 4096;
++    const auto reg_offset = [](u8 reg) { return offsetof(A32JitState, regs) + sizeof(u32) * reg; };
++    const auto displace = [&](oaknut::WReg reg, s16 amount) {
++        if (amount > 0) {
++            code.ADD(reg, reg, static_cast<u32>(amount));
++        } else if (amount < 0) {
++            code.SUB(reg, reg, static_cast<u32>(-amount));
++        }
++    };
++    oaknut::Label slow;
++    code.LDR(Wscratch1, Xstate, reg_offset(span.base));
++    displace(Wscratch1, span.displacement);
++    code.TST(Wscratch1, span.atomic_doubleword ? 7 : 3);
++    code.B(NE, slow);
++    code.AND(Wscratch2, Wscratch1, ram_page_size - 1);
++    code.CMP(Wscratch2, ram_page_size - sizeof(u32) * span.count);
++    code.B(HI, slow);
++    code.UBFX(Xscratch1, Xscratch1, 12, 20);
++    code.LDR(Xscratch0, Xpagetable, Xscratch1, LSL, 3);
++    if (pointer_mask_bits != 0) {
++        code.AND(Xscratch0, Xscratch0, ~u64{0} << pointer_mask_bits);
++    }
++    code.CBZ(Xscratch0, slow);
++    code.ADD(Xscratch0, Xscratch0, Xscratch2);
++
++    if (span.atomic_doubleword) {
++        code.LDR(Xscratch1, Xscratch0);
++        code.STR(Wscratch1, Xstate, reg_offset(span.destination[0]));
++        code.LSR(Xscratch1, Xscratch1, 32);
++        code.STR(Wscratch1, Xstate, reg_offset(span.destination[1]));
++    } else {
++        for (unsigned index = 0; index < span.count; ++index) {
++            code.LDR(Wscratch1, Xscratch0, sizeof(u32) * index);
++            code.STR(Wscratch1, Xstate, reg_offset(span.destination[index]));
++        }
++    }
++    if (span.writeback != 0) {
++        code.LDR(Wscratch1, Xstate, reg_offset(span.base));
++        displace(Wscratch1, span.writeback);
++        code.STR(Wscratch1, Xstate, reg_offset(span.base));
++    }
++    code.B(retire);
++    code.l(slow);
+ }
+
+ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const EmitConfig& conf, FastmemManager& fastmem_manager) {
+@@ -391,6 +438,16 @@
+     }
+
+     check_entry(block.CycleCount(), check_local);
++    oaknut::Label retire;
++    const auto& span = block.GetThumbRamLoad();
++    if (span && !conf.guest_a64 && !single_step && conf.always_little_endian
++        && conf.page_table_pointer && !conf.absolute_offset_page_table
++        && block.CycleCount() == 1 && block.GetCondition() == IR::Cond::AL) {
++        const auto terminal = block.GetTerminal();
++        if (boost::get<IR::Term::LinkBlock>(&terminal)) {
++            EmitThumbRamLoad(code, *span, conf.page_table_pointer_mask_bits, retire);
++        }
++    }
+     for (auto iter = block.begin(); iter != block.end(); ++iter) {
+         IR::Inst* inst = &*iter;
+
+@@ -427,6 +484,7 @@
+
+     reg_alloc.AssertNoMoreUses();
+
++    code.l(retire);
+     EmitAddCycles(code, ctx, block.CycleCount());
+     conf.emit_terminal(code, ctx);
+     code.BRK(0);

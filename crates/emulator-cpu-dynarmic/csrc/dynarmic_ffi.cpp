@@ -124,6 +124,10 @@ public:
         self->callbacks.guard_thumb_transfer(self->callbacks.user_data, instruction, base);
     }
 
+#if defined(__linux__) && defined(__aarch64__)
+    static void GuardThumbLoadSpan(std::uint64_t ctx, std::uint64_t span, std::uint64_t base);
+#endif
+
     bool PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) override;
 
     std::optional<std::uint32_t> MemoryReadCode(VAddr vaddr) override;
@@ -229,6 +233,90 @@ struct DynarmicInstance {
     bool vfp_enabled = false;
     bool loop_acceleration = true;
 };
+
+#if defined(__linux__) && defined(__aarch64__)
+// Called only for transfers already admitted by the Thumb batch classifier.
+// Keep the original instruction in the low word for the checked replay path.
+static std::optional<std::uint64_t> DescribeThumbLoadSpan(std::uint32_t instruction) {
+    const auto first = static_cast<std::uint16_t>(instruction);
+    std::int32_t offset = 0;
+    std::uint32_t bytes;
+    if ((first & 0xfe00) == 0xbc00) {
+        bytes = 4 * std::popcount(static_cast<unsigned>(first & 0x01ff));
+    } else if (first >= 0xe800 && (first & 0x0010) != 0) {
+        if ((first & 0xff60) == 0xe940) {
+            const auto displacement = static_cast<std::int32_t>((instruction >> 16) & 0xff) * 4;
+            offset = (first & 0x0080) != 0 ? displacement : -displacement;
+            bytes = 8;
+        } else {
+            bytes = 4 * std::popcount(instruction >> 16);
+            if ((first & 0x0100) != 0) {
+                offset = -static_cast<std::int32_t>(bytes);
+            }
+        }
+    } else {
+        return std::nullopt;
+    }
+    return std::uint64_t{instruction}
+        | (std::uint64_t{static_cast<std::uint16_t>(offset)} << 32)
+        | (std::uint64_t{bytes} << 48);
+}
+
+static std::optional<Dynarmic::IR::ThumbRamLoad> DescribeThumbRamLoad(
+    std::uint32_t instruction, std::uint64_t span) {
+    const auto first = static_cast<std::uint16_t>(instruction);
+    const auto second = static_cast<std::uint16_t>(instruction >> 16);
+    Dynarmic::IR::ThumbRamLoad result{};
+    result.displacement = static_cast<std::int16_t>(span >> 32);
+    const auto bytes = static_cast<std::int16_t>(span >> 48);
+    if ((first & 0xfe00) == 0xbc00) {
+        if ((first & 0x0100) != 0) {
+            return std::nullopt; // POP into PC has its own exception return handling.
+        }
+        result.base = 13;
+        result.writeback = bytes;
+        for (unsigned reg = 0; reg < 8; ++reg) {
+            if ((first & (1u << reg)) != 0) {
+                result.destination[result.count++] = static_cast<std::uint8_t>(reg);
+            }
+        }
+    } else {
+        result.base = first & 15;
+        if ((first & 0xff60) == 0xe940) {
+            result.count = 2;
+            result.destination[0] = second >> 12;
+            result.destination[1] = (second >> 8) & 15;
+            result.atomic_doubleword = true;
+        } else {
+            result.writeback = (first & 0x0020) == 0 ? 0 : result.displacement < 0 ? -bytes : bytes;
+            for (unsigned reg = 0; reg < 15; ++reg) {
+                if ((second & (1u << reg)) != 0) {
+                    result.destination[result.count++] = static_cast<std::uint8_t>(reg);
+                }
+            }
+        }
+    }
+    if (result.count == 0 || result.count * 4 != bytes) {
+        return std::nullopt;
+    }
+    return result;
+}
+
+void UserCallbacksImpl::GuardThumbLoadSpan(std::uint64_t ctx, std::uint64_t span, std::uint64_t base) {
+    const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
+    const auto displacement = static_cast<std::int16_t>(span >> 32);
+    const auto address = static_cast<std::uint32_t>(base + displacement);
+    const auto bytes = static_cast<std::uint32_t>(span >> 48);
+    constexpr std::uint32_t page_size = 4096;
+    // The owning worker installs an entry only for a fully readable RAM page.
+    // The low bits restrict stores and do not affect load admission.
+    if ((address & 3) == 0 && bytes <= page_size - (address & (page_size - 1))
+        && self->instance->page_table[address / page_size] != nullptr) {
+        return;
+    }
+    GuardThumbTransfer(ctx, static_cast<std::uint32_t>(span), base);
+}
+#endif
 
 extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
     UserCallbacksImpl::GuardTransfer(ctx, word, base);
@@ -404,9 +492,21 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
             compiled_thumb_access = access;
             if (multiple) {
                 const auto base = wide ? static_cast<Reg>(first & 15) : Reg::SP;
-                ir.CallHostFunction(&UserCallbacksImpl::GuardThumbTransfer,
-                    ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.Imm64(instruction),
-                    ir.ZeroExtendWordToLong(ir.GetRegister(base)));
+                auto guard = &UserCallbacksImpl::GuardThumbTransfer;
+                std::uint64_t argument = instruction;
+#if defined(__linux__) && defined(__aarch64__)
+                if (instance->fuse_thumb_scalar_prefix) {
+                    if (const auto span = DescribeThumbLoadSpan(instruction)) {
+                        guard = &UserCallbacksImpl::GuardThumbLoadSpan;
+                        argument = *span;
+                        if (const auto load = DescribeThumbRamLoad(instruction, *span)) {
+                            ir.block.SetThumbRamLoad(*load);
+                        }
+                    }
+                }
+#endif
+                ir.CallHostFunction(guard, ir.Imm64(reinterpret_cast<uintptr_t>(this)),
+                    ir.Imm64(argument), ir.ZeroExtendWordToLong(ir.GetRegister(base)));
             }
             // Translation and the transfer guard must see the same bytes.
             prefetched_code = PrefetchedCode{aligned, *word, next_word};

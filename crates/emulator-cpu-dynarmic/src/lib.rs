@@ -3552,20 +3552,40 @@ mod tests {
 
     #[test]
     fn thumb_wide_transfers_match_stepping_within_and_across_pages() {
-        for (stack, data) in [(0x6100u32, 0x3100u32), (0x6100, 0x3104), (0x6004, 0x3ffc)] {
+        for (stack, data, negative_offset) in [
+            (0x6100u32, 0x3100u32, false),
+            (0x6100, 0x3104, true),
+            (0x6004, 0x3ffc, false),
+        ] {
             for step in [false, true] {
                 let cpu = Core::new(Model::CortexM4).unwrap();
                 cpu.map_zeroed(0x1000, 0x2000, 7).unwrap();
                 cpu.map_zeroed(0x3000, 0x2000, 3).unwrap();
                 cpu.map_zeroed(0x5000, 0x2000, 3).unwrap();
+                if !step {
+                    unsafe { ffi::dynarmic_enable_thumb_access_fusion(cpu.inst) };
+                    // Warm the RAM translations used by the native load guard.
+                    for address in [stack - 8, data] {
+                        let Some(NativeAccess::Ram(pointer, _)) =
+                            cpu.shared.native_access(address, 4, Access::Read)
+                        else {
+                            panic!("test RAM must be mapped");
+                        };
+                        cpu.shared
+                            .install_inline_page(address, pointer, Access::Read);
+                        assert!(!cpu.shared.inline_page(address).is_null());
+                    }
+                }
                 // PUSH.W {r4,r5}; POP.W {r6,r7}; STRD r6,r7,[r0,#4];
-                // LDRD r8,r9,[r0,#4]. The first opcode spans code pages.
+                // LDRD r8,r9,[r1,#±4]. The first opcode spans code pages.
+                let ldrd = if negative_offset { 0xe951 } else { 0xe9d1 };
                 let code = [
-                    0xe92du16, 0x0030, 0xe8bd, 0x00c0, 0xe9c0, 0x6701, 0xe9d0, 0x8901,
+                    0xe92du16, 0x0030, 0xe8bd, 0x00c0, 0xe9c0, 0x6701, ldrd, 0x8901,
                 ];
                 let program: Vec<_> = code.into_iter().flat_map(u16::to_le_bytes).collect();
                 cpu.write_memory(0x1ffe, &program).unwrap();
                 cpu.set_reg(0, data - 4);
+                cpu.set_reg(1, if negative_offset { data + 4 } else { data - 4 });
                 cpu.set_reg(4, 0x1234_5678);
                 cpu.set_reg(5, 0x9abc_def0);
                 cpu.set_reg(13, stack);
@@ -3646,6 +3666,7 @@ mod tests {
         }
 
         let cpu = Core::new(Model::CortexM4).unwrap();
+        unsafe { ffi::dynarmic_enable_thumb_access_fusion(cpu.inst) };
         let reads = Cell::new(0u32);
         cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
         unsafe {
