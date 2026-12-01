@@ -637,6 +637,23 @@ impl Device for SdioHost {
     }
 }
 
+impl sdio::Host for SdioHost {
+    fn hardware_reset(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
+        SdioHost::hardware_reset(self, cx)
+    }
+}
+
+/// Register the buffered SDHCI host used by the XPP wrapper.
+pub fn register() {
+    sdio::register(|base, name, options, module, irq| {
+        let options_module = serde_json::from_value(module).map_err(|error| error.to_string())?;
+        let module = WifiModule::new(options_module)?;
+        Ok(Box::new(
+            SdioHost::new(base, name, options, Wiring { module, irq })?.with_buffered_io(),
+        ))
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -951,21 +968,4 @@ mod tests {
         assert_eq!(m.regs.get(0x30), 1);
         assert_eq!(u32::from_le_bytes(m.response[..4].try_into().unwrap()), 0);
     }
-}
-
-impl sdio::Host for SdioHost {
-    fn hardware_reset(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
-        SdioHost::hardware_reset(self, cx)
-    }
-}
-
-/// Register the buffered SDHCI host used by the XPP wrapper.
-pub fn register() {
-    sdio::register(|base, name, options, module, irq| {
-        let options_module = serde_json::from_value(module).map_err(|error| error.to_string())?;
-        let module = WifiModule::new(options_module)?;
-        Ok(Box::new(
-            SdioHost::new(base, name, options, Wiring { module, irq })?.with_buffered_io(),
-        ))
-    });
 }
