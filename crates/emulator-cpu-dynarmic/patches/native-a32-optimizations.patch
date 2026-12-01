@@ -152,19 +152,18 @@ index 0000000000000000000000000000000000000000..e1942ca23f5e17fe19999d5219d71d91
 +
 +}  // namespace Dynarmic::Backend
 diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
-index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a46ea9d024 100644
 --- a/src/dynarmic/backend/arm64/a32_address_space.cpp
 +++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
-@@ -3,6 +3,9 @@
+@@ -2,6 +2,9 @@
+  * Copyright (c) 2022 MerryMage
   * SPDX-License-Identifier: 0BSD
   */
-
++
 +#include <algorithm>
 +#include <array>
-+
+ 
  #include "dynarmic/backend/arm64/a32_address_space.h"
-
- #include "dynarmic/backend/arm64/a32_jitstate.h"
+ 
 @@ -16,6 +19,8 @@
  #include "dynarmic/frontend/A32/translate/a32_translate.h"
  #include "dynarmic/interface/A32/config.h"
@@ -172,12 +171,12 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
 +#include "dynarmic/ir/basic_block.h"
 +#include "dynarmic/ir/opcodes.h"
  #include "dynarmic/ir/opt/passes.h"
-
+ 
  namespace Dynarmic::Backend::Arm64 {
-@@ -218,6 +223,61 @@ A32AddressSpace::A32AddressSpace(const A32::UserConfig& conf)
+@@ -218,6 +223,61 @@
      EmitPrelude();
  }
-
+ 
 +static IR::Value WithoutIdentity(IR::Value value) {
 +    while (value.IsIdentity()) {
 +        value = value.GetInst()->GetArg(0);
@@ -235,19 +234,27 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
 +
  IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
      IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
-
-@@ -232,6 +292,7 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
+ 
+@@ -227,12 +287,13 @@
+             .convert_nzc_to_nz = true,
+             .preserve_memory_access_state = conf.check_halt_on_memory_access,
+         });
+-        Optimization::DeadCodeElimination(ir_block);
++        Optimization::DeadCodeElimination(ir_block, conf.check_halt_on_memory_access);
+     }
      if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
          Optimization::A32ConstantMemoryReads(ir_block, conf.callbacks);
          Optimization::ConstantPropagation(ir_block);
+-        Optimization::DeadCodeElimination(ir_block);
 +        ReuseLocalArithmetic(ir_block);
-         Optimization::DeadCodeElimination(ir_block);
++        Optimization::DeadCodeElimination(ir_block, conf.check_halt_on_memory_access);
      }
      Optimization::IdentityRemovalPass(ir_block);
-@@ -247,12 +308,21 @@ void A32AddressSpace::ClearCache() {
+     Optimization::NamingPass(ir_block);
+@@ -247,12 +308,21 @@
      AddressSpace::ClearCache();
  }
-
+ 
 +size_t A32AddressSpace::DispatchIndex(u64 descriptor) {
 +    // The upper word must not reach the low index bits that the PC's
 +    // neighbours use: a single-stepped entry differs from the ordinary one
@@ -268,32 +275,32 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
          if (cached.descriptor == bits) {
              cached.entry = nullptr;
          }
-@@ -261,12 +331,16 @@ void A32AddressSpace::InvalidateCacheRanges(const boost::icl::interval_set<u32>&
+@@ -261,12 +331,16 @@
  }
-
+ 
  CodePtr A32AddressSpace::LookupForDispatch(IR::LocationDescriptor descriptor) {
--    const auto entry = GetOrEmit(descriptor);
--    if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
--        const u64 bits = descriptor.Value();
--        const size_t index = ((bits ^ (bits >> 32)) >> 2) & (dispatch_entries - 1);
--        dispatch_cache[index] = {bits, entry};
 +    if (!conf.HasOptimization(OptimizationFlag::FastDispatch)) {
 +        return GetOrEmit(descriptor);
-     }
++    }
 +    const u64 bits = descriptor.Value();
 +    auto& cached = dispatch_cache[DispatchIndex(bits)];
 +    if (cached.entry && cached.descriptor == bits) {
 +        return cached.entry;
 +    }
-+    const auto entry = GetOrEmit(descriptor);
+     const auto entry = GetOrEmit(descriptor);
+-    if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
+-        const u64 bits = descriptor.Value();
+-        const size_t index = ((bits ^ (bits >> 32)) >> 2) & (dispatch_entries - 1);
+-        dispatch_cache[index] = {bits, entry};
+-    }
 +    cached = {bits, entry};
      return entry;
  }
-
-@@ -307,6 +381,18 @@ void A32AddressSpace::EmitPrelude() {
+ 
+@@ -307,6 +381,18 @@
      prelude_info.add_ticks = EmitCallTrampoline<&A32::UserCallbacks::AddTicks>(code, conf.callbacks);
      prelude_info.get_ticks_remaining = EmitCallTrampoline<&A32::UserCallbacks::GetTicksRemaining>(code, conf.callbacks);
-
+ 
 +    const auto enter_guest_fpcr = [&] {
 +        oaknut::Label already_set;
 +        code.LDR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
@@ -307,57 +314,57 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
 +    };
 +
      oaknut::Label return_from_run_code, l_return_to_dispatcher;
-
+ 
      prelude_info.run_code = code.xptr<PreludeInfo::RunCodeFuncType>();
-@@ -336,11 +422,7 @@ void A32AddressSpace::EmitPrelude() {
+@@ -336,11 +422,7 @@
              code.STR(Xticks, SP, offsetof(StackLayout, cycles_to_run));
          }
-
+ 
 -        code.LDR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
 -        code.AND(Wscratch0, Wscratch0, 0xffff0000);
 -        code.MRS(Xscratch1, oaknut::SystemReg::FPCR);
 -        code.STR(Wscratch1, SP, offsetof(StackLayout, save_host_fpcr));
 -        code.MSR(oaknut::SystemReg::FPCR, Xscratch0);
 +        enter_guest_fpcr();
-
+ 
          code.LDAR(Wscratch0, Xhalt);
          code.CBNZ(Wscratch0, return_from_run_code);
-@@ -374,11 +456,7 @@ void A32AddressSpace::EmitPrelude() {
+@@ -374,11 +456,7 @@
              code.STR(Xticks, SP, offsetof(StackLayout, cycles_to_run));
          }
-
+ 
 -        code.LDR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
 -        code.AND(Wscratch0, Wscratch0, 0xffff0000);
 -        code.MRS(Xscratch1, oaknut::SystemReg::FPCR);
 -        code.STR(Wscratch1, SP, offsetof(StackLayout, save_host_fpcr));
 -        code.MSR(oaknut::SystemReg::FPCR, Xscratch0);
 +        enter_guest_fpcr();
-
+ 
          oaknut::Label step_hr_loop;
          code.l(step_hr_loop);
-@@ -407,10 +485,15 @@ void A32AddressSpace::EmitPrelude() {
+@@ -407,10 +485,15 @@
              static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
              static_assert(sizeof(DispatchEntry) == 16 && offsetof(DispatchEntry, entry) == 8);
              oaknut::Label miss;
--            code.MOV(Xscratch0, mcl::bit_cast<u64>(dispatch_cache.data()));
 +            // The same index as DispatchIndex.
-             code.LDUR(Xscratch1, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
--            code.EOR(Xscratch2, Xscratch1, Xscratch1, LSR, 32);
--            code.UBFX(Xscratch2, Xscratch2, 2, dispatch_index_bits);
++            code.LDUR(Xscratch1, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
 +            code.LSR(Xscratch0, Xscratch1, 32);
 +            code.LSL(Wscratch2, Wscratch0, 12);
 +            code.EOR(Wscratch2, Wscratch2, Wscratch0, LSR, 3);
 +            code.EOR(Wscratch2, Wscratch2, Wscratch0, LSR, 15);
 +            code.EOR(Wscratch2, Wscratch2, Wscratch1, LSR, 2);
 +            code.AND(Wscratch2, Wscratch2, static_cast<u32>(dispatch_entries - 1));
-+            code.MOV(Xscratch0, mcl::bit_cast<u64>(dispatch_cache.data()));
+             code.MOV(Xscratch0, mcl::bit_cast<u64>(dispatch_cache.data()));
+-            code.LDUR(Xscratch1, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
+-            code.EOR(Xscratch2, Xscratch1, Xscratch1, LSR, 32);
+-            code.UBFX(Xscratch2, Xscratch2, 2, dispatch_index_bits);
              code.ADD(Xscratch0, Xscratch0, Xscratch2, LSL, 4);
              code.LDP(Xscratch2, X19, Xscratch0, 0);
              code.CMP(Xscratch1, Xscratch2);
-@@ -447,8 +530,13 @@ void A32AddressSpace::EmitPrelude() {
+@@ -447,8 +530,13 @@
              code.BL(prelude_info.add_ticks);
          }
-
+ 
 +        oaknut::Label host_fpcr_restored;
          code.LDR(Wscratch0, SP, offsetof(StackLayout, save_host_fpcr));
 +        code.MRS(Xscratch1, oaknut::SystemReg::FPCR);
@@ -365,18 +372,18 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
 +        code.CBZ(Wscratch1, host_fpcr_restored);
          code.MSR(oaknut::SystemReg::FPCR, Xscratch0);
 +        code.l(host_fpcr_restored);
-
+ 
          oaknut::Label exit_hr_loop;
          code.l(exit_hr_loop);
-@@ -505,6 +593,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
-
+@@ -505,6 +593,7 @@
+ 
          .wall_clock_cntpct = conf.wall_clock_cntpct,
          .enable_cycle_counting = conf.enable_cycle_counting,
 +        .check_cycle_budget = conf.check_cycle_budget,
-
+ 
          .always_little_endian = conf.always_little_endian,
          .thumb_only = conf.thumb_only,
-@@ -528,7 +617,15 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
+@@ -528,7 +617,15 @@
  void A32AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo&) {
      const A32::LocationDescriptor descriptor{block.Location()};
      const A32::LocationDescriptor end_location{block.EndLocation()};
@@ -392,7 +399,7 @@ index fc2279ee35d31cda8fc958658db4d40e3170b009..73ee72db0c319e83298a14446cf578a4
 +    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_pc - 1);
      block_ranges.AddRange(range, descriptor);
  }
-
+ 
 diff --git a/src/dynarmic/backend/arm64/a32_address_space.h b/src/dynarmic/backend/arm64/a32_address_space.h
 index eb1a2650626e04abd80a8083747d1a5c13e9cf31..57bc07cf94b53b98763c050d4ae08b2fe8b8bcd7 100644
 --- a/src/dynarmic/backend/arm64/a32_address_space.h
@@ -1554,10 +1561,9 @@ index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..4450a1fbfe2d31b3589c1e1f0b14a9dd
      code.ForceReturnFromRunCode();
      code.L(skip);
 diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x64/a32_interface.cpp
-index d690aadade81594ccfa87c4ac515365cce7fe190..f025355f5ae570c636fce6c7a91d90da9096b498 100644
 --- a/src/dynarmic/backend/x64/a32_interface.cpp
 +++ b/src/dynarmic/backend/x64/a32_interface.cpp
-@@ -38,6 +38,13 @@ static RunCodeCallbacks GenRunCodeCallbacks(A32::UserCallbacks* cb, CodePtr (*Lo
+@@ -38,6 +38,13 @@
          std::make_unique<ArgCallback>(Devirtualize<&A32::UserCallbacks::AddTicks>(cb)),
          std::make_unique<ArgCallback>(Devirtualize<&A32::UserCallbacks::GetTicksRemaining>(cb)),
          conf.enable_cycle_counting,
@@ -1570,21 +1576,21 @@ index d690aadade81594ccfa87c4ac515365cce7fe190..f025355f5ae570c636fce6c7a91d90da
 +        } : std::function<void(BlockOfCode&)>{},
      };
  }
-
-@@ -126,7 +133,9 @@ struct Jit::Impl {
-
+ 
+@@ -126,7 +133,9 @@
+ 
      void Reset() {
          ASSERT(!jit_interface->is_executing);
 +        const auto store_guard = jit_state.store_guard;
          jit_state = {};
 +        jit_state.store_guard = store_guard;
      }
-
+ 
      void HaltExecution(HaltReason hr) {
-@@ -141,6 +150,14 @@ struct Jit::Impl {
+@@ -141,6 +150,14 @@
          jit_state.exclusive_state = 0;
      }
-
+ 
 +    void ObserveStores(bool enabled) {
 +        jit_state.observe_stores = static_cast<u8>(enabled);
 +    }
@@ -1596,25 +1602,26 @@ index d690aadade81594ccfa87c4ac515365cce7fe190..f025355f5ae570c636fce6c7a91d90da
      std::array<u32, 16>& Regs() {
          return jit_state.Reg;
      }
-@@ -165,6 +182,12 @@ struct Jit::Impl {
+@@ -163,6 +180,12 @@
+ 
+     void SetCpsr(u32 value) {
          return jit_state.SetCpsr(value);
-     }
-
++    }
++
 +    void SetTranslationContext(std::uint32_t value) {
 +        const auto mask = A32::LocationDescriptor::TRANSLATION_CONTEXT_MASK;
 +        jit_state.upper_location_descriptor =
 +            (jit_state.upper_location_descriptor & ~mask) | ((value << 3) & mask);
-+    }
-+
-     u32 Fpscr() const {
-         return jit_state.Fpscr();
      }
-@@ -216,8 +239,13 @@ private:
+ 
+     u32 Fpscr() const {
+@@ -216,14 +239,19 @@
          IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
          Optimization::PolyfillPass(ir_block, polyfill_options);
          Optimization::NamingPass(ir_block);
 -        if (conf.HasOptimization(OptimizationFlag::GetSetElimination) && !conf.check_halt_on_memory_access) {
 -            Optimization::A32GetSetElimination(ir_block, {.convert_nz_to_nzc = true});
+-            Optimization::DeadCodeElimination(ir_block);
 +        if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
 +            // A halt on a memory access leaves the block there. Keep guest
 +            // state committed at every access so the exit sees it exactly.
@@ -1622,13 +1629,20 @@ index d690aadade81594ccfa87c4ac515365cce7fe190..f025355f5ae570c636fce6c7a91d90da
 +                .preserve_memory_access_state = conf.check_halt_on_memory_access,
 +                .convert_nz_to_nzc = true,
 +            });
-             Optimization::DeadCodeElimination(ir_block);
++            Optimization::DeadCodeElimination(ir_block, conf.check_halt_on_memory_access);
          }
          if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
-@@ -324,6 +352,10 @@ void Jit::SetCpsr(std::uint32_t value) {
+             Optimization::A32ConstantMemoryReads(ir_block, conf.callbacks);
+             Optimization::ConstantPropagation(ir_block);
+-            Optimization::DeadCodeElimination(ir_block);
++            Optimization::DeadCodeElimination(ir_block, conf.check_halt_on_memory_access);
+         }
+         Optimization::IdentityRemovalPass(ir_block);
+         Optimization::VerificationPass(ir_block);
+@@ -324,6 +352,10 @@
      impl->SetCpsr(value);
  }
-
+ 
 +void Jit::SetTranslationContext(std::uint32_t value) {
 +    impl->SetTranslationContext(value);
 +}
@@ -1636,10 +1650,10 @@ index d690aadade81594ccfa87c4ac515365cce7fe190..f025355f5ae570c636fce6c7a91d90da
  std::uint32_t Jit::Fpscr() const {
      return impl->Fpscr();
  }
-@@ -332,6 +364,14 @@ void Jit::SetFpscr(std::uint32_t value) {
+@@ -332,6 +364,14 @@
      impl->SetFpscr(value);
  }
-
+ 
 +void Jit::ObserveStores(bool enabled) {
 +    impl->ObserveStores(enabled);
 +}
