@@ -262,6 +262,46 @@ static std::optional<std::uint64_t> DescribeThumbLoadSpan(std::uint32_t instruct
         | (std::uint64_t{bytes} << 48);
 }
 
+static std::optional<Dynarmic::IR::ThumbRamLoad> DescribeThumbRamLoad(
+    std::uint32_t instruction, std::uint64_t span) {
+    const auto first = static_cast<std::uint16_t>(instruction);
+    const auto second = static_cast<std::uint16_t>(instruction >> 16);
+    Dynarmic::IR::ThumbRamLoad result{};
+    result.displacement = static_cast<std::int16_t>(span >> 32);
+    const auto bytes = static_cast<std::int16_t>(span >> 48);
+    if ((first & 0xfe00) == 0xbc00) {
+        if ((first & 0x0100) != 0) {
+            return std::nullopt; // POP into PC has its own exception return handling.
+        }
+        result.base = 13;
+        result.writeback = bytes;
+        for (unsigned reg = 0; reg < 8; ++reg) {
+            if ((first & (1u << reg)) != 0) {
+                result.destination[result.count++] = static_cast<std::uint8_t>(reg);
+            }
+        }
+    } else {
+        result.base = first & 15;
+        if ((first & 0xff60) == 0xe940) {
+            result.count = 2;
+            result.destination[0] = second >> 12;
+            result.destination[1] = (second >> 8) & 15;
+            result.atomic_doubleword = true;
+        } else {
+            result.writeback = (first & 0x0020) == 0 ? 0 : result.displacement < 0 ? -bytes : bytes;
+            for (unsigned reg = 0; reg < 15; ++reg) {
+                if ((second & (1u << reg)) != 0) {
+                    result.destination[result.count++] = static_cast<std::uint8_t>(reg);
+                }
+            }
+        }
+    }
+    if (result.count == 0 || result.count * 4 != bytes) {
+        return std::nullopt;
+    }
+    return result;
+}
+
 void UserCallbacksImpl::GuardThumbLoadSpan(std::uint64_t ctx, std::uint64_t span, std::uint64_t base) {
     const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
     const auto displacement = static_cast<std::int16_t>(span >> 32);
@@ -459,6 +499,9 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
                     if (const auto span = DescribeThumbLoadSpan(instruction)) {
                         guard = &UserCallbacksImpl::GuardThumbLoadSpan;
                         argument = *span;
+                        if (const auto load = DescribeThumbRamLoad(instruction, *span)) {
+                            ir.block.SetThumbRamLoad(*load);
+                        }
                     }
                 }
 #endif

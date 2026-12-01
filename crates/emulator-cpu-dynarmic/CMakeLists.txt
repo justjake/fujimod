@@ -15,18 +15,22 @@ endif()
 # This keeps recursive submodule checkouts unchanged on developer and CI hosts.
 find_package(Git REQUIRED)
 set(DYNARMIC_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/dynarmic-source")
-set(DYNARMIC_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/patches/native-a32-optimizations.patch")
+set(DYNARMIC_PATCHES
+    "${CMAKE_CURRENT_SOURCE_DIR}/patches/native-a32-optimizations.patch"
+    "${CMAKE_CURRENT_SOURCE_DIR}/patches/native-thumb-load-spans.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DYNARMIC_PATCHES})
 file(REMOVE_RECURSE "${DYNARMIC_SOURCE}")
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/vendor/dynarmic/"
     DESTINATION "${DYNARMIC_SOURCE}"
     PATTERN ".git" EXCLUDE)
-execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E env --unset=GIT_DIR --unset=GIT_WORK_TREE
-        "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
-        "${GIT_EXECUTABLE}" apply --no-index ${DYNARMIC_PATCHES}
-    WORKING_DIRECTORY "${DYNARMIC_SOURCE}"
-    COMMAND_ERROR_IS_FATAL ANY)
+foreach(patch IN LISTS DYNARMIC_PATCHES)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env --unset=GIT_DIR --unset=GIT_WORK_TREE
+            "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
+            "${GIT_EXECUTABLE}" apply --no-index "${patch}"
+        WORKING_DIRECTORY "${DYNARMIC_SOURCE}"
+        COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
 add_subdirectory("${DYNARMIC_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/dynarmic")
 
 add_library(dynarmic_ffi STATIC csrc/dynarmic_ffi.cpp)
