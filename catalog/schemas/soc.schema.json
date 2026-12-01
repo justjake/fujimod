@@ -4295,6 +4295,11 @@
           "const": "cortex-m4",
           "description": "Cortex-M4 family processor.",
           "type": "string"
+        },
+        {
+          "const": "arm946e-s",
+          "description": "ARM946E-S processor.",
+          "type": "string"
         }
       ]
     },

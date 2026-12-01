@@ -752,6 +752,9 @@ pub enum ProcessorModel {
     CortexA53,
     /// Cortex-M4 family processor.
     CortexM4,
+    /// ARM946E-S processor.
+    #[serde(rename = "arm946e-s")]
+    Arm946Es,
 }
 
 /// An initial value for an architectural register.
