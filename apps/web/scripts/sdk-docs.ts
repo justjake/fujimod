@@ -91,6 +91,13 @@ export function siteSdkDocs(configured: string | undefined): Plugin {
     configureServer(server) {
       if (!directory) return;
       const source = directory;
+      // The manifest supplies both the compiled component catalog and the asset routes.
+      const manifest = resolve(source, sdkDocsManifest);
+      server.watcher.add(manifest);
+      server.watcher.on('all', (event, path) => {
+        if ((event === 'change' || event === 'add') && resolve(path) === manifest)
+          void server.restart();
+      });
       const allowed = new Set([...files].map((name) => resolve(source, name)));
       server.middlewares.use(staticFiles(source, `/${sdkDocsPath}/`, (path) => allowed.has(path)));
     },
