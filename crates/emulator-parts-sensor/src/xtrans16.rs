@@ -993,6 +993,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: Some(Curtains {
                     first_output: 0,
