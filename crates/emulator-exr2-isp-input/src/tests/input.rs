@@ -434,8 +434,8 @@ fn drive_mode_sensor(
     .unwrap();
     sensor
         .attach_controls(
-            Box::new(
-                fujimod_emulator_parts_sensor::xtrans16::Sensor::new(
+            Box::new({
+                let mut controls = fujimod_emulator_parts_sensor::xtrans16::Sensor::new(
                     fujimod_emulator_parts_sensor::xtrans16::Options {
                         pixel_clock_hz: 33_000_000,
                         shutter: None,
@@ -448,8 +448,12 @@ fn drive_mode_sensor(
                     wire.clone(),
                     iris.clone(),
                 )
-                .unwrap(),
-            ),
+                .unwrap();
+                controls
+                    .attach_frame_clock(std::sync::Arc::new(std::sync::Mutex::new(0)), 12_000_000)
+                    .unwrap();
+                controls
+            }),
             Calibration {
                 full_scale: 4095,
                 reference_white: [256; 3],
@@ -543,6 +547,22 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     // A mode that acquires sync starts no frame when the gate turns on.
     let (_, h, _) = input(vec![]);
     assert!(h.irqs.is_empty());
+    // X-E2S card 49 (1/250, CL): comparator 0 started at line 0 under the
+    // free-running frames read 0x10003 for 72 ms and fired only after the next
+    // source-1 selection; cards 49, 62 and 63's stills fire it likewise after
+    // the selection that follows the still-prep switch.
+    let (mut d, mut h, _) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    write(&mut d, &mut h, 0xfff100c8, 0);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
+    for tick in [20, 40, 60, 80] {
+        advance(&mut d, &mut h, tick);
+    }
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    write(&mut d, &mut h, 0xfff1038c, 0);
+    write(&mut d, &mut h, 0xfff1038c, 0x10002);
+    advance(&mut d, &mut h, 82);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
 }
 #[test]
 fn register_sources_can_explicitly_follow_a_synthetic_sensor_without_input_enable() {
