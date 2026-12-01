@@ -1,0 +1,18 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "peripheral-window-fff60000",
+  "base": 4294311936,
+  "size": 4096,
+  "kind": "address-window",
+  "views": [
+    {
+      "core": "core0",
+      "address": 4294311936
+    },
+    {
+      "core": "core1",
+      "address": 4294311936
+    }
+  ]
+}
