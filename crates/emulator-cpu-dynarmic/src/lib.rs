@@ -4731,7 +4731,10 @@ mod tests {
         assert_eq!(cpu.coprocessor(cp(5, 2), None).unwrap(), 5);
         assert_eq!(cpu.coprocessor(cp(6, 2), None).unwrap(), 0x0200_0000);
         let entries_after = cpu.exception_entries().unwrap();
-        assert_eq!(entries_after.prefetch_abort, entries_before.prefetch_abort + 1);
+        assert_eq!(
+            entries_after.prefetch_abort,
+            entries_before.prefetch_abort + 1
+        );
         assert_eq!(entries_after.data_abort, entries_before.data_abort);
         assert_eq!(cpu.exception_entries().unwrap(), entries_after);
     }
