@@ -77,7 +77,7 @@ The upstream web package has optional press and group scripts. Focal handles tho
         title: 'Classes',
         tiles: true,
         content: `
-Declare a pane with \`FOCAL_FLUID_GLASS\` or a labeled control with \`FOCAL_FLUID_GLASS_LABEL\`. Choose the appearance and press behavior in \`struct Focal_FluidGlassVariants\`. Enable several fields in the same initializer to combine effects.
+Declare a pane with \`FOCAL_FLUID_GLASS\`. Place \`FOCAL_FLUID_GLASS_LABEL\` inside it for centered text. Choose the appearance and press behavior in \`struct Focal_FluidGlassVariants\`. Enable several fields in the same initializer to combine effects.
 
 ### A lens while held
 
@@ -121,7 +121,7 @@ Animate \`variants.lens\` from 0 to 1 to remove the blur. Animate \`variants.tra
         id: 'customize',
         title: 'Customize',
         content: `
-Pass these fields to \`FOCAL_FLUID_GLASS\`. On a \`FOCAL_FLUID_GLASS_LABEL\`, put the pane settings in \`.glass\`.
+Pass these fields to \`FOCAL_FLUID_GLASS\`. The label inherits the text palette of its enclosing pane.
 
 | C field | Behavior |
 | --- | --- |
@@ -134,10 +134,11 @@ Pass these fields to \`FOCAL_FLUID_GLASS\`. On a \`FOCAL_FLUID_GLASS_LABEL\`, pu
 | \`.radius\` | Zero uses the capsule shape. Set a radius in pixels, or set \`.has_corners = 1\` and supply four radii in \`.corners\`. |
 
 \`\`\`c
-FOCAL_FLUID_GLASS_LABEL(.label = "Select",
-    .glass = {.width = 176, .height = 48, .radius = 16,
-              .variants = {.transparency = 0.8f, .depth = 0.3f,
-                           .stretch = FOCAL_FLUID_STRETCH_X}});
+FOCAL_FLUID_GLASS("select", .width = 176, .height = 48, .radius = 16,
+    .variants = {.transparency = 0.8f, .depth = 0.3f,
+                 .stretch = FOCAL_FLUID_STRETCH_X}) {
+    FOCAL_FLUID_GLASS_LABEL(.label = "Select");
+}
 \`\`\`
 
 To disable an effect across a theme, set its bit in \`theme.material.disabled_glass_effects\`. The bits are \`FOCAL_GLASS_TRANSLUCENCY\`, \`FOCAL_GLASS_GLINT\`, \`FOCAL_GLASS_VOLUME\`, and \`FOCAL_GLASS_BACKDROP\`. Clear a bit to enable that effect again.
@@ -214,7 +215,7 @@ To disable an effect across a theme, set its bit in \`theme.material.disabled_gl
         id: 'components',
         title: 'Components',
         content:
-          'Use `FOCAL_FLUID_GLASS(name, ...)` for a pane and put its content between the macro declaration and its closing brace. `FOCAL_FLUID_GLASS_LABEL` provides a centered text control. Wrap neighboring panes in `FOCAL_FLUID_GLASS_GROUP` to draw their merged fill and outline together; set `merge`, `transparency`, and `depth` on the group. These are Focal C declarations rather than web `Glass` components or hooks. See the [`Glass.h` API](/docs/sdk/focal/components/fluid-glass/#api).',
+          'Use `FOCAL_FLUID_GLASS(name, ...)` for a pane and put its content between the macro declaration and its closing brace. `FOCAL_FLUID_GLASS_LABEL` draws centered text inside the pane. Wrap neighboring panes in `FOCAL_FLUID_GLASS_GROUP` to draw their merged fill and outline together; set `merge`, `transparency`, and `depth` on the group. These are Focal C declarations rather than web `Glass` components or hooks. See the [`Glass.h` API](/docs/sdk/focal/components/fluid-glass/#api).',
       },
       {
         id: 'api',

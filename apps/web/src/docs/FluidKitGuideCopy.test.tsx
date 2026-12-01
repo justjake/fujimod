@@ -70,7 +70,8 @@ test('documents the C fields, enums and defaults for native glass', () => {
   window.history.pushState(null, '', `${fluidKitRoot}blur/`);
   dispose = render(() => <FluidKitCompare />, host);
   const customize = host.querySelector('#customize')!;
-  expect(customize.querySelector('pre code')?.textContent).toContain('FOCAL_FLUID_STRETCH_X');
+  const example = customize.querySelector('pre code')?.textContent;
+  expect(example).toMatch(/FOCAL_FLUID_GLASS\("select",[\s\S]*FOCAL_FLUID_STRETCH_X[\s\S]*\)\s*\{\s*FOCAL_FLUID_GLASS_LABEL\(/);
   expect(customize.textContent).toContain('.variants.transparency');
   expect(customize.textContent).toContain('FOCAL_GLASS_BACKDROP');
   expect(host.querySelector('#groups')?.textContent).toContain('FOCAL_FLUID_GROUP_MERGE');
