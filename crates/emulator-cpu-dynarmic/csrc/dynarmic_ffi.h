@@ -114,6 +114,7 @@ void dynarmic_set_cp15(DynarmicInstance* inst, uint32_t opc1, uint32_t crn, uint
 uint32_t dynarmic_get_cp15(DynarmicInstance* inst, uint32_t opc1, uint32_t crn, uint32_t crm, uint32_t opc2);
 uint32_t dynarmic_get_cpacr_guest_view(DynarmicInstance* inst);
 void dynarmic_set_cache_ids(DynarmicInstance* inst, uint32_t l1d, uint32_t l1i, uint32_t l2);
+void dynarmic_set_check_cycle_budget(DynarmicInstance* inst, bool enabled);
 
 #ifdef __cplusplus
 }

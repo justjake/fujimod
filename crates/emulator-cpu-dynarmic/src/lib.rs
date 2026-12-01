@@ -3037,6 +3037,14 @@ impl Cpu for Core {
             || policy == fujimod_emulator_cpu::ExecutionPolicy::Exact
         {
             self.execution_policy.set(policy);
+            if self.model == Model::CortexA7 {
+                unsafe {
+                    ffi::dynarmic_set_check_cycle_budget(
+                        self.inst,
+                        policy == fujimod_emulator_cpu::ExecutionPolicy::Exact,
+                    );
+                }
+            }
             Ok(())
         } else {
             Err("Dynarmic requires exact execution policy".into())
@@ -3790,7 +3798,9 @@ impl Cpu for Core {
                 self.shared.transfer.set(None);
                 self.shared.account_read_window();
 
-                if executed > remaining() {
+                if executed > remaining()
+                    && self.execution_policy.get() == fujimod_emulator_cpu::ExecutionPolicy::Exact
+                {
                     return Err("Native instruction budget overrun".into());
                 }
                 self.last_progress.set(self.last_progress.get() + executed);

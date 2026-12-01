@@ -190,4 +190,5 @@ unsafe extern "C" {
     ) -> u32;
     pub fn dynarmic_get_cpacr_guest_view(inst: *mut DynarmicInstance) -> u32;
     pub fn dynarmic_set_cache_ids(inst: *mut DynarmicInstance, l1d: u32, l1i: u32, l2: u32);
+    pub fn dynarmic_set_check_cycle_budget(inst: *mut DynarmicInstance, enabled: bool);
 }

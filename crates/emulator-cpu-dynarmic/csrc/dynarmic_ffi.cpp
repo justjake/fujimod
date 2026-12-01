@@ -286,6 +286,11 @@ struct DynarmicInstance {
     void* fastmem_base = nullptr;
     size_t fastmem_size = 0;
 
+    UserConfig conf;
+    const volatile uint8_t* store_guard = nullptr;
+    bool observe_stores = false;
+    uint32_t translation_context = 0;
+
     ~DynarmicInstance() {
         jit.reset();
         if (fastmem_base != nullptr) {
@@ -795,8 +800,30 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
         conf.coprocessors[15] = inst->cp15_impl;
     }
 
-    inst->jit = std::make_unique<Jit>(conf);
+    inst->conf = conf;
+    inst->jit = std::make_unique<Jit>(inst->conf);
     return inst.release();
+}
+
+void dynarmic_set_check_cycle_budget(DynarmicInstance* inst, bool enabled) {
+    if (!inst || !inst->jit || inst->conf.check_cycle_budget == enabled) {
+        return;
+    }
+    const auto regs = inst->jit->Regs();
+    const auto ext_regs = inst->jit->ExtRegs();
+    const auto cpsr = inst->jit->Cpsr();
+    const auto fpscr = inst->jit->Fpscr();
+    inst->conf.check_cycle_budget = enabled;
+    inst->jit = std::make_unique<Jit>(inst->conf);
+    inst->jit->Regs() = regs;
+    inst->jit->ExtRegs() = ext_regs;
+    inst->jit->SetCpsr(cpsr);
+    inst->jit->SetFpscr(fpscr);
+#if defined(__aarch64__)
+    inst->jit->SetTranslationContext(inst->translation_context);
+    inst->jit->ObserveStores(inst->observe_stores);
+    inst->jit->SetStoreGuard(inst->store_guard);
+#endif
 }
 
 void dynarmic_destroy(DynarmicInstance* inst) {
@@ -807,6 +834,7 @@ void dynarmic_destroy(DynarmicInstance* inst) {
 
 void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value, bool vfp_enabled) {
     inst->vfp_enabled = vfp_enabled;
+    inst->translation_context = value;
 #if defined(__aarch64__)
     inst->jit->SetTranslationContext(value);
 #endif
@@ -831,6 +859,7 @@ void dynarmic_enable_thumb_access_fusion(DynarmicInstance* inst) {
 }
 
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled) {
+    inst->observe_stores = enabled;
 #if defined(__aarch64__)
     inst->jit->ObserveStores(enabled);
 #endif
@@ -846,6 +875,7 @@ uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst) {
 }
 
 void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard) {
+    inst->store_guard = guard;
 #if defined(__aarch64__)
     inst->jit->SetStoreGuard(guard);
 #else
