@@ -1,3 +1,70 @@
+diff --git a/src/dynarmic/CMakeLists.txt b/src/dynarmic/CMakeLists.txt
+index 68824a8c0ea29c058afcc3bb7ad66f26f93a3a98..78bc83ded451fca4cdcc9782078bc71aec6ec639 100644
+--- a/src/dynarmic/CMakeLists.txt
++++ b/src/dynarmic/CMakeLists.txt
+@@ -1,6 +1,7 @@
+ include(TargetArchitectureSpecificSources)
+
+ add_library(dynarmic
++    backend/a32_transfer_guard.h
+     backend/block_range_information.cpp
+     backend/block_range_information.h
+     backend/exception_handler.h
+diff --git a/src/dynarmic/backend/a32_transfer_guard.h b/src/dynarmic/backend/a32_transfer_guard.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1942ca23f5e17fe19999d5219d71d9145e24591
+--- /dev/null
++++ b/src/dynarmic/backend/a32_transfer_guard.h
+@@ -0,0 +1,49 @@
++/* This file is part of the dynarmic project.
++ * SPDX-License-Identifier: 0BSD
++ */
++
++#pragma once
++
++#include <bit>
++#include <cstdint>
++#include <optional>
++
++#include <mcl/stdint.hpp>
++
++extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base);
++
++namespace Dynarmic::Backend {
++
++/// The bytes an A32 load or store word touches, relative to its base
++/// register, for the embedder's transfer guard.
++struct GuardSpan {
++    s32 offset;
++    u32 length;
++    bool write;
++};
++
++inline std::optional<GuardSpan> DecodeGuardSpan(u32 word) {
++    const auto major = (word >> 25) & 7;
++    const bool pre = (word & (1 << 24)) != 0;
++    const bool up = (word & (1 << 23)) != 0;
++    const bool data = (word & (1 << 22)) != 0;
++    const bool load = (word & (1 << 20)) != 0;
++    if (major == 4) {
++        const auto length = 4 * std::popcount(word & 0xffffu);
++        return GuardSpan{up ? 4 * pre : -length + 4 * !pre, static_cast<u32>(length), !load};
++    }
++    const bool extra = major <= 1;
++    const bool double_word = extra && (word & 0x0e1000d0) == 0x000000d0;
++    const auto length = extra ? (double_word ? 8u : (word & 0x60) == 0x40 ? 1u : 2u) : data ? 1u : 4u;
++    const bool writes = !load && !(extra && (word & 0x0e1000f0) == 0x000000d0);
++    if (!pre) {
++        return GuardSpan{0, length, writes};
++    }
++    if (extra ? !data : (word & (1 << 25)) != 0) {
++        return std::nullopt;
++    }
++    const s32 offset = extra ? ((word >> 4) & 0xf0) | (word & 15) : word & 4095;
++    return GuardSpan{up ? offset : -offset, length, writes};
++}
++
++}  // namespace Dynarmic::Backend
 diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
 index fc2279ee35d31cda8fc958658db4d40e3170b009..130cbb7e480b41cd588e95b900340e85f8498bae 100644
 --- a/src/dynarmic/backend/arm64/a32_address_space.cpp
@@ -311,10 +378,59 @@ index 3bab07eaafc1496b03c723a772bdc00e8a24aabf..8fa9f87cdad61e51d7b567cc2e2372f5
      ExceptionHandler exception_handler;
      FastmemManager fastmem_manager;
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.cpp b/src/dynarmic/backend/arm64/emit_arm64.cpp
-index a3998a5d43ac822b97a9946886e751a1d7425e1a..94ba86133c08127fea057d3407453e81d69980dd 100644
+index a3998a5d43ac822b97a9946886e751a1d7425e1a..2b98c9e3b2c90ab5221572494c25115d8e175e9c 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64.cpp
-@@ -79,36 +79,73 @@ void EmitIR<IR::Opcode::CallHostFunction>(oaknut::CodeGenerator& code, EmitConte
+@@ -6,10 +6,8 @@
+ #include "dynarmic/backend/arm64/emit_arm64.h"
+
+ #include <oaknut/oaknut.hpp>
+-#include <bit>
+-
+-extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base);
+
++#include "dynarmic/backend/a32_transfer_guard.h"
+ #include "dynarmic/backend/arm64/abi.h"
+ #include "dynarmic/backend/arm64/a32_jitstate.h"
+ #include "dynarmic/backend/arm64/a64_jitstate.h"
+@@ -42,36 +40,6 @@ void EmitIR<IR::Opcode::Breakpoint>(oaknut::CodeGenerator& code, EmitContext&, I
+     code.BRK(0);
+ }
+
+-struct GuardSpan {
+-    s32 offset;
+-    u32 length;
+-    bool write;
+-};
+-
+-static std::optional<GuardSpan> DecodeGuardSpan(u32 word) {
+-    const auto major = (word >> 25) & 7;
+-    const bool pre = (word & (1 << 24)) != 0;
+-    const bool up = (word & (1 << 23)) != 0;
+-    const bool data = (word & (1 << 22)) != 0;
+-    const bool load = (word & (1 << 20)) != 0;
+-    if (major == 4) {
+-        const auto length = 4 * std::popcount(word & 0xffffu);
+-        return GuardSpan{up ? 4 * pre : -length + 4 * !pre, static_cast<u32>(length), !load};
+-    }
+-    const bool extra = major <= 1;
+-    const bool double_word = extra && (word & 0x0e1000d0) == 0x000000d0;
+-    const auto length = extra ? (double_word ? 8u : (word & 0x60) == 0x40 ? 1u : 2u) : data ? 1u : 4u;
+-    const bool writes = !load && !(extra && (word & 0x0e1000f0) == 0x000000d0);
+-    if (!pre) {
+-        return GuardSpan{0, length, writes};
+-    }
+-    if (extra ? !data : (word & (1 << 25)) != 0) {
+-        return std::nullopt;
+-    }
+-    const s32 offset = extra ? ((word >> 4) & 0xf0) | (word & 15) : word & 4095;
+-    return GuardSpan{up ? offset : -offset, length, writes};
+-}
+-
+ template<>
+ void EmitIR<IR::Opcode::CallHostFunction>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+@@ -79,36 +47,73 @@ void EmitIR<IR::Opcode::CallHostFunction>(oaknut::CodeGenerator& code, EmitConte
      const u64 function = args[0].GetImmediateU64();
      const auto inline_guard = function == reinterpret_cast<std::uintptr_t>(&fujimod_dynarmic_guard_transfer)
          ? DecodeGuardSpan(static_cast<u32>(args[2].GetImmediateU64())) : std::nullopt;
@@ -416,7 +532,7 @@ index a3998a5d43ac822b97a9946886e751a1d7425e1a..94ba86133c08127fea057d3407453e81
  }
 
  template<>
-@@ -280,6 +317,12 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+@@ -280,6 +285,12 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
 
      ebi.entry_point = code.xptr<CodePtr>();
 
@@ -429,7 +545,7 @@ index a3998a5d43ac822b97a9946886e751a1d7425e1a..94ba86133c08127fea057d3407453e81
      const auto location = block.Location();
      const bool single_step = conf.guest_a64 ? A64::LocationDescriptor{location}.SingleStepping()
                                              : A32::LocationDescriptor{location}.SingleStepping();
-@@ -304,7 +347,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+@@ -304,7 +315,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
      // Reject linked nonlocal targets before they can retire any instructions.
      const bool check_local = supports_local && ebi.local_instructions == 0;
      const auto check_entry = [&](u64 cost, bool local_guard) {
@@ -439,7 +555,7 @@ index a3998a5d43ac822b97a9946886e751a1d7425e1a..94ba86133c08127fea057d3407453e81
          const bool halt = conf.check_halt_at_block_entry && !single_step;
          if (!budget && !halt && !local_guard) return;
          oaknut::Label refused, fits;
-@@ -312,7 +356,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+@@ -312,7 +324,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
              code.CBNZ(Xfastmem.toW(), refused);
          }
          if (budget) {
@@ -449,7 +565,7 @@ index a3998a5d43ac822b97a9946886e751a1d7425e1a..94ba86133c08127fea057d3407453e81
              if (halt) code.B(LT, refused);
              else code.B(GE, fits);
          }
-@@ -372,7 +417,6 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+@@ -372,7 +385,6 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
          }
 
          reg_alloc.UpdateAllUses();
@@ -914,10 +1030,18 @@ index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c
      case RWType::Write:
          reg = T{reg_alloc.RealizeWriteImpl<kind>(write_value)};
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64.cpp b/src/dynarmic/backend/x64/a32_emit_x64.cpp
-index c852ac05b01ee18cd8f0615883f030df05e1a17e..18d78f38a0aba9c585aa135cd96d4a77caea712e 100644
+index c852ac05b01ee18cd8f0615883f030df05e1a17e..a84d4dead87b37c9fca08b54e1136ef00d08c9aa 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/a32_emit_x64.cpp
-@@ -412,6 +412,7 @@ void A32EmitX64::EmitA32GetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -17,6 +17,7 @@
+ #include <mcl/scope_exit.hpp>
+ #include <mcl/stdint.hpp>
+
++#include "dynarmic/backend/a32_transfer_guard.h"
+ #include "dynarmic/backend/x64/a32_jitstate.h"
+ #include "dynarmic/backend/x64/abi.h"
+ #include "dynarmic/backend/x64/block_of_code.h"
+@@ -412,6 +413,7 @@ void A32EmitX64::EmitA32GetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
          code.pdep(result, result, tmp);
      } else {
          code.mov(result, dword[r15 + offsetof(A32JitState, upper_location_descriptor)]);
@@ -925,7 +1049,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..18d78f38a0aba9c585aa135cd96d4a77
          code.imul(result, result, 0x120);
          code.and_(result, 0x00000220);
 
-@@ -479,10 +480,11 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -479,10 +481,11 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
      if (code.HasHostFeature(HostFeature::FastBMI2)) {
          // cpsr_et and cpsr_ge
          static_assert(offsetof(A32JitState, upper_location_descriptor) + 4 == offsetof(A32JitState, cpsr_ge));
@@ -939,7 +1063,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..18d78f38a0aba9c585aa135cd96d4a77
          code.mov(tmp, 0x000f0220);
          code.pext(cpsr, cpsr, tmp);
          code.mov(tmp.cvt64(), 0x01010101'00000003ull);
-@@ -494,7 +496,7 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -494,7 +497,7 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
          code.xor_(tmp.cvt64(), tmp2.cvt64());
          code.or_(qword[r15 + offsetof(A32JitState, upper_location_descriptor)], tmp.cvt64());
      } else {
@@ -948,6 +1072,82 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..18d78f38a0aba9c585aa135cd96d4a77
          code.mov(tmp, cpsr);
          code.and_(tmp, 0x00000220);
          code.imul(tmp, tmp, 0x00900000);
+@@ -809,6 +812,63 @@ void A32EmitX64::EmitA32ExceptionRaised(A32EmitContext& ctx, IR::Inst* inst) {
+     }
+ }
+
++void A32EmitX64::EmitCallHostFunction(A32EmitContext& ctx, IR::Inst* inst) {
++    const u64 function = inst->GetArg(0).GetU64();
++    const u64 word = inst->GetArg(2).GetU64();
++    const auto span = function == reinterpret_cast<u64>(&fujimod_dynarmic_guard_transfer) && conf.page_table
++        ? DecodeGuardSpan(static_cast<u32>(word)) : std::nullopt;
++    if (!span) {
++        EmitX64::EmitCallHostFunction(ctx, inst);
++        return;
++    }
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++
++    // A span inside one mapped page needs no host call. A store also needs a
++    // writable page and stores that are neither observed nor guarded.
++    const Xbyak::Reg64 base = ctx.reg_alloc.UseGpr(args[3]);
++    const Xbyak::Reg32 address = ctx.reg_alloc.ScratchGpr().cvt32();
++    const Xbyak::Reg64 page = ctx.reg_alloc.ScratchGpr();
++    SharedLabel slow = GenSharedLabel(), done = GenSharedLabel();
++    code.lea(address, ptr[base + span->offset]);
++    code.mov(page.cvt32(), address);
++    code.shr(page.cvt32(), 12);
++    code.mov(page, qword[r14 + page * sizeof(void*)]);
++    code.test(page, page);
++    code.jz(*slow, code.T_NEAR);
++    if (span->write) {
++        code.test(page.cvt8(), 1);
++        code.jnz(*slow, code.T_NEAR);
++        if (conf.guard_native_writes) {
++            code.cmp(code.byte[r15 + offsetof(A32JitState, observe_stores)], 0);
++            code.jne(*slow, code.T_NEAR);
++            code.mov(page, qword[r15 + offsetof(A32JitState, store_guard)]);
++            code.cmp(code.byte[page], 0);
++            code.jne(*slow, code.T_NEAR);
++        }
++    }
++    code.and_(address, 4095);
++    code.cmp(address, 4096 - span->length);
++    code.ja(*slow, code.T_NEAR);
++    code.L(*done);
++
++    // Preserve every caller-saved register only when the host call is needed.
++    ctx.deferred_emits.emplace_back([this, slow, done, function, word, base, context = args[1].GetImmediateU64()] {
++        code.L(*slow);
++        // Block code keeps RSP 16-byte aligned; the helper expects a call's
++        // return address on the stack.
++        code.sub(rsp, 8);
++        ABI_PushCallerSaveRegistersAndAdjustStack(code);
++        code.mov(code.ABI_PARAM3, base);
++        code.mov(code.ABI_PARAM1, context);
++        code.mov(code.ABI_PARAM2, word);
++        code.mov(rax, function);
++        code.call(rax);
++        ABI_PopCallerSaveRegistersAndAdjustStack(code);
++        code.add(rsp, 8);
++        code.jmp(*done, code.T_NEAR);
++    });
++}
++
+ static u32 GetFpscrImpl(A32JitState* jit_state) {
+     return jit_state->Fpscr();
+ }
+diff --git a/src/dynarmic/backend/x64/a32_emit_x64.h b/src/dynarmic/backend/x64/a32_emit_x64.h
+index 60391f2be972d364a782d7bb7136bc64aeb312e3..803da80f7ff89c63c75e9f7e7cf146aed382ea1b 100644
+--- a/src/dynarmic/backend/x64/a32_emit_x64.h
++++ b/src/dynarmic/backend/x64/a32_emit_x64.h
+@@ -86,6 +86,7 @@ protected:
+     void GenTerminalHandlers();
+
+     // Microinstruction emitters
++    void EmitCallHostFunction(A32EmitContext& ctx, IR::Inst* inst);
+ #define OPCODE(...)
+ #define A32OPC(name, type, ...) void EmitA32##name(A32EmitContext& ctx, IR::Inst* inst);
+ #define A64OPC(...)
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp b/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
 index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..4cfceae68619375b2cf432809577ff954b774e9c 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp

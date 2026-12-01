@@ -405,6 +405,8 @@ struct CoreShared {
     thumb_transfer_rejected: Cell<bool>,
     #[cfg(test)]
     thumb_ram_store_callbacks: Cell<u64>,
+    #[cfg(test)]
+    guarded_transfer_calls: Cell<u64>,
     thumb_fast_reads: RefCell<HashMap<u64, Vec<FastMmioRead>>>,
     /// Device regions a Thumb batch serves without leaving translated code.
     inline_devices: RefCell<Vec<InlineDevice>>,
@@ -2202,6 +2204,8 @@ impl Core {
             thumb_transfer_rejected: Cell::new(false),
             #[cfg(test)]
             thumb_ram_store_callbacks: Cell::new(0),
+            #[cfg(test)]
+            guarded_transfer_calls: Cell::new(0),
             thumb_fast_reads: RefCell::default(),
             inline_devices: RefCell::default(),
             parallel_ram: Cell::new(false),
@@ -2527,6 +2531,10 @@ impl Core {
 
     unsafe extern "C" fn guard_transfer(user_data: *mut c_void, word: u32, base: u32) {
         let shared = unsafe { &*user_data.cast::<CoreShared>() };
+        #[cfg(test)]
+        shared
+            .guarded_transfer_calls
+            .set(shared.guarded_transfer_calls.get() + 1);
         let (first, len) = shared.guarded_span(word, base);
         let last = first.wrapping_add(len - 1);
         if first >> 12 != last >> 12 {
@@ -4573,6 +4581,46 @@ mod tests {
             assert_eq!(after.page(1).unwrap()[4..8], value.to_le_bytes());
             assert_eq!(before.shared_pages(&after), 1);
             previous = value;
+        }
+    }
+
+    #[test]
+    fn transfers_inside_a_cached_page_skip_the_span_guard() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 0x3000, 7).unwrap();
+        let code: [u32; 2] = [
+            0xe888_001c, // stmia r8, {r2, r3, r4}
+            0xe289_9001, // add r9, r9, #1
+        ];
+        cpu.write_memory(0x1000, &code.map(u32::to_le_bytes).concat())
+            .unwrap();
+        // The first store ends on the page boundary and caches its page. The
+        // repeat stays inside it; the last one crosses into the next page.
+        for (round, (base, calls)) in [(0x2ff4u32, 1), (0x2ff4, 1), (0x2ff8, 2), (0x2ff4, 3)]
+            .into_iter()
+            .enumerate()
+        {
+            let values = [0x11u32, 0x22, 0x33].map(|v| v + round as u32);
+            for (register, value) in (2..5).zip(values) {
+                cpu.write_register(arm::CORE[register], &value.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.write_register(arm::CORE[8], &base.to_le_bytes())
+                .unwrap();
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(code.len()),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(code.len() as u64));
+            let mut stored = [0; 12];
+            cpu.read_memory(u64::from(base), &mut stored).unwrap();
+            assert_eq!(stored.as_slice(), values.map(u32::to_le_bytes).concat());
+            assert_eq!(cpu.shared.guarded_transfer_calls.get(), calls);
+            assert_eq!(cpu.shared.inline_page(0x2000).is_null(), round == 2);
         }
     }
 
