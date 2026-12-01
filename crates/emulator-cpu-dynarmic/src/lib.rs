@@ -336,6 +336,33 @@ struct NativeReadWindow {
     additional_reads: u64,
 }
 
+/// Multiplicative hash for the host addresses that key the translation
+/// bookkeeping. The keys are never attacker chosen, so a keyed hash would only
+/// cost time on every translated word.
+#[derive(Default)]
+struct AddressHasher(u64);
+
+impl std::hash::Hasher for AddressHasher {
+    fn finish(&self) -> u64 {
+        // The multiply leaves the low bits of an aligned key zero, and the
+        // table indexes buckets by the low bits: rotate high bits down.
+        self.0.rotate_left(26)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn write_usize(&mut self, value: usize) {
+        self.write_u64(value as u64);
+    }
+}
+
+type AddressMap<V> = HashMap<usize, V, std::hash::BuildHasherDefault<AddressHasher>>;
+
 /// Most translated backing words have a single guest address. Allocate a
 /// list only when another mapping actually translates the same word.
 enum CompiledAddresses {
@@ -404,8 +431,11 @@ struct CoreShared {
     seen_watch_revision: Cell<u64>,
     memory_flushes: Cell<u64>,
     selective_pages: Cell<u64>,
-    compiled_words: RefCell<HashMap<usize, CompiledAddresses>>,
-    compiled_descriptors: RefCell<HashMap<usize, BTreeSet<u32>>>,
+    compiled_words: RefCell<AddressMap<CompiledAddresses>>,
+    compiled_descriptors: RefCell<AddressMap<BTreeSet<u32>>>,
+    /// The guest page whose table descriptors translated code last
+    /// registered, with the inline-page generation and the descriptors.
+    registered_descriptors: Cell<Option<(u64, u32, TableDescriptors)>>,
     unreported_writes: Cell<bool>,
     thumb_code: RefCell<HashMap<u32, mprofile::CodePage>>,
     control_flushes: Cell<u64>,
@@ -1058,8 +1088,21 @@ impl CoreShared {
             && let Some((page, NativeAccess::Ram(pointer, _))) =
                 self.native_page(address, 4, Access::Fetch)
         {
-            for (descriptor, _) in page.descriptors.into_iter().flatten() {
-                self.watch_compiled_descriptor(descriptor, address);
+            // Each word of a page registers the same descriptors. A repeat is
+            // a no-op until the inline pages are dropped, which every drain of
+            // reported writes does; a pending report keeps the full path.
+            let registered = (
+                self.native_generation.get(),
+                address >> 12,
+                page.descriptors,
+            );
+            if self.registered_descriptors.get() != Some(registered)
+                || self.invalidations.borrow().pending()
+            {
+                for (descriptor, _) in page.descriptors.into_iter().flatten() {
+                    self.watch_compiled_descriptor(descriptor, address);
+                }
+                self.registered_descriptors.set(Some(registered));
             }
             self.watch_compiled_word(pointer, address);
             return Ok(Ok(u32::from_le_bytes(self.load_ram_word(pointer.cast()))));
@@ -2169,8 +2212,9 @@ impl Core {
             seen_watch_revision: Cell::new(0),
             memory_flushes: Cell::new(0),
             selective_pages: Cell::new(0),
-            compiled_words: RefCell::new(HashMap::new()),
-            compiled_descriptors: RefCell::new(HashMap::new()),
+            compiled_words: RefCell::new(AddressMap::default()),
+            compiled_descriptors: RefCell::new(AddressMap::default()),
+            registered_descriptors: Cell::new(None),
             unreported_writes: Cell::new(false),
             thumb_code: RefCell::new(HashMap::new()),
             control_flushes: Cell::new(0),
@@ -6442,6 +6486,61 @@ mod tests {
         }
         assert_eq!(core.shared.memory_flushes.get(), 1);
     }
+    #[test]
+    fn blocks_sharing_a_page_follow_each_rewrite_of_its_descriptor() {
+        let core = Core::new(Model::CortexA7).unwrap();
+        core.map_zeroed(0, 0x102000, 7).unwrap();
+        // Two blocks in one page branch to each other: add r0, then add r1.
+        for (base, step) in [(0x1000, 1u32), (0x101000, 2)] {
+            for (offset, word) in [
+                (0, 0xe280_0000 | step),
+                (4, 0xea00_003d),
+                (0x100, 0xe281_1000 | step),
+                (0x104, 0xeaff_ffbd),
+            ] {
+                core.write_memory(base + offset, &u32::to_le_bytes(word))
+                    .unwrap();
+            }
+        }
+        let cp = |crn| arm::Coprocessor {
+            cp: 15,
+            crn,
+            crm: 0,
+            opc1: 0,
+            opc2: 0,
+            secure: 0,
+            wide: false,
+        };
+        core.coprocessor(cp(3), Some(1)).unwrap();
+        core.coprocessor(cp(2), Some(0x4000)).unwrap();
+        core.coprocessor(cp(1), Some(0x0080_0001)).unwrap();
+        // Each rewrite of the live section entry must drop both blocks,
+        // including the one translated after the first block of the page.
+        for (section, expected, flushes) in [
+            (0x0000_0c02u32, 10, 0),
+            (0x0010_0c02, 30, 1),
+            (0x0000_0c02, 40, 2),
+        ] {
+            core.write_memory(0x4000, &section.to_le_bytes()).unwrap();
+            core.set_loop_window(true).unwrap();
+            core.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(40),
+            })
+            .unwrap();
+            assert_eq!(core.instruction_progress(), Some(40));
+            for register in [0, 1] {
+                assert_eq!(
+                    unsafe { ffi::dynarmic_get_reg(core.inst, register) },
+                    expected
+                );
+            }
+            assert_eq!(core.shared.memory_flushes.get(), flushes);
+        }
+    }
+
     #[test]
     fn section_translation_reuses_one_descriptor_and_checks_rewrites() {
         let core = Core::new(Model::CortexA7).unwrap();
