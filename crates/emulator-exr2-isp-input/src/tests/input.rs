@@ -11,13 +11,19 @@ fn raw_readback_keeps_neutral_light_across_sensor_window_origins() {
     let layout: Vec<u8> = (0..36).map(|i| ((i / 6 + i % 6) % 3) as u8).collect();
     let sensor = Cfa::new(layout.clone()).unwrap();
     let mut reference = None;
-    for (left, top, captured_origin) in [
-        (0, 0, false),
-        (0, 62, false),
-        (4, 4, false),
-        (0, 0, true),
-        (0, 62, true),
-        (4, 4, true),
+    // `image_origin` attaches a sensor whose image area starts there; the input
+    // pattern is then the sensor pattern viewed at that origin, as the boot
+    // recipe derives it for an X70 (image area top 62).
+    for (left, top, captured_origin, image_origin) in [
+        (0, 0, false, None),
+        (0, 62, false, None),
+        (4, 4, false, None),
+        (0, 0, true, None),
+        (0, 62, true, None),
+        (4, 4, true, None),
+        (0, 62, true, Some([0, 62])),
+        (0, 64, true, Some([0, 62])),
+        (6, 62, true, Some([0, 62])),
     ] {
         let mut h = TestHost::new();
         let outputs: fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle =
@@ -52,6 +58,33 @@ fn raw_readback_keeps_neutral_light_across_sensor_window_origins() {
         wiring.memory_outputs = Some(outputs.clone());
         let mut options = input_options();
         options.cfa = Some(layout.clone());
+        if let Some([image_left, image_top]) = image_origin {
+            use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
+            use std::sync::{Arc, Mutex};
+            options.cfa = Some(
+                (0..36)
+                    .map(|i| sensor.color(image_left + i % 6, image_top + i / 6) as u8)
+                    .collect(),
+            );
+            let frames = Arc::new(Mutex::new(SensorFrames::new(
+                Frame::new(2, 1, FramePixels::Raw16(vec![100, 200])).unwrap(),
+            )));
+            wiring.sensor = Some(
+                fujimod_emulator_parts_sensor::sensor::Sensor::new(
+                    fujimod_emulator_parts_sensor::sensor::Options {
+                        width: 12,
+                        height: 80,
+                        image_area: [image_left, image_top, 12, 12],
+                        cfa: layout.clone(),
+                        black: 0,
+                        full_scale: 4095,
+                        reference_white: [256; 3],
+                    },
+                    frames,
+                )
+                .unwrap(),
+            );
+        }
         let mut device = ImageInput::new(options, wiring).unwrap();
         if captured_origin {
             let mut captured = device.save();
