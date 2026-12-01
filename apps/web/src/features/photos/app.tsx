@@ -122,7 +122,7 @@ export function PhotosApp() {
         </div>
       </div>
       <div class="flex flex-wrap items-start gap-[20px]">
-        <div class="w-full max-w-[720px]">
+        <div class="w-full max-w-[720px] max-sm:ml-[calc(50%-50vw)] max-sm:w-screen max-sm:max-w-none max-sm:shrink-0">
           <Fit>
             <ThemedScreen theme={theme()} accent={SWATCHES[accent()]}>
               <ScreenStack screens={live} />
