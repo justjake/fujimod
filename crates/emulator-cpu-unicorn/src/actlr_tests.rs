@@ -133,7 +133,11 @@ fn a7_reset_cpacr_permissions_control_vfp_access() {
     let cpu = core(Model::CortexA7);
     let cpacr = cp(0, 0, 2, 1);
     assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
-    cpu.write_memory(READ, &0xee00_0a10u32.to_le_bytes()).unwrap(); // vmov s0, r0.
+    cpu.write_memory(READ, &0xee10_0a10u32.to_le_bytes()).unwrap(); // vmov r0, s0.
+    cpu.write_register(arm::Register::S(0).into(), &0x4140_0000u32.to_le_bytes())
+        .unwrap();
+    cpu.write_register(arm::CORE[0], &0xdead_beefu32.to_le_bytes())
+        .unwrap();
     cpu.write_register(
         Register::Arm32(arm::Register::Fpexc),
         &(1u32 << 30).to_le_bytes(),
@@ -147,21 +151,31 @@ fn a7_reset_cpacr_permissions_control_vfp_access() {
             watchdog_us: 1_000_000,
         })
     };
-    assert!(matches!(
-        execute(),
-        Err(ExecutionError::InvalidInstruction(_))
-    ));
+    execute().unwrap();
+    let mut r0 = [0; 4];
+    cpu.read_register(arm::CORE[0], &mut r0).unwrap();
+    assert_eq!(u32::from_le_bytes(r0), 0xdead_beef);
+    let mut pc = [0; 4];
+    cpu.read_register(arm::PC, &mut pc).unwrap();
+    assert_eq!(u32::from_le_bytes(pc), 4);
+    assert_eq!(cpu.exception_entries().unwrap().undefined, 1);
 
     cpu.coprocessor(cpacr, Some(0x00f0_0000)).unwrap();
     assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0x00f0_0000);
     execute().unwrap();
+    cpu.read_register(arm::CORE[0], &mut r0).unwrap();
+    assert_eq!(u32::from_le_bytes(r0), 0x4140_0000);
 
+    cpu.write_register(arm::CORE[0], &0xdead_beefu32.to_le_bytes())
+        .unwrap();
     cpu.coprocessor(cpacr, Some(0)).unwrap();
     assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
-    assert!(matches!(
-        execute(),
-        Err(ExecutionError::InvalidInstruction(_))
-    ));
+    execute().unwrap();
+    cpu.read_register(arm::CORE[0], &mut r0).unwrap();
+    assert_eq!(u32::from_le_bytes(r0), 0xdead_beef);
+    cpu.read_register(arm::PC, &mut pc).unwrap();
+    assert_eq!(u32::from_le_bytes(pc), 4);
+    assert_eq!(cpu.exception_entries().unwrap().undefined, 2);
 }
 
 #[test]
