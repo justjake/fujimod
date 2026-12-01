@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 pub mod a64_round;
 pub mod arm;
 pub mod arm64;
+pub mod armv5;
 pub mod armv7a;
 pub mod armv7r;
 pub mod code;
@@ -36,6 +37,10 @@ pub enum Architecture {
 pub enum Model {
     #[serde(rename = "cortex-r5f")]
     CortexR5F,
+    #[serde(rename = "arm926ej-s")]
+    Arm926EjS,
+    #[serde(rename = "arm946e-s")]
+    Arm946Es,
     #[serde(rename = "cortex-a7")]
     CortexA7,
     #[serde(rename = "cortex-m4")]
@@ -1111,6 +1116,15 @@ pub struct BackingObserver {
 
 pub trait Cpu {
     fn identity(&self) -> Identity;
+    /// Configure private ARM946E-S instruction and data TCM banks before the
+    /// first guest instruction. Backends without this facility refuse.
+    fn configure_arm946_tcm(
+        &self,
+        _instruction_bytes: usize,
+        _data_bytes: usize,
+    ) -> Result<(), String> {
+        Err("backend does not support ARM946E-S TCM configuration".into())
+    }
     /// Start optional per-block guest instruction profiling. Backends without
     /// block entry observations may leave the profile unavailable.
     fn start_guest_profile(&self) -> Result<(), String> {

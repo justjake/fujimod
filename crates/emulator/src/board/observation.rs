@@ -259,7 +259,9 @@ impl MemoryContext {
 /// `r13`; other models report the architectural stack pointer.
 fn stack_pointer(cpu: &dyn Cpu) -> Result<u64, String> {
     match cpu.model() {
-        Model::CortexR5F | Model::CortexA7 => scalar(cpu, Register::Arm32(arm::Register::R(13))),
+        Model::Arm926EjS | Model::Arm946Es | Model::CortexR5F | Model::CortexA7 => {
+            scalar(cpu, Register::Arm32(arm::Register::R(13)))
+        }
         _ => scalar(cpu, Register::Sp),
     }
 }
@@ -468,8 +470,10 @@ impl Board {
         // re-arming. AArch64's page-hook filter is disabled, so expose only a
         // write-only watch there to keep polling reads out of the callback.
         let incompatible = self.cpus.iter().enumerate().any(|(core, cpu)| {
-            if matches!(cpu.model(), Model::CortexR5F | Model::CortexA7)
-                || (cpu.model() == Model::ArmV8A && !observe_reads)
+            if matches!(
+                cpu.model(),
+                Model::Arm926EjS | Model::Arm946Es | Model::CortexR5F | Model::CortexA7
+            ) || (cpu.model() == Model::ArmV8A && !observe_reads)
             {
                 return false;
             }
@@ -1073,7 +1077,10 @@ impl Board {
         for (core, cpu) in self.cpus.iter().enumerate() {
             // Watched entries are program-counter addresses; an A-profile
             // core matches them before its MMU translation.
-            if !matches!(cpu.model(), Model::CortexR5F | Model::CortexA7) {
+            if !matches!(
+                cpu.model(),
+                Model::Arm926EjS | Model::Arm946Es | Model::CortexR5F | Model::CortexA7
+            ) {
                 self.function_watch_end(&mut watch)?;
                 return Err("Function watch requires ARMv7 R- or A-profile processors".into());
             }

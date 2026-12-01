@@ -15,7 +15,12 @@ mod test_support;
 pub mod worker;
 
 use fujimod_emulator_cpu::*;
-use std::{any::Any, ffi::c_void, ptr::NonNull};
+use std::{
+    alloc::{Layout, alloc_zeroed, dealloc},
+    any::Any,
+    ffi::c_void,
+    ptr::NonNull,
+};
 mod aarch64;
 #[cfg(test)]
 mod actlr_tests;
@@ -177,6 +182,8 @@ impl Library {
         }
         let (architecture, mode, id) = match model {
             Model::CortexR5F => (1, 0, 13i32),
+            Model::Arm926EjS => (1, 0, 0),
+            Model::Arm946Es => (1, 0, 1),
             Model::CortexA7 => (1, 0, 14),
             Model::CortexM4 => (1, (1 << 4) | (1 << 5), 9),
             Model::ArmV8A => (2, 0, 1),
@@ -205,6 +212,10 @@ impl Library {
             tlbi_executing: Cell::new(false),
             memory_regions: RefCell::new(None),
             has_engine_ram: Cell::new(false),
+            execution_started: Cell::new(false),
+            tcm_configured: Cell::new(false),
+            tcm_poisoned: Cell::new(false),
+            tcm_backings: RefCell::new(None),
             #[cfg(test)]
             memory_region_queries: Cell::new(0),
             mmio: RefCell::new(BTreeMap::new()),
@@ -220,7 +231,10 @@ impl Library {
         check(&core.api, unsafe {
             (core.api.uc_ctl)(raw, ffi::ctl(4, 1, 1), 1i32)
         })?;
-        if matches!(model, Model::CortexA7 | Model::CortexM4 | Model::ArmV8A) {
+        if matches!(
+            model,
+            Model::CortexA7 | Model::Arm926EjS | Model::Arm946Es | Model::CortexM4 | Model::ArmV8A
+        ) {
             // UC_CTL_TLB_TYPE = 12, UC_TLB_CPU = 0 (pinned unicorn.h).
             // System emulation must apply the processor's MMU/MPU view.
             check(&core.api, unsafe {
@@ -329,6 +343,10 @@ pub struct Core {
     tlbi_executing: Cell<bool>,
     memory_regions: RefCell<Option<Vec<MemoryRegion>>>,
     has_engine_ram: Cell<bool>,
+    execution_started: Cell<bool>,
+    tcm_configured: Cell<bool>,
+    tcm_poisoned: Cell<bool>,
+    tcm_backings: RefCell<Option<Arm946TcmBackings>>,
     #[cfg(test)]
     memory_region_queries: Cell<u64>,
     // Stable callback contexts survive partial unmaps and remapping. They are
@@ -338,6 +356,46 @@ pub struct Core {
     mmio: RefCell<BTreeMap<u64, MmioMapping>>,
     // The address of the latest unmapped access, which failure messages name.
     unmapped: Box<Cell<Option<u64>>>,
+}
+
+const ARM946_ITCM_PRIVATE_PA: u64 = 0x1_0000_0000;
+const ARM946_DTCM_PRIVATE_PA: u64 = 0x1_0100_0000;
+const ARM946_TCM_MIN_BYTES: usize = 4096;
+const ARM946_TCM_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+struct AlignedTcmBacking {
+    pointer: NonNull<u8>,
+    layout: Layout,
+}
+impl AlignedTcmBacking {
+    fn new(bytes: usize) -> Result<Self, String> {
+        let layout = Layout::from_size_align(bytes, ARM946_TCM_MIN_BYTES)
+            .map_err(|_| "invalid ARM946E-S TCM allocation layout")?;
+        let pointer = NonNull::new(unsafe { alloc_zeroed(layout) })
+            .ok_or("could not allocate ARM946E-S TCM backing")?;
+        Ok(Self { pointer, layout })
+    }
+}
+impl Drop for AlignedTcmBacking {
+    fn drop(&mut self) {
+        unsafe { dealloc(self.pointer.as_ptr(), self.layout) };
+    }
+}
+struct Arm946TcmBackings {
+    instruction: Option<AlignedTcmBacking>,
+    data: Option<AlignedTcmBacking>,
+}
+impl Arm946TcmBackings {
+    fn new(instruction_bytes: usize, data_bytes: usize) -> Result<Self, String> {
+        Ok(Self {
+            instruction: (instruction_bytes != 0)
+                .then(|| AlignedTcmBacking::new(instruction_bytes))
+                .transpose()?,
+            data: (data_bytes != 0)
+                .then(|| AlignedTcmBacking::new(data_bytes))
+                .transpose()?,
+        })
+    }
 }
 
 /// One installed code-store observer: the Rust callback and its context.
@@ -351,6 +409,127 @@ struct InstalledTranslationHooks {
     native_it_accounting: bool,
 }
 impl Core {
+    /// Install private instruction and data TCM banks on an ARM946E-S before
+    /// execution. A zero size leaves that bank unmapped/private state absent.
+    pub fn configure_arm946_tcm(
+        &self,
+        instruction_bytes: usize,
+        data_bytes: usize,
+    ) -> Result<(), String> {
+        if self.model != Model::Arm946Es {
+            return Err("ARM946E-S TCM configuration requires an ARM946E-S core".into());
+        }
+        if self.execution_started.get() {
+            return Err("ARM946E-S TCM must be configured before guest execution".into());
+        }
+        if self.tcm_configured.get() || self.tcm_poisoned.get() {
+            return Err("ARM946E-S TCM configuration is only allowed once".into());
+        }
+        for (name, bytes) in [("instruction", instruction_bytes), ("data", data_bytes)] {
+            if bytes != 0
+                && (bytes < ARM946_TCM_MIN_BYTES
+                    || bytes > ARM946_TCM_MAX_BYTES
+                    || !bytes.is_power_of_two())
+            {
+                return Err(format!(
+                    "ARM946E-S {name} TCM size must be zero or a power of two from 4096 through 8388608 bytes"
+                ));
+            }
+        }
+
+        let backings = Arm946TcmBackings::new(instruction_bytes, data_bytes)?;
+        let mut mapped_instruction = false;
+        let mut mapped_data = false;
+        if let Some(backing) = &backings.instruction {
+            if let Err(error) = unsafe {
+                self.map_backing(
+                    ARM946_ITCM_PRIVATE_PA,
+                    instruction_bytes,
+                    7,
+                    backing.pointer,
+                )
+            } {
+                // Retain allocation if native protection rollback left a view.
+                *self.tcm_backings.borrow_mut() = Some(backings);
+                self.tcm_poisoned.set(true);
+                return Err(error);
+            }
+            mapped_instruction = true;
+        }
+        if let Some(backing) = &backings.data {
+            if let Err(error) =
+                unsafe { self.map_backing(ARM946_DTCM_PRIVATE_PA, data_bytes, 7, backing.pointer) }
+            {
+                let mut rollback_errors = Vec::new();
+                if mapped_instruction {
+                    if let Err(rollback) = self.unmap(ARM946_ITCM_PRIVATE_PA, instruction_bytes) {
+                        rollback_errors.push(format!("instruction alias: {rollback}"));
+                    }
+                }
+                if !rollback_errors.is_empty() {
+                    *self.tcm_backings.borrow_mut() = Some(backings);
+                    self.tcm_poisoned.set(true);
+                    return Err(format!(
+                        "ARM946E-S TCM data mapping failed ({error}); rollback failed ({}); destroy core",
+                        rollback_errors.join(", ")
+                    ));
+                }
+                // Retain allocation if native protection rollback left a view.
+                *self.tcm_backings.borrow_mut() = Some(backings);
+                self.tcm_poisoned.set(true);
+                return Err(error);
+            }
+            mapped_data = true;
+        }
+
+        let configured = self.check(unsafe {
+            (self.api.uc_ctl)(
+                self.raw,
+                ffi::ctl(15, 4, 1),
+                instruction_bytes as u32,
+                ARM946_ITCM_PRIVATE_PA,
+                data_bytes as u32,
+                ARM946_DTCM_PRIVATE_PA,
+            )
+        });
+        if let Err(error) = configured {
+            let mut rollback_errors = Vec::new();
+            if mapped_data {
+                if let Err(rollback) = self.unmap(ARM946_DTCM_PRIVATE_PA, data_bytes) {
+                    rollback_errors.push(format!("data alias: {rollback}"));
+                }
+            }
+            if mapped_instruction {
+                if let Err(rollback) = self.unmap(ARM946_ITCM_PRIVATE_PA, instruction_bytes) {
+                    rollback_errors.push(format!("instruction alias: {rollback}"));
+                }
+            }
+            if !rollback_errors.is_empty() {
+                *self.tcm_backings.borrow_mut() = Some(backings);
+                self.tcm_poisoned.set(true);
+                return Err(format!(
+                    "ARM946E-S TCM control failed ({error}); rollback failed ({}); destroy core",
+                    rollback_errors.join(", ")
+                ));
+            }
+            return Err(error);
+        }
+
+        if instruction_bytes != 0 || data_bytes != 0 {
+            *self.tcm_backings.borrow_mut() = Some(backings);
+        }
+        self.tcm_configured.set(true);
+        Ok(())
+    }
+
+    fn reject_tcm_snapshot(&self) -> Result<(), String> {
+        if self.tcm_backings.borrow().is_some() || self.tcm_poisoned.get() {
+            Err("CPU snapshots do not preserve private ARM946E-S TCM memory".into())
+        } else {
+            Ok(())
+        }
+    }
+
     fn capture_context(&self) -> Result<Context, String> {
         let mut raw = std::ptr::null_mut();
         self.check(unsafe { (self.api.uc_context_alloc)(self.raw, &mut raw) })?;
@@ -1104,6 +1283,14 @@ impl Cpu for Core {
         self.identity
     }
 
+    fn configure_arm946_tcm(
+        &self,
+        instruction_bytes: usize,
+        data_bytes: usize,
+    ) -> Result<(), String> {
+        Core::configure_arm946_tcm(self, instruction_bytes, data_bytes)
+    }
+
     fn model(&self) -> Model {
         self.model
     }
@@ -1326,6 +1513,7 @@ impl Cpu for Core {
         frozen::pointer(self.identity, address, bytes)
     }
     fn checkpoint_backings(&self) -> Result<Vec<(NonNull<u8>, usize)>, String> {
+        self.reject_tcm_snapshot()?;
         if self.has_engine_ram.get() {
             return Err("processor has engine-owned RAM outside the board checkpoint".into());
         }
@@ -1519,6 +1707,11 @@ impl Cpu for Core {
         })
     }
     fn run(&self, request: Run) -> Result<Exit, ExecutionError> {
+        if self.tcm_poisoned.get() {
+            return Err(ExecutionError::Backend(
+                "ARM946E-S TCM mapping rollback failed; destroy core".into(),
+            ));
+        }
         frozen::ready(self.identity)?;
         self.check_tlbi_ready()?;
         let _tlbi_run = maintenance::RunGuard::enter(self)?;
@@ -1553,6 +1746,7 @@ impl Cpu for Core {
         }
         self.callback_error.borrow_mut().take();
         self.unmapped.set(None);
+        self.execution_started.set(true);
         let status = unsafe {
             (self.api.uc_emu_start)(
                 self.raw,
@@ -1617,12 +1811,14 @@ impl Cpu for Core {
         self.stop()
     }
     fn snapshot(&self, _previous: Option<&dyn Snapshot>) -> Result<Box<dyn Snapshot>, String> {
+        self.reject_tcm_snapshot()?;
         if self.tlbi_owner.get().is_some() {
             return Err("Attached Cortex-A7 snapshots require whole-owner coordination".into());
         }
         Ok(Box::new(self.capture_context()?))
     }
     fn restore(&self, snapshot: &dyn Snapshot) -> Result<(), String> {
+        self.reject_tcm_snapshot()?;
         if frozen::any(self.identity) {
             return Err("CPU restore with frozen backing requires owner validation".into());
         }
@@ -1642,6 +1838,7 @@ impl Cpu for Core {
         self.check(unsafe { (self.api.uc_context_restore)(self.raw, context.raw) })
     }
     fn import_snapshot(&self, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
+        self.reject_tcm_snapshot()?;
         durable::import(self, bytes)
     }
     unsafe fn install_hook(&self, hook: Hook) -> Result<HookId, String> {
@@ -2533,6 +2730,238 @@ mod tests {
         assert_eq!(cpu.read_register(register, &mut bytes).unwrap(), 4);
         u32::from_le_bytes(bytes)
     }
+
+    fn cp15(crn: u32, crm: u32, opc2: u32) -> arm::Coprocessor {
+        arm::Coprocessor {
+            cp: 15,
+            opc1: 0,
+            crn,
+            crm,
+            opc2,
+            secure: 0,
+            wide: false,
+        }
+    }
+
+    fn arm_words(cpu: &Core, address: u64, words: &[u32]) {
+        let bytes = words
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect::<Vec<_>>();
+        cpu.write_memory(address, &bytes).unwrap();
+    }
+
+    fn set_reg(cpu: &Core, register: Register, value: u32) {
+        cpu.write_register(register, &value.to_le_bytes()).unwrap();
+    }
+
+    fn run_arm(cpu: &Core, address: u64, instructions: usize) -> Result<Exit, ExecutionError> {
+        cpu.run(Run {
+            begin: address,
+            until: None,
+            instructions: Some(instructions),
+            watchdog_us: 1_000_000,
+        })
+    }
+
+    fn arm946_test_core() -> Core {
+        let cpu = library().open(Model::Arm946Es, 1024 * 1024).unwrap();
+        cpu.map_zeroed(0, 0x10000, 7).unwrap();
+        cpu.map_zeroed(0x10000, 0x2000, 7).unwrap();
+        arm_words(&cpu, 0x11000, &[0xee01_cf10, 0xee09_cf11, 0xee09_cf31]);
+        cpu
+    }
+
+    fn guest_cp15_write(
+        cpu: &Core,
+        selector: arm::Coprocessor,
+        value: u64,
+    ) -> Result<(), ExecutionError> {
+        let offset = match (selector.crn, selector.crm, selector.opc2) {
+            (1, 0, 0) => 0,
+            (9, 1, 0) => 4,
+            (9, 1, 1) => 8,
+            _ => panic!("unsupported test CP15 selector"),
+        };
+        set_reg(cpu, arm::CORE[12], value as u32);
+        run_arm(cpu, 0x11000 + offset, 1).map(|_| ())
+    }
+
+    #[test]
+    fn arm946_tcm_sizes_modes_isolation_and_relocation_use_guest_accesses() {
+        let cpu = arm946_test_core();
+        cpu.map_zeroed(0x2800_0000, 4096, 7).unwrap();
+        cpu.write_memory(0x2800_0000, &0x77u32.to_le_bytes())
+            .unwrap();
+        let pre_tcm_snapshot = cpu.snapshot(None).unwrap();
+        arm_words(
+            &cpu,
+            0x10000,
+            &[
+                0xe5801000, // str r1, [r0]
+                0xe5902000, // ldr r2, [r0]
+                0xe5902000, // ldr r2, [r0]
+                0xe5801000, // str r1, [r0]
+                0xe5902000, // ldr r2, [r0]
+                0xe5902000, // ldr r2, [r0]
+                0xe5904000, // ldr r4, [r0]
+                0xe5801000, // str r1, [r0]
+                0xe5903000, // ldr r3, [r0]
+                0xe3a01022, // mov r1, #0x22
+                0xe5801000, // str r1, [r0]
+                0xe5902000, // ldr r2, [r0]
+            ],
+        );
+        cpu.configure_arm946_tcm(4096, 4096).unwrap();
+
+        let tcm_type = cpu.coprocessor(cp15(0, 0, 2), None).unwrap() as u32;
+        assert_eq!(tcm_type & 0x003c_03c0, (3 << 18) | (3 << 6));
+        assert!(
+            cpu.snapshot(None).is_err(),
+            "snapshot must refuse private TCM"
+        );
+        assert!(cpu.checkpoint_backings().is_err());
+
+        // DTCM load mode at 0x28000000 accesses the external underlay. Guest
+        // LDR/STR alternation distinguishes that underlay from private TCM.
+        guest_cp15_write(&cpu, cp15(9, 1, 0), 0x2800_0000 | (3 << 1)).unwrap();
+        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), (control & !0xf0000) | 0x30000).unwrap();
+        set_reg(&cpu, arm::CORE[0], 0x2800_0000);
+        set_reg(&cpu, arm::CORE[1], 0x11);
+        run_arm(&cpu, 0x10000 + 24, 6).unwrap();
+        assert_eq!(
+            (
+                reg(&cpu, arm::CORE[4]),
+                reg(&cpu, arm::CORE[3]),
+                reg(&cpu, arm::CORE[2])
+            ),
+            (0x77, 0x77, 0x77)
+        );
+
+        // Clearing load mode exposes the private DTCM bank, independent of
+        // the unchanged mapped external underlay.
+        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), (control & !0xf0000) | 0x10000).unwrap();
+        set_reg(&cpu, arm::CORE[0], 0x2800_0000);
+        run_arm(&cpu, 0x10000 + 20, 1).unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[2]), 0x22);
+        let mut underlay = [0; 4];
+        cpu.read_memory(0x2800_0000, &mut underlay).unwrap();
+        assert_eq!(u32::from_le_bytes(underlay), 0x77);
+
+        // Relocate DTCM outside ITCM's fixed-zero region and test normal
+        // private access, underlay visibility while disabled, and relocation.
+        guest_cp15_write(&cpu, cp15(9, 1, 0), 0x4000 | (3 << 1)).unwrap();
+        set_reg(&cpu, arm::CORE[0], 0x4100);
+        set_reg(&cpu, arm::CORE[1], 0x55aa);
+        run_arm(&cpu, 0x10000, 2).unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[2]), 0x55aa);
+
+        // Disabling DTCM exposes its zeroed external underlay; re-enabling
+        // reveals the private value again.
+        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), control & !0x10000).unwrap();
+        run_arm(&cpu, 0x10000 + 8, 1).unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[2]), 0);
+        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), control | 0x10000).unwrap();
+        run_arm(&cpu, 0x10000 + 8, 1).unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[2]), 0x55aa);
+
+        // Move the DTCM region; its contents follow the private bank and the
+        // former address once again reads the external underlay.
+        guest_cp15_write(&cpu, cp15(9, 1, 0), 0x8000 | (3 << 1)).unwrap();
+        set_reg(&cpu, arm::CORE[0], 0x4100);
+        run_arm(&cpu, 0x10000 + 8, 1).unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[2]), 0);
+        set_reg(&cpu, arm::CORE[0], 0x8100);
+        run_arm(&cpu, 0x10000 + 8, 1).unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[2]), 0x55aa);
+        assert!(cpu.configure_arm946_tcm(4096, 4096).is_err());
+        assert!(cpu.restore(&*pre_tcm_snapshot).is_err());
+    }
+
+    #[test]
+    fn arm946_itcm_load_mode_copies_underlay_without_modifying_it() {
+        let cpu = arm946_test_core();
+        arm_words(&cpu, 0x10000, &[0xe5901000, 0xe5801000, 0xe5902000]);
+        cpu.write_memory(0x100, &0x66u32.to_le_bytes()).unwrap();
+        cpu.configure_arm946_tcm(4096, 0).unwrap();
+        let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), (control & !0xf0000) | 0xc0000).unwrap();
+        set_reg(&cpu, arm::CORE[0], 0x100);
+        run_arm(&cpu, 0x10000, 3).unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[2]), 0x66);
+        cpu.write_memory(0x100, &0x99u32.to_le_bytes()).unwrap();
+        guest_cp15_write(&cpu, cp15(1, 0, 0), (control & !0xf0000) | 0x40000).unwrap();
+        run_arm(&cpu, 0x10008, 1).unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[2]), 0x66);
+        guest_cp15_write(&cpu, cp15(1, 0, 0), control & !0xf0000).unwrap();
+        run_arm(&cpu, 0x10008, 1).unwrap();
+        assert_eq!(reg(&cpu, arm::CORE[2]), 0x99);
+    }
+
+    #[test]
+    fn arm946_tcm_absent_bank_does_not_create_a_guest_alias() {
+        for data_bytes in [0, 4096] {
+            let cpu = arm946_test_core();
+            arm_words(&cpu, 0x10000, &[0xe5902000]);
+            cpu.configure_arm946_tcm(0, data_bytes).unwrap();
+            guest_cp15_write(&cpu, cp15(9, 1, 0), 0x2800_0006).unwrap();
+            let control = cpu.coprocessor(cp15(1, 0, 0), None).unwrap();
+            guest_cp15_write(&cpu, cp15(1, 0, 0), (control & !0xf0000) | 0x10000).unwrap();
+            set_reg(&cpu, arm::CORE[0], 0x2800_0000);
+            let result = run_arm(&cpu, 0x10000, 1);
+            if data_bytes == 0 {
+                assert!(matches!(
+                    result,
+                    Err(ExecutionError::Memory {
+                        fault: Fault::ReadUnmapped,
+                        ..
+                    })
+                ));
+            } else {
+                result.unwrap();
+                assert_eq!(reg(&cpu, arm::CORE[2]), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn arm946_tcm_rejects_invalid_sizes_other_models_and_post_execution_setup() {
+        let other = library().open(Model::Arm926EjS, 1024 * 1024).unwrap();
+        assert!(other.configure_arm946_tcm(4096, 4096).is_err());
+        let cpu = arm946_test_core();
+        for invalid in [1, 2048, 6144, 16 * 1024 * 1024] {
+            assert!(cpu.configure_arm946_tcm(invalid, 0).is_err());
+        }
+        cpu.map_zeroed(0x20000, 4096, 7).unwrap();
+        run_arm(&cpu, 0x20000, 1).unwrap();
+        assert!(cpu.configure_arm946_tcm(4096, 0).is_err());
+    }
+
+    #[test]
+    fn arm926_model_selects_the_arm926_cpu_id() {
+        let cpu = library().open(Model::Arm926EjS, 1024 * 1024).unwrap();
+        let midr = cpu
+            .coprocessor(
+                arm::Coprocessor {
+                    cp: 15,
+                    opc1: 0,
+                    crn: 0,
+                    crm: 0,
+                    opc2: 0,
+                    secure: 0,
+                    wide: false,
+                },
+                None,
+            )
+            .unwrap() as u32;
+        assert_eq!(cpu.model(), Model::Arm926EjS);
+        assert_eq!(midr, 0x4106_9265);
+    }
+
     #[test]
     fn absent_address_exit_allows_zero_and_changing_explicit_exits_retranslates_code() {
         let cpu = library().open(Model::CortexR5F, 1024 * 1024).unwrap();

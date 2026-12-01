@@ -2,8 +2,7 @@
   "$schema": "https://fujimod.com/schemas/body.schema.json",
   "schema": 1,
   "id": "xa3",
-  "soc_id": "exr2",
-  "dram_bytes": 536870912,
+  "soc_id": "c5931",
   "storage_slots": [
     {
       "id": "sd_card",

@@ -978,6 +978,23 @@ impl Board {
     fn raise_irq(&mut self, core: usize, line: u32) -> PyResult<()> {
         self.board_mut()?.raise_irq(core, line).map_err(error)
     }
+    /// Configure private ARM946 memory before execution.
+    fn configure_arm946_tcm(
+        &mut self,
+        core: usize,
+        instruction_bytes: usize,
+        data_bytes: usize,
+    ) -> PyResult<()> {
+        self.board_mut()?
+            .configure_arm946_tcm(core, instruction_bytes, data_bytes)
+            .map_err(error)
+    }
+    /// Set a physical interrupt input level; the controller/core owns acceptance.
+    fn set_core_irq(&mut self, core: usize, line: u32, high: bool) -> PyResult<()> {
+        self.board_mut()?
+            .set_core_irq(core, line, high)
+            .map_err(error)
+    }
     /// Apply an explicit external reset input to a processor core; releasing
     /// it starts the core from its declared reset state.
     fn reset_core(&mut self, core: usize, asserted: bool) -> PyResult<()> {

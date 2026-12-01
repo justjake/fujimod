@@ -106,7 +106,7 @@ impl Board {
                 };
                 match cpu.model() {
                     Model::ArmV8A => stub.address & 3 != 0,
-                    Model::CortexR5F | Model::CortexA7 => {
+                    Model::Arm926EjS | Model::Arm946Es | Model::CortexR5F | Model::CortexA7 => {
                         stub.address & 1 != 0
                             || u32::try_from(stub.address).is_err()
                             || u32::try_from(stub.value).is_err()

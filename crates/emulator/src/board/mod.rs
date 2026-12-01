@@ -2,6 +2,8 @@
 #[cfg(test)]
 mod accounting_equivalence_tests;
 pub mod aprofile;
+#[cfg(test)]
+mod arm926_tests;
 pub mod armv7a;
 pub mod bus;
 mod callback_timing;
@@ -1802,6 +1804,19 @@ impl Board {
         s.with_host(&self.cpus, |_, host| host.raise_irq(core, line))?;
         s.refresh_deadlines()
     }
+    /// Configure private ARM946 TCM capacity before the first execution epoch.
+    pub fn configure_arm946_tcm(
+        &mut self,
+        core: usize,
+        instruction_bytes: usize,
+        data_bytes: usize,
+    ) -> Result<(), String> {
+        if !self.epoch_is_unexecuted() {
+            return Err("TCM capacity must be configured before execution".into());
+        }
+        self.cpu(core)?
+            .configure_arm946_tcm(instruction_bytes, data_bytes)
+    }
     pub fn set_core_irq(&mut self, core: usize, line: u32, high: bool) -> Result<(), String> {
         let mut s = self.state.borrow_mut();
         s.with_host(&self.cpus, |_, host| host.set_core_irq(core, line, high))?;
@@ -2520,7 +2535,10 @@ impl Board {
             // instruction sets: read the PC and the status in one call.
             let (pc, thumb) = match cpu.model() {
                 fujimod_emulator_cpu::Model::CortexM4 => (scalar(&**cpu, Register::Pc)?, true),
-                fujimod_emulator_cpu::Model::CortexR5F | fujimod_emulator_cpu::Model::CortexA7 => {
+                fujimod_emulator_cpu::Model::Arm926EjS
+                | fujimod_emulator_cpu::Model::Arm946Es
+                | fujimod_emulator_cpu::Model::CortexR5F
+                | fujimod_emulator_cpu::Model::CortexA7 => {
                     let mut values = [0; 2];
                     cpu.read_scalars(&[Register::Pc, Register::Pstate], &mut values)?;
                     (values[0], values[1] & 0x20 != 0)
@@ -3914,7 +3932,7 @@ impl State {
         self.polls.last[core] = None;
         match hint {
             Hint::WaitForInterrupt => {
-                self.waiting[core] = true;
+                self.waiting[core] = !(self.pins[core].0 || self.pins[core].1);
                 if self.waiting_event[core]
                     && let Some(events) = &self.window_events
                 {
@@ -4150,6 +4168,7 @@ impl State {
             released,
             release_state_changed,
             pins_dirty,
+            pins,
             waiting,
             error,
             records,
@@ -4192,6 +4211,7 @@ impl State {
             released,
             release_state_changed,
             pins_dirty,
+            pins,
             waiting,
             error,
             records,
@@ -5242,6 +5262,7 @@ struct Services<'a> {
     released: &'a mut [bool],
     release_state_changed: &'a mut bool,
     pins_dirty: &'a mut bool,
+    pins: &'a mut [(bool, bool)],
     waiting: &'a mut [bool],
     error: &'a mut Option<String>,
     records: &'a mut Vec<Record>,
@@ -5423,6 +5444,23 @@ impl Host for Services<'_> {
     fn set_core_irq(&mut self, cpu: usize, line: u32, level: bool) -> Result<(), String> {
         #[cfg(not(target_os = "emscripten"))]
         if self.defer_core_signal(cpu, parallel_bus::Effect::CoreLevel(cpu, line, level)) {
+            return Ok(());
+        }
+        if self.cpus.get(cpu).is_some_and(|core| {
+            matches!(
+                core.model(),
+                fujimod_emulator_cpu::Model::Arm926EjS | fujimod_emulator_cpu::Model::Arm946Es
+            )
+        }) {
+            if line != 0 {
+                return Err("ARM9 exposes IRQ input line 0 only".into());
+            }
+            *self.pins_dirty = true;
+            self.pins[cpu].0 = level;
+            // nIRQ releases WFI even while CPSR.I defers exception entry.
+            if level {
+                self.waiting[cpu] = false;
+            }
             return Ok(());
         }
         *self.pins_dirty = true;
@@ -5646,6 +5684,15 @@ unsafe fn before(pc: u64, _: u32, data: *mut c_void) {
             cpu.stop()?;
             return Ok(());
         }
+        if matches!(
+            cpu.model(),
+            fujimod_emulator_cpu::Model::Arm926EjS | fujimod_emulator_cpu::Model::Arm946Es
+        ) && s.pins[b.core].0
+            && fujimod_emulator_cpu::armv5::enter_irq(cpu)?
+        {
+            cpu.stop()?;
+            return Ok(());
+        }
         if s.core_interrupts[b.core].is_some()
             && s.pins[b.core].0
             && fujimod_emulator_cpu_unicorn::rprofile::enter_irq(cpu)?.is_some()
@@ -5668,6 +5715,26 @@ unsafe fn before(pc: u64, _: u32, data: *mut c_void) {
         }
         if s.observe_entry(b.core, pc, cpu)? {
             return Ok(());
+        }
+        if matches!(
+            cpu.model(),
+            fujimod_emulator_cpu::Model::Arm926EjS | fujimod_emulator_cpu::Model::Arm946Es
+        ) {
+            let cpsr = scalar(cpu, fujimod_emulator_cpu::arm::CPSR)? as u32;
+            if cpsr & 0x20 == 0 && cpsr & 0x1f != 0x10 {
+                let mut bytes = [0; 4];
+                cpu.read_virtual(pc, Access::Fetch, &mut bytes)?;
+                if fujimod_emulator_cpu::armv5::is_wfi(u32::from_le_bytes(bytes), cpsr) {
+                    set(cpu, Register::Pc, pc.wrapping_add(4))?;
+                    s.hint(b.core, fujimod_emulator_cpu::Hint::WaitForInterrupt);
+                    cpu.stop()?;
+                    s.account(b.core, 1)?;
+                    s.instructions[b.core] = s.instructions[b.core]
+                        .checked_add(1)
+                        .ok_or("instruction counter overflow")?;
+                    return Ok(());
+                }
+            }
         }
         // Architectural counters follow the core's own position.
         let now = s.timeline.processor_clock(b.core)?.now;

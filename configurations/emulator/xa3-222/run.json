@@ -1,0 +1,36 @@
+{
+  "$schema": "https://fujimod.com/schemas/emulator-run-configuration.schema.json",
+  "schema": 1,
+  "id": "xa3-222",
+  "purpose": "rom_boot",
+  "body_id": "xa3",
+  "firmware_id": "xa3-222",
+  "execution": {
+    "mode": "strict",
+    "engine": "unicorn",
+    "quantum": 1000,
+    "instructions_per_tick": {
+      "numerator": 1,
+      "denominator": 1
+    }
+  },
+  "overlays": [],
+  "preset": {
+    "execution_scope": "emulator-only",
+    "factory_options": {
+      "entry": "loader",
+      "sd_card_present": false,
+      "sd_card_profile": "declared-blank-sdhc-default-speed-unmeasured",
+      "sd_card_sectors": 16777216,
+      "video_encoder_backend": "software"
+    },
+    "initial_gpio": [],
+    "virtual_card": {
+      "filesystem": "fat32",
+      "label": "CAMERA",
+      "partition_start": 8192,
+      "sectors": 16777216,
+      "sectors_per_cluster": 64
+    }
+  }
+}

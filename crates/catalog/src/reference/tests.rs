@@ -1,6 +1,15 @@
 use super::validate_id;
 
 #[test]
+fn arm946e_s_uses_its_explicit_serialized_name() {
+    let encoded = serde_json::to_string(&super::ProcessorModel::Arm946Es).unwrap();
+    assert_eq!(encoded, "\"arm946e-s\"");
+
+    let decoded = serde_json::from_str::<super::ProcessorModel>(&encoded).unwrap();
+    assert_eq!(decoded, super::ProcessorModel::Arm946Es);
+}
+
+#[test]
 fn bundles_the_xp4_boot_rom_nand_record_for_every_body_that_uses_it() {
     let catalog = super::ReferenceCatalog::bundled().unwrap();
     let record = catalog
