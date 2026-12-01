@@ -46,6 +46,11 @@ pub struct Coprocessor {
     pub crn: u32,
     pub crm: u32,
     pub opc2: u32,
+    /// 1 selects the Secure copy of a banked register. 0 selects the copy
+    /// the guest's own MRC and MCR reach: on a Cortex-A7 the Secure copy
+    /// while SCR.NS is clear (its reset state) and the Non-secure copy once
+    /// it is set; the only copy on a processor without the Security
+    /// Extensions or a backend that does not bank registers.
     pub secure: u32,
     pub wide: bool,
 }
