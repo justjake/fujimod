@@ -33,6 +33,13 @@ import {
   type ViewName,
 } from './types';
 
+/** The library's places, in LIBRARY_TABS order. */
+const ALL = 0;
+const PICKS = 1;
+const EDITS = 2;
+const DAYS = 3;
+const TOOLS = 4;
+
 export interface ListRow {
   label: string;
   value?: string;
@@ -262,10 +269,10 @@ export class PlaybackEngine {
   }
 
   /** The shot's picture: the cover version, or in single view (`whole`) the
-   * version shown, the whole of it on the screen. */
-  private scene(p: Photo, style: string, whole = false): string {
+   * version shown, the whole of it on the screen; or the version given. */
+  private scene(p: Photo, style: string, whole = false, version?: number): string {
     const list = this.versionList(p);
-    const at = whole ? this.shownVersionOf(p) : (this.versions?.cover(p) ?? 0);
+    const at = version ?? (whole ? this.shownVersionOf(p) : (this.versions?.cover(p) ?? 0));
     return sceneHtml(p, style, list[at]?.image, whole);
   }
 
@@ -275,9 +282,13 @@ export class PlaybackEngine {
     return list.length > 1 ? ` · ${list[this.shownVersionOf(p)].name} OF ${list.length}` : '';
   }
 
-  /** The number of versions, drawn over a thumbnail. */
-  private versionBadge(p: Photo): string {
-    const n = this.versionList(p).length;
+  /** The number of versions, drawn over a thumbnail; or the version's
+   * name, where a thumbnail is one version. */
+  private versionBadge(p: Photo, version?: number): string {
+    const list = this.versionList(p);
+    if (version !== undefined)
+      return `<div class="badge" style="position:absolute;right:4px;bottom:4px">${ICONS.versions('#fff', 15)}<span>${list[version]?.name ?? ''}</span></div>`;
+    const n = list.length;
     return n > 1
       ? `<div class="badge" style="position:absolute;right:4px;bottom:4px">${ICONS.versions('#fff', 15)}<span>${n}</span></div>`
       : '';
@@ -310,8 +321,9 @@ export class PlaybackEngine {
         prail: false,
         cols: 4,
         pcols: null,
-        scroll: [0, 0, 0, 0],
+        scroll: [0, 0, 0, 0, 0],
         pcur: 0,
+        ecur: 0,
         dcur: 0,
         scur: 0,
         pickHeld: null,
@@ -932,7 +944,7 @@ export class PlaybackEngine {
   }
 
   private hideTabs(): boolean {
-    return this.OPT.railHide && this.st.lib.tab !== 3;
+    return this.OPT.railHide && this.st.lib.tab !== TOOLS;
   }
 
   private filmOn(tab: number): boolean {
@@ -1052,6 +1064,43 @@ export class PlaybackEngine {
 
   libFlat(): GridItem[] {
     return this.libSections().flatMap((s) => s.items);
+  }
+
+  /** Whether a place of the library is a grid of frames. */
+  private gridTab(tab: number): boolean {
+    return tab === ALL || tab === PICKS || tab === EDITS;
+  }
+
+  private gridSections(tab: number): SectionEntry[] {
+    return tab === ALL
+      ? this.libSections()
+      : tab === PICKS
+        ? this.picksSections()
+        : this.editsSections();
+  }
+
+  private gridCur(tab: number): number {
+    const L = this.st.lib;
+    return tab === ALL ? L.cur : tab === PICKS ? L.pcur : L.ecur;
+  }
+
+  private setGridCur(tab: number, v: number): void {
+    const L = this.st.lib;
+    if (tab === ALL) L.cur = v;
+    else if (tab === PICKS) L.pcur = v;
+    else L.ecur = v;
+  }
+
+  /** RECENT EDITS: every saved version, newest first. */
+  private editsSections(): SectionEntry[] {
+    const recent = this.versions?.recent(this.live()) ?? [];
+    return [
+      {
+        head: 'SAVED VERSIONS, NEWEST FIRST',
+        right: `${recent.length}`,
+        items: recent.map((r) => ({ photo: r.photo, version: r.index })),
+      },
+    ];
   }
 
   private picksSections(): SectionEntry[] {
@@ -1988,7 +2037,7 @@ export class PlaybackEngine {
     if (it.stack && g.layers) {
       s += `<div style="position:absolute;left:10px;top:-8px;width:${w - 20}px;height:${h}px;background:#3b3b3b"></div><div style="position:absolute;left:5px;top:-4px;width:${w - 10}px;height:${h}px;background:#5a5a5a"></div>`;
     }
-    s += `<div style="position:absolute;inset:0;overflow:hidden">${this.scene(p, 'inset:0')}${(p.rejected && !it.stack) || softUnpicked ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.52)"></div>' : ''}${it.stack ? '' : this.versionBadge(p)}</div>`;
+    s += `<div style="position:absolute;inset:0;overflow:hidden">${this.scene(p, 'inset:0', false, it.version)}${(p.rejected && !it.stack) || softUnpicked ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.52)"></div>' : ''}${it.stack ? '' : this.versionBadge(p, it.version)}</div>`;
     if (it.stack && !g.layers) {
       const t = g.tiny ? 10 : 14;
       s += `<div style="position:absolute;right:0;top:0;border-style:solid;border-width:0 ${t}px ${t}px 0;border-color:transparent #fff transparent transparent;filter:drop-shadow(0 0 1px #000)"></div>`;
@@ -2037,7 +2086,7 @@ export class PlaybackEngine {
   private renderGrid(
     sections: readonly SectionEntry[],
     cur: number,
-    scrollKey: 0 | 1,
+    scrollKey: number,
     A: { w: number; h: number },
     g: GridMetrics,
   ): { html: string; layout: GridLayout } {
@@ -2234,8 +2283,11 @@ export class PlaybackEngine {
         `<span style="display:inline-flex;align-items:center">${gpill}${cnt(`${n} ITEMS · ${this.live().length} FRAMES`)}</span>`,
       ];
     }
-    if (tab === 1) return ['PICKS', cnt(`${this.live().filter((p) => p.picked).length} FRAMES`)];
-    if (tab === 2) {
+    if (tab === PICKS)
+      return ['PICKS', cnt(`${this.live().filter((p) => p.picked).length} FRAMES`)];
+    if (tab === EDITS)
+      return ['RECENT EDITS', cnt(`${this.editsSections()[0].items.length} VERSIONS`)];
+    if (tab === DAYS) {
       if (this.OPT.daysView === 'sessions') {
         return [
           'SESSIONS & DAYS',
@@ -2254,16 +2306,16 @@ export class PlaybackEngine {
   }
 
   private renderRail(active: number, focus: boolean): string {
-    const top = (i: number) => 12 + i * 62 + (i >= 3 ? 13 : 0);
+    const top = (i: number) => 12 + i * 62 + (i >= TOOLS ? 13 : 0);
     const prev = this.st.lib.ptab;
     const d = top(prev) - top(active);
     const fl = this.hideTabs() ? ` float${this.st.lib.prail ? '' : ' slide'}` : '';
-    return `<div class="rail${focus ? ' focus' : ''}${fl}"><div class="pill${focus ? ' focus' : ''}${d ? ' mv' : ''}" style="top:${top(active)}px;--pd:${d}px"></div>${LIBRARY_TABS.map((t, i) => `${i === 3 ? '<div class="sep"></div>' : ''}<div data-tab="${i}" class="tab${i === active ? ' on' : ''}" aria-label="${t.name}" title="${t.name}">${t.svg}</div>`).join('')}</div>`;
+    return `<div class="rail${focus ? ' focus' : ''}${fl}"><div class="pill${focus ? ' focus' : ''}${d ? ' mv' : ''}" style="top:${top(active)}px;--pd:${d}px"></div>${LIBRARY_TABS.map((t, i) => `${i === TOOLS ? '<div class="sep"></div>' : ''}<div data-tab="${i}" class="tab${i === active ? ' on' : ''}" aria-label="${t.name}" title="${t.name}">${t.svg}</div>`).join('')}</div>`;
   }
 
   private renderTbar(active: number, focus: boolean): string {
     const fl = this.hideTabs() ? ` float${this.st.lib.prail ? '' : ' slide'}` : '';
-    return `<div class="tbar${focus ? ' focus' : ''}${fl}">${LIBRARY_TABS.map((t, i) => `${i === 3 ? '<div class="tsep"></div>' : ''}<div data-tab="${i}" class="ttab${i === active ? ' on' : ''}" aria-label="${t.name}" title="${t.name}">${t.svg}</div>`).join('')}<div class="tline"></div><div class="cnt">${this.tabHead(active)[1]}</div></div>`;
+    return `<div class="tbar${focus ? ' focus' : ''}${fl}">${LIBRARY_TABS.map((t, i) => `${i === TOOLS ? '<div class="tsep"></div>' : ''}<div data-tab="${i}" class="ttab${i === active ? ' on' : ''}" aria-label="${t.name}" title="${t.name}">${t.svg}</div>`).join('')}<div class="tline"></div><div class="cnt">${this.tabHead(active)[1]}</div></div>`;
   }
 
   private renderChrome(tab: number): string {
@@ -2306,20 +2358,19 @@ export class PlaybackEngine {
     const area = (inner: string) =>
       `<div style="position:absolute;left:0;top:${A.top}px;width:${A.w}px;height:${A.h}px;overflow:hidden">${inner}</div>`;
 
-    if (tab === 0 || tab === 1) {
-      const secs = tab === 0 ? this.libSections() : this.picksSections();
+    if (this.gridTab(tab)) {
+      const secs = this.gridSections(tab);
       const flat = secs.flatMap((s) => s.items);
-      if (tab === 0) L.cur = Math.max(0, Math.min(L.cur, flat.length - 1));
-      else L.pcur = Math.max(0, Math.min(L.pcur, flat.length - 1));
-      const cur = tab === 0 ? L.cur : L.pcur;
+      this.setGridCur(tab, Math.max(0, Math.min(this.gridCur(tab), flat.length - 1)));
+      const cur = this.gridCur(tab);
       if (!flat.length) {
-        h += `<div style="position:absolute;left:40px;top:${A.top + 130}px;width:${A.w - 80}px;text-align:center;font-size:22px;color:#bbb;line-height:1.4">${tab === 1 ? 'No picks yet.<br>Press AE-L on a frame to pick it.' : 'No images on the card.'}</div>`;
+        h += `<div style="position:absolute;left:40px;top:${A.top + 130}px;width:${A.w - 80}px;text-align:center;font-size:22px;color:#bbb;line-height:1.4">${tab === PICKS ? 'No picks yet.<br>Press AE-L on a frame to pick it.' : tab === EDITS ? 'No saved versions yet.<br>EDIT a frame and SAVE a JPEG.' : 'No images on the card.'}</div>`;
       } else if (this.filmOn(tab)) {
         h += area(this.renderFilm(secs, cur, A, tab));
       } else {
         h += area(this.renderGrid(secs, cur, tab, A, this.gm(A.w, L.cols)).html);
       }
-    } else if (tab === 2) {
+    } else if (tab === DAYS) {
       if (this.OPT.daysView === 'sessions') {
         const ss = this.sessionRows();
         L.dcur = Math.max(0, Math.min(L.dcur, Math.max(0, ss.length - 1)));
@@ -2903,7 +2954,7 @@ export class PlaybackEngine {
       if (this.hideTabs() || (!tabs && !this.OPT.header)) this.toast(LIBRARY_TABS[L.tab].name);
     };
     if (k === 'fl' || k === 'fr') {
-      setTab((L.tab + (k === 'fr' ? 1 : -1) + 4) % 4);
+      setTab((L.tab + (k === 'fr' ? 1 : -1) + LIBRARY_TABS.length) % LIBRARY_TABS.length);
       tabName();
       return;
     }
@@ -2915,11 +2966,9 @@ export class PlaybackEngine {
     if (k === 'eraseLong') {
       let p: Photo | null = null;
       let g: PhotoGroup | null = null;
-      if ((L.tab === 0 || L.tab === 1) && !L.rail) {
-        const flat = (L.tab === 0 ? this.libSections() : this.picksSections()).flatMap(
-          (x) => x.items,
-        );
-        const it = flat[L.tab === 0 ? L.cur : L.pcur];
+      if (this.gridTab(L.tab) && !L.rail) {
+        const flat = this.gridSections(L.tab).flatMap((x) => x.items);
+        const it = flat[this.gridCur(L.tab)];
         if (it) {
           if (it.stack) g = it.stack;
           else p = it.photo ?? null;
@@ -2933,7 +2982,7 @@ export class PlaybackEngine {
       const nextK = tabs ? 'right' : 'down';
       const inK = tabs ? 'down' : 'right';
       if (k === prevK || k === nextK) {
-        setTab((L.tab + (k === nextK ? 1 : -1) + 4) % 4);
+        setTab((L.tab + (k === nextK ? 1 : -1) + LIBRARY_TABS.length) % LIBRARY_TABS.length);
         return;
       }
       if (k === inK || k === 'ok') {
@@ -2950,14 +2999,11 @@ export class PlaybackEngine {
       L.rail = true;
     };
 
-    if (L.tab === 0 || L.tab === 1) {
-      const secs = L.tab === 0 ? this.libSections() : this.picksSections();
+    if (this.gridTab(L.tab)) {
+      const secs = this.gridSections(L.tab);
       const flat = secs.flatMap((s) => s.items);
-      const getCur = () => (L.tab === 0 ? L.cur : L.pcur);
-      const setCur = (v: number) => {
-        if (L.tab === 0) L.cur = v;
-        else L.pcur = v;
-      };
+      const getCur = () => this.gridCur(L.tab);
+      const setCur = (v: number) => this.setGridCur(L.tab, v);
       if (!flat.length) {
         if (k === 'left' || k === 'up') toRail();
         if (k === 'back' || k === 'rr') {
@@ -3028,6 +3074,7 @@ export class PlaybackEngine {
         if (it.stack) this.openStack(it.stack, 'lib', 0);
         else {
           this.st.photo = p;
+          if (it.version !== undefined) this.shownVersion.set(p, it.version);
           this.st.inGroup = null;
           L.pickHeld = null;
           this.st.view = 'single';
@@ -3087,7 +3134,7 @@ export class PlaybackEngine {
       return;
     }
 
-    if (L.tab === 2) {
+    if (L.tab === DAYS) {
       if (this.OPT.daysView === 'sessions') {
         const ss = this.sessionRows();
         if (k === 'left' && !tabs) {
@@ -3805,7 +3852,7 @@ export class PlaybackEngine {
             erase: 'Reject / hold',
           };
         }
-        if (L.tab === 2) {
+        if (L.tab === DAYS) {
           return this.OPT.daysView === 'sessions'
             ? {
                 ud: tabs ? 'Session · ▲ tabs' : 'Session',
@@ -3943,8 +3990,8 @@ export class PlaybackEngine {
     const L = this.st.lib;
     if (v === 'lib') {
       if (L.rail) return '';
-      if (L.tab === 2 && this.OPT.daysView === 'sessions') return `lib:2:${L.dcur}`;
-      if (L.tab === 3) return `lib:3:${L.scur}`;
+      if (L.tab === DAYS && this.OPT.daysView === 'sessions') return `lib:${DAYS}:${L.dcur}`;
+      if (L.tab === TOOLS) return `lib:${TOOLS}:${L.scur}`;
       return '';
     }
     if (v === 'qpage') return `qpage:${this.st.q}`;
@@ -4152,10 +4199,14 @@ export class PlaybackEngine {
   private scrollRef(): { pitch: number; get: () => number; set: (s: number) => void } | null {
     const v = this.st.view;
     const L = this.st.lib;
-    if (v === 'lib' && (L.tab !== 2 || this.OPT.daysView === 'sessions') && !this.filmOn(L.tab)) {
-      const tab = L.tab as 0 | 1 | 2 | 3;
+    if (
+      v === 'lib' &&
+      (L.tab !== DAYS || this.OPT.daysView === 'sessions') &&
+      !this.filmOn(L.tab)
+    ) {
+      const tab = L.tab;
       return {
-        pitch: tab === 0 || tab === 1 ? this.gm(this.geo().w, L.cols).pitch : tab === 2 ? 62 : 57,
+        pitch: this.gridTab(tab) ? this.gm(this.geo().w, L.cols).pitch : tab === DAYS ? 62 : 57,
         get: () => L.scroll[tab],
         set: (s) => {
           L.scroll[tab] = s;
@@ -4448,13 +4499,11 @@ export class PlaybackEngine {
       this.press('eraseLong');
       return;
     }
-    if (v === 'lib' && (this.st.lib.tab === 0 || this.st.lib.tab === 1) && i !== null) {
-      const n =
-        this.st.lib.tab === 0 ? this.libFlat().length : this.picksSections()[0].items.length;
+    if (v === 'lib' && this.gridTab(this.st.lib.tab) && i !== null) {
+      const n = this.gridSections(this.st.lib.tab).flatMap((s) => s.items).length;
       if (i < n) {
         this.st.lib.rail = false;
-        if (this.st.lib.tab === 0) this.st.lib.cur = i;
-        else this.st.lib.pcur = i;
+        this.setGridCur(this.st.lib.tab, i);
         this.press('eraseLong');
       }
       return;
@@ -4574,15 +4623,15 @@ export class PlaybackEngine {
       const counts = [
         () => this.libFlat().length,
         () => this.picksSections()[0].items.length,
+        () => this.editsSections()[0].items.length,
         () => (this.OPT.daysView === 'sessions' ? this.sessionRows().length : 0),
         () => this.menuItems().filter((x) => !x.sec).length,
       ];
       const n = counts[L.tab]();
       if (i === null || i >= n) return;
       L.rail = false;
-      if (L.tab === 0) L.cur = i;
-      else if (L.tab === 1) L.pcur = i;
-      else if (L.tab === 2) L.dcur = i;
+      if (this.gridTab(L.tab)) this.setGridCur(L.tab, i);
+      else if (L.tab === DAYS) L.dcur = i;
       else L.scur = i;
       this.press('ok');
       return;

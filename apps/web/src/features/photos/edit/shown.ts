@@ -31,6 +31,11 @@ export function shownVersions(library: Library): ShownVersions {
           library.versions(photo).findIndex((v) => v.number === cover.number),
         );
       },
+      recent: (photos) =>
+        library.recent(photos).map(({ photo, version }) => ({
+          photo,
+          index: library.versions(photo).findIndex((v) => v.number === version.number),
+        })),
       saved: (photo) => library.versions(photo).filter((v) => v.kind === 'saved').length,
       erase: (photo) => {
         for (const v of library.versions(photo))

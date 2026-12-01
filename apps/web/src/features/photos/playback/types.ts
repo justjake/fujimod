@@ -109,6 +109,8 @@ export interface ShotVersions {
   list: (photo: Photo) => readonly ShotVersion[];
   /** The index of the version the library shows. */
   cover: (photo: Photo) => number;
+  /** Every saved version of the shots, newest first. */
+  recent: (photos: readonly Photo[]) => readonly { photo: Photo; index: number }[];
   /** How many versions have been saved. */
   saved: (photo: Photo) => number;
   /** Erases the saved versions, with the frame. */
@@ -161,6 +163,8 @@ export interface PhotoGroup {
 
 export interface GridItem {
   photo?: Photo;
+  /** One of the photo's versions, by index, in RECENT EDITS. */
+  version?: number;
   stack?: PhotoGroup;
   unpicked?: boolean;
 }
@@ -219,8 +223,11 @@ export interface LibState {
   prail: boolean;
   cols: number;
   pcols: number | null;
-  scroll: [number, number, number, number];
+  /** Each place's scroll, in LIBRARY_TABS order. */
+  scroll: number[];
   pcur: number;
+  /** The focus in RECENT EDITS. */
+  ecur: number;
   dcur: number;
   scur: number;
   pickHeld: Photo[] | null;

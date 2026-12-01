@@ -211,3 +211,34 @@ test('single view steps versions with the front dial; VERSIONS shows them; erase
     host.remove();
   }
 });
+
+test('RECENT EDITS, beside ALL and PICKS, lists saved versions and opens one', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PhotosApp />, host);
+  flush();
+  try {
+    const playback = () => host.querySelector('.pb-screen')?.textContent ?? '';
+    press('q');
+    for (let i = 0; i < 4; i++) press('ArrowDown');
+    press('Enter');
+    press('ArrowRight');
+    press('q');
+    press('Enter');
+    press('p');
+
+    /* The library's third place. */
+    press('[');
+    press('.');
+    press('.');
+    expect(host.querySelector('.pb-screen [data-tab="2"]')?.getAttribute('aria-label')).toBe(
+      'RECENT EDITS',
+    );
+    expect(playback()).toContain('SAVED VERSIONS, NEWEST FIRST');
+    press('Enter');
+    expect(playback()).toContain('100-0378 · V1 OF 2');
+  } finally {
+    dispose();
+    host.remove();
+  }
+});

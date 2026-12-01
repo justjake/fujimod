@@ -5,7 +5,7 @@ export const ICONS = {
     `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="${c}" stroke-width="1.7" aria-hidden="true"><rect x="2" y="6" width="12" height="11" rx="1"/><path d="M5 3.5h11.5v11"/></svg>`,
   /** Edited: a shot's versions, as the editor's adjustment sliders. */
   versions: (c = '#fff', s = 16): string =>
-    `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2" fill="#000"/><circle cx="13" cy="10" r="2" fill="#000"/><circle cx="9" cy="15" r="2" fill="#000"/></svg>`,
+    `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2" fill="${c}"/><circle cx="13" cy="10" r="2" fill="${c}"/><circle cx="9" cy="15" r="2" fill="${c}"/></svg>`,
   check: (c = '#fff', s = 12): string =>
     `<svg width="${s}" height="${s}" viewBox="0 0 14 14" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 7.3l2.9 2.9 5.6-6.2"/></svg>`,
   x: (s = 11): string =>
@@ -32,6 +32,10 @@ export const LIBRARY_TABS: readonly { readonly name: string; readonly svg: strin
   {
     name: 'PICKS',
     svg: '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="14" cy="14" r="11"/><path d="M8.5 14.5l4 4 7-8"/></svg>',
+  },
+  {
+    name: 'RECENT EDITS',
+    svg: '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h20M4 14h20M4 21h20"/><circle cx="10" cy="7" r="2.6" fill="currentColor"/><circle cx="18" cy="14" r="2.6" fill="currentColor"/><circle cx="12" cy="21" r="2.6" fill="currentColor"/></svg>',
   },
   {
     name: 'DAYS',
