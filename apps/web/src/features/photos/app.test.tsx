@@ -11,7 +11,7 @@ function press(key: string, shiftKey = false) {
   flush();
 }
 
-test('playback is home; Q is a kit menu; RAW CONVERSION opens the editor and BACK returns', () => {
+test('playback is home; Q is a kit menu; EDIT opens the editor and BACK returns', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
@@ -29,15 +29,16 @@ test('playback is home; Q is a kit menu; RAW CONVERSION opens the editor and BAC
     expect(focused()).toBe('PICK');
 
     for (let i = 0; i < 4; i++) press('ArrowDown');
-    expect(focused()).toBe('RAW CONVERSION');
+    expect(focused()).toBe('EDIT');
     press('Enter');
-    /* The editor is on top, opened on the frame: its RAW CONVERSION names the file. */
+    /* The editor is on top, opened on the frame. */
     const visiblePages = () =>
       [...host.querySelectorAll<HTMLElement>('.k-page')].filter(
         (page) => page.style.visibility !== 'hidden',
       );
     expect(visiblePages()).toHaveLength(1);
-    expect(visiblePages()[0].textContent).toContain('.RAF');
+    expect(visiblePages()[0].querySelector('[data-testid="editor"]')).toBeTruthy();
+    expect(visiblePages()[0].textContent).toContain('100-0378');
 
     press('p');
     expect(visiblePages()[0].querySelector('.pb-screen')).toBeTruthy();
@@ -63,7 +64,7 @@ test('held ERASE asks with CANCEL in focus; a tapped row is chosen', () => {
     /* Touch: a tap on a sheet's row chooses it, a tap beside it goes back. */
     press('q');
     const row = [...host.querySelectorAll<HTMLElement>('.k-sheet .k-row')].find(
-      (el) => el.querySelector('.k-row-label')?.textContent === 'RAW CONVERSION',
+      (el) => el.querySelector('.k-row-label')?.textContent === 'EDIT',
     );
     row?.click();
     flush();
@@ -71,7 +72,7 @@ test('held ERASE asks with CANCEL in focus; a tapped row is chosen', () => {
       (page) => page.style.visibility !== 'hidden',
     );
     expect(top).toHaveLength(1);
-    expect(top[0].textContent).toContain('.RAF');
+    expect(top[0].querySelector('[data-testid="editor"]')).toBeTruthy();
   } finally {
     dispose();
     host.remove();
@@ -97,6 +98,57 @@ test('every camera key has a control under the screen, and a tap on one presses 
       ?.click();
     flush();
     expect(host.querySelector('.k-sheet .k-title-text')?.textContent).toBe('THIS FRAME');
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+test('an edit is kept as it changes; SAVE keeps a version and stays; BACK loses nothing', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PhotosApp />, host);
+  flush();
+  try {
+    const openEditor = () => {
+      press('q');
+      for (let i = 0; i < 4; i++) press('ArrowDown');
+      press('Enter');
+    };
+    const over = () => host.querySelector('.edit-over-line')?.textContent ?? '';
+    openEditor();
+    expect(over()).toContain('AS SHOT');
+
+    /* The film simulation changes at once and the edit is unsaved: V1. */
+    press('ArrowRight');
+    expect(over()).toContain('V1');
+
+    /* Q: SAVE JPEG keeps V1 and the editor stays. */
+    press('q');
+    expect(host.querySelector('.k-sheet .k-title-text')?.textContent).toBe('THIS EDIT');
+    press('Enter');
+    expect(host.querySelector('.k-sheet')).toBeNull();
+    expect(over()).toContain('V1');
+    expect(host.querySelector('.edit-over .k-edited')).toBeNull();
+    expect(host.querySelector('[data-testid="editor"]')).toBeTruthy();
+
+    /* A new change starts V2; Fn undoes it. */
+    press('ArrowRight');
+    expect(over()).toContain('V2');
+    press('f');
+    expect(over()).toContain('V1');
+    expect(host.querySelector('.edit-over .k-edited')).toBeNull();
+
+    /* BACK leaves; coming back finds the edit as it was. */
+    press('ArrowRight');
+    press('Escape');
+    const visible = () =>
+      [...host.querySelectorAll<HTMLElement>('.k-page')].filter(
+        (page) => page.style.visibility !== 'hidden',
+      );
+    expect(visible()[0].querySelector('.pb-screen')).toBeTruthy();
+    openEditor();
+    expect(over()).toContain('V2');
   } finally {
     dispose();
     host.remove();

@@ -1,5 +1,5 @@
-/* The photos prototype: playback is home, and RAW CONVERSION on a frame opens
-   the custom settings editor on it. One theme switch for both. */
+/* The photos prototype: playback is home, and EDIT on a frame opens the
+   editor on it. One theme switch for both. */
 import { For, createSignal, onSettled } from 'solid-js';
 
 import { keyOf, type Key } from '../../design/kit/keys';
@@ -12,7 +12,8 @@ import xt5Controls from '../../../../../catalog/bodies/xt5/controls.json';
 import type { PhysicalControls } from 'fujimod';
 import type { ControlNode } from '@fujimod/emulator-ui/ui/layout';
 import { DEFAULT_ACCENTS, SWATCHES, THEMES, THEME_ORDER, type ThemeId } from '../../design/themes';
-import { editorScreen } from './editor';
+import { editorScreen } from './edit/editor';
+import { createLibrary } from './edit/library';
 import { playbackScreen } from './playback/screen';
 
 function Choice<T extends string | number>(props: {
@@ -111,11 +112,13 @@ const THEME_KEY = 'fujimod-photos-theme';
 export function PhotosApp() {
   const [theme, setTheme] = createSignal<ThemeId>('black');
   const [accent, setAccent] = createSignal(DEFAULT_ACCENTS.play);
+  const library = createLibrary();
   const live = createScreens((screens) =>
     playbackScreen({
       screens,
       theme,
-      rawConversion: (photo) => screens.push(editorScreen({ screens, photo })),
+      edit: (photo) =>
+        screens.push(editorScreen({ screens, photo, library, group: photo.group?.frames })),
     }),
   );
 

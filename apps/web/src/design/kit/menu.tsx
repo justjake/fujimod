@@ -45,7 +45,7 @@ function drawing(item: Item, room: Room): 'words' | 'slider' | 'strip' {
   if (room !== 'column' || item.term !== 'setting') return 'words';
   const v = item.value;
   if (v.kind === 'steps') return 'slider';
-  if (v.kind === 'choices' && (v.choices.some((c) => c.art) || v.choices.length <= 4))
+  if (v.kind === 'choices' && (v.choices.some((c) => c.art) || v.choices.length <= 8))
     return 'strip';
   return 'words';
 }
@@ -171,8 +171,8 @@ function Row(props: {
   touch?: () => void;
 }) {
   const icon = () => (props.item.term === 'fact' ? undefined : props.item.icon);
-  /* In a column a row with artwork shows the artwork for its name. */
-  const named = () => props.room !== 'column' || !icon();
+  /* In a column a Setting with artwork shows the artwork for its name. */
+  const named = () => props.room !== 'column' || !icon() || props.item.term !== 'setting';
   return (
     <div
       class="k-row"
@@ -447,7 +447,9 @@ export function menuScreen(o: MenuScreenOptions): Screen {
   };
   const setFocusId = (id: string) => {
     setFocus(id);
-    o.focused?.(focused());
+    /* The signal shows the write only after the flush: report the item by
+       its id. */
+    o.focused?.(stops().find((item) => itemId(item) === id));
   };
   let scroll = 0;
   /* A drag sets the scroll the focus is followed from. */
@@ -475,7 +477,7 @@ export function menuScreen(o: MenuScreenOptions): Screen {
     if (next) setFocusId(itemId(next));
   };
   const openChoices = (setting: Setting) =>
-    o.choose ? o.choose(setting) : o.screens.push(choicesScreen(o.screens, setting));
+    o.choose ? o.choose(setting) : o.screens.push(choicesScreen(o.screens, setting, room));
   const activate = (item: Item | undefined): boolean => {
     if (!item || item.term === 'fact' || item.disabled) return item !== undefined;
     if (item.term === 'action') {
@@ -503,7 +505,11 @@ export function menuScreen(o: MenuScreenOptions): Screen {
     const own: Legend = [];
     if (item?.term === 'setting' && item.value.kind !== 'text')
       own.push({ cap: 'left-right', label: 'CHANGE' });
-    if (item?.term === 'setting' && (item.value.kind === 'choices' || item.value.kind === 'steps'))
+    if (
+      item?.term === 'setting' &&
+      (item.value.kind === 'choices' || item.value.kind === 'steps') &&
+      drawing(item, room) === 'words'
+    )
       own.push({ cap: 'ok', label: 'OPEN' });
     else if (item?.term === 'action')
       own.push({ cap: 'ok', label: item.follows === 'opens' ? 'OPEN' : 'SELECT' });
@@ -577,24 +583,26 @@ export function menuScreen(o: MenuScreenOptions): Screen {
 
 /** The panel of choices for a Setting: the choice under the cursor is
  * previewed, OK sets it, BACK leaves the value as it was. */
-export function choicesScreen(screens: Screens, setting: Setting): Screen {
+export function choicesScreen(screens: Screens, setting: Setting, room: Room = 'full'): Screen {
   const v = setting.value;
-  const names =
+  const choices =
     v.kind === 'choices'
-      ? v.choices.map((c) => c.name)
+      ? v.choices
       : v.kind === 'steps'
-        ? v.steps.map(String)
+        ? v.steps.map((step) => ({ name: String(step), art: undefined }))
         : [];
+  const names = choices.map((c) => c.name);
   const start = v.kind === 'choices' || v.kind === 'steps' ? v.index : 0;
   const [cursor, setCursor] = createSignal(start);
   const menu = (): Menu => ({
     title: setting.label,
     sections: [
       {
-        items: names.map((name, i) => ({
+        items: choices.map((choice, i) => ({
           term: 'action' as const,
           id: `choice:${i}`,
-          label: name,
+          label: choice.name,
+          icon: choice.art,
           checked: i === start,
           follows: 'done' as const,
           run: () => {
@@ -612,6 +620,7 @@ export function choicesScreen(screens: Screens, setting: Setting): Screen {
     presentation: 'sheet',
     start: `choice:${start}`,
     counter: true,
+    room,
     keys: (key) => {
       if (key === 'up' || key === 'down') {
         const next = Math.max(0, Math.min(names.length - 1, cursor() + (key === 'down' ? 1 : -1)));
@@ -627,5 +636,5 @@ export function choicesScreen(screens: Screens, setting: Setting): Screen {
       return false;
     },
   });
-  return inner;
+  return room === 'column' ? { ...inner, width: 360 } : inner;
 }

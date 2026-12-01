@@ -226,8 +226,8 @@ export class PlaybackEngine {
 
   /** Shows a Notice in the kit instead of the engine's own toast. */
   onNotice: ((text: string) => void) | null = null;
-  /** RAW CONVERSION on a frame opens the custom settings editor on it. */
-  onRawConversion: ((photo: Photo) => void) | null = null;
+  /** EDIT on a frame opens the editor on it. */
+  onEdit: ((photo: Photo) => void) | null = null;
 
   constructor(initialPpi = 96, onChange?: (snap: UiSnapshot) => void) {
     this.OPT = defaultOptions(initialPpi);
@@ -1496,7 +1496,6 @@ export class PlaybackEngine {
           ? '★'.repeat(rates[0]) + '☆'.repeat(5 - rates[0])
           : 'NONE'
         : 'MIXED';
-    const hasRaw = fr.some((f) => f.raw);
     const gRow: ListRow = {
       label: 'GROUPED VIEW',
       value: this.S.grouped ? 'ON' : 'OFF',
@@ -1509,13 +1508,7 @@ export class PlaybackEngine {
         ...(this.OPT.groupToggle === 'qtop' ? [gRow] : []),
         { label: 'RATING', value: rateVal, cls: rates.length > 1 ? 'muted' : '', a: 'rate' },
         { label: 'PROTECT', value: prot ? 'ON' : 'OFF', a: 'protect', noChev: nc },
-        {
-          label: 'RAW CONVERSION',
-          value: hasRaw ? key.recipe : 'NO RAW',
-          cls: hasRaw ? '' : 'muted',
-          a: 'raw',
-          dim: !hasRaw,
-        },
+        { label: 'EDIT', value: key.recipe, a: 'edit' },
         {
           label: 'LOAD RECIPE TO SHOOT',
           value: key.c ? (keySlot ? `IN ${keySlot}` : 'CHOOSE SLOT') : '',
@@ -1542,13 +1535,7 @@ export class PlaybackEngine {
       { label: 'SET KEY FRAME', value: String(key.no).padStart(4, '0'), a: 'key' },
       { label: 'RATE GROUP', value: rateVal, cls: rates.length > 1 ? 'muted' : '', a: 'rate' },
       { label: 'PROTECT GROUP', value: prot ? 'ON' : 'OFF', a: 'protect', noChev: nc },
-      {
-        label: 'RAW CONVERT ALL',
-        value: hasRaw ? key.recipe : 'NO RAW',
-        cls: hasRaw ? '' : 'muted',
-        a: 'raw',
-        dim: !hasRaw,
-      },
+      { label: 'EDIT KEY FRAME', value: key.recipe, a: 'edit' },
       { label: 'COMPARE PICKS', value: String(fr.filter((f) => f.picked).length), a: 'cmp' },
       { label: this.gOn(g) ? 'UNGROUP THIS' : 'STACK AGAIN', value: '', a: 'ungroup' },
       ...(this.OPT.groupToggle === 'fn' ? [] : [gRow]),
@@ -1595,14 +1582,7 @@ export class PlaybackEngine {
             { label: 'SEND TO PHONE', value: '', a: 'send' },
           ]
         : [
-            {
-              label: 'RAW CONVERSION',
-              value: p.raw ? p.recipe : 'NO RAW',
-              cls: p.raw ? '' : 'muted',
-              a: 'raw',
-              dim: !p.raw,
-            },
-            { label: 'CROP', value: '', a: 'stock' },
+            { label: 'EDIT', value: p.recipe, a: 'edit' },
             { label: 'RESIZE', value: '', a: 'stock' },
             {
               label: 'LOAD RECIPE TO SHOOT',
@@ -3275,15 +3255,11 @@ export class PlaybackEngine {
         f.protect = on;
       });
       this.toast(on ? 'GROUP PROTECTED' : 'PROTECTION OFF');
-    } else if (r.a === 'raw' && this.onRawConversion && fr.some((f) => f.raw)) {
-      this.onRawConversion(this.keyOf(g));
-    } else if (r.a === 'raw') {
-      const raws = fr.filter((f) => f.raw);
-      this.toast(
-        raws.length
-          ? `Hands ${raws.length} RAW files to the custom settings editor with ${this.keyOf(g).recipe}`
-          : 'No RAW files in this group',
-      );
+    } else if (r.a === 'edit') {
+      /* Leaving the editor comes back to the view the actions were opened
+         from. */
+      this.st.view = a.from;
+      this.onEdit?.(this.keyOf(g));
     } else if (r.a === 'load') {
       const key = this.keyOf(g);
       if (!key.c) this.toast('No recipe stored with this group');
@@ -3454,12 +3430,11 @@ export class PlaybackEngine {
       p.rejected = !p.rejected;
       if (p.rejected) p.picked = false;
       this.badgePopPhoto = p;
-    } else if (r.a === 'raw' && p.raw && this.onRawConversion) {
-      this.onRawConversion(p);
-    } else if (r.a === 'raw') {
-      this.toast(
-        p.raw ? `Opens the custom settings editor with ${p.recipe}` : 'This frame has no RAW file',
-      );
+    } else if (r.a === 'edit') {
+      this.st.view = this.st.qFrom ?? 'single';
+      this.st.qFrom = null;
+      this.st.qGroup = null;
+      this.onEdit?.(p);
     } else if (r.a === 'stock') this.toast(`Stock ${r.label} screen for ${fno(p)}`);
     else if (r.a === 'load') {
       if (!p.c) this.toast('No recipe stored with this frame');

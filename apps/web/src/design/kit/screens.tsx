@@ -20,6 +20,9 @@ export type Presentation =
  * Legend. What it remembers lives in its closure. */
 export interface Screen {
   presentation: Presentation;
+  /** A sheet's width; full height from the right edge. A narrow sheet
+   * leaves the page beside it as it was, so what it previews shows. */
+  width?: number;
   view: () => JSX.Element;
   /** Answers a key; false when the screen has no use for it. */
   key: (key: Key) => boolean;
@@ -94,7 +97,7 @@ export function ScreenStack(props: { screens: Screens }) {
     props.screens
       .stack()
       .slice(lastPage() + 1)
-      .some((screen) => screen.presentation === 'sheet');
+      .some((screen) => screen.presentation === 'sheet' && screen.width === undefined);
   return (
     <>
       <For each={props.screens.stack()}>
@@ -125,7 +128,16 @@ export function ScreenStack(props: { screens: Screens }) {
               <Show when={screen.presentation === 'dialog'}>
                 <div class="k-scrim" />
               </Show>
-              <div class={screen.presentation === 'sheet' ? 'k-sheet' : 'k-dialog'}>{view}</div>
+              <div
+                class={screen.presentation === 'sheet' ? 'k-sheet' : 'k-dialog'}
+                style={
+                  screen.presentation === 'sheet' && screen.width !== undefined
+                    ? { left: `${720 - screen.width}px` }
+                    : undefined
+                }
+              >
+                {view}
+              </div>
             </div>
           );
         }}

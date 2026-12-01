@@ -71,7 +71,7 @@ export function SliderValue(props: {
       }}
       onClick={(event) => event.stopPropagation()}
     >
-      <div class="k-slider-track" ref={track}>
+      <div class="k-slider-track" ref={(el: HTMLDivElement) => (track = el)}>
         <For each={Array.from({ length: props.count }, (_, i) => i)}>
           {(i) => (
             <span

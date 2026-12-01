@@ -1,0 +1,229 @@
+/* An edit: everything that turns a shot's RAW into a picture. It is a
+   lasting property of the shot, kept as it changes; a saved version is a
+   frozen copy of one. */
+import {
+  BASE_RECIPE,
+  CLARITY_STEPS,
+  LEVELS,
+  NR_LEVELS,
+  type RecipeValues,
+} from '../../../docs/design/custom-settings-editor/model';
+import type { Photo } from '../playback/types';
+
+/** A crop, in the frame of the straightened photo: its center and size as
+ * fractions of the photo's width and height, the straightening angle in
+ * degrees, quarter turns and a mirror. */
+export interface Crop {
+  aspect: AspectId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  angle: number;
+  turns: 0 | 1 | 2 | 3;
+  flip: boolean;
+}
+
+export type AspectId = 'original' | '1:1' | '4:5' | '5:4' | '3:2' | '16:9' | '65:24' | 'free';
+
+export const ASPECTS: { id: AspectId; name: string; ratio: number | null }[] = [
+  { id: 'original', name: 'ORIGINAL', ratio: 3 / 2 },
+  { id: '1:1', name: '1:1', ratio: 1 },
+  { id: '4:5', name: '4:5', ratio: 4 / 5 },
+  { id: '5:4', name: '5:4', ratio: 5 / 4 },
+  { id: '3:2', name: '3:2', ratio: 3 / 2 },
+  { id: '16:9', name: '16:9', ratio: 16 / 9 },
+  { id: '65:24', name: '65:24', ratio: 65 / 24 },
+  { id: 'free', name: 'FREE', ratio: null },
+];
+
+/** How saved JPEGs are written. */
+export interface Output {
+  type: number;
+  size: number;
+  quality: number;
+  space: number;
+  lmo: number;
+}
+
+export const OUTPUT_CHOICES: Record<keyof Output, { label: string; names: string[] }> = {
+  type: { label: 'FILE TYPE', names: ['JPEG', 'HEIF'] },
+  size: { label: 'IMAGE SIZE', names: ['L', 'M', 'S'] },
+  quality: { label: 'IMAGE QUALITY', names: ['FINE', 'NORMAL'] },
+  space: { label: 'COLOR SPACE', names: ['sRGB', 'Adobe RGB'] },
+  lmo: { label: 'LENS MOD. OPTIMIZER', names: ['ON', 'OFF'] },
+};
+
+export const PUSH_STEPS = [
+  '−1',
+  '−2/3',
+  '−1/3',
+  '0',
+  '+1/3',
+  '+2/3',
+  '+1',
+  '+1 1/3',
+  '+1 2/3',
+  '+2',
+  '+2 1/3',
+  '+2 2/3',
+  '+3',
+];
+export const PUSH_ZERO = 3;
+
+export interface Edit {
+  /** The film simulation, by the film catalog's id. */
+  film: string;
+  recipe: RecipeValues;
+  /** Push/pull processing, as a step of PUSH_STEPS. */
+  push: number;
+  crop: Crop;
+  output: Output;
+}
+
+export const FULL_CROP: Crop = {
+  aspect: 'original',
+  x: 0.5,
+  y: 0.5,
+  w: 1,
+  h: 1,
+  angle: 0,
+  turns: 0,
+  flip: false,
+};
+
+const OUTPUT_DEFAULT: Output = { type: 0, size: 0, quality: 0, space: 0, lmo: 0 };
+
+const FILM_IDS: Record<Photo['film'], string> = {
+  'CLASSIC CHROME': 'classic-chrome',
+  PROVIA: 'provia',
+  VELVIA: 'velvia',
+  ACROS: 'acros',
+};
+
+const at = (steps: (number | string)[], value: number) => steps.indexOf(value);
+
+/** The recipes the sample shots were taken with. */
+const SHOT_RECIPES: Record<string, Record<string, number>> = {
+  'Kodachrome 64': {},
+  'Nostalgic Neg.': {
+    highlight: at(LEVELS, 1),
+    shadow: at(LEVELS, -1),
+    color: at(LEVELS, 2),
+    chrome: 2,
+    shiftR: 3,
+    shiftB: -4,
+  },
+  'Night Neutral': {
+    highlight: at(LEVELS, -2),
+    color: at(LEVELS, -1),
+    nr: at(NR_LEVELS, -1),
+    shiftR: 0,
+    shiftB: 0,
+  },
+  'Portra 400': { highlight: at(LEVELS, -1), shadow: at(LEVELS, -1), grain: 1, shiftR: 2 },
+  'Velvia Sunset': { color: at(LEVELS, 2), clarity: at(CLARITY_STEPS, 2), shiftR: 4 },
+};
+
+/** The edit a shot was taken with: its film simulation and recipe, the
+ * whole frame. */
+export function asShot(photo: Photo): Edit {
+  return {
+    film: FILM_IDS[photo.film],
+    recipe: { ...BASE_RECIPE, ...SHOT_RECIPES[photo.recipe] },
+    push: PUSH_ZERO,
+    crop: FULL_CROP,
+    output: OUTPUT_DEFAULT,
+  };
+}
+
+export const sameEdit = (a: Edit, b: Edit) => JSON.stringify(a) === JSON.stringify(b);
+
+/* ---- crop geometry ---- */
+
+/** The photo's frame, in pixels of the picture it is drawn at. */
+export const PHOTO_W = 720;
+export const PHOTO_H = 480;
+
+const ratioOf = (aspect: AspectId, crop: Crop): number => {
+  const fixed = ASPECTS.find((a) => a.id === aspect)?.ratio;
+  return fixed ?? (crop.w * PHOTO_W) / (crop.h * PHOTO_H);
+};
+
+/** Whether a crop's corners all lie on the photo once it is straightened by
+ * the crop's angle. */
+export function inside(crop: Crop): boolean {
+  const t = (-crop.angle * Math.PI) / 180;
+  const cos = Math.cos(t);
+  const sin = Math.sin(t);
+  const cx = (crop.x - 0.5) * PHOTO_W;
+  const cy = (crop.y - 0.5) * PHOTO_H;
+  const hw = (crop.w * PHOTO_W) / 2;
+  const hh = (crop.h * PHOTO_H) / 2;
+  for (const [dx, dy] of [
+    [-hw, -hh],
+    [hw, -hh],
+    [hw, hh],
+    [-hw, hh],
+  ]) {
+    /* The corner, turned back into the photo's own frame. */
+    const x = (cx + dx) * cos - (cy + dy) * sin;
+    const y = (cx + dx) * sin + (cy + dy) * cos;
+    if (Math.abs(x) > PHOTO_W / 2 + 0.01 || Math.abs(y) > PHOTO_H / 2 + 0.01) return false;
+  }
+  return true;
+}
+
+/** The crop moved and scaled as little as it must to lie on the photo. */
+export function fitted(crop: Crop): Crop {
+  let next = { ...crop };
+  if (inside(next)) return next;
+  /* First pull the center in, then shrink about it. */
+  for (let i = 0; i < 24 && !inside(next); i++)
+    next = { ...next, x: 0.5 + (next.x - 0.5) * 0.85, y: 0.5 + (next.y - 0.5) * 0.85 };
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if (inside({ ...next, w: crop.w * mid, h: crop.h * mid })) lo = mid;
+    else hi = mid;
+  }
+  return { ...next, w: crop.w * lo, h: crop.h * lo };
+}
+
+/** The largest crop of an aspect about the current center. */
+export function withAspect(crop: Crop, aspect: AspectId): Crop {
+  const ratio = ratioOf(aspect, crop);
+  /* The widest rectangle of that ratio on the photo, then fitted. */
+  let w = 1;
+  let h = (PHOTO_W / ratio / PHOTO_H) * w;
+  if (h > 1) {
+    w /= h;
+    h = 1;
+  }
+  return fitted({ ...crop, aspect, w, h, x: 0.5, y: 0.5 });
+}
+
+/** The crop scaled about its center by `by`, keeping its aspect. */
+export function scaled(crop: Crop, by: number): Crop {
+  const k = Math.max(0.1, Math.min(1 / Math.max(crop.w, crop.h), by));
+  return fitted({ ...crop, w: crop.w * k, h: crop.h * k });
+}
+
+export function moved(crop: Crop, dx: number, dy: number): Crop {
+  const next = { ...crop, x: crop.x + dx, y: crop.y + dy };
+  return inside(next) ? next : crop;
+}
+
+export function straightened(crop: Crop, angle: number): Crop {
+  return fitted({ ...crop, angle: Math.max(-45, Math.min(45, angle)) });
+}
+
+/** The crop's shape on screen: width over height, after its quarter turns. */
+export function cropRatio(crop: Crop): number {
+  const r = (crop.w * PHOTO_W) / (crop.h * PHOTO_H);
+  return crop.turns % 2 ? 1 / r : r;
+}
+
+export const isFullFrame = (crop: Crop) =>
+  crop.angle === 0 && crop.turns === 0 && !crop.flip && crop.w === 1 && crop.h === 1;

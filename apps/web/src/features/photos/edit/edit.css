@@ -1,0 +1,113 @@
+/* The editor's picture and the crop frame over it. The frame and its
+   handles are the camera's white, as a focus ring is. */
+.edit-crop-frame {
+  position: absolute;
+  box-shadow:
+    0 0 0 9999px rgb(0 0 0 / 0.6),
+    inset 0 0 0 2px #fff;
+  touch-action: none;
+  cursor: move;
+}
+
+.edit-crop-third {
+  position: absolute;
+  background: rgb(255 255 255 / 0.4);
+  pointer-events: none;
+}
+
+.edit-crop-handle {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  touch-action: none;
+}
+
+.edit-crop-handle::before {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 0 solid #fff;
+}
+
+.edit-crop-nw {
+  left: -6px;
+  top: -6px;
+  cursor: nwse-resize;
+}
+
+.edit-crop-nw::before {
+  left: 4px;
+  top: 4px;
+  border-left-width: 4px;
+  border-top-width: 4px;
+}
+
+.edit-crop-ne {
+  right: -6px;
+  top: -6px;
+  cursor: nesw-resize;
+}
+
+.edit-crop-ne::before {
+  right: 4px;
+  top: 4px;
+  border-right-width: 4px;
+  border-top-width: 4px;
+}
+
+.edit-crop-se {
+  right: -6px;
+  bottom: -6px;
+  cursor: nwse-resize;
+}
+
+.edit-crop-se::before {
+  right: 4px;
+  bottom: 4px;
+  border-right-width: 4px;
+  border-bottom-width: 4px;
+}
+
+.edit-crop-sw {
+  left: -6px;
+  bottom: -6px;
+  cursor: nesw-resize;
+}
+
+.edit-crop-sw::before {
+  left: 4px;
+  bottom: 4px;
+  border-left-width: 4px;
+  border-bottom-width: 4px;
+}
+
+/* What is over the picture: the version, and the name of the setting in
+   focus when its row shows only artwork. */
+.edit-over {
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+.edit-over-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 20px;
+  letter-spacing: 0.5px;
+}
+
+.edit-over-name {
+  font-size: 18px;
+  letter-spacing: 1.5px;
+  padding: 4px 10px;
+  background: var(--k-chip);
+  box-shadow: var(--k-chip-edge);
+  border-radius: var(--k-radius);
+}

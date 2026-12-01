@@ -42,12 +42,12 @@ const ENGINE_THEMES: Record<ThemeId, ThemeMode> = {
 export function playbackScreen(o: {
   screens: Screens;
   theme: () => ThemeId;
-  rawConversion: (photo: Photo) => void;
+  edit: (photo: Photo) => void;
 }): Screen {
   const [version, setVersion] = createSignal(0);
   const engine = new PlaybackEngine(96, () => setVersion((v) => v + 1));
   engine.onNotice = o.screens.notify;
-  engine.onRawConversion = o.rawConversion;
+  engine.onEdit = o.edit;
   /* ERASE held: the press that started the hold marked a reject; the hold
      takes it back and opens the erase menu instead. */
   let eraseHeld = false;
