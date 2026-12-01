@@ -6025,7 +6025,7 @@ mod tests {
             cpu.run(Run {
                 begin: 0x1000,
                 until: Some(0x1004),
-                watchdog_us: 1_000_000,
+                watchdog_us: 0,
                 instructions: Some(1),
             })
             .unwrap();
