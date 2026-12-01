@@ -2472,6 +2472,7 @@ pub struct Core {
     window_pins: RefCell<Option<Arc<InterruptPins>>>,
     window_pause: RefCell<Option<Arc<std::sync::atomic::AtomicU32>>>,
     window_events: RefCell<Option<(Arc<events::WindowEvents>, usize)>>,
+    execution_policy: Cell<fujimod_emulator_cpu::ExecutionPolicy>,
 }
 
 impl Core {
@@ -2695,6 +2696,7 @@ impl Core {
             window_pins: RefCell::new(None),
             window_pause: RefCell::new(None),
             window_events: RefCell::new(None),
+            execution_policy: Cell::new(fujimod_emulator_cpu::ExecutionPolicy::Exact),
         })
     }
 
@@ -2862,9 +2864,7 @@ impl Core {
         unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
         self.last_progress.set(self.last_progress.get() + 1);
 
-        if self.tightened.get() || self.shared.parallel_ram.get() {
-            self.shared.device_accessed.set(false);
-        }
+        self.shared.device_accessed.set(false);
         true
     }
 
@@ -2993,6 +2993,7 @@ impl Cpu for Core {
         if matches!(self.model, Model::CortexM4 | Model::CortexA7)
             || policy == fujimod_emulator_cpu::ExecutionPolicy::Exact
         {
+            self.execution_policy.set(policy);
             Ok(())
         } else {
             Err("Dynarmic requires exact execution policy".into())
@@ -3676,7 +3677,9 @@ impl Cpu for Core {
         let fastmem_allowed = request.until.is_none()
             && watched.is_some()
             && self.shared.fault_hooks.borrow().is_empty();
-        let allow_batch = stable && fastmem_allowed;
+        let allow_batch = (stable
+            || self.execution_policy.get() == fujimod_emulator_cpu::ExecutionPolicy::Interactive)
+            && fastmem_allowed;
         self.shared.before_run(allow_batch, fastmem_allowed);
         self.shared.refresh_exclusive_stores()?;
         let mut check_irq = true;
@@ -3921,8 +3924,8 @@ impl Cpu for Core {
             let status = unsafe { ffi::dynarmic_step(self.inst, &mut executed) };
             self.shared.thumb_stepping.set(false);
 
-            if (self.tightened.get() || self.shared.parallel_ram.get())
-                && self.shared.device_accessed.replace(false)
+            if self.shared.device_accessed.replace(false)
+                && (self.tightened.get() || self.shared.parallel_ram.get())
             {
                 // The device callback refreshed the board's deadline. The
                 // next observer entry checks the newly published IRQ pins.

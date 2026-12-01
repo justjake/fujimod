@@ -363,7 +363,7 @@ extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t
 
 constexpr uint32_t exit_before_instruction = 0x01000000;
 constexpr uint32_t max_thumb_block_instructions = 24;
-constexpr uint32_t max_arm_block_instructions = 128;
+constexpr uint32_t max_arm_block_instructions = 512;
 
 #if defined(__aarch64__)
 std::optional<Dynarmic::IR::A32CountedShift> UserCallbacksImpl::MatchCountedShift(VAddr pc, uint32_t first) {
@@ -761,7 +761,11 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.guard_native_writes = true;
     if (!thumb_only) {
         const char* fastmem_env = std::getenv("FUJIMOD_DYNARMIC_FASTMEM");
+#if defined(__APPLE__)
+        const bool fastmem_enabled = fastmem_env && std::strcmp(fastmem_env, "1") == 0;
+#else
         const bool fastmem_enabled = !fastmem_env || std::strcmp(fastmem_env, "0") != 0;
+#endif
         constexpr size_t fastmem_bytes = size_t{1} << 32;
         if (fastmem_enabled) {
 #if defined(_WIN32)
