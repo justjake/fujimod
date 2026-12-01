@@ -262,6 +262,25 @@ impl Library {
                 0,
             )
         })?;
+        if model == Model::CortexA7 {
+            // Cortex-A7 MPCore TRM DDI0464F Table 4-3: ACTLR and CPACR
+            // reset to zero when the FPU and Advanced SIMD are implemented.
+            // The wrapper owns this model reset; leave other CPU models alone.
+            for opc2 in [1, 2] {
+                core.coprocessor(
+                    arm::Coprocessor {
+                        cp: 15,
+                        opc1: 0,
+                        crn: 1,
+                        crm: 0,
+                        opc2,
+                        secure: 0,
+                        wide: false,
+                    },
+                    Some(0),
+                )?;
+            }
+        }
         Ok(core)
     }
 }

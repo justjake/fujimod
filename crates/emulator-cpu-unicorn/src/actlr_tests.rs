@@ -6,7 +6,7 @@
 use crate::{Core, test_support};
 use fujimod_emulator_cpu::{Cpu, Diagnostic, ExecutionError, Model, Register, Run, arm};
 
-const RESET: u32 = 0x6000;
+const RESET: u32 = 0;
 const MASK: u32 = 0x1000_fc40;
 const SMP: u32 = 1 << 6;
 const NS_SMP: u32 = 1 << 18;
@@ -126,6 +126,42 @@ fn a7_reset_guest_rmw_and_reserved_bits() {
     let other = core(Model::CortexA7);
     assert_eq!(read(&other), RESET);
     assert_eq!(read(&cpu), 0);
+}
+
+#[test]
+fn a7_reset_cpacr_permissions_control_vfp_access() {
+    let cpu = core(Model::CortexA7);
+    let cpacr = cp(0, 0, 2, 1);
+    assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
+    cpu.write_memory(READ, &0xee00_0a10u32.to_le_bytes()).unwrap(); // vmov s0, r0.
+    cpu.write_register(
+        Register::Arm32(arm::Register::Fpexc),
+        &(1u32 << 30).to_le_bytes(),
+    )
+    .unwrap();
+    let execute = || {
+        cpu.run(Run {
+            begin: READ,
+            until: Some(READ + 4),
+            instructions: Some(1),
+            watchdog_us: 1_000_000,
+        })
+    };
+    assert!(matches!(
+        execute(),
+        Err(ExecutionError::InvalidInstruction(_))
+    ));
+
+    cpu.coprocessor(cpacr, Some(0x00f0_0000)).unwrap();
+    assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0x00f0_0000);
+    execute().unwrap();
+
+    cpu.coprocessor(cpacr, Some(0)).unwrap();
+    assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
+    assert!(matches!(
+        execute(),
+        Err(ExecutionError::InvalidInstruction(_))
+    ));
 }
 
 #[test]
