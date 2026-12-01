@@ -227,7 +227,7 @@ fn exclusive_data_abort(
     if cp15(1, 0, 0)? & 1 == 0 {
         return Ok(None);
     }
-    let mmu = mmu::Mmu::read(|crn, crm, opc2| cp15(crn, crm, opc2), cpsr)?;
+    let mmu = mmu::Mmu::read(cp15, cpsr)?;
     Ok(mmu
         .translate(address, access, mmu.user, table_word)?
         .err()
