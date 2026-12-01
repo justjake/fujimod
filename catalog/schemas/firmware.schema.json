@@ -3652,6 +3652,15 @@
           "description": "Source and limits for this modeled mapping extent.",
           "type": "string"
         },
+        "bus_limit_bytes": {
+          "description": "Exclusive extent of the DRAM that bus masters address, when the\nmemory plan places their buffers above `limit_bytes`. Between the two,\nthe processors see other hardware; DMA reaches DRAM wherever no device\nor on-chip memory decodes the address.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "limit_bytes": {
           "description": "Exclusive mapped DRAM address-space extent in bytes.",
           "format": "uint64",

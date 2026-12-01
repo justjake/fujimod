@@ -2,6 +2,8 @@
 
 mod bank_control;
 
+mod bus_dram;
+
 mod byte_i2c;
 mod card_media;
 mod coherent_scanout;

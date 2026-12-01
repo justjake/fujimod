@@ -16,6 +16,12 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct RunDramAddressSpace {
     /// Exclusive mapped DRAM address-space extent in bytes.
     pub limit_bytes: u64,
+    /// Exclusive extent of the DRAM that bus masters address, when the
+    /// memory plan places their buffers above `limit_bytes`. Between the two,
+    /// the processors see other hardware; DMA reaches DRAM wherever no device
+    /// or on-chip memory decodes the address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bus_limit_bytes: Option<u64>,
     /// Source and limits for this modeled mapping extent.
     pub basis: String,
 }
@@ -28,6 +34,13 @@ impl RunDramAddressSpace {
             || self.basis.trim().is_empty()
         {
             return Err("DRAM address-space limit must be page-aligned with a basis".into());
+        }
+        if let Some(bus) = self.bus_limit_bytes
+            && (bus <= self.limit_bytes || !bus.is_multiple_of(4096))
+        {
+            return Err(
+                "DRAM bus limit must be page-aligned and above the address-space limit".into(),
+            );
         }
         Ok(())
     }
@@ -598,4 +611,37 @@ pub struct RunSdClockSteps {
     pub default_speed: u16,
     /// Divider for a high-speed card.
     pub high_speed: u16,
+}
+
+#[cfg(test)]
+mod dram_address_space_tests {
+    use super::RunDramAddressSpace;
+
+    fn space(limit_bytes: u64, bus_limit_bytes: Option<u64>) -> RunDramAddressSpace {
+        RunDramAddressSpace {
+            limit_bytes,
+            bus_limit_bytes,
+            basis: "test".into(),
+        }
+    }
+
+    #[test]
+    fn a_bus_limit_lies_page_aligned_above_the_address_space() {
+        assert!(space(0xf000_0000, None).validate().is_ok());
+        assert!(space(0xf000_0000, Some(0x1_0000_0000)).validate().is_ok());
+        for bus in [0xf000_0000, 0xe000_0000, 0xf000_1004] {
+            assert!(
+                space(0xf000_0000, Some(bus)).validate().is_err(),
+                "{bus:#x}"
+            );
+        }
+        let parsed: RunDramAddressSpace =
+            serde_json::from_str(r#"{"limit_bytes": 4096, "basis": "b"}"#).unwrap();
+        assert_eq!(parsed.bus_limit_bytes, None);
+        assert!(
+            !serde_json::to_string(&parsed)
+                .unwrap()
+                .contains("bus_limit_bytes")
+        );
+    }
 }

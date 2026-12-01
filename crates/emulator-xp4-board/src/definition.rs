@@ -40,6 +40,11 @@ pub struct Definition {
     #[serde(default)]
     pub byte_i2c: Vec<ByteI2c>,
     pub ram_size: usize,
+    /// Exclusive end of the DRAM the bus masters address above `ram_size`:
+    /// DMA reaches it wherever no device window or memory region decodes the
+    /// address, and the processors do not map it.
+    #[serde(default)]
+    pub bus_dram_limit: Option<u64>,
     pub cores: usize,
     pub discovery: bool,
     #[serde(default)]
