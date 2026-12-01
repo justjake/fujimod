@@ -6,6 +6,7 @@ use fujimod_emulator_exr2_plan::construction::{
 
 /// Register every model crate's constructors; later calls do nothing.
 pub fn register() {
+    fujimod_emulator_parts_wifi::sdhci::register();
     set_constructors(exr2);
 }
 

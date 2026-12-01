@@ -13,6 +13,7 @@ test = false
 doctest = false
 
 [dependencies]
+fujimod-emulator-parts-wifi.workspace = true
 fujimod-emulator-exr2-audio.workspace = true
 fujimod-emulator-exr2-codecs.workspace = true
 fujimod-emulator-exr2-companion.workspace = true

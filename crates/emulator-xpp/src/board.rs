@@ -222,7 +222,7 @@ pub enum Model {
     },
     Sdio {
         options: sd::Options,
-        module: fujimod_emulator_parts_wifi::Options,
+        module: Value,
         irq: u32,
         #[serde(default)]
         reset_channel: Option<usize>,
@@ -920,7 +920,7 @@ pub fn build(
                 let base = options.base;
                 let mut model = sd::Controller::new_sdio(
                     options,
-                    fujimod_emulator_parts_wifi::WifiModule::new(module)?,
+                    module,
                     fujimod_emulator_devices::bus::InterruptLine::Shared(irq),
                 )?;
                 if let Some(channel) = reset_channel {

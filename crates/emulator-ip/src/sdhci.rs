@@ -280,6 +280,7 @@ mod tests {
 }
 
 pub mod host;
+pub mod sdio;
 pub mod latency;
 pub mod registers;
 pub mod uhs2;
