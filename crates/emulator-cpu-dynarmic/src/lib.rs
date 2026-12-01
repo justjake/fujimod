@@ -5102,7 +5102,10 @@ mod tests {
         assert_eq!(*writes.borrow(), [(DATA, 4, i64::from(VALUE))]);
         assert_eq!(
             monitors.lock().unwrap().reservation(owner),
-            Some((OTHER_RESERVATION, 4))
+            Some(exclusive::Reservation {
+                address: OTHER_RESERVATION,
+                size: 4,
+            })
         );
         cpu.remove_hook(hook).unwrap();
     }
