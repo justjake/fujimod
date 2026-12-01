@@ -134,3 +134,18 @@ fn setup_transfer_limits_bound_session_limits() {
     assert_eq!(bounds.memory.read.get(), 248);
     assert_eq!(bounds.configuration.get(), 64);
 }
+
+/// X-T1 5.52 answers a 256-byte memory read with 248 bytes, so state dumps,
+/// flash backups and restarts must use its located bound, not the packet size.
+#[test]
+fn firmware_workflow_bounds_every_tool_session() {
+    let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
+    let mut session_limits = limits();
+    session_limits.memory.read = NonZeroU32::new(256).unwrap();
+    let bounds = session_limits
+        .for_firmware(catalog.workflow("xt1-552"))
+        .unwrap();
+    assert_eq!(bounds.memory.read.get(), 248);
+    let unbounded = session_limits.for_firmware(None).unwrap();
+    assert_eq!(unbounded.memory.read.get(), 256);
+}
