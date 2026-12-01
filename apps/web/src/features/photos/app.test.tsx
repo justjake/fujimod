@@ -325,3 +325,20 @@ test('LARGE: the Collection beside the screen chooses, moves and erases frames',
     window.localStorage.removeItem('fujimod-photos-display');
   }
 });
+
+test('OK on a photo opens the playback menu; BACK returns to the photo', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PhotosApp />, host);
+  flush();
+  try {
+    press('Enter');
+    const on = host.querySelector('.k-screen [data-place][aria-selected="true"]');
+    expect(on?.getAttribute('aria-label')).toBe('MENU');
+    press('Escape');
+    expect(host.querySelector('.k-screen [data-place]')).toBeNull();
+  } finally {
+    dispose();
+    host.remove();
+  }
+});

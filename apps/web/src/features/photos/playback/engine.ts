@@ -2882,7 +2882,7 @@ export class PlaybackEngine {
         this.openStack(g, 'single', this.gFrames(g).indexOf(p));
         return;
       }
-      this.openLib(3);
+      this.openLib(TOOLS);
       this.st.lib.scur = 0;
       return;
     }
