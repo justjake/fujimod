@@ -1018,6 +1018,35 @@ mod tests {
     }
 
     #[test]
+    fn xs20_ladders_become_the_ladder_wiring() {
+        let options = ladders(&ResolvedConfiguration::bundled("xs20-330").unwrap())
+            .unwrap()
+            .unwrap();
+        let wires: Vec<_> = options.ladders.iter().map(|ladder| ladder.wire).collect();
+        assert_eq!(
+            wires,
+            [
+                ladders::Wire::Adc { channel: 6 },
+                ladders::Wire::Adc { channel: 13 },
+                ladders::Wire::Adc { channel: 14 }
+            ]
+        );
+        let rung = |key: Key| {
+            options
+                .ladders
+                .iter()
+                .flat_map(|ladder| &ladder.rungs)
+                .find(|rung| rung.key == key)
+                .map(|rung| (rung.band_low, rung.band_high, rung.sample))
+                .unwrap()
+        };
+        assert_eq!(rung(Key::Play), (3095, 3734, 3414));
+        assert_eq!(rung(Key::Delete), (2635, 3094, 2864));
+        assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
+        assert_eq!(rung(Key::Menu), (0, 961, 480));
+    }
+
+    #[test]
     fn xh2_ladders_become_the_ladder_wiring() {
         let options = ladders(&ResolvedConfiguration::bundled("xh2-530").unwrap())
             .unwrap()
