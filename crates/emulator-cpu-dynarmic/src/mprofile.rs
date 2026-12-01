@@ -586,7 +586,7 @@ impl Core {
                 recheck = true;
                 continue;
             }
-            self.shared.flush_changed_code(false, 0);
+            self.shared.flush_changed_code(false);
             if !single_entry {
                 self.shared.thumb_transfer_rejected.set(false);
                 self.shared.transfer.set(None);
