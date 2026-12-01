@@ -34,7 +34,12 @@
     "./emulator/node": {
       "types": "./dist/emulator/node.d.mts",
       "import": "./dist/emulator/node.mjs"
-    }
+    },
+    "./wasm": "./pkg/fujimod_bg.wasm",
+    "./emulator/runtime": "./dist/emulator/camera.mjs",
+    "./emulator/wasm": "./dist/emulator/camera.wasm",
+    "./simulation/webgl2/wasm": "./pkg/simulation/webgl2/fujimod_simulation_bg.wasm",
+    "./simulation/webgpu/wasm": "./pkg/simulation/webgpu/fujimod_simulation_bg.wasm"
   },
   "scripts": {
     "build": "node scripts/build.ts && tsc && tsc -p tsconfig.emulator.json",
