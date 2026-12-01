@@ -4,6 +4,7 @@ use crate::{graph::ProcessorStart, xpp};
 use fujimod_catalog_configuration::{RunEngine, RunInputs};
 use fujimod_catalog_controls::facts::ConfigurationLocation;
 use fujimod_catalog_resolution::ResolvedConfiguration;
+use fujimod_catalog_wiring::DialCounter;
 use fujimod_emulator::board::bus::Mode;
 use fujimod_emulator_controls::Calibration;
 use fujimod_emulator_cpu::Register;
@@ -374,10 +375,17 @@ impl Board {
                 )?;
                 self.adc_input(key.channel, if pressed { down } else { up })
             }
-            // One firmware step is one edge, as the X-T3 discovery inputs declare.
-            KeyWire::Dial(step) if pressed => {
-                self.turn_dial(step.channel, i32::from(step.direction))
-            }
+            KeyWire::Dial(step) if pressed => match &step.counter {
+                // One firmware step is one edge, as the X-T3 discovery inputs declare.
+                DialCounter::Countdown(channel) => {
+                    self.turn_dial(*channel, i32::from(step.direction))
+                }
+                // One firmware step is one full Gray cycle, as the X-T20 body's
+                // encoder limits record; edges per physical detent are unmeasured.
+                DialCounter::Encoder(name) => match self {
+                    Self::Shared(session) => session.rotate(name, i32::from(step.direction)),
+                },
+            },
             KeyWire::Dial(_) => Ok(()),
         }
     }

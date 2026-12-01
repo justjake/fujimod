@@ -1048,19 +1048,30 @@ pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<An
     }))
 }
 
-/// One step of a command dial whose count input is a countdown-timer channel.
+/// One step of a command dial.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DialStep {
     /// The physical control id, which also names the dial on the board.
     pub control: String,
-    /// The countdown-timer channel the dial's quadrature phases drive.
-    pub channel: u8,
+    /// What counts the dial's quadrature phases.
+    pub counter: DialCounter,
     /// 1 for the dial's increase step, -1 for its decrease step.
     pub direction: i8,
 }
 
+/// What counts a command dial's quadrature phases.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum DialCounter {
+    /// A countdown-timer channel the phases drive.
+    Countdown(u8),
+    /// The firmware polls the two GPIO pads of this body connection, and the
+    /// board names the dial's encoder after it.
+    Encoder(String),
+}
+
 /// The dial step a debug key name stands for, when the key is the increase or
-/// decrease step of a stepped dial wired to one countdown-timer channel.
+/// decrease step of a stepped dial wired to one countdown-timer channel or,
+/// failing that, to one connection of exactly two GPIO pads.
 pub fn dial_step(selection: &ResolvedSelection, name: &str) -> Result<Option<DialStep>, String> {
     let Some(physical) = selection.physical_controls.as_ref() else {
         return Ok(None);
@@ -1085,7 +1096,7 @@ pub fn dial_step(selection: &ResolvedSelection, name: &str) -> Result<Option<Dia
         } else {
             continue;
         };
-        let mut channels = control
+        let wires: Vec<_> = control
             .connection_ids
             .iter()
             .filter_map(|connection| {
@@ -1095,24 +1106,49 @@ pub fn dial_step(selection: &ResolvedSelection, name: &str) -> Result<Option<Dia
                     .iter()
                     .find(|wire| &wire.id == connection)
             })
+            .collect();
+        let mut channels = wires
+            .iter()
             .flat_map(|wire| &wire.signals)
             .filter_map(|signal| match signal {
                 ConnectionSignal::CountdownTimer { channel, .. } => Some(*channel),
                 _ => None,
             });
-        return match (channels.next(), channels.next()) {
-            (Some(channel), None) => Ok(Some(DialStep {
-                control: id.clone(),
-                channel,
-                direction,
-            })),
-            (None, _) => Err(format!(
-                "{name} steps {id}, whose body connections declare no countdown-timer channel"
-            )),
-            _ => Err(format!(
-                "{name} steps {id}, which drives several countdown-timer channels"
-            )),
+        let counter = match (channels.next(), channels.next()) {
+            (Some(channel), None) => DialCounter::Countdown(channel),
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "{name} steps {id}, which drives several countdown-timer channels"
+                ));
+            }
+            (None, _) => {
+                let mut encoders = wires.iter().filter(|wire| {
+                    wire.signals.len() == 2
+                        && wire
+                            .signals
+                            .iter()
+                            .all(|signal| matches!(signal, ConnectionSignal::Gpio { .. }))
+                });
+                match (encoders.next(), encoders.next()) {
+                    (Some(wire), None) => DialCounter::Encoder(wire.id.clone()),
+                    (None, _) => {
+                        return Err(format!(
+                            "{name} steps {id}, whose body connections declare no countdown-timer channel or two-pad encoder"
+                        ));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "{name} steps {id}, which is wired to several two-pad encoders"
+                        ));
+                    }
+                }
+            }
         };
+        return Ok(Some(DialStep {
+            control: id.clone(),
+            counter,
+            direction,
+        }));
     }
     Ok(None)
 }
@@ -1131,7 +1167,7 @@ mod tests {
         let expect = |control: &str, channel, direction| {
             Some(super::DialStep {
                 control: control.into(),
-                channel,
+                counter: super::DialCounter::Countdown(channel),
                 direction,
             })
         };
@@ -1159,10 +1195,69 @@ mod tests {
         let error = super::dial_step(&selection, "CMD_RIGHT").unwrap_err();
         assert_eq!(
             error,
-            "CMD_RIGHT steps rear_command_dial, whose body connections declare no countdown-timer channel"
+            "CMD_RIGHT steps rear_command_dial, whose body connections declare no countdown-timer channel or two-pad encoder"
         );
         // The other dial still resolves.
         assert!(super::dial_step(&selection, "CMD2_R").unwrap().is_some());
+    }
+
+    #[test]
+    fn xt20_command_dial_steps_resolve_to_their_gpio_encoders() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        let step = |name| super::dial_step(&selection, name).unwrap();
+        let expect = |control: &str, encoder: &str, direction| {
+            Some(super::DialStep {
+                control: control.into(),
+                counter: super::DialCounter::Encoder(encoder.into()),
+                direction,
+            })
+        };
+        assert_eq!(
+            step("CMD_RIGHT"),
+            expect("front_command_dial", "controls-encoder-front", 1)
+        );
+        assert_eq!(
+            step("CMD_LEFT"),
+            expect("front_command_dial", "controls-encoder-front", -1)
+        );
+        // The rear dial's push contact shares an ADC connection with other keys.
+        assert_eq!(
+            step("CMD2_R"),
+            expect("rear_command_dial", "controls-encoder-rear", 1)
+        );
+        assert_eq!(
+            step("CMD2_L"),
+            expect("rear_command_dial", "controls-encoder-rear", -1)
+        );
+    }
+
+    #[test]
+    fn xt20_playback_delete_view_and_shutter_keys_are_gpio_contacts() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        let contact = |name| super::digital_key(&selection, name).unwrap().unwrap();
+        for (name, port, pin) in [
+            ("K_PLAY", 11, 5),
+            ("DELETE", 0, 14),
+            ("VIEW", 0, 15),
+            ("S1", 0, 0),
+            ("S2", 0, 1),
+        ] {
+            assert_eq!(
+                contact(name),
+                super::DigitalKey {
+                    port,
+                    pin,
+                    active: false
+                },
+                "{name}"
+            );
+        }
     }
 
     #[test]
