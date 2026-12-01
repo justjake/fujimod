@@ -48,11 +48,24 @@ export function playbackScreen(o: {
   versions?: ShownVersions;
   /** VERSIONS on a frame; `show` shows one of them in single view. */
   openVersions?: (photo: Photo, show: (index: number) => void) => void;
+  /** THIS VERSION, the front dial's turn from THIS FRAME. */
+  versionScope?: (
+    photo: Photo,
+    index: number,
+    scope: { group: boolean; closeFrame: () => void; toGroup: () => void },
+  ) => void;
 }): Screen {
   const [version, setVersion] = createSignal(0);
   const engine = new PlaybackEngine(96, () => setVersion((v) => v + 1));
   engine.onNotice = o.screens.notify;
   engine.onEdit = o.edit;
+  if (o.versionScope)
+    engine.onVersionScope = (photo, index) =>
+      o.versionScope?.(photo, index, {
+        group: Boolean(engine.st.qGroup ?? engine.st.inGroup),
+        closeFrame: () => engine.press('back'),
+        toGroup: () => engine.press('fr'),
+      });
   engine.onVersions = (photo) => o.openVersions?.(photo, (i) => engine.showVersion(photo, i));
   const versions = o.versions;
   if (versions) {

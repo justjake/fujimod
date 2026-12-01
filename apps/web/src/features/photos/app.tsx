@@ -15,7 +15,7 @@ import { DEFAULT_ACCENTS, SWATCHES, THEMES, THEME_ORDER, type ThemeId } from '..
 import { editorScreen } from './edit/editor';
 import { createLibrary } from './edit/library';
 import { shownVersions } from './edit/shown';
-import { versionsScreen } from './edit/versions';
+import { versionSheet, versionsScreen } from './edit/versions';
 import { playbackScreen } from './playback/screen';
 import type { Photo } from './playback/types';
 
@@ -124,6 +124,17 @@ export function PhotosApp() {
       theme,
       edit: (photo) => screens.push(editor(screens, photo)),
       versions: shownVersions(library),
+      versionScope: (photo, index, scope) => {
+        const version = library.versions(photo)[index];
+        if (version)
+          screens.push(
+            versionSheet(
+              { screens, photo, library, edit: () => screens.push(editor(screens, photo)) },
+              version,
+              scope,
+            ),
+          );
+      },
       openVersions: (photo, show) =>
         screens.push(
           versionsScreen({

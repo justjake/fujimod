@@ -242,3 +242,44 @@ test('RECENT EDITS, beside ALL and PICKS, lists saved versions and opens one', (
     host.remove();
   }
 });
+
+test('Q in single view scopes VERSION, FRAME; the front dial turns between them', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PhotosApp />, host);
+  flush();
+  try {
+    press('q');
+    for (let i = 0; i < 4; i++) press('ArrowDown');
+    press('Enter');
+    press('ArrowRight');
+    press('q');
+    press('Enter');
+    press('p');
+
+    const titles = () =>
+      [...host.querySelectorAll('.k-sheet .k-title-text')].map((t) => t.textContent);
+    const scope = () => [...host.querySelectorAll('.k-sheet .k-scope')].at(-1)?.textContent ?? '';
+    press('q');
+    expect(titles()).toEqual(['THIS FRAME']);
+    expect(scope()).toContain('VERSION');
+    press(',');
+    expect(titles().at(-1)).toBe('THIS VERSION');
+    expect(host.textContent).toContain('MAKE COVER');
+    press('.');
+    expect(titles()).toEqual(['THIS FRAME']);
+
+    /* An action on the version closes both sheets. */
+    press(',');
+    [...host.querySelectorAll<HTMLElement>('.k-sheet .k-row')]
+      .find((el) => el.querySelector('.k-row-label')?.textContent === 'EDIT FROM THIS VERSION')
+      ?.click();
+    flush();
+    expect(host.querySelector('[data-testid="editor"]')).toBeTruthy();
+    press('p');
+    expect(titles()).toEqual([]);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});

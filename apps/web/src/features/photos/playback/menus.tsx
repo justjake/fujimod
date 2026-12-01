@@ -108,16 +108,18 @@ export function menuOver(engine: PlaybackEngine, view: ViewName): MenuOver | nul
       if (!p) return null;
       const group = st.qGroup ?? (st.qFrom !== 'lib' && st.inGroup ? st.inGroup : null);
       const title = p.type === 'movie' ? 'THIS CLIP' : 'THIS FRAME';
+      const versioned = engine.hasVersionScope(p);
+      const names = [...(versioned ? ['VERSION'] : []), 'FRAME', ...(group ? ['GROUP'] : [])];
       return {
         menu: {
           title,
           sections: sections(engine.qItems(p)),
-          scope: group ? { names: ['FRAME', 'GROUP'], index: 0, set: nothing } : undefined,
+          scope: names.length > 1 ? { names, index: versioned ? 1 : 0, set: nothing } : undefined,
         },
         focus: st.q,
         presentation: 'sheet',
         width: 440,
-        counter: !group,
+        counter: names.length === 1,
       };
     }
     case 'actions': {
@@ -287,8 +289,9 @@ export function MenuOverView(props: {
             send={props.send}
             tap={(id) => props.engine.chooseRow(indexOf(id))}
             tapScope={(index) => {
-              if (props.over.menu.scope && index !== props.over.menu.scope.index)
-                props.send('front+');
+              const scope = props.over.menu.scope;
+              if (scope && index !== scope.index)
+                props.send(index < scope.index ? 'front-' : 'front+');
             }}
             scrolled={scrolled}
           />

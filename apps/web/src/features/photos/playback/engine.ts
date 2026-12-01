@@ -239,8 +239,16 @@ export class PlaybackEngine {
   onEdit: ((photo: Photo) => void) | null = null;
   /** VERSIONS on a frame opens its versions view. */
   onVersions: ((photo: Photo) => void) | null = null;
+  /** The front dial on THIS FRAME, toward VERSION: the version shown. */
+  onVersionScope: ((photo: Photo, index: number) => void) | null = null;
   /** A shot's versions, when it has been edited. */
   versions: ShotVersions | null = null;
+
+  /** Whether Q on the frame has a VERSION scope: it has versions besides
+   * the one shown. */
+  hasVersionScope(p: Photo): boolean {
+    return p.type !== 'movie' && this.versionList(p).length > 1 && Boolean(this.onVersionScope);
+  }
   /** The version single view shows of each shot, until the front dial moves
    * it; the cover otherwise. */
   private shownVersion = new Map<Photo, number>();
@@ -3527,6 +3535,10 @@ export class PlaybackEngine {
       this.OPT.qStack === 'drawer'
         ? (this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
         : null;
+    if (this.hasVersionScope(p) && (k === 'fl' || (k === 'fr' && !grp))) {
+      this.onVersionScope?.(p, this.shownVersionOf(p));
+      return;
+    }
     if (grp && (k === 'fl' || k === 'fr')) {
       this.openActions(grp, from, p);
       this.st.qFrom = null;

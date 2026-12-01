@@ -88,6 +88,134 @@ function recipeScreen(screens: Screens, title: string, edit: Edit): Screen {
   });
 }
 
+/** What acting on one of a shot's versions needs. */
+export interface VersionContext {
+  screens: Screens;
+  photo: Photo;
+  library: Library;
+  /** Opens the editor on the shot. */
+  edit: () => void;
+  /** After a version is erased or its changes discarded. */
+  erased?: () => void;
+}
+
+function makeCover(c: VersionContext, v: Version) {
+  if (v.kind === 'unsaved') {
+    c.screens.notify('SAVE THIS VERSION TO MAKE IT THE COVER');
+    return;
+  }
+  c.library.setCover(c.photo, v.number);
+  c.screens.notify(`${versionName(v)} IS THE COVER`);
+}
+
+function erase(c: VersionContext, v: Version) {
+  const list = c.library.versions(c.photo);
+  c.screens.push(
+    questionScreen(c.screens, {
+      title: v.kind === 'unsaved' ? 'DISCARD CHANGES' : 'ERASE VERSION',
+      message:
+        v.kind === 'unsaved'
+          ? `${fno(c.photo)} · ${versionName(v)}\nGoes back to ${versionName(list[list.length - 2] ?? v)}.`
+          : `${fno(c.photo)} · ${versionName(v)}\nThe RAW and other versions stay.`,
+      answers: [
+        { label: 'CANCEL', run: () => {} },
+        {
+          label: v.kind === 'unsaved' ? 'DISCARD' : 'ERASE',
+          destroys: true,
+          run: () => {
+            if (v.kind === 'unsaved') c.library.change(c.photo, c.library.baseline(c.photo));
+            else c.library.erase(c.photo, v.number);
+            c.erased?.();
+          },
+        },
+      ],
+      safe: 0,
+    }),
+  );
+}
+
+/** Q on a version: THIS VERSION. In single view it is the first of Q's
+ * scopes, over THIS FRAME: turning the front dial toward FRAME (or GROUP)
+ * closes it, and an action closes both. */
+export function versionSheet(
+  c: VersionContext,
+  v: Version,
+  scope?: { group: boolean; closeFrame: () => void; toGroup: () => void },
+): Screen {
+  const { screens, photo, library } = c;
+  const close = () => {
+    screens.pop();
+    scope?.closeFrame();
+  };
+  const sheet = menuScreen({
+    screens,
+    presentation: 'sheet',
+    declare: () => ({
+      title: scope ? 'THIS VERSION' : `${fno(photo)} · ${versionName(v)}`,
+      scope: scope
+        ? {
+            names: ['VERSION', 'FRAME', ...(scope.group ? ['GROUP'] : [])],
+            index: 0,
+            set: (i) => {
+              if (i === 0) return;
+              screens.pop();
+              if (i === 2) scope.toGroup();
+            },
+          }
+        : undefined,
+      sections: [
+        {
+          title: scope ? versionName(v) : undefined,
+          items: [
+            {
+              term: 'action',
+              id: 'edit',
+              label: v.kind === 'unsaved' ? 'CONTINUE EDITING' : 'EDIT FROM THIS VERSION',
+              follows: 'opens',
+              run: () => {
+                close();
+                library.change(photo, v.edit);
+                c.edit();
+              },
+            },
+            {
+              term: 'action',
+              id: 'cover',
+              label: 'MAKE COVER',
+              follows: 'done',
+              disabled: v.kind === 'unsaved' || v.number === library.cover(photo).number,
+              run: () => {
+                close();
+                makeCover(c, v);
+              },
+            },
+            {
+              term: 'action',
+              id: 'recipe',
+              label: 'SHOW RECIPE',
+              follows: 'opens',
+              run: () => screens.push(recipeScreen(screens, versionName(v), v.edit)),
+            },
+            {
+              term: 'action',
+              id: 'erase',
+              label: v.kind === 'unsaved' ? 'DISCARD CHANGES' : 'ERASE VERSION',
+              follows: 'destroys',
+              disabled: v.kind === 'as-shot',
+              run: () => {
+                close();
+                erase(c, v);
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  /* As wide as THIS FRAME, which it scopes with. */
+  return { ...sheet, width: 440 };
+}
+
 export function versionsScreen(o: VersionsOptions): Screen {
   const { screens, photo, library } = o;
   const list = () => library.versions(photo);
@@ -101,94 +229,16 @@ export function versionsScreen(o: VersionsOptions): Screen {
   const current = (): Version | undefined => list()[Math.min(at(), list().length - 1)];
   const move = (by: number) => setAt((i) => Math.max(0, Math.min(list().length - 1, i + by)));
 
-  const makeCover = (v: Version) => {
-    if (v.kind === 'unsaved') {
-      screens.notify('SAVE THIS VERSION TO MAKE IT THE COVER');
-      return;
-    }
-    library.setCover(photo, v.number);
-    screens.notify(`${versionName(v)} IS THE COVER`);
+  const c: VersionContext = {
+    screens,
+    photo,
+    library,
+    edit: o.edit,
+    erased: () => {
+      if (list().length < 2) screens.pop();
+      else move(0);
+    },
   };
-
-  const erase = (v: Version) =>
-    screens.push(
-      questionScreen(screens, {
-        title: v.kind === 'unsaved' ? 'DISCARD CHANGES' : 'ERASE VERSION',
-        message:
-          v.kind === 'unsaved'
-            ? `${fno(photo)} · ${versionName(v)}\nGoes back to ${versionName(list()[list().length - 2] ?? v)}.`
-            : `${fno(photo)} · ${versionName(v)}\nThe RAW and other versions stay.`,
-        answers: [
-          { label: 'CANCEL', run: () => {} },
-          {
-            label: v.kind === 'unsaved' ? 'DISCARD' : 'ERASE',
-            destroys: true,
-            run: () => {
-              if (v.kind === 'unsaved') library.change(photo, library.baseline(photo));
-              else library.erase(photo, v.number);
-              if (list().length < 2) screens.pop();
-              else move(0);
-            },
-          },
-        ],
-        safe: 0,
-      }),
-    );
-
-  const actions = (v: Version): Screen =>
-    menuScreen({
-      screens,
-      presentation: 'sheet',
-      declare: () => ({
-        title: `${fno(photo)} · ${versionName(v)}`,
-        sections: [
-          {
-            items: [
-              {
-                term: 'action',
-                id: 'edit',
-                label: v.kind === 'unsaved' ? 'CONTINUE EDITING' : 'EDIT FROM THIS VERSION',
-                follows: 'opens',
-                run: () => {
-                  screens.pop();
-                  library.change(photo, v.edit);
-                  o.edit();
-                },
-              },
-              {
-                term: 'action',
-                id: 'cover',
-                label: 'MAKE COVER',
-                follows: 'done',
-                disabled: v.kind === 'unsaved' || v.number === cover(),
-                run: () => {
-                  screens.pop();
-                  makeCover(v);
-                },
-              },
-              {
-                term: 'action',
-                id: 'recipe',
-                label: 'SHOW RECIPE',
-                follows: 'opens',
-                run: () => screens.push(recipeScreen(screens, versionName(v), v.edit)),
-              },
-              {
-                term: 'action',
-                id: 'erase',
-                label: v.kind === 'unsaved' ? 'DISCARD CHANGES' : 'ERASE VERSION',
-                follows: 'destroys',
-                disabled: v.kind === 'as-shot',
-                run: () => {
-                  screens.pop();
-                  erase(v);
-                },
-              },
-            ],
-          },
-        ],
-      }),
-    });
 
   const legend = (): Legend => [
     { cap: 'ok', label: 'SHOW' },
@@ -209,9 +259,9 @@ export function versionsScreen(o: VersionsOptions): Screen {
       else if (key === 'ok' && v) {
         screens.pop();
         o.show(at());
-      } else if (key === 'fn' && v) makeCover(v);
-      else if (key === 'q' && v) screens.push(actions(v));
-      else if (key === 'erase' && v && v.kind !== 'as-shot') erase(v);
+      } else if (key === 'fn' && v) makeCover(c, v);
+      else if (key === 'q' && v) screens.push(versionSheet(c, v));
+      else if (key === 'erase' && v && v.kind !== 'as-shot') erase(c, v);
       else return false;
       return true;
     },
