@@ -232,8 +232,9 @@
   color: var(--k-ink-muted);
 }
 
-/* GLASS: rows are cards inset from the column. */
+/* GLASS: rows are cards inset from the column, on the same 57 px pitch. */
 .k-theme-glass .k-row {
+  height: 53px;
   margin: 0 8px 4px;
   border-radius: var(--k-radius);
 }

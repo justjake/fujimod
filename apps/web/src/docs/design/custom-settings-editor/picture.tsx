@@ -1,5 +1,5 @@
 import PHOTO from '../../../engine/assets/default-scene.png';
-import { Show, createEffect, createSignal, onSettled } from 'solid-js';
+import { Show, createEffect, createSignal } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
 import {
@@ -19,6 +19,7 @@ import {
   mixMatrix,
   type Film,
   type RecipeValues,
+  type UnifiedState,
 } from './model';
 
 export interface Source {
@@ -29,11 +30,28 @@ export interface Source {
 
 export const DECODE = Array.from({ length: 256 }, (_, v) => decode(v / 255));
 
-const sources = new Map<number, Promise<Source>>();
+/** The picture the editor develops: a photo, and the part of it in view
+ * (zoomed in around x and y, or the whole frame). */
+export interface Shot {
+  photo: string;
+  zoom: number;
+  x: number;
+  y: number;
+}
 
-/** Crop 0 is live view; crop n is RAWS[n - 1]. */
-export function source(crop = 0): Promise<Source> {
-  const cached = sources.get(crop);
+/** What the editor shows: the frame it was opened on, a RAW frame of the
+ * sample scene, or live view. */
+export function shotOf(s: UnifiedState): Shot {
+  if (s.frame) return { photo: s.frame.photo, zoom: 1, x: 0.5, y: 0.5 };
+  const raw = s.mode === 'raw' ? RAWS[s.crop - 1] : undefined;
+  return raw ? { photo: PHOTO, zoom: raw.zoom, x: raw.x, y: raw.y } : { photo: PHOTO, zoom: 1, x: 0.5, y: 0.5 };
+}
+
+const sources = new Map<string, Promise<Source>>();
+
+export function source(shot: Shot): Promise<Source> {
+  const key = JSON.stringify(shot);
+  const cached = sources.get(key);
   if (cached) return cached;
   const promise = new Promise<Source>((resolve) => {
     const image = new Image();
@@ -43,12 +61,11 @@ export function source(crop = 0): Promise<Source> {
       canvas.height = H;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('No 2D context');
-      const raw = RAWS[crop - 1];
-      const scale = Math.max(W / image.width, H / image.height) * (raw?.zoom ?? 1);
+      const scale = Math.max(W / image.width, H / image.height) * shot.zoom;
       const w = image.width * scale;
       const h = image.height * scale;
-      const x = raw ? Math.min(0, Math.max(W - w, W / 2 - raw.x * w)) : (W - w) / 2;
-      const y = raw ? Math.min(0, Math.max(H - h, H / 2 - raw.y * h)) : (H - h) / 2;
+      const x = Math.min(0, Math.max(W - w, W / 2 - shot.x * w));
+      const y = Math.min(0, Math.max(H - h, H / 2 - shot.y * h));
       context.drawImage(image, x, y, w, h);
       const pixels = context.getImageData(0, 0, W, H).data;
       const histogram = Array.from({ length: 64 }, () => 0);
@@ -62,9 +79,9 @@ export function source(crop = 0): Promise<Source> {
       const peak = Math.max(1, ...histogram);
       resolve({ pixels, histogram: histogram.map((n) => Math.sqrt(n / peak)) });
     };
-    image.src = PHOTO;
+    image.src = shot.photo;
   });
-  sources.set(crop, promise);
+  sources.set(key, promise);
   return promise;
 }
 
@@ -247,21 +264,23 @@ function Canvas(props: {
   film: Film;
   recipe: RecipeValues;
   filmOnly: boolean;
-  crop: number;
+  shot: Shot;
   style?: JSX.CSSProperties;
 }) {
   let canvas: HTMLCanvasElement | undefined;
-  const [src, setSrc] = createSignal<{ crop: number; source: Source }>();
+  const [src, setSrc] = createSignal<{ shot: Shot; source: Source }>();
   let frame = 0;
   /* One output buffer for the canvas's life, and what was last developed into it: moving the
      focus or opening a section changes neither, and develops nothing. */
   let out: ImageData | undefined;
   let last: readonly unknown[] = [];
 
+  /* A new Shot with the same values is the same picture: nothing reloads. */
   createEffect(
-    () => props.crop,
-    (crop) => {
-      void source(crop).then((s) => setSrc({ crop, source: s }));
+    () => JSON.stringify(props.shot),
+    (key) => {
+      const shot = JSON.parse(key) as Shot;
+      void source(shot).then((s) => setSrc({ shot, source: s }));
     },
   );
 
@@ -299,19 +318,19 @@ export function Picture(props: {
   film: Film;
   recipe: RecipeValues;
   filmOnly: boolean;
-  crop: number;
+  shot: Shot;
   compare?: { film: Film; recipe: RecipeValues; split: number };
 }) {
   return (
     <>
-      <Canvas film={props.film} recipe={props.recipe} filmOnly={props.filmOnly} crop={props.crop} />
+      <Canvas film={props.film} recipe={props.recipe} filmOnly={props.filmOnly} shot={props.shot} />
       <Show when={props.compare}>
         {(c) => (
           <Canvas
             film={c().film}
             recipe={c().recipe}
             filmOnly={props.filmOnly}
-            crop={props.crop}
+            shot={props.shot}
             style={{ 'clip-path': `inset(0 0 0 ${c().split}px)` }}
           />
         )}
@@ -320,10 +339,14 @@ export function Picture(props: {
   );
 }
 
-export function useHistogram() {
+/** The input histogram of the whole frame the editor develops. */
+export function useHistogram(shot: () => Shot) {
   const [histogram, setHistogram] = createSignal<number[]>([]);
-  onSettled(() => {
-    void source().then((src) => setHistogram(src.histogram));
-  });
+  createEffect(
+    () => shot().photo,
+    (photo) => {
+      void source({ photo, zoom: 1, x: 0.5, y: 0.5 }).then((src) => setHistogram(src.histogram));
+    },
+  );
   return histogram;
 }

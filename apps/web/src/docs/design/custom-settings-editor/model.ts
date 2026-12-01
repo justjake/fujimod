@@ -1249,7 +1249,17 @@ export interface FilmSwitchModalState {
   focus: number;
 }
 
+/** The frame RAW CONVERSION opened the editor on: its file, its exposure,
+ * and its picture. The editor has no frame strip of its own then. */
+export interface OpenedFrame {
+  name: string;
+  info: string;
+  photo: string;
+}
+
 export interface UnifiedState {
+  /** Set when playback opened the editor on a frame. */
+  frame?: OpenedFrame;
   mode: 'live' | 'raw';
   /** Active RAW frame (1..RAWS.length) when mode === 'raw'. */
   crop: number;
@@ -1876,7 +1886,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
   const stops: FocusTarget[] = [];
   if (s.mode === 'raw') stops.push({ kind: 'header', section: 'raw' });
   if (s.mode === 'raw' && !s.collapsed.raw) {
-    for (const item of RAW_GRID.flat()) stops.push({ kind: 'raw', item });
+    for (const item of RAW_GRID.flat()) if (!(s.frame && item === 'strip')) stops.push({ kind: 'raw', item });
   }
   stops.push({ kind: 'header', section: 'recipe' });
   if (!s.collapsed.recipe) {
@@ -1955,7 +1965,7 @@ export function enterSection(s: UnifiedState, id: RailId): UnifiedState {
     return {
       ...s,
       collapsed: { ...s.collapsed, raw: false },
-      focus: { kind: 'raw', item: 'strip' },
+      focus: { kind: 'raw', item: s.frame ? 0 : 'strip' },
       scrollTo: undefined,
     };
   if (id === 'recipe')

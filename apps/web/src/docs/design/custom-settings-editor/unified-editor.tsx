@@ -116,7 +116,7 @@ import {
   SHIFT_HEIGHT,
   ShiftGrid,
 } from './overlays';
-import { Picture, useHistogram } from './picture';
+import { Picture, shotOf, useHistogram } from './picture';
 
 /* ---- Constants ------------------------------------------------------------------- */
 
@@ -941,10 +941,15 @@ function SettingRow(props: {
 
 /* ---- Main Unified Editor --------------------------------------------------------- */
 
-export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) => void }) {
+export function UnifiedEditor(props: {
+  s: UnifiedState;
+  set: (s: UnifiedState) => void;
+  /** PLAY when the editor was opened from playback: back to it. */
+  leave?: () => void;
+}) {
   const s = () => props.s;
   const update = (next: UnifiedState) => props.set(next);
-  const histogram = useHistogram();
+  const histogram = useHistogram(() => shotOf(s()));
 
   let scroller: HTMLDivElement | undefined;
   const sectionRefs: Partial<Record<RailId, HTMLElement>> = {};
@@ -1254,7 +1259,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           film={shown().film}
           recipe={shown().recipe}
           filmOnly={s().filmOnly}
-          crop={s().mode === 'raw' ? s().crop : 0}
+          shot={shotOf(s())}
           compare={compareTarget()}
         />
 
@@ -1294,7 +1299,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                 class="absolute"
                 style={{
                   left: `${PICTURE_LEFT + 8}px`,
-                  top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px`,
+                  top: `${s().mode === 'raw' && !s().frame ? RAW_STRIP_BAND + 6 : 10}px`,
                 }}
               >
                 <KeyHint glyph="A" label={s().slot} />
@@ -1302,7 +1307,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
               <div
                 class="absolute right-[10px]"
                 data-anchor="compare"
-                style={{ top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px` }}
+                style={{ top: `${s().mode === 'raw' && !s().frame ? RAW_STRIP_BAND + 6 : 10}px` }}
               >
                 <KeyHint
                   glyph="B"
@@ -1323,7 +1328,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
         </Show>
 
         {/* RAW frame strip over top of right picture */}
-        <Show when={s().mode === 'raw' && !s().picker && !s().wbShift.open}>
+        <Show when={s().mode === 'raw' && !s().frame && !s().picker && !s().wbShift.open}>
           <RawStrip s={s()} update={update} />
         </Show>
 
@@ -1464,15 +1469,17 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     >
                       <div class="flex min-w-0 grow flex-col gap-[2px]">
                         <span class="truncate text-[18px] leading-none font-semibold text-white">
-                          {RAWS[s().crop - 1].name}
+                          {(s().frame ?? RAWS[s().crop - 1]).name}
                         </span>
                         <span class="truncate text-[13px] leading-none text-white/60 tabular-nums">
-                          {RAWS[s().crop - 1].info}
+                          {(s().frame ?? RAWS[s().crop - 1]).info}
                         </span>
                       </div>
-                      <span class="shrink-0 text-[16px] leading-none text-white/70 tabular-nums">
-                        {s().crop}/{RAWS.length}
-                      </span>
+                      <Show when={!s().frame}>
+                        <span class="shrink-0 text-[16px] leading-none text-white/70 tabular-nums">
+                          {s().crop}/{RAWS.length}
+                        </span>
+                      </Show>
                     </div>
                     {/* The conversion's settings and actions, as a grid of menu rows: the arrows
                       move among them and OK opens a row's list. */}
@@ -1926,7 +1933,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
 
                     <Scope
                       film={shown().film}
-                      crop={s().mode === 'raw' ? s().crop : 0}
+                      shot={shotOf(s())}
                       chosen={s().primary}
                       choose={(primary) =>
                         update({ ...s(), primary, focus: { kind: 'film-mix', row: 0 } })
@@ -2123,7 +2130,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
             class="absolute flex flex-col items-start gap-[6px] px-[10px] py-[8px]"
             style={{
               left: `${PICTURE_LEFT + 10}px`,
-              top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px`,
+              top: `${s().mode === 'raw' && !s().frame ? RAW_STRIP_BAND + 6 : 10}px`,
               'max-width': `${W - PICTURE_LEFT - 20}px`,
             }}
           >
@@ -2196,9 +2203,9 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                 />
                 <KeyHint
                   glyph="▶"
-                  label={s().mode === 'raw' ? 'LIVE' : 'RAW'}
+                  label={s().frame ? 'PLAYBACK' : s().mode === 'raw' ? 'LIVE' : 'RAW'}
                   accent={s().mode === 'raw'}
-                  tap={() => update(press(s(), 'play'))}
+                  tap={() => (props.leave ? props.leave() : update(press(s(), 'play')))}
                 />
               </div>
             </Show>
