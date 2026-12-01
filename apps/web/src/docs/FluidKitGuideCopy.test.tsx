@@ -64,20 +64,22 @@ test('retains FAQ question labels as rendered headings', () => {
   );
 });
 
-test('renders the reference data embedded in the Liquid Blur guide', () => {
-  const section = (id: string) => mountMarkdown(
-    fluidKitGuideCopy.blur.sections.find((item) => item.id === id)!.content,
-  );
-  const variables = section('customize');
-  expect([...variables.querySelectorAll('table')].map((table) => table.tBodies[0]!.rows.length))
-    .toEqual([4, 10, 8]);
-  expect(variables.querySelector('tbody tr')?.textContent).toContain('--lb-transparency');
-  expect(variables.textContent).toContain('--lb-stretch-axis');
-  const accessibility = section('accessibility');
-  expect(accessibility.querySelector('code')?.textContent).toBe('data-lb-material="solid"');
-  expect(accessibility.textContent).toContain('Enter and Space press focused glass');
-  expect(section('classes').textContent).toContain('Lights up where it\'s pressed');
-  expect(section('groups').textContent).toContain('the glass follows it out and back, neck and all');
+test('documents the C fields, enums and defaults for native glass', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  window.history.pushState(null, '', `${fluidKitRoot}blur/`);
+  dispose = render(() => <FluidKitCompare />, host);
+  const customize = host.querySelector('#customize')!;
+  expect(customize.querySelector('pre code')?.textContent).toContain('FOCAL_FLUID_STRETCH_X');
+  expect(customize.textContent).toContain('.variants.transparency');
+  expect(customize.textContent).toContain('FOCAL_GLASS_BACKDROP');
+  expect(host.querySelector('#groups')?.textContent).toContain('FOCAL_FLUID_GROUP_MERGE');
+  expect(host.querySelector('#press')?.textContent).toContain('Focal_FluidPressStyle_defaults()');
+  for (const guide of fluidKitPages) {
+    for (const section of guide.sections) {
+      expect([section.content, section.upstreamContent].join(' ')).not.toMatch(/--(?:lb|fk)-[a-z]/);
+    }
+  }
 });
 
 test('renders the intro before unchanged sections and labels upstream and Focal copy', () => {

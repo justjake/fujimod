@@ -75,45 +75,33 @@ function introFromFrontmatter(source: string, slug: string): string {
   return markdownFromMdx(intro, slug);
 }
 
+// Native props, enums and initializers for these topics live in fluid-kit-pages.ts.
+// Keep upstream anchors and runnable example sources while presenting the C API.
+const nativeReference: Readonly<Record<string, readonly string[]>> = {
+  blur: ['classes', 'customize', 'colors', 'theming', 'press', 'groups', 'components'],
+  drag: ['examples'],
+  edge: ['examples', 'options', 'how'],
+  morph: ['top-layer'],
+  motion: ['start', 'css'],
+};
+
 function sectionsFromMdx(source: string, slug: string): GuideSection[] {
   const sections: GuideSection[] = [];
   const sectionPattern = /<Section\s+id="([^"]+)"\s+title="([^"]+)"([^>]*)>([\s\S]*?)<\/Section>/g;
   for (const match of source.matchAll(sectionPattern)) {
-    const content = markdownFromMdx(match[4] ?? '', slug);
+    const content = nativeReference[slug]?.includes(match[1]!) ? '' : markdownFromMdx(match[4] ?? '', slug);
     sections.push({ id: match[1]!, title: match[2]!, content });
   }
   return sections;
 }
 
-// These four widgets have reader-facing content of their own. Import their
-// literals and captions alongside the MDX that places them on the page.
-async function expandBlurReferences(source: string, upstreamRoot: string): Promise<string> {
-  const component = (name: string) =>
-    readFile(resolve(upstreamRoot, 'apps/docs/src/components/docs', name + '.astro'), 'utf8');
-  function data<T>(astro: string, variable: string): T {
-    const declaration = new RegExp('^const ' + variable + ' = (\\[[\\s\\S]*?^\\])(?: as const)?;', 'm');
-    const literal = declaration.exec(astro)?.[1];
-    assert.ok(literal, `Missing Fluid Kit ${variable} reference data`);
-    return JSON5.parse<T>(literal);
-  }
-  const [vars, a11y, classes, groups] = await Promise.all(
-    ['VarTable', 'A11yGrid', 'ClassTiles', 'GroupTiles'].map(component),
-  );
-  const variableGroups = data<{ group: string; items: [string, string, string][] }[]>(vars!, 'vars');
-  const variables = variableGroups.map(({ group, items }) => [
-    '### ' + group, '', '| Variable | Default | Description |', '| --- | --- | --- |',
-    ...items.map(([name, value, what]) => `| \`${name}\` | \`${value}\` | ${what} |`),
-  ].join('\n'));
-  const settings = data<[string, string, string][]>(a11y!, 'a11y');
-  const tiles = data<{ name: string; text: string }[]>(classes!, 'classes');
-  const captions = [...groups!.matchAll(/<div class="cell">\s*<b>([^<]+)<\/b>([\s\S]*?)<\/div>/g)];
-  assert.ok(captions.length, 'Missing group tile captions');
-  return source
-    .replace('<VarTable />', () => variables.join('\n\n'))
-    .replace('<A11yGrid />', () => settings.map(([, title, body]) => `**${title}.** ${body}`).join('\n\n'))
-    .replace('<ClassTiles />', () => tiles.map(({ name, text }) => `**\`${name}\`.** ${text}`).join('\n\n'))
-    .replace('<GroupTiles />', () => captions.map(([, title, body]) =>
-      `**${title}.** ${body!.trim().replace(/\s+/g, ' ')}`).join('\n\n'));
+async function expandAccessibilityGrid(source: string, upstreamRoot: string): Promise<string> {
+  const astro = await readFile(resolve(upstreamRoot, 'apps/docs/src/components/docs/A11yGrid.astro'), 'utf8');
+  const literal = /^const a11y = (\[[\s\S]*?^\]) as const;/m.exec(astro)?.[1];
+  assert.ok(literal, 'Missing Fluid Kit accessibility data');
+  const settings = JSON5.parse<[string, string, string][]>(literal);
+  return source.replace('<A11yGrid />', () =>
+    settings.map(([, title, body]) => `**${title}.** ${body}`).join('\n\n'));
 }
 
 type ExampleTab = { label: string; code: string };
@@ -156,7 +144,7 @@ async function main() {
   for (const slug of slugs) {
     const mdx = await readFile(resolve(upstreamRoot, `apps/docs/src/content/docs/${slug}.mdx`), 'utf8');
     examples[slug] = exampleSources(mdx);
-    const source = slug === 'blur' ? await expandBlurReferences(mdx, upstreamRoot) : mdx;
+    const source = slug === 'blur' ? await expandAccessibilityGrid(mdx, upstreamRoot) : mdx;
     guides[slug] = { intro: introFromFrontmatter(source, slug), sections: sectionsFromMdx(source, slug) };
   }
 
@@ -206,10 +194,13 @@ async function main() {
         assert.ok(rendered, `${slug} is missing upstream section ${section.id}`);
         assert.ok(rendered.title === section.title, `${slug} section title differs for ${section.id}`);
         assert.equal(rendered.upstreamContent, section.content, `${slug} narrative differs for ${section.id}`);
+        if (nativeReference[slug]?.includes(section.id)) {
+          assert.ok(rendered.content, `${slug}/${section.id} is missing its C reference`);
+        }
         verifiedSections++;
       }
     }
-    console.log(`Verified ${slugs.length} introductions and ${verifiedSections} section narratives against ${sourceRevision}.`);
+    console.log(`Verified ${slugs.length} introductions and ${verifiedSections} sections against ${sourceRevision}.`);
   } else {
     await writeFile(resolve(outputPath), generated);
     console.log(`Imported narrative for ${slugs.length} guides into ${outputPath}.`);

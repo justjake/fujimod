@@ -77,31 +77,22 @@ The upstream web package has optional press and group scripts. Focal handles tho
         title: 'Classes',
         tiles: true,
         content: `
-In Focal, \`FOCAL_FLUID_GLASS\` provides the material that upstream calls \`lb\`. Set the fields in \`Focal_FluidGlassProps.variants\` to combine its variants.
-
-| Upstream class | Focal |
-| --- | --- |
-| \`lb-clear\`, \`lb-tinted\`, \`lb-lens\` | \`clear\`, \`tint\` and \`tint_color\`, \`lens\` |
-| \`lb-highlight\`, \`lb-swell\`, \`lb-stretch\` | \`highlight\`, \`swell\`, \`stretch\` |
-| \`lb-interactive\` | \`interactive\` enables all three press effects. |
-| \`lb-edge\`, \`lb-edge-x\` | Use [Scroll Edge](/docs/fluid-kit/edge/). |
-
-Set \`radius\` for a custom corner radius. The default is a capsule. Choose \`transparency\` and \`depth\` to adjust the material. Zero uses the default for either field. Use \`opaque\` for a solid fill or \`flat\` to remove depth. See the [Glass API](/docs/sdk/focal/components/fluid-glass/#api).
+Declare a pane with \`FOCAL_FLUID_GLASS\` or a labeled control with \`FOCAL_FLUID_GLASS_LABEL\`. Choose the appearance and press behavior in \`struct Focal_FluidGlassVariants\`. Enable several fields in the same initializer to combine effects.
 
 ### A lens while held
 
 Animate \`variants.lens\` from 0 to 1 to remove the blur. Animate \`variants.transparency\` at the same time and set \`variants.opaque\` at the solid endpoint. Hold or drag a [switch thumb](/docs/fluid-kit/drag/#drag-switch) to see it grow and become clear. Reduced transparency and increased contrast keep the thumb solid.
 `,
         examples: [
-          'lb',
-          'lb-clear',
-          'lb-tinted',
-          'lb-lens',
-          'lb-highlight',
-          'lb-swell',
-          'lb-stretch',
-          'lb-interactive',
-        ].map((name) => example(undefined, name, 'fluid-glass', name)),
+          ['FOCAL_FLUID_GLASS', 'lb'],
+          ['.variants.clear', 'lb-clear'],
+          ['.variants.tint', 'lb-tinted'],
+          ['.variants.lens', 'lb-lens'],
+          ['.variants.highlight', 'lb-highlight'],
+          ['.variants.swell', 'lb-swell'],
+          ['.variants.stretch', 'lb-stretch'],
+          ['.variants.interactive', 'lb-interactive'],
+        ].map(([field, preview]) => example(undefined, field, 'fluid-glass', preview)),
       },
       {
         id: 'layers',
@@ -129,8 +120,28 @@ Animate \`variants.lens\` from 0 to 1 to remove the blur. Animate \`variants.tra
       {
         id: 'customize',
         title: 'Customize',
-        content:
-          "Set `transparency` and `depth` in the pane's variants (each defaults to 0.5). Set `opaque` for zero transparency or `flat` for zero depth. Set `width` and `height` to size the pane, or leave either at zero to fit its content. A zero `radius` uses the capsule default. For a standalone pane, set `has_corners` and give `corners` in clockwise order from the top left. `padding`, `column`, and `gap` arrange the contents.",
+        content: `
+Pass these fields to \`FOCAL_FLUID_GLASS\`. On a \`FOCAL_FLUID_GLASS_LABEL\`, put the pane settings in \`.glass\`.
+
+| C field | Behavior |
+| --- | --- |
+| \`.variants.transparency\` | Defaults to 0.5. Increase toward 1 for clearer glass. Use \`.variants.opaque = 1\` for the solid endpoint. |
+| \`.variants.depth\` | Defaults to 0.5. Increase toward 1 for stronger volume and rims. Use \`.variants.flat = 1\` for the flat endpoint. |
+| \`.variants.lens\` | Ranges from 0 for the normal material blur to 1 for a clear lens. |
+| \`.variants.tint_color\` | Supplies a \`Clay_Color\` when \`.variants.tint = 1\`. |
+| \`.variants.stretch\` | Use \`FOCAL_FLUID_STRETCH_X\`, \`FOCAL_FLUID_STRETCH_Y\`, or \`FOCAL_FLUID_STRETCH_BOTH\` to select the drag axes. |
+| \`.dark\` | Selects the dark palette when set to 1. |
+| \`.radius\` | Zero uses the capsule shape. Set a radius in pixels, or set \`.has_corners = 1\` and supply four radii in \`.corners\`. |
+
+\`\`\`c
+FOCAL_FLUID_GLASS_LABEL(.label = "Select",
+    .glass = {.width = 176, .height = 48, .radius = 16,
+              .variants = {.transparency = 0.8f, .depth = 0.3f,
+                           .stretch = FOCAL_FLUID_STRETCH_X}});
+\`\`\`
+
+To disable an effect across a theme, set its bit in \`theme.material.disabled_glass_effects\`. The bits are \`FOCAL_GLASS_TRANSLUCENCY\`, \`FOCAL_GLASS_GLINT\`, \`FOCAL_GLASS_VOLUME\`, and \`FOCAL_GLASS_BACKDROP\`. Clear a bit to enable that effect again.
+`,
       },
       {
         id: 'colors',
@@ -142,7 +153,7 @@ Animate \`variants.lens\` from 0 to 1 to remove the blur. Animate \`variants.tra
         id: 'theming',
         title: 'Theming',
         content:
-          'Focal does not read a web `data-theme` attribute or system color scheme. The pane and group take an explicit `dark` value and resolve their material from it. Use `FOCAL_THEME(theme)` to scope the surrounding Focal component tree to the selected theme; keep the glass `dark` value consistent with that theme. Glass label text uses the material contrast color unless `label_color` is supplied. Call `Focal_Material_setGlassQuality` on the theme’s material. The value ranges from 0 to 1 and defaults to 1. Lower quality uses fewer blur samples and shading bands. Motion, geometry, and the effect switches are independent of this setting.',
+          'Use `FOCAL_THEME(theme)` to scope the theme to a component tree. Set `dark` on its glass panes and groups to choose their palette. Glass label text uses the material contrast color unless `label_color` is supplied. Call `Focal_Material_setGlassQuality` on the theme’s material. The value ranges from 0 to 1 and defaults to 1. Lower quality uses fewer blur samples and shading bands. Motion, geometry, and the effect switches are independent of this setting.',
       },
       {
         id: 'tailwind',
@@ -171,13 +182,13 @@ Animate \`variants.lens\` from 0 to 1 to remove the blur. Animate \`variants.tra
         id: 'press',
         title: 'Press effects',
         content:
-          'Set `variants.interactive` to enable highlight, swell, and stretch together. Use `highlight`, `swell`, and `stretch` to enable them individually. Set `stretch` to `FOCAL_FLUID_STRETCH_X` or `FOCAL_FLUID_STRETCH_Y` to constrain it to one axis.',
+          'Set `variants.interactive` to enable highlight, swell, and stretch together. Use `highlight`, `swell`, and `stretch` to enable them individually. Set `stretch` to `FOCAL_FLUID_STRETCH_X` or `FOCAL_FLUID_STRETCH_Y` to constrain it to one axis. When driving a press directly, `Focal_FluidPressStyle_defaults()` sets `swell` to 1.1 and `stretch` to 2.',
       },
       {
         id: 'groups',
         title: 'Glass groups',
         content:
-          'Glass Group shares one backdrop filter, fill, and rim across the merged outline. Use the merge distance to control when nearby panes join. In the playground examples, drag either drop or stretch a toolbar pane, then release to see it spring back. The animated Drops tile runs on its own when reduced motion is off.',
+          'Glass Group shares one backdrop filter, fill, and rim across the merged outline. Set `.merge` on `FOCAL_FLUID_GLASS_GROUP` to choose when nearby panes join. The default distance is `FOCAL_FLUID_GROUP_MERGE` (18 pixels). Set `no_merge` for zero merge distance. In the playground examples, drag either drop or stretch a toolbar pane, then release to see it spring back. The animated Drops tile runs on its own when reduced motion is off.',
         examples: [
           example('blur-dock', 'Group: split and dock', 'fluid-glass', 'group-split-and-dock'),
           example('blur-stretch', 'Group: stretch', 'fluid-glass', 'group-stretch'),
@@ -599,6 +610,8 @@ FOCAL_FLUID_DRAG("sheet", .snaps = snaps, .snap_count = 3, .initial = 1,
       {
         id: 'examples',
         title: 'Examples',
+        content:
+          'The switch and slider examples use `variants.lens` and `variants.transparency` to clear the thumb while held. Set `variants.stretch = FOCAL_FLUID_STRETCH_X` to keep the stretch along the track.',
         examples: [
           example('drag-snap', 'Snap points', 'fluid-drag', 'card-on-a-three-stop-rail'),
           example('drag-bounds', 'Bounds and rubber', 'fluid-drag', 'ball-in-a-frame'),
@@ -1066,7 +1079,7 @@ Focal's scroll view updates the fade from the same offset it uses for panning an
         id: 'start',
         title: 'Get started',
         content: `
-Include \`Motion.h\` for motion and transition values and \`Spring.h\` for spring configuration. The examples show how springs settle and how they compare with a sampled CSS easing.
+Include \`Motion.h\` for motion and transitions and \`Spring.h\` for the spring presets. For example, \`Focal_FluidSpring_named(FOCAL_FLUID_SPRING_SNAPPY)\` returns the spring used for list reordering.
 `,
       },
       {
@@ -1121,7 +1134,7 @@ Use \`to\` to start moving toward a target and \`retarget\` to update the target
         id: 'css',
         title: 'CSS',
         content: `
-The sampled easing in the comparison uses upstream's CSS curve. See the upstream guide for \`springCss()\`, easing variables, and \`fk-transition\` classes. [Upstream Motion guide](https://fluidkit.mogilnikov.dev/docs/motion/)
+The native comparison samples the same spring curve at successive times. Use \`Focal_FluidSpring_named(FOCAL_FLUID_SPRING_SNAPPY)\` for the preset. To change its duration, pass seconds to \`Focal_FluidSpring_tuned\`.
 `,
       },
       {
