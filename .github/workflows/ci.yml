@@ -40,23 +40,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: ${{ (inputs.merge || '') == '' && 1 || 0 }}
-          filter: ${{ (inputs.merge || '') != '' && 'blob:none' || '' }}
           persist-credentials: false
       - name: Merge onto main
         if: (inputs.merge || '') != ''
         env:
           MAIN: ${{ inputs.merge }}
-        # PR CI's merge, repeated here: the pull request's head checked out,
-        # main's head merged in, then submodules and Git LFS files brought to
-        # the merged tree. Inline, because the pull request's own checkout may
-        # predate any shared script.
+        # PR CI's merge, repeated here: the pull request's head checked out
+        # as usual (shallow, with its Git LFS files), the history the merge
+        # needs fetched without blobs, main's head merged in, then submodules
+        # and Git LFS files brought to the merged tree. Inline, because the
+        # pull request's own checkout may predate any shared script.
         run: &merge-onto-main |
-          git fetch --no-tags --filter=blob:none origin "$MAIN"
+          git fetch --no-tags --filter=blob:none --unshallow origin "$MAIN"
           git -c user.name='PR CI' -c user.email=pr-ci@invalid merge --no-edit --no-ff \
             -m "PR CI: merge main $MAIN" "$MAIN"
           if [ -d .git/modules ]; then git submodule update --init --recursive; fi
-          if git config --get filter.lfs.smudge > /dev/null; then git lfs pull; fi
+          if git config --get filter.lfs.smudge > /dev/null; then git lfs checkout; fi
           echo "Testing $(git rev-parse HEAD), main $MAIN merged in"
       - uses: ./.github/actions/setup
         with:
@@ -75,8 +74,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: ${{ (inputs.merge || '') == '' && 1 || 0 }}
-          filter: ${{ (inputs.merge || '') != '' && 'blob:none' || '' }}
           persist-credentials: false
           submodules: recursive
           lfs: true
@@ -107,8 +104,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: ${{ (inputs.merge || '') == '' && 1 || 0 }}
-          filter: ${{ (inputs.merge || '') != '' && 'blob:none' || '' }}
           persist-credentials: false
       - name: Merge onto main
         if: (inputs.merge || '') != ''
@@ -138,8 +133,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: ${{ (inputs.merge || '') == '' && 1 || 0 }}
-          filter: ${{ (inputs.merge || '') != '' && 'blob:none' || '' }}
           persist-credentials: false
           submodules: recursive
           lfs: true
@@ -165,8 +158,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: ${{ (inputs.merge || '') == '' && 1 || 0 }}
-          filter: ${{ (inputs.merge || '') != '' && 'blob:none' || '' }}
           persist-credentials: false
           submodules: recursive
           lfs: true
@@ -191,8 +182,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: ${{ (inputs.merge || '') == '' && 1 || 0 }}
-          filter: ${{ (inputs.merge || '') != '' && 'blob:none' || '' }}
           persist-credentials: false
           submodules: recursive
           lfs: true
@@ -218,8 +207,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: ${{ (inputs.merge || '') == '' && 1 || 0 }}
-          filter: ${{ (inputs.merge || '') != '' && 'blob:none' || '' }}
           persist-credentials: false
           submodules: recursive
           lfs: true
@@ -241,8 +228,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: ${{ (inputs.merge || '') == '' && 1 || 0 }}
-          filter: ${{ (inputs.merge || '') != '' && 'blob:none' || '' }}
           persist-credentials: false
           submodules: recursive
           lfs: true
@@ -262,8 +247,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: ${{ (inputs.merge || '') == '' && 1 || 0 }}
-          filter: ${{ (inputs.merge || '') != '' && 'blob:none' || '' }}
           lfs: true
           persist-credentials: false
       - name: Merge onto main
