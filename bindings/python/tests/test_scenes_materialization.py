@@ -40,6 +40,9 @@ def scene_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         scenes, "__file__", str(tmp_path / "bindings/python/python/fujimod/scenes.py")
     )
     monkeypatch.setattr(scenes, "_materialized", {})
+    builder = tmp_path / "scripts/assets/default-scene.ts"
+    builder.parent.mkdir(parents=True)
+    builder.touch()
     asset = tmp_path / "build/assets/default-scene.raf"
     asset.parent.mkdir(parents=True)
     return asset
@@ -106,3 +109,41 @@ def test_replacing_the_scene_inode_requires_materialization(
     assert len(calls) == 1
     assert scenes.default_scene_raf() == asset
     assert len(calls) == 1
+
+
+def test_installed_scene_is_used_without_node_or_reading_its_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = tmp_path / "site-packages/fujimod"
+    monkeypatch.setattr(scenes, "__file__", str(package / "scenes.py"))
+    asset = package / "assets/default-scene.raf"
+    asset.parent.mkdir(parents=True)
+    with asset.open("wb") as output:
+        output.truncate(scenes._DEFAULT_RAF_SIZE)
+
+    def unexpected(*args: object, **kwargs: object) -> None:
+        pytest.fail("Installed scene data must be reused without reading or rebuilding")
+
+    monkeypatch.setattr(Path, "read_bytes", unexpected)
+    monkeypatch.setattr(scenes.subprocess, "run", unexpected)
+    assert scenes.default_scene_raf() == asset
+    assert scenes.default_scene_raf() == asset
+
+
+@pytest.mark.parametrize("data", [None, b"short"])
+def test_missing_or_corrupt_installed_scene_does_not_try_node(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes | None
+) -> None:
+    package = tmp_path / "site-packages/fujimod"
+    monkeypatch.setattr(scenes, "__file__", str(package / "scenes.py"))
+    if data is not None:
+        asset = package / "assets/default-scene.raf"
+        asset.parent.mkdir(parents=True)
+        asset.write_bytes(data)
+
+    def unexpected(*args: object, **kwargs: object) -> None:
+        pytest.fail("An installed package must not invoke a source asset builder")
+
+    monkeypatch.setattr(scenes.subprocess, "run", unexpected)
+    with pytest.raises(ValueError, match="missing from|unexpected byte count"):
+        scenes.default_scene_raf()
