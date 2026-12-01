@@ -77,22 +77,22 @@ const server = createServer(async (req, res) => {
 });
 await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
 const base = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
-if (sdk) {
-  const checked = new Set<string>();
-  for (const component of sdk.components) {
-    for (const preview of component.previews) {
-      for (const asset of preview.assets) {
-        const path = `/${sdkDocsPath}/${component.slug}/${preview.slug}/${asset}`;
-        if (checked.has(path)) continue;
-        checked.add(path);
-        const response = await fetch(base + path, { method: 'HEAD' });
-        assert.equal(response.status, 200, `SDK preview asset: ${path}`);
-        assert.match(response.headers.get('content-type') ?? '', /^image\/webp\b/, path);
+try {
+  if (sdk) {
+    const checked = new Set<string>();
+    for (const component of sdk.components) {
+      for (const preview of component.previews) {
+        for (const asset of preview.assets) {
+          const path = `/${sdkDocsPath}/${component.slug}/${preview.slug}/${asset}`;
+          if (checked.has(path)) continue;
+          checked.add(path);
+          const response = await fetch(base + path, { method: 'HEAD' });
+          assert.equal(response.status, 200, `SDK preview asset: ${path}`);
+          assert.match(response.headers.get('content-type') ?? '', /^image\/webp\b/, path);
+        }
       }
     }
   }
-}
-try {
   for (const type of [chromium, webkit]) {
     const browser = await type.launch({ headless: true });
     try {
