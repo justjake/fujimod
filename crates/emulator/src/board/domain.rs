@@ -1,4 +1,6 @@
 //! A device domain serviced beside the shared board bus.
+mod messages;
+#[cfg(not(target_os = "emscripten"))]
 pub(super) mod worker;
 
 use super::Services;
@@ -94,22 +96,22 @@ impl Remote {
         }
     }
 
-    fn request(&mut self, request: worker::Request) -> Result<worker::Reply, String> {
+    fn request(&mut self, request: messages::Request) -> Result<messages::Reply, String> {
         let reply = self.channel.request(Box::new(request))?;
         reply
-            .downcast::<worker::Reply>()
+            .downcast::<messages::Reply>()
             .map(|reply| *reply)
             .map_err(|_| "unexpected device domain reply".into())
     }
 
     /// Ask the processor thread for the device list.
     fn take(&self) -> Result<Domain, String> {
-        let reply = self.channel.request(Box::new(worker::Request::Detach))?;
+        let reply = self.channel.request(Box::new(messages::Request::Detach))?;
         match *reply
-            .downcast::<worker::Reply>()
+            .downcast::<messages::Reply>()
             .map_err(|_| "unexpected device domain reply")?
         {
-            worker::Reply::Domain(domain) => domain
+            messages::Reply::Domain(domain) => domain
                 .downcast::<Domain>()
                 .map(|domain| *domain)
                 .map_err(|_| "unexpected device domain attachment".into()),
@@ -119,14 +121,14 @@ impl Remote {
 
     /// Hand the device list back.
     fn give(&self, domain: Domain) -> Result<(), String> {
-        let reply = self.channel.request(Box::new(worker::Request::Attach(
+        let reply = self.channel.request(Box::new(messages::Request::Attach(
             Box::new(domain) as Box<dyn Any + Send>
         )))?;
         match *reply
-            .downcast::<worker::Reply>()
+            .downcast::<messages::Reply>()
             .map_err(|_| "unexpected device domain reply")?
         {
-            worker::Reply::Unit => Ok(()),
+            messages::Reply::Unit => Ok(()),
             _ => Err("device domain refused its devices".into()),
         }
     }
@@ -378,7 +380,7 @@ impl Service {
                 published_enabled,
             ),
             Self::Thread(remote) => {
-                let reply = remote.request(worker::Request::Access {
+                let reply = remote.request(messages::Request::Access {
                     at: side.board_clock(),
                     core,
                     pc,
@@ -388,7 +390,7 @@ impl Service {
                     published: published_enabled,
                 })?;
                 match reply {
-                    worker::Reply::Access(word, hit) => Ok((word, hit)),
+                    messages::Reply::Access(word, hit) => Ok((word, hit)),
                     _ => Err("device domain returned a non-access reply".into()),
                 }
             }
@@ -399,7 +401,7 @@ impl Service {
         match self {
             Self::Inline(domain) => domain.fire_due(side),
             Self::Thread(remote) => {
-                remote.request(worker::Request::FireDue {
+                remote.request(messages::Request::FireDue {
                     at: side.board_clock(),
                 })?;
                 Ok(())
@@ -486,7 +488,7 @@ impl Service {
         match self {
             Self::Inline(domain) => domain.wake_inbound(side, source),
             Self::Thread(remote) => {
-                remote.request(worker::Request::WakeInbound {
+                remote.request(messages::Request::WakeInbound {
                     at: side.board_clock(),
                     source,
                 })?;
@@ -602,11 +604,13 @@ impl Service {
         match self {
             Self::Inline(domain) => domain.bus_mut().left_out_reads(address, size, count),
             Self::Thread(remote) => {
-                let _ = remote.channel.notice(Box::new(worker::Notice::QuietReads {
-                    address,
-                    size,
-                    count,
-                }));
+                let _ = remote
+                    .channel
+                    .notice(Box::new(messages::Notice::QuietReads {
+                        address,
+                        size,
+                        count,
+                    }));
             }
         }
     }
@@ -1543,6 +1547,7 @@ impl Host for DomainServices<'_, '_> {
 mod tests {
     use super::*;
     use crate::board::bus::Mode;
+    #[cfg(not(target_os = "emscripten"))]
     use fujimod_emulator_cpu::domain::DomainService;
     use fujimod_emulator_devices::bus::FastReadWord;
     use fujimod_emulator_devices::graph::DeviceGraph;
@@ -1818,10 +1823,10 @@ mod tests {
 
     enum Call {
         Request(
-            worker::Request,
+            messages::Request,
             std::sync::mpsc::Sender<Result<Box<dyn Any + Send>, String>>,
         ),
-        Notice(worker::Notice),
+        Notice(messages::Notice),
         Report(std::sync::mpsc::Sender<fujimod_emulator_cpu::domain::DomainReport>),
     }
 
@@ -1830,7 +1835,7 @@ mod tests {
     impl Channel for Threaded {
         fn request(&self, request: Box<dyn Any + Send>) -> Result<Box<dyn Any + Send>, String> {
             let request = *request
-                .downcast::<worker::Request>()
+                .downcast::<messages::Request>()
                 .map_err(|_| "unexpected device domain request")?;
             let (reply, response) = std::sync::mpsc::channel();
             self.0
@@ -1843,7 +1848,7 @@ mod tests {
         }
         fn notice(&self, notice: Box<dyn Any + Send>) -> Result<(), String> {
             let notice = *notice
-                .downcast::<worker::Notice>()
+                .downcast::<messages::Notice>()
                 .map_err(|_| "unexpected device domain notice")?;
             self.0
                 .send(Call::Notice(notice))
@@ -1886,6 +1891,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "emscripten"))]
     #[test]
     fn a_domain_on_its_processor_thread_serves_accesses_and_reports_effects() {
         let seen = Arc::new(std::sync::Mutex::new(None));
