@@ -21,6 +21,7 @@ test('sends the current rate after iframe load and child readiness without remou
     width: 320,
     height: 240,
     page: '/preview.html',
+    assets: ['preview-initial.webp', 'preview-aurora.webp'],
   };
   const [speed, setSpeed] = createSignal<1 | 0.25 | 0.1>(0.25);
   const host = document.createElement('div');

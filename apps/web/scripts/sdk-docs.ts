@@ -42,7 +42,9 @@ export function parseSdkDocs(json: string): FocalSdkDocs {
         preview.page !== `/${sdkDocsPath}/${component.slug}/${preview.slug}/preview.html` ||
         !Array.isArray(preview.assets) ||
         preview.assets.length !== 2 ||
-        preview.assets.some((asset) => typeof asset !== 'string' || !backdropAssets.has(asset)) ||
+        preview.assets.some((asset: unknown) =>
+          typeof asset !== 'string' || !backdropAssets.has(asset),
+        ) ||
         new Set(preview.assets).size !== preview.assets.length ||
         (preview.photo !== undefined && typeof preview.photo !== 'boolean')
       )
