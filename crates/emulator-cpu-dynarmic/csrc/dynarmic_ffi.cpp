@@ -12,10 +12,24 @@
 #include <vector>
 #include <array>
 #include <cstring>
+#include <cstdlib>
 #include <atomic>
 #include <optional>
 #include <bit>
 #include <utility>
+#if defined(_WIN32)
+#    ifndef NOMINMAX
+#        define NOMINMAX
+#    endif
+#    include <windows.h>
+#else
+#    include <sys/mman.h>
+#    include <unistd.h>
+#    if defined(__APPLE__)
+#        include <mach/mach.h>
+#        include <mach/mach_vm.h>
+#    endif
+#endif
 
 using Dynarmic::ExclusiveMonitor;
 using namespace Dynarmic::A32;
@@ -269,6 +283,21 @@ struct DynarmicInstance {
     // Sorted A32 addresses whose entry the host observes: native blocks end
     // before them and exit there, so the host steps each one with its hooks.
     std::vector<std::uint32_t> watched_pcs;
+    void* fastmem_base = nullptr;
+    size_t fastmem_size = 0;
+
+    ~DynarmicInstance() {
+        jit.reset();
+        if (fastmem_base != nullptr) {
+#if defined(_WIN32)
+            VirtualFree(fastmem_base, 0, MEM_RELEASE);
+#else
+            munmap(fastmem_base, fastmem_size);
+#endif
+            fastmem_base = nullptr;
+            fastmem_size = 0;
+        }
+    }
 };
 
 std::uint64_t CP15Impl::WriteACTLR(void* user_arg, std::uint32_t val, std::uint32_t) {
@@ -333,7 +362,8 @@ extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t
 }
 
 constexpr uint32_t exit_before_instruction = 0x01000000;
-constexpr uint32_t max_block_instructions = 24;
+constexpr uint32_t max_thumb_block_instructions = 24;
+constexpr uint32_t max_arm_block_instructions = 128;
 
 #if defined(__aarch64__)
 std::optional<Dynarmic::IR::A32CountedShift> UserCallbacksImpl::MatchCountedShift(VAddr pc, uint32_t first) {
@@ -434,7 +464,7 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         // EXC_RETURN targets and failed Thumb exchanges never fetch code.
         if (!thumb || pc >= 0xffffffe0) return end_block();
         if (entry) compiled_thumb_access = false;
-        if (compiled_thumb_access || pc - start.PC() >= max_block_instructions * 2)
+        if (compiled_thumb_access || pc - start.PC() >= max_thumb_block_instructions * 2)
             return end_block();
         const VAddr aligned = pc & ~3u;
         if (const auto word = ReadCheckedCode(aligned)) {
@@ -561,7 +591,7 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         }
     }
     if (!entry) {
-        if (pc - start.PC() < max_block_instructions * 4) {
+        if (pc - start.PC() < max_arm_block_instructions * 4) {
             if (kind == 1) return consume_word();
 #if defined(__aarch64__)
             if (kind == 2 && !compiled_multiple_transfer
@@ -726,12 +756,30 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.only_detect_misalignment_via_page_table_on_page_boundary = true;
     conf.check_halt_on_memory_access = true;
     conf.optimizations = conf.optimizations & ~Dynarmic::OptimizationFlag::ReturnStackBuffer;
-#if !defined(__aarch64__)
-    conf.optimizations = conf.optimizations & ~Dynarmic::OptimizationFlag::FastDispatch;
-#endif
     conf.enable_cycle_counting = true;
     conf.check_cycle_budget = true;
     conf.guard_native_writes = true;
+    if (!thumb_only) {
+        const char* fastmem_env = std::getenv("FUJIMOD_DYNARMIC_FASTMEM");
+        const bool fastmem_enabled = !fastmem_env || std::strcmp(fastmem_env, "0") != 0;
+        constexpr size_t fastmem_bytes = size_t{1} << 32;
+        if (fastmem_enabled) {
+#if defined(_WIN32)
+            inst->fastmem_base = VirtualAlloc(nullptr, fastmem_bytes, MEM_RESERVE, PAGE_NOACCESS);
+#else
+            void* reserved = mmap(nullptr, fastmem_bytes, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (reserved != MAP_FAILED) {
+                inst->fastmem_base = reserved;
+            }
+#endif
+        }
+        if (inst->fastmem_base != nullptr) {
+            inst->fastmem_size = fastmem_bytes;
+            conf.fastmem_pointer = reinterpret_cast<uintptr_t>(inst->fastmem_base);
+            conf.fastmem_exclusive_access = false;
+            conf.recompile_on_fastmem_failure = true;
+        }
+    }
 #if defined(__aarch64__)
     // The worker serves Thumb callbacks at the recorded instruction position.
     conf.record_access_position = thumb_only;
@@ -838,6 +886,96 @@ uint8_t** dynarmic_data_pages(DynarmicInstance* inst) {
 
 const uint64_t** dynarmic_code_watch_pages(DynarmicInstance* inst) {
     return inst->code_watch_pages.get();
+}
+
+size_t dynarmic_fastmem_page_size(void) {
+#if defined(_WIN32)
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    return info.dwPageSize ? static_cast<size_t>(info.dwPageSize) : 4096;
+#else
+    long page_size = sysconf(_SC_PAGESIZE);
+    return page_size > 0 ? static_cast<size_t>(page_size) : 4096;
+#endif
+}
+
+static bool fastmem_range_valid(DynarmicInstance* inst, uint32_t guest_vaddr, size_t len) {
+    if (!inst || !inst->fastmem_base || len == 0) {
+        return false;
+    }
+    const size_t page_size = dynarmic_fastmem_page_size();
+    if ((guest_vaddr & (page_size - 1)) != 0 || (len & (page_size - 1)) != 0) {
+        return false;
+    }
+    return static_cast<uint64_t>(guest_vaddr) + len <= inst->fastmem_size;
+}
+
+bool dynarmic_fastmem_map(DynarmicInstance* inst, uint32_t guest_vaddr, void* host_ptr, size_t len, bool writable) {
+    if (!fastmem_range_valid(inst, guest_vaddr, len) || !host_ptr) {
+        return false;
+    }
+    const size_t page_size = dynarmic_fastmem_page_size();
+    if ((reinterpret_cast<uintptr_t>(host_ptr) & (page_size - 1)) != 0) {
+        return false;
+    }
+#if defined(__APPLE__)
+    mach_vm_address_t target = reinterpret_cast<mach_vm_address_t>(
+        static_cast<uint8_t*>(inst->fastmem_base) + guest_vaddr);
+    const mach_vm_address_t src = reinterpret_cast<mach_vm_address_t>(host_ptr);
+    vm_prot_t cur_prot = VM_PROT_NONE;
+    vm_prot_t max_prot = VM_PROT_NONE;
+    const kern_return_t kr = mach_vm_remap(
+        mach_task_self(),
+        &target,
+        len,
+        0,
+        VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
+        mach_task_self(),
+        src,
+        FALSE,
+        &cur_prot,
+        &max_prot,
+        VM_INHERIT_NONE);
+    if (kr != KERN_SUCCESS) {
+        return false;
+    }
+    if (writable && (max_prot & VM_PROT_WRITE) == 0) {
+        dynarmic_fastmem_unmap(inst, guest_vaddr, len);
+        return false;
+    }
+    if (mprotect(reinterpret_cast<void*>(target), len, PROT_READ | (writable ? PROT_WRITE : 0)) != 0) {
+        dynarmic_fastmem_unmap(inst, guest_vaddr, len);
+        return false;
+    }
+    return true;
+#else
+    (void)writable;
+    return false;
+#endif
+}
+
+void dynarmic_fastmem_protect(DynarmicInstance* inst, uint32_t guest_vaddr, size_t len, bool writable) {
+    if (!fastmem_range_valid(inst, guest_vaddr, len)) {
+        return;
+    }
+#if defined(__APPLE__)
+    void* target = static_cast<uint8_t*>(inst->fastmem_base) + guest_vaddr;
+    if (mprotect(target, len, PROT_READ | (writable ? PROT_WRITE : 0)) != 0) {
+        dynarmic_fastmem_unmap(inst, guest_vaddr, len);
+    }
+#else
+    (void)writable;
+#endif
+}
+
+void dynarmic_fastmem_unmap(DynarmicInstance* inst, uint32_t guest_vaddr, size_t len) {
+    if (!fastmem_range_valid(inst, guest_vaddr, len)) {
+        return;
+    }
+#if !defined(_WIN32)
+    void* target = static_cast<uint8_t*>(inst->fastmem_base) + guest_vaddr;
+    mmap(target, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+#endif
 }
 
 DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_t* executed) {

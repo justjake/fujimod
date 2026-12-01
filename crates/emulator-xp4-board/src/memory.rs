@@ -31,9 +31,14 @@ pub(super) fn allocate(regions: Vec<Region>, dram_size: usize) -> Result<Vec<Win
         {
             return Err("Invalid or overlapping ARM32 physical memory window".into());
         }
+        let data = if region.size.is_multiple_of(0x4000) {
+            Backing::aligned_zeros(region.size, 0x4000)?
+        } else {
+            Backing::zeros(region.size)
+        };
         windows.push(Window {
             base: region.base,
-            data: Backing::zeros(region.size),
+            data,
         });
     }
     Ok(windows)

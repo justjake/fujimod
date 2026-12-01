@@ -178,13 +178,17 @@ unsafe fn mprofile_observe(
     }
 }
 
+fn is_window_aprofile(model: Model) -> bool {
+    matches!(model, Model::ArmV8A | Model::CortexA7)
+}
+
 impl Board {
     pub(super) fn window_width(&self, state: &State, widths: WindowTicks) -> u64 {
         if widths.standard == widths.parked || state.parked_until_sgi.contains(&true) {
             return widths.standard;
         }
         let ap_processors = self.cpus.iter().enumerate().filter(|&(core, cpu)| {
-            cpu.model() == Model::ArmV8A && state.released[core] && !state.waiting[core]
+            is_window_aprofile(cpu.model()) && state.released[core] && !state.waiting[core]
         });
         if ap_processors.take(2).count() > 1 || state.software_interrupt_work().active() {
             return widths.standard;
@@ -445,7 +449,7 @@ impl Board {
             || state.bus.has_host_requests()
             || state.software_interrupt_work().active()
             || !self.cpus.iter().enumerate().any(|(core, cpu)| {
-                cpu.model() == Model::ArmV8A
+                is_window_aprofile(cpu.model())
                     && cpu.features().guest_clock
                     && !cpu.supports_instruction_grants()
                     && state.released[core]
@@ -492,7 +496,7 @@ impl Board {
         };
         let budget = clock.ratio.budget(start, 0, end)?;
         for (core, cpu) in self.cpus.iter().enumerate() {
-            if cpu.model() == Model::ArmV8A
+            if is_window_aprofile(cpu.model())
                 && cpu.features().guest_clock
                 && !cpu.supports_instruction_grants()
                 && state.released[core]
@@ -506,6 +510,7 @@ impl Board {
                     clock,
                     scale,
                     WindowRun::Independent,
+                    false,
                 )?;
             }
         }
@@ -520,10 +525,27 @@ impl Board {
         clock: Clock,
         native_time_scale: NonZeroU64,
         admission: WindowRun,
+        sole_processor: bool,
     ) -> Result<Option<RunToken>, String> {
         let cpu = &*self.cpus[core];
         if cpu.features().guest_clock {
             cpu.set_window_guest_clock(clock, native_time_scale)?;
+        }
+        if mprofile.is_none() && cpu.model() == Model::CortexA7 {
+            let (stable, anchor) = {
+                let state = self.state.borrow();
+                (
+                    state.entry_points[core].is_empty() && !state.memory.watching_writes(),
+                    cpu.supports_projected_device_reads()
+                        .then(|| state.device_read_anchor(core))
+                        .flatten(),
+                )
+            };
+            cpu.set_loop_window(stable)?;
+            cpu.set_window_sole_processor(sole_processor);
+            if cpu.supports_projected_device_reads() {
+                cpu.set_device_read_anchor(anchor);
+            }
         }
         let pc = scalar(cpu, Register::Pc)?;
         let request = Run {
@@ -663,7 +685,7 @@ impl Board {
             .cpus
             .iter()
             .zip(&completed)
-            .filter_map(|(cpu, done)| (!done && cpu.model() == Model::ArmV8A).then_some(cpu))
+            .filter_map(|(cpu, done)| (!done && is_window_aprofile(cpu.model())).then_some(cpu))
             .peekable();
         // Instruction-credit workers can grant exclusive execution briefly
         // during SGIs. Native HVF peers must stay concurrent so the next
@@ -679,7 +701,7 @@ impl Board {
             .cpus
             .iter()
             .zip(&completed)
-            .filter(|(cpu, done)| !**done && cpu.model() == Model::ArmV8A)
+            .filter(|(cpu, done)| !**done && is_window_aprofile(cpu.model()))
             .count();
         let coordinated =
             !restart && bounded == SoftwareInterruptWork::Multicast && native_peers > 1;
@@ -688,7 +710,7 @@ impl Board {
         if bounded == SoftwareInterruptWork::Multicast
             && self.cpus.iter().enumerate().any(|(core, cpu)| {
                 let state = self.state.borrow();
-                cpu.model() == Model::ArmV8A
+                is_window_aprofile(cpu.model())
                     && state.released[core]
                     && !state.waiting[core]
                     && state.parallel.as_ref().unwrap().room(core) == 0
@@ -696,7 +718,7 @@ impl Board {
         {
             start = None;
             for (cpu, done) in self.cpus.iter().zip(&mut completed) {
-                if cpu.model() == Model::ArmV8A {
+                if is_window_aprofile(cpu.model()) {
                     *done = true;
                 }
             }
@@ -773,7 +795,7 @@ impl Board {
                             if let Err(error) = result {
                                 failure.get_or_insert_with(|| error.to_string());
                             }
-                            if !stopping && cpu.model() == Model::ArmV8A {
+                            if !stopping && is_window_aprofile(cpu.model()) {
                                 boundary_change |=
                                     self.state.borrow().software_interrupt_work() != bounded;
                             }
@@ -800,6 +822,13 @@ impl Board {
                         }
                     }
                     let result = state.sync(cpu, core).and_then(|()| match result {
+                        Err(ExecutionError::InvalidInstruction(_))
+                            if cpu.model() == Model::CortexA7
+                                && fujimod_emulator_cpu::armv7a::enter_disabled_vfp(cpu)? =>
+                        {
+                            state.armv7a_entries[core].undefined += 1;
+                            Ok(())
+                        }
                         Ok(Exit::Stopped) => Ok(()),
                         Ok(Exit::MProfileExceptionReturn(target)) if contexts[core].is_some() => {
                             state.mprofile[core]
@@ -827,8 +856,10 @@ impl Board {
                     if let Err(error) = result {
                         failure.get_or_insert(error);
                     }
-                    if failure.is_none() && !stopping && cpu.model() == Model::ArmV8A {
-                        if let Err(error) = state.deliver_processor_security(cpu, core) {
+                    if failure.is_none() && !stopping && is_window_aprofile(cpu.model()) {
+                        if cpu.model() == Model::ArmV8A
+                            && let Err(error) = state.deliver_processor_security(cpu, core)
+                        {
                             failure = Some(error);
                         }
                         boundary_change |= state.software_interrupt_work() != bounded;
@@ -839,7 +870,7 @@ impl Board {
                     || failure.is_some()
                     || completed[core]
                     || start.as_ref().is_some_and(|start| start.closed())
-                        && cpu.model() == Model::ArmV8A
+                        && is_window_aprofile(cpu.model())
                 {
                     continue;
                 }
@@ -850,7 +881,7 @@ impl Board {
                     completed[core] = true;
                     continue;
                 }
-                let admission = if cpu.model() != Model::ArmV8A {
+                let admission = if !is_window_aprofile(cpu.model()) {
                     WindowRun::Independent
                 } else if let Some(turns) = &turns {
                     let grant = cpu
@@ -891,6 +922,7 @@ impl Board {
                     clock,
                     native_time_scale,
                     admission,
+                    sole_processor,
                 ) {
                     Ok(Some(token)) => {
                         *run = Some(token);
@@ -929,7 +961,7 @@ impl Board {
                 if let Some((core, _)) = unfinished.next()
                     && unfinished.next().is_none()
                     && runs[core].is_some()
-                    && self.cpus[core].model() == Model::ArmV8A
+                    && is_window_aprofile(self.cpus[core].model())
                 {
                     self.window_services.admit_clocked_polls(Some(core));
                     poll_admitted = true;

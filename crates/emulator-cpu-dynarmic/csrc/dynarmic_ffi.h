@@ -84,6 +84,10 @@ void dynarmic_read_snapshot(DynarmicInstance* inst, uint32_t* ext_regs, uint32_t
 void dynarmic_write_snapshot(DynarmicInstance* inst, const uint32_t* ext_regs, const uint32_t* cp15, const uint32_t* cache_ids);
 uint8_t** dynarmic_data_pages(DynarmicInstance* inst);
 const uint64_t** dynarmic_code_watch_pages(DynarmicInstance* inst);
+size_t dynarmic_fastmem_page_size(void);
+bool dynarmic_fastmem_map(DynarmicInstance* inst, uint32_t guest_vaddr, void* host_ptr, size_t len, bool writable);
+void dynarmic_fastmem_protect(DynarmicInstance* inst, uint32_t guest_vaddr, size_t len, bool writable);
+void dynarmic_fastmem_unmap(DynarmicInstance* inst, uint32_t guest_vaddr, size_t len);
 DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_t* executed);
 DynarmicExitReason dynarmic_step(DynarmicInstance* inst, uint64_t* executed);
 void dynarmic_abort_access(DynarmicInstance* inst);

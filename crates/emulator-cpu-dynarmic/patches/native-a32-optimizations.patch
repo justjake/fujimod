@@ -198,6 +198,24 @@ index 9fbcbaf7f75a1f95922a0d01644fb6c3a41c8431..5f8220b9f5f11561ed4cd43862dd55e6
      block_ranges.AddRange(range, descriptor);
  }
 
+diff --git a/src/dynarmic/backend/arm64/a32_address_space.h b/src/dynarmic/backend/arm64/a32_address_space.h
+--- a/src/dynarmic/backend/arm64/a32_address_space.h
++++ b/src/dynarmic/backend/arm64/a32_address_space.h
+@@ -28,6 +28,14 @@ protected:
+     void EmitPrelude();
+     EmitConfig GetEmitConfig() override;
+     void RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& block_info) override;
++    void OnInvalidateDescriptor(IR::LocationDescriptor descriptor) override {
++        const u64 bits = descriptor.Value();
++        const size_t index = ((bits ^ (bits >> 32)) >> 2) & (dispatch_entries - 1);
++        auto& cached = dispatch_cache[index];
++        if (cached.descriptor == bits) {
++            cached.entry = nullptr;
++        }
++    }
+ 
+     const A32::UserConfig conf;
+     BlockRangeInformation<u32> block_ranges;
 diff --git a/src/dynarmic/backend/arm64/a32_core.h b/src/dynarmic/backend/arm64/a32_core.h
 index 86f6f284d8847e1858d5ed75f9406c53e3705db2..85801d8826c0f3d9e76cfc6fb535d6daa7505eba 100644
 --- a/src/dynarmic/backend/arm64/a32_core.h
@@ -293,7 +311,15 @@ index 3bab07eaafc1496b03c723a772bdc00e8a24aabf..8fa9f87cdad61e51d7b567cc2e2372f5
  class AddressSpace {
  public:
      explicit AddressSpace(size_t code_cache_size);
-@@ -75,13 +93,13 @@ protected:
+@@ -66,6 +84,7 @@ protected:
+     void Link(const EmittedBlockInfo& block);
+     void LinkBlockLinks(const CodePtr entry_point, const CodePtr target_ptr, const std::vector<BlockRelocation>& block_relocations_list);
+     void RelinkForDescriptor(IR::LocationDescriptor target_descriptor, CodePtr target_ptr);
++    virtual void OnInvalidateDescriptor(IR::LocationDescriptor) {}
+ 
+     FakeCall FastmemCallback(u64 host_pc);
+ 
+@@ -75,13 +94,13 @@ protected:
 
      // A IR::LocationDescriptor will have one current CodePtr.
      // However, there can be multiple other CodePtrs which are older, previously invalidated blocks.
@@ -310,6 +336,17 @@ index 3bab07eaafc1496b03c723a772bdc00e8a24aabf..8fa9f87cdad61e51d7b567cc2e2372f5
 
      ExceptionHandler exception_handler;
      FastmemManager fastmem_manager;
+diff --git a/src/dynarmic/backend/arm64/address_space.cpp b/src/dynarmic/backend/arm64/address_space.cpp
+--- a/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/backend/arm64/address_space.cpp
+@@ -72,6 +72,7 @@ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDesc
+     UnprotectCodeMemory();
+ 
+     for (const auto& descriptor : descriptors) {
++        OnInvalidateDescriptor(descriptor);
+         const auto iter = block_entries.find(descriptor);
+         if (iter == block_entries.end()) {
+             continue;
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.cpp b/src/dynarmic/backend/arm64/emit_arm64.cpp
 index 904971ba..7722ad90 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64.cpp
@@ -766,6 +803,20 @@ index 0dd482d1..13465496 100644
  
      if (ctx.conf.page_table_watch_revision != 0) {
          const auto observed = GenSharedLabel();
+@@ -733,6 +733,13 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
+     RegAlloc::Realize(Xaddr, Rvalue);
+ 
+     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
++    if (ctx.conf.state_observe_stores_offset != 0) {
++        code.LDRB(Wscratch0, Xstate, ctx.conf.state_observe_stores_offset);
++        code.CBNZ(Wscratch0, *fallback);
++        code.LDR(Xscratch0, Xstate, ctx.conf.state_store_guard_offset);
++        code.LDRB(Wscratch0, Xscratch0);
++        code.CBNZ(Wscratch0, *fallback);
++    }
+ 
+     const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
+     const auto fastmem_location = EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
 diff --git a/src/dynarmic/backend/arm64/emit_context.h b/src/dynarmic/backend/arm64/emit_context.h
 index 6bfc6f3cae09dcc4e723be7bc1156115015159e3..d5898aa958ff867c957c9ac80d73733a3f261093 100644
 --- a/src/dynarmic/backend/arm64/emit_context.h

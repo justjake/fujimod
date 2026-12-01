@@ -135,6 +135,21 @@ unsafe extern "C" {
     );
     pub fn dynarmic_data_pages(inst: *mut DynarmicInstance) -> *mut *mut u8;
     pub fn dynarmic_code_watch_pages(inst: *mut DynarmicInstance) -> *mut *const u64;
+    pub fn dynarmic_fastmem_page_size() -> usize;
+    pub fn dynarmic_fastmem_map(
+        inst: *mut DynarmicInstance,
+        guest_vaddr: u32,
+        host_ptr: *mut c_void,
+        len: usize,
+        writable: bool,
+    ) -> bool;
+    pub fn dynarmic_fastmem_protect(
+        inst: *mut DynarmicInstance,
+        guest_vaddr: u32,
+        len: usize,
+        writable: bool,
+    );
+    pub fn dynarmic_fastmem_unmap(inst: *mut DynarmicInstance, guest_vaddr: u32, len: usize);
     pub fn dynarmic_run(
         inst: *mut DynarmicInstance,
         budget: u64,

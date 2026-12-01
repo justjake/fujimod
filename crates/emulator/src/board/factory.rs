@@ -467,6 +467,26 @@ impl Engines {
                     let tracker = ram.code_tracker.clone();
                     let domain = memory.shared().exclusive_domain();
                     let sole_code_translator = self.sole_code_translator;
+                    if model == Model::CortexA7 {
+                        let unreported_writes = !ram.all_code_writers_report;
+                        return Ok(Box::new(
+                            fujimod_emulator_cpu_unicorn::worker::spawn_external_window_aprofile_for_model(
+                                Model::CortexA7,
+                                memory.shared(),
+                                move |pins, pause| {
+                                    let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
+                                        model, tracker,
+                                    )?;
+                                    if unreported_writes {
+                                        cpu.enable_unreported_writes();
+                                    }
+                                    cpu.enable_parallel_ram(domain, false);
+                                    cpu.enable_window_worker(pins, pause);
+                                    Ok(Box::new(cpu))
+                                },
+                            )?,
+                        ));
+                    }
                     return Ok(Box::new(
                         fujimod_emulator_cpu_unicorn::worker::spawn_mprofile_backend(move || {
                             let cpu = fujimod_emulator_cpu_dynarmic::Core::new_with_code_tracker(
@@ -592,10 +612,10 @@ impl Engines {
 #[cfg(not(all(
     feature = "dynarmic",
     any(target_arch = "aarch64", target_arch = "x86_64"),
-    any(target_os = "linux", target_os = "macos")
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
 )))]
 fn dynarmic_unavailable() -> String {
-    "cpu_backend=dynarmic requires the Cargo dynarmic feature on x86-64 or ARM64 Linux or macOS"
+    "cpu_backend=dynarmic requires the Cargo dynarmic feature on x86-64 or ARM64 Linux, macOS, or Windows"
         .into()
 }
 
@@ -604,7 +624,7 @@ pub const fn dynarmic_available() -> bool {
     cfg!(all(
         feature = "dynarmic",
         any(target_arch = "aarch64", target_arch = "x86_64"),
-        any(target_os = "linux", target_os = "macos")
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))
 }
 
@@ -630,6 +650,7 @@ impl Graph {
             .iter()
             .all(|processor| match processor.model {
                 Model::ArmV8A => true,
+                Model::CortexA7 => processor.cpu_backend == RunCpuBackend::Dynarmic,
                 Model::CortexM4 => processor.cpu_backend == RunCpuBackend::Dynarmic,
                 _ => false,
             })
@@ -1034,7 +1055,7 @@ impl Graph {
             {
                 let events = std::sync::Arc::new(events);
                 for (core, cpu) in board.cpus.iter().enumerate() {
-                    if cpu.model() == Model::ArmV8A {
+                    if matches!(cpu.model(), Model::ArmV8A | Model::CortexA7) {
                         cpu.set_window_events(events.clone(), core)?;
                     }
                 }

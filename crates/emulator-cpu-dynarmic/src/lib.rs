@@ -1,7 +1,7 @@
 #![cfg(all(
     feature = "jit",
     any(target_arch = "aarch64", target_arch = "x86_64"),
-    any(target_os = "linux", target_os = "macos")
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 
 #[cfg(all(feature = "a64-system", target_arch = "aarch64"))]
@@ -473,6 +473,11 @@ struct CoreShared {
     direct_pages: Cell<*mut *mut u8>,
     direct_code_watches: Cell<*mut *const u64>,
     touched_pages: RefCell<Vec<u32>>,
+    fastmem_page_size: usize,
+    fastmem_allowed: Cell<bool>,
+    fastmem_populated: Cell<bool>,
+    fastmem_regions: RefCell<Vec<FastmemRegion>>,
+    fastmem_ro_pages: RefCell<BTreeSet<u32>>,
     observed_backings: RefCell<Vec<BackingObserver>>,
 
     native_pages: [[Cell<Option<NativePage>>; NATIVE_PAGES_PER_ACCESS]; 3],
@@ -487,6 +492,15 @@ struct TranslationContext {
     control: ffi::DynarmicMemoryControl,
     protection_regions: Option<rprofile::Regions>,
     vfp_enabled: bool,
+}
+
+#[derive(Clone, Copy)]
+struct FastmemRegion {
+    vaddr: u32,
+    backing_base: usize,
+    canonical_base: u64,
+    len: usize,
+    writable: bool,
 }
 
 fn contains(range: HookRange, address: u64) -> bool {
@@ -918,15 +932,22 @@ impl CoreShared {
                 self.clear_inline_page(slot);
             }
         }
+        self.protect_fastmem_backing(page);
     }
 
-    fn before_run(&self, inline_allowed: bool) {
+    fn before_run(&self, inline_allowed: bool, fastmem_allowed: bool) {
+        self.fastmem_allowed.set(fastmem_allowed);
         let revision = self.code_tracker.watch_revision();
         let changed = self.seen_watch_revision.replace(revision) != revision;
         if !inline_allowed {
-            self.clear_inline_pages();
+            self.clear_inline_table_only();
         } else if changed {
             self.revoke_inline_stores(|page| self.code_tracker.watched(page as *const u8));
+        }
+        if !fastmem_allowed {
+            self.clear_fastmem();
+        } else if !self.fastmem_populated.get() {
+            self.populate_fastmem();
         }
     }
 
@@ -1005,8 +1026,15 @@ impl CoreShared {
                     .map(|profile| profile.mpu.borrow().region_registers()),
                 vfp_enabled,
             };
-            if self.mmu_context.replace(Some(context)) != Some(context) {
-                self.clear_inline_pages();
+            let prev = self.mmu_context.replace(Some(context));
+            if prev != Some(context) {
+                let mmu_changed = prev.is_none_or(|old| {
+                    old.control != context.control
+                        || old.protection_regions != context.protection_regions
+                });
+                if mmu_changed {
+                    self.clear_inline_pages();
+                }
                 self.control_flushes.set(self.control_flushes.get() + 1);
                 let position = if cfg!(target_arch = "aarch64") {
                     let mut contexts = self.contexts.borrow_mut();
@@ -1049,7 +1077,11 @@ impl CoreShared {
         };
         if invalidated.is_some() {
             self.memory_flushes.set(self.memory_flushes.get() + 1);
-            self.clear_inline_pages();
+            if invalidated == Some(false) || !pages.is_empty() {
+                self.clear_inline_pages();
+            } else {
+                self.clear_inline_table_only();
+            }
         }
         if recycle_contexts || invalidated == Some(false) {
             self.mapping_changed();
@@ -1064,6 +1096,9 @@ impl CoreShared {
             for page in pages {
                 unsafe { ffi::dynarmic_invalidate_cache(self.inst.get(), page, 4096) };
             }
+        }
+        if self.fastmem_allowed.get() && !self.fastmem_populated.get() {
+            self.populate_fastmem();
         }
     }
 
@@ -1271,13 +1306,312 @@ impl CoreShared {
                 false
             }
         });
+        if !self.fastmem_regions.borrow().is_empty() && self.fastmem_page_size >= 4096 {
+            self.code_tracker
+                .watched_pages(|page| self.protect_fastmem_backing(page));
+            for region in self.fastmem_regions.borrow().iter() {
+                if !region.writable {
+                    continue;
+                }
+                let subpages = region.len / 4096;
+                for i in 0..subpages {
+                    let backing_page = region.backing_base + i * 4096;
+                    if watched(backing_page) {
+                        let slot_vaddr = region
+                            .vaddr
+                            .wrapping_add((i * 4096) as u32 & !(self.fastmem_page_size as u32 - 1));
+                        self.protect_fastmem_vaddr(slot_vaddr);
+                    }
+                }
+            }
+        }
     }
 
-    fn clear_inline_pages(&self) {
+    fn clear_inline_table_only(&self) {
         self.native_generation
             .set(self.native_generation.get().wrapping_add(1));
         for page in self.touched_pages.borrow_mut().drain(..) {
             self.clear_inline_page(page);
+        }
+    }
+
+    fn clear_fastmem(&self) {
+        for region in self.fastmem_regions.borrow_mut().drain(..) {
+            unsafe {
+                ffi::dynarmic_fastmem_unmap(self.inst.get(), region.vaddr, region.len);
+            }
+        }
+        self.fastmem_ro_pages.borrow_mut().clear();
+        self.fastmem_populated.set(false);
+    }
+
+    fn clear_inline_pages(&self) {
+        self.clear_inline_table_only();
+        self.clear_fastmem();
+    }
+
+    fn protect_fastmem_vaddr(&self, slot_vaddr: u32) {
+        if self.fastmem_page_size < 4096 {
+            return;
+        }
+        if self.fastmem_ro_pages.borrow_mut().insert(slot_vaddr) {
+            unsafe {
+                ffi::dynarmic_fastmem_protect(
+                    self.inst.get(),
+                    slot_vaddr,
+                    self.fastmem_page_size,
+                    false,
+                );
+            }
+        }
+    }
+
+    fn protect_fastmem_backing(&self, backing_page: usize) {
+        if self.fastmem_regions.borrow().is_empty() || self.fastmem_page_size < 4096 {
+            return;
+        }
+        let slot_mask = !(self.fastmem_page_size as u32 - 1);
+        let matches: Vec<u32> = self
+            .fastmem_regions
+            .borrow()
+            .iter()
+            .filter_map(|region| {
+                if region.writable
+                    && backing_page >= region.backing_base
+                    && backing_page < region.backing_base + region.len
+                {
+                    let offset = (backing_page - region.backing_base) as u32;
+                    Some(region.vaddr.wrapping_add(offset) & slot_mask)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for slot_vaddr in matches {
+            self.protect_fastmem_vaddr(slot_vaddr);
+        }
+    }
+
+    fn map_fastmem_region(&self, region: FastmemRegion) {
+        if region.len == 0 {
+            return;
+        }
+        let mapped = unsafe {
+            ffi::dynarmic_fastmem_map(
+                self.inst.get(),
+                region.vaddr,
+                region.backing_base as *mut c_void,
+                region.len,
+                region.writable,
+            )
+        };
+        if mapped {
+            self.fastmem_regions.borrow_mut().push(region);
+        }
+    }
+
+    fn populate_fastmem(&self) {
+        if self.fastmem_populated.get()
+            || self.thumb_only
+            || self.rprofile.is_some()
+            || self.fastmem_page_size < 4096
+            || !self.fastmem_page_size.is_power_of_two()
+            || !self.observed_backings.borrow().is_empty()
+        {
+            return;
+        }
+        self.fastmem_populated.set(true);
+        let slot_size = self.fastmem_page_size;
+        let control = self
+            .batch_memory_control
+            .get()
+            .unwrap_or_else(|| self.read_memory_control());
+        let parallel = self.parallel_ram.get();
+        let has_watch_set = self.window_write_pages.borrow().is_some();
+        let allow_writes = !self.thumb_observe_stores.get()
+            && (!parallel
+                || (!self.thumb_only && self.store_gate.borrow().is_some())
+                || has_watch_set);
+
+        let mut regions = Vec::new();
+        if control.sctlr & 1 == 0 {
+            let mappings = self.mappings.borrow();
+            for (&base, &mapping) in mappings.iter() {
+                if base > u64::from(u32::MAX) {
+                    break;
+                }
+                let Mapping::Backing {
+                    bytes,
+                    permissions,
+                    ptr,
+                    canonical_base,
+                } = mapping
+                else {
+                    continue;
+                };
+                if permissions & 1 == 0 || bytes < slot_size {
+                    continue;
+                }
+                let max_end = (u64::from(u32::MAX) + 1).min(base + bytes as u64);
+                let phys_end = mappings
+                    .range((std::ops::Bound::Excluded(base), std::ops::Bound::Excluded(max_end)))
+                    .next()
+                    .map_or(max_end, |(&other, _)| other);
+                let slot_mask = slot_size - 1;
+                let ptr_addr = ptr.addr().get();
+                if (base as usize & slot_mask) != (ptr_addr & slot_mask) {
+                    continue;
+                }
+                let align_up = (slot_size - (base as usize & slot_mask)) & slot_mask;
+                let start = base + align_up as u64;
+                if start >= phys_end {
+                    continue;
+                }
+                let len = ((phys_end - start) as usize) & !slot_mask;
+                if len == 0 {
+                    continue;
+                }
+                regions.push(FastmemRegion {
+                    vaddr: start as u32,
+                    backing_base: ptr_addr + align_up,
+                    canonical_base: canonical_base + align_up as u64,
+                    len,
+                    writable: allow_writes && (permissions & 2) != 0,
+                });
+            }
+        } else {
+            let mut pending: Option<FastmemRegion> = None;
+            for idx in 0..4096u32 {
+                let vaddr = idx << 20;
+                let mut descriptors = [None; 2];
+                let mut count = 0usize;
+                let Ok(Ok(physical)) =
+                    self.walk_native_page(vaddr, Access::Read, |pointer, value| {
+                        if count < 2 {
+                            descriptors[count] = Some((pointer, value));
+                            count += 1;
+                        }
+                    })
+                else {
+                    if let Some(region) = pending.take() {
+                        regions.push(region);
+                    }
+                    continue;
+                };
+                let [Some((l1_ptr, _)), None] = descriptors else {
+                    if let Some(region) = pending.take() {
+                        regions.push(region);
+                    }
+                    continue;
+                };
+                let mapped = self.mapping(physical, slot_size);
+                let Some((
+                    Mapping::Backing {
+                        bytes,
+                        permissions,
+                        ptr,
+                        canonical_base,
+                    },
+                    offset,
+                )) = mapped
+                else {
+                    if let Some(region) = pending.take() {
+                        regions.push(region);
+                    }
+                    continue;
+                };
+                let ptr_addr = ptr.addr().get();
+                if permissions & 1 == 0 || !(ptr_addr + offset).is_multiple_of(slot_size) {
+                    if let Some(region) = pending.take() {
+                        regions.push(region);
+                    }
+                    continue;
+                }
+                let mut avail = (bytes - offset).min(1 << 20);
+                if let Some((&other_base, _)) = self
+                    .mappings
+                    .borrow()
+                    .range((
+                        std::ops::Bound::Excluded(physical),
+                        std::ops::Bound::Excluded(physical + avail as u64),
+                    ))
+                    .next()
+                {
+                    avail = (other_base - physical) as usize;
+                }
+                avail &= !(slot_size - 1);
+                if avail == 0 {
+                    if let Some(region) = pending.take() {
+                        regions.push(region);
+                    }
+                    continue;
+                }
+                self.watch_code_backing(l1_ptr.cast());
+                let writable = allow_writes
+                    && (permissions & 2) != 0
+                    && self
+                        .walk_native_page(vaddr, Access::Write, |_, _| {})
+                        .is_ok_and(|result| result.is_ok());
+                let candidate = FastmemRegion {
+                    vaddr,
+                    backing_base: ptr_addr + offset,
+                    canonical_base: canonical_base + offset as u64,
+                    len: avail,
+                    writable,
+                };
+                if let Some(prev) = pending.as_mut()
+                    && prev.vaddr.wrapping_add(prev.len as u32) == candidate.vaddr
+                    && prev.backing_base + prev.len == candidate.backing_base
+                    && prev.canonical_base + prev.len as u64 == candidate.canonical_base
+                    && prev.writable == candidate.writable
+                    && candidate.len == (1 << 20)
+                {
+                    prev.len += candidate.len;
+                } else {
+                    if let Some(prev) = pending.replace(candidate) {
+                        regions.push(prev);
+                    }
+                    if candidate.len < (1 << 20)
+                        && let Some(prev) = pending.take()
+                    {
+                        regions.push(prev);
+                    }
+                }
+            }
+            if let Some(prev) = pending.take() {
+                regions.push(prev);
+            }
+        }
+
+        for region in regions {
+            self.map_fastmem_region(region);
+        }
+        if !self.fastmem_regions.borrow().is_empty() {
+            self.code_tracker
+                .watched_pages(|page| self.protect_fastmem_backing(page));
+            if parallel
+                && let Some(pages) = self.window_write_pages.borrow().clone()
+            {
+                let slot_mask = !(slot_size as u32 - 1);
+                let protect_vaddrs: Vec<u32> = {
+                    let mapped_regions = self.fastmem_regions.borrow();
+                    mapped_regions
+                        .iter()
+                        .filter(|r| r.writable)
+                        .flat_map(|r| {
+                            let start = r.canonical_base;
+                            let end = r.canonical_base + r.len as u64;
+                            let vaddr = r.vaddr;
+                            pages.range(start..end).map(move |&watch| {
+                                vaddr.wrapping_add((watch - start) as u32) & slot_mask
+                            })
+                        })
+                        .collect()
+                };
+                for slot_vaddr in protect_vaddrs {
+                    self.protect_fastmem_vaddr(slot_vaddr);
+                }
+            }
         }
     }
 
@@ -1359,6 +1693,7 @@ impl CoreShared {
 
     fn inline_writes_allowed(&self, backing_page: *mut u8, canonical: u64) -> bool {
         !self.parallel_ram.get()
+            || (!self.thumb_only && self.store_gate.borrow().is_some())
             || (backing_page.addr().is_multiple_of(4096)
                 && self.outside_write_watches(canonical, 4096))
     }
@@ -2134,6 +2469,9 @@ pub struct Core {
     banks: RefCell<status::Banks>,
     fpexc: Cell<u32>,
     mprofile: Box<Cell<mprofile::Registers>>,
+    window_pins: RefCell<Option<Arc<InterruptPins>>>,
+    window_pause: RefCell<Option<Arc<std::sync::atomic::AtomicU32>>>,
+    window_events: RefCell<Option<(Arc<events::WindowEvents>, usize)>>,
 }
 
 impl Core {
@@ -2154,11 +2492,23 @@ impl Core {
     /// watches. This core invalidates its own inline pages on registration.
     pub fn enable_parallel_ram(&self, domain: exclusive::Shared, sole_code_translator: bool) {
         self.shared.parallel_ram.set(true);
-        self.shared.parallel_domain.replace(Some(domain));
+        self.shared.parallel_domain.replace(Some(domain.clone()));
         self.shared.sole_code_translator.set(sole_code_translator);
+        if self.model == Model::CortexA7 {
+            let _ = self.gate_store_hooks(Some(domain));
+        }
         if cfg!(all(target_arch = "aarch64", target_os = "linux")) {
             unsafe { ffi::dynarmic_enable_thumb_access_fusion(self.inst) };
         }
+    }
+
+    pub fn enable_window_worker(
+        &self,
+        pins: Arc<InterruptPins>,
+        pause: Arc<std::sync::atomic::AtomicU32>,
+    ) {
+        self.window_pins.replace(Some(pins));
+        self.window_pause.replace(Some(pause));
     }
 
     pub fn new_with_code_tracker(model: Model, code_tracker: CodeTracker) -> Result<Self, String> {
@@ -2253,6 +2603,15 @@ impl Core {
             direct_pages: Cell::new(std::ptr::null_mut()),
             direct_code_watches: Cell::new(std::ptr::null_mut()),
             touched_pages: RefCell::new(Vec::with_capacity(16)),
+            fastmem_page_size: if thumb_only {
+                0
+            } else {
+                unsafe { ffi::dynarmic_fastmem_page_size() }
+            },
+            fastmem_allowed: Cell::new(false),
+            fastmem_populated: Cell::new(false),
+            fastmem_regions: RefCell::new(Vec::new()),
+            fastmem_ro_pages: RefCell::new(BTreeSet::new()),
             observed_backings: RefCell::new(Vec::new()),
 
             native_pages: Default::default(),
@@ -2333,6 +2692,9 @@ impl Core {
             banks: RefCell::new(status::Banks::default()),
             fpexc: Cell::new(0),
             mprofile,
+            window_pins: RefCell::new(None),
+            window_pause: RefCell::new(None),
+            window_events: RefCell::new(None),
         })
     }
 
@@ -2500,7 +2862,7 @@ impl Core {
         unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
         self.last_progress.set(self.last_progress.get() + 1);
 
-        if self.tightened.get() {
+        if self.tightened.get() || self.shared.parallel_ram.get() {
             self.shared.device_accessed.set(false);
         }
         true
@@ -2628,10 +2990,12 @@ impl Cpu for Core {
         &self,
         policy: fujimod_emulator_cpu::ExecutionPolicy,
     ) -> Result<(), String> {
-        if self.model == Model::CortexM4 || policy == fujimod_emulator_cpu::ExecutionPolicy::Exact {
+        if matches!(self.model, Model::CortexM4 | Model::CortexA7)
+            || policy == fujimod_emulator_cpu::ExecutionPolicy::Exact
+        {
             Ok(())
         } else {
-            Err("Dynarmic Cortex-A7 requires exact execution policy".into())
+            Err("Dynarmic requires exact execution policy".into())
         }
     }
 
@@ -2654,8 +3018,8 @@ impl Cpu for Core {
     }
 
     fn set_armv7a_owner_exclusives(&self, on: bool) -> Result<(), String> {
-        if on {
-            self.board_owns_instructions.set(true);
+        if on || self.model == Model::CortexA7 {
+            self.board_owns_instructions.set(on);
             Ok(())
         } else {
             Err("Dynarmic requires exact execution policy".into())
@@ -2669,7 +3033,7 @@ impl Cpu for Core {
     }
 
     fn gate_store_hooks(&self, domain: Option<exclusive::Shared>) -> Result<bool, String> {
-        if self.model != Model::CortexM4 {
+        if !matches!(self.model, Model::CortexM4 | Model::CortexA7) {
             return Ok(false);
         }
         let mut gate = self.shared.store_gate.borrow_mut();
@@ -2768,9 +3132,27 @@ impl Cpu for Core {
         }
     }
 
+    fn interrupt_pins(&self) -> Option<Arc<InterruptPins>> {
+        self.window_pins.borrow().clone()
+    }
+
+    fn set_window_events(
+        &self,
+        events: Arc<events::WindowEvents>,
+        core: usize,
+    ) -> Result<(), String> {
+        self.window_events.replace(Some((events, core)));
+        Ok(())
+    }
+
     fn set_interrupt(&self, line: Interrupt, asserted: bool) -> Result<(), String> {
         match line {
-            Interrupt::Irq => self.irq.set(asserted),
+            Interrupt::Irq => {
+                self.irq.set(asserted);
+                if let Some(pins) = &*self.window_pins.borrow() {
+                    pins.set(line, asserted);
+                }
+            }
             Interrupt::Fiq if asserted => return Err("Dynarmic prototype has no routed FIQ".into()),
             Interrupt::Fiq => (),
         }
@@ -3252,7 +3634,11 @@ impl Cpu for Core {
             return Err("nested Dynarmic execution is unsupported".into());
         }
         self.last_progress.set(0);
-        let stable = self.loops.stable.replace(false);
+        let stable = if self.shared.parallel_ram.get() {
+            self.loops.stable.get()
+        } else {
+            self.loops.stable.replace(false)
+        };
         if request.watchdog_us != 0 {
             return Err("Dynarmic does not support a host watchdog".into());
         }
@@ -3287,16 +3673,30 @@ impl Cpu for Core {
                 *installed = Some(pcs.clone());
             }
         }
-        let allow_batch = stable
-            && request.until.is_none()
+        let fastmem_allowed = request.until.is_none()
             && watched.is_some()
             && self.shared.fault_hooks.borrow().is_empty();
-        self.shared.before_run(allow_batch);
+        let allow_batch = stable && fastmem_allowed;
+        self.shared.before_run(allow_batch, fastmem_allowed);
         self.shared.refresh_exclusive_stores()?;
         let mut check_irq = true;
         let mut check_context = true;
         let mut replay = false;
         let status = loop {
+            if let Some(pins) = self.window_pins.borrow().as_ref() {
+                let (irq, _) = pins.levels();
+                if self.irq.replace(irq) != irq && irq {
+                    check_irq = true;
+                }
+            }
+            if self
+                .window_pause
+                .borrow()
+                .as_ref()
+                .is_some_and(|pause| pause.load(Ordering::Acquire) != 0)
+            {
+                break ffi::DynarmicExitReason::Stopped;
+            }
             if remaining() == 0 {
                 break ffi::DynarmicExitReason::Timeout;
             }
@@ -3416,8 +3816,9 @@ impl Cpu for Core {
             {
                 continue;
             }
-            if (self.shared.rprofile.is_some() || (allow_batch && remaining() > 1))
+            if ((self.shared.rprofile.is_some() || (allow_batch && remaining() > 1))
                 && self.board_owns_instructions.get()
+                || (!self.board_owns_instructions.get() && self.shared.parallel_ram.get()))
                 && armv7a::exclusive_instruction(word)
                 && let Some(context) = self.shared.exclusive.borrow().clone()
             {
@@ -3433,10 +3834,36 @@ impl Cpu for Core {
                     .set(self.shared.inlined_exclusives.get() + 1);
                 continue;
             }
-            if self.board_owns_instructions.get()
+            if self.shared.parallel_ram.get()
+                && self.shared.rprofile.is_none()
+                && matches!(word & 0x0fff_ffff, 0x0320_f002..=0x0320_f004)
+            {
+                unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
+                self.last_progress.set(self.last_progress.get() + 1);
+                if word >> 28 != 15 && !arm::condition_passes(word >> 28, cpsr) {
+                    continue;
+                }
+                match word & 0x0fff_ffff {
+                    0x0320_f002 => return Ok(Exit::Hint(Hint::WaitForEvent)),
+                    0x0320_f003 => return Ok(Exit::Hint(Hint::WaitForInterrupt)),
+                    0x0320_f004 => {
+                        if self
+                            .window_events
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|(ev, _)| ev.active() && ev.try_send(None))
+                        {
+                            continue;
+                        }
+                        return Ok(Exit::Hint(Hint::SendEvent));
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            if (self.board_owns_instructions.get() || self.shared.parallel_ram.get())
                 && self.shared.rprofile.is_none()
                 && ((armv7a::framework_instruction(word) && !armv7a::mpidr_read(word))
-                    || armv7a::exclusive_instruction(word))
+                    || (self.board_owns_instructions.get() && armv7a::exclusive_instruction(word)))
             {
                 return Ok(Exit::BeforeInstruction(word));
             }
@@ -3494,7 +3921,9 @@ impl Cpu for Core {
             let status = unsafe { ffi::dynarmic_step(self.inst, &mut executed) };
             self.shared.thumb_stepping.set(false);
 
-            if self.tightened.get() && self.shared.device_accessed.replace(false) {
+            if (self.tightened.get() || self.shared.parallel_ram.get())
+                && self.shared.device_accessed.replace(false)
+            {
                 // The device callback refreshed the board's deadline. The
                 // next observer entry checks the newly published IRQ pins.
                 check_irq = true;
@@ -3707,6 +4136,9 @@ impl Cpu for Core {
         } else if matches!(hook, Hook::Instruction { .. } | Hook::Memory { .. }) {
             self.shared.observers.borrow_mut().push((key, hook));
             self.shared.watched.replace(None);
+        } else if matches!(hook, Hook::Synchronization { .. }) && self.shared.parallel_ram.get() {
+            // Windowed workers pump synchronization barriers on the owner thread
+            // around MMIO callbacks and window boundaries.
         } else {
             return Err("Dynarmic does not support this CPU hook".into());
         }
@@ -4683,7 +5115,7 @@ mod tests {
         assert_eq!(writer.shared.inline_page(0x4000), second);
 
         reader.shared.watch_code_backing(first);
-        writer.shared.before_run(true);
+        writer.shared.before_run(true, true);
         assert_eq!(writer.shared.inline_page(0x4000), second);
         let watched = writer.shared.inline_page(0x3000);
         if cfg!(target_arch = "aarch64") {

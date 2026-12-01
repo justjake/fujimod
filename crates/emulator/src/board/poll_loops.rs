@@ -23,6 +23,13 @@
 //! All of this is host-only: the entry counts, the instants of device events
 //! and the processor state are those of executing every round.
 
+/// Saved register state at the end of a poll round (A64 or A32).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PollRegisters {
+    A64([u64; 33]),
+    A32([u64; 16]),
+}
+
 /// The last device read of a processor's run, as a poll loop candidate.
 #[derive(Clone, Copy)]
 pub(super) struct Poll {
@@ -34,8 +41,8 @@ pub(super) struct Poll {
     /// The value the read returned and the processor's entry count then.
     pub value: u64,
     pub instructions: u64,
-    /// X0-X30, SP and PSTATE at the last read that ended a round.
-    pub registers: Option<[u64; 33]>,
+    /// Architectural general registers, SP and PSTATE/CPSR at the last read.
+    pub registers: Option<PollRegisters>,
     /// The result of `round_is_pure` for a round length and a link register.
     pub proven: Option<(u64, u64, bool)>,
 }
