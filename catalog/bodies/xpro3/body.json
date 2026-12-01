@@ -5,10 +5,8 @@
   "soc_id": "xp4",
   "dram_bytes": 536870912,
   "hardware": {
-    "profiles": {
-      "xpro3-discovery": {
-        "dram_basis": "This discovery profile makes no independent DRAM capacity qualification; a run configuration may declare a software address-space bound."
-      }
+    "board": {
+      "dram_basis": "Installed DRAM capacity is not independently qualified; the X-Pro3 2.00 firmware record declares the software address-space bound used for discovery."
     }
   },
   "storage_slots": [
