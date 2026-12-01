@@ -99,7 +99,7 @@ try {
       const noJs = await browser.newContext({ javaScriptEnabled: false });
       for (const route of routes) {
         const page = await noJs.newPage();
-        assert.equal((await page.goto(base + route))?.status(), 200);
+        assert.equal((await page.goto(base + route))?.status(), 200, `Prerender route: ${route}`);
         const header = page.locator('.site-header');
         assert.equal(await header.count(), 1);
         if (route === fluidKitPlayground) {
