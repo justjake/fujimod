@@ -778,9 +778,16 @@ impl Board {
         self.devices = slots;
         Ok(())
     }
+    /// Browser CPUs serve the attached device domain inline.
+    #[cfg(target_os = "emscripten")]
+    pub fn adopt_domain_thread(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Move the device domain onto its processor's execution thread when that
     /// backend owns devices there. Boards whose processor cannot own a domain
     /// keep serving it from this thread.
+    #[cfg(not(target_os = "emscripten"))]
     pub fn adopt_domain_thread(&mut self) -> Result<(), String> {
         let Some(service) = self.state.borrow_mut().domain.take() else {
             return Ok(());
@@ -833,6 +840,7 @@ impl Board {
         Ok(())
     }
     /// The processor's mapped pages that physical domain windows own.
+    #[cfg(not(target_os = "emscripten"))]
     fn domain_windows(
         &self,
         core: usize,
