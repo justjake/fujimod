@@ -667,7 +667,14 @@ impl ImageInput {
     fn start_gated_frame(&mut self, before: [bool; 2], cx: &mut Cx<'_>) -> Result<(), String> {
         let after = self.clock_gates();
         let opened: Vec<usize> = (0..2).filter(|&i| after[i] && !before[i]).collect();
-        if opened.is_empty() || !self.uses_sensor_clock() || !self.gate_start_edges() {
+        // A gate opening beside an open one joins its running frame (X-E2S
+        // card 49: after the still's source-1 selection, opening source 0
+        // 1.3 ms later left the next edge 18.95 ms after the first).
+        if opened.is_empty()
+            || before.contains(&true)
+            || !self.uses_sensor_clock()
+            || !self.gate_start_edges()
+        {
             return Ok(());
         }
         let now = cx.now();

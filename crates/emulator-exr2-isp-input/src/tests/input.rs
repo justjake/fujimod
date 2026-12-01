@@ -544,6 +544,16 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     assert_eq!(h.irqs, [(1, 41)]);
     advance(&mut d, &mut h, 13);
     assert_eq!(h.irqs, [(1, 41), (1, 41), (0, 40)]);
+    // X-E2S card 49: opening source 0 beside the open source 1 joins its
+    // frame; the next edge stays one period after the source-1 selection.
+    let (mut d, mut h, _) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 5);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    advance(&mut d, &mut h, 12);
+    assert_eq!(h.irqs, [(1, 41)]);
+    advance(&mut d, &mut h, 13);
+    assert_eq!(h.irqs.iter().filter(|&&irq| irq == (1, 41)).count(), 2);
     // A mode that acquires sync starts no frame when the gate turns on.
     let (_, h, _) = input(vec![]);
     assert!(h.irqs.is_empty());
