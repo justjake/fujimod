@@ -55,6 +55,8 @@ struct State {
     phase_pending: [u32; 2],
     phase_period: u64,
     sensor_due: Option<u64>,
+    /// `sensor_due` ends a frame that a phase gate started.
+    gated_frame: bool,
     capture_ack: bool,
     capture_irq_sent: bool,
     raw3_ack: bool,
@@ -146,6 +148,7 @@ impl ImageInput {
                 phase_pending: [0; 2],
                 phase_period: 0,
                 sensor_due,
+                gated_frame: false,
                 capture_ack: false,
                 capture_irq_sent: false,
                 raw3_ack: false,
@@ -216,11 +219,19 @@ impl ImageInput {
         if period != self.state.phase_period {
             self.state.phase_due = [None; 2];
             self.state.phase_period = period;
+            // A frame started by a phase gate ends on its own schedule and the
+            // new period starts with the next one (X-E2S
+            // card 49: the still's raster changed from 18.95 ms to 82.8 ms
+            // frames 0.3 ms after the selection, and the next edge still came
+            // 18.95 ms after it).
+            let running = self.state.gated_frame && self.state.sensor_due.is_some_and(|t| t > now);
             if self.wiring.frame_period.is_some()
                 && self.options.sensor_period_ticks.is_some()
                 && period > 0
+                && !running
             {
                 self.state.sensor_due = Some(due(now, period)?);
+                self.state.gated_frame = false;
             }
         }
         if self.uses_sensor_clock() {
@@ -707,6 +718,7 @@ impl ImageInput {
         let period = self.phase_period()?;
         if period > 0 {
             self.state.sensor_due = Some(due(now, period)?);
+            self.state.gated_frame = true;
         }
         self.arm_comparators(now)
     }
@@ -981,6 +993,7 @@ impl ImageInput {
         if self.state.sensor_due.is_some_and(|t| now >= t) {
             let period = self.selected_period(self.options.sensor_period_ticks.unwrap())?;
             let old = self.state.sensor_due.unwrap();
+            self.state.gated_frame = false;
             self.state.sensor_due = Some(due(
                 old,
                 ((now - old) / period + 1)
@@ -1138,6 +1151,7 @@ impl Device for ImageInput {
             phase_pending,
             phase_period,
             sensor_due,
+            gated_frame,
             capture_ack,
             capture_irq_sent,
             raw3_ack,
@@ -1152,7 +1166,7 @@ impl Device for ImageInput {
         } = &self.state;
         let state = serde_json::json!({"r":r,"reset":reset,"command_due":command_due,"command_armed":command_armed,
             "raw_exposure":raw_exposure,"command_done":command_done,"command_bytes":fujimod_emulator_devices::state::bytes(command_bytes),"phases":phases,
-            "phase_due":phase_due,"phase_pending":phase_pending,"phase_period":phase_period,"sensor_due":sensor_due,"capture_ack":capture_ack,
+            "phase_due":phase_due,"phase_pending":phase_pending,"phase_period":phase_period,"sensor_due":sensor_due,"gated_frame":gated_frame,"capture_ack":capture_ack,
             "capture_irq_sent":capture_irq_sent,"raw3_ack":raw3_ack,"raw3_irq_sent":raw3_irq_sent,
             "readback_due":readback_due,"stop_due":stop_due,"dma":dma.fingerprint(),"raw3_dma":raw3_dma.fingerprint(),"raw_origins":raw_origins,"readout_edge":readout_edge,"comparator_due":comparator_due});
         let sensor = self.wiring.sensor.as_ref().map(|s| s.fingerprint());
