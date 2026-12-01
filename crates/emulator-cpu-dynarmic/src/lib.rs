@@ -5389,32 +5389,40 @@ mod tests {
         let cpu = Core::new(Model::CortexA7).unwrap();
         cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
         unsafe {
-            cpu.map_mmio(0x8000000, 4096, Mmio {
-                read,
-                write,
-                data: (&reads as *const RefCell<Vec<u32>>).cast_mut().cast(),
-            }).unwrap();
+            cpu.map_mmio(
+                0x8000000,
+                4096,
+                Mmio {
+                    read,
+                    write,
+                    data: (&reads as *const RefCell<Vec<u32>>).cast_mut().cast(),
+                },
+            )
+            .unwrap();
         }
         let code = [
             0xe5d1_0000u32, // ldrb r0, [r1]
-            0xe3a0_0000, // discard the result, but keep the device read
-            0xe1d1_00b0, // ldrh r0, [r1]
+            0xe3a0_0000,    // discard the result, but keep the device read
+            0xe1d1_00b0,    // ldrh r0, [r1]
             0xe3a0_0000,
             0xe591_0000, // ldr r0, [r1]
             0xe3a0_0000,
             0xeaff_fffe,
         ];
         for (index, word) in code.into_iter().enumerate() {
-            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes()).unwrap();
+            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
+                .unwrap();
         }
-        cpu.write_register(arm::CORE[1], &0x8000000u32.to_le_bytes()).unwrap();
+        cpu.write_register(arm::CORE[1], &0x8000000u32.to_le_bytes())
+            .unwrap();
         cpu.set_loop_window(true).unwrap();
         cpu.run(Run {
             begin: 0x1000,
             until: None,
             watchdog_us: 0,
             instructions: Some(6),
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(*reads.borrow(), [1, 2, 4]);
         assert_eq!(cpu.instruction_progress(), Some(6));
     }
