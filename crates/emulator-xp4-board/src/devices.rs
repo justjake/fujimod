@@ -20,6 +20,20 @@ impl SpiLink {
     }
 }
 impl serial_link::SerialPeer for SpiLink {
+    fn timed(&self) -> Result<bool, String> {
+        Ok(self.spi()?.dma_timed())
+    }
+    fn verify(&self, progress: serial_link::TransferProgress) -> Result<(), String> {
+        self.spi()?.dma_verify(
+            progress.start,
+            progress.end,
+            fujimod_emulator_xp4_io::spi::DmaProgress {
+                width: progress.width,
+                words: progress.words,
+                completed: progress.completed,
+            },
+        )
+    }
     fn requests(&self) -> Result<u32, String> {
         Ok(self.spi()?.dma_requests())
     }
