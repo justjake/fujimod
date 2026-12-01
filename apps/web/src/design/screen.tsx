@@ -141,7 +141,7 @@ export function CameraKeys<K extends string>(props: {
     return (
       <button
         type="button"
-        class="flex h-[52px] min-w-[52px] items-center justify-center rounded-[14px] bg-[#2c2c2e] px-[10px] text-[17px] font-semibold whitespace-nowrap text-white active:bg-[#48484a]"
+        class="flex h-[52px] min-w-[52px] items-center justify-center rounded-[14px] bg-[#2c2c2e] px-[10px] text-[17px] font-semibold whitespace-nowrap text-white active:bg-[#48484a] max-sm:h-[46px] max-sm:min-w-[44px] max-sm:overflow-hidden max-sm:rounded-[12px] max-sm:px-[2px] max-sm:text-center max-sm:text-[14px] max-sm:leading-[1.05] max-sm:whitespace-normal"
         style={PRESSED_NOT_READ}
         aria-label={entry.label}
         onContextMenu={(event) => event.preventDefault()}
@@ -177,18 +177,20 @@ export function CameraKeys<K extends string>(props: {
     null,
   ] satisfies (KeyButton<PadKey> | null)[] as (KeyButton<K> | null)[];
   return (
+    /* As on the camera's back: the pad on the right, under the thumb, and
+       the other keys beside it, so one hand reaches every key. */
     <div
-      class="mt-[12px] flex max-w-[720px] flex-wrap items-center justify-between gap-[14px]"
+      class="mt-[12px] flex max-w-[720px] items-center justify-between gap-[14px] max-sm:gap-[8px]"
       style={PRESSED_NOT_READ}
     >
-      <div class="grid grid-cols-3 gap-[6px]">
-        <For each={pad}>{(entry) => (entry ? button(entry) : <span />)}</For>
-      </div>
       <div
-        class="grid gap-[6px]"
-        style={{ 'grid-template-columns': `repeat(${props.columns ?? 2}, auto)` }}
+        class="grid min-w-0 flex-1 gap-[6px] max-sm:gap-[5px] sm:flex-none"
+        style={{ 'grid-template-columns': `repeat(${props.columns ?? 2}, minmax(0, 1fr))` }}
       >
         <For each={props.keys}>{(entry) => button(entry)}</For>
+      </div>
+      <div class="grid flex-none grid-cols-3 gap-[6px] max-sm:gap-[5px]">
+        <For each={pad}>{(entry) => (entry ? button(entry) : <span />)}</For>
       </div>
     </div>
   );

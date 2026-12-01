@@ -90,7 +90,7 @@ export function PhotosApp() {
 
   return (
     <div class="design-frame flex touch-manipulation flex-col gap-[16px] font-sans text-white">
-      <div class="flex flex-col gap-[8px]">
+      <div class="flex flex-col gap-[8px] max-sm:order-last">
         <Choice
           options={THEME_ORDER}
           value={theme()}
@@ -121,7 +121,7 @@ export function PhotosApp() {
           </For>
         </div>
       </div>
-      <div class="flex flex-wrap items-start gap-[20px]">
+      <div class="flex flex-wrap items-start gap-[20px] max-sm:gap-[4px]">
         <div class="w-full max-w-[720px] max-sm:ml-[calc(50%-50vw)] max-sm:w-screen max-sm:max-w-none max-sm:shrink-0">
           <Fit>
             <ThemedScreen theme={theme()} accent={SWATCHES[accent()]}>
@@ -129,7 +129,9 @@ export function PhotosApp() {
             </ThemedScreen>
           </Fit>
         </div>
-        <CameraKeys send={live.press} keys={PHOTO_KEYS} columns={3} />
+        <div class="max-sm:ml-[calc(50%-50vw)] max-sm:w-screen max-sm:shrink-0 max-sm:px-[8px]">
+          <CameraKeys send={live.press} keys={PHOTO_KEYS} columns={3} />
+        </div>
       </div>
     </div>
   );
