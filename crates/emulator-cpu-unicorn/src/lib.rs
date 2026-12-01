@@ -23,6 +23,8 @@ mod actlr_tests;
 mod alignment_tests;
 mod architecture;
 #[cfg(test)]
+mod bank_tests;
+#[cfg(test)]
 mod code_store_tests;
 mod code_tracking;
 #[cfg(test)]
@@ -1099,6 +1101,36 @@ const TRANSLATION_GENERATION_COUNTER_NAMES: [&str; 12] = [
     "translation_generation_limited_count",
     "translation_generation_limited_tb_gen_code_elapsed_ns",
 ];
+impl Core {
+    /// The Unicorn bank selector (`sec`: 1 Secure, 0 Non-secure) for a host
+    /// coprocessor access. `secure: 1` names the Secure bank. `secure: 0`
+    /// names the copy the guest's own MRC and MCR reach, as on a backend
+    /// without banked registers. SCR.NS selects that copy (in Monitor mode
+    /// too, ARM DDI0406C B1.5.3), and a Cortex-A7 resets with SCR.NS clear,
+    /// so until the guest sets it the host must read and write the Secure
+    /// copies of SCTLR, TTBR0/1, TTBCR, DACR, VBAR and the other banked
+    /// registers.
+    fn coprocessor_bank(&self, register: arm::Coprocessor) -> Result<u32, String> {
+        if register.secure != 0 || self.model != Model::CortexA7 {
+            return Ok(register.secure);
+        }
+        // SCR exists only in the Secure bank.
+        let mut scr = ffi::CpReg {
+            cp: 15,
+            is64: 0,
+            sec: 1,
+            crn: 1,
+            crm: 1,
+            opc1: 0,
+            opc2: 0,
+            val: 0,
+        };
+        self.check(unsafe {
+            (self.api.uc_reg_read)(self.raw, 139, (&mut scr as *mut ffi::CpReg).cast())
+        })?;
+        Ok(u32::from(scr.val & 1 == 0))
+    }
+}
 impl Cpu for Core {
     fn identity(&self) -> Identity {
         self.identity
@@ -1240,7 +1272,7 @@ impl Cpu for Core {
         let mut raw = ffi::CpReg {
             cp: register.cp,
             is64: u32::from(register.wide),
-            sec: register.secure,
+            sec: self.coprocessor_bank(register)?,
             crn: register.crn,
             crm: register.crm,
             opc1: register.opc1,
