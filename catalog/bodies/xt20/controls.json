@@ -246,6 +246,9 @@
       "location": "top",
       "manual_page": 6,
       "short_name": "DRIVE",
+      "connection_ids": [
+        "controls-adc-1"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -389,6 +392,9 @@
       "location": "top",
       "manual_page": 5,
       "short_name": "EV",
+      "connection_ids": [
+        "controls-adc-7"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -592,6 +598,7 @@
       "manual_page": 8,
       "short_name": "FRONT DIAL",
       "connection_ids": [
+        "controls-adc-4",
         "controls-encoder-front"
       ],
       "assignable": false,
@@ -604,16 +611,16 @@
           "kind": "steps",
           "decrease": {
             "kind": "debug_key",
-            "name": "CMD_LEFT"
+            "name": "CMD2_L"
           },
           "increase": {
             "kind": "debug_key",
-            "name": "CMD_RIGHT"
+            "name": "CMD2_R"
           }
         },
         "press": {
           "kind": "debug_key",
-          "name": "CMD_PUSH"
+          "name": "CMD2_PUSH"
         }
       }
     },
@@ -739,7 +746,6 @@
       "manual_page": 9,
       "short_name": "REAR DIAL",
       "connection_ids": [
-        "controls-adc-4",
         "controls-encoder-rear"
       ],
       "assignable": true,
@@ -752,16 +758,16 @@
           "kind": "steps",
           "decrease": {
             "kind": "debug_key",
-            "name": "CMD2_L"
+            "name": "CMD_LEFT"
           },
           "increase": {
             "kind": "debug_key",
-            "name": "CMD2_R"
+            "name": "CMD_RIGHT"
           }
         },
         "press": {
           "kind": "debug_key",
-          "name": "CMD2_PUSH"
+          "name": "CMD_PUSH"
         }
       }
     },
@@ -885,6 +891,9 @@
       "location": "top",
       "manual_page": 5,
       "short_name": "SPEED",
+      "connection_ids": [
+        "controls-adc-6"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -1013,7 +1022,12 @@
               "asserted": true
             },
             {
-              "id": "180X"
+              "id": "180X",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-54"
+              },
+              "asserted": true
             },
             {
               "id": "125",

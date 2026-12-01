@@ -2187,14 +2187,14 @@ mod tests {
         assert_eq!(
             node(devices, "controls-encoder-front")["options"],
             json!({
-                "pins": [{"port": 1, "pin": 2}, {"port": 1, "pin": 3}],
+                "pins": [{"port": 1, "pin": 4}, {"port": 1, "pin": 5}],
                 "phase_ticks": 240000,
                 "rest_phase": 2,
             })
         );
         assert_eq!(
             node(devices, "controls-encoder-rear")["options"]["pins"],
-            json!([{"port": 1, "pin": 4}, {"port": 1, "pin": 5}])
+            json!([{"port": 1, "pin": 2}, {"port": 1, "pin": 3}])
         );
         assert_eq!(
             node(devices, "controls-encoder-rear")["counter"],

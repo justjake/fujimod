@@ -12,8 +12,9 @@ use std::collections::BTreeMap;
 
 use fujimod_catalog::reference::{ConnectionSignal, ResolvedSelection};
 use fujimod_catalog_controls::{
-    AdcEncoderCalibration, AdcInterval, ControlBehavior, ControlMotion, ElectricalInput,
-    FirmwareControlIds, InputBinding, InputTarget, LocatedInput, PhysicalControl, PhysicalControls,
+    AdcCondition, AdcEncoderCalibration, AdcInterval, ControlBehavior, ControlMotion,
+    ElectricalInput, FirmwareControlIds, InputBinding, InputTarget, LocatedInput, PhysicalControl,
+    PhysicalControls,
     facts::{ConfigurationLocation, ControlInterface, DecodedTouch},
 };
 use serde::Serialize;
@@ -276,7 +277,7 @@ struct Resolver<'a> {
 fn binding_name(binding: &InputBinding) -> Option<&str> {
     match binding {
         InputBinding::DebugKey { name } | InputBinding::NativeInput { name } => Some(name),
-        InputBinding::ScannerRow { .. } => None,
+        InputBinding::ScannerRow { row } => Some(row),
     }
 }
 
@@ -530,8 +531,20 @@ impl Resolver<'_> {
                     .map(|key| key.event),
                 name,
             ),
-            InputBinding::ScannerRow { .. } => {
-                return Err("Physical action has no located firmware binding".into());
+            // An unnamed row is found by its identity, claimed by this control.
+            InputBinding::ScannerRow { row } => {
+                let mut rows = self.ids.inputs.iter().filter(|input| {
+                    input.id == *row
+                        && input.scanner.is_some()
+                        && matches!(&input.target, InputTarget::Control { control_id: owner } if owner == control_id)
+                });
+                return match (rows.next(), rows.next()) {
+                    (Some(input), None) => Ok(input),
+                    (None, _) => Err(format!(
+                        "Firmware scanner row {row} is not claimed by {control_id}"
+                    )),
+                    _ => Err(format!("Firmware scanner row {row} is repeated")),
+                };
             }
         };
         let event = event.ok_or_else(|| format!("Firmware has no input named {name}"))?;
@@ -992,10 +1005,76 @@ pub struct AnalogKey {
     pub calibration: Option<ConfigurationLocation>,
     /// Number of distinct values the body's ADC reports.
     pub analog_levels: u32,
+    /// For a key on a ladder another control shifts, such as the X-T20's
+    /// AUTO lever on ADC channel 4: the key's band under each shift, with the
+    /// band the ladder rests in under that shift. `band` is the first. Empty
+    /// on an ordinary ladder.
+    pub shifted: Vec<ShiftedBand>,
+}
+
+/// A key's band under one shift of its ladder, and the ladder's rest band then.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ShiftedBand {
+    pub band: AdcInterval,
+    pub rest: AdcInterval,
+}
+
+/// The bounds of an interval, without its conditions.
+fn bounds(interval: &AdcInterval) -> (bool, u32, u32) {
+    match interval {
+        AdcInterval::Literal { lower, upper, .. } => (false, u32::from(*lower), u32::from(*upper)),
+        AdcInterval::ConfigurationU16 { lower, upper, .. } => (true, *lower, *upper),
+    }
+}
+
+/// A shifted key's bands. The firmware reads such a key as one band per
+/// shift, each counted only while no other key of the ladder is pressed, and
+/// holds it while the sample stays out of the exclusions of one
+/// self-active interval: the ladder's rest bands, in shift order, and the
+/// key's own bands. Rests pair with bands in that order.
+fn shifted_bands(intervals: &[AdcInterval]) -> Option<Vec<ShiftedBand>> {
+    let bands: Vec<&AdcInterval> = intervals
+        .iter()
+        .filter(|interval| {
+            matches!(
+                interval.condition(),
+                Some(AdcCondition::RowsInactive { .. })
+            ) && interval.exclusions().is_empty()
+        })
+        .collect();
+    let holds: Vec<&AdcInterval> = intervals
+        .iter()
+        .filter(|interval| matches!(interval.condition(), Some(AdcCondition::SelfActive)))
+        .collect();
+    let [hold] = holds.as_slice() else {
+        return None;
+    };
+    if bands.is_empty() || bands.len() + 1 != intervals.len() {
+        return None;
+    }
+    let own: Vec<_> = bands.iter().map(|band| bounds(band)).collect();
+    let rests: Vec<&AdcInterval> = hold
+        .exclusions()
+        .iter()
+        .filter(|excluded| !own.contains(&bounds(excluded)))
+        .collect();
+    if rests.len() != bands.len() {
+        return None;
+    }
+    Some(
+        bands
+            .into_iter()
+            .zip(rests)
+            .map(|(band, rest)| ShiftedBand {
+                band: band.clone(),
+                rest: rest.clone(),
+            })
+            .collect(),
+    )
 }
 
 /// The ADC band a key name reads, when the key is one unconditional band on
-/// one channel.
+/// one channel, or one band per shift of a shifted ladder.
 pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<AnalogKey>, String> {
     let located = locate(selection)?;
     let kinds = |control: &LocatedControl| {
@@ -1023,12 +1102,15 @@ pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<An
     else {
         return Ok(None);
     };
-    let [band] = intervals.as_slice() else {
-        return Ok(None);
+    let (band, shifted) = match intervals.as_slice() {
+        [band] if band.condition().is_none() && band.exclusions().is_empty() => {
+            (band.clone(), Vec::new())
+        }
+        _ => match shifted_bands(intervals) {
+            Some(shifted) => (shifted[0].band.clone(), shifted),
+            None => return Ok(None),
+        },
     };
-    if band.condition().is_some() || !band.exclusions().is_empty() {
-        return Ok(None);
-    }
     let others = located
         .controls
         .iter()
@@ -1041,10 +1123,11 @@ pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<An
         .collect();
     Ok(Some(AnalogKey {
         channel: *channel,
-        band: band.clone(),
+        band,
         others,
         calibration: located.calibration,
         analog_levels: located.analog_levels,
+        shifted,
     }))
 }
 
@@ -1215,23 +1298,73 @@ mod tests {
                 direction,
             })
         };
+        // CMD keys step the rear dial and CMD2 keys the front, as on the X-T3.
         assert_eq!(
             step("CMD_RIGHT"),
-            expect("front_command_dial", "controls-encoder-front", 1)
-        );
-        assert_eq!(
-            step("CMD_LEFT"),
-            expect("front_command_dial", "controls-encoder-front", -1)
-        );
-        // The rear dial's push contact shares an ADC connection with other keys.
-        assert_eq!(
-            step("CMD2_R"),
             expect("rear_command_dial", "controls-encoder-rear", 1)
         );
         assert_eq!(
-            step("CMD2_L"),
+            step("CMD_LEFT"),
             expect("rear_command_dial", "controls-encoder-rear", -1)
         );
+        // The front dial's push contact shares an ADC connection with other keys.
+        assert_eq!(
+            step("CMD2_R"),
+            expect("front_command_dial", "controls-encoder-front", 1)
+        );
+        assert_eq!(
+            step("CMD2_L"),
+            expect("front_command_dial", "controls-encoder-front", -1)
+        );
+    }
+
+    #[test]
+    fn xt20_channel_4_keys_resolve_one_band_and_rest_per_auto_lever_position() {
+        use fujimod_catalog_controls::AdcInterval;
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        let band = |lower, upper| AdcInterval::ConfigurationU16 {
+            lower,
+            upper,
+            when: None,
+            unless: Vec::new(),
+        };
+        // Rests: the lever's manual and AUTO bands with no key pressed.
+        for (name, manual, auto) in [
+            ("FUNCTION", (14202, 14200), (14222, 14220)),
+            ("CMD2_PUSH", (14190, 14188), (14210, 14208)),
+        ] {
+            let key = super::analog_key(&selection, name).unwrap().unwrap();
+            assert_eq!(key.channel, 4, "{name}");
+            let pairs: Vec<_> = key
+                .shifted
+                .iter()
+                .map(|shift| (super::bounds(&shift.band), super::bounds(&shift.rest)))
+                .collect();
+            assert_eq!(
+                pairs,
+                [
+                    (
+                        super::bounds(&band(manual.0, manual.1)),
+                        super::bounds(&band(14186, 14184))
+                    ),
+                    (
+                        super::bounds(&band(auto.0, auto.1)),
+                        super::bounds(&band(14206, 14204))
+                    ),
+                ],
+                "{name}"
+            );
+        }
+        for name in ["AE-LOCK", "AF-LOCK"] {
+            let key = super::analog_key(&selection, name).unwrap().unwrap();
+            assert_eq!(key.shifted.len(), 2, "{name}");
+        }
+        // Keys of an ordinary ladder have no shifts.
+        let up = super::analog_key(&selection, "UP").unwrap().unwrap();
+        assert!(up.shifted.is_empty());
     }
 
     #[test]
