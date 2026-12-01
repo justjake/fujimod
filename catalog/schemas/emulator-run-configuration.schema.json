@@ -4088,7 +4088,7 @@
     },
     "ResetXp4Video": {
       "additionalProperties": false,
-      "description": "The XP4 video unit (an Arm Mali-V61 style host interface; the X-T4 drives\nit with its H.265 encoder firmware). Read by the board option `mali_v61`.",
+      "description": "The XP4 video unit (an Arm Mali-V61 style host interface; the X-T4 drives\nit from both its H.264 and H.265 encoder paths). Read by the board option\n`mali_v61`.",
       "properties": {
         "base": {
           "description": "Register window base.",
