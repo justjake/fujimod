@@ -48,6 +48,104 @@ const actionDrivers: Readonly<Record<string, ActionDriver>> = {
       { targetId: 'layout-accordion:close-all' },
     ],
   },
+  'motion-curve': {
+    labels: ['Across', 'Back'],
+    actions: [{ targetId: 'motion-curve:across' }, { targetId: 'motion-curve:back' }],
+  },
+  'motion-dialog': {
+    labels: ['Open', 'Close'],
+    actions: [{ targetId: 'motion-visibility:open' }, { targetId: 'motion-visibility:close' }],
+  },
+  'motion-popover': {
+    labels: ['Open', 'Close', 'Open, close mid-way', 'Open'],
+    actions: [
+      { targetId: 'motion-visibility:open' },
+      { targetId: 'motion-visibility:close' },
+      { targetId: 'motion-visibility:interrupt' },
+      { targetId: 'motion-visibility:open' },
+    ],
+  },
+  'motion-hidden': {
+    labels: ['Show', 'Hide', 'Show, hide mid-way'],
+    actions: [
+      { targetId: 'motion-visibility:open' },
+      { targetId: 'motion-visibility:close' },
+      { targetId: 'motion-visibility:interrupt' },
+    ],
+  },
+  'blur-dock': {
+    labels: ['Split', 'Dock'],
+    actions: [{ targetId: 'blur-dock:split' }, { targetId: 'blur-dock:dock' }],
+  },
+  'blur-lens': {
+    labels: ['Lens', 'Glass'],
+    actions: [{ targetId: 'blur-lens:lens' }, { targetId: 'blur-lens:glass' }],
+  },
+  'drag-switch': {
+    labels: ['On', 'Off'],
+    actions: [{ targetId: 'drag-switch:on' }, { targetId: 'drag-switch:off' }],
+  },
+  'drag-sheet': {
+    labels: ['Full', 'Half', 'Down'],
+    actions: [
+      { targetId: 'drag-sheet:full' },
+      { targetId: 'drag-sheet:half' },
+      { targetId: 'drag-sheet:down' },
+    ],
+  },
+  'lift-below': {
+    labels: ['Lift', 'Close'],
+    actions: [{ targetId: 'lift:open' }, { targetId: 'lift:close' }],
+  },
+  'lift-above': {
+    labels: ['Lift', 'Close'],
+    actions: [{ targetId: 'lift:open' }, { targetId: 'lift:close' }],
+  },
+  'lift-edges': {
+    labels: ['Left', 'Close', 'Right', 'Close'],
+    actions: [
+      { targetId: 'lift:left' },
+      { targetId: 'lift:close' },
+      { targetId: 'lift:right' },
+      { targetId: 'lift:close' },
+    ],
+  },
+  'lift-tall': {
+    labels: ['Lift', 'Close'],
+    actions: [{ targetId: 'lift:open' }, { targetId: 'lift:close' }],
+  },
+  'lift-message': {
+    labels: ['Lift', 'Close'],
+    actions: [{ targetId: 'lift:open' }, { targetId: 'lift:close' }],
+  },
+  'lift-preview': {
+    labels: ['Lift', 'Close'],
+    actions: [{ targetId: 'lift:open' }, { targetId: 'lift:close' }],
+  },
+  'lift-keys': {
+    labels: ['Open'],
+    actions: [{ targetId: 'lift:open' }],
+  },
+  'lift-page-scrolls': {
+    labels: ['Lift, scroll, close'],
+    actions: [{ targetId: 'lift:page-scrolls' }],
+  },
+  'lift-live': {
+    labels: ['Lift', 'Close'],
+    actions: [{ targetId: 'lift:open' }, { targetId: 'lift:close' }],
+  },
+  'lift-one-at-a-time': {
+    labels: ['One, then the other'],
+    actions: [{ targetId: 'lift:one-at-a-time' }],
+  },
+  'lift-scrolled': {
+    labels: ['Scroll', 'Lift', 'Close'],
+    actions: [
+      { targetId: 'lift:scroll' },
+      { targetId: 'lift:open' },
+      { targetId: 'lift:close' },
+    ],
+  },
   'morph-corner': morphDriver,
   'morph-upward': morphDriver,
   'morph-capsule': morphDriver,

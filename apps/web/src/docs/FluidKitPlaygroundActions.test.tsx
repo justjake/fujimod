@@ -272,6 +272,149 @@ test('runs the allowlisted Accordion steps through the semantic action bridge', 
   }
 });
 
+test('runs allowlisted Motion, Blur, Drag, and Lift steps in upstream order', async () => {
+  const cases = [
+    {
+      caseId: 'motion-curve',
+      labels: ['Across', 'Back'],
+      targetIds: ['motion-curve:across', 'motion-curve:back'],
+    },
+    {
+      caseId: 'motion-dialog',
+      labels: ['Open', 'Close'],
+      targetIds: ['motion-visibility:open', 'motion-visibility:close'],
+    },
+    {
+      caseId: 'motion-popover',
+      labels: ['Open', 'Close', 'Open, close mid-way', 'Open'],
+      targetIds: [
+        'motion-visibility:open',
+        'motion-visibility:close',
+        'motion-visibility:interrupt',
+        'motion-visibility:open',
+      ],
+    },
+    {
+      caseId: 'motion-hidden',
+      labels: ['Show', 'Hide', 'Show, hide mid-way'],
+      targetIds: [
+        'motion-visibility:open',
+        'motion-visibility:close',
+        'motion-visibility:interrupt',
+      ],
+    },
+    {
+      caseId: 'blur-dock',
+      labels: ['Split', 'Dock'],
+      targetIds: ['blur-dock:split', 'blur-dock:dock'],
+    },
+    {
+      caseId: 'blur-lens',
+      labels: ['Lens', 'Glass'],
+      targetIds: ['blur-lens:lens', 'blur-lens:glass'],
+    },
+    {
+      caseId: 'drag-switch',
+      labels: ['On', 'Off'],
+      targetIds: ['drag-switch:on', 'drag-switch:off'],
+    },
+    {
+      caseId: 'drag-sheet',
+      labels: ['Full', 'Half', 'Down'],
+      targetIds: ['drag-sheet:full', 'drag-sheet:half', 'drag-sheet:down'],
+    },
+    {
+      caseId: 'lift-below',
+      labels: ['Lift', 'Close'],
+      targetIds: ['lift:open', 'lift:close'],
+    },
+    {
+      caseId: 'lift-above',
+      labels: ['Lift', 'Close'],
+      targetIds: ['lift:open', 'lift:close'],
+    },
+    {
+      caseId: 'lift-edges',
+      labels: ['Left', 'Close', 'Right', 'Close'],
+      targetIds: ['lift:left', 'lift:close', 'lift:right', 'lift:close'],
+    },
+    {
+      caseId: 'lift-tall',
+      labels: ['Lift', 'Close'],
+      targetIds: ['lift:open', 'lift:close'],
+    },
+    {
+      caseId: 'lift-message',
+      labels: ['Lift', 'Close'],
+      targetIds: ['lift:open', 'lift:close'],
+    },
+    {
+      caseId: 'lift-preview',
+      labels: ['Lift', 'Close'],
+      targetIds: ['lift:open', 'lift:close'],
+    },
+    { caseId: 'lift-keys', labels: ['Open'], targetIds: ['lift:open'] },
+    {
+      caseId: 'lift-page-scrolls',
+      labels: ['Lift, scroll, close'],
+      targetIds: ['lift:page-scrolls'],
+    },
+    {
+      caseId: 'lift-live',
+      labels: ['Lift', 'Close'],
+      targetIds: ['lift:open', 'lift:close'],
+    },
+    {
+      caseId: 'lift-one-at-a-time',
+      labels: ['One, then the other'],
+      targetIds: ['lift:one-at-a-time'],
+    },
+    {
+      caseId: 'lift-scrolled',
+      labels: ['Scroll', 'Lift', 'Close'],
+      targetIds: ['lift:scroll', 'lift:open', 'lift:close'],
+    },
+  ];
+
+  for (const { caseId, labels, targetIds } of cases) {
+    const host = document.createElement('div');
+    const frame = document.createElement('iframe');
+    document.body.append(host, frame);
+    const status = frame.contentDocument!.createElement('div');
+    status.id = 'status';
+    status.dataset.state = 'ready';
+    frame.contentDocument!.body.append(status);
+    const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {});
+    dispose = render(
+      () => (
+        <FluidKitPlaygroundActions
+          caseId={caseId}
+          steps={labels}
+          speed={1}
+          frame={() => frame}
+          allowedActionIds={targetIds}
+        />
+      ),
+      host,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    for (const [index, label] of labels.entries()) {
+      host.querySelector<HTMLButtonElement>(`button[aria-label="Step: ${label}"]`)!.click();
+      flush();
+      expect(postMessage.mock.calls[index]?.[0]).toEqual({
+        type: 'focal-preview-action',
+        targetId: targetIds[index],
+      });
+    }
+
+    dispose();
+    dispose = undefined;
+    host.remove();
+    frame.remove();
+  }
+});
+
 test('hides semantic steps when the preview allowlist does not declare their targets', () => {
   const host = document.createElement('div');
   document.body.append(host);
