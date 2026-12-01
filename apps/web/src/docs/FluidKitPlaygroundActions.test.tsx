@@ -1,7 +1,8 @@
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { FluidKitPlaygroundActions } from './FluidKitPlaygroundActions';
+import { FluidKitPlaygroundActions, fluidKitPlaygroundDrivers } from './FluidKitPlaygroundActions';
+import { CASES } from './fluid-kit-cases';
 
 let dispose: (() => void) | undefined;
 
@@ -10,6 +11,44 @@ afterEach(() => {
   dispose = undefined;
   vi.useRealTimers();
   document.body.replaceChildren();
+});
+
+test('every scripted playground case has matching steps and a native action or tap driver', () => {
+  const scripted = CASES.filter((item) => item.steps.length > 0);
+  const unscripted = CASES.filter((item) => item.steps.length === 0);
+
+  expect(CASES).toHaveLength(52);
+  expect(scripted).toHaveLength(47);
+  expect(unscripted.map(({ id }) => id)).toEqual([
+    'blur-stretch',
+    'blur-drops',
+    'blur-variants',
+    'drag-bounds',
+    'drag-nested',
+  ]);
+
+  for (const item of scripted) {
+    const driver = fluidKitPlaygroundDrivers[item.id];
+    expect(driver, item.id).toBeDefined();
+    if (!driver) continue;
+    expect(driver.labels, item.id).toEqual(item.steps);
+
+    if (driver.actions !== undefined) {
+      expect(driver.actions, item.id).toHaveLength(item.steps.length);
+      for (const { targetId } of driver.actions)
+        expect(targetId, item.id).toMatch(/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/);
+    } else {
+      expect(driver.tapPoints, item.id).toHaveLength(item.steps.length);
+      for (const [x, y] of driver.tapPoints ?? []) {
+        expect(Number.isFinite(x)).toBe(true);
+        expect(Number.isFinite(y)).toBe(true);
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(y).toBeGreaterThanOrEqual(0);
+      }
+    }
+  }
+
+  for (const { id } of unscripted) expect(fluidKitPlaygroundDrivers[id]).toBeUndefined();
 });
 
 test('runs the rail steps in upstream order through the Focal touch input bridge', async () => {
@@ -272,7 +311,7 @@ test('runs the allowlisted Accordion steps through the semantic action bridge', 
   }
 });
 
-test('runs allowlisted Motion, Blur, Drag, and Lift steps in upstream order', async () => {
+test('runs allowlisted semantic playground steps in upstream order', async () => {
   const cases = [
     {
       caseId: 'motion-curve',
@@ -304,6 +343,31 @@ test('runs allowlisted Motion, Blur, Drag, and Lift steps in upstream order', as
       ],
     },
     {
+      caseId: 'indicator-menu',
+      labels: ['Love', 'Copy Link', 'Show in Store', 'Away'],
+      targetIds: [
+        'indicator-menu:love',
+        'indicator-menu:copy-link',
+        'indicator-menu:show-store',
+        'indicator-menu:away',
+      ],
+    },
+    {
+      caseId: 'indicator-scaled',
+      labels: ['Albums', 'Artists', 'Songs', 'Away'],
+      targetIds: [
+        'indicator-scaled:albums',
+        'indicator-scaled:artists',
+        'indicator-scaled:songs',
+        'indicator-scaled:away',
+      ],
+    },
+    {
+      caseId: 'indicator-sweep',
+      labels: ['Sweep'],
+      targetIds: ['indicator-sweep:sweep'],
+    },
+    {
       caseId: 'blur-dock',
       labels: ['Split', 'Dock'],
       targetIds: ['blur-dock:split', 'blur-dock:dock'],
@@ -322,6 +386,11 @@ test('runs allowlisted Motion, Blur, Drag, and Lift steps in upstream order', as
       caseId: 'drag-sheet',
       labels: ['Full', 'Half', 'Down'],
       targetIds: ['drag-sheet:full', 'drag-sheet:half', 'drag-sheet:down'],
+    },
+    {
+      caseId: 'layout-grid',
+      labels: ['Warm', 'Cool', 'All'],
+      targetIds: ['layout-grid:warm', 'layout-grid:cool', 'layout-grid:all'],
     },
     {
       caseId: 'layout-pill',

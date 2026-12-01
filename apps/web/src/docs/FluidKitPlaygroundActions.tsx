@@ -24,7 +24,7 @@ const morphDriver: ActionDriver = {
   ],
 };
 
-const actionDrivers: Readonly<Record<string, ActionDriver>> = {
+export const fluidKitPlaygroundDrivers: Readonly<Record<string, ActionDriver>> = {
   ...tapStepTargets,
   // The native preview keeps the rail at 440×220. Its three stop hit targets are centered at
   // x=84, 220, and 356; the upstream step order is middle, right, left.
@@ -46,6 +46,14 @@ const actionDrivers: Readonly<Record<string, ActionDriver>> = {
       { targetId: 'layout-accordion:open-wifi' },
       { targetId: 'layout-accordion:open-bluetooth' },
       { targetId: 'layout-accordion:close-all' },
+    ],
+  },
+  'layout-grid': {
+    labels: ['Warm', 'Cool', 'All'],
+    actions: [
+      { targetId: 'layout-grid:warm' },
+      { targetId: 'layout-grid:cool' },
+      { targetId: 'layout-grid:all' },
     ],
   },
   'layout-pill': {
@@ -80,6 +88,28 @@ const actionDrivers: Readonly<Record<string, ActionDriver>> = {
       { targetId: 'motion-visibility:close' },
       { targetId: 'motion-visibility:interrupt' },
     ],
+  },
+  'indicator-menu': {
+    labels: ['Love', 'Copy Link', 'Show in Store', 'Away'],
+    actions: [
+      { targetId: 'indicator-menu:love' },
+      { targetId: 'indicator-menu:copy-link' },
+      { targetId: 'indicator-menu:show-store' },
+      { targetId: 'indicator-menu:away' },
+    ],
+  },
+  'indicator-scaled': {
+    labels: ['Albums', 'Artists', 'Songs', 'Away'],
+    actions: [
+      { targetId: 'indicator-scaled:albums' },
+      { targetId: 'indicator-scaled:artists' },
+      { targetId: 'indicator-scaled:songs' },
+      { targetId: 'indicator-scaled:away' },
+    ],
+  },
+  'indicator-sweep': {
+    labels: ['Sweep'],
+    actions: [{ targetId: 'indicator-sweep:sweep' }],
   },
   'blur-dock': {
     labels: ['Split', 'Dock'],
@@ -180,7 +210,7 @@ export function FluidKitPlaygroundActions(props: {
   allowedActionIds: readonly string[];
 }) {
   const driver = createMemo(() => {
-    const candidate = actionDrivers[props.caseId];
+    const candidate = fluidKitPlaygroundDrivers[props.caseId];
     if (!candidate) return undefined;
     const hasPoints =
       candidate.tapPoints !== undefined && candidate.tapPoints.length === candidate.labels.length;
