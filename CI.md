@@ -1,6 +1,6 @@
 # Continuous integration
 
-[CI](.github/workflows/ci.yml) runs on every push to `main`, when started by
+[CI](.github/workflows/ci.yml) runs on every push to `main` and can also be started by
 hand. It shares its [checks](.github/workflows/checks.yml) with
 [PR CI](.github/workflows/pr-ci.yml). Its jobs check Python, JavaScript/TypeScript and Rust
 independently and run the native and browser suites. The Rust tests build once
@@ -69,8 +69,7 @@ CI run on a topic branch rehearses the package builds with read-only access.
 Each release includes a native Python wheel and CLI archive for each host,
 one JavaScript package with its WebAssembly runtimes, and
 `fujimod-packages.json` with the commit, filenames, platforms and SHA-256
-digests. The Linux builds target glibc 2.39 and the macOS builds target macOS
-15. Install the wheel with uv or pip, the tarball with pnpm or npm, and the
+digests. The Linux builds target glibc 2.39 and the macOS builds target macOS 15. Install the wheel with uv or pip, the tarball with pnpm or npm, and the
 CLI archive with mise's GitHub release backend. The archive's `bin/` contains
 `fujimod-mcp` and `fujimod-emulator`.
 
