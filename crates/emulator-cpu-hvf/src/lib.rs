@@ -951,6 +951,11 @@ impl Cpu for Core {
         let watchdog = Watchdog::new(self.native_cpu, request.watchdog_us, self.shared.clone());
         let start = start.map(|start| self.machine.join_native_cohort(start, self.native_cpu));
         self.parked.set(false);
+        if fujimod_emulator_cpu::window_probe_enabled() {
+            self.shared
+                .window_probe_queued_ns
+                .store(fujimod_emulator_cpu::window_probe_ns(), Ordering::Release);
+        }
         if self
             .commands
             .send(Op::Run(request, ExecutionPolicy::Interactive, false, start))
@@ -1002,6 +1007,14 @@ impl Cpu for Core {
                 Ok(RunStatus::Complete(Err(error)))
             }
         }
+    }
+
+    fn window_probe_finished_ns(&self) -> u64 {
+        self.shared.window_probe_finished_ns.load(Ordering::Acquire)
+    }
+
+    fn window_probe_first_io_ns(&self) -> u64 {
+        self.shared.window_probe_first_io_ns.load(Ordering::Acquire)
     }
 
     fn request_pause(&self, run: RunToken) -> Result<(), ExecutionError> {
@@ -1250,6 +1263,7 @@ impl Cpu for Core {
             }
         }
         result.insert("hv_vcpu_run_elapsed_ns", counters.elapsed_ns());
+        counters.fixed_cost(&mut result);
         Ok(result)
     }
 }

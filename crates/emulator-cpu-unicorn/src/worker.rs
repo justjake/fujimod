@@ -93,6 +93,7 @@ pub struct CpuWorker {
     stopped_pc: Cell<Option<u64>>,
     stopped_pstate: Cell<Option<u64>>,
     stopped_scr_el3: Cell<Option<u64>>,
+    window_probe_finished_ns: Cell<u64>,
     loop_window: Cell<Option<bool>>,
     next_clock: Cell<Option<Clock>>,
     pending_callback: RefCell<
@@ -464,6 +465,7 @@ fn spawn_engine(
                 stopped_pc: Cell::new(None),
                 stopped_pstate: Cell::new(None),
                 stopped_scr_el3: Cell::new(None),
+                window_probe_finished_ns: Cell::new(0),
                 loop_window: Cell::new(Some(false)),
                 next_clock: Cell::new(None),
                 pending_callback: RefCell::new(None),
@@ -543,6 +545,7 @@ enum Event {
         pstate: Option<u64>,
         domain: DomainReport,
         scr_el3: Option<u64>,
+        finished_ns: u64,
     },
 }
 
@@ -1491,6 +1494,7 @@ impl WorkerLoop {
                         pstate: read_scalar(cpu, Register::Pstate),
                         domain: self.domain_report(),
                         scr_el3: None,
+                        finished_ns: 0,
                     });
                     self.notify_wakeup();
                 }
@@ -1793,6 +1797,7 @@ fn serve(
         return;
     }
     let mut after_window = false;
+    let mut m4_budget_runs = Vec::new();
     loop {
         let Some(message) = (if context.domain.borrow().is_some() {
             context.receive_command().ok()
@@ -1815,6 +1820,14 @@ fn serve(
                 clock,
                 domain_anchor,
             } => {
+                let budget_start = (fujimod_emulator_cpu::window_budget_enabled()
+                    && matches!(&mode, RunMode::MProfileLocal(_)))
+                .then(window_probe_ns);
+                let mut budget_execution_start = 0;
+                let mut budget_execution_end = 0;
+                if budget_start.is_some() {
+                    fujimod_emulator_cpu::window_budget_take_m4_native();
+                }
                 after_window = clock.is_some()
                     && (windowed_aprofile || matches!(mode, RunMode::MProfileLocal(_)));
                 context.domain_anchor.set(domain_anchor);
@@ -1843,9 +1856,18 @@ fn serve(
                                 }
                             })
                         }
-                        RunMode::MProfileLocal(controller) => controller.run(cpu, request, &|| {
-                            context.pause_requested.load(Ordering::Acquire) != 0
-                        }),
+                        RunMode::MProfileLocal(controller) => {
+                            if budget_start.is_some() {
+                                budget_execution_start = window_probe_ns();
+                            }
+                            let result = controller.run(cpu, request, &|| {
+                                context.pause_requested.load(Ordering::Acquire) != 0
+                            });
+                            if budget_start.is_some() {
+                                budget_execution_end = window_probe_ns();
+                            }
+                            result
+                        }
                         RunMode::Bounded(turn) => match &engine {
                             Engine::Aprofile(cpu) => cpu.run_turn(request, turn),
                             Engine::External(cpu) => cpu.run_with_turn(request, turn),
@@ -1879,6 +1901,16 @@ fn serve(
                 let scr_el3 = windowed_aprofile
                     .then(|| read_scalar(cpu, SCR_EL3))
                     .flatten();
+                if let Some(start) = budget_start {
+                    m4_budget_runs.push((
+                        start,
+                        budget_execution_start,
+                        budget_execution_end,
+                        window_probe_ns(),
+                        fujimod_emulator_cpu::window_budget_take_m4_native(),
+                        progress.unwrap_or(0),
+                    ));
+                }
                 let _ = events.send(Event::RunComplete {
                     id,
                     result,
@@ -1888,6 +1920,11 @@ fn serve(
                     pstate,
                     domain: context.domain_report(),
                     scr_el3,
+                    finished_ns: if window_probe_enabled() {
+                        window_probe_ns()
+                    } else {
+                        0
+                    },
                 });
                 context.notify_wakeup();
                 if context.shutdown.get() {
@@ -1918,6 +1955,26 @@ fn serve(
             }
             Message::Shutdown => break,
             Message::CallbackResponse { .. } => break,
+        }
+    }
+    if !m4_budget_runs.is_empty()
+        && let Some(path) = std::env::var_os("FUJIMOD_WINDOW_TRACE_FILE")
+    {
+        let path = std::path::PathBuf::from(path).with_file_name("budget-m4.tsv");
+        let wrote = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+            writeln!(
+                out,
+                "start\texecution_start\texecution_end\tend\tnative_ns\tentries"
+            )?;
+            for (start, begins, ends, end, native, entries) in m4_budget_runs {
+                writeln!(out, "{start}\t{begins}\t{ends}\t{end}\t{native}\t{entries}")?;
+            }
+            out.flush()
+        })();
+        if let Err(error) = wrote {
+            eprintln!("Could not write the M4 wall budget profile: {error}");
         }
     }
     context.core.set(std::ptr::null());
@@ -2635,6 +2692,7 @@ impl CpuWorker {
                 pstate,
                 domain,
                 scr_el3,
+                finished_ns,
             } if id == run.sequence() => {
                 self.record_domain(domain);
                 self.running.set(false);
@@ -2644,6 +2702,7 @@ impl CpuWorker {
                 self.stopped_pc.set(pc);
                 self.stopped_pstate.set(pstate);
                 self.stopped_scr_el3.set(scr_el3);
+                self.window_probe_finished_ns.set(finished_ns);
                 if !self.external_mprofile {
                     self.loop_window.set(Some(false));
                 }
@@ -3162,6 +3221,10 @@ impl Cpu for CpuWorker {
 
     fn poll_run(&self, run: RunToken) -> Result<RunStatus, ExecutionError> {
         self.receive_run_event(run, false)
+    }
+
+    fn window_probe_finished_ns(&self) -> u64 {
+        self.window_probe_finished_ns.get()
     }
 
     fn request_pause(&self, run: RunToken) -> Result<(), ExecutionError> {

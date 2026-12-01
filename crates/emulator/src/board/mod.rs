@@ -609,6 +609,7 @@ pub struct Board {
     shooting_screen_observer: Option<ShootingScreenObserver>,
     access_histogram: Option<access_histogram::SharedStatistics>,
     run_wakeup: fujimod_emulator_cpu::RunWakeup,
+    window_probe: RefCell<Vec<windows::WindowProbe>>,
     // Native hooks hold raw pointers into each box; boxing keeps them stable as the Vec grows.
     #[allow(clippy::vec_box)]
     bindings: Vec<Box<Binding>>,
@@ -1117,6 +1118,7 @@ impl Board {
         }));
         let mut board = Self {
             run_wakeup: Default::default(),
+            window_probe: RefCell::default(),
             host_pause,
             progress_observer: None,
             shooting_screen_observer: None,
@@ -3159,6 +3161,9 @@ impl Board {
 }
 impl Drop for Board {
     fn drop(&mut self) {
+        if let Err(error) = windows::WindowProbe::write(self.window_probe.get_mut()) {
+            eprintln!("window trace write failed: {error}");
+        }
         // Host-only execution counters, on request.
         if std::env::var_os("FUJIMOD_EXECUTION_COUNTERS").is_some()
             && let Ok(s) = self.state.try_borrow()
