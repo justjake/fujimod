@@ -27,6 +27,41 @@ pub use turn::{RunCohort, RunTurn};
 #[cfg(target_os = "emscripten")]
 mod wasm_backing;
 
+pub fn window_budget_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("FUJIMOD_XP5_CRITICAL_WALL_BUDGET").is_some())
+}
+
+thread_local! {
+    static WINDOW_M4_NATIVE_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub fn window_budget_add_m4_native(started: Option<u64>) {
+    if let Some(started) = started {
+        WINDOW_M4_NATIVE_NS.with(|elapsed| {
+            elapsed.set(elapsed.get() + window_probe_ns().saturating_sub(started));
+        });
+    }
+}
+
+pub fn window_budget_take_m4_native() -> u64 {
+    WINDOW_M4_NATIVE_NS.with(|elapsed| elapsed.replace(0))
+}
+
+pub fn window_probe_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("FUJIMOD_WINDOW_TRACE_FILE").is_some())
+}
+
+pub fn window_probe_ns() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_nanos() as u64
+        + 1
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Architecture {
     Arm32,
@@ -1577,6 +1612,12 @@ pub trait Cpu {
         Err(ExecutionError::Backend(
             "backend does not support asynchronous runs".into(),
         ))
+    }
+    fn window_probe_finished_ns(&self) -> u64 {
+        0
+    }
+    fn window_probe_first_io_ns(&self) -> u64 {
+        0
     }
     /// Attempt to start a run, returning None if peers must first be parked
     /// to install shared execution state.

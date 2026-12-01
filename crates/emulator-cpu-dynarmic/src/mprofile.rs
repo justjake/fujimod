@@ -596,7 +596,10 @@ impl Core {
                 let native_budget = remaining().min(i64::MAX as u64);
                 self.shared.native_base.set(self.last_progress.get());
                 self.shared.native_budget.set(native_budget);
+                let native_started = fujimod_emulator_cpu::window_budget_enabled()
+                    .then(fujimod_emulator_cpu::window_probe_ns);
                 let status = unsafe { ffi::dynarmic_run(self.inst, native_budget, &mut executed) };
+                fujimod_emulator_cpu::window_budget_add_m4_native(native_started);
                 self.shared.batching.set(false);
                 if let Some(error) = self.shared.fault.take() {
                     return Err(error);
@@ -694,7 +697,10 @@ impl Core {
             self.shared.abort.set(None);
             let mut executed = 0;
             self.shared.thumb_stepping.set(true);
+            let native_started = fujimod_emulator_cpu::window_budget_enabled()
+                .then(fujimod_emulator_cpu::window_probe_ns);
             let status = unsafe { ffi::dynarmic_step(self.inst, &mut executed) };
+            fujimod_emulator_cpu::window_budget_add_m4_native(native_started);
             self.shared.thumb_stepping.set(false);
             if let Some(error) = self.shared.fault.take() {
                 return Err(error);

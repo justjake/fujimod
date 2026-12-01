@@ -2,7 +2,8 @@
 use super::*;
 use fujimod_emulator_cpu::{
     Clock, ExecutionError, MProfileAction, MProfileBatchCallback, MProfileObservation, Model,
-    RunCohort, RunStart, RunStatus, RunToken, RunTurn, arm::thumb,
+    RunCohort, RunStart, RunStatus, RunToken, RunTurn, arm::thumb, window_probe_enabled,
+    window_probe_ns,
 };
 use fujimod_emulator_devices::gic::SoftwareInterruptWork;
 use std::num::NonZeroU64;
@@ -21,6 +22,18 @@ pub(super) struct WindowTicks {
     pub parked_native_time_scale: NonZeroU64,
     #[cfg(not(target_os = "emscripten"))]
     pub overlap_settlement: bool,
+}
+
+fn trace_owner_thread_clock() -> u64 {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+    if result != 0 {
+        return 0;
+    }
+    time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
 }
 
 fn poll_for_window_progress(wakeup: &fujimod_emulator_cpu::RunWakeup, generation: u64) {
@@ -178,6 +191,131 @@ unsafe fn mprofile_observe(
     }
 }
 
+#[derive(Default)]
+pub(super) struct WindowProbe {
+    guest_start: u64,
+    guest_end: u64,
+    start: u64,
+    workers_start: u64,
+    workers_end: u64,
+    devices_start: u64,
+    end: u64,
+    dispatched: [u64; 5],
+    io_ns: [u64; 5],
+    core_runs: [u64; 5],
+    cohort_live: bool,
+    finished: [u64; 5],
+    sole_wait: [u64; 5],
+    multi_wait: u64,
+    owner_callbacks: u64,
+    missing: u64,
+    submissions: u64,
+    completions: u64,
+    epochs: u64,
+    cpu_start: u64,
+    cpu_total: u64,
+    wait_cpu: u64,
+    poll_cpu: u64,
+    dispatch_ns: u64,
+    scheduler_setup_ns: u64,
+    previous_settle_start: u64,
+    previous_settle_end: u64,
+}
+
+impl WindowProbe {
+    fn complete(&mut self, core: usize, actual: u64) {
+        self.completions += 1;
+        let stamp = if actual < self.dispatched[core] || actual == 0 {
+            self.missing += 1;
+            window_probe_ns()
+        } else {
+            actual
+        };
+        self.finished[core] = stamp;
+    }
+
+    pub(super) fn write(rows: &[Self]) -> std::io::Result<()> {
+        use std::io::Write;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let Some(path) = std::env::var_os("FUJIMOD_WINDOW_TRACE_FILE") else {
+            return Ok(());
+        };
+        let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
+        writeln!(
+            file,
+            "guest_start\tguest_end\ttotal_ns\tsetup_ns\trun_envelope_ns\tdrain_ns\tsettle_ns\tdevice_ns\tlast_core\tlast_tail_ns\tsole0_ns\tsole1_ns\tsole2_ns\tsole3_ns\tsole4_ns\tmulti_ns\towner_callback_ns\tmissing_stamps\tsubmissions\tcompletions\tepochs\towner_cpu_ns\twait_cpu_ns\tpoll_cpu_ns\tdispatch_ns\tscheduler_setup_ns\tcohort\tlaunch\tfinish\tio\truns\tstart_abs\tworkers_start_abs\tworkers_end_abs\tdevices_start_abs\tend_abs\tprevious_settle_start\tprevious_settle_end"
+        )?;
+        for row in rows {
+            let last = row
+                .finished
+                .iter()
+                .copied()
+                .enumerate()
+                .max_by_key(|(_, at)| *at)
+                .unwrap();
+            let (core, tail, drain) = if last.1 == 0 {
+                (-1, 0, row.workers_end - row.workers_start)
+            } else {
+                let second = row
+                    .finished
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(core, &at)| (core != last.0).then_some(at))
+                    .max()
+                    .unwrap_or(0);
+                let tail_start = second.max(row.dispatched[last.0]).max(row.workers_start);
+                let drain = row.workers_end.saturating_sub(last.1);
+                (last.0 as i32, last.1.saturating_sub(tail_start), drain)
+            };
+            writeln!(
+                file,
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                row.guest_start,
+                row.guest_end,
+                row.end - row.start,
+                row.workers_start - row.start,
+                row.workers_end - row.workers_start,
+                drain,
+                row.end - row.workers_end,
+                row.end - row.devices_start,
+                core,
+                tail,
+                row.sole_wait[0],
+                row.sole_wait[1],
+                row.sole_wait[2],
+                row.sole_wait[3],
+                row.sole_wait[4],
+                row.multi_wait,
+                row.owner_callbacks,
+                row.missing,
+                row.submissions,
+                row.completions,
+                row.epochs,
+                row.cpu_total,
+                row.wait_cpu,
+                row.poll_cpu,
+                row.dispatch_ns,
+                row.scheduler_setup_ns,
+                u8::from(row.cohort_live),
+                row.dispatched,
+                row.finished,
+                row.io_ns,
+                row.core_runs,
+                row.start,
+                row.workers_start,
+                row.workers_end,
+                row.devices_start,
+                row.end,
+                row.previous_settle_start,
+                row.previous_settle_end
+            )?;
+        }
+        file.flush()
+    }
+}
+
 impl Board {
     pub(super) fn window_width(&self, state: &State, widths: WindowTicks) -> u64 {
         if widths.standard == widths.parked || state.parked_until_sgi.contains(&true) {
@@ -233,6 +371,11 @@ impl Board {
         #[cfg(not(target_os = "emscripten"))] previous: Option<WindowSettlement>,
     ) -> Result<WindowPass, String> {
         let started = Instant::now();
+        let mut probe = (window_probe_enabled() && self.cpus.len() == 5).then(|| WindowProbe {
+            start: window_probe_ns(),
+            cpu_start: trace_owner_thread_clock(),
+            ..WindowProbe::default()
+        });
         #[cfg(not(target_os = "emscripten"))]
         let exclusive_window = self.window_services.begin_processor_window()?;
         #[cfg(not(target_os = "emscripten"))]
@@ -241,11 +384,18 @@ impl Board {
         let mut carried = None;
         #[cfg(not(target_os = "emscripten"))]
         if let Some(previous) = previous {
-            let launched = self.start_early_a53s(previous.end, end, native_time_scale)?;
+            if let Some(probe) = &mut probe {
+                probe.workers_start = window_probe_ns();
+            }
+            let launched =
+                self.start_early_a53s(previous.end, end, native_time_scale, probe.as_mut())?;
             let mut state = self.state.borrow_mut();
             if launched.tokens.iter().any(Option::is_some) {
                 state.overlap = Some(OverlapEffects::default());
                 early = Some(launched);
+            }
+            if let Some(probe) = &mut probe {
+                probe.previous_settle_start = window_probe_ns();
             }
             let result = state.finish_worker_window(
                 &self.cpus,
@@ -253,14 +403,21 @@ impl Board {
                 previous.effects,
                 previous.sources,
             );
+            if let Some(probe) = &mut probe {
+                probe.previous_settle_end = window_probe_ns();
+            }
             carried = state.overlap.take();
             result?;
         }
+        let scheduler_setup = probe.as_ref().map(|_| window_probe_ns());
         #[cfg(not(target_os = "emscripten"))]
         let host_devices;
         {
             let mut state = self.state.borrow_mut();
             let now = state.timeline.now();
+            if let Some(probe) = &mut probe {
+                probe.guest_start = now;
+            }
             let ratio = state.timeline.ratio();
             let phase = state.timeline.phase();
             let runnable = state
@@ -324,6 +481,14 @@ impl Board {
         }
         #[cfg(not(target_os = "emscripten"))]
         let isolate_clocked_polls = host_devices && !allow_overlap && self.poll_loops.get();
+        if let (Some(probe), Some(started)) = (&mut probe, scheduler_setup) {
+            probe.scheduler_setup_ns = window_probe_ns() - started;
+        }
+        if let Some(probe) = &mut probe
+            && probe.workers_start == 0
+        {
+            probe.workers_start = window_probe_ns();
+        }
         let result = loop {
             match self.run_window_processors(
                 native_time_scale,
@@ -331,11 +496,15 @@ impl Board {
                 &mut early,
                 #[cfg(not(target_os = "emscripten"))]
                 isolate_clocked_polls,
+                probe.as_mut(),
             ) {
                 Ok(true) if !self.host_pause.get() => continue,
                 result => break result,
             }
         };
+        if let Some(probe) = &mut probe {
+            probe.workers_end = window_probe_ns();
+        }
         #[cfg(not(target_os = "emscripten"))]
         let interrupt_delivery = self.window_services.set_gic_cohort(None);
         #[cfg(not(target_os = "emscripten"))]
@@ -387,6 +556,9 @@ impl Board {
                     (tick, parallel_bus::Effect::Write(address, bytes))
                 }))
                 .collect();
+        if let Some(probe) = &mut probe {
+            probe.devices_start = window_probe_ns();
+        }
         let memory = state.apply_memory(&self.cpus);
         #[cfg(not(target_os = "emscripten"))]
         if allow_overlap
@@ -395,6 +567,12 @@ impl Board {
             && memory.is_ok()
             && let Some((next_end, next_scale)) = self.overlap_successor(&state, end, host_devices)
         {
+            if let Some(mut probe) = probe {
+                probe.guest_end = end;
+                probe.end = window_probe_ns();
+                probe.cpu_total = trace_owner_thread_clock().saturating_sub(probe.cpu_start);
+                self.window_probe.borrow_mut().push(probe);
+            }
             self.count_fixed_window(started);
             return Ok(WindowPass::Continue {
                 end: next_end,
@@ -415,6 +593,12 @@ impl Board {
         #[cfg(not(target_os = "emscripten"))]
         interrupt_delivery?;
         settlement?;
+        if let Some(mut probe) = probe {
+            probe.guest_end = end;
+            probe.end = window_probe_ns();
+            probe.cpu_total = trace_owner_thread_clock().saturating_sub(probe.cpu_start);
+            self.window_probe.borrow_mut().push(probe);
+        }
         self.count_fixed_window(started);
         Ok(WindowPass::Done)
     }
@@ -474,6 +658,7 @@ impl Board {
         start: u64,
         end: u64,
         scale: NonZeroU64,
+        mut probe: Option<&mut WindowProbe>,
     ) -> Result<EarlyRuns<'_>, String> {
         // The previous barrier admitted no live SGI work. Preserve that
         // admission while the early runs execute. A newly issued SGI waits
@@ -499,6 +684,7 @@ impl Board {
                 && !state.waiting[core]
             {
                 state.accounted[core] = 0;
+                let dispatch_ns = probe.as_ref().map(|_| window_probe_ns());
                 runs.tokens[core] = self.start_window_processor(
                     core,
                     None,
@@ -507,6 +693,14 @@ impl Board {
                     scale,
                     WindowRun::Independent,
                 )?;
+                if runs.tokens[core].is_some()
+                    && let (Some(probe), Some(stamp)) = (probe.as_deref_mut(), dispatch_ns)
+                {
+                    probe.dispatched[core] = stamp;
+                    probe.submissions += 1;
+                    probe.core_runs[core] += 1;
+                    probe.dispatch_ns += window_probe_ns() - stamp;
+                }
             }
         }
         Ok(runs)
@@ -567,7 +761,11 @@ impl Board {
         native_time_scale: NonZeroU64,
         #[cfg(not(target_os = "emscripten"))] early: &mut Option<EarlyRuns<'_>>,
         #[cfg(not(target_os = "emscripten"))] isolate_clocked_polls: bool,
+        mut probe: Option<&mut WindowProbe>,
     ) -> Result<bool, String> {
+        if let Some(probe) = probe.as_deref_mut() {
+            probe.epochs += 1;
+        }
         #[cfg(not(target_os = "emscripten"))]
         let sole_processor = {
             let state = self.state.borrow();
@@ -640,6 +838,9 @@ impl Board {
                 .collect::<Vec<_>>()
         };
         let bounded = self.state.borrow().software_interrupt_work();
+        if let Some(probe) = probe.as_deref_mut() {
+            probe.cohort_live |= bounded.active();
+        }
         #[cfg(not(target_os = "emscripten"))]
         let early_cohort = early
             .as_ref()
@@ -765,11 +966,16 @@ impl Board {
                                     continue;
                                 }
                             }
+                            let callback_ns = probe.as_ref().map(|_| window_probe_ns());
                             let result = if (stopping && !boundary_change) || failure.is_some() {
                                 cpu.cancel_pending_callback(token)
                             } else {
                                 cpu.service_pending_callback(token)
                             };
+                            if let (Some(probe), Some(before)) = (probe.as_deref_mut(), callback_ns)
+                            {
+                                probe.owner_callbacks += window_probe_ns() - before;
+                            }
                             if let Err(error) = result {
                                 failure.get_or_insert_with(|| error.to_string());
                             }
@@ -786,6 +992,10 @@ impl Board {
                         Ok(RunStatus::Complete(result)) => result,
                         Err(error) => Err(error),
                     };
+                    if let Some(probe) = probe.as_deref_mut() {
+                        probe.complete(core, cpu.window_probe_finished_ns());
+                        probe.io_ns[core] = cpu.window_probe_first_io_ns();
+                    }
                     *run = None;
                     made_progress = true;
                     let mut state = self.state.borrow_mut();
@@ -884,6 +1094,7 @@ impl Board {
                     local.lend(state.mprofile[core].take().unwrap());
                 }
                 drop(state);
+                let dispatch_ns = probe.as_ref().map(|_| window_probe_ns());
                 match self.start_window_processor(
                     core,
                     contexts[core].as_ref(),
@@ -893,6 +1104,12 @@ impl Board {
                     admission,
                 ) {
                     Ok(Some(token)) => {
+                        if let (Some(probe), Some(stamp)) = (probe.as_deref_mut(), dispatch_ns) {
+                            probe.dispatched[core] = stamp;
+                            probe.submissions += 1;
+                            probe.core_runs[core] += 1;
+                            probe.dispatch_ns += window_probe_ns() - stamp;
+                        }
                         *run = Some(token);
                         made_progress = true;
                     }
@@ -949,8 +1166,29 @@ impl Board {
                 return failure.or(error).map_or(Ok(boundary_change), Err);
             }
             if !made_progress {
+                let wait_start = probe.as_ref().map(|_| window_probe_ns());
+                let cpu_start = probe.as_ref().map(|_| trace_owner_thread_clock());
                 poll_for_window_progress(&self.run_wakeup, generation);
+                let cpu_middle = probe.as_ref().map(|_| trace_owner_thread_clock());
                 self.run_wakeup.wait_for_change(generation);
+                if let (Some(probe), Some(before), Some(cpu_start), Some(cpu_middle)) =
+                    (probe.as_deref_mut(), wait_start, cpu_start, cpu_middle)
+                {
+                    probe.wait_cpu += trace_owner_thread_clock().saturating_sub(cpu_start);
+                    probe.poll_cpu += cpu_middle.saturating_sub(cpu_start);
+                    let duration = window_probe_ns() - before;
+                    let mut outstanding = runs
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(core, run)| run.is_some().then_some(core));
+                    if let Some(core) = outstanding.next() {
+                        if outstanding.next().is_none() {
+                            probe.sole_wait[core] += duration;
+                        } else {
+                            probe.multi_wait += duration;
+                        }
+                    }
+                }
             }
         }
     }
@@ -1076,12 +1314,21 @@ impl State {
     }
 
     fn advance_devices(&mut self, cpus: &[Rc<dyn Cpu>], end: u64) -> Result<(), String> {
-        self.due(cpus)?;
-        while self.timeline.now() < end {
+        // The processors are parked during settlement. The next queued event
+        // and the next worker effect share one time frontier. Dispatch due
+        // events before the effect, including events an earlier effect queued
+        // at the same tick.
+        debug_assert!(self.parallel.is_none());
+        loop {
+            let now = self.timeline.now();
+            if self.timeline.next_event().is_some_and(|event| event.at <= now) {
+                self.due(cpus)?;
+            }
+            if self.timeline.now() >= end {
+                return Ok(());
+            }
             self.timeline.advance_waiting(true, Some(end))?;
-            self.due(cpus)?;
         }
-        Ok(())
     }
 }
 

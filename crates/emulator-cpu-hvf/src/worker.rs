@@ -11,6 +11,7 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 mod portable;
+mod wall_budget;
 
 /// Two loaded registers, optional base writeback, and the next PC.
 pub type MmioUpdates = arrayvec::ArrayVec<(Register, u64), 4>;
@@ -313,6 +314,9 @@ pub struct Shared {
     pub native_active: AtomicBool,
     pub deadline: AtomicBool,
     pub progress: AtomicU64,
+    pub window_probe_finished_ns: AtomicU64,
+    pub window_probe_queued_ns: AtomicU64,
+    pub window_probe_first_io_ns: AtomicU64,
     interactive_time_scale_override: Option<u64>,
     pub limit: AtomicU64,
     /// Wall time the timer thread waits before it interrupts the vCPU again. The
@@ -340,10 +344,52 @@ pub struct Shared {
     pub parked_valid: AtomicBool,
     run_wakeup: Mutex<Option<RunWakeup>>,
 }
+#[derive(Clone, Copy)]
+enum FixedStage {
+    CommandWake,
+    IndependentEntrySetup,
+    CohortEntrySetup,
+    BudgetArm,
+    TimerProgram,
+    VcpuKick,
+    CohortClose,
+}
+
+const FIXED_NAMES: [(&str, &str); 7] = [
+    ("command_wake_ns", "command_wake_count"),
+    (
+        "independent_entry_setup_ns",
+        "independent_entry_setup_count",
+    ),
+    ("cohort_entry_setup_ns", "cohort_entry_setup_count"),
+    ("budget_arm_ns", "budget_arm_count"),
+    ("timer_program_ns", "timer_program_count"),
+    ("vcpu_kick_ns", "vcpu_kick_count"),
+    ("cohort_close_ns", "cohort_close_count"),
+];
+
+impl Shared {
+    fn fixed_started(&self) -> Option<u64> {
+        (window_probe_enabled() && self.execution_counters.is_some()).then(window_probe_ns)
+    }
+
+    fn record_fixed(&self, stage: FixedStage, started: Option<u64>) {
+        if let Some(started) = started
+            && let Some(counters) = &self.execution_counters
+        {
+            counters.fixed_ns[stage as usize]
+                .fetch_add(window_probe_ns().saturating_sub(started), Ordering::Relaxed);
+            counters.fixed_count[stage as usize].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 pub(super) struct ExecutionCounters {
     exit_reasons: [AtomicU64; 4],
     exception_classes: [AtomicU64; 64],
     elapsed_ns: AtomicU64,
+    fixed_ns: [AtomicU64; 7],
+    fixed_count: [AtomicU64; 7],
 }
 macro_rules! exception_class_counter_names {
     ($($ec:literal),+ $(,)?) => {
@@ -362,6 +408,8 @@ impl Default for ExecutionCounters {
             exit_reasons: std::array::from_fn(|_| AtomicU64::new(0)),
             exception_classes: std::array::from_fn(|_| AtomicU64::new(0)),
             elapsed_ns: AtomicU64::new(0),
+            fixed_ns: Default::default(),
+            fixed_count: Default::default(),
         }
     }
 }
@@ -384,6 +432,15 @@ impl ExecutionCounters {
     pub(super) fn exception_class(&self, ec: usize) -> u64 {
         self.exception_classes[ec].load(Ordering::Relaxed)
     }
+    pub(super) fn fixed_cost(&self, output: &mut std::collections::BTreeMap<&'static str, u64>) {
+        if window_probe_enabled() {
+            for (index, &(time, count)) in FIXED_NAMES.iter().enumerate() {
+                output.insert(time, self.fixed_ns[index].load(Ordering::Relaxed));
+                output.insert(count, self.fixed_count[index].load(Ordering::Relaxed));
+            }
+        }
+    }
+
     pub(super) fn elapsed_ns(&self) -> u64 {
         self.elapsed_ns.load(Ordering::Relaxed)
     }
@@ -398,6 +455,9 @@ impl Default for Shared {
             native_active: AtomicBool::new(false),
             deadline: AtomicBool::new(false),
             progress: AtomicU64::new(0),
+            window_probe_finished_ns: AtomicU64::new(0),
+            window_probe_queued_ns: AtomicU64::new(0),
+            window_probe_first_io_ns: AtomicU64::new(0),
             interactive_time_scale_override: std::env::var("FUJIMOD_HVF_TIME_SCALE")
                 .ok()
                 .and_then(|value| value.parse::<u64>().ok())
@@ -532,7 +592,10 @@ impl BudgetRun {
             shared.budget_active.store(true, Ordering::Release);
             shared.budget_generation.fetch_add(1, Ordering::AcqRel);
         }
-        if let Err(error) = shared.notify_budget_change() {
+        let notify_started = shared.fixed_started();
+        let notified = shared.notify_budget_change();
+        shared.record_fixed(FixedStage::BudgetArm, notify_started);
+        if let Err(error) = notified {
             let _guard = shared
                 .budget_lock
                 .lock()
@@ -659,7 +722,10 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 data: mach_deadline(start_ticks, limit_ns, timebase).min(i64::MAX as u64) as i64,
                 udata: std::ptr::null_mut(),
             };
-            if submit_kqueue_change(queue, &timer).is_err() {
+            let program_started = shared.fixed_started();
+            let programmed = submit_kqueue_change(queue, &timer);
+            shared.record_fixed(FixedStage::TimerProgram, program_started);
+            if programmed.is_err() {
                 shared.budget_shutdown.store(true, Ordering::Release);
                 if active {
                     shared.deadline.store(true, Ordering::Release);
@@ -721,12 +787,15 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 && !shared.deadline.load(Ordering::Acquire)
             {
                 shared.deadline.store(true, Ordering::Release);
+                let kick_started = shared.fixed_started();
                 if let Some(cohort) = &*cohort {
                     let _ = cohort.close();
+                    shared.record_fixed(FixedStage::CohortClose, kick_started);
                 } else {
                     unsafe {
                         let _ = ffi::hv_vcpus_exit(&cpu, 1);
                     }
+                    shared.record_fixed(FixedStage::VcpuKick, kick_started);
                 }
             }
         } else if ready_events
@@ -791,8 +860,43 @@ fn guest_to_host_wait_ns(guest_ns: u64, scale: u64) -> u64 {
     }
 }
 
+const LOOP_STAGES: [&str; 7] = [
+    "prepare_entry",
+    "native_entry",
+    "account_progress",
+    "other_exit",
+    "published_read",
+    "window_access",
+    "owner_callback",
+];
+struct LoopProfile {
+    random: u64,
+    samples: [(u64, u128); LOOP_STAGES.len()],
+}
+impl LoopProfile {
+    fn sample(&mut self) -> Option<Instant> {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 7;
+        self.random ^= self.random << 17;
+        (self.random & 127 == 0).then(Instant::now)
+    }
+    fn add(&mut self, stage: usize, elapsed: Duration) {
+        let (count, ns) = &mut self.samples[stage];
+        *count += 1;
+        *ns += elapsed.as_nanos();
+    }
+    fn section(&mut self, stage: usize, stamp: &mut Option<Instant>) {
+        if let Some(start) = stamp {
+            let now = Instant::now();
+            self.add(stage, now - *start);
+            *start = now;
+        }
+    }
+}
+
 struct Processor {
     cpu: u64,
+    wall_budget: Option<wall_budget::Profile>,
     monitor: fujimod_emulator_cpu::exclusive::Owner,
     exit: *const ffi::Exit,
     vm: Arc<Machine>,
@@ -807,6 +911,7 @@ struct Processor {
     /// Host-only diagnostic: with `FUJIMOD_ACCESS_HISTOGRAM` set, device
     /// reads served in place, by physical address and PC.
     fast_read_histogram: std::cell::RefCell<Option<std::collections::HashMap<(u64, u64), u64>>>,
+    loop_profile: Option<LoopProfile>,
     /// Poll rounds of an interactive run (`PollRound`); `FUJIMOD_POLL_LOOPS=0`
     /// turns them off.
     poll_rounds: bool,
@@ -879,6 +984,7 @@ impl Processor {
         };
         let p = Self {
             cpu,
+            wall_budget: window_budget_enabled().then(|| wall_budget::Profile::new(cpu)),
             monitor,
             exit,
             vm,
@@ -889,6 +995,10 @@ impl Processor {
             cohort_reservation: None,
             virtual_counter_floor: 0,
             reply,
+            loop_profile: std::env::var_os("FUJIMOD_HVF_LOOP_PROFILE").map(|_| LoopProfile {
+                random: 0x9e3779b97f4a7c15 ^ cpu,
+                samples: [(0, 0); LOOP_STAGES.len()],
+            }),
             fast_read_histogram: std::cell::RefCell::new(
                 std::env::var_os("FUJIMOD_ACCESS_HISTOGRAM").map(|_| Default::default()),
             ),
@@ -960,6 +1070,16 @@ impl Processor {
             return unsafe { ffi::check(ffi::hv_vcpu_run(self.cpu), operation) };
         };
 
+        if let Some(budget) = &self.wall_budget {
+            budget.finish_handler();
+        }
+        let sample_guest = self
+            .wall_budget
+            .as_ref()
+            .filter(|budget| budget.sample())
+            .and_then(|_| self.exec_time().ok());
+        let sample_thread = sample_guest
+            .map(|_| unsafe { ffi::clock_gettime_nsec_np(ffi::CLOCK_THREAD_CPUTIME_ID) });
         // This interval brackets only hv_vcpu_run, including time spent executing guest code.
         let started = Instant::now();
         let result = unsafe { ffi::hv_vcpu_run(self.cpu) };
@@ -973,6 +1093,37 @@ impl Processor {
             None
         };
         counters.record_exit(reason, exception_class);
+        if let Some(budget) = &self.wall_budget {
+            budget.native_call(elapsed_ns);
+            let mut access_timing = None;
+            if let (Some(was_guest), Some(was_thread)) = (sample_guest, sample_thread) {
+                let thread_ns = unsafe { ffi::clock_gettime_nsec_np(ffi::CLOCK_THREAD_CPUTIME_ID) }
+                    .saturating_sub(was_thread);
+                if let Ok(guest) = self.exec_time() {
+                    let class = match exception_class {
+                        Some(1) if unsafe { (*self.exit).exception.syndrome } & 1 != 0 => 67,
+                        Some(ec) => usize::from(ec),
+                        None => match reason {
+                            0 => 64,
+                            2 => 65,
+                            _ => 66,
+                        },
+                    };
+                    let guest_ns = guest.saturating_sub(was_guest);
+                    access_timing = Some((window_probe_ns(), elapsed_ns, guest_ns));
+                    budget.sample_exit(
+                        class,
+                        elapsed_ns,
+                        thread_ns,
+                        guest_ns,
+                    );
+                }
+            }
+            if exception_class.is_some_and(|class| matches!(class, 0x24 | 0x25)) {
+                let trap = unsafe { (*self.exit).exception };
+                budget.data_abort(trap.physical_address, trap.syndrome, access_timing);
+            }
+        }
         Ok(())
     }
     fn sp(&self) -> Result<u16, String> {
@@ -2059,6 +2210,14 @@ impl Processor {
         self.vm.read(physical, &mut word).ok()?;
         Some(u32::from_le_bytes(word))
     }
+    fn probe_first_io(&self, pending: &mut bool) {
+        if std::mem::take(pending) {
+            self.shared
+                .window_probe_first_io_ns
+                .store(window_probe_ns(), Ordering::Release);
+        }
+    }
+
     fn run_interactive(
         &mut self,
         request: Run,
@@ -2066,6 +2225,13 @@ impl Processor {
         events: &mpsc::SyncSender<Event>,
         commands: &mpsc::Receiver<Op>,
     ) -> Result<Exit, ExecutionError> {
+        let mut first_entry = self.shared.fixed_started();
+        let mut first_io_pending = first_entry.is_some();
+        if first_io_pending {
+            self.shared
+                .window_probe_first_io_ns
+                .store(0, Ordering::Relaxed);
+        }
         self.shared.progress.store(0, Ordering::Relaxed);
         self.shared.measured.store(true, Ordering::Relaxed);
         if request.instructions == Some(0) {
@@ -2134,7 +2300,15 @@ impl Processor {
         let started = self.interactive_time(use_worker_clock)?;
         let _budget = BudgetRun::start(self.shared.clone(), scale, start.clone())
             .map_err(ExecutionError::Backend)?;
+        let mut event_sample: Option<(Instant, usize)> = None;
         loop {
+            if let Some((start, stage)) = event_sample.take() {
+                self.loop_profile
+                    .as_mut()
+                    .unwrap()
+                    .add(stage, start.elapsed());
+            }
+            let mut stamp = self.loop_profile.as_mut().and_then(LoopProfile::sample);
             if self.shared.stop.load(Ordering::Acquire)
                 || start.as_ref().is_some_and(|cohort| cohort.start.closed())
             {
@@ -2155,7 +2329,24 @@ impl Processor {
                 self.shared.native_active.store(false, Ordering::Release);
                 return Ok(Exit::Stopped);
             }
+            if stamp.is_some() {
+                self.loop_profile.as_mut().unwrap().section(0, &mut stamp);
+            }
+            if let Some(at) = first_entry.take() {
+                let stage = if start.is_some() {
+                    FixedStage::CohortEntrySetup
+                } else {
+                    FixedStage::IndependentEntrySetup
+                };
+                self.shared.record_fixed(stage, Some(at));
+            }
+            if let Some(budget) = &self.wall_budget {
+                budget.enter_native();
+            }
             let run_result = self.run_vcpu("run");
+            if stamp.is_some() {
+                self.loop_profile.as_mut().unwrap().section(1, &mut stamp);
+            }
             self.shared.native_active.store(false, Ordering::Release);
             run_result?;
             if let Some(offset) = virtual_counter_offset {
@@ -2178,6 +2369,10 @@ impl Processor {
                 }
                 return Ok(Exit::Stopped);
             }
+            if stamp.is_some() {
+                self.loop_profile.as_mut().unwrap().section(2, &mut stamp);
+            }
+            event_sample = stamp.map(|start| (start, 3));
             match exit.reason {
                 0 => continue,
                 1 => {
@@ -2203,6 +2398,9 @@ impl Processor {
                         && self.fast_sysreg_read(trap.syndrome, clock, progress, counters)?
                     {
                         continue;
+                    }
+                    if ec == 0x18 {
+                        self.probe_first_io(&mut first_io_pending);
                     }
                     if ec == 0x18
                         && let Some(stop) = self.window_interrupt_register(trap.syndrome)?
@@ -2232,6 +2430,12 @@ impl Processor {
                             }
                         };
                         if let Some(served) = served {
+                            if let Some(budget) = &self.wall_budget {
+                                budget.local_mmio();
+                            }
+                            if let Some((_, stage)) = event_sample.as_mut() {
+                                *stage = 4;
+                            }
                             if let Some(clock) = clock
                                 && let Some(until) = self.poll_round(served)?
                             {
@@ -2259,7 +2463,14 @@ impl Processor {
                             continue;
                         }
                         let access = access.ok_or("HVF device read lost its access")?;
+                        self.probe_first_io(&mut first_io_pending);
                         if let Some(stop) = self.window_mmio(&access, tick)? {
+                            if let Some(budget) = &self.wall_budget {
+                                budget.local_mmio();
+                            }
+                            if let Some((_, stage)) = event_sample.as_mut() {
+                                *stage = 5;
+                            }
                             self.poll = None;
                             if stop {
                                 return Ok(Exit::Stopped);
@@ -2277,8 +2488,16 @@ impl Processor {
                         cohort.close()?;
                         self.cohort_reservation = None;
                     }
+                    if let Some((_, stage)) = event_sample.as_mut() {
+                        *stage = 6;
+                    }
+                    self.probe_first_io(&mut first_io_pending);
+                    let pause_start = self.wall_budget.as_ref().map(|_| window_probe_ns());
                     self.send_event(events, event, "HVF trap owner disconnected")?;
                     let handled = self.paused(commands)?;
+                    if let (Some(budget), Some(started)) = (&self.wall_budget, pause_start) {
+                        budget.pause(started);
+                    }
                     if !handled {
                         return Ok(Exit::Trap(trap));
                     }
@@ -2379,6 +2598,14 @@ impl Processor {
 }
 impl Drop for Processor {
     fn drop(&mut self) {
+        if let Some(profile) = &self.loop_profile {
+            for (stage, &(samples, ns)) in LOOP_STAGES.iter().zip(&profile.samples) {
+                eprintln!(
+                    "FUJIMOD HVF loop stage cpu={} stage={stage} samples={samples} ns={ns}",
+                    self.cpu
+                );
+            }
+        }
         if self.poll_skips != 0 {
             eprintln!(
                 "FUJIMOD poll rounds: vCPU {} skipped {} times, {} guest ns",
@@ -2452,8 +2679,28 @@ pub fn serve(
                 break;
             }
             Op::Run(request, policy, observe, start) => {
+                let queued = if window_probe_enabled() {
+                    p.shared.window_probe_queued_ns.swap(0, Ordering::AcqRel)
+                } else {
+                    0
+                };
+                if queued != 0 {
+                    p.shared.record_fixed(FixedStage::CommandWake, Some(queued));
+                }
+                let profile_run = policy == ExecutionPolicy::Interactive;
+                if let Some(budget) = p.wall_budget.as_ref().filter(|_| profile_run) {
+                    budget.begin(queued, p.exec_time().ok());
+                }
                 let result = p.run(request, policy, observe, start, &events, &commands);
                 p.publish_parked();
+                if let Some(budget) = p.wall_budget.as_ref().filter(|_| profile_run) {
+                    budget.finish(p.exec_time().ok());
+                }
+                if window_probe_enabled() {
+                    p.shared
+                        .window_probe_finished_ns
+                        .store(window_probe_ns(), Ordering::Release);
+                }
                 let _ = events.send(Event::Done(result));
                 p.shared.notify_run_wakeup();
             }
