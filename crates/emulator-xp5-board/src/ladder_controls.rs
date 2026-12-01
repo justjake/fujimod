@@ -769,6 +769,39 @@ fn extension_ids(
     &'static [(&'static str, &'static str)],
 ) {
     match body {
+        "xs20" => (
+            &[
+                (
+                    Key::StickUpLeft,
+                    "focus_stick.up_left",
+                    "Focus stick up-left",
+                ),
+                (
+                    Key::StickUpRight,
+                    "focus_stick.up_right",
+                    "Focus stick up-right",
+                ),
+                (
+                    Key::StickDownLeft,
+                    "focus_stick.down_left",
+                    "Focus stick down-left",
+                ),
+                (
+                    Key::StickDownRight,
+                    "focus_stick.down_right",
+                    "Focus stick down-right",
+                ),
+                (
+                    Key::MovieRecord,
+                    "movie_recording_button",
+                    "Movie recording button",
+                ),
+                (Key::Iso, "iso_button", "ISO button"),
+                (Key::Fn1, "fn_button", "Fn button"),
+                (Key::Quick, "q_button", "Q button"),
+            ],
+            &[("mode", "mode_dial")],
+        ),
         "xt5" => (
             &[
                 (
@@ -909,7 +942,7 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         .map(|&(model, id)| Ok((model.to_owned(), (id.to_owned(), label(id)?))))
         .collect::<Result<_, String>>()?;
     let shutter = match controls.controls.get("shutter_button") {
-        Some(control) if matches!(body.as_str(), "xt5" | "x100vi" | "xh2") => Some((
+        Some(control) if matches!(body.as_str(), "xt5" | "x100vi" | "xh2" | "xs20") => Some((
             ("shutter_button".to_owned(), control.name.clone()),
             // S1 (half press) on GPIO 0.0 and S2 on 0.1, both active low.
             [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }],
@@ -1148,6 +1181,10 @@ mod tests {
         assert_eq!(rung(Key::Delete), (2635, 3094, 2864));
         assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
         assert_eq!(rung(Key::AfOn), (0, 893, 446));
+        let names = panel_names(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
+        assert!(names.shutter.is_some());
+        assert_eq!(names.positions["mode"].0, "mode_dial");
+        assert_eq!(names.keys[&Key::Iso].0, "iso_button");
         assert_eq!(rung(Key::StickDownLeft), (2221, 2605, 2413));
         let mode = options
             .dials
