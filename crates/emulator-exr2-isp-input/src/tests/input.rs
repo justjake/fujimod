@@ -1798,7 +1798,7 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
     let mut w = input_wiring();
     w.frame_period = Some(Arc::new(Mutex::new(10)));
     w.sensor = Some(sensor);
-    let first = fujimod_emulator_devices::signals::Level::new(true);
+    let first = fujimod_emulator_devices::signals::Level::new(false);
     w.comparator_outputs[0] = Some(first.clone());
     let mut o = input_options();
     o.sensor_period_ticks = Some(100);
@@ -1825,18 +1825,18 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
     ] {
         write(&mut d, &mut h, 0xfff10000 + o, v);
     }
-    // Its output wire falls when started and rises when it fires.
+    // The output bit is the hardware's: a start leaves it, a fire toggles it.
     assert!(!first.high());
     advance(&mut d, &mut h, 10);
     advance(&mut d, &mut h, 15);
-    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8001_0003);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
     assert!(!first.high());
     // Before the first curtain only closed-shutter frame periods integrate.
     assert!(wire.lock().unwrap().seconds < 1e-6);
     advance(&mut d, &mut h, 23);
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
     assert!(first.high());
-    assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x8001_0003);
+    assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x1_0003);
     advance(&mut d, &mut h, 35);
     assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x8000_0003);
     let light = wire.lock().unwrap().seconds;
@@ -1848,4 +1848,14 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
     advance(&mut d, &mut h, 60);
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
     assert_eq!(wire.lock().unwrap().seconds, light);
+    // X-E2S card 49: restarted, the comparator keeps its output high until
+    // its next fire drops it (0x80010003, then 0x3); the first curtain is
+    // released on that fall.
+    write(&mut d, &mut h, 0xfff100c4, 0x8001_0003);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8001_0003);
+    assert!(first.high());
+    advance(&mut d, &mut h, 110);
+    advance(&mut d, &mut h, 125);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x3);
+    assert!(!first.high());
 }
