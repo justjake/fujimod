@@ -2,11 +2,10 @@
    the custom settings editor on it. One theme switch for both. */
 import { For, createSignal, onSettled } from 'solid-js';
 
-import { CameraControls } from '../../design/kit/controls';
-import { keyOf } from '../../design/kit/keys';
+import { keyOf, type Key } from '../../design/kit/keys';
 import { createScreens, ScreenStack } from '../../design/kit/screens';
 import { ThemedScreen } from '../../design/kit/theme';
-import { Fit } from '../../design/screen';
+import { CameraKeys, Fit, type KeyButton } from '../../design/screen';
 import { DEFAULT_ACCENTS, SWATCHES, THEMES, THEME_ORDER, type ThemeId } from '../../design/themes';
 import { editorScreen } from './editor';
 import { playbackScreen } from './playback/screen';
@@ -38,6 +37,22 @@ function Choice<T extends string | number>(props: {
     </div>
   );
 }
+
+/** The keys beside the pad that playback and the editor answer. */
+const PHOTO_KEYS: readonly KeyButton<Key>[] = [
+  { label: 'FRONT −', key: 'front-' },
+  { label: 'FRONT +', key: 'front+' },
+  { label: 'Q', key: 'q' },
+  { label: 'REAR −', key: 'rear-' },
+  { label: 'REAR +', key: 'rear+' },
+  { label: 'PUSH', key: 'rear-push' },
+  { label: 'AE-L', key: 'ael' },
+  { label: 'AF-L', key: 'afl' },
+  { label: 'Fn', key: 'fn' },
+  { label: 'ERASE', key: 'erase', hold: 'erase-hold' },
+  { label: 'BACK', key: 'back' },
+  { label: 'PLAY ▶', key: 'play' },
+];
 
 const THEME_KEY = 'fujimod-photos-theme';
 
@@ -74,7 +89,7 @@ export function PhotosApp() {
   });
 
   return (
-    <div class="flex flex-col gap-[16px] font-sans text-white">
+    <div class="design-frame flex touch-manipulation flex-col gap-[16px] font-sans text-white">
       <div class="flex flex-col gap-[8px]">
         <Choice
           options={THEME_ORDER}
@@ -114,7 +129,7 @@ export function PhotosApp() {
             </ThemedScreen>
           </Fit>
         </div>
-        <CameraControls send={live.press} />
+        <CameraKeys send={live.press} keys={PHOTO_KEYS} columns={3} />
       </div>
     </div>
   );

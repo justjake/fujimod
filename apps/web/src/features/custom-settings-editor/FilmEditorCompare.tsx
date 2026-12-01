@@ -1,7 +1,7 @@
 import { createEffect, onSettled } from 'solid-js';
 import { CustomSettingsApp } from '../../docs/design/custom-settings-editor/app';
 import { designLook } from '../../design/looks';
-import { CameraKeys, Fit, type CameraKey } from '../../design/screen';
+import { CameraKeys, PROTOTYPE_KEYS, Fit, type CameraKey } from '../../design/screen';
 import './film-editor-demo.css';
 
 declare const __FUJIMOD_FILM_EDITOR_DEMO__: boolean;
@@ -242,7 +242,7 @@ export function FilmEditorCompare() {
           </figure>
         )}
       </div>
-      <CameraKeys send={send} />
+      <CameraKeys send={send} keys={PROTOTYPE_KEYS} />
     </div>
   );
 }

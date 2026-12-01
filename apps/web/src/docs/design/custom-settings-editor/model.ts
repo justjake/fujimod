@@ -1886,7 +1886,8 @@ function linearStops(s: UnifiedState): FocusTarget[] {
   const stops: FocusTarget[] = [];
   if (s.mode === 'raw') stops.push({ kind: 'header', section: 'raw' });
   if (s.mode === 'raw' && !s.collapsed.raw) {
-    for (const item of RAW_GRID.flat()) if (!(s.frame && item === 'strip')) stops.push({ kind: 'raw', item });
+    for (const item of RAW_GRID.flat())
+      if (!(s.frame && item === 'strip')) stops.push({ kind: 'raw', item });
   }
   stops.push({ kind: 'header', section: 'recipe' });
   if (!s.collapsed.recipe) {

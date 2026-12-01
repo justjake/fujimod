@@ -287,7 +287,7 @@ function Shown(props: { theme: ThemeId; children: JSX.Element }) {
 export default function KitGallery() {
   return (
     <SiteFrame class="design-page">
-      <main class="mx-auto max-w-[1520px] px-[12px] py-[16px] text-[#ddd]">
+      <main class="design-frame touch-manipulation mx-auto max-w-[1520px] px-[12px] py-[16px] text-[#ddd]">
         <h1 class="mb-[6px] text-[26px] font-semibold">Design kit</h1>
         <p class="mb-[20px] opacity-70">Each term a screen declares, drawn by each theme.</p>
         <For each={TERMS}>
@@ -297,7 +297,7 @@ export default function KitGallery() {
               <div class="grid grid-cols-1 gap-[14px] md:grid-cols-2">
                 <For each={THEME_ORDER}>
                   {(theme) => (
-                    <figure style={{ margin: 0, 'min-width': 0 }}>
+                    <figure class="m-0 min-w-0">
                       <figcaption class="mb-[6px] text-[14px] tracking-[0.12em] opacity-70">
                         {THEMES[theme].name}
                       </figcaption>

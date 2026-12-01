@@ -1,6 +1,12 @@
 import { createSignal } from 'solid-js';
 
-import { CameraKeys, CameraScreen, Fit, type CameraKey } from '../../../design/screen';
+import {
+  CameraKeys,
+  PROTOTYPE_KEYS,
+  CameraScreen,
+  Fit,
+  type CameraKey,
+} from '../../../design/screen';
 import { createInitialState, press, type UnifiedState } from './model';
 import { UnifiedEditor } from './unified-editor';
 
@@ -43,7 +49,7 @@ export function CustomSettingsApp(props: {
           <UnifiedEditor s={state()} set={setState} />
         </CameraScreen>
       </Fit>
-      {props.keys !== false && <CameraKeys send={send} />}
+      {props.keys !== false && <CameraKeys send={send} keys={PROTOTYPE_KEYS} />}
     </>
   );
 }

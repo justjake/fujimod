@@ -44,7 +44,9 @@ export interface Shot {
 export function shotOf(s: UnifiedState): Shot {
   if (s.frame) return { photo: s.frame.photo, zoom: 1, x: 0.5, y: 0.5 };
   const raw = s.mode === 'raw' ? RAWS[s.crop - 1] : undefined;
-  return raw ? { photo: PHOTO, zoom: raw.zoom, x: raw.x, y: raw.y } : { photo: PHOTO, zoom: 1, x: 0.5, y: 0.5 };
+  return raw
+    ? { photo: PHOTO, zoom: raw.zoom, x: raw.x, y: raw.y }
+    : { photo: PHOTO, zoom: 1, x: 0.5, y: 0.5 };
 }
 
 const sources = new Map<string, Promise<Source>>();
