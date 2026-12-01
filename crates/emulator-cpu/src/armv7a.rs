@@ -107,6 +107,19 @@ pub fn execute_exclusive(
     owner: exclusive::Owner,
     monitors: &exclusive::Shared,
 ) -> Result<ExclusiveExecution, String> {
+    execute_exclusive_at(cpu, word, 0, cpsr, owner, monitors)
+}
+
+/// [`execute_exclusive`] with an immediate offset added to the base
+/// register, as the Thumb LDREX/STREX word forms encode one.
+pub fn execute_exclusive_at(
+    cpu: &dyn Cpu,
+    word: u32,
+    offset: u32,
+    cpsr: u32,
+    owner: exclusive::Owner,
+    monitors: &exclusive::Shared,
+) -> Result<ExclusiveExecution, String> {
     let scalar = |register| {
         let mut bytes = [0; 8];
         cpu.read_register(register, &mut bytes)?;
@@ -139,7 +152,7 @@ pub fn execute_exclusive(
     {
         return Err(format!("unpredictable ARMv7-A exclusive {word:#010x}"));
     }
-    let address = scalar(arm::CORE[rn])? as u32 as u64;
+    let address = (scalar(arm::CORE[rn])? as u32).wrapping_add(offset) as u64;
     if !address.is_multiple_of(size as u64) {
         return Err(format!("unaligned ARMv7-A exclusive at {address:#x}"));
     }
@@ -276,8 +289,9 @@ pub fn block_boundary(word: u32) -> bool {
 }
 
 /// Take an asserted IRQ at an instruction boundary, as the ARMv7-A board
-/// profile does: LR_irq = PC + 4, vectors from SCTLR.V or VBAR. Returns false
-/// when CPSR.I masks it. Thumb and big-endian exception entry are refused.
+/// profile does: LR_irq = PC + 4 in either instruction set, vectors from
+/// SCTLR.V or VBAR, the handler's instruction set from SCTLR.TE. Returns false
+/// when CPSR.I masks it. Big-endian exception entry is refused.
 pub fn enter_irq(cpu: &dyn Cpu) -> Result<bool, String> {
     let read = |r| {
         let mut b = [0; 8];
@@ -299,8 +313,8 @@ pub fn enter_irq(cpu: &dyn Cpu) -> Result<bool, String> {
         wide: false,
     };
     let sctlr = cpu.coprocessor(cp(1), None)? as u32;
-    if sctlr & ((1 << 30) | (1 << 25)) != 0 {
-        return Err("Thumb/big-endian IRQ entry is unsupported".into());
+    if sctlr & (1 << 25) != 0 {
+        return Err("big-endian IRQ entry is unsupported".into());
     }
     let base = if sctlr & (1 << 13) != 0 {
         0xffff0000
@@ -308,12 +322,21 @@ pub fn enter_irq(cpu: &dyn Cpu) -> Result<bool, String> {
         cpu.coprocessor(cp(12), None)? as u32 & !31
     };
     let pc = read(Register::Pc)?;
-    let next = (cpsr & !(0x1f | 0x20 | 0x0600fc00 | 0x01000000 | 0x200)) | 0x12 | 0x80 | 0x100;
+    let next = (cpsr & !(0x1f | 0x20 | 0x0600fc00 | 0x01000000 | 0x200))
+        | 0x12
+        | 0x80
+        | 0x100
+        | handler_thumb(sctlr);
     write(arm::CPSR, next)?;
     write(arm::SPSR, cpsr)?;
     write(arm::CORE[14], pc.wrapping_add(4))?;
     write(Register::Pc, base.wrapping_add(0x18))?;
     Ok(true)
+}
+
+/// CPSR.T of an exception handler: SCTLR.TE selects Thumb.
+pub fn handler_thumb(sctlr: u32) -> u32 {
+    (sctlr >> 30 & 1) << 5
 }
 
 /// ARM-state encodings targeting the VFP or Advanced SIMD unit.

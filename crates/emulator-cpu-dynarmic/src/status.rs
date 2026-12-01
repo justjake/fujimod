@@ -103,11 +103,16 @@ impl Core {
     /// Handle status operations before the JIT translates them. A handled
     /// operation returns the next PC, including an exception return's target.
     pub(super) fn status_instruction(&self, pc: u32, word: u32) -> Result<Option<u32>, String> {
+        self.status_operation(word, pc.wrapping_add(4))
+    }
+
+    /// [`Self::status_instruction`] for the ARM encoding `word` of an
+    /// operation whose next instruction is at `next`, as a Thumb one maps.
+    pub(super) fn status_operation(&self, word: u32, next: u32) -> Result<Option<u32>, String> {
         let cpsr = self.cpsr();
         let user = cpsr & MODE == USER;
         let condition = word >> 28;
         let body = word & 0x0fff_ffff;
-        let next = pc.wrapping_add(4);
         if condition == 15 {
             if word & 0xfff1_fe20 == 0xf100_0000 {
                 if !user {
