@@ -1,7 +1,7 @@
 /* The stack of screens every prototype shares: presenting and dismissing
    sheets, dialogs and panels with their motion, the one Notice, and keys
    going to the screen on top. */
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show, createSignal, type Accessor, type Setter } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
 import type { Key } from './keys';
@@ -46,14 +46,18 @@ export interface Screens {
 
 const NOTICE_MS = 2200;
 
-export function createScreens(first: Screen): Screens {
-  const [stack, setStack] = createSignal<Screen[]>([first]);
+/** A stack that starts with the screen `first` makes for it. */
+export function createScreens(first: (screens: Screens) => Screen): Screens {
+  /* The first screen is made with the stack it starts, before the stack's
+     signal exists; it only keeps the stack, so nothing reads it yet. */
+  let stack!: Accessor<Screen[]>;
+  let setStack!: Setter<Screen[]>;
   const [notice, setNotice] = createSignal<string | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   const top = () => stack()[stack().length - 1];
   const pop = () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
-  return {
-    stack,
+  const screens: Screens = {
+    stack: () => stack(),
     top,
     push: (screen) => setStack((s) => [...s, screen]),
     pop,
@@ -70,30 +74,46 @@ export function createScreens(first: Screen): Screens {
       noticeTimer = setTimeout(() => setNotice(null), NOTICE_MS);
     },
   };
+  [stack, setStack] = createSignal<Screen[]>([first(screens)]);
+  return screens;
 }
 
-/** Draws the stack: the last page, then whatever is presented over it. */
+/** Draws the stack: every screen stays alive while it is in the stack (a
+ * page keeps what it drew), the last page shows, and what is presented over
+ * it draws above it. */
 export function ScreenStack(props: { screens: Screens }) {
   const lastPage = () => {
     const s = props.screens.stack();
     for (let i = s.length - 1; i >= 0; i--) if (s[i].presentation === 'page') return i;
     return 0;
   };
-  const page = () => props.screens.stack()[lastPage()];
-  const over = () => props.screens.stack().slice(lastPage() + 1);
-  const underSheet = () => over().some((screen) => screen.presentation === 'sheet');
+  const underSheet = () =>
+    props.screens
+      .stack()
+      .slice(lastPage() + 1)
+      .some((screen) => screen.presentation === 'sheet');
   return (
     <>
-      <div class={`k-page ${underSheet() ? 'k-under-sheet' : ''}`}>{page().view()}</div>
-      <For each={over()}>
-        {(screen) => (
-          <div class="k-layer">
-            <Show when={screen.presentation === 'dialog'}>
-              <div class="k-scrim" />
-            </Show>
-            <div class={screen.presentation === 'sheet' ? 'k-sheet' : 'k-dialog'}>{screen.view()}</div>
-          </div>
-        )}
+      <For each={props.screens.stack()}>
+        {(screen, index) => {
+          const shown = () => index() >= lastPage();
+          const view = screen.view();
+          return screen.presentation === 'page' ? (
+            <div
+              class={`k-page ${index() === lastPage() && underSheet() ? 'k-under-sheet' : ''}`}
+              style={{ visibility: shown() ? 'visible' : 'hidden' }}
+            >
+              {view}
+            </div>
+          ) : (
+            <div class="k-layer" style={{ visibility: shown() ? 'visible' : 'hidden' }}>
+              <Show when={screen.presentation === 'dialog'}>
+                <div class="k-scrim" />
+              </Show>
+              <div class={screen.presentation === 'sheet' ? 'k-sheet' : 'k-dialog'}>{view}</div>
+            </div>
+          );
+        }}
       </For>
       <Show when={props.screens.notice()}>{(text) => <div class="k-notice">{text()}</div>}</Show>
     </>

@@ -1,0 +1,104 @@
+/* Playback as one page of the kit's stack: the engine keeps what each key
+   does and draws its pictures; its menus are kit menus over them. */
+import { Show, createEffect, createSignal, onSettled } from 'solid-js';
+
+import type { Key } from '../../../design/kit/keys';
+import type { Screen, Screens } from '../../../design/kit/screens';
+import type { ThemeId } from '../../../design/themes';
+import { PlaybackEngine } from './engine';
+import { engineLegend, MenuOverView, menuOver } from './menus';
+import type { KeyCode, Photo, ThemeMode } from './types';
+import './playback.css';
+
+const ENGINE_KEYS: Partial<Record<Key, KeyCode>> = {
+  up: 'up',
+  down: 'down',
+  left: 'left',
+  right: 'right',
+  ok: 'ok',
+  back: 'back',
+  'rear-': 'rl',
+  'rear+': 'rr',
+  'rear-push': 'rp',
+  'front-': 'fl',
+  'front+': 'fr',
+  q: 'q',
+  fn: 'fn',
+  ael: 'ael',
+  afl: 'afl',
+  erase: 'erase',
+  play: 'play',
+};
+
+/** The engine's pictures in the theme's nearest drawing, until the pictures
+ * move to the kit. */
+const ENGINE_THEMES: Record<ThemeId, ThemeMode> = {
+  embossed: 'default',
+  black: 'fuji',
+  'high-contrast': 'fuji',
+  glass: 'glass',
+};
+
+export function playbackScreen(o: {
+  screens: Screens;
+  theme: () => ThemeId;
+  rawConversion: (photo: Photo) => void;
+}): Screen {
+  const [version, setVersion] = createSignal(0);
+  const engine = new PlaybackEngine(96, () => setVersion((v) => v + 1));
+  engine.onNotice = o.screens.notify;
+  engine.onRawConversion = o.rawConversion;
+  /* ERASE held: the press that started the hold marked a reject; the hold
+     takes it back and opens the erase menu instead. */
+  let eraseHeld = false;
+  const view = () => {
+    version();
+    return engine.st.view;
+  };
+  const over = () => menuOver(engine, view());
+  const legend = () => {
+    version();
+    return engineLegend(engine);
+  };
+  return {
+    presentation: 'page',
+    legend,
+    key: (key) => {
+      if (key === 'erase-hold') {
+        if (!eraseHeld) {
+          eraseHeld = true;
+          engine.undoLastReject();
+          engine.press('eraseLong');
+        }
+        return true;
+      }
+      eraseHeld = false;
+      const code = ENGINE_KEYS[key];
+      if (!code) return false;
+      engine.press(code);
+      return true;
+    },
+    view: () => {
+      let screen: HTMLDivElement | undefined;
+      onSettled(() => {
+        if (!screen) return;
+        engine.mount(screen);
+        return () => engine.unmount();
+      });
+      const engineTheme = () => ENGINE_THEMES[o.theme()];
+      createEffect(engineTheme, (theme) => engine.setOption('theme', theme));
+      return (
+        <div class="k-layer">
+          <div
+            ref={(element) => (screen = element)}
+            class={`pb-screen hud-soft novig ${engineTheme() === 'default' ? '' : `theme-${engineTheme()}`}`}
+            style={{ position: 'absolute', inset: '0', isolation: 'isolate' }}
+          />
+          <Show when={over()}>
+            {(shown) => <MenuOverView over={shown()} legend={legend()} send={o.screens.press} />}
+          </Show>
+        </div>
+      );
+    },
+  };
+}

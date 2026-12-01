@@ -275,8 +275,8 @@
   height: 44px;
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding: 0 20px;
+  gap: 16px;
+  padding: 0 18px;
   font-size: 18px;
   letter-spacing: 0.4px;
   white-space: nowrap;
@@ -459,4 +459,30 @@
     0 0 0 2px #000,
     inset 0 0 0 2px #000;
   pointer-events: none;
+}
+
+.k-menu-fit {
+  position: relative;
+  inset: auto;
+}
+
+.k-menu-fit .k-rows {
+  flex: none;
+}
+
+.k-title-note {
+  margin-left: auto;
+  font-size: 18px;
+  color: var(--k-ink-muted);
+  white-space: nowrap;
+}
+
+.k-check {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--k-check);
 }

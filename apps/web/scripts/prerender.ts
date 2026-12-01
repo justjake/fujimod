@@ -27,6 +27,7 @@ export function siteRoutes(client: string) {
     '/docs/design/custom-settings-editor/',
     '/features/custom-settings-editor/',
     '/features/playback/',
+    '/features/photos/',
     `/${sdkDocsPath}/`,
     ...components.map((component) => `/${sdkDocsPath}/components/${component.slug}/`),
   ];
@@ -64,6 +65,7 @@ export async function prerender(output = 'dist') {
                 '/docs/design/custom-settings-editor/': 'class="shell design-page"',
                 '/features/custom-settings-editor/': 'class="feature-page"',
                 '/features/playback/': 'class="feature-page playback-page"',
+                '/features/photos/': 'class="feature-page',
               }[route];
     if (
       !html.includes('class="site-header"') ||

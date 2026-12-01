@@ -22,6 +22,7 @@ const DesignIndex = lazy(() => import('./docs/design/Index'));
 const CustomSettingsEditor = lazy(() => import('./docs/design/custom-settings-editor/Page'));
 const CustomSettingsEditorFeature = lazy(() => import('./features/custom-settings-editor/Page'));
 const PlaybackFeature = lazy(() => import('./features/playback/Page'));
+const PhotosFeature = lazy(() => import('./features/photos/Page'));
 const QrSharing = lazy(() => import('./text/QrSharing'));
 const textRoutes = {
   '/safety': lazy(() => import('./text/Safety')),
@@ -70,6 +71,8 @@ export default function App() {
                   ? CustomSettingsEditorFeature
                   : path === '/features/playback/' || path === '/features/playback'
                     ? PlaybackFeature
+                    : path === '/features/photos/' || path === '/features/photos'
+                      ? PhotosFeature
                     : path.startsWith('/docs/sdk/')
                       ? SdkDocs
                       : isManualPath(path)

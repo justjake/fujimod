@@ -50,6 +50,8 @@ export interface Action {
   /** It opens something (a chevron); it cannot be undone (red words); or
    * it is done when chosen. */
   follows?: 'opens' | 'destroys' | 'done';
+  /** The choice in effect, in a list of choices. */
+  checked?: boolean;
   disabled?: boolean;
   run: () => void;
 }

@@ -2,7 +2,7 @@
 import { For, Show, createSignal } from 'solid-js';
 
 import type { Key } from './keys';
-import { Chevron, EditedDot, LegendBar, Stars } from './pieces';
+import { CheckGlyph, Chevron, EditedDot, LegendBar, Stars } from './pieces';
 import type { Presentation, Screen, Screens } from './screens';
 import { focusable, type Item, type Legend, type Menu, type Setting } from './terms';
 
@@ -31,7 +31,7 @@ function layout(menu: Menu) {
   return { rows, heads, height: y };
 }
 
-const itemId = (item: Item) => (item.term === 'fact' ? `fact:${item.label}` : item.id);
+export const itemId = (item: Item) => (item.term === 'fact' ? `fact:${item.label}` : item.id);
 
 /** A Setting's value as words. */
 function valueName(setting: Setting): string {
@@ -60,6 +60,11 @@ function RowValue(props: { item: Item }) {
       <>
         <Show when={item.detail}>
           <span>{item.detail}</span>
+        </Show>
+        <Show when={item.checked}>
+          <span class="k-check">
+            <CheckGlyph size={18} />
+          </span>
         </Show>
         <Show when={item.follows === 'opens'}>
           <Chevron />
@@ -112,13 +117,20 @@ export function MenuView(props: {
   legend: Legend;
   /** At the title's right when the menu has no scope: "3/12". */
   counter?: [number, number];
+  /** Sized to its rows, as in a dialog, rather than filling its room. */
+  fit?: boolean;
+  /** A note at the title's right, before the counter. */
+  note?: string;
   send?: (key: Key) => void;
 }) {
   const laid = () => layout(props.menu);
   return (
-    <div class="k-menu">
+    <div class={`k-menu ${props.fit ? 'k-menu-fit' : ''}`}>
       <div class="k-title">
         <span class="k-title-text">{props.menu.title}</span>
+        <Show when={props.note}>
+          <span class="k-title-note">{props.note}</span>
+        </Show>
         <Show
           when={props.menu.scope}
           fallback={
@@ -141,7 +153,7 @@ export function MenuView(props: {
           )}
         </Show>
       </div>
-      <div class="k-rows">
+      <div class="k-rows" style={props.fit ? { height: `${laid().height}px` } : undefined}>
         <div class="k-rows-inner" style={{ transform: `translateY(${-props.scroll}px)` }}>
           <For each={props.menu.sections}>
             {(section) => (
@@ -166,6 +178,20 @@ export function MenuView(props: {
       <LegendBar legend={props.legend} send={props.send} />
     </div>
   );
+}
+
+/** The rows' scroll that keeps the focused item in view, moving from
+ * `scroll` only as far as it must, with a row of context where there is
+ * one. */
+export function followFocus(menu: Menu, focus: string | null, scroll: number): number {
+  const laid = layout(menu);
+  const row = laid.rows.find((r) => itemId(r.item) === focus);
+  const max = Math.max(0, laid.height - ROOM);
+  if (!row) return Math.min(scroll, max);
+  let next = scroll;
+  if (row.top - SECTION < next) next = row.top - SECTION;
+  if (row.top + ROW + ROW / 2 > next + ROOM) next = row.top + ROW + ROW / 2 - ROOM;
+  return Math.max(0, Math.min(max, next));
 }
 
 /** Steps a Setting by one; false when it has no steps. */
@@ -223,15 +249,7 @@ export function menuScreen(o: MenuScreenOptions): Screen {
   let scroll = 0;
   const scrollFor = () => {
     const item = focused();
-    const laid = layout(o.declare());
-    const row = laid.rows.find((r) => r.item === item);
-    if (!row) return 0;
-    const max = Math.max(0, laid.height - ROOM);
-    /* Keep a row of context past the focus where there is one. */
-    const want = Math.max(0, row.top - SECTION);
-    if (want < scroll) scroll = want;
-    if (row.top + ROW + Math.min(ROW, max) > scroll + ROOM) scroll = row.top + ROW - ROOM + Math.min(ROW / 2, max);
-    scroll = Math.max(0, Math.min(max, scroll));
+    scroll = followFocus(o.declare(), item ? itemId(item) : null, scroll);
     return scroll;
   };
   const move = (by: 1 | -1) => {
@@ -335,7 +353,7 @@ export function choicesScreen(screens: Screens, setting: Setting): Screen {
           term: 'action' as const,
           id: `choice:${i}`,
           label: name,
-          detail: i === start ? '✓' : undefined,
+          checked: i === start,
           follows: 'done' as const,
           run: () => {
             setting.preview?.(null);
