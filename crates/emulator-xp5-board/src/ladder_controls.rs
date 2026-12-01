@@ -25,7 +25,11 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 25] = [
+const CONTROL_KEYS: [(&str, Key); 29] = [
+    ("afon_button", Key::AfOn),
+    ("fn_button", Key::Fn1),
+    ("iso_button", Key::Iso),
+    ("movie_recording_button", Key::MovieRecord),
     ("menu_ok_button", Key::Menu),
     ("disp_back_bluetooth_button", Key::Back),
     ("disp_back_button", Key::Back),
@@ -209,8 +213,50 @@ fn extension(
         "x100vi" => x100vi_extension(options),
         "xh2" => xh2_extension(options),
         "xh2s" => xh2s_extension(options, adc_sample(inputs, 3)?),
+        "xs20" => xs20_extension(options),
         _ => Ok(()),
     }
+}
+
+const XS20_GPIO: &str = "X-S20 3.30 scanner row with a GPIO source (kind 2, source = port << 16 | pin, \
+pressed level 0 as for the X-T5's FUNC_REC row); control-ids.generated.json";
+
+/// The X-S20's push contacts on GPIO pads: the scanner rows whose source is a
+/// pin, not an ADC channel.
+fn xs20_extension(options: &mut ladders::Options) -> Result<(), String> {
+    let gpio = |key, port, pin, row: &str| ladders::GpioKey {
+        key,
+        pin: Pin { port, pin },
+        active_high: false,
+        basis: format!("{row}: {XS20_GPIO}"),
+    };
+    options.gpio_keys = vec![
+        gpio(
+            Key::MovieRecord,
+            0,
+            13,
+            "row 21, physical 57, event 96 (KEY_FUNC_REC), GPIO 0.13",
+        ),
+        gpio(
+            Key::Iso,
+            0,
+            14,
+            "row 3, physical 56, event 97 (KEY_FUNC_ISO), GPIO 0.14",
+        ),
+        gpio(
+            Key::Fn1,
+            5,
+            7,
+            "row 20 (FUNCTION), physical 20, source 0x50007, GPIO 5.7",
+        ),
+        gpio(
+            Key::Quick,
+            5,
+            8,
+            "row 22 (K_Q), physical 17, source 0x50008, GPIO 5.8",
+        ),
+    ];
+    Ok(())
 }
 
 const XH2_BANDS: &str = "X-H2 5.30 factory key-band table: configuration halfwords read through 0x149b0e0, \
@@ -984,6 +1030,7 @@ mod tests {
             ("xh2-533", "xh2"),
             ("xh2s-730", "xh2s"),
             ("xe5-112", "xe5"),
+            ("xs20-330", "xs20"),
         ]
         .map(|(configuration, body)| {
             let document = ResolvedConfiguration::bundled(configuration)
@@ -1043,7 +1090,22 @@ mod tests {
         assert_eq!(rung(Key::Play), (3095, 3734, 3414));
         assert_eq!(rung(Key::Delete), (2635, 3094, 2864));
         assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
+        assert_eq!(rung(Key::AfOn), (0, 893, 446));
         assert_eq!(rung(Key::Menu), (0, 961, 480));
+        let pins: Vec<_> = options
+            .gpio_keys
+            .iter()
+            .map(|gpio| (gpio.key, gpio.pin.port, gpio.pin.pin, gpio.active_high))
+            .collect();
+        assert_eq!(
+            pins,
+            [
+                (Key::MovieRecord, 0, 13, false),
+                (Key::Iso, 0, 14, false),
+                (Key::Fn1, 5, 7, false),
+                (Key::Quick, 5, 8, false)
+            ]
+        );
     }
 
     #[test]
