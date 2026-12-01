@@ -3479,8 +3479,36 @@ impl Cpu for Core {
                 && let Some(context) = self.shared.exclusive.borrow().clone()
             {
                 if word >> 28 == 15 || arm::condition_passes(word >> 28, cpsr) {
-                    armv7a::execute_exclusive(self, word, cpsr, context.owner, &context.monitors)?;
-                    self.shared.refresh_exclusive_stores()?;
+                    match armv7a::execute_exclusive(
+                        self,
+                        word,
+                        cpsr,
+                        context.owner,
+                        &context.monitors,
+                    )? {
+                        armv7a::ExclusiveExecution::Completed => {
+                            self.shared.refresh_exclusive_stores()?;
+                        }
+                        armv7a::ExclusiveExecution::DataAbort(fault) => {
+                            armv7a::abort::enter_reported(
+                                self,
+                                fault.address,
+                                fault.status,
+                                fault.access,
+                            )
+                            .map_err(|error| {
+                                format!(
+                                    "ARMv7 abort at {pc:#010x}, {:?} {:#010x}, FSR {:#04x}: {error}",
+                                    fault.access, fault.address, fault.status
+                                )
+                            })?;
+                            self.shared.clear_reservation()?;
+                            self.count_abort_entry(fault.access);
+                            self.shared.notify_exception(arm::Exception::DataAbort);
+                            self.last_progress.set(self.last_progress.get() + 1);
+                            return Ok(Exit::Stopped);
+                        }
+                    }
                 }
                 unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
                 self.last_progress.set(self.last_progress.get() + 1);

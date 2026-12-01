@@ -3538,6 +3538,9 @@ impl State {
                             // A failed condition retires the instruction unexecuted.
                             armv7a::Entry::Execute => set(cpu, Register::Pc, pc.wrapping_add(4))?,
                             armv7a::Entry::Completed => (),
+                            armv7a::Entry::DataAbort => {
+                                self.armv7a_entries[core].data_abort += 1;
+                            }
                             armv7a::Entry::Hint(hint) => self.hint(core, hint),
                         }
                     }
@@ -5701,8 +5704,13 @@ unsafe fn before(pc: u64, _: u32, data: *mut c_void) {
         let st = &mut *s;
         if let Some(p) = &mut st.armv7a[b.core] {
             let entry = p.before(cpu, pc, now, &st.exclusive)?;
-            if let armv7a::Entry::Hint(hint) = entry {
-                st.hint(b.core, hint);
+            match entry {
+                armv7a::Entry::Hint(hint) => st.hint(b.core, hint),
+                armv7a::Entry::DataAbort => {
+                    st.armv7a_entries[b.core].data_abort += 1;
+                    return Ok(());
+                }
+                armv7a::Entry::Execute | armv7a::Entry::Completed => (),
             }
         }
         // The page just proven is mapped host memory: read the instruction
