@@ -40,6 +40,10 @@ const PICKS = 1;
 const EDITS = 2;
 const DAYS = 3;
 const TOOLS = 4;
+/** Movie playback speeds, as stock steps them with ◀▶ while playing. */
+const MOVIE_SPEEDS = [1, 2, 4, 8];
+/** Frames a paused movie steps by with ◀▶. */
+const MOVIE_FRAME = 1 / 30;
 
 export interface ListRow {
   label: string;
@@ -403,7 +407,7 @@ export class PlaybackEngine {
       er: { cur: 0, from: 'single', p: null, g: null },
       purge: 0,
       purgeFrom: null,
-      movie: { playing: false, t: 0, vol: 6 },
+      movie: { playing: false, t: 0, vol: 6, speed: 0, started: false, volume: false },
     };
     this.rollPrev = {};
     this.ringPrev = {};
@@ -1203,6 +1207,21 @@ export class PlaybackEngine {
     return [...this.M].reverse();
   }
 
+  /** Zooms out of the grid to the calendar, on the day of `p`. */
+  private toCalendar(p: Photo): void {
+    const L = this.st.lib;
+    L.tab = DAYS;
+    L.rail = false;
+    L.pickHeld = null;
+    L.dcur =
+      this.OPT.daysView === 'sessions'
+        ? Math.max(
+            0,
+            this.sessionRows().findIndex((s) => s.photos.includes(p)),
+          )
+        : Math.max(0, this.daysWithPhotos().indexOf(dayOf(p.abs)));
+  }
+
   settingSpec(k: CardSettingKey): SettingSpec | null {
     if (k === 'cols')
       return {
@@ -1540,13 +1559,14 @@ export class PlaybackEngine {
     m.playing = !m.playing;
     if (this.movieTimer) clearInterval(this.movieTimer);
     if (m.playing) {
+      m.started = true;
       if (m.t >= p.dur) m.t = 0;
       this.movieTimer = setInterval(() => {
         if (!this.st.photo || this.st.photo.type !== 'movie') {
           this.stopMovie();
           return;
         }
-        m.t += 0.2;
+        m.t += 0.2 * MOVIE_SPEEDS[m.speed];
         if (m.t >= this.st.photo.dur) {
           m.t = this.st.photo.dur;
           this.stopMovie();
@@ -1557,7 +1577,7 @@ export class PlaybackEngine {
   }
 
   private stopMovie(): void {
-    if (this.st) this.st.movie.playing = false;
+    if (this.st) Object.assign(this.st.movie, { playing: false, started: false, volume: false });
     if (this.movieTimer) {
       clearInterval(this.movieTimer);
       this.movieTimer = undefined;
@@ -1905,7 +1925,7 @@ export class PlaybackEngine {
     const i = fr.indexOf(p);
     const key = this.keyOf(g);
     const hdr = label
-      ? `<div class="abs strip" style="left:20px;top:314px;width:680px;display:flex;justify-content:space-between;align-items:center;font-size:16.5px;letter-spacing:.4px"><span class="stripcap">${g.label} · ${hms(fr[0].abs)}</span><span class="stripcap">${fr.filter((x) => x.picked).length} PICKED · AF-L COMPARE · Q · ▼ CLOSE</span></div>`
+      ? `<div class="abs strip" style="left:20px;top:314px;width:680px;display:flex;justify-content:space-between;align-items:center;font-size:16.5px;letter-spacing:.4px"><span class="stripcap">${g.label} · ${hms(fr[0].abs)}</span><span class="stripcap">${fr.filter((x) => x.picked).length} PICKED · ▼ CLOSE</span></div>`
       : '';
     return hdr + this.groupRoll(fr, i, key, 344, 60, 40, 66);
   }
@@ -1915,7 +1935,7 @@ export class PlaybackEngine {
     const pct = (m.t / p.dur) * 100;
     return `<div class="abs mbtn" style="left:315px;top:195px;width:90px;height:90px;border-radius:50%;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center">${m.playing ? ICONS.pause() : ICONS.play()}</div>
       <div class="abs ov" style="left:20px;top:416px;width:680px;display:flex;align-items:center;gap:14px;font-size:20px">
-        <span>${fmtDur(m.t)}</span><div style="position:relative;flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.35)"><div style="position:absolute;left:0;top:0;height:6px;width:${pct}%;border-radius:3px;background:#fff"></div><div style="position:absolute;left:calc(${pct}% - 8px);top:-5px;width:16px;height:16px;border-radius:50%;background:#fff"></div></div><span style="color:#eee">${fmtDur(p.dur)}</span><span style="color:#ddd;font-size:17px">VOL ${m.vol}</span></div>`;
+        <span>${fmtDur(m.t)}</span><div style="position:relative;flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.35)"><div style="position:absolute;left:0;top:0;height:6px;width:${pct}%;border-radius:3px;background:#fff"></div><div style="position:absolute;left:calc(${pct}% - 8px);top:-5px;width:16px;height:16px;border-radius:50%;background:#fff"></div></div><span style="color:#eee">${fmtDur(p.dur)}</span>${m.speed ? `<span style="color:#ddd;font-size:17px">×${MOVIE_SPEEDS[m.speed]}</span>` : ''}<span style="font-size:17px;${m.volume ? 'color:#111;background:#e6e6e6;padding:1px 6px;border-radius:3px' : 'color:#ddd'}">VOL ${m.vol}</span></div>`;
   }
 
   private renderInfo(p: Photo): string {
@@ -2038,7 +2058,7 @@ export class PlaybackEngine {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:17px;color:#bbb;white-space:nowrap"><span style="overflow:hidden;text-overflow:ellipsis">3:2 L · ${p.jpeg ? 'F' : ''}${p.jpeg && p.raw ? '+' : ''}${p.raw ? 'RAW' : ''} · ${p.drive}</span><span>${p.rating ? this.starsHtml(p.rating) : ''}</span></div>
     </div>
     <div class="abs info-sec" style="left:20px;top:${G ? 290 : 294}px;width:680px;border-top:1px solid #2c2c2c;padding-top:8px">
-      <div style="display:flex;align-items:center;gap:8px">${subTabs}${pageMeta}<span style="margin-left:auto;font-size:15px;color:#999;letter-spacing:.5px">OK ${page + 1}/3</span></div>
+      <div style="display:flex;align-items:center;gap:8px">${subTabs}${pageMeta}<span style="margin-left:auto;font-size:15px;color:#999;letter-spacing:.5px">▲ ${page + 1}/3</span></div>
       <div class="info-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:22px;row-gap:6px;margin-top:8px">${pages[
         page
       ].rows
@@ -2829,8 +2849,61 @@ export class PlaybackEngine {
     const idx = this.itemIndexOf(p, list);
     const g = p.group && this.gOn(p.group) ? p.group : null;
 
+    const m = this.st.movie;
+    /* Movies take stock's keys: ▼ plays and pauses, ▲ stops, ◀▶ change
+       the speed while playing and step frames while paused, MENU/OK
+       pauses with the volume shown. */
+    if (isMovie && m.volume) {
+      if (k === 'up' || k === 'down') {
+        m.vol = Math.max(0, Math.min(10, m.vol + (k === 'up' ? 1 : -1)));
+        return;
+      }
+      if (k === 'ok') {
+        m.volume = false;
+        this.toggleMovie();
+        return;
+      }
+      m.volume = false;
+    }
+    if (isMovie && m.started) {
+      if (k === 'down') {
+        this.toggleMovie();
+        return;
+      }
+      if (k === 'up') {
+        this.stopMovie();
+        m.t = 0;
+        m.speed = 0;
+        m.started = false;
+        return;
+      }
+      if ((k === 'left' || k === 'right') && m.playing) {
+        m.speed = Math.max(
+          0,
+          Math.min(MOVIE_SPEEDS.length - 1, m.speed + (k === 'right' ? 1 : -1)),
+        );
+        return;
+      }
+      if (k === 'left' || k === 'right') {
+        m.t = Math.max(0, Math.min(p.dur, m.t + (k === 'right' ? MOVIE_FRAME : -MOVIE_FRAME)));
+        return;
+      }
+      if (k === 'ok' && m.playing) {
+        this.toggleMovie();
+        m.volume = true;
+        return;
+      }
+    }
+    if (isMovie && k === 'down') {
+      this.toggleMovie();
+      return;
+    }
+
     if (k === 'left' || k === 'right') {
       this.stopMovie();
+      m.t = 0;
+      m.speed = 0;
+      m.started = false;
       const d = k === 'right' ? 1 : -1;
       if (this.st.inGroup) {
         const fr = this.gFrames(this.st.inGroup);
@@ -2857,31 +2930,24 @@ export class PlaybackEngine {
       this.toast(sessionHead(ns));
       return;
     }
-    if (isMovie && (k === 'up' || k === 'down')) {
-      this.st.movie.vol = Math.max(0, Math.min(10, this.st.movie.vol + (k === 'up' ? 1 : -1)));
-      return;
-    }
     if (k === 'up') {
-      if (!this.st.inGroup && g) this.st.inGroup = g;
+      /* Stock ▲ steps the photo information: overlay, clean, then each
+         info page. */
+      if (this.st.disp === 2 && this.st.infoPage < 2) this.st.infoPage++;
+      else {
+        this.st.disp = ((this.st.disp + 1) % 3) as 0 | 1 | 2;
+        this.st.infoPage = 0;
+      }
       return;
     }
     if (k === 'down') {
+      /* Stock ▼ plays what the shot holds: a burst opens its frames. */
       if (this.st.inGroup) this.st.inGroup = null;
+      else if (g) this.st.inGroup = g;
       return;
     }
     if (k === 'ok') {
-      if (this.st.disp === 2) {
-        this.st.infoPage = (this.st.infoPage + 1) % 3;
-        return;
-      }
-      if (isMovie) {
-        this.toggleMovie();
-        return;
-      }
-      if (!this.st.inGroup && g) {
-        this.openStack(g, 'single', this.gFrames(g).indexOf(p));
-        return;
-      }
+      this.stopMovie();
       this.openLib(TOOLS);
       this.st.lib.scur = 0;
       return;
@@ -3073,6 +3139,7 @@ export class PlaybackEngine {
         if (k === 'rl') {
           const i = lv.indexOf(L.cols);
           if (i < lv.length - 1) L.cols = lv[i + 1];
+          else this.toCalendar(this.itemPhoto(it));
           return;
         }
         if (k === 'rr' && L.cols > this.S.cols) {
@@ -3160,7 +3227,7 @@ export class PlaybackEngine {
           L.dcur = Math.max(0, Math.min(ss.length - 1, L.dcur + (k === 'down' ? 1 : -1)));
           return;
         }
-        if (k === 'ok' || k === 'right') {
+        if (k === 'ok' || k === 'right' || k === 'rr') {
           const s = ss[L.dcur];
           if (!s || !s.items.length) return;
           const flat = this.libFlat();
@@ -3169,7 +3236,7 @@ export class PlaybackEngine {
           L.cur = Math.max(0, i);
           return;
         }
-        if (k === 'back' || k === 'rr') this.st.view = 'single';
+        if (k === 'back') this.st.view = 'single';
         return;
       }
       const days = this.daysWithPhotos();
@@ -3184,7 +3251,7 @@ export class PlaybackEngine {
         L.dcur = this.calMove(days, L.dcur, k);
         return;
       }
-      if (k === 'ok') {
+      if (k === 'ok' || k === 'rr') {
         const d = days[L.dcur];
         const flat = this.libFlat();
         const i = flat.findIndex((it) => dayOf(this.itemPhoto(it).abs) === d);
@@ -3192,7 +3259,7 @@ export class PlaybackEngine {
         L.cur = Math.max(0, i);
         return;
       }
-      if (k === 'back' || k === 'rr') this.st.view = 'single';
+      if (k === 'back') this.st.view = 'single';
       return;
     }
 
@@ -3753,10 +3820,20 @@ export class PlaybackEngine {
       case 'single': {
         const p = this.st.photo;
         if (p && p.type === 'movie') {
+          const m = this.st.movie;
+          if (m.volume) return { ud: 'Volume', ok: 'Resume', disp: 'Display', rd: 'Library' };
+          if (m.started)
+            return {
+              lr: m.playing ? 'Speed' : 'Frame',
+              ud: m.playing ? '▲ Stop · ▼ Pause' : '▲ Stop · ▼ Play',
+              ok: m.playing ? 'Volume' : 'Menu',
+              disp: 'Display',
+              rd: 'Library',
+            };
           return {
             lr: 'Other file',
-            ud: 'Volume',
-            ok: this.st.movie.playing ? 'Pause' : 'Play',
+            ud: '▲ Info · ▼ Play',
+            ok: 'Menu',
             disp: 'Display',
             rd: 'Library',
             q: 'Clip actions',
@@ -3764,11 +3841,12 @@ export class PlaybackEngine {
           };
         }
         const g = p?.group && this.gOn(p.group) ? p.group : null;
+        const ud = this.st.inGroup ? '▲ Info · ▼ Close burst' : g ? '▲ Info · ▼ Burst' : '▲ Info';
         if (this.st.disp === 2) {
           return {
             lr: this.st.inGroup ? 'Group frame' : 'Next',
-            ud: this.st.inGroup ? '▼ Close strip' : g ? '▲ Group strip' : '',
-            ok: 'Recipe / Cam / File',
+            ud,
+            ok: 'Menu',
             disp: 'Photo',
             rd: 'Library / zoom',
             rp: '100%',
@@ -3788,8 +3866,8 @@ export class PlaybackEngine {
         }
         return {
           lr: this.st.inGroup ? 'Group frame' : 'Next',
-          ud: this.st.inGroup ? '▼ Close strip' : g ? '▲ Group strip' : '',
-          ok: !this.st.inGroup && g ? 'Open group' : 'Menu',
+          ud,
+          ok: 'Menu',
           disp: 'Display',
           rd: 'Library / zoom',
           rp: '100%',

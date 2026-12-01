@@ -301,6 +301,12 @@ export interface MovieState {
   playing: boolean;
   t: number;
   vol: number;
+  /** Playback speed, as a step of MOVIE_SPEEDS. */
+  speed: number;
+  /** Playing or paused, until ▲ stops it. */
+  started: boolean;
+  /** Paused by MENU/OK with the volume shown. */
+  volume: boolean;
 }
 
 export interface PlaybackState {
