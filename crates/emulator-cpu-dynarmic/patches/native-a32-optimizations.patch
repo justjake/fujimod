@@ -1,15 +1,101 @@
 diff --git a/src/dynarmic/CMakeLists.txt b/src/dynarmic/CMakeLists.txt
-index 68824a8c0ea29c058afcc3bb7ad66f26f93a3a98..78bc83ded451fca4cdcc9782078bc71aec6ec639 100644
+index 68824a8c0ea29c058afcc3bb7ad66f26f93a3a98..8a1cc3561b171d02291e7e2e35ff9d0772f379ce 100644
 --- a/src/dynarmic/CMakeLists.txt
 +++ b/src/dynarmic/CMakeLists.txt
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  include(TargetArchitectureSpecificSources)
 
  add_library(dynarmic
++    backend/a32_restoring_division.h
 +    backend/a32_transfer_guard.h
      backend/block_range_information.cpp
      backend/block_range_information.h
      backend/exception_handler.h
+diff --git a/src/dynarmic/backend/a32_restoring_division.h b/src/dynarmic/backend/a32_restoring_division.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..37769308b4af5baffa816b3e6c4e99aef1a38111
+--- /dev/null
++++ b/src/dynarmic/backend/a32_restoring_division.h
+@@ -0,0 +1,79 @@
++/* This file is part of the dynarmic project.
++ * SPDX-License-Identifier: 0BSD
++ */
++
++#pragma once
++
++#include <array>
++#include <bit>
++
++#include <mcl/stdint.hpp>
++
++#include "dynarmic/ir/basic_block.h"
++
++namespace Dynarmic::Backend {
++
++/// Runs whole groups of a matched restoring division loop. Returns their
++/// ticks, or zero without changing state when the loop has to run normally.
++/// On success it writes the guest's NZCV flags in ARM format.
++inline u64 TryRestoringDivision(std::array<u32, 16>& regs, u32& nzcv, s64 budget, u32 operands) {
++    constexpr u32 cost = IR::A32RestoringDivision::instruction_count;
++    if (budget < cost) {
++        return 0;
++    }
++    auto& remainder = regs[operands & 15];
++    auto& divisor = regs[(operands >> 4) & 15];
++    auto& place = regs[(operands >> 8) & 15];
++    auto& quotient = regs[operands >> 12];
++
++    // The usual division invariant aligns the scaled divisor with the
++    // one-bit place. Other incoming states execute the original block.
++    if (!std::has_single_bit(place) || (divisor & (place - 1)) != 0 || divisor == 0) {
++        return 0;
++    }
++    const u32 position = std::countr_zero(place);
++    const u32 unit = divisor >> position;
++    const u32 digit = remainder / unit;
++    if (digit > ((place - 1) << 1 | 1)) {
++        return 0;
++    }
++
++    u32 rest = remainder - digit * unit;
++    const u32 last_bit = rest != 0 ? 0 : digit == 0 ? position : std::countr_zero(digit);
++    const u32 groups = (position - last_bit) / 4 + 1;
++    const u32 ticks = groups * cost;
++    if (budget < ticks) {
++        return 0;
++    }
++
++    const u32 discarded = (groups - 1) * 4;
++    divisor >>= discarded;
++    place >>= discarded;
++    quotient |= digit;
++
++    if (rest != 0) {
++        // In a partial final group the remaining comparisons can reduce
++        // the remainder even after the shifted place becomes zero.
++        for (u32 shift = position % 4 + 1; shift != 4; ++shift) {
++            const u32 part = divisor >> shift;
++            if (rest >= part) {
++                rest -= part;
++            }
++        }
++    }
++    remainder = rest;
++    constexpr u32 zero = 1 << 30;
++    constexpr u32 carry = 1 << 29;
++    nzcv = zero;
++    if (rest == 0) {
++        nzcv |= carry;
++    } else {
++        if (place & 8) {
++            nzcv |= carry;
++        }
++        place = 0;
++    }
++    return ticks;
++}
++
++}  // namespace Dynarmic::Backend
 diff --git a/src/dynarmic/backend/a32_transfer_guard.h b/src/dynarmic/backend/a32_transfer_guard.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..e1942ca23f5e17fe19999d5219d71d9145e24591
@@ -604,7 +690,7 @@ index 8c4ada5d10345db155aca57a19f5aec7b61c7a5b..565634a7b933481929ba6fe4425a79cb
  oaknut::Label EmitA32Cond(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Cond cond);
  oaknut::Label EmitA64Cond(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Cond cond);
 diff --git a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
-index 025aaf24d0525d933fb4ea07f051474df0649cea..096f6d3375aac9d8f51ee70823625e6bb71f74b9 100644
+index 025aaf24d0525d933fb4ea07f051474df0649cea..a1702056544e54fa4e5a110d80b00296ebf1dbd8 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
 @@ -6,8 +6,12 @@
@@ -613,9 +699,9 @@ index 025aaf24d0525d933fb4ea07f051474df0649cea..096f6d3375aac9d8f51ee70823625e6b
 
 +#include <array>
 +
++#include "dynarmic/backend/a32_restoring_division.h"
  #include "dynarmic/backend/arm64/a32_jitstate.h"
  #include "dynarmic/backend/arm64/abi.h"
-+#include <bit>
 +
  #include "dynarmic/backend/arm64/emit_arm64.h"
  #include "dynarmic/backend/arm64/emit_context.h"
@@ -670,7 +756,7 @@ index 025aaf24d0525d933fb4ea07f051474df0649cea..096f6d3375aac9d8f51ee70823625e6b
      }
 
      code.l(fail);
-@@ -81,6 +99,119 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
+@@ -81,6 +99,63 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
      EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
  }
 
@@ -710,63 +796,7 @@ index 025aaf24d0525d933fb4ea07f051474df0649cea..096f6d3375aac9d8f51ee70823625e6b
 +}
 +
 +static u64 TryRestoringDivision(A32JitState& state, s64 budget, u32 operands) {
-+    constexpr u32 cost = IR::A32RestoringDivision::instruction_count;
-+    if (budget < cost) {
-+        return 0;
-+    }
-+    auto& remainder = state.regs[operands & 15];
-+    auto& divisor = state.regs[(operands >> 4) & 15];
-+    auto& place = state.regs[(operands >> 8) & 15];
-+    auto& quotient = state.regs[operands >> 12];
-+
-+    // The usual division invariant aligns the scaled divisor with the
-+    // one-bit place. Other incoming states execute the original block.
-+    if (!std::has_single_bit(place) || (divisor & (place - 1)) != 0 || divisor == 0) {
-+        return 0;
-+    }
-+    const u32 position = std::countr_zero(place);
-+    const u32 unit = divisor >> position;
-+    const u32 digit = remainder / unit;
-+    if (digit > ((place - 1) << 1 | 1)) {
-+        return 0;
-+    }
-+
-+    u32 rest = remainder - digit * unit;
-+    const u32 last_bit = rest != 0 ? 0 : digit == 0 ? position : std::countr_zero(digit);
-+    const u32 groups = (position - last_bit) / 4 + 1;
-+    const u32 ticks = groups * cost;
-+    if (budget < ticks) {
-+        return 0;
-+    }
-+
-+    const u32 discarded = (groups - 1) * 4;
-+    divisor >>= discarded;
-+    place >>= discarded;
-+    quotient |= digit;
-+
-+    if (rest != 0) {
-+        // In a partial final group the remaining comparisons can reduce
-+        // the remainder even after the shifted place becomes zero.
-+        for (u32 shift = position % 4 + 1; shift != 4; ++shift) {
-+            const u32 part = divisor >> shift;
-+            if (rest >= part) {
-+                rest -= part;
-+            }
-+        }
-+    }
-+    remainder = rest;
-+    constexpr u32 zero = 1 << 30;
-+    constexpr u32 carry = 1 << 29;
-+    state.cpsr_nzcv = zero;
-+    if (rest == 0) {
-+        state.cpsr_nzcv |= carry;
-+    } else {
-+        if (place & 8) {
-+            state.cpsr_nzcv |= carry;
-+        }
-+        place = 0;
-+    }
-+    return ticks;
++    return Backend::TryRestoringDivision(state.regs, state.cpsr_nzcv, budget, operands);
 +}
 +
 +void EmitA32RestoringDivision(oaknut::CodeGenerator& code, EmitContext& ctx, IR::A32RestoringDivision division) {
@@ -790,7 +820,7 @@ index 025aaf24d0525d933fb4ea07f051474df0649cea..096f6d3375aac9d8f51ee70823625e6b
  void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::LinkBlockFast terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
      EmitA32Terminal(code, ctx, IR::Term::LinkBlock{terminal.next}, initial_location, is_single_step);
  }
-@@ -410,6 +541,12 @@ void EmitIR<IR::Opcode::A32SetCpsr>(oaknut::CodeGenerator& code, EmitContext& ct
+@@ -410,6 +485,12 @@ void EmitIR<IR::Opcode::A32SetCpsr>(oaknut::CodeGenerator& code, EmitContext& ct
  template<>
  void EmitIR<IR::Opcode::A32SetCpsrNZCV>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
@@ -1030,18 +1060,118 @@ index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c
      case RWType::Write:
          reg = T{reg_alloc.RealizeWriteImpl<kind>(write_value)};
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64.cpp b/src/dynarmic/backend/x64/a32_emit_x64.cpp
-index c852ac05b01ee18cd8f0615883f030df05e1a17e..a84d4dead87b37c9fca08b54e1136ef00d08c9aa 100644
+index c852ac05b01ee18cd8f0615883f030df05e1a17e..1df5343fddc55c8d32ef9fe697d5138cfbd9c02b 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/a32_emit_x64.cpp
-@@ -17,6 +17,7 @@
+@@ -17,6 +17,8 @@
  #include <mcl/scope_exit.hpp>
  #include <mcl/stdint.hpp>
 
++#include "dynarmic/backend/a32_restoring_division.h"
 +#include "dynarmic/backend/a32_transfer_guard.h"
  #include "dynarmic/backend/x64/a32_jitstate.h"
  #include "dynarmic/backend/x64/abi.h"
  #include "dynarmic/backend/x64/block_of_code.h"
-@@ -412,6 +413,7 @@ void A32EmitX64::EmitA32GetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -122,6 +124,11 @@ A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
+     code.align();
+     const u8* const entrypoint = code.getCurr();
+
++    if (const auto division = block.RestoringDivision()) {
++        EmitRestoringDivision(ctx, *division);
++    } else if (const auto counted_shift = block.CountedShift()) {
++        EmitCountedShift(ctx, *counted_shift);
++    }
+     EmitCondPrelude(ctx);
+     EmitCheckCycleBudget(ctx, block.CycleCount());
+
+@@ -174,7 +181,15 @@ A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
+     const A32::LocationDescriptor descriptor{block.Location()};
+     const A32::LocationDescriptor end_location{block.EndLocation()};
+
+-    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_location.PC() - 1);
++    // Also invalidate the fast entry if a word proved beyond this ordinary
++    // block's end changes.
++    u32 end_pc = end_location.PC();
++    if (block.RestoringDivision()) {
++        end_pc = std::max(end_pc, descriptor.PC() + 4 * IR::A32RestoringDivision::instruction_count);
++    } else if (block.CountedShift()) {
++        end_pc = std::max(end_pc, descriptor.PC() + 4 * IR::A32CountedShift::instruction_count);
++    }
++    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_pc - 1);
+     block_ranges.AddRange(range, descriptor);
+
+     return RegisterBlock(descriptor, entrypoint, size);
+@@ -223,6 +238,69 @@ void A32EmitX64::EmitCondPrelude(const A32EmitContext& ctx) {
+     code.L(pass);
+ }
+
++void A32EmitX64::EmitCountedShift(A32EmitContext& ctx, IR::A32CountedShift loop) {
++    const auto cycles_remaining = qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)];
++    const auto shifted = MJitStateReg(static_cast<A32::Reg>(loop.shifted));
++    Xbyak::Label ordinary;
++
++    // An unsigned value reaches one after floor(log2(value)) shifts. The body
++    // runs once even when the initial value is zero or one, which bit 1 covers.
++    code.mov(eax, shifted);
++    code.mov(edx, eax);
++    code.or_(edx, 2);
++    code.bsr(edx, edx);
++    code.lea(ecx, ptr[rdx * 4]);
++    code.cmp(cycles_remaining, rcx);
++    code.jl(ordinary, code.T_NEAR);
++    code.sub(cycles_remaining, rcx);
++
++    code.mov(ecx, edx);
++    code.shr(eax, cl);
++    code.add(MJitStateReg(static_cast<A32::Reg>(loop.counter)), edx);
++    code.mov(shifted, eax);
++    // The value ends at one, or at zero when it started below two.
++    code.cmp(eax, 1);
++    code.mov(eax, NZCV::ToX64(0x8000'0000));
++    code.mov(edx, NZCV::ToX64(0x6000'0000));
++    code.cmove(eax, edx);
++    code.mov(dword[r15 + offsetof(A32JitState, cpsr_nzcv)], eax);
++
++    const A32::LocationDescriptor location{ctx.block.Location()};
++    const auto next = location.AdvancePC(4 * IR::A32CountedShift::instruction_count);
++    EmitTerminal(IR::Term::LinkBlock{next}, location, false);
++    code.L(ordinary);
++}
++
++static u64 TryRestoringDivision(A32JitState* state, s64 budget, u32 operands) {
++    u32 nzcv = 0;
++    const u64 ticks = Backend::TryRestoringDivision(state->Reg, nzcv, budget, operands);
++    if (ticks != 0) {
++        state->cpsr_nzcv = NZCV::ToX64(nzcv);
++    }
++    return ticks;
++}
++
++void A32EmitX64::EmitRestoringDivision(A32EmitContext& ctx, IR::A32RestoringDivision division) {
++    const auto cycles_remaining = qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)];
++    const u32 operands = u32(division.remainder) | u32(division.divisor) << 4
++                       | u32(division.place) << 8 | u32(division.quotient) << 12;
++    Xbyak::Label ordinary;
++
++    // Block entry holds no guest values in host registers.
++    code.mov(code.ABI_PARAM1, r15);
++    code.mov(code.ABI_PARAM2, cycles_remaining);
++    code.mov(code.ABI_PARAM3.cvt32(), operands);
++    code.CallFunction(&TryRestoringDivision);
++    code.test(rax, rax);
++    code.jz(ordinary, code.T_NEAR);
++    code.sub(cycles_remaining, rax);
++
++    const A32::LocationDescriptor location{ctx.block.Location()};
++    const auto next = location.AdvancePC(4 * IR::A32RestoringDivision::instruction_count);
++    EmitTerminal(IR::Term::LinkBlock{next}, location, false);
++    code.L(ordinary);
++}
++
+ void A32EmitX64::ClearFastDispatchTable() {
+     if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
+         fast_dispatch_table.fill({});
+@@ -412,6 +490,7 @@ void A32EmitX64::EmitA32GetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
          code.pdep(result, result, tmp);
      } else {
          code.mov(result, dword[r15 + offsetof(A32JitState, upper_location_descriptor)]);
@@ -1049,7 +1179,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..a84d4dead87b37c9fca08b54e1136ef0
          code.imul(result, result, 0x120);
          code.and_(result, 0x00000220);
 
-@@ -479,10 +481,11 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -479,10 +558,11 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
      if (code.HasHostFeature(HostFeature::FastBMI2)) {
          // cpsr_et and cpsr_ge
          static_assert(offsetof(A32JitState, upper_location_descriptor) + 4 == offsetof(A32JitState, cpsr_ge));
@@ -1063,7 +1193,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..a84d4dead87b37c9fca08b54e1136ef0
          code.mov(tmp, 0x000f0220);
          code.pext(cpsr, cpsr, tmp);
          code.mov(tmp.cvt64(), 0x01010101'00000003ull);
-@@ -494,7 +497,7 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -494,7 +574,7 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
          code.xor_(tmp.cvt64(), tmp2.cvt64());
          code.or_(qword[r15 + offsetof(A32JitState, upper_location_descriptor)], tmp.cvt64());
      } else {
@@ -1072,7 +1202,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..a84d4dead87b37c9fca08b54e1136ef0
          code.mov(tmp, cpsr);
          code.and_(tmp, 0x00000220);
          code.imul(tmp, tmp, 0x00900000);
-@@ -809,6 +812,63 @@ void A32EmitX64::EmitA32ExceptionRaised(A32EmitContext& ctx, IR::Inst* inst) {
+@@ -809,6 +889,63 @@ void A32EmitX64::EmitA32ExceptionRaised(A32EmitContext& ctx, IR::Inst* inst) {
      }
  }
 
@@ -1137,10 +1267,19 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..a84d4dead87b37c9fca08b54e1136ef0
      return jit_state->Fpscr();
  }
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64.h b/src/dynarmic/backend/x64/a32_emit_x64.h
-index 60391f2be972d364a782d7bb7136bc64aeb312e3..803da80f7ff89c63c75e9f7e7cf146aed382ea1b 100644
+index 60391f2be972d364a782d7bb7136bc64aeb312e3..0cef9bd520644f837aa32f4f52ee1183d4dcffd2 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64.h
 +++ b/src/dynarmic/backend/x64/a32_emit_x64.h
-@@ -86,6 +86,7 @@ protected:
+@@ -61,6 +61,8 @@ protected:
+
+     void EmitCheckCycleBudget(const A32EmitContext& ctx, size_t cycles);
+     void EmitCondPrelude(const A32EmitContext& ctx);
++    void EmitCountedShift(A32EmitContext& ctx, IR::A32CountedShift loop);
++    void EmitRestoringDivision(A32EmitContext& ctx, IR::A32RestoringDivision division);
+
+     struct FastDispatchEntry {
+         u64 location_descriptor = 0xFFFF'FFFF'FFFF'FFFFull;
+@@ -86,6 +88,7 @@ protected:
      void GenTerminalHandlers();
 
      // Microinstruction emitters
