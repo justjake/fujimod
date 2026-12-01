@@ -1119,9 +1119,9 @@ Use \`to\` to start moving toward a target and \`retarget\` to update the target
 | Constructor | Transition |
 | --- | --- |
 | \`Focal_FluidTransition_opacity()\` | Fade from or to zero opacity |
-| \`Focal_FluidTransition_scale(0.96f)\` | Fade and scale |
-| \`Focal_FluidTransition_blurReplace(8.0f, 0.9f)\` | Fade, blur, and scale |
-| \`Focal_FluidTransition_move(0, 12)\` | Fade and move by 12 pixels along y |
+| \`Focal_FluidTransition_scale(FOCAL_FLUID_TRANSITION_DEFAULT_SCALE)\` | Fade and scale |
+| \`Focal_FluidTransition_blurReplace(FOCAL_FLUID_TRANSITION_DEFAULT_BLUR, FOCAL_FLUID_TRANSITION_DEFAULT_BLUR_SCALE)\` | Fade, blur, and scale |
+| \`Focal_FluidTransition_move(0, FOCAL_FLUID_TRANSITION_DEFAULT_MOVE_Y)\` | Fade and move by 12 pixels along y |
 `,
         examples: [
           example('motion-popover', 'Popover in and out', 'fluid-motion', 'motion-popover'),
