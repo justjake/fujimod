@@ -78,6 +78,8 @@ the room it has:
 - A Question is the camera's message plate with buttons, or a list of rows.
 - A Legend is a footer bar inside a menu and chips at the corner over a
   picture.
+- On an iPad or a desktop, a Collection, a Picture and its Editors are panes
+  side by side; on the camera they are one screen at a time.
 
 Themes share a drawing until one needs its own. The table above is the
 drawing each term starts with.
@@ -128,3 +130,5 @@ does not draw its own.
 5. Playback's pictures: single photo, frame strip, library, calendar, compare,
    zoom and movie.
 6. One shell and one page; RAW CONVERSION opens the editor.
+7. Larger displays: the same screens as panes side by side, then
+   organization, sorting and file and folder management.
