@@ -197,6 +197,33 @@ pointer.
   frame renames its files into that folder; its versions go with it. Erasing
   asks first, as on the camera.
 
+## Playback keys
+
+Each body keeps its own stock playback keys where stock does the job well;
+owners' muscle memory comes from their body. Every screen and action is
+reachable with the keys every body has: the four directions (a pad or a focus
+stick), MENU/OK, DISP/BACK, PLAY and one zoom control (a rear dial, a rocker,
+a ring or zoom buttons). Q, a trash button, AE-L/AF-L, Fn and a front dial are
+shortcuts for things also in a menu, since many bodies lack one or more of
+them.
+
+- **MENU/OK pushes into what is focused:** on a burst it enters the burst's
+  frames; otherwise it opens the playback menu. **DISP/BACK pops out** of a
+  burst, the info pages, zoom and menus.
+- **The zoom control is one axis of scale.** Zooming out steps the
+  magnification down to the whole photo, then the grid, its larger grids, and
+  the calendar; zooming in returns the same way. Its press zooms to the focus
+  point; a double tap zooms where it lands.
+- **Erase triages.** A press of the trash key marks reject; holding it opens
+  the erase menu.
+- **Movies take stock's keys:** ▼ plays and pauses, ▲ stops, ◀▶ change the
+  speed while playing and step frames while paused, MENU/OK pauses with the
+  volume shown.
+- **Bodies whose ▲ carries the trash mark** (X10, X20, XF1, XQ1/2, X-A1/2/3,
+  X-A10, X-M1; the X100S marks its command dial's up position) keep ▲ as the
+  trash key, and DISP/BACK cycles the display modes, as on their stock. The
+  body catalog records which key carries the trash mark.
+
 ## Flow
 
 - EDIT on a frame opens the editor on that frame; the editor has no frame
