@@ -58,7 +58,7 @@ export function FilmEditorCompare() {
   /* The camera's material indices, and its glass dials: LIGHTNESS 50 is the
      prototype's 0, the darkest glass. */
   /* The camera has no flat black material yet; beside Black it shows its raised one. */
-  const LOOK_INDEX = { glass: 0, contrast: 1, fujimod: 2, black: 2 } as const;
+  const LOOK_INDEX = { glass: 0, 'high-contrast': 1, embossed: 2, black: 2 } as const;
   const sendLook = () => {
     const chosen = designLook();
     frame?.contentWindow?.postMessage(

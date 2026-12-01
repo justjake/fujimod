@@ -125,14 +125,14 @@ const ROW_H = 48;
 const ICON_COL = 44;
 const ROW_INSET = { top: 4, bottom: 4, right: 4 };
 
-/** The Fujimod look draws each row as one plate the full width of the column,
- * which takes the focus; the other looks leave the focus to the control's card. */
-const fujimod = () => isMenuLook(designLook().look);
+/** The plate themes draw each row as one plate the full width of the column,
+ * which takes the focus; GLASS leaves the focus to the control's card. */
+const plates = () => isMenuLook(designLook().look);
 /** The column's edge lines at its right; full-width rows stop short of them, so a focus ring
  * is never cut where the column ends. */
 const COLUMN_EDGE = 2;
 /** A row's width: the whole column in the Fujimod look, the column inside its margins otherwise. */
-const rowWidth = () => (fujimod() ? SCROLLER - COLUMN_EDGE : CONTENT);
+const rowWidth = () => (plates() ? SCROLLER - COLUMN_EDGE : CONTENT);
 /** A strip or slider's width in its row, the same distance from the row's right edge as from
  * its top and bottom. */
 const controlWidth = () => rowWidth() - ICON_COL - ROW_INSET.right;
@@ -620,7 +620,7 @@ function SettingControlSheet(props: { s: UnifiedState; update: (s: UnifiedState)
         class="absolute inset-y-0 right-0 flex flex-col overflow-hidden rounded-l-[14px]"
         style={{
           left: `${SHEET.left}px`,
-          background: fujimod() ? 'var(--m-column)' : 'var(--m-popup)',
+          background: plates() ? 'var(--m-column)' : 'var(--m-popup)',
           'box-shadow': '-10px 0 30px rgb(0 0 0 / 0.6)',
           transform: shown() ? 'none' : 'translateX(100%)',
           transition: `transform ${SHEET.ms}ms ${SHEET.curve}`,
@@ -826,7 +826,7 @@ function SettingRow(props: {
       style={{
         height: `${ROW_H}px`,
         'padding-right': `${ROW_INSET.right}px`,
-        ...(fujimod() ? CELL(focused()) : {}),
+        ...(plates() ? CELL(focused()) : {}),
       }}
     >
       <div
@@ -846,7 +846,7 @@ function SettingRow(props: {
           } else focus();
         }}
       >
-        <Show when={fujimod() && props.setting.kind === 'choice' && changed()}>
+        <Show when={plates() && props.setting.kind === 'choice' && changed()}>
           <span class="absolute top-[7px] left-[36px]">
             <EditedDot />
           </span>
@@ -867,8 +867,8 @@ function SettingRow(props: {
             width={width()}
             height={controlHeight}
             focused={focused()}
-            changed={!fujimod() && changed()}
-            bare={fujimod()}
+            changed={!plates() && changed()}
+            bare={plates()}
             pick={pick}
             onFocus={focus}
           />
@@ -889,7 +889,7 @@ function SettingRow(props: {
                 height={controlHeight}
                 focused={focused()}
                 changed={changed()}
-                bare={fujimod()}
+                bare={plates()}
                 set={pick}
                 onFocus={focus}
               />
@@ -906,7 +906,7 @@ function SettingRow(props: {
               height={controlHeight}
               focused={focused()}
               changed={changed()}
-              bare={fujimod()}
+              bare={plates()}
               set={pick}
               onFocus={focus}
             />
@@ -1658,7 +1658,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   style={{
                     height: `${ROW_H}px`,
                     'padding-right': `${ROW_INSET.right}px`,
-                    ...(fujimod() ? CELL(s().focus.kind === 'film-tiles') : {}),
+                    ...(plates() ? CELL(s().focus.kind === 'film-tiles') : {}),
                   }}
                 >
                   <div
@@ -1666,7 +1666,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     style={{ width: `${ICON_COL}px` }}
                     onClick={() => update({ ...s(), focus: { kind: 'film-tiles' } })}
                   >
-                    <Show when={fujimod() && s().filmId !== s().savedFilmId}>
+                    <Show when={plates() && s().filmId !== s().savedFilmId}>
                       <span class="absolute top-[7px] left-[36px]">
                         <EditedDot />
                       </span>
@@ -1685,8 +1685,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     width={controlWidth()}
                     height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
                     focused={s().focus.kind === 'film-tiles'}
-                    changed={!fujimod() && s().filmId !== s().savedFilmId}
-                    bare={fujimod()}
+                    changed={!plates() && s().filmId !== s().savedFilmId}
+                    bare={plates()}
                     pick={(idx) => {
                       const target = s().films[idx];
                       if (target)
