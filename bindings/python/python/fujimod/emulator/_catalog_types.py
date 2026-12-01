@@ -584,6 +584,7 @@ class BlockDeviceVariant3(TypedDict, total=False):
     handshake_ticks: NotRequired[int | None]
     model: Required[Literal["display"]]
     order: NotRequired[int | None]
+    overlay_layout: NotRequired[OverlayLayout | None]
     period_ticks: NotRequired[int | None]
     picture_layout: NotRequired[PictureLayout | None]
     pixel_clock_ticks: NotRequired[int | None]
@@ -4823,6 +4824,9 @@ class NorSampling(TypedDict, total=False):
 
 
 type OpticalQuantity = Literal["lens_focus", "lens_aperture"]
+
+
+type OverlayLayout = Literal["yycbcr422"]
 
 
 class ParameterStorage(TypedDict, total=False):

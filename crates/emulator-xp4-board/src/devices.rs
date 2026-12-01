@@ -601,6 +601,7 @@ impl Devices {
         irqs: [u32; 2],
         layout: Option<&str>,
         video_layout: Option<&str>,
+        overlay_layout: Option<&str>,
     ) -> Result<(), String> {
         if self
             .windows
@@ -609,18 +610,27 @@ impl Devices {
         {
             return Err("Duplicate XP4 LCDC window".into());
         }
-        let picture = match layout {
-            None => None,
-            Some("abgr8888-straight") => Some(fujimod_framebuffer_xp4::Picture::Abgr8888Straight),
-            _ => return Err("Unsupported XP4 LCDC picture layout".into()),
-        };
-        let video = match video_layout {
-            None => None,
-            Some("yycbcr422") => Some(fujimod_framebuffer_xp4::Video::YyCbCr422),
-            _ => return Err("Unsupported XP4 LCDC video layout".into()),
+        let layouts = fujimod_framebuffer_xp4::Layouts {
+            picture: match layout {
+                None => None,
+                Some("abgr8888-straight") => {
+                    Some(fujimod_framebuffer_xp4::Picture::Abgr8888Straight)
+                }
+                _ => return Err("Unsupported XP4 LCDC picture layout".into()),
+            },
+            overlay: match overlay_layout {
+                None => None,
+                Some("yycbcr422") => Some(fujimod_framebuffer_xp4::Overlay::YyCbCr422),
+                _ => return Err("Unsupported XP4 LCDC overlay layout".into()),
+            },
+            video: match video_layout {
+                None => None,
+                Some("yycbcr422") => Some(fujimod_framebuffer_xp4::Video::YyCbCr422),
+                _ => return Err("Unsupported XP4 LCDC video layout".into()),
+            },
         };
         let model =
-            fujimod_emulator_xp4_display::lcdc::Lcdc::new(base, pixel_ticks, irqs, picture, video)?;
+            fujimod_emulator_xp4_display::lcdc::Lcdc::new(base, pixel_ticks, irqs, layouts)?;
         let id = self.models.len();
         self.models.push(Some(Box::new(model)));
         self.windows.push((base, base + 0x604, id));

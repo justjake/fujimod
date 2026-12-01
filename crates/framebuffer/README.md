@@ -16,10 +16,11 @@ serialized as JSON without embedding pixel payloads.
 
 EXR II preserves its checked group/channel ordering, pixel/channel alpha,
 placement, declared sampling and rectangle interpretation. XPP preserves the
-implemented packed plane and four premultiplied layers. XP4 preserves the two
-selected plane transports and Q12 sampling. Unsupported control bits and formats
-remain errors. Modeled nearest sampling and color/blending approximations retain
-their original limits; extraction does not establish new hardware validation.
+implemented packed plane and four premultiplied layers. XP4 preserves the three
+selected plane transports, the overlay plane's single alpha and Q12 sampling.
+Unsupported control bits and formats remain errors. Modeled nearest sampling and
+color/blending approximations retain their original limits; extraction does not
+establish new hardware validation.
 
 XP5's `Encoding` distinguishes `Linear`, `Unresolved`, and `EmulatorConverted`.
 `emulator_codec` describes the explicit converter-to-display replacement

@@ -150,6 +150,7 @@ impl Decoder<'_> {
                     work_height: h,
                     order: PixelOrder::YyCbCr,
                     alpha: Default::default(),
+                    plane_alpha: 255,
                 };
                 capture.video = Some(
                     raster::capture(

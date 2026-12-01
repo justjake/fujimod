@@ -199,6 +199,17 @@
                 "null"
               ]
             },
+            "overlay_layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OverlayLayout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Overlay-plane packing, when specified."
+            },
             "period_ticks": {
               "description": "Frame period in device ticks, when the block declares the frame law.",
               "format": "uint64",
@@ -3634,6 +3645,16 @@
         {
           "const": "decode",
           "description": "Decompresses pictures.",
+          "type": "string"
+        }
+      ]
+    },
+    "OverlayLayout": {
+      "description": "Overlay-plane pixel packing declared by a display controller.",
+      "oneOf": [
+        {
+          "const": "yycbcr422",
+          "description": "Two luma samples followed by shared chroma samples.",
           "type": "string"
         }
       ]
