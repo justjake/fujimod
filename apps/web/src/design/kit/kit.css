@@ -13,6 +13,13 @@
   touch-action: none;
 }
 
+.k-pane {
+  position: relative;
+  overflow: hidden;
+  background: var(--k-page);
+  color: var(--k-ink);
+}
+
 .k-square.fm-screen *:not(.rounded-full):not(.fm-round):not(.k-round) {
   border-radius: 0 !important;
 }

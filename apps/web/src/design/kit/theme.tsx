@@ -37,3 +37,24 @@ export function ThemedScreen(props: {
     </KitTheme>
   );
 }
+
+/** A pane of a larger display in a theme: the room its parent gives it,
+ * drawn with the same table as the camera's screen. */
+export function ThemedPane(props: {
+  theme: ThemeId;
+  accent: string;
+  class?: string;
+  children: JSX.Element;
+}) {
+  const theme = () => THEMES[props.theme];
+  return (
+    <KitTheme value={theme}>
+      <div
+        class={`fm-screen k-pane k-theme-${props.theme} ${theme().square ? 'k-square' : ''} ${props.class ?? ''}`}
+        style={themeDeclarations(props.theme, props.accent, GLASS_DEFAULT)}
+      >
+        {props.children}
+      </div>
+    </KitTheme>
+  );
+}

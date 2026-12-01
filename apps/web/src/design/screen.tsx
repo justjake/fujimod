@@ -53,9 +53,10 @@ export function loadCalibration() {
   setPxPerInchValue(estimatePxPerInch());
 }
 
-/** A camera screen at its own size, scaled down to fit a narrow page; with
- * ACTUAL SIZE on, at the camera screen's physical size. */
-export function Fit(props: { children: JSX.Element }) {
+/** A camera screen at its own size, scaled down to fit a narrow page, or up
+ * to fill its box with `grow`; with ACTUAL SIZE on, at the camera screen's
+ * physical size. */
+export function Fit(props: { grow?: boolean; children: JSX.Element }) {
   const actualWidth = () => SCREEN_INCHES * pxPerInch();
   // tan(atan2(a, b)) gives a unitless a / b even without CSS typed division.
   const transform = `scale(tan(atan2(100cqw, ${SCREEN.width}px)))`;
@@ -65,7 +66,7 @@ export function Fit(props: { children: JSX.Element }) {
       style={{
         'container-type': 'inline-size',
         width: actualSize() ? `${actualWidth()}px` : '100%',
-        'max-width': actualSize() ? undefined : `${SCREEN.width}px`,
+        'max-width': actualSize() || props.grow ? undefined : `${SCREEN.width}px`,
         'aspect-ratio': `${SCREEN.width} / ${SCREEN.height}`,
         'margin-left': actualSize() ? `calc(50% - ${actualWidth() / 2}px)` : undefined,
       }}

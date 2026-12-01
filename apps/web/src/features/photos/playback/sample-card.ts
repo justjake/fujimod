@@ -3,6 +3,7 @@ import type {
   CustomSlot,
   DemoOptions,
   FilmSim,
+  Folder,
   GroupKind,
   GroupSettingKey,
   Photo,
@@ -27,7 +28,8 @@ export const sessionHead = (s: Session): string => {
   if (d1 === d2) return `${dayLabel(d1)} · ${hm(s.start)} – ${hm(s.end)}`;
   return `${dayLabel(d1)} ${hm(s.start)} – ${dayLabel(d2)} ${hm(s.end)}`;
 };
-export const fno = (p: Photo): string => `100-${String(p.no).padStart(4, '0')}`;
+export const fno = (p: Photo): string => `${p.folder}-${String(p.no).padStart(4, '0')}`;
+export const folderName = (f: Folder): string => `${f.no}${f.name}`;
 export const fmtDur = (s: number): string => `${Math.floor(s / 60)}:${pad2(Math.floor(s % 60))}`;
 export const mb = (list: readonly Photo[]): number =>
   list.reduce((a, p) => a + (p.jpeg ? 13 : 0) + (p.raw ? 24 : 0), 0);
@@ -94,6 +96,7 @@ export interface SampleCardData {
   photos: Photo[];
   groups: PhotoGroup[];
   liveSlots: Record<CustomSlot, string>;
+  folders: Folder[];
 }
 
 export function buildSampleCard(): SampleCardData {
@@ -104,6 +107,7 @@ export function buildSampleCard(): SampleCardData {
   const mk = (abs: number, sc: SceneKind, overrides?: Partial<Photo>): Photo => {
     const p: Photo = {
       no: 0,
+      folder: 100,
       abs,
       scene: sc,
       x: 40,
@@ -390,5 +394,5 @@ export function buildSampleCard(): SampleCardData {
     p.no = 360 + i;
   });
 
-  return { photos, groups, liveSlots };
+  return { photos, groups, liveSlots, folders: [{ no: 100, name: '_FUJI' }] };
 }

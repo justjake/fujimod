@@ -283,3 +283,45 @@ test('Q in single view scopes VERSION, FRAME; the front dial turns between them'
     host.remove();
   }
 });
+
+test('LARGE: the Collection beside the screen chooses, moves and erases frames', () => {
+  window.localStorage.setItem('fujimod-photos-display', 'large');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PhotosApp />, host);
+  flush();
+  const click = (el: Element | null | undefined, init: MouseEventInit = {}) => {
+    el?.dispatchEvent(new MouseEvent('click', { bubbles: true, ...init }));
+    flush();
+  };
+  const tile = (name: string) => host.querySelector(`.cz-tile[aria-label="${name}"]`);
+  const button = (name: string) =>
+    [...host.querySelectorAll('.cz button')].find((b) => b.textContent?.trim() === name);
+  try {
+    const title = () => host.querySelector('.k-screen .k-picture')?.textContent ?? '';
+    click(tile('100-0406'));
+    expect(title()).toContain('100-0406');
+    click(tile('100-0409'), { shiftKey: true });
+    expect(host.querySelector('.cz-title')?.textContent).toBe('4 SELECTED');
+
+    click(button('MOVE TO FOLDER'));
+    click([...host.querySelectorAll('.cz-menu button')].at(-1));
+    expect(tile('101-0407')).toBeTruthy();
+    click(host.querySelector('.cz-place[aria-label="101_FUJI"]'));
+    expect(host.querySelectorAll('.cz-tile')).toHaveLength(4);
+
+    click(tile('101-0406'));
+    click(tile('101-0407'), { metaKey: true });
+    click(button('ERASE'));
+    expect(host.querySelector('.cz-scrim .k-question-title')?.textContent).toBe('ERASE 2 FRAMES');
+    click([...host.querySelectorAll('.cz-scrim .k-answer')].at(-1));
+    expect(host.querySelectorAll('.cz-tile')).toHaveLength(2);
+    expect(host.querySelector('.cz-place[aria-label="ALL"] .cz-place-count')?.textContent).toBe(
+      '54',
+    );
+  } finally {
+    dispose();
+    host.remove();
+    window.localStorage.removeItem('fujimod-photos-display');
+  }
+});

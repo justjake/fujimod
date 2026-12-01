@@ -175,6 +175,28 @@ How a version is named on the SD card, so other devices and the stock
 playback see an ordinary photo while the editor knows its RAW, is still to be
 found.
 
+## Larger displays
+
+A DISPLAY switch beside the theme chooses CAMERA, one screen at a time with
+the camera's keys, or LARGE, a tablet or desktop window used by touch and
+pointer.
+
+- **LARGE puts the Collection beside the camera's screens.** The Collection
+  pane is the library at desk size; beside it, the same screens as on the
+  camera (single view, versions, the editor), drawn larger. Choosing a frame
+  in the Collection shows it there.
+- **Places** are ALL, PICKS and RECENT EDITS, then the SD card's folders, each
+  with its count.
+- **Sorting:** newest first, oldest first, file number, or rating. Sorted by
+  date, frames keep their session headers.
+- **Selection:** a click chooses one frame; Shift extends to a range and
+  Command or Ctrl adds and removes one; SELECT does the same by touch. The
+  bar over the grid acts on the selection and names how many: PICK,
+  REJECT, a rating, PROTECT, MOVE TO FOLDER and ERASE.
+- **Folders:** NEW FOLDER makes the next folder number (102_FUJI). Moving a
+  frame renames its files into that folder; its versions go with it. Erasing
+  asks first, as on the camera.
+
 ## Flow
 
 - EDIT on a frame opens the editor on that frame; the editor has no frame

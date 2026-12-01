@@ -1,10 +1,10 @@
 /* The photos prototype: playback is home, and EDIT on a frame opens the
    editor on it. One theme switch for both. */
-import { For, createSignal, onSettled } from 'solid-js';
+import { For, Show, createSignal, onSettled } from 'solid-js';
 
 import { keyOf, type Key } from '../../design/kit/keys';
 import { createScreens, ScreenStack, type Screens } from '../../design/kit/screens';
-import { ThemedScreen } from '../../design/kit/theme';
+import { ThemedPane, ThemedScreen } from '../../design/kit/theme';
 import { CameraBack, type Binding } from '../../design/camera-back';
 import { Fit } from '../../design/screen';
 import xt5Panel from '../../../devices/xt5/panel.json';
@@ -16,7 +16,8 @@ import { editorScreen } from './edit/editor';
 import { createLibrary } from './edit/library';
 import { shownVersions } from './edit/shown';
 import { versionSheet, versionsScreen } from './edit/versions';
-import { playbackScreen } from './playback/screen';
+import { collectionPane } from './collection/collection';
+import { createPlayback, playbackScreen } from './playback/screen';
 import type { Photo } from './playback/types';
 
 function Choice<T extends string | number>(props: {
@@ -111,16 +112,26 @@ export const BINDINGS: Readonly<Record<string, Binding<Key>>> = {
 };
 
 const THEME_KEY = 'fujimod-photos-theme';
+const DISPLAY_KEY = 'fujimod-photos-display';
+
+/** CAMERA: one screen at a time with the camera's keys. LARGE: a tablet or
+ * desktop window, the Collection beside the camera's screens. */
+type Display = 'camera' | 'large';
+const DISPLAYS: readonly Display[] = ['camera', 'large'];
 
 export function PhotosApp() {
   const [theme, setTheme] = createSignal<ThemeId>('black');
   const [accent, setAccent] = createSignal(DEFAULT_ACCENTS.play);
+  const [display, setDisplay] = createSignal<Display>('camera');
+  const large = () => display() === 'large';
   const library = createLibrary();
+  const playback = createPlayback();
   const editor = (screens: Screens, photo: Photo) =>
     editorScreen({ screens, photo, library, group: photo.group?.frames });
   const live = createScreens((screens) =>
     playbackScreen({
       screens,
+      playback,
       theme,
       edit: (photo) => screens.push(editor(screens, photo)),
       versions: shownVersions(library),
@@ -149,10 +160,14 @@ export function PhotosApp() {
   );
 
   onSettled(() => {
-    const named = new URLSearchParams(window.location.search).get('theme');
+    const params = new URLSearchParams(window.location.search);
+    const named = params.get('theme');
     const saved = named ?? window.localStorage.getItem(THEME_KEY);
     const match = THEME_ORDER.find((id) => id === saved);
     if (match) setTheme(match);
+    const shown = params.get('display') ?? window.localStorage.getItem(DISPLAY_KEY);
+    const room = DISPLAYS.find((id) => id === shown);
+    if (room) setDisplay(room);
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
       if (
@@ -172,6 +187,20 @@ export function PhotosApp() {
   return (
     <div class="design-frame flex touch-manipulation flex-col gap-[16px] font-sans text-white">
       <div class="flex flex-col gap-[8px] max-sm:order-last">
+        <div class="flex flex-wrap items-center gap-[8px]">
+          <span class="mr-[4px] text-[14px] font-semibold tracking-[0.08em] text-[#aaa]">
+            DISPLAY
+          </span>
+          <Choice
+            options={DISPLAYS}
+            value={display()}
+            set={(id) => {
+              setDisplay(id);
+              window.localStorage.setItem(DISPLAY_KEY, id);
+            }}
+            label={(id) => (id === 'camera' ? 'CAMERA' : 'LARGE')}
+          />
+        </div>
         <Choice
           options={THEME_ORDER}
           value={theme()}
@@ -202,15 +231,53 @@ export function PhotosApp() {
           </For>
         </div>
       </div>
-      <div class="flex flex-wrap items-start gap-[20px] max-sm:gap-[4px]">
-        <div class="w-full max-w-[720px] max-sm:ml-[calc(50%-50vw)] max-sm:w-screen max-sm:max-w-none max-sm:shrink-0">
-          <Fit>
+      <div
+        class={
+          large()
+            ? 'grid items-start gap-[20px]'
+            : 'flex flex-wrap items-start gap-[20px] max-sm:gap-[4px]'
+        }
+        style={
+          large()
+            ? {
+                /* A desk-sized window: the whole width, not the page's column. */
+                width: 'calc(100vw - 32px)',
+                'margin-left': 'calc(50% - 50vw + 16px)',
+                'grid-template-columns': 'minmax(560px, 1fr) minmax(480px, 1fr)',
+                'grid-template-areas': '"pane screen" "pane keys"',
+              }
+            : undefined
+        }
+      >
+        <Show when={large()}>
+          <div class="sticky top-[12px]" style={{ 'grid-area': 'pane' }}>
+            <ThemedPane
+              theme={theme()}
+              accent={SWATCHES[accent()]}
+              class="h-[max(640px,calc(100vh-140px))] rounded-[14px]"
+            >
+              {collectionPane(playback)}
+            </ThemedPane>
+          </div>
+        </Show>
+        <div
+          class={
+            large()
+              ? 'w-full'
+              : 'w-full max-w-[720px] max-sm:ml-[calc(50%-50vw)] max-sm:w-screen max-sm:max-w-none max-sm:shrink-0'
+          }
+          style={large() ? { 'grid-area': 'screen' } : undefined}
+        >
+          <Fit grow={large()}>
             <ThemedScreen theme={theme()} accent={SWATCHES[accent()]}>
               <ScreenStack screens={live} />
             </ThemedScreen>
           </Fit>
         </div>
-        <div class="max-sm:ml-[calc(50%-50vw)] max-sm:w-screen max-sm:shrink-0 max-sm:px-[8px]">
+        <div
+          class="max-sm:ml-[calc(50%-50vw)] max-sm:w-screen max-sm:shrink-0 max-sm:px-[8px]"
+          style={large() ? { 'grid-area': 'keys' } : undefined}
+        >
           <CameraBack
             layout={BACK}
             controls={xt5Controls as PhysicalControls}

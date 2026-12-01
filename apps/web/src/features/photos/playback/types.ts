@@ -115,8 +115,17 @@ export interface ShotVersions {
   erase: (photo: Photo) => void;
 }
 
+/** A folder on the SD card: its number and its five-character name,
+ * 100_FUJI. */
+export interface Folder {
+  no: number;
+  name: string;
+}
+
 export interface Photo {
   no: number;
+  /** The folder its files are in, by number. */
+  folder: number;
   abs: number;
   scene: SceneKind;
   img?: string | number;

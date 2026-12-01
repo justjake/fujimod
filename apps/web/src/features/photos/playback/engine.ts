@@ -26,6 +26,7 @@ import {
   type Photo,
   type PhotoGroup,
   type PlaybackState,
+  type Folder,
   type Session,
   type ShotVersion,
   type ShotVersions,
@@ -237,6 +238,56 @@ export class PlaybackEngine {
   onNotice: ((text: string) => void) | null = null;
   /** EDIT on a frame opens the editor on it. */
   onEdit: ((photo: Photo) => void) | null = null;
+  /** The SD card's folders. */
+  folders: Folder[] = [];
+
+  /** Shows a frame in single view, as a choice from beside the screen. */
+  showPhoto(p: Photo): void {
+    this.act(() => {
+      this.stopMovie();
+      this.st.photo = p;
+      this.st.inGroup = null;
+      this.st.view = 'single';
+      this.st.disp = 0;
+    });
+  }
+
+  /** Draws again after a change made from beside the screen: marks,
+   * folders, erasing. */
+  changed(): void {
+    this.refresh();
+    if (this.st.photo?.erased) {
+      const live = this.live();
+      this.st.photo = live.at(-1) ?? null;
+    }
+    this.render();
+  }
+
+  /** Erases frames chosen beside the screen, as ERASE on each would:
+   * protected frames stay, and a frame's saved versions stay unless
+   * `withVersions`. Returns how many were erased. */
+  eraseFrames(ps: readonly Photo[], withVersions: boolean): number {
+    let n = 0;
+    for (const p of ps) {
+      if (p.protect || p.erased) continue;
+      if (!withVersions && this.versions?.saved(p)) {
+        p.raw = false;
+        p.jpeg = false;
+      } else {
+        if (withVersions) this.versions?.erase(p);
+        this.removePhoto(p);
+      }
+      n++;
+    }
+    this.changed();
+    return n;
+  }
+
+  /** A shot's cover picture, filling its box. */
+  picture(p: Photo, version?: number): string {
+    return this.scene(p, 'position:absolute;inset:0;overflow:hidden', false, version);
+  }
+
   /** VERSIONS on a frame opens its versions view. */
   onVersions: ((photo: Photo) => void) | null = null;
   /** The front dial on THIS FRAME, toward VERSION: the version shown. */
@@ -314,6 +365,7 @@ export class PlaybackEngine {
     this.photos = data.photos;
     this.groups = data.groups;
     this.liveSlots = data.liveSlots;
+    this.folders = data.folders;
     this.S = defaultSettings();
     this.st = {
       view: 'single',
@@ -1832,7 +1884,6 @@ export class PlaybackEngine {
       return '<div class="abs" style="inset:0;display:flex;align-items:center;justify-content:center;font-size:26px;color:#ccc;background:#111">NO IMAGE</div>';
     }
     if (this.st.disp === 2) return this.renderInfo(p);
-    const g = p.group && this.gOn(p.group) ? p.group : null;
     let h = `<div class="photo">${this.scene(p, 'left:0;top:0;width:720px;height:480px', true)}</div>`;
     if (p.rejected) h += '<div class="abs" style="inset:0;background:rgba(0,0,0,.35)"></div>';
     if (this.st.disp === 1) {

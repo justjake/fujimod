@@ -35,8 +35,23 @@ const ENGINE_KEYS: Partial<Record<Key, KeyCode>> = {
   play: 'play',
 };
 
+/** The SD card's photos as playback keeps them: one engine, shared by the
+ * camera's screens and the Collection pane, and a signal that changes with
+ * every redraw. */
+export interface Playback {
+  engine: PlaybackEngine;
+  revision: () => number;
+}
+
+export function createPlayback(): Playback {
+  const [revision, setRevision] = createSignal(0);
+  const engine = new PlaybackEngine(96, () => setRevision((v) => v + 1));
+  return { engine, revision };
+}
+
 export function playbackScreen(o: {
   screens: Screens;
+  playback?: Playback;
   theme: () => ThemeId;
   edit: (photo: Photo) => void;
   /** The edited shots' versions. */
@@ -50,8 +65,7 @@ export function playbackScreen(o: {
     scope: { group: boolean; closeFrame: () => void; toGroup: () => void },
   ) => void;
 }): Screen {
-  const [version, setVersion] = createSignal(0);
-  const engine = new PlaybackEngine(96, () => setVersion((v) => v + 1));
+  const { engine, revision: version } = o.playback ?? createPlayback();
   engine.onNotice = o.screens.notify;
   engine.onEdit = o.edit;
   /* The theme decides where the library's places sit. */
