@@ -130,7 +130,12 @@ fn a7_reset_guest_rmw_and_reserved_bits() {
 
 #[test]
 fn a7_reset_cpacr_permissions_control_vfp_access() {
-    let cpu = core(Model::CortexA7);
+    let cpu = test_support::library()
+        .open(Model::CortexA7, 1 << 20)
+        .unwrap();
+    assert_eq!(cpu.coprocessor(cp(0, 0, 1, 1), None).unwrap(), 0); // ACTLR.
+    assert_eq!(cpu.coprocessor(cp(0, 1, 0, 1), None).unwrap(), 0); // SCR.
+    assert_eq!(cpu.coprocessor(cp(0, 1, 2, 1), None).unwrap(), 0); // NSACR.
     let cpacr = cp(0, 0, 2, 1);
     assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
     cpu.coprocessor(cpacr, Some(0x00f0_0000)).unwrap();

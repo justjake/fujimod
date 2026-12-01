@@ -5865,6 +5865,26 @@ mod tests {
             wide: false,
         };
         assert_eq!(cpu.coprocessor(actlr, None).unwrap(), 0);
+        let scr = arm::Coprocessor {
+            cp: 15,
+            crn: 1,
+            crm: 1,
+            opc1: 0,
+            opc2: 0,
+            secure: 0,
+            wide: false,
+        };
+        let nsacr = arm::Coprocessor {
+            cp: 15,
+            crn: 1,
+            crm: 1,
+            opc1: 0,
+            opc2: 2,
+            secure: 0,
+            wide: false,
+        };
+        assert_eq!(cpu.coprocessor(scr, None).unwrap(), 0);
+        assert_eq!(cpu.coprocessor(nsacr, None).unwrap(), 0);
         // Supervisor-only access to CP10 and CP11.
         let cpacr = arm::Coprocessor {
             cp: 15,

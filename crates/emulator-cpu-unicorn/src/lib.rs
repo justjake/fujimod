@@ -263,9 +263,22 @@ impl Library {
             )
         })?;
         if model == Model::CortexA7 {
-            // Cortex-A7 MPCore TRM DDI0464F Table 4-3: ACTLR and CPACR
-            // reset to zero when the FPU and Advanced SIMD are implemented.
-            // The wrapper owns this model reset; leave other CPU models alone.
+            // Cortex-A7 MPCore TRM DDI0464F Table 4-3: SCR, NSACR, ACTLR,
+            // and CPACR reset to zero. Unicorn's compatibility setup starts
+            // in Non-secure state, so restore the architectural Secure reset
+            // state explicitly. Leave other CPU models alone.
+            core.coprocessor(
+                arm::Coprocessor {
+                    cp: 15,
+                    opc1: 0,
+                    crn: 1,
+                    crm: 1,
+                    opc2: 0,
+                    secure: 1,
+                    wide: false,
+                },
+                Some(0),
+            )?;
             for opc2 in [1, 2] {
                 core.coprocessor(
                     arm::Coprocessor {
