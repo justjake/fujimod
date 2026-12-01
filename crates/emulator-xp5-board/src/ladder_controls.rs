@@ -1163,7 +1163,7 @@ mod tests {
         assert_eq!(
             wires,
             [
-                ladders::Wire::Adc { channel: 6 },
+                ladders::Wire::Adc { channel: 5 },
                 ladders::Wire::Adc { channel: 13 },
                 ladders::Wire::Adc { channel: 14 }
             ]
@@ -1181,6 +1181,7 @@ mod tests {
         assert_eq!(rung(Key::Delete), (2635, 3094, 2864));
         assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
         assert_eq!(rung(Key::AfOn), (0, 893, 446));
+        assert_eq!(rung(Key::StickPush), (2394, 3459, 2926));
         let names = panel_names(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
         assert!(names.shutter.is_some());
         assert_eq!(names.positions["mode"].0, "mode_dial");
