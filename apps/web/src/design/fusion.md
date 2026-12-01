@@ -109,13 +109,76 @@ A gallery page shows every term in every theme and in each room it can have.
 A screen that needs something the terms cannot say adds a term to the kit; it
 does not draw its own.
 
+## Editing
+
+Editing is a lasting property of a shot, as in Lightroom and Apple Photos, not
+a one-shot conversion. EDIT on a frame (in Q and the playback menu) opens the
+editor on it.
+
+- **Saved as it changes.** There is no create, cancel or save step for the
+  edit itself. BACK and PLAY leave at any time and lose nothing; coming back
+  resumes the edit with its undo history and a return to as shot.
+- **Never replace a file the camera wrote.** The camera's JPEG is the version
+  AS SHOT and is never touched. The first edit of a RAW, with or without the
+  camera's JPEG, writes a new JPEG: the unsaved version, with the edited
+  mark. It follows the edit, rendered when the owner pauses or leaves, and
+  is the only file the editor rewrites.
+- **SAVE keeps a version.** SAVE freezes the unsaved version as a permanent
+  JPEG and the owner stays in the editor. The next change starts a new
+  unsaved version, so one RAW can have a color version and a black and white
+  one. Saving again never replaces an earlier saved version.
+- **JPEG-only frames** can be edited with what needs no RAW (crop and simple
+  tone); the result is a new JPEG.
+- **Crop** is part of the edit: aspect ORIGINAL, 1:1, 4:5, 5:4, 3:2, 16:9,
+  65:24 or FREE, rotate 90°, flip and straighten. On the picture it is a
+  frame with handles over a dimmed outside: touch drags corners, edges and
+  the frame; the pad moves it, the rear dial scales it and the front dial
+  straightens. Every thumbnail shows its version's crop and shape.
+- **Recipes travel.** Loading a slot C1 to C7, saving to one, and copying a
+  version's edit to other frames are actions on the edit. Copying to a burst
+  gives each frame its own unsaved version to check; frames that already have
+  unsaved edits are asked about, skipping them by default.
+- **Compare** a version with AS SHOT or with another version, with
+  playback's compare.
+- **Output** (file type, size, quality, color space) is how saved JPEGs are
+  written.
+
+The editor is drawn with the kit like every other screen. Its sections are the
+kit's tab rail; its rows are kit rows, and each theme draws their sliders and
+strips. The accent stripe marks only a plain text row; a row with an icon,
+artwork or a control is focused with a ring.
+
+## Versions
+
+A shot's versions are its JPEGs: AS SHOT if the camera wrote one, each saved
+version, and the unsaved one while there is an edit in progress.
+
+- **Rating and pick belong to the shot**, shared by its versions.
+- **The library shows a shot's newest saved version**, with a version count.
+  Fn chooses another as the cover, as it chooses a group's key frame.
+- **Single view:** the front dial steps through the shot's versions in place;
+  the title names the version (100-0378 · V3 OF 8). The pad and rear dial
+  still move between frames.
+- **The versions view** is the stack view, titled with the shot. Q on a
+  version: edit from this version, make it the cover, compare, show its
+  recipe, erase it.
+- **In a burst** the levels never nest on screen: the library shows the
+  burst as one stack, the burst's stack view shows its frames (each with its
+  cover version and version count), and single view on a frame steps its
+  versions with the front dial.
+- **Scope** is VERSION, FRAME or GROUP, and every action names it. Erasing a
+  frame asks about its saved versions, keeping them by default.
+- **RECENT EDITS**, a place beside ALL and PICKS, lists every saved version
+  across all shots and bursts, by when it was edited, newest first.
+
+How a version is named on the SD card, so other devices and the stock
+playback see an ordinary photo while the editor knows its RAW, is still to be
+found.
+
 ## Flow
 
-- RAW CONVERSION on a frame opens the editor on that frame; the editor has no
-  frame strip of its own.
-- CREATE JPEG returns to playback on the new frame.
-- Loading a frame's recipe and saving it to C1 to C7 go through the editor's
-  custom settings rows.
+- EDIT on a frame opens the editor on that frame; the editor has no frame
+  strip of its own.
 - One panel of camera controls beside the screen.
 - One page, with the theme switch.
 
@@ -123,12 +186,14 @@ does not draw its own.
 
 1. Each theme as one table, and the typeface.
 2. The terms, their first drawings, and the gallery page.
-3. The custom settings editor declares its contents in the terms.
+3. The custom settings editor declares its contents in the terms: the tab
+   rail, setting rows, sliders and strips in every theme, then editing and
+   versions as described above.
 4. Playback's menus: Q, the playback menu, the panel of choices, the erase
    dialogs and the slot list. What each key does stays; the drawing moves to
    the kit.
 5. Playback's pictures: single photo, frame strip, library, calendar, compare,
    zoom and movie.
-6. One shell and one page; RAW CONVERSION opens the editor.
+6. One shell and one page; EDIT opens the editor.
 7. Larger displays: the same screens as panes side by side, then
    organization, sorting and file and folder management.
