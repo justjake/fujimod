@@ -517,7 +517,8 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
             sensor.command(&[0x81, 0, mode, 0, 0, 0, 0, 0]).unwrap();
         }
         let mut w = input_wiring();
-        w.frame_period = Some(Arc::new(Mutex::new(10)));
+        let period = Arc::new(Mutex::new(10));
+        w.frame_period = Some(period.clone());
         w.sensor = Some(sensor);
         let edges = w.edges.clone();
         let mut o = input_options();
@@ -534,9 +535,9 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
         write(&mut d, &mut h, 0xfff10048, 1);
         advance(&mut d, &mut h, 3);
         write(&mut d, &mut h, 0xfff1038c, 0x10002);
-        (d, h, edges)
+        (d, h, edges, period)
     };
-    let (mut d, mut h, edges) = input(vec![0x2c]);
+    let (mut d, mut h, edges, _) = input(vec![0x2c]);
     assert_eq!(h.irqs, [(1, 41)]);
     assert_eq!(edges.lock().unwrap()[1].unwrap().tick, 3);
     write(&mut d, &mut h, 0xfff10388, 0);
@@ -546,7 +547,7 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     assert_eq!(h.irqs, [(1, 41), (1, 41), (0, 40)]);
     // X-E2S card 49: opening source 0 beside the open source 1 joins its
     // frame; the next edge stays one period after the source-1 selection.
-    let (mut d, mut h, _) = input(vec![0x2c]);
+    let (mut d, mut h, _, _) = input(vec![0x2c]);
     write(&mut d, &mut h, 0xfff10388, 0);
     advance(&mut d, &mut h, 5);
     write(&mut d, &mut h, 0xfff1038c, 0x10003);
@@ -555,13 +556,24 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     advance(&mut d, &mut h, 13);
     assert_eq!(h.irqs.iter().filter(|&&irq| irq == (1, 41)).count(), 2);
     // A mode that acquires sync starts no frame when the gate turns on.
-    let (_, h, _) = input(vec![]);
+    let (_, h, _, _) = input(vec![]);
     assert!(h.irqs.is_empty());
     // X-E2S card 49 (1/250, CL): comparator 0 started at line 0 under the
     // free-running frames read 0x10003 for 72 ms and fired only after the next
     // source-1 selection; cards 49, 62 and 63's stills fire it likewise after
     // the selection that follows the still-prep switch.
-    let (mut d, mut h, _) = input(vec![0x2c]);
+    // X-E2S card 49: the still's raster lengthened 0.3 ms after the
+    // selection; the running frame still ended one old period after it.
+    let (mut d, mut h, _, period) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 4);
+    *period.lock().unwrap() = 40;
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 12);
+    assert_eq!(h.irqs, [(1, 41)]);
+    advance(&mut d, &mut h, 13);
+    assert_eq!(h.irqs.iter().filter(|&&irq| irq == (1, 41)).count(), 2);
+    let (mut d, mut h, _, _) = input(vec![0x2c]);
     write(&mut d, &mut h, 0xfff10388, 0);
     write(&mut d, &mut h, 0xfff100c8, 0);
     write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
