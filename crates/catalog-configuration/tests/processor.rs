@@ -8,13 +8,25 @@ fn emulation(id: &str) -> ProcessorEmulation {
 fn every_processor_declares_its_emulation_choices() {
     assert_eq!(
         ProcessorEmulation::bundled_ids().collect::<Vec<_>>(),
-        ["exr2", "xp4", "xp5", "xpp"]
+        ["c5931", "exr2", "xp4", "xp5", "xpp"]
     );
     for id in ["exr2", "xp4", "xp5", "xpp"] {
         let choices = emulation(id);
         assert_eq!(choices.id, id);
         assert!(choices.cpu_model.starts_with("Cortex-"));
     }
+
+    let c5931 = emulation("c5931");
+    assert_eq!(c5931.id, "c5931");
+    assert_eq!(
+        c5931.cpu_model,
+        "ARM946E-S compatibility stand-in; physical CPU identity is unmeasured"
+    );
+    assert_eq!(c5931.runtime_abi, "c5931-arm926-v1");
+    assert_eq!(
+        c5931.limits,
+        ["Physical CPU identity, TCM capacity and setup, and installed DRAM capacity are unmeasured."]
+    );
 }
 
 #[test]
