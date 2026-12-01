@@ -1,0 +1,83 @@
+/* The rear controls fill the width under the screen: keys down the left, the
+   command control and pad on the right, under the thumb, as on the camera. */
+.camera-back {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  color: #e5e5ea;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.camera-back {
+  padding-top: 10px;
+}
+
+/* As large as the room under the screen allows: a phone's height decides. */
+.camera-back .control-face {
+  --control-scale: 1.15;
+}
+
+@media (max-height: 760px) {
+  .camera-back .control-face {
+    --control-scale: 1;
+  }
+}
+
+@media (max-height: 680px) {
+  .camera-back .control-face {
+    --control-scale: 0.95;
+  }
+}
+
+@media (max-height: 600px) {
+  .camera-back {
+    padding-top: 2px;
+  }
+
+  .camera-back .control-face {
+    --control-scale: 0.76;
+  }
+}
+
+.camera-back-grid {
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  gap: 16px;
+}
+
+.camera-back-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.camera-back-column:first-child {
+  justify-content: flex-start;
+  gap: 18px;
+}
+
+.camera-back-row {
+  display: flex;
+  justify-content: space-between;
+  align-self: stretch;
+  gap: 16px;
+}
+
+.camera-back-key {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+.camera-back-key:active .key {
+  background: #252528;
+}
+
+.camera-back button {
+  -webkit-tap-highlight-color: transparent;
+}

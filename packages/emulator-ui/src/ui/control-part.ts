@@ -21,6 +21,35 @@ export function marking(control: PhysicalControl): Marking {
   };
 }
 
+/** What a device panel's node prints on its control. */
+export interface PanelMark {
+  face?: string[];
+  icon?: ControlIcon;
+  variant?: string;
+  caption?: string;
+}
+
+function nodeMarking(node: PanelMark): Marking {
+  const icon = node.variant === 'record' ? 'record' : node.icon;
+  return {
+    ...(node.face ? { face: node.face } : {}),
+    ...(icon ? { icon } : {}),
+    ...(node.caption ? { shortName: node.caption } : {}),
+  };
+}
+
+/** A panel control's marking: the device panel's explicit face or icon wins;
+ * otherwise the catalog marks the control. */
+export function panelMarking(
+  controls: PhysicalControls | undefined,
+  id: string,
+  node: PanelMark,
+): Marking {
+  if (node.face?.length || node.icon) return nodeMarking(node);
+  const control = controls?.controls[id.split('.')[0]!];
+  return control ? marking(control) : nodeMarking(node);
+}
+
 /** Map only the declared mechanism and action; a manual name never selects a drawing. */
 export function controlPart(
   control: PhysicalControl,
