@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -119,15 +120,22 @@ def repair(wheel: Path, output: Path, target: str, env: dict[str, str]) -> Path:
     return only_wheel(output)
 
 
-def add_notices(wheel: Path, work: Path) -> Path:
+def prepare_python_wheel(wheel: Path, work: Path, version: str) -> Path:
     directory = work / "python-notices"
     unpack(wheel, directory)
-    metadata = next(directory.glob("*.dist-info"))
+    original_metadata = next(directory.glob("*.dist-info"))
+    metadata = original_metadata.with_name(f"fujimod-{version}.dist-info")
+    original_metadata.rename(metadata)
     licenses = metadata / "licenses" / "native"
     notices(licenses)
     metadata_path = metadata / "METADATA"
     content = metadata_path.read_text()
     headers, separator, body = content.partition("\n\n")
+    headers, replacements = re.subn(
+        r"(?m)^Version: .+$", f"Version: {version}", headers
+    )
+    if replacements != 1:
+        raise ValueError("wheel must have exactly one Version header")
     entries = "".join(
         f"\nLicense-File: {path.relative_to(metadata / 'licenses').as_posix()}"
         for path in sorted(licenses.rglob("*"))
@@ -177,6 +185,66 @@ def sign_commands(directory: Path) -> None:
             str(ROOT / "crates/emulator-cli/entitlements.plist"),
             str(directory / "bin" / name),
         ])
+
+
+def smoke_mcp(binary: Path, directory: Path, env: dict[str, str]) -> None:
+    """Complete the MCP handshake and discover tools without opening a camera."""
+    with (directory / "mcp-stderr.log").open("wb") as errors:
+        process = subprocess.Popen(
+            [str(binary)],
+            cwd=directory,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=errors,
+            bufsize=0,
+        )
+        assert process.stdin is not None and process.stdout is not None
+        try:
+            initialize = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {
+                        "name": "fujimod-distribution-smoke",
+                        "version": "1",
+                    },
+                },
+            }
+            process.stdin.write(json.dumps(initialize).encode() + b"\n")
+            ready, _, _ = select.select([process.stdout], [], [], 20)
+            if not ready:
+                raise ValueError("MCP initialize timed out")
+            response = json.loads(process.stdout.readline())
+            if response.get("id") != 1 or "tools" not in response.get("result", {}).get(
+                "capabilities", {}
+            ):
+                raise ValueError(f"invalid MCP initialize response: {response}")
+            process.stdin.write(
+                b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
+            )
+            process.stdin.write(b'{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n')
+            ready, _, _ = select.select([process.stdout], [], [], 20)
+            if not ready:
+                raise ValueError("MCP tools/list timed out")
+            response = json.loads(process.stdout.readline())
+            if response.get("id") != 2 or not any(
+                tool.get("name") == "camera_open"
+                for tool in response.get("result", {}).get("tools", [])
+            ):
+                raise ValueError(f"MCP camera tools missing: {response}")
+            process.stdin.close()
+            if process.wait(timeout=10) != 0:
+                raise ValueError("MCP server failed after handshake")
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            process.stdout.close()
+            process.stdin.close()
 
 
 def smoke(wheel: Path, archive: Path, work: Path) -> None:
@@ -232,6 +300,7 @@ def smoke(wheel: Path, archive: Path, work: Path) -> None:
         tar.extractall(commands, filter="data")
     for name in BINARIES:
         run([str(commands / "bin" / name), "--help"], cwd=directory, env=env)
+    smoke_mcp(commands / "bin/fujimod-mcp", directory, env)
 
 
 def build(output: Path, target: str, sha: str) -> None:
@@ -252,9 +321,10 @@ def build(output: Path, target: str, sha: str) -> None:
     if target == "macos-arm64":
         env["MACOSX_DEPLOYMENT_TARGET"] = "15.0"
     output.mkdir(parents=True, exist_ok=True)
-    version = tomllib.loads((ROOT / "bindings/python/pyproject.toml").read_text())[
+    base_version = tomllib.loads((ROOT / "bindings/python/pyproject.toml").read_text())[
         "project"
     ]["version"]
+    version = f"{base_version}.dev0+g{sha}"
     # Place scratch output outside the checkout. Only completed, smoke-tested
     # artifacts are copied into the publication directory.
     with tempfile.TemporaryDirectory(prefix="fujimod-native-") as temporary:
@@ -282,7 +352,10 @@ def build(output: Path, target: str, sha: str) -> None:
             env=env,
         )
         wheel = repair(
-            add_notices(only_wheel(raw), work), work / "python-repaired", target, env
+            prepare_python_wheel(only_wheel(raw), work, version),
+            work / "python-repaired",
+            target,
+            env,
         )
         run(
             [
