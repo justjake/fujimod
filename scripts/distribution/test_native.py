@@ -129,8 +129,15 @@ def test_python_wheel_revision_is_consistent_and_keeps_payload(
         assert (metadata / "licenses/native/LICENSE").is_file()
         assert not (directory / "fujimod-0.1.0.dist-info").exists()
         assert (directory / "fujimod/_native.abi3.so").read_bytes() == b"native payload"
+        assert (directory / "fujimod/assets/default-scene.raf").read_bytes() == b"scene"
         return output / f"fujimod-{version}-cp310-abi3-linux_aarch64.whl"
 
+    def stage_scene(directory: Path) -> None:
+        asset = directory / "fujimod/assets/default-scene.raf"
+        asset.parent.mkdir(parents=True)
+        asset.write_bytes(b"scene")
+
     monkeypatch.setattr(native, "pack", pack)
+    monkeypatch.setattr(native, "stage_default_scene", stage_scene)
     result = native.prepare_python_wheel(wheel, tmp_path, version)
     assert version in result.name

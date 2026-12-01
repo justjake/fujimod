@@ -1,11 +1,12 @@
 """Build repaired native wheels and standalone command archives on their host.
 
-Requires uv, Rust, recursive submodules, CMake, Ninja and Boost headers. Linux
+Requires uv, Rust, Node, recursive submodules, CMake, Ninja and Boost headers. Linux
 builds target Ubuntu 24.04's glibc 2.39 baseline; macOS builds target macOS 15.
 Run on the matching architecture. No emulated programs or devices are opened.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -120,9 +121,19 @@ def repair(wheel: Path, output: Path, target: str, env: dict[str, str]) -> Path:
     return only_wheel(output)
 
 
+def stage_default_scene(directory: Path) -> None:
+    # The shared builder checks the original public asset's recorded SHA-256.
+    run(["node", str(ROOT / "scripts/assets/default-scene.ts")])
+    asset = directory / "fujimod/assets/default-scene.raf"
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "build/assets/default-scene.raf", asset)
+    asset.chmod(0o644)
+
+
 def prepare_python_wheel(wheel: Path, work: Path, version: str) -> Path:
     directory = work / "python-notices"
     unpack(wheel, directory)
+    stage_default_scene(directory)
     original_metadata = next(directory.glob("*.dist-info"))
     metadata = original_metadata.with_name(f"fujimod-{version}.dist-info")
     original_metadata.rename(metadata)
@@ -286,14 +297,22 @@ def smoke(wheel: Path, archive: Path, work: Path) -> None:
             str(interpreter),
             "-I",
             "-c",
-            "import pathlib,sys,fujimod; from fujimod import _native; "
+            "import hashlib,pathlib,sys,fujimod; from fujimod import _native,scenes; "
             "from fujimod.emulator import Board; "
             "assert pathlib.Path(fujimod.__file__).is_relative_to(sys.prefix); "
+            "asset=scenes.default_scene_raf(); "
+            "assert asset.is_relative_to(sys.prefix); "
+            "assert asset.stat().st_size==scenes._DEFAULT_RAF_SIZE; "
+            "assert scenes.default_scene_raf()==asset; "
+            "assert hashlib.file_digest(asset.open('rb'),'sha256').hexdigest()==sys.argv[1]; "
             "assert all(hasattr(_native,n) for n in "
             "('catalog','corpus','emulator','firmware','recording','remote','usb'))",
+            hashlib.file_digest(
+                (ROOT / "build/assets/default-scene.raf").open("rb"), "sha256"
+            ).hexdigest(),
         ],
         cwd=directory,
-        env=env,
+        env={**env, "PATH": str(directory / "no-programs")},
     )
     commands = directory / "commands"
     with tarfile.open(archive) as tar:
