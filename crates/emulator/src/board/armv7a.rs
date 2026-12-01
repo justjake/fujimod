@@ -617,6 +617,7 @@ mod tests {
             ]),
         )
         .unwrap();
+        assert_eq!(b.coprocessor(0, cp(0, 1, 0, 2), None).unwrap(), 0);
         // The engine hardwires MPIDR bit 31, so this profile's zero value
         // still comes from the board. Then execute vmov; mov r2, #2; wfi.
         b.write_physical(
