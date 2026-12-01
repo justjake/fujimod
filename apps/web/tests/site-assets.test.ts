@@ -158,7 +158,10 @@ test('local preparation gates qualification and stages complete runtime bundles'
         {
           slug: 'group',
           declarations: [],
-          previews: [{ slug: 'rows', page: '/docs/sdk/focal/group/rows/preview.html', photo: true }],
+          previews: [{
+            slug: 'rows', page: '/docs/sdk/focal/group/rows/preview.html', photo: true,
+            assets: ['preview-initial.webp', 'preview-aurora.webp'],
+          }],
         },
       ],
     });
@@ -172,7 +175,8 @@ test('local preparation gates qualification and stages complete runtime bundles'
     for (const [name, expected] of [
       [`${sdkDocsPath}/manifest.json`, sdk],
       [`${sdkDocsPath}/group/rows/preview.wasm`, 'group/rows/preview.wasm'],
-      [`${sdkDocsPath}/group/rows/preview-photo.webp`, 'group/rows/preview-photo.webp'],
+      [`${sdkDocsPath}/group/rows/preview-initial.webp`, 'group/rows/preview-initial.webp'],
+      [`${sdkDocsPath}/group/rows/preview-aurora.webp`, 'group/rows/preview-aurora.webp'],
       ['runtime/sbom-components.json', '[]'],
       ['runtime/test-100/service-workflow.generated.json', '{"schema":1}'],
       ['runtime/physical-100/service-workflow.generated.json', '{"schema":1,"physical":true}'],
@@ -180,6 +184,7 @@ test('local preparation gates qualification and stages complete runtime bundles'
       ['runtime/test-100-usb/licenses/COPYING.txt', 'usb licenses/COPYING.txt'],
     ])
       assert.equal(await readFile(join(destination, name), 'utf8'), expected);
+    assert.ok(!sdkFiles.includes('group/rows/preview-photo.webp'));
     await assert.rejects(readFile(join(destination, 'artifacts/patches.json')), /ENOENT/);
     assert.equal(
       gunzipSync(

@@ -16,6 +16,7 @@ const previewAssets = [
   'focal-runtime.js',
   'web_glyphs.js',
 ];
+const backdropAssets = new Set(['preview-initial.webp', 'preview-aurora.webp']);
 
 export function parseSdkDocs(json: string): FocalSdkDocs {
   const docs = JSON.parse(json) as FocalSdkDocs | null;
@@ -39,6 +40,10 @@ export function parseSdkDocs(json: string): FocalSdkDocs {
         !slug.test(preview.slug) ||
         previews.has(preview.slug) ||
         preview.page !== `/${sdkDocsPath}/${component.slug}/${preview.slug}/preview.html` ||
+        !Array.isArray(preview.assets) ||
+        preview.assets.length !== 2 ||
+        preview.assets.some((asset) => typeof asset !== 'string' || !backdropAssets.has(asset)) ||
+        new Set(preview.assets).size !== preview.assets.length ||
         (preview.photo !== undefined && typeof preview.photo !== 'boolean')
       )
         throw Error(`Invalid FocalUI SDK preview: ${component.slug}`);
@@ -53,7 +58,7 @@ export function sdkDocsFiles(docs: FocalSdkDocs): string[] {
     sdkDocsManifest,
     ...docs.components.flatMap((component) =>
       component.previews.flatMap((preview) => {
-        const names = preview.photo ? [...previewAssets, 'preview-photo.webp'] : previewAssets;
+        const names = [...previewAssets, ...preview.assets];
         return names.map((name) => `${component.slug}/${preview.slug}/${name}`);
       }),
     ),
