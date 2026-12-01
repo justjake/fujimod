@@ -41,6 +41,19 @@ fn exr2_inputs(resolved: &mut ResolvedConfiguration) -> &mut Exr2RunInputs {
     }
 }
 
+/// Prepares the bundled X70 recording run after `edit`, boxed. Each call
+/// resolves, edits and prepares in its own frame, so a test that prepares many
+/// variants doesn't keep every configuration on its own stack: unoptimized
+/// builds give each local its own slot, and a resolved configuration and its
+/// preparation are some 20 KB each.
+fn x70_prepared_with(
+    edit: impl FnOnce(&mut ResolvedConfiguration),
+) -> Result<Box<Prepared>, String> {
+    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
+    edit(&mut resolved);
+    prepared(resolved).map(Box::new)
+}
+
 fn run_scene(resolved: &mut ResolvedConfiguration) -> &mut Exr2RunScene {
     match resolved.configuration.scene.as_mut().unwrap() {
         RunScene::Exr2(scene) => scene,
@@ -340,19 +353,19 @@ fn zstd_update_and_boot_rom_inputs_are_decoded_by_their_magic_number() {
 fn configured_start_inputs_change_prepared_devices_or_refuse() {
     let base = prepare("x70-110-rec", &[]).unwrap();
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved).adc.samples[0] = 1;
-    let adc = prepared(resolved).unwrap();
+    let adc = x70_prepared_with(|r| {
+        exr2_inputs(r).adc.samples[0] = 1;
+    })
+    .unwrap();
     assert_eq!(model(&adc, "adc")["options"]["samples"][0], 1);
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved).mcu.packet[0] = 1;
-    {
-        let inputs = exr2_inputs(&mut resolved);
+    let packet = x70_prepared_with(|r| {
+        let inputs = exr2_inputs(r);
+        inputs.mcu.packet[0] = 1;
         let last = inputs.mcu.packet.len() - 1;
         inputs.mcu.packet[last] = inputs.mcu.packet[last].wrapping_sub(1);
-    }
-    let packet = prepared(resolved).unwrap();
+    })
+    .unwrap();
     let mcu = packet.mcu.as_ref().unwrap();
     let packet_value =
         model(&packet, "serial_spi1")["routes"][mcu.route]["endpoint"]["options"]["registers"]
@@ -365,11 +378,12 @@ fn configured_start_inputs_change_prepared_devices_or_refuse() {
             .unwrap();
     assert_eq!(packet_value, 1);
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved).mcu.rtc.ticks_per_second = 24_000_000;
-    exr2_inputs(&mut resolved).mcu.rtc.maximum_seconds = 999_999_999;
-    exr2_inputs(&mut resolved).mcu.rtc.started = 17;
-    let rtc = prepared(resolved).unwrap();
+    let rtc = x70_prepared_with(|r| {
+        exr2_inputs(r).mcu.rtc.ticks_per_second = 24_000_000;
+        exr2_inputs(r).mcu.rtc.maximum_seconds = 999_999_999;
+        exr2_inputs(r).mcu.rtc.started = 17;
+    })
+    .unwrap();
     let rtc_route = usize::from(
         rtc.resolved
             .reference
@@ -388,15 +402,16 @@ fn configured_start_inputs_change_prepared_devices_or_refuse() {
     assert_eq!(clock["maximum_seconds"], 999_999_999);
     assert_eq!(clock["started"], 17);
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved)
-        .gpio
-        .keys
-        .iter_mut()
-        .find(|state| state.connection_id == "s1")
-        .unwrap()
-        .pressed = true;
-    let pressed = prepared(resolved).unwrap();
+    let pressed = x70_prepared_with(|r| {
+        exr2_inputs(r)
+            .gpio
+            .keys
+            .iter_mut()
+            .find(|state| state.connection_id == "s1")
+            .unwrap()
+            .pressed = true;
+    })
+    .unwrap();
     let s1 = pressed
         .resolved
         .reference
@@ -426,9 +441,10 @@ fn configured_start_inputs_change_prepared_devices_or_refuse() {
         model(&pressed, "serial_gpio")["options"]["input_levels"][port]
     );
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved).gpio.outputs[0].high = false;
-    let output = prepared(resolved).unwrap();
+    let output = x70_prepared_with(|r| {
+        exr2_inputs(r).gpio.outputs[0].high = false;
+    })
+    .unwrap();
     assert_ne!(
         model(&base, "serial_gpio")["options"]["output_levels"],
         model(&output, "serial_gpio")["options"]["output_levels"]
@@ -437,17 +453,19 @@ fn configured_start_inputs_change_prepared_devices_or_refuse() {
     let usb = prepare("x70-110-rec", &["x70-110-rec-usb".into()]).unwrap();
     assert_eq!(usb.devices_value["wires"]["usb_cable"]["logic-level"], true);
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved).encoders[0].phase = 3;
-    let encoder = prepared(resolved).unwrap();
+    let encoder = x70_prepared_with(|r| {
+        exr2_inputs(r).encoders[0].phase = 3;
+    })
+    .unwrap();
     assert_eq!(
         model(&encoder, "encoder_control_ring")["options"]["rest_phase"],
         3
     );
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    run_scene(&mut resolved).frame_period_ticks = 432_100;
-    let scene = prepared(resolved).unwrap();
+    let scene = x70_prepared_with(|r| {
+        run_scene(r).frame_period_ticks = 432_100;
+    })
+    .unwrap();
     assert_eq!(
         model(&scene, "live_frames")["options"]["period_ticks"],
         432_100
@@ -463,76 +481,80 @@ fn configured_start_inputs_change_prepared_devices_or_refuse() {
         153_600
     );
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved)
-        .gpio
-        .connections
-        .iter_mut()
-        .find(|state| state.connection_id == "power")
-        .unwrap()
-        .connected = false;
-    let power = prepared(resolved).unwrap();
+    let power = x70_prepared_with(|r| {
+        exr2_inputs(r)
+            .gpio
+            .connections
+            .iter_mut()
+            .find(|state| state.connection_id == "power")
+            .unwrap()
+            .connected = false;
+    })
+    .unwrap();
     assert_ne!(
         model(&base, "serial_gpio")["options"]["input_levels"],
         model(&power, "serial_gpio")["options"]["input_levels"]
     );
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved).power.powered_on = false;
     assert!(
-        prepared(resolved)
-            .err()
-            .unwrap()
-            .contains("powered-off supply")
+        x70_prepared_with(|r| {
+            exr2_inputs(r).power.powered_on = false;
+        })
+        .err()
+        .unwrap()
+        .contains("powered-off supply")
     );
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    resolved
-        .configuration
-        .execution
-        .as_mut()
-        .unwrap()
-        .instructions_per_tick
-        .numerator = 11;
-    resolved
-        .configuration
-        .execution
-        .as_mut()
-        .unwrap()
-        .instructions_per_tick
-        .denominator = 3;
-    let rate = prepared(resolved).unwrap();
+    let rate = x70_prepared_with(|r| {
+        r.configuration
+            .execution
+            .as_mut()
+            .unwrap()
+            .instructions_per_tick
+            .numerator = 11;
+        r.configuration
+            .execution
+            .as_mut()
+            .unwrap()
+            .instructions_per_tick
+            .denominator = 3;
+    })
+    .unwrap();
     assert_eq!(
         rate.execution_value["instructions_per_tick"],
         serde_json::json!([11, 3])
     );
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved).power.boot_reply = 1;
     assert!(
-        prepared(resolved)
-            .err()
-            .unwrap()
-            .contains("boot reply zero")
+        x70_prepared_with(|r| {
+            exr2_inputs(r).power.boot_reply = 1;
+        })
+        .err()
+        .unwrap()
+        .contains("boot reply zero")
     );
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved).power.spi_status.push(
-        fujimod_catalog_configuration::RunRegisterValue {
-            register: 9,
-            value: 1,
-        },
-    );
     assert!(
-        prepared(resolved)
-            .err()
-            .unwrap()
-            .contains("SPI status inputs")
+        x70_prepared_with(|r| {
+            exr2_inputs(r)
+                .power
+                .spi_status
+                .push(fujimod_catalog_configuration::RunRegisterValue {
+                    register: 9,
+                    value: 1,
+                });
+        })
+        .err()
+        .unwrap()
+        .contains("SPI status inputs")
     );
 
-    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
-    exr2_inputs(&mut resolved).card.present = true;
-    assert!(prepared(resolved).is_err());
+    assert!(
+        x70_prepared_with(|r| {
+            exr2_inputs(r).card.present = true;
+        })
+        .is_err()
+    );
 }
 
 /// Boots the same run through `open` and through a serialized preparation, then
