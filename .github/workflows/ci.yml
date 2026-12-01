@@ -50,14 +50,15 @@ jobs:
         # needs fetched without blobs, main's head merged in, then submodules
         # and Git LFS files brought to the merged tree. Inline, because the
         # pull request's own checkout may predate any shared script.
-        # Blobs come lazily from GitHub, whose replicas can lag main's newest
-        # push ("not our ref"): a failed fetch, or a merge that stops without
-        # conflicted files, is retried.
+        # Blobs come lazily from GitHub, which can refuse such a fetch
+        # ("upload-pack: not our ref"). A merge that stops without conflicted
+        # files is retried after fetching main and the head with all their
+        # blobs; network failures are retried too.
         run: &merge-onto-main |
-          merged=
+          merged=; filter=--filter=blob:none; extra=
           for attempt in 1 2 3 4; do
             unshallow=; [ -f "$(git rev-parse --git-dir)/shallow" ] && unshallow=--unshallow
-            if git fetch --no-tags --filter=blob:none $unshallow origin "$MAIN"; then
+            if git fetch --no-tags $filter $unshallow origin "$MAIN" $extra; then
               if git -c user.name='PR CI' -c user.email=pr-ci@invalid merge --no-edit --no-ff \
                 -m "PR CI: merge main $MAIN" "$MAIN"; then
                 merged=1; break
@@ -66,6 +67,7 @@ jobs:
                 echo "::error::The pull request conflicts with main; rebase it"; exit 1
               fi
               git merge --abort 2> /dev/null || git reset -q --hard HEAD
+              filter='--refetch --no-filter'; extra=$(git rev-parse HEAD)
             fi
             echo "::warning::Fetching main's objects from GitHub failed (attempt $attempt); retrying"
             sleep $((attempt * 15))
