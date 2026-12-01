@@ -223,19 +223,28 @@ impl Execution {
         Ok(())
     }
 
+    /// A banked CP15 register as the core uses it now: the Secure bank unless
+    /// SCR.NS is set outside Monitor mode. A Cortex-A7 resets Secure.
     fn cp15(&self, crn: u32, opc2: u32) -> Result<u32, String> {
-        Ok(self.cpu.coprocessor(
-            arm::Coprocessor {
-                cp: 15,
-                opc1: 0,
-                crn,
-                crm: 0,
-                opc2,
-                secure: 0,
-                wide: false,
-            },
-            None,
-        )? as u32)
+        let register = |crm, opc2, secure| arm::Coprocessor {
+            cp: 15,
+            opc1: 0,
+            crn,
+            crm,
+            opc2,
+            secure,
+            wide: false,
+        };
+        let mut cpsr = [0; 8];
+        self.cpu.read_register(arm::CPSR, &mut cpsr)?;
+        let monitor = u64::from_le_bytes(cpsr) & 0x1f == 0x16;
+        let scr = arm::Coprocessor {
+            crn: 1,
+            ..register(1, 0, 1)
+        };
+        let non_secure = self.cpu.coprocessor(scr, None)? & 1 != 0;
+        let secure = u32::from(monitor || !non_secure);
+        Ok(self.cpu.coprocessor(register(0, opc2, secure), None)? as u32)
     }
 
     /// Whether the mapping of `address` is cacheable, for the declared range
