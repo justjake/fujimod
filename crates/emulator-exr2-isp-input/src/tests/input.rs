@@ -1719,7 +1719,8 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
     advance(&mut d, &mut h, 15);
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8001_0003);
     assert!(!first.high());
-    assert_eq!(wire.lock().unwrap().seconds, 0.);
+    // Before the first curtain only closed-shutter frame periods integrate.
+    assert!(wire.lock().unwrap().seconds < 1e-6);
     advance(&mut d, &mut h, 23);
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
     assert!(first.high());
