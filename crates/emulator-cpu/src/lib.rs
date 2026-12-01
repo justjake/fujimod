@@ -1262,6 +1262,10 @@ pub trait Cpu {
     fn set_inline_device(&self, _device: InlineDevice) -> Result<bool, String> {
         Ok(false)
     }
+    /// The backend uses worker-side MMIO routes to prove isolated poll rounds.
+    fn supports_isolated_clocked_polls(&self) -> bool {
+        false
+    }
     fn supports_projected_device_reads(&self) -> bool {
         false
     }

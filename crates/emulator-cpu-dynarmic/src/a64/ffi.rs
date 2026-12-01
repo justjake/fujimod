@@ -28,6 +28,7 @@ pub const DATA_ABORT: u32 = 7;
 pub const RECHECK_INTERRUPTS: u32 = 8;
 pub const ASYNC_BOUNDARY: u32 = 9;
 pub const CREDIT_BOUNDARY: u32 = 10;
+pub const POLL_BOUNDARY: u32 = 12;
 pub const ASYNC_HALT_MASK: u32 = 0x0200_0000;
 pub const EXCLUSIVE_FAILED: u32 = 1;
 pub const EXCLUSIVE_ABORT: u32 = 2;
@@ -48,6 +49,7 @@ unsafe extern "C" {
     pub fn dynarmic_a64_local_instructions(jit: *mut Raw) -> u64;
     pub fn dynarmic_a64_run_local(jit: *mut Raw, maximum: u64) -> u64;
     pub fn dynarmic_a64_stop(jit: *mut Raw);
+    pub fn dynarmic_a64_stop_for_poll(jit: *mut Raw);
     pub fn dynarmic_a64_clear_cache(jit: *mut Raw);
     pub fn dynarmic_a64_invalidate(jit: *mut Raw, address: u64, length: usize);
 
