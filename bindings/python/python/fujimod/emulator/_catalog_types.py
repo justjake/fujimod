@@ -5353,7 +5353,13 @@ class ProcessorCore(TypedDict, total=False):
     rprofile: NotRequired[RProfileState | None]
 
 
-type ProcessorModel = Literal["cortex-r5f", "cortex-a7", "cortex-a53", "cortex-m4"]
+type ProcessorModel = Literal[
+    "cortex-r5f",
+    "cortex-a7",
+    "cortex-a53",
+    "cortex-m4",
+    "arm946e-s",
+]
 
 
 type ProcessorRegister = Literal["pc", "sp", "pstate", "cpsr"]
