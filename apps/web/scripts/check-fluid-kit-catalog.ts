@@ -9,7 +9,13 @@ if (!clone) throw new Error('Pass the path to a Fluid Kit checkout.');
 const catalog = resolve(clone, 'apps/docs/src/playground/cases.ts');
 const upstream = await import(pathToFileURL(catalog).href);
 assert.deepEqual(PACKAGES, upstream.PACKAGES);
-assert.deepEqual(CASES, upstream.CASES);
+assert.equal(CASES.length, upstream.CASES.length);
+for (const [index, { expect, ...entry }] of CASES.entries()) {
+  const { expect: original, ...reference } = upstream.CASES[index];
+  assert.deepEqual(entry, reference);
+  assert.doesNotMatch(expect, /--(?:lb|fk)-/);
+  if (!/--(?:lb|fk)-/.test(original)) assert.equal(expect, original);
+}
 for (const [id, targets] of Object.entries(tapStepTargets)) {
   const example = CASES.find((entry) => entry.id === id);
   assert.ok(example, `Unknown native step driver: ${id}`);

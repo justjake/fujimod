@@ -118,7 +118,7 @@ export const CASES: CaseMeta[] = [
     title: 'Clear, tinted, interactive',
     tags: ['lb-clear', 'lb-tinted', 'lb-interactive'],
     expect:
-      "Three buttons: clear glass for photos, glass tinted with --lb-tint, and the usual interactive glass. Pressed, each swells and highlights where it's pressed.",
+      "Three buttons: clear glass for photos, glass tinted with variants.tint_color, and the usual interactive glass. Pressed, each swells and highlights where it's pressed.",
     steps: [],
   },
 
@@ -481,7 +481,7 @@ export const CASES: CaseMeta[] = [
     title: 'The CSS spring is the spring',
     tags: ['css', 'linear()', 'spring'],
     expect:
-      "The blue dot moves on SpringAnimator, the orange one on a CSS transition with var(--fk-bouncy). They go across and back as one, past where they stop by as much, landing together: the easing is the spring's own curve.",
+      "The blue dot runs the FOCAL_FLUID_SPRING_BOUNCY spring. The orange dot follows its sampled curve. Watch how far each overshoots and when they settle on the way across and back.",
     steps: ['Across', 'Back'],
   },
   {
