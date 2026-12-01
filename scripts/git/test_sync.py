@@ -302,6 +302,35 @@ def test_onto_drops_a_landed_base_series_that_rewrote_its_own_lines(
     )
 
 
+def test_onto_leaves_behind_the_old_commits_of_a_rewritten_base(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    remote, shared, other = repos
+    run("git", "switch", "-q", "-c", "someone/base", cwd=shared)
+    (shared / "b.txt").write_text("base\n")
+    run("git", "commit", "-qam", "base change", cwd=shared)
+    run("git", "push", "-q", "origin", "someone/base", cwd=shared)
+    run("git", "switch", "-q", "-c", "someone/stacked", cwd=shared)
+    (shared / "gone.txt").write_text("stacked\n")
+    run("git", "commit", "-qam", "stacked change", cwd=shared)
+    # The base is rebased elsewhere and its change rewritten, so the old
+    # commit's patch is no longer on it; replaying it would conflict.
+    run("git", "fetch", "-q", "origin", cwd=other)
+    run("git", "switch", "-q", "-c", "someone/base", "origin/main", cwd=other)
+    (other / "b.txt").write_text("base, rewritten\n")
+    run("git", "commit", "-qam", "base change", cwd=other)
+    run("git", "push", "-q", "-f", "origin", "someone/base", cwd=other)
+    rebased = rebase(Repository(shared), "someone/base")
+    assert (rebased.replayed, rebased.dropped) == (1, 1)
+    assert run(
+        "git", "log", "--format=%s", "origin/someone/base..HEAD", cwd=shared
+    ).strip() == ("stacked change")
+    assert (shared / "b.txt").read_text() == "base, rewritten\n"
+    assert (
+        run("git", "rev-parse", "someone/stacked", cwd=remote).strip() == rebased.head
+    )
+
+
 def test_diff_entries_reports_added_modified_deleted_and_spaced_paths(
     repos: tuple[Path, Path, Path],
 ) -> None:
