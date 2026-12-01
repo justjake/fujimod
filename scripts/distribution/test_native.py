@@ -1,5 +1,6 @@
 import os
 import stat
+import sys
 import zipfile
 from pathlib import Path
 
@@ -79,3 +80,57 @@ def test_build_refuses_misattributed_checkout(
     with pytest.raises(ValueError, match="does not match"):
         native.build(tmp_path / "dist", "linux-arm64", "a" * 40)
     assert not (tmp_path / "dist").exists()
+
+
+@pytest.mark.parametrize("has_camera_tool", [True, False])
+def test_mcp_smoke_completes_protocol_and_requires_camera_tools(
+    tmp_path: Path, has_camera_tool: bool
+) -> None:
+    server = tmp_path / "mcp"
+    server.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "request = json.loads(sys.stdin.readline())\n"
+        "assert request['method'] == 'initialize'\n"
+        "assert request['params']['clientInfo']['name'] == 'fujimod-distribution-smoke'\n"
+        "print(json.dumps({'jsonrpc':'2.0','id':request['id'],'result':{'capabilities':{'tools':{}}}}),flush=True)\n"
+        "notification = json.loads(sys.stdin.readline())\n"
+        "assert notification['method'] == 'notifications/initialized'\n"
+        "request = json.loads(sys.stdin.readline())\n"
+        "assert request['method'] == 'tools/list'\n"
+        f"tools = [{{'name':'camera_open'}}] if {has_camera_tool} else []\n"
+        "print(json.dumps({'jsonrpc':'2.0','id':request['id'],'result':{'tools':tools}}),flush=True)\n"
+        "assert sys.stdin.read() == ''\n"
+    )
+    server.chmod(0o755)
+    if has_camera_tool:
+        native.smoke_mcp(server, tmp_path, os.environ.copy())
+    else:
+        with pytest.raises(ValueError, match="camera tools missing"):
+            native.smoke_mcp(server, tmp_path, os.environ.copy())
+
+
+def test_python_wheel_revision_is_consistent_and_keeps_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wheel = tmp_path / "fujimod.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("fujimod/_native.abi3.so", b"native payload")
+        archive.writestr(
+            "fujimod-0.1.0.dist-info/METADATA",
+            "Metadata-Version: 2.4\nName: fujimod\nVersion: 0.1.0\n\nDescription\n",
+        )
+    version = "0.1.0.dev0+g" + "a" * 40
+
+    def pack(directory: Path, output: Path) -> Path:
+        metadata = directory / f"fujimod-{version}.dist-info"
+        assert f"\nVersion: {version}\n" in (metadata / "METADATA").read_text()
+        assert (metadata / "METADATA").read_text().endswith("\n\nDescription\n")
+        assert (metadata / "licenses/native/LICENSE").is_file()
+        assert not (directory / "fujimod-0.1.0.dist-info").exists()
+        assert (directory / "fujimod/_native.abi3.so").read_bytes() == b"native payload"
+        return output / f"fujimod-{version}-cp310-abi3-linux_aarch64.whl"
+
+    monkeypatch.setattr(native, "pack", pack)
+    result = native.prepare_python_wheel(wheel, tmp_path, version)
+    assert version in result.name
