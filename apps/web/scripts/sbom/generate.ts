@@ -8,6 +8,8 @@ import { npmComponents } from './npm.ts';
 import { writeLicenseIndex } from './licenses.ts';
 import { workerPackages } from './worker.ts';
 import { readRuntimeSbom } from './runtime.ts';
+import { packageWebsiteComponents } from './javascript.ts';
+import { useInstalledBindings } from '../build-bindings.ts';
 
 const filename = '.sbom-npm-inputs.json';
 const output = resolve(process.argv[2]);
@@ -23,20 +25,30 @@ const hasReceipt = existsSync(receipt);
 if (!hasReceipt && (previewRuntime || existsSync(join(runtime, 'catalog.json'))))
   throw Error(`Missing SBOM provenance from runtime build: ${receipt}`);
 const assets = hasReceipt ? readRuntimeSbom(runtime, receipt) : undefined;
-const linkedDirectories: string[] = JSON.parse(
-  readFileSync(join(root, 'bindings/javascript/.tools/webusb/linked-crates.json'), 'utf8'),
+const packaged = useInstalledBindings(
+  process.env.FUJIMOD_JAVASCRIPT_PACKAGE,
+  join(root, 'bindings/javascript'),
 );
+const linkedDirectories: string[] = packaged
+  ? []
+  : JSON.parse(
+      readFileSync(join(root, 'bindings/javascript/.tools/webusb/linked-crates.json'), 'utf8'),
+    );
 const bom = cycloneDx([
   ...npmComponents(root, [...packages, ...workerPackages(root, output)]),
-  ...cargoComponents(root, [
-    {
-      package: 'fujimod-javascript',
-      target: 'wasm32-unknown-unknown',
-      product: 'website',
-      linkedDirectories,
-    },
-  ]),
-  rustStandardLibrary(root, 'website'),
+  ...(packaged
+    ? packageWebsiteComponents(join(root, 'bindings/javascript/pkg'))
+    : [
+        ...cargoComponents(root, [
+          {
+            package: 'fujimod-javascript',
+            target: 'wasm32-unknown-unknown',
+            product: 'website',
+            linkedDirectories,
+          },
+        ]),
+        rustStandardLibrary(root, 'website'),
+      ]),
   ...(assets?.components ?? []),
 ]);
 writeLicenseIndex(bom, output);

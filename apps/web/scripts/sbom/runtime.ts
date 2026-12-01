@@ -2,9 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join, posix } from 'node:path';
-import { cargoComponents } from './cargo.ts';
 import { mergeComponents, type Component } from './bom.ts';
-import { emscriptenRuntime, rustStandardLibrary } from './toolchain.ts';
+import { emulatorComponents, type EmulatorLinks } from './emulator.ts';
 import type { Catalog } from '../../src/catalog.ts';
 
 export interface RuntimeSbom {
@@ -14,13 +13,6 @@ export interface RuntimeSbom {
 }
 
 type WasmModule = 'camera.wasm' | 'dmp_webgpu_bg.wasm';
-
-export interface EmulatorLinks {
-  rust: string;
-  emscripten: string;
-  perf: boolean;
-  modules: Record<WasmModule, { sha256: string; linkedDirectories: string[] }>;
-}
 
 function runtimeWasm(runtime: string) {
   const catalog: Catalog = JSON.parse(readFileSync(join(runtime, 'catalog.json'), 'utf8'));
@@ -80,30 +72,34 @@ export function runtimeSbom(
     names.add(name);
   }
   if (!names.size) return { schema: 3, wasm, components: camera };
-  const emulator = cargoComponents(root, [
-    {
-      package: 'fujimod-emulator-javascript',
-      target: 'wasm32-unknown-emscripten',
-      product: 'emulator',
-      features: links.perf ? ['perf'] : [],
-      linkedDirectories: links.modules['camera.wasm'].linkedDirectories,
-    },
-    ...(names.has('dmp_webgpu_bg.wasm')
-      ? [
-          {
-            package: 'fujimod-emulator-ip-dmp-webgpu',
-            target: 'wasm32-unknown-unknown',
-            product: 'emulator' as const,
-            linkedDirectories: links.modules['dmp_webgpu_bg.wasm'].linkedDirectories,
-          },
-        ]
-      : []),
-  ]);
   const components = mergeComponents([
     ...camera,
-    ...emulator,
-    rustStandardLibrary(root, 'emulator', links.rust),
-    emscriptenRuntime(root, links.emscripten),
+    ...emulatorComponents(root, links, names.has('dmp_webgpu_bg.wasm')),
   ]);
   return { schema: 3, wasm, components: [...components.values()] };
+}
+
+/** Attach camera components to portable package evidence for these exact Wasm assets. */
+export function packagedRuntimeSbom(
+  runtime: string,
+  camera: Component[],
+  packaged: {
+    wasm: Record<string, string>;
+    components: Component[];
+  },
+): RuntimeSbom {
+  const wasm = runtimeWasm(runtime);
+  for (const [path, sha] of Object.entries(wasm))
+    if (packaged.wasm[posix.basename(path)] !== sha)
+      throw Error(`Package SBOM does not match runtime/${path}.`);
+  return {
+    schema: 3,
+    wasm,
+    components: [
+      ...mergeComponents([
+        ...camera,
+        ...packaged.components.filter((component) => component.products.includes('emulator')),
+      ]).values(),
+    ],
+  };
 }

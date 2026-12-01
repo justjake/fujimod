@@ -43,6 +43,8 @@ The result is `target/distribution/fujimod-js.tgz`; its package version ends in
 
 Install it with `npm install /path/to/fujimod-js.tgz`. The package includes
 declarations, Wasm, generated JavaScript dependencies and license notices.
+The emulator includes performance counters, and `pkg/distribution-sbom.json`
+records portable license components and the shipped Wasm digests.
 `import.meta.resolve('fujimod/wasm')` locates the USB Wasm;
 `fujimod/emulator/runtime` and `fujimod/emulator/wasm` expose the emulator assets.
 Each simulation backend also exports its Wasm at

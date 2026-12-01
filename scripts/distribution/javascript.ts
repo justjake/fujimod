@@ -15,6 +15,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { createHash } from 'node:crypto';
+import { cargoComponents } from '../../apps/web/scripts/sbom/cargo.ts';
+import { emulatorComponents, type EmulatorLinks } from '../../apps/web/scripts/sbom/emulator.ts';
+import { rustStandardLibrary } from '../../apps/web/scripts/sbom/toolchain.ts';
+import { mergeComponents } from '../../apps/web/scripts/sbom/bom.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const bindings = join(root, 'bindings/javascript');
@@ -125,7 +130,42 @@ export function build(out: string, sha: string): string {
   rmSync(join(bindings, 'dist'), { recursive: true, force: true });
   run('pnpm', ['--filter', 'fujimod', 'run', 'build']);
   run(process.execPath, ['crates/simulation/build-web.ts']);
-  run('pnpm', ['--filter', 'fujimod', 'run', 'stage:emulator']);
+  run('pnpm', ['--filter', 'fujimod', 'run', 'stage:emulator', '--perf']);
+  // The runtime builder refreshes the generated API before declarations are packaged.
+  run('pnpm', ['exec', 'tsc', '-p', 'tsconfig.emulator.json'], bindings);
+  const linkedDirectories: string[] = JSON.parse(
+    readFileSync(join(bindings, '.tools/webusb/linked-crates.json'), 'utf8'),
+  );
+  const links: EmulatorLinks = JSON.parse(
+    readFileSync(join(root, 'target/emulator/linked-crates.json'), 'utf8'),
+  );
+  const components = mergeComponents([
+    ...cargoComponents(root, [
+      {
+        package: 'fujimod-javascript',
+        target: 'wasm32-unknown-unknown',
+        product: 'website',
+        linkedDirectories,
+      },
+    ]),
+    rustStandardLibrary(root, 'website'),
+    ...emulatorComponents(root, links),
+  ]);
+  writeFileSync(
+    join(bindings, 'pkg/distribution-sbom.json'),
+    JSON.stringify({
+      schema: 1,
+      wasm: {
+        'fujimod_bg.wasm': createHash('sha256')
+          .update(readFileSync(join(bindings, 'pkg/fujimod_bg.wasm')))
+          .digest('hex'),
+        ...Object.fromEntries(
+          Object.entries(links.modules).map(([name, value]) => [name, value.sha256]),
+        ),
+      },
+      components: [...components.values()],
+    }) + '\n',
+  );
   const scratch = mkdtempSync(join(tmpdir(), 'fujimod-js-distribution-'));
   mkdirSync(out, { recursive: true });
   const artifact = join(out, 'fujimod-js.tgz');
