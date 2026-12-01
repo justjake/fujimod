@@ -96,6 +96,25 @@ export const HINT_SLOTS: readonly (readonly [HintSlotId, string])[] = [
 export const CUSTOM_SLOTS = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'] as const;
 export type CustomSlot = (typeof CUSTOM_SLOTS)[number];
 
+/** One of a shot's JPEGs as playback shows it. */
+export interface ShotVersion {
+  /** AS SHOT, or V1, V2, ... */
+  name: string;
+  /** Its picture; the shot's own when unset. */
+  image?: string;
+}
+
+/** A shot's versions, as the editor's library keeps them. */
+export interface ShotVersions {
+  list: (photo: Photo) => readonly ShotVersion[];
+  /** The index of the version the library shows. */
+  cover: (photo: Photo) => number;
+  /** How many versions have been saved. */
+  saved: (photo: Photo) => number;
+  /** Erases the saved versions, with the frame. */
+  erase: (photo: Photo) => void;
+}
+
 export interface Photo {
   no: number;
   abs: number;

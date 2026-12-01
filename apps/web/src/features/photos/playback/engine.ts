@@ -27,6 +27,8 @@ import {
   type PhotoGroup,
   type PlaybackState,
   type Session,
+  type ShotVersion,
+  type ShotVersions,
   type UiSnapshot,
   type ViewName,
 } from './types';
@@ -228,6 +230,58 @@ export class PlaybackEngine {
   onNotice: ((text: string) => void) | null = null;
   /** EDIT on a frame opens the editor on it. */
   onEdit: ((photo: Photo) => void) | null = null;
+  /** VERSIONS on a frame opens its versions view. */
+  onVersions: ((photo: Photo) => void) | null = null;
+  /** A shot's versions, when it has been edited. */
+  versions: ShotVersions | null = null;
+  /** The version single view shows of each shot, until the front dial moves
+   * it; the cover otherwise. */
+  private shownVersion = new Map<Photo, number>();
+
+  private versionList(p: Photo): readonly ShotVersion[] {
+    return this.versions?.list(p) ?? [];
+  }
+
+  /** The index of the version single view shows. */
+  shownVersionOf(p: Photo): number {
+    const list = this.versionList(p);
+    const at = this.shownVersion.get(p) ?? this.versions?.cover(p) ?? 0;
+    return Math.max(0, Math.min(list.length - 1, at));
+  }
+
+  /** Shows a version of the shot in single view. */
+  showVersion(p: Photo, index: number): void {
+    this.shownVersion.set(p, index);
+    this.redraw();
+  }
+
+  /** Draws the view again, for a change from outside: a version's picture
+   * is ready, or a shot's versions changed. */
+  redraw(): void {
+    this.render();
+  }
+
+  /** The shot's picture: the cover version, or in single view (`whole`) the
+   * version shown, the whole of it on the screen. */
+  private scene(p: Photo, style: string, whole = false): string {
+    const list = this.versionList(p);
+    const at = whole ? this.shownVersionOf(p) : (this.versions?.cover(p) ?? 0);
+    return sceneHtml(p, style, list[at]?.image, whole);
+  }
+
+  /** The version single view shows, after the file number: · V3 OF 8. */
+  private versionTitle(p: Photo): string {
+    const list = this.versionList(p);
+    return list.length > 1 ? ` · ${list[this.shownVersionOf(p)].name} OF ${list.length}` : '';
+  }
+
+  /** The number of versions, drawn over a thumbnail. */
+  private versionBadge(p: Photo): string {
+    const n = this.versionList(p).length;
+    return n > 1
+      ? `<div class="badge" style="position:absolute;right:4px;bottom:4px">${ICONS.versions('#fff', 15)}<span>${n}</span></div>`
+      : '';
+  }
 
   constructor(initialPpi = 96, onChange?: (snap: UiSnapshot) => void) {
     this.OPT = defaultOptions(initialPpi);
@@ -831,7 +885,7 @@ export class PlaybackEngine {
     const inner = fr
       .map(
         (f, j) =>
-          `<div data-j="${j}" class="rth${j === i ? ' cur' : ''}" style="left:${xs[j]}px;width:${W}px;height:${H}px">${sceneHtml(f, 'inset:0')}${f.picked ? '<div style="position:absolute;right:2px;top:2px;width:7px;height:7px;border-radius:50%;background:#26ba7b;box-shadow:0 0 0 1px rgba(0,0,0,.65)"></div>' : ''}${f.rejected ? '<div style="position:absolute;right:2px;top:2px;width:7px;height:7px;border-radius:50%;background:#e0444e;box-shadow:0 0 0 1px rgba(0,0,0,.65)"></div>' : ''}${f === key ? `<div style="position:absolute;left:2px;top:1px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.85))">${ICONS.key(11)}</div>` : ''}</div>`,
+          `<div data-j="${j}" class="rth${j === i ? ' cur' : ''}" style="left:${xs[j]}px;width:${W}px;height:${H}px">${this.scene(f, 'inset:0')}${f.picked ? '<div style="position:absolute;right:2px;top:2px;width:7px;height:7px;border-radius:50%;background:#26ba7b;box-shadow:0 0 0 1px rgba(0,0,0,.65)"></div>' : ''}${f.rejected ? '<div style="position:absolute;right:2px;top:2px;width:7px;height:7px;border-radius:50%;background:#e0444e;box-shadow:0 0 0 1px rgba(0,0,0,.65)"></div>' : ''}${f === key ? `<div style="position:absolute;left:2px;top:1px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.85))">${ICONS.key(11)}</div>` : ''}</div>`,
       )
       .join('');
     return `<div class="abs strip rollbox" style="left:0;top:${top}px;width:720px;height:${H + 16}px">${this.rollStrip('group', this.st.inGroup, xs, i, 360 - W / 2, inner)}</div>`;
@@ -1583,6 +1637,9 @@ export class PlaybackEngine {
           ]
         : [
             { label: 'EDIT', value: p.recipe, a: 'edit' },
+            ...(this.versionList(p).length > 1
+              ? [{ label: 'VERSIONS', value: String(this.versionList(p).length), a: 'versions' }]
+              : []),
             { label: 'RESIZE', value: '', a: 'stock' },
             {
               label: 'LOAD RECIPE TO SHOOT',
@@ -1608,14 +1665,29 @@ export class PlaybackEngine {
     const r = this.rejects();
     const out: ListRow[] = [];
     if (p) {
+      const saved = this.versions?.saved(p) ?? 0;
       out.push({
         label: 'ERASE THIS FRAME',
-        value: p.protect ? 'PROTECTED' : `${fileKind(p)} · NO UNDO`,
+        value: p.protect
+          ? 'PROTECTED'
+          : saved
+            ? `KEEP ${saved} VERSION${saved > 1 ? 'S' : ''}`
+            : `${fileKind(p)} · NO UNDO`,
         cls: 'danger',
         a: 'all',
         noChev: true,
         dim: p.protect,
       });
+      if (saved) {
+        out.push({
+          label: 'ERASE WITH VERSIONS',
+          value: `${saved} SAVED · NO UNDO`,
+          cls: 'danger',
+          a: 'with-versions',
+          noChev: true,
+          dim: p.protect,
+        });
+      }
       if (p.jpeg && p.raw) {
         out.push({
           label: 'ERASE JPEG ONLY',
@@ -1703,7 +1775,7 @@ export class PlaybackEngine {
     }
     if (this.st.disp === 2) return this.renderInfo(p);
     const g = p.group && this.gOn(p.group) ? p.group : null;
-    let h = `<div class="photo">${sceneHtml(p, 'left:0;top:0;width:720px;height:480px')}</div>`;
+    let h = `<div class="photo">${this.scene(p, 'left:0;top:0;width:720px;height:480px', true)}</div>`;
     if (p.rejected) h += '<div class="abs" style="inset:0;background:rgba(0,0,0,.35)"></div>';
     if (this.st.disp === 1) {
       if (p.type === 'movie' && !this.st.movie.playing) {
@@ -1733,7 +1805,7 @@ export class PlaybackEngine {
         : `${p.jpeg ? 'F' : ''}${p.jpeg && p.raw ? '+' : ''}${p.raw ? 'RAW' : ''}`;
     h += `<div class="abs ov" style="left:20px;top:14px;width:680px;display:flex;align-items:flex-start;justify-content:space-between">
       <div class="hudpill" style="display:flex;flex-direction:column;gap:3px">
-        <div style="display:flex;align-items:center;gap:12px"><span style="font-size:${neutral ? 23 : 26}px;letter-spacing:1px">${fno(p)}</span>${chip}</div>
+        <div style="display:flex;align-items:center;gap:12px"><span style="font-size:${neutral ? 23 : 26}px;letter-spacing:1px">${fno(p)}${this.versionTitle(p)}</span>${chip}</div>
         <div class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f2f2f2;letter-spacing:.35px">${dateOf(p)}</div>
       </div>
       <div class="hudpill" style="display:flex;align-items:center;gap:11px">${p.rating ? this.starsHtml(p.rating) : ''}${p.protect ? ICONS.lock() : ''}${this.marksHtml(p)}${topSlot}<span class="ov-md" style="font-size:19px;font-weight:500;color:#f0f0f0">${qual}</span></div></div>`;
@@ -1881,7 +1953,7 @@ export class PlaybackEngine {
         hdrRight,
       ) +
       (G && gfr ? this.groupRoll(gfr, gfr.indexOf(p), this.keyOf(G), 232, 54, 36, 60) : '') +
-      `<div class="abs info-thumb" style="left:20px;top:58px;width:${tw}px;height:${th}px;overflow:hidden">${sceneHtml(p, 'inset:0')}${hiClip ? '<div class="blink"></div><div class="badge" style="position:absolute;left:6px;top:6px;background:rgba(195,28,36,.88);font-size:13px">HI CLIP</div>' : ''}${afBox}</div>
+      `<div class="abs info-thumb" style="left:20px;top:58px;width:${tw}px;height:${th}px;overflow:hidden">${this.scene(p, 'inset:0')}${hiClip ? '<div class="blink"></div><div class="badge" style="position:absolute;left:6px;top:6px;background:rgba(195,28,36,.88);font-size:13px">HI CLIP</div>' : ''}${afBox}</div>
     <div class="abs" style="left:${rx}px;top:58px;width:${rw}px;display:flex;flex-direction:column;gap:${G ? 6 : 10}px">
       ${histSvg(p, rw, hh)}
       <div style="display:flex;gap:14px;font-size:${G ? 22 : 24}px;white-space:nowrap"><span>${p.ss}</span><span>${p.f}</span><span>${p.iso}</span><span>${p.ev}</span></div>
@@ -1916,7 +1988,7 @@ export class PlaybackEngine {
     if (it.stack && g.layers) {
       s += `<div style="position:absolute;left:10px;top:-8px;width:${w - 20}px;height:${h}px;background:#3b3b3b"></div><div style="position:absolute;left:5px;top:-4px;width:${w - 10}px;height:${h}px;background:#5a5a5a"></div>`;
     }
-    s += `<div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(p, 'inset:0')}${(p.rejected && !it.stack) || softUnpicked ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.52)"></div>' : ''}</div>`;
+    s += `<div style="position:absolute;inset:0;overflow:hidden">${this.scene(p, 'inset:0')}${(p.rejected && !it.stack) || softUnpicked ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.52)"></div>' : ''}${it.stack ? '' : this.versionBadge(p)}</div>`;
     if (it.stack && !g.layers) {
       const t = g.tiny ? 10 : 14;
       s += `<div style="position:absolute;right:0;top:0;border-style:solid;border-width:0 ${t}px ${t}px 0;border-color:transparent #fff transparent transparent;filter:drop-shadow(0 0 1px #000)"></div>`;
@@ -2141,7 +2213,7 @@ export class PlaybackEngine {
     const thumbs = flat
       .map((t, j) => {
         const q = this.itemPhoto(t);
-        return `<div data-i="${j}" class="rth${j === cur && !this.st.lib.rail ? ' cur' : ''}" style="left:${xs[j]}px;width:${W}px;height:${H}px">${sceneHtml(q, 'inset:0')}${t.stack ? '<div style="position:absolute;left:0;top:0;right:0;height:3px;background:#fff;opacity:.85"></div>' : ''}${!t.stack && q.picked ? `<div style="position:absolute;right:3px;top:6px">${this.dotHtml('#26ba7b')}</div>` : ''}${!t.stack && q.rejected ? `<div style="position:absolute;right:3px;top:6px">${this.dotHtml('#e0444e')}</div>` : ''}</div>`;
+        return `<div data-i="${j}" class="rth${j === cur && !this.st.lib.rail ? ' cur' : ''}" style="left:${xs[j]}px;width:${W}px;height:${H}px">${this.scene(q, 'inset:0')}${t.stack ? '<div style="position:absolute;left:0;top:0;right:0;height:3px;background:#fff;opacity:.85"></div>' : ''}${!t.stack && q.picked ? `<div style="position:absolute;right:3px;top:6px">${this.dotHtml('#26ba7b')}</div>` : ''}${!t.stack && q.rejected ? `<div style="position:absolute;right:3px;top:6px">${this.dotHtml('#e0444e')}</div>` : ''}</div>`;
       })
       .join('');
     h += `<div class="rollbox" style="left:0;top:${stripTop - 10}px;width:${A.w}px;height:${H + 16}px">${this.rollStrip(`film${tab}`, `${tab}|${flat.length}|${this.S.grouped}`, xs, cur, A.w / 2 - W / 2, thumbs)}</div>`;
@@ -2268,7 +2340,7 @@ export class PlaybackEngine {
             .slice(0, 3)
             .map(
               (it) =>
-                `<div style="position:relative;width:48px;height:32px;overflow:hidden;background:#111;flex-shrink:0">${sceneHtml(this.itemPhoto(it), 'inset:0')}</div>`,
+                `<div style="position:relative;width:48px;height:32px;overflow:hidden;background:#111;flex-shrink:0">${this.scene(this.itemPhoto(it), 'inset:0')}</div>`,
             )
             .join('');
           out += `<div data-i="${i}" class="row${this.fCls(i === L.dcur && !L.rail)}" style="position:absolute;top:${y}px;width:${A.w}px;gap:14px;padding-left:18px;height:62px">
@@ -2305,7 +2377,7 @@ export class PlaybackEngine {
                 .at(-1) ?? null)
             : null;
           const foc = Boolean(has && days[L.dcur] === d && !L.rail);
-          h += `<div${has ? ` data-day="${days.indexOf(d)}"` : ''} style="position:relative;height:${ch}px;overflow:hidden;background:${inM ? '#242424' : 'transparent'}">${rep ? sceneHtml(rep, 'inset:0') : ''}${inM ? `<div class="daynum ${has ? 'has' : 'empty'}">${d}</div>` : ''}${has ? `<div style="position:absolute;right:4px;bottom:4px" class="badge">${has}</div>` : ''}${foc ? '<div class="ring" style="left:0;top:0;right:0;bottom:0"></div>' : ''}</div>`;
+          h += `<div${has ? ` data-day="${days.indexOf(d)}"` : ''} style="position:relative;height:${ch}px;overflow:hidden;background:${inM ? '#242424' : 'transparent'}">${rep ? this.scene(rep, 'inset:0') : ''}${inM ? `<div class="daynum ${has ? 'has' : 'empty'}">${d}</div>` : ''}${has ? `<div style="position:absolute;right:4px;bottom:4px" class="badge">${has}</div>` : ''}${foc ? '<div class="ring" style="left:0;top:0;right:0;bottom:0"></div>' : ''}</div>`;
         }
         h += '</div>';
       }
@@ -2380,7 +2452,7 @@ export class PlaybackEngine {
       }
       return `<div class="still" style="position:absolute;inset:0">${h}</div>`;
     }
-    return p ? sceneHtml(p, 'left:0;top:0;width:720px;height:480px') : this.canvasBg();
+    return p ? this.scene(p, 'left:0;top:0;width:720px;height:480px', true) : this.canvasBg();
   }
 
   private renderSecList(
@@ -2439,7 +2511,7 @@ export class PlaybackEngine {
     fr.forEach((f, i) => {
       const x = (i % 4) * 173;
       const yy = Math.floor(i / 4) * 119;
-      h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}${f.rejected ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.45)"></div>' : ''}</div>
+      h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${this.scene(f, 'inset:0')}${f.rejected ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.45)"></div>' : ''}${this.versionBadge(f)}</div>
         <div class="fnum">${String(f.no).padStart(4, '0')}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}</div>
         ${f === key ? `<div style="position:absolute;left:6px;top:6px" class="badge">${ICONS.key()}<span>KEY</span></div>` : ''}
         <div style="position:absolute;right:6px;top:6px">${f.rejected ? `<span class="rej">${ICONS.x()}</span>` : f.picked ? `<span class="pick">${ICONS.check()}</span>` : '<div class="open"></div>'}</div>
@@ -2480,7 +2552,7 @@ export class PlaybackEngine {
     let h = this.canvasBg() + this.titleHtml('GROUP ACTIONS', this.pgHtml(a.cur + 1, rs.length));
     h += `<div class="abs info-side" style="left:0;top:48px;width:260px;height:432px;border-right:1px solid #2c2c2c;padding:18px 18px 0 20px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px">
       <div style="position:relative;width:222px;height:148px"><div style="position:absolute;left:8px;top:-8px;width:206px;height:148px;background:#3b3b3b"></div><div style="position:absolute;left:4px;top:-4px;width:214px;height:148px;background:#5a5a5a"></div>
-      <div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(key, 'inset:0')}</div><div style="position:absolute;left:6px;top:6px" class="badge">${ICONS.key()}<span>KEY ${String(key.no).padStart(4, '0')}</span></div></div>
+      <div style="position:absolute;inset:0;overflow:hidden">${this.scene(key, 'inset:0')}</div><div style="position:absolute;left:6px;top:6px" class="badge">${ICONS.key()}<span>KEY ${String(key.no).padStart(4, '0')}</span></div></div>
       <div style="display:flex;flex-direction:column;gap:6px;font-size:19px"><div>${g.label}</div><div class="muted">${fr.length} FRAMES · ${hms(fr[0].abs)}</div>
       <div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span class="pick">${ICONS.check()}</span><span>${np} PICKED</span></div>
       <div style="display:flex;align-items:center;gap:8px"><span class="rej">${ICONS.x()}</span><span>${nr} REJECTS</span></div></div></div>`;
@@ -2499,7 +2571,7 @@ export class PlaybackEngine {
     const cy = clampC(c[1], z);
     const w = W * z;
     const h = w / 1.5;
-    return `<div class="zs">${sceneHtml(p, `left:${W / 2 - cx * w}px;top:${H / 2 - cy * h}px;width:${w}px;height:${h}px`)}</div>`;
+    return `<div class="zs">${this.scene(p, `left:${W / 2 - cx * w}px;top:${H / 2 - cy * h}px;width:${w}px;height:${h}px`, true)}</div>`;
   }
 
   private renderCompare(): string {
@@ -2539,7 +2611,7 @@ export class PlaybackEngine {
       this.zoomedHtml(p, 720, 480, z.z, z.c) +
       `<div class="scrimT" style="height:70px"></div>
       <div class="abs ov" style="left:20px;top:14px;width:680px;display:flex;justify-content:space-between;align-items:center"><div style="display:flex;align-items:center;gap:10px;font-size:22px">${ICONS.zoom}<span>×${z.z}</span><span class="ov-md" style="color:#e6e6e6;font-size:18px">${z.z >= 8 ? '· 100 %' : ''}</span></div><div class="ov-md" style="display:flex;align-items:center;gap:10px;font-size:20px">${this.marksHtml(p)}<span>${fno(p)}</span></div></div>
-      <div class="abs" style="right:20px;bottom:60px;width:120px;height:80px;border:1.5px solid rgba(255,255,255,.85);overflow:hidden">${sceneHtml(p, 'inset:0;opacity:.75')}<div style="position:absolute;left:${(cx - 1 / (2 * z.z)) * 120}px;top:${(cy - 1 / (2 * z.z)) * 80}px;width:${120 / z.z}px;height:${80 / z.z}px;border:1.5px solid #fff;background:rgba(255,255,255,.25);box-sizing:border-box"></div></div>` +
+      <div class="abs" style="right:20px;bottom:60px;width:120px;height:80px;border:1.5px solid rgba(255,255,255,.85);overflow:hidden">${this.scene(p, 'inset:0;opacity:.75')}<div style="position:absolute;left:${(cx - 1 / (2 * z.z)) * 120}px;top:${(cy - 1 / (2 * z.z)) * 80}px;width:${120 / z.z}px;height:${80 / z.z}px;border:1.5px solid #fff;background:rgba(255,255,255,.25);box-sizing:border-box"></div></div>` +
       this.barHtml([
         ['REAR', 'ZOOM · FIT'],
         ['▲▼◀▶', 'PAN'],
@@ -2600,7 +2672,7 @@ export class PlaybackEngine {
     rs.forEach((f, i) => {
       const x = (i % 4) * 173;
       const yy = Math.floor(i / 4) * 119;
-      h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}<div style="position:absolute;inset:0;background:rgba(0,0,0,.35)"></div></div>
+      h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${this.scene(f, 'inset:0')}<div style="position:absolute;inset:0;background:rgba(0,0,0,.35)"></div></div>
         <div class="fnum">${String(f.no).padStart(4, '0')}</div>
         <div style="position:absolute;right:6px;top:6px"><span class="rej">${ICONS.x()}</span></div></div>`;
     });
@@ -2704,6 +2776,11 @@ export class PlaybackEngine {
       } else {
         this.st.photo = this.itemPhoto(list[(idx + d + list.length) % list.length]);
       }
+      return;
+    }
+    if ((k === 'fl' || k === 'fr') && this.versionList(p).length > 1) {
+      const n = this.versionList(p).length;
+      this.shownVersion.set(p, (this.shownVersionOf(p) + (k === 'fr' ? 1 : -1) + n) % n);
       return;
     }
     if (k === 'fl' || k === 'fr') {
@@ -3435,6 +3512,11 @@ export class PlaybackEngine {
       this.st.qFrom = null;
       this.st.qGroup = null;
       this.onEdit?.(p);
+    } else if (r.a === 'versions') {
+      this.st.view = this.st.qFrom ?? 'single';
+      this.st.qFrom = null;
+      this.st.qGroup = null;
+      this.onVersions?.(p);
     } else if (r.a === 'stock') this.toast(`Stock ${r.label} screen for ${fno(p)}`);
     else if (r.a === 'load') {
       if (!p.c) this.toast('No recipe stored with this frame');
@@ -3483,8 +3565,24 @@ export class PlaybackEngine {
         this.toast('Frame is protected');
         return;
       }
+      if (this.versions?.saved(p)) {
+        /* The saved versions stay, as JPEGs of their own. */
+        p.raw = false;
+        p.jpeg = false;
+        this.toast('RAW AND CAMERA JPEG ERASED · VERSIONS KEPT');
+      } else {
+        this.removePhoto(p);
+        this.toast('ERASED');
+      }
+      back();
+    } else if (a === 'with-versions' && p) {
+      if (p.protect) {
+        this.toast('Frame is protected');
+        return;
+      }
+      this.versions?.erase(p);
       this.removePhoto(p);
-      this.toast('ERASED');
+      this.toast('ERASED WITH ITS VERSIONS');
       back();
     } else if (a === 'jpeg' && p) {
       if (p.protect) {
@@ -3612,7 +3710,7 @@ export class PlaybackEngine {
             disp: 'Photo',
             rd: 'Library / zoom',
             rp: '100%',
-            fd: 'Session',
+            fd: p && this.versionList(p).length > 1 ? 'Version' : 'Session',
             q: !this.st.inGroup && g ? 'Group Q' : 'Actions',
             fn: this.st.inGroup
               ? 'Key frame'
@@ -3633,7 +3731,7 @@ export class PlaybackEngine {
           disp: 'Display',
           rd: 'Library / zoom',
           rp: '100%',
-          fd: 'Session',
+          fd: p && this.versionList(p).length > 1 ? 'Version' : 'Session',
           q: !this.st.inGroup && g ? 'Group Q' : 'Actions',
           fn: this.st.inGroup
             ? 'Key frame'

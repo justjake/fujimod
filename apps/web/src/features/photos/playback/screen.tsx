@@ -5,6 +5,7 @@ import { Show, createEffect, createSignal, onSettled } from 'solid-js';
 import type { Key } from '../../../design/kit/keys';
 import type { Screen, Screens } from '../../../design/kit/screens';
 import type { ThemeId } from '../../../design/themes';
+import type { ShownVersions } from '../edit/shown';
 import { PlaybackEngine } from './engine';
 import { engineLegend, MenuOverView, menuOver } from './menus';
 import type { KeyCode, Photo, ThemeMode } from './types';
@@ -43,11 +44,21 @@ export function playbackScreen(o: {
   screens: Screens;
   theme: () => ThemeId;
   edit: (photo: Photo) => void;
+  /** The edited shots' versions. */
+  versions?: ShownVersions;
+  /** VERSIONS on a frame; `show` shows one of them in single view. */
+  openVersions?: (photo: Photo, show: (index: number) => void) => void;
 }): Screen {
   const [version, setVersion] = createSignal(0);
   const engine = new PlaybackEngine(96, () => setVersion((v) => v + 1));
   engine.onNotice = o.screens.notify;
   engine.onEdit = o.edit;
+  engine.onVersions = (photo) => o.openVersions?.(photo, (i) => engine.showVersion(photo, i));
+  const versions = o.versions;
+  if (versions) {
+    engine.versions = versions.versions;
+    createEffect(versions.revision, () => engine.redraw());
+  }
   /* ERASE held: the press that started the hold marked a reject; the hold
      takes it back and opens the erase menu instead. */
   let eraseHeld = false;

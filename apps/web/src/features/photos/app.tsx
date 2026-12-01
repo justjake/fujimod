@@ -3,7 +3,7 @@
 import { For, createSignal, onSettled } from 'solid-js';
 
 import { keyOf, type Key } from '../../design/kit/keys';
-import { createScreens, ScreenStack } from '../../design/kit/screens';
+import { createScreens, ScreenStack, type Screens } from '../../design/kit/screens';
 import { ThemedScreen } from '../../design/kit/theme';
 import { CameraBack, type Binding } from '../../design/camera-back';
 import { Fit } from '../../design/screen';
@@ -14,7 +14,10 @@ import type { ControlNode } from '@fujimod/emulator-ui/ui/layout';
 import { DEFAULT_ACCENTS, SWATCHES, THEMES, THEME_ORDER, type ThemeId } from '../../design/themes';
 import { editorScreen } from './edit/editor';
 import { createLibrary } from './edit/library';
+import { shownVersions } from './edit/shown';
+import { versionsScreen } from './edit/versions';
 import { playbackScreen } from './playback/screen';
+import type { Photo } from './playback/types';
 
 function Choice<T extends string | number>(props: {
   options: readonly T[];
@@ -113,12 +116,24 @@ export function PhotosApp() {
   const [theme, setTheme] = createSignal<ThemeId>('black');
   const [accent, setAccent] = createSignal(DEFAULT_ACCENTS.play);
   const library = createLibrary();
+  const editor = (screens: Screens, photo: Photo) =>
+    editorScreen({ screens, photo, library, group: photo.group?.frames });
   const live = createScreens((screens) =>
     playbackScreen({
       screens,
       theme,
-      edit: (photo) =>
-        screens.push(editorScreen({ screens, photo, library, group: photo.group?.frames })),
+      edit: (photo) => screens.push(editor(screens, photo)),
+      versions: shownVersions(library),
+      openVersions: (photo, show) =>
+        screens.push(
+          versionsScreen({
+            screens,
+            photo,
+            library,
+            show,
+            edit: () => screens.push(editor(screens, photo)),
+          }),
+        ),
     }),
   );
 

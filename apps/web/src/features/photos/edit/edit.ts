@@ -141,6 +141,9 @@ export function asShot(photo: Photo): Edit {
   };
 }
 
+/** The picture of a shot. */
+export const photoUrl = (photo: Photo) => `/features/playback/img/${photo.img}.webp`;
+
 export const sameEdit = (a: Edit, b: Edit) => JSON.stringify(a) === JSON.stringify(b);
 
 /* ---- crop geometry ---- */

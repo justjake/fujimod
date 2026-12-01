@@ -3,6 +3,9 @@ import type { Photo, SceneKind } from './types';
 export const ICONS = {
   stack: (c = '#fff', s = 20): string =>
     `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="${c}" stroke-width="1.7" aria-hidden="true"><rect x="2" y="6" width="12" height="11" rx="1"/><path d="M5 3.5h11.5v11"/></svg>`,
+  /** Edited: a shot's versions, as the editor's adjustment sliders. */
+  versions: (c = '#fff', s = 16): string =>
+    `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2" fill="#000"/><circle cx="13" cy="10" r="2" fill="#000"/><circle cx="9" cy="15" r="2" fill="#000"/></svg>`,
   check: (c = '#fff', s = 12): string =>
     `<svg width="${s}" height="${s}" viewBox="0 0 14 14" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 7.3l2.9 2.9 5.6-6.2"/></svg>`,
   x: (s = 11): string =>
@@ -88,7 +91,12 @@ function photoFilter(p: Photo): string {
   return f;
 }
 
-export function sceneHtml(p: Photo, style: string): string {
+/** A shot's picture. `image` is a developed version, already in its film;
+ * `whole` shows all of it, letterboxed, rather than filling the box. */
+export function sceneHtml(p: Photo, style: string, image?: string, whole = false): string {
+  if (image) {
+    return `<div class="scene" style="${style};background:#000"><img src="${image}" alt="" draggable="false" decoding="sync" style="position:absolute;inset:0;width:100%;height:100%;object-fit:${whole ? 'contain' : 'cover'};display:block"></div>`;
+  }
   if (p.img !== undefined) {
     const dx = p.dx ?? 0;
     const dy = p.dy ?? 0;

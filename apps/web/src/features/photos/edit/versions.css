@@ -1,0 +1,55 @@
+/* The versions view: the stack view's grid of thumbnails, one per version. */
+.versions-grid {
+  position: relative;
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, 161px);
+  grid-auto-rows: 107px;
+  gap: 24px 12px;
+  padding: 18px 20px;
+  align-content: start;
+  overflow: hidden;
+}
+
+.versions-cell {
+  position: relative;
+}
+
+.versions-picture {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.versions-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.versions-name {
+  position: absolute;
+  left: 6px;
+  bottom: 5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 17px;
+  letter-spacing: 1px;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.versions-cover {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.7);
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: #fff;
+}

@@ -30,6 +30,7 @@ import {
   asShot,
   isFullFrame,
   moved,
+  photoUrl,
   sameEdit,
   scaled,
   straightened,
@@ -57,9 +58,6 @@ const SECTIONS: { id: SectionId; name: string; icon: SectionIconId }[] = [
 
 const STRAIGHTEN = Array.from({ length: 91 }, (_, i) => i - 45);
 const SHIFT = Array.from({ length: 19 }, (_, i) => i - 9);
-
-/** The picture of a shot. */
-export const photoUrl = (photo: Photo) => `/features/playback/img/${photo.img}.webp`;
 
 export interface EditorOptions {
   screens: Screens;

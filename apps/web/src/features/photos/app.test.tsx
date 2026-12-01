@@ -154,3 +154,60 @@ test('an edit is kept as it changes; SAVE keeps a version and stays; BACK loses 
     host.remove();
   }
 });
+
+test('single view steps versions with the front dial; VERSIONS shows them; erase asks about them', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PhotosApp />, host);
+  flush();
+  try {
+    const playback = () => host.querySelector('.pb-screen')?.textContent ?? '';
+    /* Save V1, then leave V2 unsaved. */
+    press('q');
+    for (let i = 0; i < 4; i++) press('ArrowDown');
+    press('Enter');
+    press('ArrowRight');
+    press('q');
+    press('Enter');
+    press('ArrowRight');
+    press('Escape');
+
+    /* Single view shows the cover, the newest saved version. */
+    expect(playback()).toContain('100-0378 · V1 OF 3');
+    press(',');
+    expect(playback()).toContain('100-0378 · AS SHOT OF 3');
+    press('.');
+    press('.');
+    expect(playback()).toContain('100-0378 · V2 OF 3');
+
+    /* Q: VERSIONS opens the shot's versions, the cover in focus. */
+    press('q');
+    [...host.querySelectorAll<HTMLElement>('.k-sheet .k-row')]
+      .find((el) => el.querySelector('.k-row-label')?.textContent === 'VERSIONS')
+      ?.click();
+    flush();
+    const view = () => host.querySelector('[data-testid="versions"]');
+    const names = () =>
+      [...(view()?.querySelectorAll('.versions-name') ?? [])].map((n) => n.textContent);
+    expect(names()).toEqual(['AS SHOT', 'V1', 'V2']);
+    const cover = () =>
+      view()?.querySelector('.versions-cover')?.closest('.versions-cell')?.textContent;
+    expect(cover()).toContain('V1');
+
+    /* Fn on AS SHOT makes it the cover; OK shows it in single view. */
+    press('ArrowLeft');
+    press('f');
+    expect(cover()).toContain('AS SHOT');
+    press('Enter');
+    expect(view()).toBeNull();
+    expect(playback()).toContain('100-0378 · AS SHOT OF 3');
+
+    /* Erasing the frame keeps its saved version unless asked. */
+    press('x', true);
+    const answers = [...host.querySelectorAll('.k-dialog .k-answer')].map((a) => a.textContent);
+    expect(answers.join('|')).toContain('ERASE WITH VERSIONS');
+  } finally {
+    dispose();
+    host.remove();
+  }
+});

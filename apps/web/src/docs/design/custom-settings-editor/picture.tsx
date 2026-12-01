@@ -134,7 +134,13 @@ function channelLuts(f: Film) {
   return luts;
 }
 
-function develop(f: Film, recipe: RecipeValues, filmOnly: boolean, src: Source, out: ImageData) {
+export function develop(
+  f: Film,
+  recipe: RecipeValues,
+  filmOnly: boolean,
+  src: Source,
+  out: ImageData,
+) {
   const [lutR, lutG, lutB] = channelLuts(f);
   const m = mixMatrix(f);
   const [a00, a01, a10, a11] = chromaMatrix(f);
@@ -236,7 +242,11 @@ function develop(f: Film, recipe: RecipeValues, filmOnly: boolean, src: Source, 
   }
 }
 
-function drawOverlays(context: CanvasRenderingContext2D, recipe: RecipeValues, filmOnly: boolean) {
+export function drawOverlays(
+  context: CanvasRenderingContext2D,
+  recipe: RecipeValues,
+  filmOnly: boolean,
+) {
   if (filmOnly) return;
   const borders = recipe.borders ?? 0;
   if (borders > 0) {

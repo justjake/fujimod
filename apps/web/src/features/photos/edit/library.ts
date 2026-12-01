@@ -72,6 +72,8 @@ export interface Library {
   erase: (photo: Photo, number: number) => void;
   /** Every saved version, newest first. */
   recent: (photos: readonly Photo[]) => { photo: Photo; version: Version }[];
+  /** Changes whenever any shot's edit or versions change. */
+  revision: () => unknown;
 }
 
 export function createLibrary(): Library {
@@ -183,5 +185,6 @@ export function createLibrary(): Library {
             .map((version) => ({ photo, version })),
         )
         .sort((a, b) => b.version.at - a.version.at),
+    revision: store,
   };
 }
