@@ -92,15 +92,18 @@ try {
             await page.getByRole('heading', { name: 'Playground', level: 1 }).count(),
             1,
           );
-          const cases = page.getByRole('combobox', { name: 'Example' });
-          assert.deepEqual(
-            await cases
-              .locator('optgroup')
-              .evaluateAll((groups) => groups.map((group) => group.getAttribute('label'))),
-            ['Blur', 'Morph', 'Indicator', 'Drag', 'Lift', 'Layout', 'Motion'],
-          );
-          assert.equal(await cases.locator('option').count(), 52);
-          assert.equal(await cases.inputValue(), 'blur-dock');
+          const cases = page.getByRole('navigation', { name: 'Cases' });
+          assert.deepEqual(await cases.locator('strong').allTextContents(), [
+            'Blur',
+            'Morph',
+            'Indicator',
+            'Drag',
+            'Lift',
+            'Layout',
+            'Motion',
+          ]);
+          assert.equal(await cases.getByRole('link').count(), 52);
+          assert.equal(await cases.locator('a[aria-current]').getAttribute('href'), '#blur-dock');
         }
         if (route === '/docs/fluid-kit/core/') {
           assert.deepEqual(
@@ -743,9 +746,18 @@ try {
           .contentFrame()
           .locator('#status[data-state="ready"]')
           .waitFor({ state: 'attached' });
-        const cases = touchPage.getByRole('combobox', { name: 'Example' });
-        assert.equal(await cases.inputValue(), 'layout-pill');
-        await cases.selectOption('motion-glass');
+        const picker = touchPage.locator('.fluid-kit-case-picker');
+        const openPicker = async () => {
+          if (!(await picker.evaluate((el) => el.hasAttribute('open'))))
+            await picker.locator('summary').click();
+        };
+        await openPicker();
+        assert.equal(await picker.locator('a[aria-current]').getAttribute('href'), '#layout-pill');
+        const search = picker.getByRole('searchbox');
+        await search.fill('no such case');
+        await picker.getByText('No case matches.').waitFor();
+        await search.fill('motion');
+        await picker.locator('a[href="#motion-glass"]').click();
         await touchPage.waitForURL('**/#motion-glass');
         const motionCase = touchPage.locator('#motion-glass iframe');
         await motionCase.scrollIntoViewIfNeeded();
@@ -756,7 +768,9 @@ try {
         assert.equal(await touchPage.locator('.fluid-kit-playground iframe').count(), 1);
         await touchPage.goBack();
         await layoutCase.waitFor();
-        assert.equal(await cases.inputValue(), 'layout-pill');
+        await openPicker();
+        await search.fill('');
+        assert.equal(await picker.locator('a[aria-current]').getAttribute('href'), '#layout-pill');
 
         await touchPage.goto(base + '/docs/fluid-kit/lift/#examples');
         const demo = touchPage.locator('iframe[title="A message"]');

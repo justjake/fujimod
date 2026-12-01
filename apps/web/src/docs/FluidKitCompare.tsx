@@ -13,6 +13,7 @@ import {
   fluidKitRoot,
   fluidKitUpstream,
 } from './fluid-kit-pages';
+import { CASES, PACKAGES } from './fluid-kit-cases';
 import './docs.css';
 
 const sdkRoot = '/docs/sdk/focal/';
@@ -26,51 +27,17 @@ const chapters = [
   { title: 'Components', pages: componentLinks },
 ];
 
-// These guides teach cases in a different order from the playground.
-const playgroundOrder = new Map([
-  [
-    'blur',
-    [
-      'blur-dock',
-      'blur-stretch',
-      'blur-drops',
-      'blur-scroll',
-      'blur-edge',
-      'blur-lens',
-      'blur-clipped',
-      'blur-variants',
-    ],
-  ],
-  [
-    'morph',
-    [
-      'morph-corner',
-      'morph-upward',
-      'morph-capsule',
-      'morph-field',
-      'morph-group',
-      'morph-over-group',
-      'morph-squircle',
-      'morph-far',
-      'morph-edges',
-    ],
-  ],
-]);
-
-const playgroundGroups = fluidKitPages.flatMap((page) => {
-  const cases = page.sections.flatMap((section) =>
-    (section.examples ?? []).flatMap((example) =>
-      example.caseId
-        ? [{ ...example, caseId: example.caseId, guide: fluidKitPagePath(page.slug) }]
-        : [],
+const previewsByCase = new Map(
+  fluidKitPages.flatMap((page) =>
+    page.sections.flatMap((section) =>
+      (section.examples ?? []).flatMap((example) =>
+        example.caseId
+          ? [[example.caseId, { ...example, guide: fluidKitPagePath(page.slug) }] as const]
+          : [],
+      ),
     ),
-  );
-  const order = playgroundOrder.get(page.slug);
-  if (order) cases.sort((a, b) => order.indexOf(a.caseId) - order.indexOf(b.caseId));
-  return cases.length ? [{ title: page.slug === 'blur' ? 'Blur' : page.title, cases }] : [];
-});
-const playgroundCases = playgroundGroups.flatMap((group) => group.cases);
-const firstCase = playgroundCases[0].caseId;
+  ),
+);
 
 function previewFor(component: string, slug: string) {
   return focalComponents
@@ -165,16 +132,36 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
 }
 
 function Playground() {
-  const [selected, setSelected] = createSignal(firstCase);
-  const current = createMemo(() => playgroundCases.find((item) => item.caseId === selected()));
+  const [selected, setSelected] = createSignal(CASES[0].id);
+  const [query, setQuery] = createSignal('');
+  const [revision, reset] = createSignal(1);
+  const current = createMemo(() => CASES.find((item) => item.id === selected()) ?? CASES[0]);
+  const example = createMemo(() => previewsByCase.get(current().id));
+  const groups = createMemo(() => {
+    const search = query().trim().toLowerCase();
+    return PACKAGES.map(([pkg, title]) => ({
+      title,
+      cases: CASES.filter(
+        (c) =>
+          c.pkg === pkg && [title, c.title, ...c.tags].join(' ').toLowerCase().includes(search),
+      ),
+    })).filter((group) => group.cases.length);
+  });
+  let picker!: HTMLDetailsElement;
   onSettled(() => {
-    const readHash = () => {
-      const id = window.location.hash.slice(1);
-      setSelected(playgroundCases.some((item) => item.caseId === id) ? id : firstCase);
+    const readHash = () => setSelected(window.location.hash.slice(1));
+    const narrow = window.matchMedia('(max-width: 860px)');
+    const resize = () => {
+      picker.open = !narrow.matches;
     };
     readHash();
+    resize();
     window.addEventListener('hashchange', readHash);
-    return () => window.removeEventListener('hashchange', readHash);
+    narrow.addEventListener('change', resize);
+    return () => {
+      window.removeEventListener('hashchange', readHash);
+      narrow.removeEventListener('change', resize);
+    };
   });
   return (
     <article class="sdk-component fluid-kit-playground">
@@ -184,45 +171,78 @@ function Playground() {
       <header class="sdk-component-header">
         <h1>Playground</h1>
       </header>
-      <label class="fluid-kit-case-picker">
-        <span>Example</span>
-        <select
-          value={selected()}
-          onChange={(event) => {
-            window.location.hash = event.currentTarget.value;
+      <div class="fluid-kit-workspace">
+        <details
+          class="fluid-kit-case-picker"
+          open
+          ref={(el) => {
+            picker = el;
           }}
         >
-          <For each={playgroundGroups}>
-            {(group) => (
-              <optgroup label={group.title}>
-                <For each={group.cases}>
-                  {(example) => (
-                    <option value={example.caseId} selected={selected() === example.caseId}>
-                      {example.title}
-                    </option>
-                  )}
-                </For>
-              </optgroup>
-            )}
-          </For>
-        </select>
-      </label>
-      <Show when={current()} keyed>
-        {(example) => (
-          <section class="fluid-kit-example" id={example.caseId}>
-            <Show
-              when={previewFor(example.component, example.preview)}
-              fallback={<p>Preview unavailable.</p>}
-            >
-              {(preview) => <FocalUIPreview preview={preview()} title={example.title} />}
-            </Show>
-            <nav class="fluid-kit-jumps" aria-label="Example references">
-              <a href={example.guide + '#' + example.caseId}>Component guide</a>
-              <a href={fluidKitUpstream + '/playground/#' + example.caseId}>Upstream example</a>
-            </nav>
-          </section>
-        )}
-      </Show>
+          <summary>
+            Case <strong>{current().title}</strong>
+          </summary>
+          <input
+            type="search"
+            aria-label="Search cases"
+            placeholder="Search cases"
+            value={query()}
+            onInput={(event) => setQuery(event.currentTarget.value)}
+          />
+          <nav aria-label="Cases">
+            <For each={groups()} fallback={<p>No case matches.</p>}>
+              {(group) => (
+                <div>
+                  <strong>{group.title}</strong>
+                  <For each={group.cases}>
+                    {(c) => (
+                      <a
+                        href={'#' + c.id}
+                        aria-current={current().id === c.id ? 'true' : undefined}
+                        onClick={() => {
+                          if (window.matchMedia('(max-width: 860px)').matches) picker.open = false;
+                        }}
+                      >
+                        {c.title}
+                      </a>
+                    )}
+                  </For>
+                </div>
+              )}
+            </For>
+          </nav>
+        </details>
+        <Show when={example()} keyed>
+          {(item) => (
+            <section class="fluid-kit-example" id={item.caseId}>
+              <h2>{current().title}</h2>
+              <p class="fluid-kit-case-tags">
+                {[PACKAGES.find(([pkg]) => pkg === current().pkg)?.[1], ...current().tags].join(
+                  ' · ',
+                )}
+              </p>
+              <p>{current().expect}</p>
+              <button class="fluid-kit-reset" type="button" onClick={() => reset((n) => n + 1)}>
+                Reset
+              </button>
+              <Show
+                when={previewFor(item.component, item.preview)}
+                fallback={<p>Preview unavailable.</p>}
+              >
+                {(preview) => (
+                  <Show when={revision()} keyed>
+                    {(_revision) => <FocalUIPreview preview={preview()} title={current().title} />}
+                  </Show>
+                )}
+              </Show>
+              <nav class="fluid-kit-jumps" aria-label="Example references">
+                <a href={item.guide + '#' + item.caseId}>Component guide</a>
+                <a href={fluidKitUpstream + '/playground/#' + item.caseId}>Upstream example</a>
+              </nav>
+            </section>
+          )}
+        </Show>
+      </div>
     </article>
   );
 }

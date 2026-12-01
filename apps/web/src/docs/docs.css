@@ -20,22 +20,79 @@
   gap: 8px 16px;
 }
 
-.fluid-kit-case-picker {
+.fluid-kit-workspace {
   display: grid;
-  gap: 6px;
-  max-width: 28rem;
-  margin-top: 16px;
+  grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
 }
 
-.fluid-kit-case-picker select {
+.fluid-kit-case-picker {
+  position: sticky;
+  top: 5rem;
   min-width: 0;
-  min-height: 44px;
+}
+
+.fluid-kit-case-picker summary,
+.fluid-kit-reset {
+  cursor: pointer;
+}
+
+.fluid-kit-case-picker summary,
+.fluid-kit-case-picker input,
+.fluid-kit-reset {
   padding: 8px 12px;
-  border: 1px solid var(--line, #333);
+  border: 1px solid var(--line, #555);
   border-radius: 8px;
   background: var(--paper, Canvas);
   color: inherit;
   font: inherit;
+}
+
+.fluid-kit-case-picker :is(input, nav) {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.fluid-kit-case-picker nav {
+  overflow-y: auto;
+  max-height: min(60dvh, 36rem);
+}
+
+.fluid-kit-case-picker nav :is(a, strong) {
+  display: block;
+  padding: 5px 10px;
+}
+
+.fluid-kit-case-picker nav a[aria-current] {
+  font-weight: bold;
+  text-decoration: underline;
+}
+
+.fluid-kit-reset {
+  margin-bottom: 12px;
+}
+.fluid-kit-workspace .sdk-preview-title {
+  display: none;
+}
+.fluid-kit-case-tags {
+  font-size: 0.875rem;
+}
+.fluid-kit-workspace > .fluid-kit-example {
+  margin-top: 0;
+}
+
+@media (max-width: 860px) {
+  .fluid-kit-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .fluid-kit-case-picker {
+    position: static;
+  }
+  .fluid-kit-case-picker nav {
+    max-height: 50dvh;
+  }
 }
 
 .fluid-kit-section {
