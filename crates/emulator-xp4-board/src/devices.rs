@@ -1090,6 +1090,14 @@ impl Devices {
             if packed10 {
                 model = model.accept_packed10();
             }
+            // The output processes the imaging sensor's frames: in a readout whose frame
+            // length is decoded it completes each just after the sensor frame ends.
+            if let Some(sensor) = &self.sensor {
+                let sensor = sensor.clone();
+                model = model.with_frame_source(std::sync::Arc::new(move |after| {
+                    sensor.next_frame_end(after)
+                }));
+            }
             let id = self.models.len();
             self.models.push(Some(Box::new(model)));
             self.windows.push((base, base + 0x10c, id));
@@ -1106,6 +1114,7 @@ impl Devices {
         ibuf: Option<(u64, u32, u64, u64, u64, String)>,
         statistics_in_memory: bool,
         frame_start_pulse: Option<u32>,
+        frame_timing: Option<fujimod_emulator_sensor_input::sensor::GeneratorTiming>,
         still_scene: Option<crate::definition::ImagingStillScene>,
         single_read_descriptor: bool,
     ) -> Result<(), String> {
@@ -1150,6 +1159,10 @@ impl Devices {
                 standby: gates.1,
             },
         );
+        let sensor = match frame_timing {
+            Some(timing) => sensor.with_generator_timing(timing),
+            None => sensor,
+        };
         let sensor = match &still_scene {
             Some(scene) => sensor.with_scene_readout(sensor::SceneReadout {
                 scene: fujimod_emulator_imaging::frame::still_scene,
@@ -2418,6 +2431,7 @@ mod imaging_admission_tests {
                         false,
                         None,
                         None,
+                        None,
                         false,
                     )
                     .is_err()
@@ -2433,6 +2447,7 @@ mod imaging_admission_tests {
                     (Some((0x59, 4)), Some((0, 1))),
                     None,
                     false,
+                    None,
                     None,
                     None,
                     false,
@@ -2454,6 +2469,7 @@ mod imaging_admission_tests {
                         None,
                         false,
                         Some(line),
+                        None,
                         None,
                         false,
                     )
@@ -2477,6 +2493,7 @@ mod imaging_admission_tests {
                 None,
                 false,
                 pulse,
+                None,
                 None,
                 false,
             )
@@ -2509,6 +2526,104 @@ mod imaging_admission_tests {
             .filter(|(l, _)| *l == line)
             .map(|(_, level)| *level)
             .collect()
+    }
+    /// Ticks at which `line` rises while the sensor streams, after the timing
+    /// generator is programmed for frames of 20 lines of 10 clocks, one sensor
+    /// command list writes `registers` (register 0 = 0 takes it out of
+    /// standby) and the receiver's link runs, with the stand-in period 100.
+    fn frame_starts(
+        timing: Option<fujimod_emulator_sensor_input::sensor::GeneratorTiming>,
+        registers: &[(u16, u8)],
+    ) -> Vec<u64> {
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+        let mut devices = Devices::empty();
+        devices
+            .imaging(
+                map(None),
+                (100, 50, 10, 8),
+                (Some((0x59, 4)), Some((0, 1))),
+                None,
+                false,
+                Some(101),
+                timing,
+                None,
+                false,
+            )
+            .unwrap();
+        let mut command = devices.models[0].take().unwrap();
+        let mut receiver = devices.models[1].take().unwrap();
+        let packets: Vec<u8> = [(0u16, 0u8)]
+            .iter()
+            .chain(registers)
+            .flat_map(|&(r, v)| [0x81, (r >> 8) as u8, r as u8, v, 0, 0, 0, 0])
+            .collect();
+        let count = packets.len() as u64 / 8;
+        let mut host = RecordingHost {
+            ram: packets,
+            ram_base: 0x1000,
+            ..Default::default()
+        };
+        for (offset, value) in [
+            (0x194, 0x2_0014),
+            (0x198, 0x1b_000a),
+            (0x210, 0x1000),
+            (0x208, 0x10400 | count),
+            (0x218, 8),
+            (0x204, 1),
+        ] {
+            command.write(
+                &mut Cx::new(&mut host, 0, 0, 0),
+                0xfff6c000 + offset,
+                4,
+                value,
+            );
+        }
+        // Each packet completes `command_ticks` (10) after the one before it.
+        host.now = 10 * count;
+        command.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff6c204, 4);
+        receiver.write(&mut Cx::new(&mut host, 0, 0, 0), 0xfff69000, 4, 0);
+        let mut starts = Vec::new();
+        for _ in 0..40 {
+            host.now += 10;
+            let before = host.irqs.len();
+            receiver.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff69000, 4);
+            if host.irqs[before..].contains(&(101, true)) {
+                starts.push(host.now);
+            }
+        }
+        starts
+    }
+    #[test]
+    fn a_declared_readout_frame_lasts_its_programmed_frame_length() {
+        use fujimod_emulator_sensor_input::sensor::GeneratorTiming;
+        // One tick a clock.
+        let timing = Some(GeneratorTiming {
+            readout: 0,
+            shutter: 0x18,
+            clock_hz: 1,
+            ticks_per_second: 1,
+        });
+        // Readout 0 with a shutter line of 18: the generator's 20 lines of 10 clocks.
+        let declared = frame_starts(timing, &[(0x01, 0), (0x18, 18), (0x19, 0)]);
+        assert!(declared.len() >= 2, "{declared:?}");
+        assert!(
+            declared.windows(2).all(|w| w[1] - w[0] == 200),
+            "{declared:?}"
+        );
+        // Another readout keeps the stand-in period.
+        let other = frame_starts(timing, &[(0x01, 5), (0x18, 18), (0x19, 0)]);
+        assert!(other.windows(2).all(|w| w[1] - w[0] == 100), "{other:?}");
+        assert!(other.len() > declared.len());
+        // So does the still read-out (shutter line 1) of the timed readout.
+        assert_eq!(
+            frame_starts(timing, &[(0x01, 0), (0x18, 1), (0x19, 0)]),
+            other
+        );
+        // Undeclared, the generator is not read.
+        assert_eq!(
+            frame_starts(None, &[(0x01, 0), (0x18, 18), (0x19, 0)]),
+            other
+        );
     }
     #[test]
     fn a_declared_frame_start_pulse_is_an_edge_at_every_frame_start() {

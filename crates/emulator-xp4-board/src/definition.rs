@@ -287,6 +287,12 @@ pub struct Definition {
     /// V_TIMING timer.
     #[serde(default)]
     pub imaging_frame_start_pulse: Option<u32>,
+    /// The declared `imaging` sensor's frames of one readout last as long as
+    /// the sensor command block's timing generator programs (see
+    /// `fujimod_emulator_sensor_input::sensor::GeneratorTiming`); absent by
+    /// default, when every frame keeps the declared stand-in period.
+    #[serde(default)]
+    pub imaging_frame_timing: Option<ImagingFrameTiming>,
     /// Accept the sensor command's single-read DMA descriptor.
     #[serde(default)]
     pub sensor_single_read_descriptor: bool,
@@ -364,6 +370,36 @@ pub struct Definition {
     /// Declared (port base, send word, receive word) replies.
     #[serde(default)]
     pub xpp_serial_replies: Vec<(u64, u32, u32)>,
+}
+
+/// See [`Definition::imaging_frame_timing`]: sensor register 0x01 selects the
+/// timed readout, `shutter_register` holds the low byte of the shutter line
+/// that marks the still read-out (0 or 1), the generator counts lines in
+/// clocks of `clock_hz`, and the board's tick runs at `ticks_per_second`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImagingFrameTiming {
+    pub readout: u8,
+    pub shutter_register: u16,
+    pub clock_hz: u64,
+    pub ticks_per_second: u64,
+}
+
+impl ImagingFrameTiming {
+    /// The sensor's timing; refused without a clock or a tick rate.
+    pub fn generator(
+        &self,
+    ) -> Result<fujimod_emulator_sensor_input::sensor::GeneratorTiming, String> {
+        if self.clock_hz == 0 || self.ticks_per_second == 0 {
+            return Err("Imaging frame timing needs a sensor clock and a tick rate".into());
+        }
+        Ok(fujimod_emulator_sensor_input::sensor::GeneratorTiming {
+            readout: self.readout,
+            shutter: self.shutter_register,
+            clock_hz: self.clock_hz,
+            ticks_per_second: self.ticks_per_second,
+        })
+    }
 }
 
 /// See [`Definition::imaging_still_scene`].

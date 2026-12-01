@@ -4063,6 +4063,7 @@ class HardwareReset(TypedDict, total=False):
     temperature_input: NotRequired[ResetTemperatureInput | None]
     usb_cable: NotRequired[ResetUsbCable | None]
     usb_phy_input: NotRequired[ResetUsbPhy | None]
+    xp4_sensor_frame_timing: NotRequired[ResetXp4SensorFrameTiming | None]
     xp4_still_develop: NotRequired[ResetXp4StillDevelop | None]
     xp4_storage_dma_audio: NotRequired[ResetXp4StorageDmaAudio | None]
     xp4_storage_dma_linked: NotRequired[ResetXp4StorageDmaLinked | None]
@@ -6179,6 +6180,13 @@ class ResetXp4SensorExposure(TypedDict, total=False):
     reference_lines: Required[int]
     shutter_register: Required[int]
     still_permille: Required[int]
+
+
+class ResetXp4SensorFrameTiming(TypedDict, total=False):
+    basis: Required[str]
+    clock_hz: Required[int]
+    readout: Required[int]
+    shutter_register: Required[int]
 
 
 class ResetXp4StillDevelop(TypedDict, total=False):

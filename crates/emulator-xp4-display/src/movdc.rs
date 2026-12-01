@@ -13,6 +13,9 @@ struct State {
     pending: bool,
     frames: u64,
 }
+/// The frames a MOVDC output follows: given a tick, the end of the first source frame after it,
+/// or `None` while the source has no such clock (then the output keeps its stand-in period).
+pub type FrameSource = std::sync::Arc<dyn Fn(u64) -> Option<u64> + Send + Sync>;
 pub struct Movdc {
     base: u64,
     irq: u32,
@@ -21,6 +24,8 @@ pub struct Movdc {
     luma: u8,
     /// See [`Movdc::accept_packed10`]; construction input, not state.
     packed10: bool,
+    /// See [`Movdc::with_frame_source`]; construction input, not state.
+    frame_source: Option<FrameSource>,
     state: State,
 }
 impl Movdc {
@@ -46,6 +51,7 @@ impl Movdc {
             period_ticks,
             luma,
             packed10: false,
+            frame_source: None,
             state: State {
                 regs: vec![0; 0x10c / 4],
                 ..State::default()
@@ -64,11 +70,20 @@ impl Movdc {
             self.state.pending && self.r(0xd4) & 0x10000000 != 0,
         );
     }
+    /// The tick the frame after `after` completes: one tick after the end of the source frame
+    /// it processes while the source has a frame clock ([`Movdc::with_frame_source`]), else one
+    /// stand-in period later.
+    fn next_frame(&self, after: u64) -> Option<u64> {
+        match self.frame_source.as_ref().and_then(|source| source(after)) {
+            Some(end) => end.checked_add(1),
+            None => after.checked_add(self.period_ticks),
+        }
+    }
     fn arm(&mut self, cx: &mut Cx<'_>) {
         if !self.active() {
             self.state.frame_deadline = None;
         } else if self.state.frame_deadline.is_none() {
-            self.state.frame_deadline = cx.now().checked_add(self.period_ticks);
+            self.state.frame_deadline = self.next_frame(cx.now());
             if self.state.frame_deadline.is_none() {
                 cx.fail("XP4 MOVDC deadline overflow");
             }
@@ -167,6 +182,18 @@ impl Movdc {
         self.state.pending = true;
         self.irq(cx);
         Ok(())
+    }
+    /// Complete each frame just after a frame of `source` ends instead of on the stand-in
+    /// clock, while the source has a frame clock. The output processes the source's frames,
+    /// so none completes before the source frame it holds has been read out. X-T4 2.12 4K
+    /// recording relies on that order: after the record start (frame state 0xd) the first
+    /// MOVDC1 completion arms a callback whose message moves the state on (0xe), and the
+    /// sensor's first end-of-frame interrupt in that state must come before it, or the sound
+    /// recorder's start message (0x1288) is never sent and the next one (0x1289) halts the
+    /// camera. How long processing takes is not modelled (one tick).
+    pub fn with_frame_source(mut self, source: FrameSource) -> Self {
+        self.frame_source = Some(source);
+        self
     }
     /// Also accept output format 1 (`+08 = 0x101`), which X-T3 5.11 programs
     /// for FHD movie recording, as 10-bit 4:2:2 lines with the firmware's
@@ -313,7 +340,7 @@ impl Device for Movdc {
                 return;
             }
             if self.active() {
-                self.state.frame_deadline = at.checked_add(self.period_ticks);
+                self.state.frame_deadline = self.next_frame(at);
                 if self.state.frame_deadline.is_none() {
                     cx.fail("XP4 MOVDC deadline overflow");
                     return;
@@ -679,6 +706,25 @@ mod tests {
         g.now = 33;
         f.advance(&mut Cx::new(&mut g, 0, 0x1000, 0));
         assert_eq!((d.save(), &h.ram, &h.irqs), (f.save(), &g.ram, &g.irqs));
+    }
+    #[test]
+    fn frames_follow_a_source_frame_clock_once_it_has_one() {
+        // A source whose frames end at 40, 80, 120, ... and that has no frame clock before 40.
+        let source: FrameSource =
+            std::sync::Arc::new(|after: u64| (after >= 40).then(|| (after / 40 + 1) * 40));
+        let (d, mut h) = setup(0x1000, 0x10030002);
+        let mut d = d.with_frame_source(source);
+        let mut at = |d: &mut Movdc, now: u64| {
+            h.now = now;
+            d.advance(&mut Cx::new(&mut h, 0, 0x1000, 0));
+            d.next_deadline(now)
+        };
+        // No source clock yet: the stand-in period.
+        assert_eq!(at(&mut d, 33), Some(53));
+        // Then each frame completes one tick after the source frame it processes.
+        assert_eq!(at(&mut d, 53), Some(81));
+        assert_eq!(at(&mut d, 81), Some(121));
+        assert_eq!(d.state.frames, 3);
     }
     #[test]
     fn checkpoints_keep_the_format_option() {

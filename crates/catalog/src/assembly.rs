@@ -300,6 +300,15 @@ impl BodyHardware {
                 .validate()
                 .map_err(|error| format!("body {}: {error}", body.id))?;
         }
+        if let Some(timing) = self
+            .reset_inputs
+            .as_ref()
+            .and_then(|reset| reset.xp4_sensor_frame_timing.as_ref())
+        {
+            timing
+                .validate()
+                .map_err(|error| format!("body {}: {error}", body.id))?;
+        }
         if let Some(develop) = self
             .reset_inputs
             .as_ref()
