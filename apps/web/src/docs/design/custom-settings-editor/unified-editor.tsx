@@ -4,7 +4,7 @@ import type { JSX } from '@solidjs/web';
 import { Artwork, Monogram, Wordmark, stockArtwork } from '../../../design/artwork';
 import { Scroller, reveal } from '../../../design/column';
 import { Chevron, Choice, Dial, Slider, signed, type ChoiceItem } from '../../../design/controls';
-import { designLook } from '../../../design/looks';
+import { designLook, isMenuLook } from '../../../design/looks';
 import {
   CHOSEN,
   EDITED,
@@ -127,7 +127,7 @@ const ROW_INSET = { top: 4, bottom: 4, right: 4 };
 
 /** The Fujimod look draws each row as one plate the full width of the column,
  * which takes the focus; the other looks leave the focus to the control's card. */
-const fujimod = () => designLook().look === 'fujimod';
+const fujimod = () => isMenuLook(designLook().look);
 /** The column's edge lines at its right; full-width rows stop short of them, so a focus ring
  * is never cut where the column ends. */
 const COLUMN_EDGE = 2;

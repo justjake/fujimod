@@ -6,7 +6,7 @@ pieces plus the controls its screen needs alone. When two screens need the
 same thing, it belongs here.
 
 - `materials.ts`: colors, text sizes and surfaces (accent, column, tracks, glass).
-- `looks.tsx`: the looks (Glass, High contrast, Fujimod menu) and
+- `looks.tsx`: the looks (Glass, High contrast, Fujimod menu, Black) and
   `DesignFrame`, which wraps a prototype page with the look switches.
 - `screen.tsx`: `CameraScreen` (the 720 by 480 screen the looks apply in),
   `Fit` (scales it to the page), `Card` (glass over the picture), `KeyHint`
