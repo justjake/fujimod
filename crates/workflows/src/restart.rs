@@ -627,6 +627,33 @@ mod tests {
     }
 
     #[test]
+    fn the_x_t4_document_stages_its_record_and_publishes_no_power_off() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../../catalog/firmware/xt4/2.12/restart.generated.json"
+        ))
+        .unwrap();
+        restart.validate().unwrap();
+        assert!(restart.mechanism.power_off.is_none());
+        // The record goes whole into the FF80 data-window state with the stock token.
+        assert_eq!(staging(&restart).unwrap(), (0x033c_ef30, 12));
+        let expected: Vec<u8> = [0x86, WAKE_DEADLINE, 0x0102_0001]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        assert_eq!(parameters(&restart).unwrap(), expected);
+        let (mut session, script) = opened(vec![fujimod_usb::testing::Exchange::Read {
+            maximum: 8,
+            data: vec![0; 8],
+        }]);
+        let result = block_on(request(&mut session, &restart, limits(), false));
+        assert!(
+            matches!(&result, Err(BulkError::Check(message)) if message.contains("power-off")),
+            "{result:?}"
+        );
+        assert_eq!(script.remaining(), 1, "no camera I/O before the refusal");
+    }
+
+    #[test]
     fn an_x_processor_4_request_without_parameter_storage_is_refused_before_camera_io() {
         let mut restart: FirmwareRestart = serde_json::from_str(include_str!(
             "../../catalog-restart/tests/fixtures/xp4-wake-deadline.json"
