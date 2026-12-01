@@ -179,14 +179,12 @@ impl NandInput {
 
 /// The bytes of a zstd frame.
 fn decompress(compressed: &[u8]) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let mut decoder = ruzstd::decoding::StreamingDecoder::new(compressed)
-        .map_err(|failure| format!("Camera section is not zstd: {failure}"))?;
-    let mut bytes = Vec::new();
-    decoder
-        .read_to_end(&mut bytes)
-        .map_err(|failure| format!("Camera section does not decompress: {failure}"))?;
-    Ok(bytes)
+    zrip::decompress(compressed).map_err(|failure| match failure {
+        zrip::DecompressError::BadMagic | zrip::DecompressError::BadFrameHeader => {
+            format!("Camera section is not zstd: {failure}")
+        }
+        _ => format!("Camera section does not decompress: {failure}"),
+    })
 }
 
 /// Place the built settings, with or without the bank and the user profile's

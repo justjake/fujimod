@@ -3565,8 +3565,7 @@ impl ReferenceCatalog {
         #[cfg(target_os = "emscripten")]
         let mut packed = {
             let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/bundled_catalog.zst"));
-            ruzstd::decoding::StreamingDecoder::new(bytes.as_slice())
-                .map_err(|error| format!("cannot open bundled catalog: {error}"))?
+            zrip::FrameDecoder::new(bytes.as_slice())
         };
         #[cfg(target_os = "emscripten")]
         let mut document = Vec::new();
