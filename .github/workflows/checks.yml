@@ -1,0 +1,305 @@
+name: CI checks
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to check out and test
+        required: true
+        type: string
+      merge:
+        description: Commit to merge into ref before testing (main's head for a pull request)
+        required: false
+        default: ''
+        type: string
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: '1'
+  WRANGLER_SEND_METRICS: 'false'
+jobs:
+  python-quality:
+    name: Python lint, format and types
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Merge onto main
+        if: (inputs.merge || '') != ''
+        env:
+          MAIN: ${{ inputs.merge }}
+        # PR CI's merge, repeated here: the pull request's head checked out
+        # as usual (shallow, with its Git LFS files), the history the merge
+        # needs fetched without blobs, main's head merged in, then submodules
+        # and Git LFS files brought to the merged tree. Inline, because the
+        # pull request's own checkout may predate any shared script.
+        # Blobs come lazily from GitHub, which can refuse such a fetch
+        # ("upload-pack: not our ref"). A merge that stops without conflicted
+        # files is retried after fetching main and the head with all their
+        # blobs; network failures are retried too.
+        run: &merge-onto-main |
+          merged=; filter=--filter=blob:none; extra=
+          for attempt in 1 2 3 4; do
+            unshallow=; [ -f "$(git rev-parse --git-dir)/shallow" ] && unshallow=--unshallow
+            if git fetch --no-tags $filter $unshallow origin "$MAIN" $extra; then
+              if git -c user.name='PR CI' -c user.email=pr-ci@invalid merge --no-edit --no-ff \
+                -m "PR CI: merge main $MAIN" "$MAIN"; then
+                merged=1; break
+              fi
+              if [ -n "$(git ls-files --unmerged)" ]; then
+                echo "::error::The pull request conflicts with main; rebase it"; exit 1
+              fi
+              git merge --abort 2> /dev/null || git reset -q --hard HEAD
+              filter='--refetch --no-filter'; extra=$(git rev-parse HEAD)
+            fi
+            echo "::warning::Fetching main's objects from GitHub failed (attempt $attempt); retrying"
+            sleep $((attempt * 15))
+          done
+          [ -n "$merged" ] || { echo "::error::Could not fetch main's objects from GitHub; re-run this job"; exit 1; }
+          if [ -d .git/modules ]; then git submodule update --init --recursive; fi
+          if git config --get filter.lfs.smudge > /dev/null; then git lfs checkout; fi
+          echo "Testing $(git rev-parse HEAD), main $MAIN merged in"
+      - uses: ./.github/actions/setup
+        with:
+          javascript: 'true'
+      - run: mise run python-lint
+      - if: ${{ !cancelled() }}
+        run: mise run python-format-check
+      - if: ${{ !cancelled() }}
+        run: mise run python-typecheck
+
+  rust-quality:
+    name: Rust format and Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+          lfs: true
+      - name: Merge onto main
+        if: (inputs.merge || '') != ''
+        env:
+          MAIN: ${{ inputs.merge }}
+        run: *merge-onto-main
+      - uses: ./.github/actions/setup
+        with:
+          desktop: 'true'
+      - run: mise run rust-format-check
+      - if: ${{ !cancelled() }}
+        name: Check catalog record formatting
+        run: mise run catalog-format-check
+      - if: ${{ !cancelled() }}
+        name: Clippy, after building the GUI frontend the desktop crate embeds
+        run: mise run rust-check
+      - name: Check the generated workspace-hack crate
+        if: ${{ !cancelled() }}
+        run: mise run rust-hack-check
+
+  javascript-quality:
+    name: TypeScript lint, format and types
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Merge onto main
+        if: (inputs.merge || '') != ''
+        env:
+          MAIN: ${{ inputs.merge }}
+        run: *merge-onto-main
+      - uses: ./.github/actions/setup
+        with:
+          javascript: 'true'
+      - run: pnpm run check:typescript-policy
+      - run: pnpm run check:types
+      - run: pnpm --filter fujimod run build
+      - run: mise run javascript-lint
+      - run: pnpm --filter fujimod-web exec -- playwright install --with-deps chromium
+      - if: ${{ !cancelled() }}
+        run: mise run web-check
+      - if: ${{ !cancelled() }}
+        run: mise run javascript-format-check
+
+  # The Rust tests compile once, then run in parallel shards. Doc tests run
+  # in the build job because nextest cannot archive them.
+  rust-test-build:
+    name: Rust test build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+          lfs: true
+      - name: Merge onto main
+        if: (inputs.merge || '') != ''
+        env:
+          MAIN: ${{ inputs.merge }}
+        run: *merge-onto-main
+      - uses: ./.github/actions/setup
+      - run: mise run rust-test-archive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-tests
+          path: target/nextest/rust-tests.tar.zst
+          retention-days: 1
+          compression-level: 0
+
+  rust-doc-tests:
+    name: Rust doc tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+          lfs: true
+      - name: Merge onto main
+        if: (inputs.merge || '') != ''
+        env:
+          MAIN: ${{ inputs.merge }}
+        run: *merge-onto-main
+      - uses: ./.github/actions/setup
+      - run: mise run rust-doc-test
+
+  rust-tests:
+    name: Rust tests ${{ matrix.shard }}/3
+    needs: rust-test-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+          lfs: true
+      - name: Merge onto main
+        if: (inputs.merge || '') != ''
+        env:
+          MAIN: ${{ inputs.merge }}
+        run: *merge-onto-main
+      - uses: ./.github/actions/setup
+        with:
+          build: 'false'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-tests
+          path: target/nextest
+      - run: mise run rust-test-shard -- ${{ matrix.shard }}/3
+
+  desktop-app:
+    name: Desktop app tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+          lfs: true
+      - name: Merge onto main
+        if: (inputs.merge || '') != ''
+        env:
+          MAIN: ${{ inputs.merge }}
+        run: *merge-onto-main
+      - uses: ./.github/actions/setup
+        with:
+          desktop: 'true'
+      - run: mise run rust-desktop-test
+
+  python-tests:
+    name: Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          submodules: recursive
+          lfs: true
+      - name: Merge onto main
+        if: (inputs.merge || '') != ''
+        env:
+          MAIN: ${{ inputs.merge }}
+        run: *merge-onto-main
+      - uses: ./.github/actions/setup
+      - run: mise run python-test
+
+  javascript-tests:
+    name: JavaScript and Wasm tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          lfs: true
+          persist-credentials: false
+      - name: Merge onto main
+        if: (inputs.merge || '') != ''
+        env:
+          MAIN: ${{ inputs.merge }}
+        run: *merge-onto-main
+      - uses: ./.github/actions/setup
+        with:
+          javascript: 'true'
+      - run: mise run javascript-node-test
+      - if: ${{ !cancelled() }}
+        run: mise run rust-wasm-test
+      - if: ${{ !cancelled() }}
+        run: mise run web-test
+      - if: ${{ !cancelled() }}
+        # The build reads the published release history from GitHub's API;
+        # unauthenticated requests from shared runner addresses stall.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise run web-build
+      - if: ${{ !cancelled() }}
+        run: pnpm --filter fujimod-usb-sharing run check
+
+  required:
+    name: CI required
+    if: always()
+    needs:
+      [
+        python-quality,
+        rust-quality,
+        javascript-quality,
+        rust-test-build,
+        rust-tests,
+        rust-doc-tests,
+        desktop-app,
+        python-tests,
+        javascript-tests,
+      ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every check to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          # Every needed job must succeed; skipped or canceled jobs fail the check.
+          ! tr ',' '\n' <<< "$RESULTS" | grep -vx success
