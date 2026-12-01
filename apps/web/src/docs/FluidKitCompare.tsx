@@ -17,6 +17,12 @@ import { CASES, PACKAGES } from './fluid-kit-cases';
 import './docs.css';
 
 const sdkRoot = '/docs/sdk/focal/';
+const PLAYGROUND_SPEED_KEY = 'fluid-kit-playground-speed';
+const PLAYGROUND_SPEEDS = [
+  { label: 'Real time', value: 1 },
+  { label: 'Slow', value: 0.25 },
+  { label: 'Slower', value: 0.1 },
+] as const;
 const playgroundLink = { title: 'Playground', href: fluidKitPlayground };
 const componentLinks = fluidKitPages.map((page) => ({
   title: page.title,
@@ -43,6 +49,17 @@ function previewFor(component: string, slug: string) {
   return focalComponents
     .find((entry) => entry.slug === component)
     ?.previews.find((preview) => preview.slug === slug);
+}
+
+function readPlaygroundSpeed(): 1 | 0.25 | 0.1 {
+  try {
+    const value = window.localStorage.getItem(PLAYGROUND_SPEED_KEY);
+    if (value === '0.25') return 0.25;
+    if (value === '0.1') return 0.1;
+  } catch {
+    // Storage may be disabled by browser privacy settings.
+  }
+  return 1;
 }
 
 function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
@@ -137,6 +154,7 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
 
 function Playground() {
   const [selected, setSelected] = createSignal(CASES[0].id);
+  const [speed, setSpeed] = createSignal<1 | 0.25 | 0.1>(1);
   const [query, setQuery] = createSignal('');
   const [revision, reset] = createSignal(1);
   const current = createMemo(() => CASES.find((item) => item.id === selected()) ?? CASES[0]);
@@ -154,6 +172,7 @@ function Playground() {
   let picker!: HTMLDetailsElement;
   onSettled(() => {
     const readHash = () => setSelected(window.location.hash.slice(1));
+    setSpeed(readPlaygroundSpeed());
     const narrow = window.matchMedia('(max-width: 860px)');
     const resize = () => {
       picker.open = !narrow.matches;
@@ -226,16 +245,43 @@ function Playground() {
                 )}
               </p>
               <p>{current().expect}</p>
-              <button class="fluid-kit-reset" type="button" onClick={() => reset((n) => n + 1)}>
-                Reset
-              </button>
+              <div class="fluid-kit-example-controls">
+                <div class="fluid-kit-speed" role="group" aria-label="Speed">
+                  <For each={PLAYGROUND_SPEEDS}>
+                    {(option) => (
+                      <button
+                        type="button"
+                        aria-pressed={speed() === option.value ? 'true' : 'false'}
+                        onClick={() => {
+                          setSpeed(option.value);
+                          try {
+                            window.localStorage.setItem(
+                              PLAYGROUND_SPEED_KEY,
+                              String(option.value),
+                            );
+                          } catch {
+                            // The selected speed still applies for this page visit.
+                          }
+                        }}
+                      >
+                        {option.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <button class="fluid-kit-reset" type="button" onClick={() => reset((n) => n + 1)}>
+                  Reset
+                </button>
+              </div>
               <Show
                 when={previewFor(item.component, item.preview)}
                 fallback={<p>Preview unavailable.</p>}
               >
                 {(preview) => (
                   <Show when={revision()} keyed>
-                    {(_revision) => <FocalUIPreview preview={preview()} title={current().title} />}
+                    {(_revision) => (
+                      <FocalUIPreview preview={preview()} title={current().title} speed={speed()} />
+                    )}
                   </Show>
                 )}
               </Show>

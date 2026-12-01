@@ -72,6 +72,40 @@
 .fluid-kit-reset {
   margin-bottom: 12px;
 }
+
+.fluid-kit-example-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.fluid-kit-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fluid-kit-speed button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line, #555);
+  border-radius: 8px;
+  background: var(--paper, Canvas);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.fluid-kit-speed button[aria-pressed='true'] {
+  font-weight: 700;
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+.fluid-kit-example-controls .fluid-kit-reset {
+  margin: 0;
+}
 .fluid-kit-workspace .sdk-preview-title {
   display: none;
 }

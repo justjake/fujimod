@@ -1,4 +1,4 @@
-import { Show, createSignal, onSettled } from 'solid-js';
+import { Show, createEffect, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { KeyFace, PadFace } from '@fujimod/emulator-ui/ui/control-faces';
 import type { FocalPreview } from './sdk-data';
@@ -52,6 +52,7 @@ export function FocalPreviewFrame(props: {
   preview: FocalPreview;
   title: string;
   onFrame?: (element: HTMLIFrameElement) => void;
+  onLoad?: () => void;
 }) {
   let frame!: HTMLIFrameElement;
   onSettled(() => recoverPreviewContext(frame));
@@ -70,17 +71,46 @@ export function FocalPreviewFrame(props: {
         width={props.preview.width}
         height={props.preview.height}
         loading="lazy"
+        onLoad={props.onLoad}
       />
     </div>
   );
 }
 
 /** A FocalUI preview running in Wasm, scaled to the surrounding column. */
-export default function FocalUIPreview(props: { preview: FocalPreview; title?: string }) {
+export default function FocalUIPreview(props: {
+  preview: FocalPreview;
+  title?: string;
+  speed?: 1 | 0.25 | 0.1;
+}) {
   const title = () => props.title ?? props.preview.title;
   const [view, setView] = createSignal<'preview' | 'source'>('preview');
   const [showControls, setShowControls] = createSignal(false);
   let frame: HTMLIFrameElement | undefined;
+  const sendSpeed = (speed: 1 | 0.25 | 0.1) => {
+    frame?.contentWindow?.postMessage(
+      { type: 'focal-preview-speed', speed },
+      window.location.origin,
+    );
+  };
+  const sendCurrentSpeed = () => {
+    const speed = props.speed;
+    if (speed !== undefined) sendSpeed(speed);
+  };
+  createEffect(() => props.speed, (speed) => {
+    if (speed !== undefined) sendSpeed(speed);
+  });
+  onSettled(() => {
+    if (props.speed === undefined) return;
+    const onMessage = (event: MessageEvent<unknown>) => {
+      if (event.source !== frame?.contentWindow || event.origin !== window.location.origin ||
+          typeof event.data !== 'object' || event.data === null ||
+          !('type' in event.data) || event.data.type !== 'focal-preview-ready') return;
+      sendCurrentSpeed();
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  });
   const sendKey = (key: string) => {
     frame?.contentWindow?.postMessage({ type: 'focal-preview-key', key }, window.location.origin);
   };
@@ -133,6 +163,7 @@ export default function FocalUIPreview(props: { preview: FocalPreview; title?: s
             <FocalPreviewFrame
               preview={props.preview}
               title={title()}
+              onLoad={props.speed === undefined ? undefined : sendCurrentSpeed}
               onFrame={(element) => {
                 frame = element;
               }}
