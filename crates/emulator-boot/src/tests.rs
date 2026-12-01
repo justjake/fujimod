@@ -1333,13 +1333,14 @@ fn exr2_construction_declares_the_xe2s_still_chain() {
         release
     );
     assert_eq!(wires[release], json!({"logic-level": false}));
-    // X-E2S card 62: the still-prep drive mode 0x2c keeps sync and a source
-    // selection starts its frame at once.
+    // X-E2S cards 62 (probe-only build, 0x2c) and 49 (full build, 0x0c): the
+    // still-prep drive mode keeps sync and a source selection starts its frame
+    // at once.
     let input = model(&prepared, "peripheral_13_image_input");
     assert_eq!(input["options"]["clock"]["gate_start_edges"], true);
     assert_eq!(
         input["sensor"]["controls"]["options"]["synced_modes"],
-        json!([0x2c])
+        json!([0x0c, 0x2c])
     );
 }
 
