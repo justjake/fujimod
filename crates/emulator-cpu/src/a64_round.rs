@@ -113,6 +113,52 @@ pub fn round_is_pure(
     returns
 }
 
+/// Prove a round from a committed block boundary through one read of the
+/// published register. No other load or external operation is allowed.
+pub fn round_is_pure_at(
+    read: &mut dyn FnMut(u64) -> Option<u32>,
+    start: u64,
+    load: u64,
+    steps: u64,
+    lr: u64,
+) -> bool {
+    if !(2..=LONGEST_ROUND).contains(&steps) {
+        return false;
+    }
+    let mut paths = vec![(start, 0, Some(lr), false)];
+    let (mut visited, mut returns) = (0, false);
+    while let Some((address, step, link, loaded)) = paths.pop() {
+        if step == steps {
+            returns |= loaded && address == start;
+            continue;
+        }
+        visited += 1;
+        if visited > 512 {
+            return false;
+        }
+        let Some(word) = read(address) else {
+            return false;
+        };
+        if address == load {
+            if loaded || word & 0x3fc0_0000 != 0x3940_0000 {
+                return false;
+            }
+            let link = if word & 31 == 30 { None } else { link };
+            paths.push((address.wrapping_add(4), step + 1, link, true));
+        } else {
+            let Some(next) = successors(address, word, link) else {
+                return false;
+            };
+            paths.extend(
+                next.into_iter()
+                    .flatten()
+                    .map(|(to, link)| (to, step + 1, link, loaded)),
+            );
+        }
+    }
+    returns
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -41,6 +41,7 @@ typedef enum {
     DYNARMIC_A64_ASYNC_BOUNDARY,
     DYNARMIC_A64_CREDIT_BOUNDARY,
     DYNARMIC_A64_UNSUPPORTED,
+    DYNARMIC_A64_POLL_BOUNDARY,
 } DynarmicA64Exit;
 
 typedef struct {
@@ -56,6 +57,7 @@ void dynarmic_a64_run(DynarmicA64* instance, uint64_t budget, bool fill_budget, 
 uint64_t dynarmic_a64_local_instructions(DynarmicA64* instance);
 uint64_t dynarmic_a64_run_local(DynarmicA64* instance, uint64_t maximum);
 void dynarmic_a64_stop(DynarmicA64* instance);
+void dynarmic_a64_stop_for_poll(DynarmicA64* instance);
 void dynarmic_a64_clear_cache(DynarmicA64* instance);
 void dynarmic_a64_invalidate(DynarmicA64* instance, uint64_t address, size_t length);
 

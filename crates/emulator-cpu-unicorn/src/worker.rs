@@ -2061,10 +2061,16 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             };
             unsafe {
                 if !fast_reads.is_empty() {
-                    if let (Engine::Aprofile(cpu), Some(shared)) = (engine, shared_mmio) {
-                        cpu.map_window_mmio(address, bytes, callbacks, fast_reads, shared)?;
-                    } else {
-                        cpu.map_mmio_fast(address, bytes, callbacks, fast_reads)?;
+                    match (engine, shared_mmio) {
+                        (Engine::Aprofile(cpu), Some(shared)) => {
+                            cpu.map_window_mmio(address, bytes, callbacks, fast_reads, shared)?;
+                        }
+                        (Engine::External(cpu), Some(shared))
+                            if cpu.supports_isolated_clocked_polls() =>
+                        {
+                            cpu.map_mmio_shared(address, bytes, callbacks, fast_reads, shared)?;
+                        }
+                        _ => cpu.map_mmio_fast(address, bytes, callbacks, fast_reads)?,
                     }
                 } else {
                     cpu.map_mmio(address, bytes, callbacks)?;

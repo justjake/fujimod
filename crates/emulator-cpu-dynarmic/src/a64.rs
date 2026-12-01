@@ -2,6 +2,7 @@
 mod checkpoint;
 mod ffi;
 mod pages;
+mod poll;
 mod system;
 
 use fujimod_emulator_cpu::{
@@ -38,8 +39,13 @@ enum Region {
     Mmio {
         callbacks: Mmio,
         origin: u64,
-        fast_reads: Rc<[FastMmioRead]>,
+        published: Rc<PublishedReads>,
     },
+}
+
+struct PublishedReads {
+    registers: Box<[FastMmioRead]>,
+    shared: Option<Arc<dyn SharedMmio>>,
 }
 
 #[derive(Clone)]
@@ -49,6 +55,7 @@ struct Mapping {
 }
 
 struct State {
+    poll: poll::Poll,
     jit: Cell<Option<NonNull<ffi::Raw>>>,
     maps: RefCell<BTreeMap<u64, Mapping>>,
     controls: RefCell<BTreeMap<u16, u64>>,
@@ -235,11 +242,13 @@ impl State {
 
     fn transfer(
         &self,
+        pc: u64,
         address: u64,
         bytes: usize,
         value: &mut [u8; 16],
         write: bool,
     ) -> Result<(), String> {
+        let previous = self.poll.last_read();
         let access = if write { Access::Write } else { Access::Read };
         // Preflight both halves of a page-crossing access before committing a store.
         let first = bytes.min((0x1000 - (address & 0xfff)) as usize);
@@ -265,12 +274,12 @@ impl State {
                 Region::Mmio {
                     callbacks,
                     origin,
-                    fast_reads,
-                } => Some((*callbacks, *origin, fast_reads.clone())),
+                    published,
+                } => Some((*callbacks, *origin, published.clone())),
                 Region::Ram { .. } => None,
             }
         };
-        if let Some((callbacks, origin, fast_reads)) = mmio {
+        if let Some((callbacks, origin, published)) = mmio {
             if bytes > 8 {
                 return Err(format!(
                     "unsupported {bytes}-byte A64 MMIO access at {physical:#x}"
@@ -282,8 +291,10 @@ impl State {
                     let word = u64::from_le_bytes(value[..8].try_into().unwrap());
                     (callbacks.write)(offset, bytes as u32, word, callbacks.data);
                 } else {
-                    let first = fast_reads.partition_point(|read| read.register_offset < offset);
-                    let candidates = &fast_reads[first..];
+                    let first = published
+                        .registers
+                        .partition_point(|read| read.register_offset < offset);
+                    let candidates = &published.registers[first..];
                     let published = if candidates
                         .first()
                         .is_some_and(|read| read.register_offset == offset)
@@ -297,7 +308,29 @@ impl State {
                         candidates
                             .iter()
                             .take_while(|read| read.register_offset == offset)
-                            .find_map(|read| read.published_at(offset, bytes as u32, tick))
+                            .find_map(|read| {
+                                let (word, until) =
+                                    read.published_held_at(offset, bytes as u32, tick)?;
+                                if let Some(port) = &published.shared
+                                    && let Some((tick, until)) = tick.zip(until)
+                                    && tick < until
+                                {
+                                    self.poll.read(
+                                        self,
+                                        port,
+                                        previous,
+                                        poll::Load {
+                                            pc,
+                                            address,
+                                            width: bytes as u32,
+                                            value: word,
+                                        },
+                                        tick,
+                                        until,
+                                    );
+                                }
+                                Some(word)
+                            })
                     } else {
                         None
                     };
@@ -473,6 +506,29 @@ pub struct Core {
 }
 
 impl Core {
+    fn map_published_mmio(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        mut fast_reads: Vec<FastMmioRead>,
+        shared: Option<Arc<dyn SharedMmio>>,
+    ) -> Result<(), String> {
+        fast_reads.sort_by_key(|read| read.register_offset);
+        self.map(
+            address,
+            bytes,
+            Region::Mmio {
+                callbacks,
+                origin: address,
+                published: Rc::new(PublishedReads {
+                    registers: fast_reads.into(),
+                    shared,
+                }),
+            },
+        )
+    }
+
     pub fn new(tracker: CodeTracker, pins: Arc<InterruptPins>) -> Result<Self, String> {
         Self::in_cluster(
             tracker,
@@ -498,6 +554,7 @@ impl Core {
         let run_exit = Arc::new(RunExitSignal::new(ffi::ASYNC_HALT_MASK));
         tracker.enable_native_writes();
         let state = Box::new(State {
+            poll: poll::Poll::default(),
             jit: Cell::new(None),
             maps: RefCell::default(),
             controls: RefCell::new(BTreeMap::from([(0xe088, 1 << 31), (0xf088, 1 << 10)])),
@@ -579,7 +636,7 @@ impl Core {
         if !state.finish_transfer(
             pc,
             Access::Read,
-            state.transfer(address, width as usize, &mut bytes, false),
+            state.transfer(pc, address, width as usize, &mut bytes, false),
         ) {
             return false;
         }
@@ -608,7 +665,7 @@ impl Core {
         state.finish_transfer(
             pc,
             Access::Write,
-            state.transfer(address, width as usize, &mut bytes, true),
+            state.transfer(pc, address, width as usize, &mut bytes, true),
         )
     }
 
@@ -1098,19 +1155,19 @@ impl Cpu for Core {
         address: u64,
         bytes: usize,
         callbacks: Mmio,
-        mut fast_reads: Vec<FastMmioRead>,
+        fast_reads: Vec<FastMmioRead>,
     ) -> Result<(), String> {
-        // Keep the resolution order of duplicate publications at one offset.
-        fast_reads.sort_by_key(|read| read.register_offset);
-        self.map(
-            address,
-            bytes,
-            Region::Mmio {
-                callbacks,
-                origin: address,
-                fast_reads: fast_reads.into(),
-            },
-        )
+        self.map_published_mmio(address, bytes, callbacks, fast_reads, None)
+    }
+    unsafe fn map_mmio_shared(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        fast_reads: Vec<FastMmioRead>,
+        shared: Arc<dyn SharedMmio>,
+    ) -> Result<(), String> {
+        self.map_published_mmio(address, bytes, callbacks, fast_reads, Some(shared))
     }
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String> {
         self.resize_mapping(address, bytes, None)
@@ -1134,6 +1191,10 @@ impl Cpu for Core {
             }
         }
         Ok(())
+    }
+
+    fn supports_isolated_clocked_polls(&self) -> bool {
+        cfg!(target_os = "linux")
     }
 
     fn supports_instruction_grants(&self) -> bool {
@@ -1162,6 +1223,7 @@ impl Cpu for Core {
 
     fn run(&self, request: Run) -> Result<Exit, ExecutionError> {
         self.state.count.set(0);
+        self.state.poll.begin();
         if request.instructions == Some(0) || request.until == Some(request.begin) {
             return Ok(Exit::Stopped);
         }
@@ -1243,6 +1305,11 @@ impl Cpu for Core {
             let fill_budget = grant == budget - base || grant < credit;
             unsafe { ffi::dynarmic_a64_run(self.state.jit(), grant, fill_budget, &mut result) };
             self.state.count.set(base + result.retired);
+            if result.reason == ffi::POLL_BOUNDARY {
+                self.state.poll.settle(self, budget)?;
+                continue;
+            }
+            self.state.poll.discard_interrupted_probe(result.reason);
             match result.reason {
                 ffi::STOPPED if result.retired == grant => (),
                 ffi::ASYNC_BOUNDARY => (),
@@ -2032,5 +2099,87 @@ mod tests {
         assert_eq!(read(&core, Register::X(2)), 102);
         assert_eq!(read(&core, Register::X(3)), 1);
         assert_eq!(core.instruction_progress(), Some(4));
+    }
+
+    #[test]
+    fn isolated_clocked_poll_matches_native_execution_through_deadline() {
+        struct Port(bool);
+        impl SharedMmio for Port {
+            fn access(
+                &self,
+                _: u64,
+                _: u64,
+                _: u32,
+                _: Option<u64>,
+            ) -> Option<Result<u64, String>> {
+                None
+            }
+            fn clocked_polls_are_isolated(&self) -> bool {
+                self.0
+            }
+        }
+        unsafe fn read_unused(_: u64, _: u32, _: *mut c_void) -> u64 {
+            2
+        }
+        unsafe fn write_unused(_: u64, _: u32, _: u64, _: *mut c_void) {}
+        for isolated in [false, true] {
+            let core = mapped_el1();
+            core.write_memory(0x9008, &0x40_0401_u64.to_le_bytes())
+                .unwrap();
+            let callbacks = Mmio {
+                read: read_unused,
+                write: write_unused,
+                data: std::ptr::null_mut(),
+            };
+            unsafe {
+                core.map_mmio_shared(
+                    0x40_0000,
+                    0x1000,
+                    callbacks,
+                    vec![FastMmioRead::clocked_u32(
+                        0,
+                        Arc::new(|tick| {
+                            if tick < 600 {
+                                Some((0, 600))
+                            } else {
+                                Some((1, 1024))
+                            }
+                        }),
+                    )],
+                    Arc::new(Port(isolated)),
+                )
+                .unwrap();
+            }
+            core.set_guest_clock(Clock {
+                now: 100,
+                phase: 0,
+                ratio: timeline::Ratio::new(1, 1).unwrap(),
+            })
+            .unwrap();
+            // 0x400: BL 0x440; CBZ W0, 0x400; NOP; NOP; NOP; STR W0, [X3]; WFI.
+            // 0x440: LDR W0, [X1]; RET. The load block ends back at 0x404.
+            code(
+                &core,
+                0x20_0400,
+                &[
+                    0x94000010, 0x34ffffe0, 0xd503201f, 0xd503201f, 0xd503201f, 0xb9000060,
+                    0xd503207f,
+                ],
+            );
+            code(&core, 0x20_0440, &[0xb9400020, 0xd65f03c0]);
+            write(&core, Register::X(1), 0x20_0000);
+            write(&core, Register::X(3), 0x800);
+            assert!(matches!(
+                run(&core, 0x400, 1024),
+                Exit::Hint(Hint::WaitForInterrupt)
+            ));
+            assert_eq!(core.instruction_progress(), Some(509));
+            assert_eq!(read(&core, Register::Pc), 0x41c);
+            assert_eq!(read(&core, Register::X(0)), 1);
+            let mut saved = [0; 4];
+            core.read_memory(0x20_0800, &mut saved).unwrap();
+            assert_eq!(u32::from_le_bytes(saved), 1);
+            assert_eq!(core.state.poll.skipped() > 0, isolated);
+        }
     }
 }

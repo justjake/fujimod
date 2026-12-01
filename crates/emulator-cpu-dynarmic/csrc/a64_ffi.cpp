@@ -196,8 +196,12 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         }
         if (outcome.reason == DYNARMIC_A64_STOPPED) {
             outcome.pc = jit.GetPC();
-            if (Has(halt, HaltReason::UserDefined2) && !Has(halt, HaltReason::UserDefined1)) {
-                outcome.reason = DYNARMIC_A64_ASYNC_BOUNDARY;
+            if (!Has(halt, HaltReason::UserDefined1)) {
+                if (Has(halt, HaltReason::UserDefined2)) {
+                    outcome.reason = DYNARMIC_A64_ASYNC_BOUNDARY;
+                } else if (Has(halt, HaltReason::UserDefined3)) {
+                    outcome.reason = DYNARMIC_A64_POLL_BOUNDARY;
+                }
             }
         } else if (outcome.reason == DYNARMIC_A64_CREDIT_BOUNDARY) {
             outcome.pc = jit.GetPC();
@@ -228,6 +232,7 @@ uint64_t dynarmic_a64_run_local(DynarmicA64* instance, uint64_t maximum) {
     return instance->outcome.retired;
 }
 void dynarmic_a64_stop(DynarmicA64* instance) { instance->jit.HaltExecution(HaltReason::UserDefined1); }
+void dynarmic_a64_stop_for_poll(DynarmicA64* instance) { instance->jit.HaltExecution(HaltReason::UserDefined3); }
 void dynarmic_a64_clear_cache(DynarmicA64* instance) { instance->jit.ClearCache(); }
 void dynarmic_a64_invalidate(DynarmicA64* instance, uint64_t address, size_t length) {
     if (length) instance->jit.InvalidateCacheRange(address, length);
