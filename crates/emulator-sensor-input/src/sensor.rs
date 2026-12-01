@@ -1186,6 +1186,16 @@ impl Command {
         self.retain_unmodeled = true;
         self
     }
+    /// Like `with_retained_words`, for the words below the trigger channel blocks at 0x280, for
+    /// a window that ends after them (0x400). X-T4 2.12 programs channels 0, 1, 3 and 4 with
+    /// 0x40100 and a zero count during a still exposure, starts them, and polls +0x284 bit 0
+    /// (reader 0x117eb6c, loop 0x22a4bb0) until it clears before it goes on; as words that keep
+    /// their last write the bit never cleared and the camera never returned to live view.
+    pub fn with_retained_words_and_channels(mut self) -> Self {
+        self.retain_unmodeled = true;
+        self.retain_limit = CHANNEL_BASE;
+        self
+    }
     /// Like `with_retained_words`, for every unmodeled word of the 4 KiB window. The X-T5 4.31
     /// application (0x1354f00..) writes a table of 9-bit coordinate pairs to +0x440..+0x484 and
     /// uses +0x4c0..+0x4e8; their meaning is unknown, so they only read back their last write.
@@ -2588,6 +2598,39 @@ mod tests {
         let mut cx = Cx::new(&mut host, 1, 0, 0);
         command.read(&mut cx, 0xfff6c000 + 0x430, 4);
         assert!(cx.is_unmodeled());
+    }
+    #[test]
+    fn words_below_the_trigger_channels_are_retained_and_the_channels_stay_modeled() {
+        let sensor = Sensor::new(None, gates((0x51, 8)));
+        let mut command = Command::new(0xfff6c000, sensor, 17)
+            .unwrap()
+            .with_retained_words_and_channels();
+        let mut host = RecordingHost::default();
+        // A word between the response words and the channel blocks reads back.
+        let mut cx = Cx::new(&mut host, 1, 0, 0);
+        command.write(&mut cx, 0xfff6c000 + 0x250, 4, 0x1234);
+        assert!(!cx.is_unmodeled());
+        assert_eq!(command.read(&mut cx, 0xfff6c000 + 0x250, 4), 0x1234);
+        // X-T4 2.12 still exposure: mode 0x40100, zero count, start, poll.
+        let base = 0xfff6c000 + 0x280;
+        command.write(&mut Cx::new(&mut host, 1, 0, 0), base + 8, 4, 0x40100);
+        command.write(&mut Cx::new(&mut host, 1, 0, 0), base + 0xc, 4, 0);
+        command.write(&mut Cx::new(&mut host, 1, 0, 0), base + 4, 4, 1);
+        assert_eq!(
+            command.read(&mut Cx::new(&mut host, 1, 0, 0), base + 4, 4),
+            1
+        );
+        let &(_, at, token) = host.events.last().unwrap();
+        host.now = at;
+        command.event(&mut Cx::new(&mut host, 0, 0, 0), token);
+        assert_eq!(
+            command.read(&mut Cx::new(&mut host, 1, 0, 0), base + 4, 4),
+            0
+        );
+        assert_eq!(
+            command.read(&mut Cx::new(&mut host, 1, 0, 0), base + 8, 4),
+            0x40100
+        );
     }
     #[test]
     fn input_buffer_words_store_their_fields_and_refuse_other_bits() {
