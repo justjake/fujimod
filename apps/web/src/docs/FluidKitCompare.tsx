@@ -79,6 +79,16 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
       <p>
         <a href={original()}>Upstream Fluid Kit docs</a>
       </p>
+      <Show when={props.page.intro}>
+        {(intro) => (
+          <div class="fluid-kit-upstream-intro">
+            <p>
+              <strong>Upstream Fluid Kit</strong>
+            </p>
+            <Markdown text={intro()} />
+          </div>
+        )}
+      </Show>
       <nav class="fluid-kit-jumps" aria-label="On this page">
         <For each={sections()}>
           {(section) => (
@@ -90,7 +100,26 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
         {(section) => (
           <section class="fluid-kit-section" id={section.id}>
             <h2>{section.title}</h2>
-            <Show when={section.content}>{(content) => <Markdown text={content()} />}</Show>
+            <Show when={section.upstreamContent}>
+              {(content) => (
+                <div class="fluid-kit-upstream-copy">
+                  <p>
+                    <strong>Upstream Fluid Kit</strong>
+                  </p>
+                  <Markdown text={content()} />
+                </div>
+              )}
+            </Show>
+            <Show when={section.content}>
+              {(content) => (
+                <div class="fluid-kit-focal-copy">
+                  <p>
+                    <strong>Focal port</strong>
+                  </p>
+                  <Markdown text={content()} />
+                </div>
+              )}
+            </Show>
             <For each={section.examples}>
               {(example) => {
                 const preview = previewFor(example.component, example.preview);

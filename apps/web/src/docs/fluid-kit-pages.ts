@@ -1,3 +1,5 @@
+import { fluidKitGuideCopy } from './fluid-kit-guide-copy.generated.ts';
+
 export const fluidKitRoot = '/docs/fluid-kit/';
 export const fluidKitPlayground = fluidKitRoot + 'playground/';
 export const fluidKitUpstream = 'https://fluidkit.mogilnikov.dev';
@@ -12,6 +14,7 @@ type Example = {
 type Section = {
   id: string;
   title: string;
+  upstreamContent?: string;
   content?: string;
   examples?: readonly Example[];
   tiles?: boolean;
@@ -20,6 +23,7 @@ type Section = {
 type Page = {
   slug: string;
   title: string;
+  intro?: string;
   sections: readonly Section[];
   api: readonly { name: string; component: string }[];
 };
@@ -36,7 +40,7 @@ const example = (
   preview,
 });
 
-export const fluidKitPages: readonly Page[] = [
+const authoredFluidKitPages: readonly Page[] = [
   {
     slug: 'blur',
     title: 'Liquid Blur',
@@ -1281,6 +1285,26 @@ The Svelte adapter uses \`PartProps\` and \`mergeProps\` to compose snippets, \`
     ],
   },
 ];
+
+export const fluidKitPages: readonly Page[] = authoredFluidKitPages.map((page) => {
+  const guide = fluidKitGuideCopy[page.slug as keyof typeof fluidKitGuideCopy];
+  const sourceSections = new Map<string, (typeof guide.sections)[number]>(
+    guide.sections.map((section) => [section.id, section]),
+  );
+  for (const source of guide.sections) {
+    if (!page.sections.some((section) => section.id === source.id)) {
+      throw new Error(`${page.slug} is missing upstream section ${source.id}`);
+    }
+  }
+  return {
+    ...page,
+    intro: guide.intro,
+    sections: page.sections.map((section) => {
+      const source = sourceSections.get(section.id);
+      return source ? { ...section, upstreamContent: source.content } : section;
+    }),
+  };
+});
 
 export const fluidKitPagePath = (slug: string) => fluidKitRoot + slug + '/';
 
