@@ -1,47 +1,13 @@
-# One look for the playback demo and the custom settings editor
+# Fusing the playback demo and the custom settings editor
 
 The playback demo (`src/features/playback/`) and the custom settings editor
 (`src/docs/design/custom-settings-editor/`) become one prototype: playback is
-home, and RAW CONVERSION on a frame opens the editor on that frame. This is
-the look they share and how the one kit under both is built. Neither
-prototype is the precedent; where they differ, the choice below takes the
-better of the two.
+home, and RAW CONVERSION on a frame opens the editor on that frame. Both
+follow the [interface guidelines](HIG.md); this is how the one kit under them
+is built and the order the work goes in. Neither prototype is the precedent;
+where they differ, the choice below takes the better of the two.
 
-## Themes
-
-- **EMBOSSED**: raised row plates, after the X100VI's menus: dark gray plates
-  between black lines, a lighter plate on the focused row. The playback
-  screens are redrawn with these plates.
-- **BLACK**: flat, pure black, hairline dividers. The playback demo's Fuji
-  dark.
-- **HIGH CONTRAST**: BLACK with a ring added on whatever has the focus, a
-  plain text menu row included.
-- **GLASS**: one definition, from the two prototypes' Glass themes.
-
-No theme is named after the stock menus.
-
-## Type
-
-The playback demo's condensed face, everywhere on the camera screen.
-Full-width menus, sheets and dialogs use its sizes: 25 px text on 57 px rows.
-The editor's half-width column keeps a smaller tier.
-
-## Focus
-
-- A plain text menu row: a lighter plate and the accent stripe at its left.
-- A control, a thumbnail, or anything the stripe does not suit: a ring.
-- Everywhere in the custom settings editor: a ring. Its slider and strip rows
-  have no room for the stripe.
-
-## Colors
-
-- The accent follows the mode and is the owner's to set, as FUJIMOD SET-UP
-  already offers a REC, a SET-UP and a PLAY color.
-- Amber marks something edited and nothing else.
-- One color for the check mark on the choice in effect.
-- Pick is green and reject is red, as in the playback demo.
-
-## Parts
+## The first drawing of each part
 
 | Part                   | Shared design                                                                                                                                                                         |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -113,7 +79,7 @@ the room it has:
 - A Legend is a footer bar inside a menu and chips at the corner over a
   picture.
 
-Themes share a drawing until one needs its own. The table under Parts is the
+Themes share a drawing until one needs its own. The table above is the
 drawing each term starts with.
 
 ### What the drawings are made of
