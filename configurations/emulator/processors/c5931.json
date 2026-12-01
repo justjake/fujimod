@@ -1,0 +1,10 @@
+{
+  "$schema": "https://fujimod.com/schemas/emulator-processor.schema.json",
+  "schema": 1,
+  "id": "c5931",
+  "cpu_model": "ARM946E-S compatibility stand-in; physical CPU identity is unmeasured",
+  "runtime_abi": "c5931-arm926-v1",
+  "limits": [
+    "Physical CPU identity, TCM capacity and setup, and installed DRAM capacity are unmeasured."
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://fujimod.com/schemas/emulator-run-overlay.schema.json",
+  "schema": 1,
+  "id": "xa3-222-rec-discovery",
+  "configuration_id": "xa3-222",
+  "change": {
+    "kind": "preset",
+    "preset": {
+      "factory_options": {},
+      "execution": {
+        "mode": "strict",
+        "engine": "unicorn",
+        "quantum": 1000,
+        "instructions_per_tick": {
+          "numerator": 1,
+          "denominator": 1
+        }
+      }
+    }
+  }
+}

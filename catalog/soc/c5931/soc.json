@@ -1,0 +1,20 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc.schema.json",
+  "schema": 1,
+  "id": "c5931",
+  "architecture": "arm32",
+  "processors": [
+    {
+      "id": "core0",
+      "model": "arm946e-s",
+      "released": true,
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ],
+  "memory_regions": [],
+  "reset": {}
+}
