@@ -912,6 +912,41 @@ index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c
          break;
      case RWType::Write:
          reg = T{reg_alloc.RealizeWriteImpl<kind>(write_value)};
+diff --git a/src/dynarmic/backend/x64/emit_x64.h b/src/dynarmic/backend/x64/emit_x64.h
+index 5a46f04ee6f81ce6528af0bb43fc92c88c4fe913..99232c52eb3327bbd80f2806f4f7e8b3da1ea093 100644
+--- a/src/dynarmic/backend/x64/emit_x64.h
++++ b/src/dynarmic/backend/x64/emit_x64.h
+@@ -71,6 +71,19 @@ inline SharedLabel GenSharedLabel() {
+     return std::make_shared<Xbyak::Label>();
+ }
+
++// Descriptors keep the guest PC in their low bits, so the identity hash of
++// std::hash leaves most power-of-two buckets unused and clusters a PC's
++// descriptors. Mix the bits instead.
++struct DescriptorHash {
++    size_t operator()(const IR::LocationDescriptor& descriptor) const noexcept {
++        u64 value = descriptor.Value();
++        value ^= value >> 33;
++        value *= 0xff51afd7ed558ccdULL;
++        value ^= value >> 33;
++        return static_cast<size_t>(value);
++    }
++};
++
+ class EmitX64 {
+ public:
+     struct BlockDescriptor {
+@@ -138,8 +151,8 @@ protected:
+     // State
+     BlockOfCode& code;
+     ExceptionHandler exception_handler;
+-    tsl::robin_map<IR::LocationDescriptor, BlockDescriptor> block_descriptors;
+-    tsl::robin_map<IR::LocationDescriptor, PatchInformation> patch_information;
++    tsl::robin_map<IR::LocationDescriptor, BlockDescriptor, DescriptorHash> block_descriptors;
++    tsl::robin_map<IR::LocationDescriptor, PatchInformation, DescriptorHash> patch_information;
+ };
+
+ }  // namespace Dynarmic::Backend::X64
 diff --git a/src/dynarmic/backend/x64/emit_x64_data_processing.cpp b/src/dynarmic/backend/x64/emit_x64_data_processing.cpp
 index 98197c2db300a138d72d1409c5269c2a40c30ba2..6e2c7deb505acc373349187081207b69b8f0796b 100644
 --- a/src/dynarmic/backend/x64/emit_x64_data_processing.cpp
