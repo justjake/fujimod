@@ -16,7 +16,11 @@ const previewAssets = [
   'focal-runtime.js',
   'web_glyphs.js',
 ];
-const backdropAssets = new Set(['preview-initial.webp', 'preview-aurora.webp']);
+const backdropAssets = new Set([
+  'preview-initial.webp',
+  'preview-aurora.webp',
+  'preview-aurora-dark.webp',
+]);
 
 export function parseSdkDocs(json: string): FocalSdkDocs {
   const docs = JSON.parse(json) as FocalSdkDocs | null;
@@ -41,7 +45,7 @@ export function parseSdkDocs(json: string): FocalSdkDocs {
         previews.has(preview.slug) ||
         preview.page !== `/${sdkDocsPath}/${component.slug}/${preview.slug}/preview.html` ||
         !Array.isArray(preview.assets) ||
-        preview.assets.length !== 2 ||
+        preview.assets.length !== 3 ||
         preview.assets.some((asset: unknown) =>
           typeof asset !== 'string' || !backdropAssets.has(asset),
         ) ||

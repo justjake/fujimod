@@ -20,10 +20,19 @@ import './docs.css';
 
 const sdkRoot = '/docs/sdk/focal/';
 const PLAYGROUND_SPEED_KEY = 'fluid-kit-playground-speed';
+const PLAYGROUND_BACKDROP_KEY = 'fluid-kit-playground-backdrop';
+type PlaygroundBackdrop = 'aurora' | 'stripes' | 'photo' | 'plain';
+type PlaygroundTheme = 'light' | 'dark';
 const PLAYGROUND_SPEEDS = [
   { label: 'Real time', value: 1 },
   { label: 'Slow', value: 0.25 },
   { label: 'Slower', value: 0.1 },
+] as const;
+const PLAYGROUND_BACKDROPS = [
+  { label: 'Aurora', value: 'aurora' },
+  { label: 'Stripes', value: 'stripes' },
+  { label: 'Photo', value: 'photo' },
+  { label: 'Plain', value: 'plain' },
 ] as const;
 const playgroundLink = { title: 'Playground', href: fluidKitPlayground };
 const componentLinks = fluidKitPages.map((page) => ({
@@ -62,6 +71,23 @@ function readPlaygroundSpeed(): 1 | 0.25 | 0.1 {
     // Storage may be disabled by browser privacy settings.
   }
   return 1;
+}
+
+function readPlaygroundBackdrop(): PlaygroundBackdrop {
+  try {
+    const value = window.localStorage.getItem(PLAYGROUND_BACKDROP_KEY);
+    if (value === 'stripes' || value === 'photo' || value === 'plain') return value;
+  } catch {
+    // Storage may be disabled by browser privacy settings.
+  }
+  return 'aurora';
+}
+
+function readPlaygroundTheme(): PlaygroundTheme {
+  const theme = document.documentElement.dataset.theme;
+  if (theme === 'light' || theme === 'dark') return theme;
+  return typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
 function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
@@ -186,6 +212,8 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
 function Playground() {
   const [selected, setSelected] = createSignal(CASES[0].id);
   const [speed, setSpeed] = createSignal<1 | 0.25 | 0.1>(1);
+  const [backdrop, setBackdrop] = createSignal<PlaygroundBackdrop>('aurora');
+  const [theme, setTheme] = createSignal<PlaygroundTheme>('light');
   const [query, setQuery] = createSignal('');
   const [revision, reset] = createSignal(1);
   const current = createMemo(() => CASES.find((item) => item.id === selected()) ?? CASES[0]);
@@ -206,17 +234,31 @@ function Playground() {
   onSettled(() => {
     const readHash = () => setSelected(window.location.hash.slice(1));
     setSpeed(readPlaygroundSpeed());
+    setBackdrop(readPlaygroundBackdrop());
+    const updateTheme = () => setTheme(readPlaygroundTheme());
+    updateTheme();
+    const themeObserver = new MutationObserver(updateTheme);
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
     const narrow = window.matchMedia('(max-width: 860px)');
     const resize = () => {
       picker.open = !narrow.matches;
     };
     readHash();
     resize();
+    const colorScheme = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : undefined;
     window.addEventListener('hashchange', readHash);
     narrow.addEventListener('change', resize);
+    colorScheme?.addEventListener('change', updateTheme);
     return () => {
       window.removeEventListener('hashchange', readHash);
       narrow.removeEventListener('change', resize);
+      colorScheme?.removeEventListener('change', updateTheme);
+      themeObserver.disconnect();
     };
   });
   return (
@@ -307,6 +349,26 @@ function Playground() {
                     )}
                   </For>
                 </div>
+                <div class="fluid-kit-backdrop" role="group" aria-label="Backdrop">
+                  <For each={PLAYGROUND_BACKDROPS}>
+                    {(option) => (
+                      <button
+                        type="button"
+                        aria-pressed={backdrop() === option.value ? 'true' : 'false'}
+                        onClick={() => {
+                          setBackdrop(option.value);
+                          try {
+                            window.localStorage.setItem(PLAYGROUND_BACKDROP_KEY, option.value);
+                          } catch {
+                            // The selected backdrop still applies for this page visit.
+                          }
+                        }}
+                      >
+                        {option.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
                 <Show when={revision()} keyed>
                   {(_revision) => (
                     <FluidKitPlaygroundActions
@@ -348,6 +410,8 @@ function Playground() {
                         preview={preview()}
                         title={current().title}
                         speed={speed()}
+                        backdrop={backdrop()}
+                        theme={theme()}
                         onFrame={(element) => {
                           frame = element;
                         }}

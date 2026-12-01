@@ -21,7 +21,7 @@ test('sends the current rate after iframe load and child readiness without remou
     width: 320,
     height: 240,
     page: '/preview.html',
-    assets: ['preview-initial.webp', 'preview-aurora.webp'],
+    assets: ['preview-initial.webp', 'preview-aurora.webp', 'preview-aurora-dark.webp'],
   };
   const [speed, setSpeed] = createSignal<1 | 0.25 | 0.1>(0.25);
   const host = document.createElement('div');
@@ -50,4 +50,42 @@ test('sends the current rate after iframe load and child readiness without remou
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(host.querySelector('iframe')).toBe(frame);
   expect(messages.at(-1)).toEqual({ type: 'focal-preview-speed', speed: 0.1 });
+});
+
+test('resends the selected backdrop and theme after iframe readiness', async () => {
+  const preview = {
+    title: 'Preview',
+    slug: 'preview',
+    description: '',
+    source: '',
+    line: 1,
+    width: 320,
+    height: 240,
+    page: '/preview.html',
+    assets: ['preview-initial.webp', 'preview-aurora.webp', 'preview-aurora-dark.webp'],
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => <FocalUIPreview preview={preview} backdrop="aurora" theme="dark" />,
+    host,
+  );
+  const frame = host.querySelector('iframe')!;
+  const messages: unknown[] = [];
+  vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((message) => {
+    messages.push(message);
+  });
+
+  window.dispatchEvent(
+    new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: window.location.origin,
+      data: { type: 'focal-preview-ready' },
+    }),
+  );
+  expect(messages).toContainEqual({
+    type: 'focal-preview-backdrop',
+    backdrop: 'aurora',
+    theme: 'dark',
+  });
 });

@@ -160,7 +160,7 @@ test('local preparation gates qualification and stages complete runtime bundles'
           declarations: [],
           previews: [{
             slug: 'rows', page: '/docs/sdk/focal/group/rows/preview.html', photo: true,
-            assets: ['preview-initial.webp', 'preview-aurora.webp'],
+            assets: ['preview-initial.webp', 'preview-aurora.webp', 'preview-aurora-dark.webp'],
           }],
         },
       ],
@@ -177,6 +177,7 @@ test('local preparation gates qualification and stages complete runtime bundles'
       [`${sdkDocsPath}/group/rows/preview.wasm`, 'group/rows/preview.wasm'],
       [`${sdkDocsPath}/group/rows/preview-initial.webp`, 'group/rows/preview-initial.webp'],
       [`${sdkDocsPath}/group/rows/preview-aurora.webp`, 'group/rows/preview-aurora.webp'],
+      [`${sdkDocsPath}/group/rows/preview-aurora-dark.webp`, 'group/rows/preview-aurora-dark.webp'],
       ['runtime/sbom-components.json', '[]'],
       ['runtime/test-100/service-workflow.generated.json', '{"schema":1}'],
       ['runtime/physical-100/service-workflow.generated.json', '{"schema":1,"physical":true}'],

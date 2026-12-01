@@ -82,7 +82,7 @@ test('copies the current case, next step, speed, theme, viewport, and version co
             width: 440,
             height: 220,
             page: '/preview.html',
-            assets: ['preview-initial.webp', 'preview-aurora.webp'],
+            assets: ['preview-initial.webp', 'preview-aurora.webp', 'preview-aurora-dark.webp'],
           }}
           speed={0.25}
           nextStep={() =>

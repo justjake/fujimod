@@ -85,6 +85,8 @@ export default function FocalUIPreview(props: {
   sourceTabs?: readonly PreviewSourceTab[];
   title?: string;
   speed?: 1 | 0.25 | 0.1;
+  backdrop?: 'aurora' | 'stripes' | 'photo' | 'plain';
+  theme?: 'light' | 'dark';
   onFrame?: (element: HTMLIFrameElement) => void;
 }) {
   const title = () => props.title ?? props.preview.title;
@@ -105,16 +107,30 @@ export default function FocalUIPreview(props: {
     const speed = props.speed;
     if (speed !== undefined) sendSpeed(speed);
   };
-  createEffect(() => props.speed, (speed) => {
-    if (speed !== undefined) sendSpeed(speed);
-  });
+  const sendCurrentBackdrop = () => {
+    const backdrop = props.backdrop;
+    const theme = props.theme;
+    if (backdrop === undefined || theme === undefined) return;
+    frame?.contentWindow?.postMessage(
+      { type: 'focal-preview-backdrop', backdrop, theme },
+      window.location.origin,
+    );
+  };
+  const sendCurrentSettings = () => {
+    sendCurrentSpeed();
+    sendCurrentBackdrop();
+  };
+  createEffect(
+    () => [props.speed, props.backdrop, props.theme] as const,
+    () => sendCurrentSettings(),
+  );
   onSettled(() => {
-    if (props.speed === undefined) return;
+    if (props.speed === undefined && props.backdrop === undefined) return;
     const onMessage = (event: MessageEvent<unknown>) => {
       if (event.source !== frame?.contentWindow || event.origin !== window.location.origin ||
           typeof event.data !== 'object' || event.data === null ||
           !('type' in event.data) || event.data.type !== 'focal-preview-ready') return;
-      sendCurrentSpeed();
+      sendCurrentSettings();
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -177,7 +193,7 @@ export default function FocalUIPreview(props: {
         <FocalPreviewFrame
           preview={props.preview}
           title={title()}
-          onLoad={sendCurrentSpeed}
+          onLoad={sendCurrentSettings}
           onFrame={(element) => {
             frame = element;
             props.onFrame?.(element);

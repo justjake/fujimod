@@ -92,7 +92,7 @@ test('carrying a deployed site verifies every asset and the runtime Camera API',
         declarations: [],
         previews: [{
           slug: 'rows', page: '/docs/sdk/focal/group/rows/preview.html',
-          assets: ['preview-initial.webp', 'preview-aurora.webp'],
+          assets: ['preview-initial.webp', 'preview-aurora.webp', 'preview-aurora-dark.webp'],
         }],
       },
     ],
@@ -124,13 +124,13 @@ test('carrying a deployed site verifies every asset and the runtime Camera API',
       carrySite(incompleteSdk.origin, destination),
       /differ from the SDK manifest/,
     );
-    assert.deepEqual(await carrySite(deployed.origin, destination), { emulators: 1, files: 16 });
+    assert.deepEqual(await carrySite(deployed.origin, destination), { emulators: 1, files: 17 });
     for (const [path, data] of Object.entries({ ...files, ...sdkFiles }))
       assert.equal(await readFile(join(destination, path), 'utf8'), data);
     const manifest = JSON.parse(await readFile(join(destination, 'site-assets.json'), 'utf8')) as {
       files: { path: string }[];
     };
-    assert.equal(manifest.files.length, 16);
+    assert.equal(manifest.files.length, 17);
     assert.deepEqual(await carrySite(beforeSdk.origin, destination), { emulators: 1, files: 7 });
     await assert.rejects(readFile(join(destination, sdkDocsPath, 'manifest.json')), /ENOENT/);
   } finally {

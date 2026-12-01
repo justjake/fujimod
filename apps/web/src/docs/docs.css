@@ -75,6 +75,7 @@
 
 .fluid-kit-example-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 12px;
@@ -86,7 +87,15 @@
   gap: 8px;
 }
 
-.fluid-kit-speed button {
+.fluid-kit-backdrop {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fluid-kit-speed button,
+.fluid-kit-backdrop button {
   min-height: 36px;
   padding: 6px 10px;
   border: 1px solid var(--line, #555);
@@ -97,7 +106,8 @@
   cursor: pointer;
 }
 
-.fluid-kit-speed button[aria-pressed='true'] {
+.fluid-kit-speed button[aria-pressed='true'],
+.fluid-kit-backdrop button[aria-pressed='true'] {
   font-weight: 700;
   outline: 2px solid currentColor;
   outline-offset: 1px;
