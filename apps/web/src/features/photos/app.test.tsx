@@ -231,7 +231,7 @@ test('RECENT EDITS, beside ALL and PICKS, lists saved versions and opens one', (
     press('[');
     press('.');
     press('.');
-    expect(host.querySelector('.pb-screen [data-tab="2"]')?.getAttribute('aria-label')).toBe(
+    expect(host.querySelector('.pb-screen [data-place="2"]')?.getAttribute('aria-label')).toBe(
       'RECENT EDITS',
     );
     expect(playback()).toContain('SAVED VERSIONS, NEWEST FIRST');

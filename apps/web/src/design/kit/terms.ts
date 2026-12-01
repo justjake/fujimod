@@ -125,7 +125,14 @@ export type Legend = LegendEntry[];
 
 /** The destinations of a mode, as tabs, a rail or a strip. */
 export interface Places {
-  places: { name: string; icon?: () => JSX.Element; count?: number; edited?: boolean }[];
+  places: {
+    name: string;
+    icon?: () => JSX.Element;
+    count?: number;
+    edited?: boolean;
+    /** Set apart from the places before it, as a mode's menu is. */
+    apart?: boolean;
+  }[];
   index: number;
   set: (index: number) => void;
 }

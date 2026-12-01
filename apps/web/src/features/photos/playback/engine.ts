@@ -2247,59 +2247,45 @@ export class PlaybackEngine {
     return h;
   }
 
-  private tabHead(tab: number): [string, string] {
-    const L = this.st.lib;
-    const cnt = (t: string) => `<span style="font-size:18px;color:#aaa">${t}</span>`;
-    if (tab === 0) {
-      const n = this.libFlat().length;
-      const gpill =
-        this.OPT.groupToggle === 'fn'
-          ? `<span data-t="grp" style="display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border:1px solid ${this.S.grouped ? '#666' : '#ddd'};border-radius:4px;font-size:14px;color:${this.S.grouped ? '#ccc' : '#fff'};margin-right:10px;letter-spacing:.6px;cursor:pointer">${ICONS.stack(this.S.grouped ? '#ccc' : '#fff', 13)}${this.S.grouped ? 'STACKED' : 'FLAT'}</span>`
-          : '';
-      return [
-        'PLAYBACK · ALL',
-        `<span style="display:inline-flex;align-items:center">${gpill}${cnt(`${n} ITEMS · ${this.live().length} FRAMES`)}</span>`,
-      ];
-    }
+  /** What the library's place shows at its head: its title, a count, and
+   * in ALL whether frames are stacked in their groups. */
+  placeHead(tab: number): { title: string; count: string; grouped?: boolean } {
+    if (tab === ALL)
+      return {
+        title: 'PLAYBACK · ALL',
+        count: `${this.libFlat().length} ITEMS · ${this.live().length} FRAMES`,
+        grouped: this.OPT.groupToggle === 'fn' ? this.S.grouped : undefined,
+      };
     if (tab === PICKS)
-      return ['PICKS', cnt(`${this.live().filter((p) => p.picked).length} FRAMES`)];
+      return { title: 'PICKS', count: `${this.live().filter((p) => p.picked).length} FRAMES` };
     if (tab === EDITS)
-      return ['RECENT EDITS', cnt(`${this.editsSections()[0].items.length} VERSIONS`)];
-    if (tab === DAYS) {
-      if (this.OPT.daysView === 'sessions') {
-        return [
-          'SESSIONS & DAYS',
-          cnt(`${this.M.length} SESSIONS · ${this.daysWithPhotos().length} DAYS`),
-        ];
-      }
-      return [
-        'NOVEMBER 2026',
-        cnt(
-          `${this.OPT.layout === 'tabs' ? 'NOVEMBER 2026 · ' : ''}${this.daysWithPhotos().length} DAYS`,
-        ),
-      ];
-    }
+      return { title: 'RECENT EDITS', count: `${this.editsSections()[0].items.length} VERSIONS` };
+    if (tab === DAYS)
+      return this.OPT.daysView === 'sessions'
+        ? {
+            title: 'SESSIONS & DAYS',
+            count: `${this.M.length} SESSIONS · ${this.daysWithPhotos().length} DAYS`,
+          }
+        : { title: 'NOVEMBER 2026', count: `${this.daysWithPhotos().length} DAYS` };
     const n = this.menuItems().filter((x) => !x.sec).length;
-    return ['PLAYBACK MENU', this.pgHtml(Math.min(L.scur, n - 1) + 1, n)];
+    return { title: 'PLAYBACK MENU', count: `${Math.min(this.st.lib.scur, n - 1) + 1}/${n}` };
   }
 
-  private renderRail(active: number, focus: boolean): string {
-    const top = (i: number) => 12 + i * 62 + (i >= TOOLS ? 13 : 0);
-    const prev = this.st.lib.ptab;
-    const d = top(prev) - top(active);
-    const fl = this.hideTabs() ? ` float${this.st.lib.prail ? '' : ' slide'}` : '';
-    return `<div class="rail${focus ? ' focus' : ''}${fl}"><div class="pill${focus ? ' focus' : ''}${d ? ' mv' : ''}" style="top:${top(active)}px;--pd:${d}px"></div>${LIBRARY_TABS.map((t, i) => `${i === TOOLS ? '<div class="sep"></div>' : ''}<div data-tab="${i}" class="tab${i === active ? ' on' : ''}" aria-label="${t.name}" title="${t.name}">${t.svg}</div>`).join('')}</div>`;
+  /** Where the theme puts the library's places; the view stays. */
+  setPlacesForm(form: 'tabs' | 'rail'): void {
+    if (this.OPT.layout === form) return;
+    this.OPT.layout = form;
+    this.render();
   }
 
-  private renderTbar(active: number, focus: boolean): string {
-    const fl = this.hideTabs() ? ` float${this.st.lib.prail ? '' : ' slide'}` : '';
-    return `<div class="tbar${focus ? ' focus' : ''}${fl}">${LIBRARY_TABS.map((t, i) => `${i === TOOLS ? '<div class="tsep"></div>' : ''}<div data-tab="${i}" class="ttab${i === active ? ' on' : ''}" aria-label="${t.name}" title="${t.name}">${t.svg}</div>`).join('')}<div class="tline"></div><div class="cnt">${this.tabHead(active)[1]}</div></div>`;
-  }
-
-  private renderChrome(tab: number): string {
-    const L = this.st.lib;
-    if (this.hideTabs() && !L.rail) return '';
-    return this.OPT.layout === 'tabs' ? this.renderTbar(tab, L.rail) : this.renderRail(tab, L.rail);
+  /** A tap on one of the library's places. */
+  choosePlace(tab: number): void {
+    this.act(() => {
+      const L = this.st.lib;
+      if (L.tab !== tab && L.tab === PICKS) L.pickHeld = null;
+      L.tab = tab;
+      L.rail = false;
+    });
   }
 
   private calMove(days: readonly number[], cur: number, k: KeyCode): number {
@@ -2329,10 +2315,7 @@ export class PlaybackEngine {
     const tab = L.tab;
     const A = this.geo();
     let h = `<div class="main" style="left:${A.x}px;width:${A.w}px"><div class="tabbody">`;
-    if (A.title) {
-      const [t, r] = this.tabHead(tab);
-      h += this.titleHtml(t, r);
-    }
+    /* The places and the title are the kit's. */
     const area = (inner: string) =>
       `<div style="position:absolute;left:0;top:${A.top}px;width:${A.w}px;height:${A.h}px;overflow:hidden">${inner}</div>`;
 
@@ -2378,10 +2361,10 @@ export class PlaybackEngine {
             <span style="font-size:18px;color:#a0a0a0">${s.count} FR${np ? ` · <span style="color:#3ec7b5">${np} PICK</span>` : ''}</span>${ICONS.chev}</div>`;
           y += 62;
         });
-        const old = L.scroll[2];
-        L.scroll[2] = this.scrollFor(fy, 62, old, A.h);
+        const old = L.scroll[DAYS];
+        L.scroll[DAYS] = this.scrollFor(fy, 62, old, A.h);
         h += area(
-          `<div class="${this.scrolledAttr(old, L.scroll[2])}position:absolute;left:0;top:${-L.scroll[2]}px;width:${A.w}px">${out}</div>`,
+          `<div class="${this.scrolledAttr(old, L.scroll[DAYS])}position:absolute;left:0;top:${-L.scroll[DAYS]}px;width:${A.w}px">${out}</div>`,
         );
       } else {
         const days = this.daysWithPhotos();
@@ -2430,13 +2413,13 @@ export class PlaybackEngine {
         out += `<div data-i="${si - 1}" class="row${this.fCls(f)}${it.dim ? ' dim' : ''}" style="position:absolute;top:${y}px;width:${A.w}px;font-size:25px"><span>${it.label}</span><span class="val"><span class="${it.cls ?? ''}">${it.value ?? ''}</span>${it.noChev ? '' : ICONS.chev}</span></div>`;
         y += 57;
       });
-      const old = L.scroll[3];
-      L.scroll[3] = this.scrollFor(fy, 57, old, A.h);
+      const old = L.scroll[TOOLS];
+      L.scroll[TOOLS] = this.scrollFor(fy, 57, old, A.h);
       h += area(
-        `<div class="${this.scrolledAttr(old, L.scroll[3])}position:absolute;left:0;top:${-L.scroll[3]}px;width:${A.w}px">${out}</div>`,
+        `<div class="${this.scrolledAttr(old, L.scroll[TOOLS])}position:absolute;left:0;top:${-L.scroll[TOOLS]}px;width:${A.w}px">${out}</div>`,
       );
     }
-    return `${h}</div></div>${this.renderChrome(tab)}`;
+    return `${h}</div></div>`;
   }
 
   private libBg(): string {
@@ -4583,8 +4566,8 @@ export class PlaybackEngine {
     const i = num('[data-i]', 'i');
     if (v === 'lib') {
       const L = this.st.lib;
-      const tab = num('[data-tab]', 'tab');
-      if (hit('[data-t="grp"]')) {
+      const tab = num('[data-tab]', 'tab') ?? num('[data-place]', 'place');
+      if (hit('[data-t="grp"], [data-part="grouped"]')) {
         const flat = this.libFlat();
         const it = flat[L.cur];
         this.act(() => this.toggleGrouped(it ? this.itemPhoto(it) : null));

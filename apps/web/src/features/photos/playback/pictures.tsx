@@ -1,8 +1,9 @@
 /* Playback's pictures, declared in the kit's terms from the engine's state:
    the facts over the photo in single view. The engine still draws the photo
    and decides what each key does. */
-import type { Picture } from '../../../design/kit/terms';
+import type { Picture, Places } from '../../../design/kit/terms';
 import type { PlaybackEngine } from './engine';
+import { LIBRARY_TABS } from './icons';
 import { dateOf, fno } from './sample-card';
 import type { ViewName } from './types';
 
@@ -33,5 +34,35 @@ export function pictureOver(engine: PlaybackEngine, view: ViewName): Picture | n
     file: movie ? '4K 30P' : [p.jpeg ? 'F' : '', p.raw ? 'RAW' : ''].filter(Boolean).join('+'),
     exposure: movie ? undefined : [p.ss, p.f, p.iso, p.ev],
     look: movie ? undefined : { recipe: p.recipe, slot: p.c || undefined, size: '3:2 L' },
+  };
+}
+
+/** The library's places and the head of the place shown. */
+export interface PlacesOver {
+  places: Places;
+  title: string;
+  count: string;
+  /** In ALL: frames stacked in their groups, or flat. */
+  grouped?: boolean;
+  /** The keys are on the places. */
+  focus: boolean;
+}
+
+export function placesOver(engine: PlaybackEngine, view: ViewName): PlacesOver | null {
+  if (view !== 'lib') return null;
+  const L = engine.st.lib;
+  const head = engine.placeHead(L.tab);
+  return {
+    places: {
+      places: LIBRARY_TABS.map((t, i) => ({
+        name: t.name,
+        icon: () => <span innerHTML={t.svg} />,
+        apart: i === LIBRARY_TABS.length - 1,
+      })),
+      index: L.tab,
+      set: (i) => engine.choosePlace(i),
+    },
+    ...head,
+    focus: L.rail,
   };
 }
