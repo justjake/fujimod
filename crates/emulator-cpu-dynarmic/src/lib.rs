@@ -1735,7 +1735,7 @@ impl CoreShared {
                 window,
                 additional_reads: 0,
             }));
-            if cfg!(all(target_arch = "aarch64", target_endian = "little"))
+            if cfg!(target_endian = "little")
                 && let Some(cache) = self.direct_read_cache(
                     address,
                     anchor,
@@ -2263,7 +2263,7 @@ impl Core {
         let mprofile = Box::new(Cell::default());
         let cb = ffi::DynarmicCallbacks {
             user_data,
-            inline_read32: if cfg!(all(target_arch = "aarch64", target_endian = "little")) {
+            inline_read32: if cfg!(target_endian = "little") {
                 shared.direct_read.get()
             } else {
                 std::ptr::null_mut()
@@ -2768,7 +2768,7 @@ impl Cpu for Core {
     }
 
     fn supports_projected_device_reads(&self) -> bool {
-        self.model == Model::CortexA7 && cfg!(target_arch = "aarch64")
+        self.model == Model::CortexA7
     }
 
     fn set_device_read_anchor(&self, anchor: Option<DeviceReadAnchor>) {
@@ -4935,7 +4935,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_arch = "aarch64")]
     fn repeated_projected_read_observes_a_descriptor_written_in_the_same_run() {
         struct Port {
             value: u64,
@@ -5296,7 +5295,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_arch = "aarch64")]
     fn native_load_after_register_updates_uses_its_own_entry_tick() {
         unsafe fn normal_read(_: u64, _: u32, _: *mut c_void) -> u64 {
             panic!("the projected read should not fall back");

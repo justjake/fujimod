@@ -1267,7 +1267,7 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..1df5343fddc55c8d32ef9fe697d5138c
      return jit_state->Fpscr();
  }
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64.h b/src/dynarmic/backend/x64/a32_emit_x64.h
-index 60391f2be972d364a782d7bb7136bc64aeb312e3..0cef9bd520644f837aa32f4f52ee1183d4dcffd2 100644
+index 60391f2be972d364a782d7bb7136bc64aeb312e3..dc1f4477cf30ddca304cdc8ae4b5fc9611e24a95 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64.h
 +++ b/src/dynarmic/backend/x64/a32_emit_x64.h
 @@ -61,6 +61,8 @@ protected:
@@ -1279,7 +1279,17 @@ index 60391f2be972d364a782d7bb7136bc64aeb312e3..0cef9bd520644f837aa32f4f52ee1183
 
      struct FastDispatchEntry {
          u64 location_descriptor = 0xFFFF'FFFF'FFFF'FFFFull;
-@@ -86,6 +88,7 @@ protected:
+@@ -78,7 +80,9 @@ protected:
+     std::map<std::tuple<bool, size_t, int, int>, void (*)()> read_fallbacks;
+     std::map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;
+     std::map<std::tuple<bool, size_t, int, int>, void (*)()> exclusive_write_fallbacks;
++    std::map<std::tuple<bool, int, int>, void (*)()> timed_read32_fallbacks;
+     void GenFastmemFallbacks();
++    void GenTimedRead32Fallback(bool ordered, int vaddr_idx, int value_idx);
+
+     const void* terminal_handler_pop_rsb_hint;
+     const void* terminal_handler_fast_dispatch_hint = nullptr;
+@@ -86,6 +90,7 @@ protected:
      void GenTerminalHandlers();
 
      // Microinstruction emitters
@@ -1287,11 +1297,27 @@ index 60391f2be972d364a782d7bb7136bc64aeb312e3..0cef9bd520644f837aa32f4f52ee1183
  #define OPCODE(...)
  #define A32OPC(name, type, ...) void EmitA32##name(A32EmitContext& ctx, IR::Inst* inst);
  #define A64OPC(...)
+@@ -112,6 +117,7 @@ protected:
+
+     // Memory access helpers
+     void EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak::Label* end = nullptr);
++    bool EmitTimedReadCall(A32EmitContext& ctx, IR::Inst* inst, size_t bitsize, bool ordered, int vaddr_idx, int value_idx);
+     template<std::size_t bitsize, auto callback>
+     void EmitMemoryRead(A32EmitContext& ctx, IR::Inst* inst);
+     template<std::size_t bitsize, auto callback>
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp b/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
-index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..4cfceae68619375b2cf432809577ff954b774e9c 100644
+index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..4450a1fbfe2d31b3589c1e1f0b14a9ddc10148d2 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
 +++ b/src/dynarmic/backend/x64/a32_emit_x64_memory.cpp
-@@ -19,6 +19,7 @@
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: 0BSD
+  */
+
++#include <algorithm>
+ #include <array>
+ #include <initializer_list>
+ #include <tuple>
+@@ -19,6 +20,7 @@
  #include "dynarmic/backend/x64/emit_x64_memory.h"
  #include "dynarmic/backend/x64/exclusive_monitor_friend.h"
  #include "dynarmic/backend/x64/perf_map.h"
@@ -1299,7 +1325,149 @@ index f2919485bee4120d6cdfe94c8da4c2ba0f7d611e..4cfceae68619375b2cf432809577ff95
  #include "dynarmic/common/x64_disassemble.h"
  #include "dynarmic/interface/exclusive_monitor.h"
 
-@@ -251,6 +252,15 @@ void A32EmitX64::EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak
+@@ -129,6 +131,141 @@ void A32EmitX64::GenFastmemFallbacks() {
+             }
+         }
+     }
++
++    if (conf.enable_cycle_counting) {
++        for (bool ordered : {false, true}) {
++            for (int vaddr_idx : idxes) {
++                for (int value_idx : idxes) {
++                    if (vaddr_idx != value_idx) {
++                        GenTimedRead32Fallback(ordered, vaddr_idx, value_idx);
++                    }
++                }
++            }
++        }
++    }
++}
++
++// The caller passes the access's remaining ticks in the value register.
++void A32EmitX64::GenTimedRead32Fallback(bool ordered, int vaddr_idx, int value_idx) {
++    const Xbyak::Reg64 vaddr{vaddr_idx};
++    const Xbyak::Reg64 ticks{value_idx};
++    code.align();
++    const auto fn = code.getCurr<void (*)()>();
++    timed_read32_fallbacks[std::make_tuple(ordered, vaddr_idx, value_idx)] = fn;
++    if (ordered) {
++        code.mfence();
++    }
++
++    if (conf.timed_read32_cache) {
++        using Cache = A32::TimedRead32Cache;
++        Xbyak::Label miss, divided, unadjusted, hit;
++        const std::array<Xbyak::Reg64, 4> saved{rax, rcx, rdx, r11};
++        for (const auto& reg : saved) {
++            code.push(reg);
++        }
++        // Parallel move through the stack: rcx = address, r11 = ticks.
++        code.push(vaddr);
++        code.push(ticks);
++        code.pop(r11);
++        code.pop(rcx);
++        code.mov(rax, mcl::bit_cast<u64>(conf.timed_read32_cache));
++        code.cmp(ecx, dword[rax + offsetof(Cache, address)]);
++        code.jne(miss, code.T_NEAR);
++        code.cmp(r11, qword[rax + offsetof(Cache, remaining_floor)]);
++        code.jbe(miss, code.T_NEAR);
++        code.mov(rdx, qword[rax + offsetof(Cache, first_descriptor)]);
++        code.mov(edx, dword[rdx]);
++        code.mov(rcx, qword[rax + offsetof(Cache, second_descriptor)]);
++        code.mov(ecx, dword[rcx]);
++        code.shl(rcx, 32);
++        code.or_(rdx, rcx);
++        code.cmp(rdx, qword[rax + offsetof(Cache, expected)]);
++        code.jne(miss, code.T_NEAR);
++
++        code.add(qword[rax + offsetof(Cache, count)], 1);
++        code.mov(rcx, rax);
++        code.mov(rax, qword[rcx + offsetof(Cache, denominator)]);
++        code.test(rax, rax);
++        code.jz(unadjusted);
++        // value - (scaled_origin - ticks * denominator) / numerator, modulo 2^64
++        // before the division and 2^32 after it. A zero numerator divides to zero.
++        code.imul(rax, r11);
++        code.mov(r11, qword[rcx + offsetof(Cache, scaled_origin)]);
++        code.sub(r11, rax);
++        code.xor_(eax, eax);
++        code.mov(rdx, qword[rcx + offsetof(Cache, numerator)]);
++        code.test(rdx, rdx);
++        code.jz(divided);
++        code.mov(rax, r11);
++        code.mov(r11, rdx);
++        code.xor_(edx, edx);
++        code.div(r11);
++        code.L(divided);
++        code.mov(rdx, qword[rcx + offsetof(Cache, value)]);
++        code.sub(edx, eax);
++        code.jmp(hit);
++        code.L(unadjusted);
++        code.mov(edx, dword[rcx + offsetof(Cache, value)]);
++        code.L(hit);
++        // A saved value register gets the result in its stack slot.
++        const auto slot = std::find_if(saved.begin(), saved.end(), [&](const auto& reg) { return reg.getIdx() == value_idx; });
++        if (slot != saved.end()) {
++            code.mov(qword[rsp + 8 * (saved.end() - 1 - slot)], rdx);
++        } else {
++            code.mov(ticks, rdx);
++        }
++        for (auto reg = saved.rbegin(); reg != saved.rend(); ++reg) {
++            code.pop(*reg);
++        }
++        code.ret();
++
++        code.L(miss);
++        for (auto reg = saved.rbegin(); reg != saved.rend(); ++reg) {
++            code.pop(*reg);
++        }
++    }
++
++    ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLocRegIdx(value_idx));
++    if (vaddr_idx == code.ABI_PARAM3.getIdx() && value_idx == code.ABI_PARAM2.getIdx()) {
++        code.xchg(code.ABI_PARAM2, code.ABI_PARAM3);
++    } else if (vaddr_idx == code.ABI_PARAM3.getIdx()) {
++        code.mov(code.ABI_PARAM2, vaddr);
++        code.mov(code.ABI_PARAM3, ticks);
++    } else {
++        if (value_idx != code.ABI_PARAM3.getIdx()) {
++            code.mov(code.ABI_PARAM3, ticks);
++        }
++        if (vaddr_idx != code.ABI_PARAM2.getIdx()) {
++            code.mov(code.ABI_PARAM2, vaddr);
++        }
++    }
++    Devirtualize<&A32::UserCallbacks::MemoryRead32Timed>(conf.callbacks).EmitCall(code);
++    if (value_idx != code.ABI_RETURN.getIdx()) {
++        code.mov(ticks, code.ABI_RETURN);
++    }
++    ABI_PopCallerSaveRegistersAndAdjustStackExcept(code, HostLocRegIdx(value_idx));
++    code.ZeroExtendFrom(32, ticks);
++    code.ret();
++    PerfMapRegister(fn, code.getCurr(), "a32_timed_read32_fallback");
++}
++
++bool A32EmitX64::EmitTimedReadCall(A32EmitContext& ctx, IR::Inst* inst, size_t bitsize, bool ordered, int vaddr_idx, int value_idx) {
++    if (bitsize != 32 || !conf.enable_cycle_counting) {
++        return false;
++    }
++    ASSERT(vaddr_idx != value_idx);
++    // Cycles are added at block end. Pass the ticks remaining at this access,
++    // as EmitCheckMemoryAbort charges them; a Thumb prefix has no fixed width.
++    const A32::LocationDescriptor start{ctx.Location()};
++    const A32::LocationDescriptor here{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
++    const u32 prefix = start.SingleStepping() || start.TFlag() ? 0 : (here.PC() - start.PC()) / 4;
++    const Xbyak::Reg64 ticks{value_idx};
++    code.mov(ticks, qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)]);
++    if (prefix != 0) {
++        code.sub(ticks, prefix);
++    }
++    code.call(timed_read32_fallbacks.at(std::make_tuple(ordered, vaddr_idx, value_idx)));
++    return true;
+ }
+
+ #define Axx A32
+@@ -251,6 +388,15 @@ void A32EmitX64::EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak
          code.jz(skip, code.T_NEAR);
      }
      EmitSetUpperLocationDescriptor(current_location, ctx.Location());
@@ -1429,6 +1597,18 @@ index cc13abf8e294d50c9bf880bda89d116ee7a67e31..44e5c986ee534188159c55896d2ec383
 
      static constexpr size_t RSBSize = 8;  // MUST be a power of 2.
      static constexpr size_t RSBPtrMask = RSBSize - 1;
+diff --git a/src/dynarmic/backend/x64/a64_emit_x64.h b/src/dynarmic/backend/x64/a64_emit_x64.h
+index ed493155129d27bd9fd501f91480baa1b8700c94..a22b95a0142a89fc46e93009543010b4c88020b6 100644
+--- a/src/dynarmic/backend/x64/a64_emit_x64.h
++++ b/src/dynarmic/backend/x64/a64_emit_x64.h
+@@ -109,6 +109,7 @@ protected:
+
+     // Memory access helpers
+     void EmitCheckMemoryAbort(A64EmitContext& ctx, IR::Inst* inst, Xbyak::Label* end = nullptr);
++    bool EmitTimedReadCall(A64EmitContext&, IR::Inst*, size_t, bool, int, int) { return false; }
+     template<std::size_t bitsize, auto callback>
+     void EmitMemoryRead(A64EmitContext& ctx, IR::Inst* inst);
+     template<std::size_t bitsize, auto callback>
 diff --git a/src/dynarmic/backend/x64/block_of_code.cpp b/src/dynarmic/backend/x64/block_of_code.cpp
 index 22d9868fc5eb0aab556ad071bcdc3c34850002f2..d570e75ec791afe7ca4bc751210d3c7fa1fca4b2 100644
 --- a/src/dynarmic/backend/x64/block_of_code.cpp
@@ -1584,10 +1764,10 @@ index 98197c2db300a138d72d1409c5269c2a40c30ba2..6e2c7deb505acc373349187081207b69
      EmitConditionalSelect(code, ctx, inst, 64);
  }
 diff --git a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
-index 272b896ae30773ed2b90a68ea1b627f4e46860ed..07c04555d18c34352cadad6aa75b345af6856aaa 100644
+index 272b896ae30773ed2b90a68ea1b627f4e46860ed..761fd8a76aa62ef0e8a94795232cacb76a8fc530 100644
 --- a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
 +++ b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
-@@ -119,7 +119,7 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
+@@ -119,12 +119,14 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
      } else {
          // Use page table
          ASSERT(conf.page_table);
@@ -1596,7 +1776,15 @@ index 272b896ae30773ed2b90a68ea1b627f4e46860ed..07c04555d18c34352cadad6aa75b345a
          EmitReadMemoryMov<bitsize>(code, value_idx, src_ptr, ordered);
 
          ctx.deferred_emits.emplace_back([=, this, &ctx] {
-@@ -206,7 +206,7 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
+             code.L(*abort);
+-            code.call(wrapped_fn);
++            if (!EmitTimedReadCall(ctx, inst, bitsize, ordered, vaddr.getIdx(), value_idx)) {
++                code.call(wrapped_fn);
++            }
+             EmitCheckMemoryAbort(ctx, inst, end.get());
+             code.jmp(*end, code.T_NEAR);
+         });
+@@ -206,7 +208,7 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
      } else {
          // Use page table
          ASSERT(conf.page_table);
