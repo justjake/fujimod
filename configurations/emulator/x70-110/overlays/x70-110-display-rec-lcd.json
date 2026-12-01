@@ -1,0 +1,10 @@
+{
+  "$schema": "https://fujimod.com/schemas/emulator-run-overlay.schema.json",
+  "schema": 1,
+  "id": "x70-110-display-rec-lcd",
+  "configuration_id": "x70-110",
+  "change": {
+    "kind": "display_timing",
+    "frame_ticks": 220000
+  }
+}
