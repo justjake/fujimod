@@ -116,9 +116,8 @@ impl Profile {
             let owner = self
                 .owner
                 .ok_or("ARMv7-A exclusive without a monitor owner")?;
-            match fujimod_emulator_cpu::armv7a::execute_exclusive(
-                cpu, word, cpsr, owner, monitors,
-            )? {
+            match fujimod_emulator_cpu::armv7a::execute_exclusive(cpu, word, cpsr, owner, monitors)?
+            {
                 fujimod_emulator_cpu::armv7a::ExclusiveExecution::Completed => {
                     set(cpu, Register::Pc, pc.wrapping_add(4))?;
                 }
