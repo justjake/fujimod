@@ -5040,10 +5040,12 @@ mod tests {
         }
 
         const DATA: u64 = 0x2000;
+        const OTHER_RESERVATION: u64 = 0x3000;
         const VALUE: u32 = 0x1234_5678;
         let cpu = Core::new(Model::CortexA7).unwrap();
         cpu.map_zeroed(0x1000, 4096, 7).unwrap();
         cpu.map_zeroed(DATA, 4096, 3).unwrap();
+        cpu.map_zeroed(OTHER_RESERVATION, 4096, 3).unwrap();
         cpu.write_memory(DATA, &VALUE.to_le_bytes()).unwrap();
         for (index, word) in [
             0xe192_0f9fu32, // ldrex r0, [r2]
@@ -5064,7 +5066,7 @@ mod tests {
         monitors
             .lock()
             .unwrap()
-            .load(owner, DATA, std::mem::size_of::<u32>());
+            .load(owner, OTHER_RESERVATION, std::mem::size_of::<u32>());
         cpu.set_armv7a_exclusive_context(monitors.clone(), owner);
         cpu.set_armv7a_owner_exclusives(true).unwrap();
         cpu.set_armv7a_owner_exclusives(false).unwrap();
@@ -5098,7 +5100,10 @@ mod tests {
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, VALUE);
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 4) }, 0);
         assert_eq!(*writes.borrow(), [(DATA, 4, i64::from(VALUE))]);
-        assert_eq!(monitors.lock().unwrap().reservation(owner), None);
+        assert_eq!(
+            monitors.lock().unwrap().reservation(owner),
+            Some((OTHER_RESERVATION, 4))
+        );
         cpu.remove_hook(hook).unwrap();
     }
 
