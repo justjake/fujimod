@@ -17,6 +17,7 @@ for (const config of [
   'scripts/ci/tsconfig.json',
   'scripts/assets/tsconfig.json',
   'scripts/cloudflare/tsconfig.json',
+  'scripts/distribution/tsconfig.json',
   'crates/usb-proxy/web/tsconfig.json',
   'apps/usb-sharing/tsconfig.json',
 ])
