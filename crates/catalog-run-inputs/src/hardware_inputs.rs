@@ -1511,10 +1511,22 @@ pub struct Xp4Video {
     pub ticks: u64,
     /// VPU address of the first queue page the driver maps.
     pub queues: u64,
-    /// The firmware encodes H.265 (the unit answers with stand-in H.265 NAL
-    /// units); otherwise it answers the queue messages and encodes nothing.
-    #[serde(default)]
-    pub h265: bool,
+    /// The codec of the recording the unit stands in for. The firmware takes
+    /// a header buffer of any other codec as a fault and stops, so this must
+    /// match the movie format the run selects (the stock default is H.264).
+    pub encoder: Xp4VideoEncoder,
+}
+
+/// The codec whose NAL units the stand-in video unit returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4VideoEncoder"))]
+pub enum Xp4VideoEncoder {
+    /// Flat grey H.264 pictures of a stand-in size.
+    H264,
+    /// Fixed stand-in H.265 NAL units (not a decodable stream).
+    H265,
 }
 
 impl Xp4Video {
@@ -1842,7 +1854,7 @@ mod tests {
             irq: 138,
             ticks,
             queues: 0x1007_9000,
-            h265: true,
+            encoder: Xp4VideoEncoder::H265,
         };
         assert!(video("declared", 0xffe0_0000, 54_000).validate().is_ok());
         assert!(video(" ", 0xffe0_0000, 54_000).validate().is_err());

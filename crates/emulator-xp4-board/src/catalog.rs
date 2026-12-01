@@ -585,12 +585,16 @@ impl Catalog {
         }
         let video = &board["xp4_video"];
         if video.is_object() {
-            out.insert(
-                "mali_v61".into(),
-                json!({"base": video["base"], "irq": video["irq"], "ticks": video["ticks"],
-                "queues": video["queues"], "h265": video["h265"].as_bool().unwrap_or(false), "go_state_change": true,
-                "stop_state_change": true}),
-            );
+            let mut unit = json!({"base": video["base"], "irq": video["irq"],
+                "ticks": video["ticks"], "queues": video["queues"],
+                "go_state_change": true, "stop_state_change": true});
+            // Stand-in pictures: a 3840 x 2160 level 5.1 H.264 stream, or fixed H.265 NAL units.
+            match video["encoder"].as_str() {
+                Some("h264") => unit["h264"] = json!({"width": 3840, "height": 2160, "level": 51}),
+                Some("h265") => unit["h265"] = json!(true),
+                _ => return Err("XP4 video unit needs an encoder".into()),
+            }
+            out.insert("mali_v61".into(), unit);
         }
         if let Some(dials) = board["countdown_dials"]["dials"].as_array() {
             out.insert("countdown_dials".into(), json!(dials.iter().map(|d| json!({"name": d["control"],
@@ -1483,7 +1487,7 @@ mod tests {
     }
 
     /// The X-T4 declares its video unit (page 0xffe00000, line 138, queues at
-    /// VPU address 0x10079000, H.265 stand-in NAL units); no other XP4 body does.
+    /// VPU address 0x10079000, H.264 stand-in pictures); no other XP4 body does.
     #[test]
     fn xt4_declares_its_video_unit_and_no_other_body_does() {
         let xt4 = ResolvedConfiguration::bundled("xt4-212").unwrap();
@@ -1491,7 +1495,8 @@ mod tests {
         assert_eq!(
             fields["mali_v61"],
             json!({"base": 0xffe0_0000u64, "irq": 138, "ticks": 54000, "queues": 0x1007_9000u64,
-                "h265": true, "go_state_change": true, "stop_state_change": true})
+                "h264": {"width": 3840, "height": 2160, "level": 51},
+                "go_state_change": true, "stop_state_change": true})
         );
         for (id, resolved) in xp4_configurations() {
             if id != "xt4-212" {
