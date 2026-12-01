@@ -17,6 +17,9 @@ struct State {
     frames: u64,
     sequence: u64,
     last_image: Option<(u32, u32, Arc<[u8]>)>,
+    /// The phase delays of the last consistent timing (see `timing`).
+    #[serde(default)]
+    timing: Option<[u64; 2]>,
 }
 pub struct Lcdc {
     base: u64,
@@ -55,6 +58,7 @@ impl Lcdc {
                 frames: 0,
                 sequence: 0,
                 last_image: None,
+                timing: None,
             },
             input: None,
         })
@@ -83,6 +87,24 @@ impl Lcdc {
         let line = u64::from(total) * self.ticks_per_pixel;
         // End of active picture -> vertical blank -> next active picture.
         Ok([line * u64::from(height), line * u64::from(blank)])
+    }
+    /// The phase delays for the next phase. Firmware re-times a running
+    /// output in more than one batch: the X-T4 2.12 rear screen, on a
+    /// half press in live view, first writes the new active height
+    /// (+0x20, 600 -> 714 lines) and +0x24, and the totals and porches
+    /// that match it (+0x10, +0x18, +0x1c, +0x24) a frame later. Between
+    /// the batches the registers describe no frame, so the output keeps the
+    /// last consistent timing until they do again. Whether the silicon
+    /// latches timing at a frame boundary is not measured; this is the
+    /// smallest assumption that runs both batches.
+    fn timing(&mut self) -> Result<[u64; 2], String> {
+        match self.phases() {
+            Ok(delays) => {
+                self.state.timing = Some(delays);
+                Ok(delays)
+            }
+            Err(error) => self.state.timing.ok_or(error),
+        }
     }
     fn output(&self) -> usize {
         usize::from(self.base == 0xfffa9000)
@@ -183,6 +205,8 @@ struct SavedLcdc {
     frames: u64,
     sequence: u64,
     image_size: Option<(u32, u32)>,
+    #[serde(default)]
+    timing: Option<[u64; 2]>,
 }
 
 impl SavedLcdc {
@@ -216,6 +240,7 @@ impl SavedLcdc {
             frames: saved.frames,
             sequence: saved.sequence,
             last_image,
+            timing: saved.timing,
         })
     }
 }
@@ -282,6 +307,7 @@ impl Device for Lcdc {
             if value != 0 {
                 match self.phases() {
                     Ok(delays) => {
+                        self.state.timing = Some(delays);
                         self.state.phase = 0;
                         self.state.deadline = cx.now().checked_add(delays[0]);
                         if self.state.deadline.is_none() {
@@ -296,6 +322,7 @@ impl Device for Lcdc {
                 }
             } else {
                 self.state.deadline = None;
+                self.state.timing = None;
             }
         }
         self.state.regs[offset as usize / 4] = value;
@@ -313,7 +340,7 @@ impl Device for Lcdc {
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         while let Some(at) = self.state.deadline.filter(|at| *at <= cx.now()) {
-            let delays = match self.phases() {
+            let delays = match self.timing() {
                 Ok(delays) => delays,
                 Err(error) => {
                     self.state.deadline = None;
@@ -357,6 +384,7 @@ impl Device for Lcdc {
             frames: self.state.frames,
             sequence: self.state.sequence,
             image_size: image.map(|(width, height, _)| (*width, *height)),
+            timing: self.state.timing,
         };
         Ok(
             fujimod_emulator_devices::checkpoint::Checkpoint::encode(self.name(), &saved)?
@@ -728,6 +756,29 @@ mod tests {
         assert!(cx.refusal().is_some());
         assert_eq!(d.next_deadline(0), None);
         assert_eq!(d.r(4), 0);
+    }
+    #[test]
+    fn a_retiming_in_two_batches_keeps_the_last_consistent_timing() {
+        let (mut d, mut h) = picture();
+        let line = 8 * 2;
+        // Active height first (2 -> 3 lines), totals a frame later.
+        write(&mut d, &mut h, 0xdeadbeef, 0x20, 0x10003);
+        h.now = 10 * line;
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.advance(&mut cx);
+        assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+        assert!(d.state.deadline.is_some());
+        assert_eq!(d.state.timing, Some([2 * line, 3 * line]));
+        write(&mut d, &mut h, 0xdeadbeef, 0x1c, 6);
+        h.now = 20 * line;
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.advance(&mut cx);
+        assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+        assert_eq!(d.state.timing, Some([3 * line, 3 * line]));
+        let saved = d.checkpoint().unwrap();
+        let mut e = Lcdc::new(0xfffa9000, 2, [117, 118], PICTURE).unwrap();
+        e.restore_checkpoint(&saved).unwrap();
+        assert_eq!(e.state.timing, d.state.timing);
     }
     #[test]
     fn second_channel_publishes_scanout_with_declared_plane_layouts() {
