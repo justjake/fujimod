@@ -70,7 +70,11 @@ impl Core {
     }
 
     fn vfp_permitted(&self) -> bool {
-        let cpacr = unsafe { ffi::dynarmic_get_cp15(self.inst, 0, 1, 0, 2) };
+        let cpacr = if self.model == super::Model::CortexA7 {
+            unsafe { ffi::dynarmic_get_cpacr_guest_view(self.inst) }
+        } else {
+            unsafe { ffi::dynarmic_get_cp15(self.inst, 0, 1, 0, 2) }
+        };
         vfp_permitted(cpacr, self.cpsr())
     }
 

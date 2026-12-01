@@ -1158,6 +1158,18 @@ pub trait Cpu {
     /// Engines that adopt this domain must observe every conflicting guest store.
     fn set_armv7a_exclusive_context(&self, _monitors: exclusive::Shared, _owner: exclusive::Owner) {
     }
+    /// Answer CBAR reads (`armv7a::cbar_read`) with the wired peripheral
+    /// base in the engine instead of stopping before them. Returns whether
+    /// the backend does.
+    fn set_armv7a_configuration_base(&self, _base: u32) -> bool {
+        false
+    }
+    /// Complete ARM-state SEV in the engine while `events` allows it
+    /// (`armv7a::SendEvents`), instead of stopping before it. Returns whether
+    /// the backend does; otherwise every SEV stops for the board.
+    fn set_armv7a_send_events(&self, _events: std::sync::Arc<armv7a::SendEvents>) -> bool {
+        false
+    }
     /// Select the board's MPIDR execution path before a scheduler run.
     fn select_armv7a_affinity_policy(&self, _policy: ExecutionPolicy) -> Result<(), String> {
         Ok(())

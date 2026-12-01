@@ -282,6 +282,9 @@ pub struct Definition {
     /// V_TIMING timer.
     #[serde(default)]
     pub imaging_frame_start_pulse: Option<u32>,
+    /// Accept the sensor command's single-read DMA descriptor.
+    #[serde(default)]
+    pub sensor_single_read_descriptor: bool,
     /// The declared `imaging` sensor's still read-out carries the host scene
     /// (opt-in, see `fujimod_emulator_sensor_input::sensor::SceneReadout`):
     /// 16-bit frames of at least `min_lines` lines, with `optical_black`
@@ -359,11 +362,41 @@ pub struct Definition {
 }
 
 /// See [`Definition::imaging_still_scene`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImagingStillScene {
     pub optical_black: (u32, u32),
     pub min_lines: u32,
+    /// The sensor's daylight white balance (green, red, blue levels) when it isn't the X-T5
+    /// model's: the colour response the read-out and the metering statistics see.
+    #[serde(default)]
+    pub sensor_daylight: Option<[u16; 3]>,
+    /// Samples each colour statistics cell sums, split over the X-Trans sites.
+    #[serde(default)]
+    pub statistics_cell_samples: Option<u32>,
+    /// Samples each colour statistics cell sums while the sensor reads out the still picture.
+    #[serde(default)]
+    pub still_statistics_cell_samples: Option<u32>,
+    /// How the sensor's registers set its exposure (the catalog's `sensor_exposure`).
+    #[serde(default)]
+    pub sensor_exposure: Option<SensorExposure>,
+    /// Level per sample of the input buffer's optical-black statistics blocks.
+    #[serde(default)]
+    pub optical_black_level: Option<u32>,
+}
+
+/// The still develop's sensor exposure law, as the catalog declares it
+/// ([`fujimod_emulator_sensor_input::sensor::ExposureLaw`]).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SensorExposure {
+    pub gain_register: u16,
+    pub shutter_register: u16,
+    pub readout_register: u16,
+    pub readout_lines: Vec<(u8, u32)>,
+    pub reference_lines: u32,
+    pub programmed_register: u16,
+    pub still_permille: u32,
 }
 
 /// A command dial whose quadrature phases drive a countdown timer channel's

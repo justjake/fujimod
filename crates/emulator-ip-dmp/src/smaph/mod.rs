@@ -409,6 +409,50 @@ fn pixel_index(x: usize, y: usize, width: usize, tiled: bool) -> usize {
         + ((y & 2) << 2)
 }
 
+/// The copy unit's per-pixel moves: control 2 stores linear source rows into
+/// Morton tiles, control 1 stores tiles into bottom-up rows of `pitch` bytes.
+/// Each pixel word rotates right by `rotation` bits.
+fn copy_pixels<const BPP: usize>(
+    input: &[u8],
+    bytes: &mut [u8],
+    mode: u32,
+    width: usize,
+    height: usize,
+    pitch: usize,
+    rotation: u32,
+) {
+    // A tiled index is a column term plus a row term.
+    let columns: Vec<usize> = (0..width)
+        .map(|x| pixel_index(x, 0, width, true) * BPP)
+        .collect();
+    for y in 0..height {
+        let tile_row = pixel_index(0, y, width, true) * BPP;
+        let linear_row = if mode == 2 {
+            y * width * BPP
+        } else {
+            (height - 1 - y) * pitch
+        };
+        for (x, column) in columns.iter().enumerate() {
+            let (tiled, linear) = (tile_row + column, linear_row + x * BPP);
+            let (i, j) = if mode == 2 {
+                (linear, tiled)
+            } else {
+                (tiled, linear)
+            };
+            // Fixed-size stores, not slice copies, keep the move inline.
+            if BPP == 4 {
+                let p = u32::from_le_bytes(input[i..i + 4].try_into().unwrap());
+                let out: &mut [u8; 4] = (&mut bytes[j..j + 4]).try_into().unwrap();
+                *out = p.rotate_right(rotation).to_le_bytes();
+            } else {
+                let p = u16::from_le_bytes(input[i..i + 2].try_into().unwrap());
+                let out: &mut [u8; 2] = (&mut bytes[j..j + 2]).try_into().unwrap();
+                *out = p.rotate_right(rotation).to_le_bytes();
+            }
+        }
+    }
+}
+
 /// Decode the model's float32-to-float24 sampler fields, not IEEE
 /// half-float. Its sign is bit23,7-bit exponent has bias63,16-bit fraction.
 fn float24(word: u32) -> Result<f64, String> {
@@ -681,34 +725,62 @@ impl Texture {
         Ok(color)
     }
 }
-fn packed(mut color: [u8; 4], r: &Bank, gamma: &[u8], order: u32) -> Result<[u8; 4], String> {
-    if get(r, 0x184)? & 0x1000000 != 0 {
-        // The blend descriptor packs four signed Q7 scales followed by four byte-space
-        // Q7 biases, two coefficients per register180..183.
-        for (n, channel) in color.iter_mut().enumerate() {
-            let shift = (n % 2) * 16;
-            let scale = (get(r, 0x180 + (n / 2) as u16)? >> shift) as i16 as i32;
-            let bias = (get(r, 0x182 + (n / 2) as u16)? >> shift) as i16 as i32;
-            *channel = ((i32::from(*channel) * scale + bias + 64) >> 7).clamp(0, 255) as u8;
+/// The pack stage's register state (0x180..0x184): the optional per-channel
+/// scale and bias, and whether the gamma table applies.
+struct Packing {
+    transform: Option<[(i32, i32); 4]>,
+    gamma: bool,
+}
+impl Packing {
+    fn new(r: &Bank) -> Result<Self, String> {
+        let control = get(r, 0x184)?;
+        let transform = if control & 0x1000000 != 0 {
+            // The blend descriptor packs four signed Q7 scales followed by four byte-space
+            // Q7 biases, two coefficients per register180..183.
+            let mut transform = [(0, 0); 4];
+            for (n, channel) in transform.iter_mut().enumerate() {
+                let shift = (n % 2) * 16;
+                let scale = (get(r, 0x180 + (n / 2) as u16)? >> shift) as i16 as i32;
+                let bias = (get(r, 0x182 + (n / 2) as u16)? >> shift) as i16 as i32;
+                *channel = (scale, bias);
+            }
+            Some(transform)
+        } else {
+            None
+        };
+        Ok(Self {
+            transform,
+            gamma: control & 0x10000 != 0,
+        })
+    }
+    fn apply(&self, mut color: [u8; 4], gamma: &[u8], order: u32) -> [u8; 4] {
+        if let Some(transform) = &self.transform {
+            for (channel, (scale, bias)) in color.iter_mut().zip(transform) {
+                *channel = ((i32::from(*channel) * scale + bias + 64) >> 7).clamp(0, 255) as u8;
+            }
+        }
+        if self.gamma {
+            for c in &mut color[..3] {
+                *c = gamma[*c as usize];
+            }
+        }
+        if order & 0x100 == 0 {
+            let alpha = color[3] as u32;
+            for c in &mut color[..3] {
+                let v = *c as u32 * alpha + 128;
+                *c = ((v + (v >> 8)) >> 8) as u8;
+            }
+        }
+        if order >> 24 == 1 {
+            color
+        } else {
+            [color[3], color[2], color[1], color[0]]
         }
     }
-    if get(r, 0x184)? & 0x10000 != 0 {
-        for c in &mut color[..3] {
-            *c = gamma[*c as usize];
-        }
-    }
-    if order & 0x100 == 0 {
-        let alpha = color[3] as u32;
-        for c in &mut color[..3] {
-            let v = *c as u32 * alpha + 128;
-            *c = ((v + (v >> 8)) >> 8) as u8;
-        }
-    }
-    Ok(if order >> 24 == 1 {
-        color
-    } else {
-        [color[3], color[2], color[1], color[0]]
-    })
+}
+
+fn packed(color: [u8; 4], r: &Bank, gamma: &[u8], order: u32) -> Result<[u8; 4], String> {
+    Ok(Packing::new(r)?.apply(color, gamma, order))
 }
 
 fn blend_pixel(source: [u8; 4], dest: &[u8], order: u32, coverage: f64, mode: u32) -> [u8; 4] {
@@ -1256,21 +1328,25 @@ fn written_pixels(
         let coverage = &coverages[draw.coverage_index];
         let bbox_width = x1.saturating_sub(x0);
         for y in y0..y1 {
-            for x in x0..x1 {
-                let covered = coverage[(y - y0) * bbox_width + x - x0] != 0;
-                let in_scissor = draw.clips.iter().any(|clip| {
-                    x as u32 >= clip[0]
-                        && (x as u32) < clip[2]
-                        && y as u32 >= clip[1]
-                        && (y as u32) < clip[3]
-                });
-                if covered && in_scissor {
-                    let target_y = if draw.flip {
-                        draw.height as usize - 1 - y
-                    } else {
-                        y
-                    };
-                    flags[target_y * draw.width as usize + x] = true;
+            let target_y = if draw.flip {
+                draw.height as usize - 1 - y
+            } else {
+                y
+            };
+            let covered = &coverage[(y - y0) * bbox_width..][..bbox_width];
+            let row = &mut flags[target_y * draw.width as usize..][..draw.width as usize];
+            // Overlapping scissors mark a pixel more than once, to the same flag.
+            for clip in draw
+                .clips
+                .iter()
+                .filter(|clip| y as u32 >= clip[1] && (y as u32) < clip[3])
+            {
+                let start = x0.max(clip[0] as usize);
+                let end = x1.min(clip[2] as usize);
+                for x in start..end {
+                    if covered[x - x0] != 0 {
+                        row[x] = true;
+                    }
                 }
             }
         }
@@ -1343,6 +1419,11 @@ fn paint_cpu_draws(
         let bbox_width = x1.saturating_sub(x0);
         let regs = &draw.regs;
         let gamma = &draw.gamma;
+        // Read once per draw; an unreadable pack state fails at the first
+        // sampled pixel, as reading it per pixel does.
+        let pack_state =
+            (draw.texture.is_some() || draw.gradient.is_some()).then(|| Packing::new(regs));
+        let packing = || pack_state.as_ref().unwrap().as_ref().map_err(Clone::clone);
         let bytes = &mut output.get_mut(&draw.address).unwrap().2;
         for y in y0..y1 {
             for x in x0..x1 {
@@ -1359,9 +1440,10 @@ fn paint_cpu_draws(
                     continue;
                 }
                 let source = if let Some(texture) = &draw.texture {
-                    packed(texture.sample(x, y)?, regs, gamma, draw.order)?
+                    let color = texture.sample(x, y)?;
+                    packing()?.apply(color, gamma, draw.order)
                 } else if let Some(gradient) = &draw.gradient {
-                    packed(gradient.sample(x, y), regs, gamma, draw.order)?
+                    packing()?.apply(gradient.sample(x, y), gamma, draw.order)
                 } else {
                     draw.solid
                 };
@@ -1371,14 +1453,14 @@ fn paint_cpu_draws(
                     y
                 };
                 let index = pixel_index(x, row, draw.width as usize, draw.tiled) * 4;
-                let pixel = blend_pixel(
+                let target: &mut [u8; 4] = (&mut bytes[index..index + 4]).try_into().unwrap();
+                *target = blend_pixel(
                     source,
-                    &bytes[index..index + 4],
+                    target,
                     draw.order,
                     covered as f64 / (input.samples * input.samples) as f64,
                     draw.blend,
                 );
-                bytes[index..index + 4].copy_from_slice(&pixel);
             }
         }
     }
@@ -1492,6 +1574,43 @@ mod tests {
         assert_eq!(renderer.read(&mut cx, 0xfff88c1c, 4), 0x8000);
         renderer.write(&mut cx, 0xfff88c1c, 4, 0x4000);
         assert!(cx.refusal().is_some());
+    }
+    #[test]
+    fn copy_pixels_move_each_word_to_its_tile_or_row() {
+        let (width, height, pitch) = (24, 16, 24 * 4 + 8);
+        let input: Vec<u8> = (0..width * height * 4)
+            .map(|i| (i * 7 + i / 5) as u8)
+            .collect();
+        for (mode, rotation) in [(2, 0), (1, 0), (1, 8)] {
+            let mut bytes = vec![0xee; height * pitch];
+            copy_pixels::<4>(&input, &mut bytes, mode, width, height, pitch, rotation);
+            let mut expected = vec![0xee; height * pitch];
+            for y in 0..height {
+                for x in 0..width {
+                    let tiled = pixel_index(x, y, width, true) * 4;
+                    let (i, j) = if mode == 2 {
+                        ((y * width + x) * 4, tiled)
+                    } else {
+                        (tiled, (height - 1 - y) * pitch + x * 4)
+                    };
+                    let p = u32::from_le_bytes(input[i..i + 4].try_into().unwrap());
+                    expected[j..j + 4].copy_from_slice(&p.rotate_right(rotation).to_le_bytes());
+                }
+            }
+            assert_eq!(bytes, expected, "mode {mode} rotation {rotation}");
+        }
+        for rotation in [0, 1, 4] {
+            let mut bytes = vec![0; height * width * 2];
+            copy_pixels::<2>(&input, &mut bytes, 1, width, height, width * 2, rotation);
+            for y in 0..height {
+                for x in 0..width {
+                    let i = pixel_index(x, y, width, true) * 2;
+                    let j = (height - 1 - y) * width * 2 + x * 2;
+                    let p = u16::from_le_bytes(input[i..i + 2].try_into().unwrap());
+                    assert_eq!(bytes[j..j + 2], p.rotate_right(rotation).to_le_bytes());
+                }
+            }
+        }
     }
     #[test]
     fn linear_gradient_fifo_projection_spread_and_premultiplication() {
@@ -1962,34 +2081,29 @@ impl State {
             // untiles bottom-up rows. Pitched native pixmaps retain pixel
             // words; the equal-shape readback form follows the selected
             // PixmapReadback.
-            for y in 0..height {
-                for x in 0..width {
-                    let (i, j) = if mode == 2 {
-                        ((y * width + x) * bpp, pixel_index(x, y, width, true) * bpp)
-                    } else {
-                        (
-                            pixel_index(x, y, width, true) * bpp,
-                            (height - 1 - y) * pitch + x * bpp,
-                        )
-                    };
-                    if bpp == 4 {
-                        let mut p = u32::from_le_bytes(input[i..i + 4].try_into().unwrap());
-                        if mode == 1 && !native && readback == PixmapReadback::RotatesChannels {
-                            p = p.rotate_right(8);
-                        }
-                        bytes[j..j + 4].copy_from_slice(&p.to_le_bytes());
-                    } else {
-                        let mut p = u16::from_le_bytes(input[i..i + 2].try_into().unwrap());
-                        if mode == 1 && !native && readback != PixmapReadback::PreservesWords {
-                            p = p.rotate_right(match format {
-                                3 => 1,
-                                4 => 4,
-                                _ => 0,
-                            });
-                        }
-                        bytes[j..j + 2].copy_from_slice(&p.to_le_bytes());
-                    }
+            // 32-bit words rotate only under RotatesChannels; the packed
+            // 16-bit formats rotate unless the processor preserves words.
+            let rotation = if mode != 1 || native {
+                0
+            } else if bpp == 4 {
+                if readback == PixmapReadback::RotatesChannels {
+                    8
+                } else {
+                    0
                 }
+            } else if readback != PixmapReadback::PreservesWords {
+                match format {
+                    3 => 1,
+                    4 => 4,
+                    _ => 0,
+                }
+            } else {
+                0
+            };
+            if bpp == 4 {
+                copy_pixels::<4>(&input, &mut bytes, mode, width, height, pitch, rotation);
+            } else {
+                copy_pixels::<2>(&input, &mut bytes, mode, width, height, pitch, rotation);
             }
             bytes
         } else {

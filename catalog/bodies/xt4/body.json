@@ -226,7 +226,7 @@
         "irq_at_end": true
       },
       "xp4_still_develop": {
-        "basis": "X-T4 2.12 still capture: sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x47497fd0 with a pitch of 0x31e0, where live view writes 6240 x 86 strips on the same channel. The RECC still bands then read 2088 x 6256 regions from 0x47508380, line 36 and sample 24 of that frame, so the picture lies inside a margin of 24 samples and 36 lines; the colour filter sites follow the frame's DMA address. Any frame of 1024 lines or more is a still picture. RAW CONVERSION reads a RAF's samples back into a buffer from the RAF's sixth line (the buffer's first samples equal that line's), and RECC develops it from the buffer's start (mode 0x621000); the colour filter site there is line 0, sample 0 of the RECC tile, the site that develops the conversion with the camera's own colours.",
+        "basis": "X-T4 2.12 still capture: sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x47497fd0 with a pitch of 0x31e0, where live view writes 6240 x 86 strips on the same channel. The RECC still bands then read 2088 x 6256 regions from 0x47508380, line 36 and sample 24 of that frame, so the picture lies inside a margin of 24 samples and 36 lines; the colour filter sites follow the frame's DMA address. Any frame of 1024 lines or more is a still picture. RAW CONVERSION reads a RAF's samples back into a buffer from the RAF's sixth line (the buffer's first samples equal that line's), and RECC develops it from the buffer's start (mode 0x621000); the colour filter site there is line 0, sample 0 of the RECC tile, the site that develops the conversion with the camera's own colours. The sensor's daylight white balance is the X-T4 RAF WB_GRBLevelsStandard daylight entry, 302 617 486. The AWB subtracts the pedestal from each colour statistics cell as 1024 times 168 (red, blue) and 420 (green): 0x22a9fb8 splits those counts from a 63 x 96 cell at an eighth of its samples, 756. At S2 the firmware reprograms its statistics bank configuration (0x2d602a0 and 0x2d603bc, +0x10) to 129 x 96 cells for the still frame, so a still cell counts 756 x 129 / 63 = 1548. It measures the still read-out's black from three optical-black statistics blocks the input buffer writes (ids 0x10..0x12, read by 0x2282968; windows at 0x1ac / 0x1b0 + 8i, destinations at 0x274 + 8i): 512 a sample gives the black of 127 that live view uses, and with no blocks the still black is 0xffff and clears the capture's colour statistics. Sensor exposure: gain code in registers 0x30 / 0x31 at 4095 / (4095 - code) (0x24132a8), shutter line in 0x18 / 0x19 (0x24176cc), live frames of 1547 lines (readout register 0x48 = 7) and 1701 (0x48 = 3) as 0x2417958 holds them in sixteenths of a line; register 0x02 is written once the sensor is programmed. Fitted, not decoded: 500 exposed lines integrate as long as the reference exposure, and the still read-out (shutter line 0 or 1, timed by the mechanical shutter) exposes 0.15 of the last live frame.",
         "optical_black": [
           24,
           36
@@ -235,7 +235,33 @@
         "file_site": [
           0,
           0
-        ]
+        ],
+        "sensor_daylight": [
+          302,
+          617,
+          486
+        ],
+        "statistics_cell_samples": 756,
+        "still_statistics_cell_samples": 1548,
+        "sensor_exposure": {
+          "gain_register": 48,
+          "shutter_register": 24,
+          "readout_register": 72,
+          "readout_lines": [
+            [
+              7,
+              1547
+            ],
+            [
+              3,
+              1701
+            ]
+          ],
+          "reference_lines": 500,
+          "programmed_register": 2,
+          "still_permille": 150
+        },
+        "optical_black_level": 512
       },
       "gpio_interrupts": {
         "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link.",

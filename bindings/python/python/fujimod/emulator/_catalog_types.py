@@ -5981,6 +5981,7 @@ class ResetResultQuery(TypedDict, total=False):
 class ResetRtc(TypedDict, total=False):
     commit_value: Required[int]
     control: Required[int]
+    idempotent_retained_commit: NotRequired[bool]
     initial_control: Required[int]
     initial_seconds: Required[int]
     read_high: Required[int]
@@ -5988,6 +5989,7 @@ class ResetRtc(TypedDict, total=False):
     retained_valid_mask: Required[int]
     stage_high: Required[int]
     stage_low: Required[int]
+    stage_readback: NotRequired[bool]
     strobe: Required[ResetStrobe]
     ticks_per_second: Required[int]
     valid_mask: Required[int]
@@ -6175,11 +6177,26 @@ class ResetWords(TypedDict, total=False):
     value: Required[int]
 
 
+class ResetXp4SensorExposure(TypedDict, total=False):
+    gain_register: Required[int]
+    programmed_register: Required[int]
+    readout_lines: Required[list[list[int]]]
+    readout_register: Required[int]
+    reference_lines: Required[int]
+    shutter_register: Required[int]
+    still_permille: Required[int]
+
+
 class ResetXp4StillDevelop(TypedDict, total=False):
     basis: Required[str]
     file_site: NotRequired[list[int] | None]
     min_lines: Required[int]
     optical_black: Required[list[int]]
+    optical_black_level: NotRequired[int | None]
+    sensor_daylight: NotRequired[list[int] | None]
+    sensor_exposure: NotRequired[ResetXp4SensorExposure | None]
+    statistics_cell_samples: NotRequired[int | None]
+    still_statistics_cell_samples: NotRequired[int | None]
 
 
 class ResetXp4StorageDmaAudio(TypedDict, total=False):

@@ -857,11 +857,20 @@ impl Catalog {
         let declared = &self.board["xp4_still_develop"];
         let develop = declared.is_object() && fujimod_emulator_imaging::frame::still_path_real();
         if develop {
-            out.insert(
-                "imaging_still_scene".into(),
-                json!({"optical_black": declared["optical_black"],
-                "min_lines": declared["min_lines"]}),
-            );
+            let mut scene = json!({"optical_black": declared["optical_black"],
+                "min_lines": declared["min_lines"]});
+            for key in [
+                "sensor_daylight",
+                "statistics_cell_samples",
+                "still_statistics_cell_samples",
+                "sensor_exposure",
+                "optical_black_level",
+            ] {
+                if !declared[key].is_null() {
+                    scene[key] = declared[key].clone();
+                }
+            }
+            out.insert("imaging_still_scene".into(), scene);
         }
         let engines = self
             .with_device("still_engine")

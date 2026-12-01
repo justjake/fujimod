@@ -264,6 +264,52 @@ index 0693173028cf3afedb701c545b4cd2ff07073aed..e7704749614cb2658986bb9098c6e1a6
          }
      }
 
+diff --git a/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/backend/arm64/address_space.h
+index 3bab07eaafc1496b03c723a772bdc00e8a24aabf..8fa9f87cdad61e51d7b567cc2e2372f53abbe4ed 100644
+--- a/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/backend/arm64/address_space.h
+@@ -22,6 +22,24 @@
+
+ namespace Dynarmic::Backend::Arm64 {
+
++// Descriptors keep the guest PC in their low bits and code pointers are
++// instruction aligned, so the identity hash of std::hash leaves most power-of-two
++// buckets unused and clusters a PC's descriptors. Mix the bits instead.
++struct MixedHash {
++    size_t operator()(u64 value) const noexcept {
++        value ^= value >> 33;
++        value *= 0xff51afd7ed558ccdULL;
++        value ^= value >> 33;
++        return static_cast<size_t>(value);
++    }
++    size_t operator()(IR::LocationDescriptor descriptor) const noexcept {
++        return (*this)(descriptor.Value());
++    }
++    size_t operator()(CodePtr pointer) const noexcept {
++        return (*this)(reinterpret_cast<u64>(pointer));
++    }
++};
++
+ class AddressSpace {
+ public:
+     explicit AddressSpace(size_t code_cache_size);
+@@ -75,13 +93,13 @@ protected:
+
+     // A IR::LocationDescriptor will have one current CodePtr.
+     // However, there can be multiple other CodePtrs which are older, previously invalidated blocks.
+-    tsl::robin_map<IR::LocationDescriptor, CodePtr> block_entries;
++    tsl::robin_map<IR::LocationDescriptor, CodePtr, MixedHash> block_entries;
+     // Generated code grows monotonically until the cache is reset.
+     using BlockLocation = std::pair<CodePtr, IR::LocationDescriptor>;
+     std::vector<BlockLocation> reverse_block_entries;
+     const BlockLocation* ReverseLookup(CodePtr host_pc) const;
+-    tsl::robin_map<CodePtr, EmittedBlockInfo> block_infos;
+-    tsl::robin_map<IR::LocationDescriptor, std::vector<CodePtr>> block_references;
++    tsl::robin_map<CodePtr, EmittedBlockInfo, MixedHash> block_infos;
++    tsl::robin_map<IR::LocationDescriptor, std::vector<CodePtr>, MixedHash> block_references;
+
+     ExceptionHandler exception_handler;
+     FastmemManager fastmem_manager;
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.cpp b/src/dynarmic/backend/arm64/emit_arm64.cpp
 index 904971ba..7722ad90 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64.cpp
@@ -866,6 +912,41 @@ index 58611e65bc2129bea09e39c2216bdbe1295cb1c6..522455ff0a1cc3dafc399cf3fcba594c
          break;
      case RWType::Write:
          reg = T{reg_alloc.RealizeWriteImpl<kind>(write_value)};
+diff --git a/src/dynarmic/backend/x64/emit_x64.h b/src/dynarmic/backend/x64/emit_x64.h
+index 5a46f04ee6f81ce6528af0bb43fc92c88c4fe913..99232c52eb3327bbd80f2806f4f7e8b3da1ea093 100644
+--- a/src/dynarmic/backend/x64/emit_x64.h
++++ b/src/dynarmic/backend/x64/emit_x64.h
+@@ -71,6 +71,19 @@ inline SharedLabel GenSharedLabel() {
+     return std::make_shared<Xbyak::Label>();
+ }
+
++// Descriptors keep the guest PC in their low bits, so the identity hash of
++// std::hash leaves most power-of-two buckets unused and clusters a PC's
++// descriptors. Mix the bits instead.
++struct DescriptorHash {
++    size_t operator()(const IR::LocationDescriptor& descriptor) const noexcept {
++        u64 value = descriptor.Value();
++        value ^= value >> 33;
++        value *= 0xff51afd7ed558ccdULL;
++        value ^= value >> 33;
++        return static_cast<size_t>(value);
++    }
++};
++
+ class EmitX64 {
+ public:
+     struct BlockDescriptor {
+@@ -138,8 +151,8 @@ protected:
+     // State
+     BlockOfCode& code;
+     ExceptionHandler exception_handler;
+-    tsl::robin_map<IR::LocationDescriptor, BlockDescriptor> block_descriptors;
+-    tsl::robin_map<IR::LocationDescriptor, PatchInformation> patch_information;
++    tsl::robin_map<IR::LocationDescriptor, BlockDescriptor, DescriptorHash> block_descriptors;
++    tsl::robin_map<IR::LocationDescriptor, PatchInformation, DescriptorHash> patch_information;
+ };
+
+ }  // namespace Dynarmic::Backend::X64
 diff --git a/src/dynarmic/backend/x64/emit_x64_data_processing.cpp b/src/dynarmic/backend/x64/emit_x64_data_processing.cpp
 index 98197c2db300a138d72d1409c5269c2a40c30ba2..6e2c7deb505acc373349187081207b69b8f0796b 100644
 --- a/src/dynarmic/backend/x64/emit_x64_data_processing.cpp

@@ -43,6 +43,14 @@ pub struct SensorState {
     /// The still channel's destination was programmed and no frame has used it yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub still_programmed: bool,
+    /// With an [`ExposureLaw`]: the sensor reads out a still picture (see
+    /// [`ExposureLaw::still`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub still_readout: bool,
+    /// With an [`ExposureLaw`]: the relative exposure ([`Exposure::relative`]) of the last live
+    /// frame, which a still read-out's exposure follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_exposure: Option<f64>,
 }
 impl Default for SensorState {
     /// A sensor with no register written; [`Sensor::new`] sets its standby bits.
@@ -61,6 +69,8 @@ impl Default for SensorState {
             movie_field: None,
             earlier_still_raws: Vec::new(),
             still_programmed: false,
+            still_readout: false,
+            live_exposure: None,
         }
     }
 }
@@ -172,6 +182,9 @@ pub struct SceneReadout {
     pub optical_black: (u32, u32),
     /// The shortest frame (in lines) that is a still read-out.
     pub min_lines: u32,
+    /// The sensor's daylight white balance (green, red, blue levels) when it isn't the X-T5
+    /// model's: the colour response of [`xtrans::Response::daylight`].
+    pub daylight: Option<[u16; 3]>,
 }
 /// Where the still channel wrote its last picture.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -264,6 +277,7 @@ pub struct Sensor(
     Option<FrameTiming>,
     Option<fn() -> &'static Scene>,
     Option<SceneReadout>,
+    Option<Arc<ExposureLaw>>,
 );
 impl Sensor {
     pub fn new(routes: Option<ImageRoutes>, gates: Gates) -> Self {
@@ -277,6 +291,7 @@ impl Sensor {
             gates,
             None,
             ExposureHandle::default(),
+            None,
             None,
             None,
             None,
@@ -307,6 +322,45 @@ impl Sensor {
     /// live view) can read it.
     pub fn exposure(&self) -> ExposureHandle {
         self.4.clone()
+    }
+    /// Let the exposure follow the sensor's shutter and gain registers as `law` decodes them
+    /// instead of [`exposure_of`]. Set it before the sensor is cloned into its devices.
+    pub fn with_exposure_law(mut self, law: ExposureLaw) -> Self {
+        self.8 = Some(Arc::new(law));
+        self
+    }
+    /// Whether the sensor reads out a still picture ([`ExposureLaw::still`]); always false
+    /// without an exposure law.
+    pub fn still_readout(&self) -> bool {
+        self.0.lock().unwrap().still_readout
+    }
+    /// Set the shared exposure ([`Sensor::exposure`]) from `state`'s registers: through the
+    /// exposure law when there is one (a live frame's exposure is remembered for the next
+    /// still read-out, when `remember` is set), otherwise [`exposure_of`].
+    fn program_exposure(&self, state: &mut SensorState, remember: bool) -> Exposure {
+        let exposure = match self.8.as_deref() {
+            None => exposure_of(&state.registers),
+            Some(law) => {
+                state.still_readout = law.still(&state.registers);
+                if state.still_readout {
+                    let live = state.live_exposure.unwrap_or(1.);
+                    Exposure {
+                        seconds: Exposure::REFERENCE.seconds * live * law.still_relative,
+                        analog_gain: 1.,
+                    }
+                } else {
+                    let exposure = law.live(&state.registers);
+                    if remember {
+                        state.live_exposure = Some(exposure.relative());
+                    }
+                    exposure
+                }
+            }
+        };
+        if let Ok(mut handle) = self.4.lock() {
+            *handle = exposure;
+        }
+        exposure
     }
     /// The exposure relative to the reference ([`Exposure::relative`]).
     pub fn relative_exposure(&self) -> f64 {
@@ -569,7 +623,13 @@ impl Sensor {
                 (width, height),
                 false,
                 readout.optical_black,
-                exposure,
+                {
+                    let lit = exposure * fujimod_emulator_imaging::frame::scene_luminance();
+                    readout.daylight.map_or_else(
+                        || xtrans::Response::xt5(lit),
+                        |levels| xtrans::Response::daylight(levels, lit),
+                    )
+                },
             )?;
             s.record_still_raw(StillRaw {
                 address,
@@ -665,7 +725,7 @@ impl Sensor {
             (width, lines),
             packed12,
             still.optical_black,
-            exposure,
+            xtrans::Response::xt5(exposure * fujimod_emulator_imaging::frame::scene_luminance()),
         )?;
         s.still_programmed = false;
         s.frames[still.channel] += 1;
@@ -738,9 +798,9 @@ fn write_scene(
     (width, lines): (u32, u32),
     packed12: bool,
     optical_black: (u32, u32),
-    exposure: f64,
+    response: xtrans::Response,
 ) -> Result<(usize, usize), String> {
-    let lut = xtrans::Response::xt5(exposure).mosaic_lut();
+    let lut = response.mosaic_lut();
     let (left, top) = match optical_black {
         (left, top) if !packed12 && width > 2 * left && lines > 2 * top => {
             (left as usize, top as usize)
@@ -883,6 +943,62 @@ pub fn exposure_of(registers: &BTreeMap<u16, u8>) -> Exposure {
     }
 }
 
+/// How a sensor's registers set its exposure (opt-in, [`Sensor::with_exposure_law`]).
+///
+/// X-T4 2.12: the gain code is registers 0x30 (bits 7..0) / 0x31 (bits 11..8), written as
+/// 4095 / (4095 - code) ([`analog_gain`]; 0x24132a8 turns the AE's gain into the code). The
+/// electronic shutter is 0x18 / 0x19: the line the exposure starts at, so a frame of `lines`
+/// lines exposes `lines - shutter` of them (0x24176cc). The live frame lengths are the
+/// firmware's own, per readout (0x2417958 holds them in sixteenths of a line), not the frame
+/// length register 0x02 / 0x03 (4180 in live view). A frame with a shutter line of 0 or 1 is
+/// the still read-out: the mechanical shutter times it, which this law doesn't decode.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExposureLaw {
+    /// Register of the 12-bit gain code's bits 7..0; the next register holds bits 11..8.
+    pub gain: u16,
+    /// Register of the shutter line's low byte; the next register holds the high byte.
+    pub shutter: u16,
+    /// Register whose value selects the readout.
+    pub readout: u16,
+    /// The frame length (lines) of each readout the law knows, by the value of `readout`.
+    /// Another readout keeps the reference integration time (the exposure follows the gain).
+    pub readout_lines: Vec<(u8, u32)>,
+    /// Exposed lines that integrate as long as [`Exposure::REFERENCE`].
+    pub reference_lines: u32,
+    /// A register the firmware writes when it programs the sensor; until it has, a zero shutter
+    /// line isn't a still read-out.
+    pub programmed: u16,
+    /// A still read-out's exposure over the last live frame's.
+    pub still_relative: f64,
+}
+impl ExposureLaw {
+    fn word(registers: &BTreeMap<u16, u8>, low: u16) -> u16 {
+        let r = |a: u16| u16::from(registers.get(&a).copied().unwrap_or(0));
+        r(low) | r(low.wrapping_add(1)) << 8
+    }
+    /// Whether the registers select the still read-out: the sensor is programmed and the
+    /// exposure starts at line 0 or 1.
+    pub fn still(&self, registers: &BTreeMap<u16, u8>) -> bool {
+        registers.contains_key(&self.programmed) && Self::word(registers, self.shutter) <= 1
+    }
+    /// The exposure of a live frame the registers select.
+    pub fn live(&self, registers: &BTreeMap<u16, u8>) -> Exposure {
+        let mode = registers.get(&self.readout).copied().unwrap_or(0);
+        let seconds = self.readout_lines.iter().find(|(m, _)| *m == mode).map_or(
+            Exposure::REFERENCE.seconds,
+            |&(_, lines)| {
+                let exposed = lines.saturating_sub(u32::from(Self::word(registers, self.shutter)));
+                Exposure::REFERENCE.seconds * f64::from(exposed.max(1))
+                    / f64::from(self.reference_lines.max(1))
+            },
+        );
+        Exposure {
+            seconds,
+            analog_gain: analog_gain(Self::word(registers, self.gain) & 0xfff).unwrap_or(1.),
+        }
+    }
+}
+
 /// Guest address of the live AE APEX words (0x4b73ff0 + 0x540..+0x54c, stored by
 /// 0x300df88..0x300dfb4), a shutter candidate that [`Command`] logs.
 const AE_APEX: u64 = 0x4b73ff0 + 0x540;
@@ -905,6 +1021,7 @@ pub struct Command {
     pub sensor: Sensor,
     latency_ticks: u64,
     retain_unmodeled: bool,
+    single_read_descriptor: bool,
     /// End (exclusive) of the window offsets that retain words when `retain_unmodeled` is set.
     retain_limit: u64,
     /// The last `sensor exposure:` line's content and the lines logged so far.
@@ -921,6 +1038,7 @@ impl Command {
             sensor,
             latency_ticks,
             retain_unmodeled: false,
+            single_read_descriptor: false,
             retain_limit: 0x244,
             exposure_log: (String::new(), 0),
         })
@@ -930,10 +1048,10 @@ impl Command {
     /// timing registers (0x16..0x19) or the live AE APEX words changed, log them as
     /// `sensor exposure: ...` so a run shows which candidate follows the AE.
     fn update_exposure(&mut self, cx: &mut Cx<'_>, registers: &BTreeMap<u16, u8>) {
-        let exposure = exposure_of(registers);
-        if let Ok(mut handle) = self.sensor.4.lock() {
-            *handle = exposure;
-        }
+        let exposure = {
+            let mut state = self.sensor.0.lock().unwrap();
+            self.sensor.program_exposure(&mut state, true)
+        };
         let r = |a: u16| registers.get(&a).copied().unwrap_or(0);
         let hex = |range: std::ops::RangeInclusive<u16>| {
             range
@@ -989,6 +1107,18 @@ impl Command {
     fn reg(&self, o: u64) -> u32 {
         self.state.registers.get(&o).copied().unwrap_or(0)
     }
+    /// Accept the single-read DMA descriptor in addition to the standard family.
+    pub fn with_single_read_descriptor(mut self) -> Self {
+        self.single_read_descriptor = true;
+        self
+    }
+    fn checkpoint_kind(&self) -> &'static str {
+        if self.single_read_descriptor {
+            "imaging-sensor-single-read"
+        } else {
+            self.name()
+        }
+    }
     fn cancel(&mut self) {
         self.state.generation = self.state.generation.wrapping_add(1);
         self.state.pending = None;
@@ -1000,7 +1130,9 @@ impl Command {
             return Err("sensor command submitted while busy".into());
         }
         let format = self.reg(0x208);
-        if format & 0x7fffff00 != 0x10400
+        let single = self.single_read_descriptor && format == 0x30401;
+        if (!single && format & 0x7fffff00 != 0x10400)
+            || (single && (self.reg(0x20c) != 0 || self.reg(0x210) & 7 != 0))
             || self.reg(0x21c) != 0
             || self.reg(0x214) != 0
             || self.reg(0x218) != 8
@@ -1017,6 +1149,9 @@ impl Command {
         let mut packets = Vec::with_capacity(count);
         for bytes in bytes.as_chunks::<8>().0 {
             let packet: [u8; 8] = *bytes;
+            if single && (packet[0] != 0x82 || packet[3..] != [0; 5]) {
+                return Err("unsupported single-read packet".into());
+            }
             if !matches!(packet[0], 0x81 | 0x82) {
                 return Err(format!("unsupported sensor opcode {:02x}", packet[0]));
             }
@@ -1259,10 +1394,10 @@ impl Device for Command {
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
         let sensor = self.sensor.0.lock().unwrap();
-        Checkpoint::encode(self.name(), &(&self.state, &*sensor))
+        Checkpoint::encode(self.checkpoint_kind(), &(&self.state, &*sensor))
     }
     fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
-        let (state, _): (State, SensorState) = saved.decode(self.name())?;
+        let (state, _): (State, SensorState) = saved.decode(self.checkpoint_kind())?;
         if state.pending.is_some() != state.deadline.is_some() {
             return Err("sensor pending/deadline disagree".into());
         }
@@ -1270,16 +1405,29 @@ impl Device for Command {
     }
     fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
-        let (command, sensor): (State, SensorState) = saved.decode(self.name())?;
+        let (command, sensor): (State, SensorState) = saved.decode(self.checkpoint_kind())?;
         self.state = command;
-        *self.sensor.4.lock().unwrap() = exposure_of(&sensor.registers);
+        let mut sensor = sensor;
+        self.sensor.program_exposure(&mut sensor, false);
         *self.sensor.0.lock().unwrap() = sensor;
         Ok(())
     }
     fn save(&self) -> Value {
-        serde_json::json!({"command": self.state, "sensor": *self.sensor.0.lock().unwrap(), "command_latency_ticks": self.latency_ticks})
+        let mut saved = serde_json::json!({"command": self.state, "sensor": *self.sensor.0.lock().unwrap(), "command_latency_ticks": self.latency_ticks});
+        if self.single_read_descriptor {
+            saved["single_read_descriptor"] = Value::Bool(true);
+        }
+        saved
     }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
+        let mode = match value.get("single_read_descriptor") {
+            None => false,
+            Some(Value::Bool(mode)) => *mode,
+            _ => return Err("invalid sensor descriptor option".into()),
+        };
+        if self.single_read_descriptor != mode {
+            return Err("sensor descriptor option differs from checkpoint".into());
+        }
         let state: State = serde_json::from_value(value["command"].clone())
             .map_err(|e| format!("sensor command checkpoint: {e}"))?;
         let sensor = serde_json::from_value(value["sensor"].clone())
@@ -1292,8 +1440,8 @@ impl Device for Command {
             return Err("sensor pending/deadline disagree".into());
         }
         self.state = state;
-        let sensor: SensorState = sensor;
-        *self.sensor.4.lock().unwrap() = exposure_of(&sensor.registers);
+        let mut sensor: SensorState = sensor;
+        self.sensor.program_exposure(&mut sensor, false);
         *self.sensor.0.lock().unwrap() = sensor;
         self.latency_ticks = latency;
         Ok(())
@@ -1310,6 +1458,59 @@ mod tests {
             read: Some(read),
             standby: Some((0, 1)),
         }
+    }
+
+    /// The X-T4 exposure law: a live frame exposes its readout's length less the shutter line,
+    /// at the gain code's analog gain; another readout keeps the reference integration time. A
+    /// shutter line of 0 or 1 once the sensor is programmed is the still read-out, exposed at
+    /// a fixed fraction of the last live frame, and a restore recomputes the same exposure.
+    #[test]
+    fn exposure_law_follows_shutter_gain_and_the_still_readout() {
+        let sensor = Sensor::new(None, Gates::default()).with_exposure_law(ExposureLaw {
+            gain: 0x30,
+            shutter: 0x18,
+            readout: 0x48,
+            readout_lines: vec![(7, 1547), (3, 1701)],
+            reference_lines: 500,
+            programmed: 0x02,
+            still_relative: 0.15,
+        });
+        let program = |writes: &[(u16, u8)], remember: bool| {
+            let mut state = sensor.0.lock().unwrap();
+            for &(register, value) in writes {
+                state.registers.insert(register, value);
+            }
+            let exposure = sensor.program_exposure(&mut state, remember);
+            (exposure, state.still_readout)
+        };
+        // Not programmed yet: a zero shutter line is no still.
+        assert!(!program(&[], true).1);
+        // 1547 - 47 = 1500 lines, three references, at code 2048.
+        let (live, still) = program(
+            &[
+                (0x02, 0x54),
+                (0x03, 0x10),
+                (0x48, 7),
+                (0x18, 47),
+                (0x30, 0),
+                (0x31, 8),
+            ],
+            true,
+        );
+        assert!(!still);
+        assert!((live.seconds / Exposure::REFERENCE.seconds - 3.).abs() < 1e-12);
+        assert!((live.analog_gain - 4095. / 2047.).abs() < 1e-12);
+        assert!((sensor.relative_exposure() - live.relative()).abs() < 1e-12);
+        let (other, _) = program(&[(0x48, 5)], true);
+        assert_eq!(other.seconds, Exposure::REFERENCE.seconds);
+        program(&[(0x48, 7)], true);
+        let (exposure, still) = program(&[(0x18, 1)], true);
+        assert!(still && sensor.still_readout());
+        assert!((exposure.relative() - live.relative() * 0.15).abs() < 1e-12);
+        let mut saved = sensor.0.lock().unwrap().clone();
+        *sensor.exposure().lock().unwrap() = Exposure::default();
+        let restored = sensor.program_exposure(&mut saved, false);
+        assert_eq!(restored, exposure);
     }
 
     /// Three exposures in three buffers (the X-T5 4.31 HDR): a reader finds the picture its
@@ -1867,6 +2068,7 @@ mod tests {
             scene: bars,
             optical_black: (6, 6),
             min_lines: 12,
+            daylight: None,
         });
         let (width, pitch) = (24usize, 0x40usize);
         let mut host = RecordingHost {
@@ -2352,5 +2554,111 @@ mod tests {
             command.write(&mut cx, 0xff948000 + o, 4, 1);
             assert!(cx.is_unmodeled(), "{o:#x} write");
         }
+    }
+}
+
+#[cfg(test)]
+mod single_descriptor_tests {
+    use super::*;
+    use fujimod_emulator_devices::test_host::recording::RecordingHost;
+
+    fn fixture(selected: bool, packet: [u8; 8], format: u32) -> (Command, RecordingHost) {
+        let sensor = Sensor::new(
+            None,
+            Gates {
+                read: Some((0x33, 2)),
+                standby: None,
+            },
+        );
+        let command = Command::new(0x10000, sensor, 13).unwrap();
+        let mut command = if selected {
+            command.with_single_read_descriptor()
+        } else {
+            command
+        };
+        let host = RecordingHost {
+            ram_base: 0x2000,
+            ram: packet.to_vec(),
+            ..Default::default()
+        };
+        for (offset, value) in [(0x208, format), (0x210, 0x2000), (0x218, 8)] {
+            command.state.registers.insert(offset, value);
+        }
+        (command, host)
+    }
+    fn submit(command: &mut Command, host: &mut RecordingHost) -> Result<(), String> {
+        command.submit(&mut Cx::new(host, 0, 0, 0))
+    }
+    #[test]
+    fn selected_descriptor_keeps_gate_data_and_deadline() {
+        for (gate_open, data) in [(false, 0x46), (true, 0x46), (true, 0xa7)] {
+            let (mut command, mut host) = fixture(true, [0x82, 0, 0x12, 0, 0, 0, 0, 0], 0x30401);
+            {
+                let mut sensor = command.sensor.0.lock().unwrap();
+                sensor.registers.insert(0x33, if gate_open { 2 } else { 0 });
+                sensor.registers.insert(0x12, data);
+            }
+            submit(&mut command, &mut host).unwrap();
+            assert_eq!(command.next_deadline(0), Some(13));
+            host.now = 12;
+            let before = command.save();
+            command.advance(&mut Cx::new(&mut host, 0, 0, 0));
+            assert_eq!(command.save(), before);
+            host.now = 13;
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            command.advance(&mut cx);
+            assert_eq!(cx.refusal().is_none(), gate_open);
+            if gate_open {
+                assert_eq!(command.read(&mut cx, 0x10240, 4), u64::from(data) << 16);
+            }
+        }
+    }
+    #[test]
+    fn descriptor_and_packet_controls_preserve_standard_family() {
+        let valid = [0x82, 0, 0x12, 0, 0, 0, 0, 0];
+        let (mut default, mut host) = fixture(false, valid, 0x30401);
+        assert!(submit(&mut default, &mut host).is_err());
+        for format in [0x10401, 0x30401] {
+            let (mut command, mut host) = fixture(true, valid, format);
+            assert!(submit(&mut command, &mut host).is_ok());
+        }
+        for packet in [
+            [0x81, 0, 0x12, 0, 0, 0, 0, 0],
+            [0x82, 0, 0x12, 1, 0, 0, 0, 0],
+        ] {
+            let (mut command, mut host) = fixture(true, packet, 0x30401);
+            assert!(submit(&mut command, &mut host).is_err());
+            assert_eq!(command.next_deadline(0), None);
+        }
+        for (offset, value) in [
+            (0x20c, 1),
+            (0x210, 0x2001),
+            (0x218, 16),
+            (0x214, 1),
+            (0x21c, 1),
+            (0x208, 0x30402),
+        ] {
+            let (mut command, mut host) = fixture(true, valid, 0x30401);
+            command.state.registers.insert(offset, value);
+            assert!(
+                submit(&mut command, &mut host).is_err(),
+                "offset {offset:#x}"
+            );
+        }
+    }
+    #[test]
+    fn checkpoint_options_are_bound_and_default_encoding_stays_omitted() {
+        let packet = [0x82, 0, 0x12, 0, 0, 0, 0, 0];
+        let (mut plain, _) = fixture(false, packet, 0x10401);
+        let (mut selected, _) = fixture(true, packet, 0x30401);
+        let p = plain.checkpoint().unwrap();
+        let s = selected.checkpoint().unwrap();
+        assert!(plain.save().get("single_read_descriptor").is_none());
+        assert!(plain.restore_checkpoint(&s).is_err());
+        assert!(selected.restore_checkpoint(&p).is_err());
+        assert!(plain.restore(&selected.save()).is_err());
+        assert!(selected.restore(&plain.save()).is_err());
+        plain.restore_checkpoint(&p).unwrap();
+        selected.restore_checkpoint(&s).unwrap();
     }
 }

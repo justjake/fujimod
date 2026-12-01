@@ -48,8 +48,49 @@ pub fn framework_instruction(word: u32) -> bool {
         || matches!(body, 0x0320_f002..=0x0320_f004)
 }
 
+/// MRC p15,4,Rt,c15,c0,0 (CBAR) into a core register, any condition.
+pub fn cbar_read(word: u32) -> bool {
+    word & 0x0fff_0fff == 0x0e9f_0f10 && (word >> 12) & 15 != 15
+}
+
 /// ARM-state CLREX instruction.
 pub const CLREX: u32 = 0xf57f_f01f;
+
+/// ARM-state SEV, condition always.
+pub const SEV: u32 = 0xe320_f004;
+
+/// What one processor's SEVs did during a board run. While the board says no
+/// processor waits for an event, an SEV only latches every processor's event
+/// register, which nothing reads before the run returns: a backend may then
+/// complete it as an ordinary instruction and note it here instead of
+/// stopping before it. The board latches the registers when the run returns.
+#[derive(Debug, Default)]
+pub struct SendEvents {
+    quiet: std::sync::atomic::AtomicBool,
+    sent: std::sync::atomic::AtomicBool,
+}
+impl SendEvents {
+    /// Before a run: whether its SEVs may complete without the board.
+    pub fn allow(&self, quiet: bool) {
+        self.quiet
+            .store(quiet, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// A backend completes an SEV here; false: it must stop before it.
+    pub fn complete(&self) -> bool {
+        let quiet = self.quiet.load(std::sync::atomic::Ordering::Relaxed);
+        if quiet {
+            self.sent.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        quiet
+    }
+    /// After a run: whether it completed an SEV. No SEV completes until the
+    /// board allows it again.
+    pub fn take(&self) -> bool {
+        self.quiet
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.sent.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+}
 
 /// ARM-state LDREX/STREX (any width) and CLREX.
 pub fn exclusive_instruction(word: u32) -> bool {
@@ -278,6 +319,19 @@ pub fn enter_disabled_vfp(cpu: &dyn Cpu) -> Result<bool, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn send_events_complete_only_while_the_board_allows_them() {
+        let events = SendEvents::default();
+        assert!(!events.complete());
+        assert!(!events.take());
+        events.allow(true);
+        assert!(events.complete() && events.complete());
+        assert!(events.take());
+        // Taking ends the allowance until the next run.
+        assert!(!events.complete());
+        assert!(!events.take());
+        assert!(framework_instruction(SEV));
+    }
     #[test]
     fn framework_instructions_match_the_board_profile() {
         for word in [

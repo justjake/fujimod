@@ -276,6 +276,38 @@ impl Library {
                 0,
             )
         })?;
+        if model == Model::CortexA7 {
+            // Cortex-A7 MPCore TRM DDI0464F Table 4-3: SCR, NSACR, ACTLR,
+            // and CPACR reset to zero. Unicorn's compatibility setup starts
+            // in Non-secure state, so restore the architectural Secure reset
+            // state explicitly. Leave other CPU models alone.
+            core.coprocessor(
+                arm::Coprocessor {
+                    cp: 15,
+                    opc1: 0,
+                    crn: 1,
+                    crm: 1,
+                    opc2: 0,
+                    secure: 1,
+                    wide: false,
+                },
+                Some(0),
+            )?;
+            for opc2 in [1, 2] {
+                core.coprocessor(
+                    arm::Coprocessor {
+                        cp: 15,
+                        opc1: 0,
+                        crn: 1,
+                        crm: 0,
+                        opc2,
+                        secure: 0,
+                        wide: false,
+                    },
+                    Some(0),
+                )?;
+            }
+        }
         Ok(core)
     }
 }
@@ -3440,13 +3472,14 @@ mod tests {
             .unwrap();
         cpu.write_memory(0x1ffffe, &[1, 2]).unwrap();
         cpu.write_memory(0, &[3, 4]).unwrap();
+        // The Secure bank: a Cortex-A7 resets Secure (SCR.NS clear).
         let cp = |crn| arm::Coprocessor {
             cp: 15,
             opc1: 0,
             crn,
             crm: 0,
             opc2: 0,
-            secure: 0,
+            secure: 1,
             wide: false,
         };
         cpu.coprocessor(cp(2), Some(0x4000)).unwrap(); // TTBR0

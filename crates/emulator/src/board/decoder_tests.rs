@@ -468,26 +468,29 @@ fn a7_remap_keeps_unrelated_mmu_translation_until_guest_disables_the_mmu() {
         b.write_physical(0x80004000 + index * 4, &entry.to_le_bytes())
             .unwrap();
     }
-    let cp = |crn, crm, opc2| arm::Coprocessor {
-        cp: 15,
-        opc1: 0,
-        crn,
-        crm,
-        opc2,
-        secure: 0,
-        wide: false,
-    };
     let cpu = b.cpu(0).unwrap();
-    cpu.coprocessor(cp(2, 0, 0), Some(0x4000)).unwrap();
-    cpu.coprocessor(cp(3, 0, 0), Some(3)).unwrap();
-    let sctlr = cpu.coprocessor(cp(1, 0, 0), None).unwrap();
-    cpu.coprocessor(cp(1, 0, 0), Some(sctlr | 1)).unwrap();
+    // The bank the core uses: a Cortex-A7 resets Secure.
+    let [ttbr0, dacr, sctlr] = [(2, 0, 0), (3, 0, 0), (1, 0, 0)].map(|(crn, crm, opc2)| {
+        super::armv7a::banked(
+            cpu,
+            arm::Coprocessor {
+                cp: 15,
+                opc1: 0,
+                crn,
+                crm,
+                opc2,
+                secure: 0,
+                wide: false,
+            },
+        )
+    });
+    cpu.coprocessor(ttbr0, Some(0x4000)).unwrap();
+    cpu.coprocessor(dacr, Some(3)).unwrap();
+    let control = cpu.coprocessor(sctlr, None).unwrap();
+    cpu.coprocessor(sctlr, Some(control | 1)).unwrap();
     b.run_for_instructions(100, 1).unwrap();
     assert_eq!(b.state()["memory_decoders"]["choices"], json!([1]));
     assert_eq!(b.read_register(0, arm::CORE[2]).unwrap(), 42);
-    assert_eq!(
-        b.cpu(0).unwrap().coprocessor(cp(1, 0, 0), None).unwrap() & 1,
-        0
-    );
+    assert_eq!(b.cpu(0).unwrap().coprocessor(sctlr, None).unwrap() & 1, 0);
     assert_eq!(word(&b, 0, 0x4000), 0);
 }

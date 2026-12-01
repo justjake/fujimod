@@ -107,6 +107,10 @@ struct Execution {
     board_mpidr: Cell<bool>,
     owner_interrupts: Cell<bool>,
     owner_aborts: Cell<bool>,
+    // The owner's CBAR, answered here (`Cpu::set_armv7a_configuration_base`).
+    configuration_base: Cell<Option<u32>>,
+    // SEVs the owner lets the engine complete (`armv7a::SendEvents`).
+    send_events: RefCell<Option<std::sync::Arc<armv7a::SendEvents>>>,
     // Newest entered instruction addresses, oldest first, while an owner
     // keeps an entry trace (`Core::set_entry_trace`).
     trace: RefCell<Option<EntryTrace>>,
@@ -245,6 +249,8 @@ impl Core {
             board_mpidr: Cell::new(false),
             owner_interrupts: Cell::new(false),
             owner_aborts: Cell::new(false),
+            configuration_base: Cell::new(None),
+            send_events: RefCell::new(None),
             trace: RefCell::new(None),
         });
         let owner: Rc<dyn CodeOwner> = e.clone();
@@ -1139,6 +1145,8 @@ impl Execution {
             } else if self.framework(word)
                 && !self.read_fast_counter(word)?
                 && !self.access_interrupt_register(address, word)?
+                && !self.complete_send_event(word)
+                && !self.read_configuration_base(word)?
             {
                 self.count.set(self.count.get() - 1);
                 self.exit.set(Some(Exit::BeforeInstruction(word)));
@@ -1230,6 +1238,32 @@ impl Execution {
             self.cpu.stop()?;
         }
         Ok(true)
+    }
+    /// An unconditional ARM-state CBAR read the owner wired: the replaced
+    /// instruction retires here with the owner's answer.
+    fn read_configuration_base(&self, word: u32) -> Result<bool, String> {
+        let Some(base) = self.configuration_base.get() else {
+            return Ok(false);
+        };
+        if !self.a32 || word >> 28 != 14 || !armv7a::cbar_read(word) {
+            return Ok(false);
+        }
+        self.cpu.write_register(
+            arm::CORE[((word >> 12) & 15) as usize],
+            &u64::from(base).to_le_bytes(),
+        )?;
+        Ok(true)
+    }
+    /// An ARM-state SEV the owner lets the engine complete: the replaced
+    /// instruction retires here, its event registers latched by the owner.
+    fn complete_send_event(&self, word: u32) -> bool {
+        self.a32
+            && word == armv7a::SEV
+            && self
+                .send_events
+                .borrow()
+                .as_ref()
+                .is_some_and(|events| events.complete())
     }
     fn read_fast_counter(&self, word: u32) -> Result<bool, String> {
         let (Some(counters), Some(clock)) = (self.fast_counters.get(), self.clock.get()) else {

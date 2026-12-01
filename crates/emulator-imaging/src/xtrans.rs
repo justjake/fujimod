@@ -81,6 +81,17 @@ impl Response {
     pub fn xt5(exposure: f64) -> Self {
         Self {
             colour_gain: XT5_COLOUR_GAIN,
+            ..Self::daylight([302, 647, 460], exposure)
+        }
+    }
+    /// A sensor whose daylight white balance is `levels` (green, red, blue, as a RAF's
+    /// WB_GRBLevelsStandard daylight entry), at `exposure` (relative to the reference): its
+    /// colour gains are the reciprocals of the multipliers over green, the X-T5 model's law for
+    /// another body (X-T4: 302 617 486).
+    pub fn daylight(levels: [u16; 3], exposure: f64) -> Self {
+        let [g, r, b] = levels.map(f64::from);
+        Self {
+            colour_gain: [g / r, 1., g / b],
             exposure: if exposure.is_finite() && exposure > 0. {
                 exposure
             } else {

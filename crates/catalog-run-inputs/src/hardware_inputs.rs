@@ -968,6 +968,12 @@ pub struct Rtc {
     pub ticks_per_second: u64,
     /// Declared valid mask.
     pub valid_mask: u64,
+    /// Allow reading the staged seconds halves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stage_readback: bool,
+    /// Allow a repeated retained commit when no retained words were rewritten.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub idempotent_retained_commit: bool,
 }
 
 /// Declared power checksum registers facts.
@@ -1478,6 +1484,56 @@ pub struct Xp4StillDevelop {
     /// reads back from a RAF file (RAW CONVERSION); absent, such bands refuse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_site: Option<[u8; 2]>,
+    /// The sensor's daylight white balance (green, red, blue levels, as the
+    /// body's RAF WB_GRBLevelsStandard daylight entry); absent, the X-T5
+    /// sensor model's colour response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor_daylight: Option<[u16; 3]>,
+    /// Samples each colour statistics cell sums (split 2 : 5 : 2 over the
+    /// red, green and blue X-Trans sites), as the firmware counts them when it
+    /// subtracts the pedestal; absent, the statistics model's own count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statistics_cell_samples: Option<u32>,
+    /// Samples each colour statistics cell sums while the sensor reads out
+    /// the still picture (the shutter line of `sensor_exposure` is 0 or 1);
+    /// absent, `statistics_cell_samples`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still_statistics_cell_samples: Option<u32>,
+    /// How the sensor's registers set the exposure the read-out and the
+    /// metering statistics see; absent, the X-T5 gain-only law.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor_exposure: Option<Xp4SensorExposure>,
+    /// Level per sample of the optical-black statistics blocks the input
+    /// buffer writes at every frame (the firmware measures the still
+    /// read-out's black from them); absent, none are written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optical_black_level: Option<u32>,
+}
+
+/// How a still develop's sensor registers set its exposure: a frame of a
+/// known readout exposes its length less the shutter line, at the analog gain
+/// 4095 / (4095 - code); a frame whose shutter line is 0 or 1 is the still
+/// read-out, which the mechanical shutter times.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4SensorExposure"))]
+pub struct Xp4SensorExposure {
+    /// Register of the 12-bit gain code's bits 7..0 (the next holds bits 11..8).
+    pub gain_register: u16,
+    /// Register of the shutter line's low byte (the next holds the high byte).
+    pub shutter_register: u16,
+    /// Register whose value selects the readout.
+    pub readout_register: u16,
+    /// Frame length in lines of each known readout: [readout value, lines].
+    pub readout_lines: Vec<[u32; 2]>,
+    /// Exposed lines that integrate as long as the reference exposure.
+    pub reference_lines: u32,
+    /// Register the firmware writes when it programs the sensor; before it
+    /// has, a zero shutter line isn't a still read-out.
+    pub programmed_register: u16,
+    /// The still read-out's exposure in thousandths of the last live frame's.
+    pub still_permille: u32,
 }
 
 impl Xp4StillDevelop {
@@ -1491,6 +1547,27 @@ impl Xp4StillDevelop {
             .is_some_and(|site| site.iter().any(|&v| v >= 6))
         {
             return Err("XP4 still develop file site must lie in the 6 x 6 X-Trans tile".into());
+        }
+        if self.sensor_daylight.is_some_and(|l| l.contains(&0))
+            || self.statistics_cell_samples.is_some_and(|n| n < 9)
+        {
+            return Err("XP4 still develop sensor levels and cell samples must be positive".into());
+        }
+        if self.still_statistics_cell_samples.is_some_and(|n| n < 9)
+            || self.optical_black_level == Some(0)
+        {
+            return Err("XP4 still develop still cells and optical black must be positive".into());
+        }
+        if let Some(law) = &self.sensor_exposure
+            && (law.readout_lines.is_empty()
+                || law
+                    .readout_lines
+                    .iter()
+                    .any(|&[mode, lines]| mode > 0xff || lines == 0)
+                || law.reference_lines == 0
+                || law.still_permille == 0)
+        {
+            return Err("XP4 sensor exposure needs readouts of 8-bit values and positive lines, reference lines and still exposure".into());
         }
         Ok(())
     }
@@ -1682,5 +1759,29 @@ mod tests {
         let mut unexplained = linked(vec![1]);
         unexplained.basis = " ".into();
         assert!(unexplained.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod rtc_tests {
+    use super::Rtc;
+    use serde_json::json;
+
+    #[test]
+    fn rtc_options_default_off_and_round_trip_when_enabled() {
+        let base = json!({"control":100, "read_low":101, "read_high":102,
+            "stage_low":103, "stage_high":104, "commit_value":514,
+            "valid_mask":2, "retained_valid_mask":1,
+            "strobe":{"mask":512, "set_through_ticks":2, "clear_from_ticks":5},
+            "initial_control":0, "initial_seconds":0, "ticks_per_second":10});
+        let rtc: Rtc = serde_json::from_value(base.clone()).unwrap();
+        assert!(!rtc.stage_readback && !rtc.idempotent_retained_commit);
+        assert_eq!(serde_json::to_value(&rtc).unwrap(), base);
+        let mut enabled = base;
+        enabled["stage_readback"] = true.into();
+        enabled["idempotent_retained_commit"] = true.into();
+        let rtc: Rtc = serde_json::from_value(enabled.clone()).unwrap();
+        assert!(rtc.stage_readback && rtc.idempotent_retained_commit);
+        assert_eq!(serde_json::to_value(rtc).unwrap(), enabled);
     }
 }

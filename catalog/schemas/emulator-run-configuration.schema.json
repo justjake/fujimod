@@ -2689,6 +2689,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "idempotent_retained_commit": {
+          "description": "Allow a repeated retained commit when no retained words were rewritten.",
+          "type": "boolean"
+        },
         "initial_control": {
           "description": "Declared initial control.",
           "format": "uint64",
@@ -2730,6 +2734,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "stage_readback": {
+          "description": "Allow reading the staged seconds halves.",
+          "type": "boolean"
         },
         "strobe": {
           "$ref": "#/$defs/ResetStrobe",
@@ -3788,6 +3796,76 @@
       ],
       "type": "object"
     },
+    "ResetXp4SensorExposure": {
+      "additionalProperties": false,
+      "description": "How a still develop's sensor registers set its exposure: a frame of a\nknown readout exposes its length less the shutter line, at the analog gain\n4095 / (4095 - code); a frame whose shutter line is 0 or 1 is the still\nread-out, which the mechanical shutter times.",
+      "properties": {
+        "gain_register": {
+          "description": "Register of the 12-bit gain code's bits 7..0 (the next holds bits 11..8).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "programmed_register": {
+          "description": "Register the firmware writes when it programs the sensor; before it\nhas, a zero shutter line isn't a still read-out.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "readout_lines": {
+          "description": "Frame length in lines of each known readout: [readout value, lines].",
+          "items": {
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "readout_register": {
+          "description": "Register whose value selects the readout.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reference_lines": {
+          "description": "Exposed lines that integrate as long as the reference exposure.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shutter_register": {
+          "description": "Register of the shutter line's low byte (the next holds the high byte).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "still_permille": {
+          "description": "The still read-out's exposure in thousandths of the last live frame's.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "gain_register",
+        "shutter_register",
+        "readout_register",
+        "readout_lines",
+        "reference_lines",
+        "programmed_register",
+        "still_permille"
+      ],
+      "type": "object"
+    },
     "ResetXp4StillDevelop": {
       "additionalProperties": false,
       "description": "The XP4 still develop from the sensor: a full-height sensor RAW DMA\nframe is the still picture, written from the host scene, and RECC\ndevelops its bands from the picture it recorded through the colour pages\nthe firmware programs (film simulations among them). Read by the board\noptions `imaging_still_scene` and the RECC and RESZ `still_engines` rows,\nonly when the host selects the modelled still data path\n(`XT5_STILL_PATH=real`).",
@@ -3827,6 +3905,59 @@
           "maxItems": 2,
           "minItems": 2,
           "type": "array"
+        },
+        "optical_black_level": {
+          "description": "Level per sample of the optical-black statistics blocks the input\nbuffer writes at every frame (the firmware measures the still\nread-out's black from them); absent, none are written.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sensor_daylight": {
+          "description": "The sensor's daylight white balance (green, red, blue levels, as the\nbody's RAF WB_GRBLevelsStandard daylight entry); absent, the X-T5\nsensor model's colour response.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sensor_exposure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4SensorExposure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the sensor's registers set the exposure the read-out and the\nmetering statistics see; absent, the X-T5 gain-only law."
+        },
+        "statistics_cell_samples": {
+          "description": "Samples each colour statistics cell sums (split 2 : 5 : 2 over the\nred, green and blue X-Trans sites), as the firmware counts them when it\nsubtracts the pedestal; absent, the statistics model's own count.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "still_statistics_cell_samples": {
+          "description": "Samples each colour statistics cell sums while the sensor reads out\nthe still picture (the shutter line of `sensor_exposure` is 0 or 1);\nabsent, `statistics_cell_samples`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

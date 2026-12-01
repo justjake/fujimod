@@ -188,11 +188,114 @@ pub(super) fn coverage(
 
 pub(super) fn coverage_image(input: &CoverageInput) -> Vec<u32> {
     let [_, _, y0, y1] = input.bounds;
+    if let Some(radius) = input.stroke_radius
+        && input.samples != 0
+    {
+        return stroke_rows(input, radius, y0, y1);
+    }
     let mut output = Vec::with_capacity(input.output_len().unwrap_or(0));
     for y in y0..y1 {
         output.extend(coverage_row(input, y));
     }
     output
+}
+
+/// Stroke coverage of rows `first..end` inside the bounds. A sample farther
+/// than the radius from an edge's widened extent is farther than the radius
+/// from the edge, so each edge tests only the sample rows and columns inside
+/// that extent.
+fn stroke_rows(input: &CoverageInput, radius: i32, first: usize, end: usize) -> Vec<u32> {
+    let [x0, x1, _, _] = input.bounds;
+    let samples = input.samples;
+    let samples_per_pixel = samples as usize;
+    let width = x1.saturating_sub(x0);
+    let sample_columns = width * samples_per_pixel;
+    let sample_rows = end.saturating_sub(first) * samples_per_pixel;
+    // Sample coordinates rise with the column and row index.
+    let column_x = |column: usize| {
+        sample_grid(
+            x0 + column / samples_per_pixel,
+            (column % samples_per_pixel) as u32,
+            samples,
+        )
+    };
+    let row_y = |row: usize| {
+        sample_grid(
+            first + row / samples_per_pixel,
+            (row % samples_per_pixel) as u32,
+            samples,
+        )
+    };
+    let at_or_after = |count: usize, value: i64, coordinate: &dyn Fn(usize) -> i64| {
+        let (mut low, mut high) = (0, count);
+        while low < high {
+            let middle = (low + high) / 2;
+            if coordinate(middle) < value {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        low
+    };
+    // Each edge's sample-row and sample-column spans, bucketed by row.
+    let mut spans = Vec::new();
+    let mut row_counts = vec![0usize; sample_rows + 1];
+    for edge in &input.edges {
+        let widened = i64::from(radius);
+        let left = i64::from(edge[0].min(edge[2])) - widened;
+        let right = i64::from(edge[0].max(edge[2])) + widened;
+        let top = i64::from(edge[1].min(edge[3])) - widened;
+        let bottom = i64::from(edge[1].max(edge[3])) + widened;
+        let rows =
+            at_or_after(sample_rows, top, &row_y)..at_or_after(sample_rows, bottom + 1, &row_y);
+        let columns = at_or_after(sample_columns, left, &column_x)
+            ..at_or_after(sample_columns, right + 1, &column_x);
+        if rows.is_empty() || columns.is_empty() {
+            continue;
+        }
+        for row in rows.clone() {
+            row_counts[row + 1] += 1;
+        }
+        spans.push((rows, columns, *edge));
+    }
+    for row in 0..sample_rows {
+        row_counts[row + 1] += row_counts[row];
+    }
+    let mut next = row_counts.clone();
+    let mut by_row = vec![0usize; row_counts[sample_rows]];
+    for (index, (rows, _, _)) in spans.iter().enumerate() {
+        for row in rows.clone() {
+            by_row[next[row]] = index;
+            next[row] += 1;
+        }
+    }
+    let mut out = vec![0; end.saturating_sub(first) * width];
+    let mut covered = vec![false; sample_columns];
+    for row in 0..sample_rows {
+        let py = row_y(row);
+        covered.fill(false);
+        for &index in &by_row[row_counts[row]..row_counts[row + 1]] {
+            let (_, columns, edge) = &spans[index];
+            for column in columns.clone() {
+                if !covered[column]
+                    && stroke_covers(
+                        [column_x(column), py],
+                        [edge[0], edge[1]],
+                        [edge[2], edge[3]],
+                        radius,
+                    )
+                {
+                    covered[column] = true;
+                }
+            }
+        }
+        let pixels = &mut out[row / samples_per_pixel * width..][..width];
+        for (column, covered) in covered.iter().enumerate() {
+            pixels[column / samples_per_pixel] += u32::from(*covered);
+        }
+    }
+    out
 }
 
 pub(super) fn coverage_row(input: &CoverageInput, y: usize) -> Vec<u32> {
@@ -207,26 +310,7 @@ pub(super) fn coverage_row(input: &CoverageInput, y: usize) -> Vec<u32> {
     }
 
     if let Some(radius) = input.stroke_radius {
-        for sy in 0..samples {
-            let py = sample_grid(y, sy, samples);
-            let row_edges: Vec<_> = input
-                .edges
-                .iter()
-                .filter(|edge| {
-                    py >= i64::from(edge[1].min(edge[3])) - i64::from(radius)
-                        && py <= i64::from(edge[1].max(edge[3])) + i64::from(radius)
-                })
-                .collect();
-            for (n, covered) in out.iter_mut().enumerate() {
-                for sx in 0..samples {
-                    let point = [sample_grid(x0 + n, sx, samples), py];
-                    *covered += u32::from(row_edges.iter().any(|edge| {
-                        stroke_covers(point, [edge[0], edge[1]], [edge[2], edge[3]], radius)
-                    }));
-                }
-            }
-        }
-        return out;
+        return stroke_rows(input, radius, y, y + 1);
     }
 
     // The supported fill grids have evenly spaced sample centers.
