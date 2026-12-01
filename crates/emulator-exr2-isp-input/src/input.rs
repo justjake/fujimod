@@ -676,18 +676,13 @@ impl ImageInput {
     fn start_gated_frame(&mut self, before: [bool; 2], cx: &mut Cx<'_>) -> Result<(), String> {
         let after = self.clock_gates();
         let opened: Vec<usize> = (0..2).filter(|&i| after[i] && !before[i]).collect();
-        if opened.is_empty()
-            || !self.uses_sensor_clock()
-            || !self
-                .options
-                .clock
-                .as_ref()
-                .is_some_and(|c| c.gate_start_edges)
-            || self.wiring.sensor.as_ref().is_none_or(|s| s.syncing())
-        {
+        if opened.is_empty() || !self.uses_sensor_clock() || !self.gate_start_edges() {
             return Ok(());
         }
         let now = cx.now();
+        if self.wiring.sensor.as_ref().is_none_or(|s| s.syncing()) {
+            return self.arm_comparators(now);
+        }
         let index = {
             let edges = self
                 .wiring
@@ -707,6 +702,12 @@ impl ImageInput {
             self.state.sensor_due = Some(due(now, period)?);
         }
         self.arm_comparators(now)
+    }
+    fn gate_start_edges(&self) -> bool {
+        self.options
+            .clock
+            .as_ref()
+            .is_some_and(|c| c.gate_start_edges)
     }
     fn publish_grid(&self) -> Result<(), String> {
         if let Some(grid) = &self.wiring.statistics_grid {
@@ -981,7 +982,12 @@ impl ImageInput {
             )?);
             let idle = self.state.dma.deadline().is_none();
             let latched = self.frame(cx)?;
-            self.arm_comparators(old)?;
+            // X-E2S cards 49, 62 and 63: a restarted comparator fired at its
+            // point after the next source selection (0.2 ms after it at line
+            // 0), never in the free-running frames between.
+            if !self.gate_start_edges() {
+                self.arm_comparators(old)?;
+            }
             if latched && self.uses_sensor_clock() {
                 let sensor = self.wiring.sensor.as_ref().unwrap();
                 let at_readout_end = sensor.edge_at_raw_readout_end();
