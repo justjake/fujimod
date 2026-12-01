@@ -217,8 +217,18 @@ pub struct Definition {
     pub io_group_base: Option<u64>,
     #[serde(default)]
     pub decompressor: Option<(u64, u32)>,
+    /// Base, pixel-clock ticks, the two phase interrupts, then the picture,
+    /// video and overlay plane layouts.
     #[serde(default)]
-    pub lcdc: Vec<(u64, u64, u32, u32, Option<String>, Option<String>)>,
+    pub lcdc: Vec<(
+        u64,
+        u64,
+        u32,
+        u32,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )>,
     #[serde(default)]
     pub dmp: Option<(u64, u32)>,
     #[serde(default)]

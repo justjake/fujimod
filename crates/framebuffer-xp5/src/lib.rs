@@ -250,6 +250,7 @@ impl Decoder<'_> {
                 work_height: wh,
                 order,
                 alpha: Alpha::Straight,
+                plane_alpha: 255,
             });
         }
         for n in 0..2 {
@@ -371,6 +372,7 @@ impl Decoder<'_> {
                 work_height: wh,
                 order,
                 alpha,
+                plane_alpha: 255,
             });
         }
         Ok((planes, messages))
