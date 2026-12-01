@@ -3461,6 +3461,10 @@ impl Cpu for Core {
                 return Ok(Exit::Stopped);
             }
             if let Some(error) = self.shared.fault.take() {
+                // The memory callback runs after Dynarmic has entered this
+                // instruction. Preserve its tick even though the access
+                // aborts the step and returns an error.
+                self.last_progress.set(self.last_progress.get() + executed);
                 return Err(error);
             }
             self.last_progress.set(self.last_progress.get() + executed);
@@ -5356,6 +5360,60 @@ mod tests {
         assert_eq!(cpu.instruction_progress(), Some(2));
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, 5);
         assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } >> 28, 6);
+    }
+
+    #[test]
+    fn faulting_single_step_read_counts_once_without_retry() {
+        unsafe fn record_unmapped_read(
+            fault: Fault,
+            address: u64,
+            size: i32,
+            _: i64,
+            data: *mut c_void,
+        ) -> bool {
+            assert_eq!(fault, Fault::ReadUnmapped);
+            assert_eq!(address, 0x4000);
+            assert_eq!(size, 4);
+            let calls = unsafe { &*data.cast::<Cell<u32>>() };
+            calls.set(calls.get() + 1);
+            false
+        }
+
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        cpu.write_memory(0x1000, &0xe591_0000u32.to_le_bytes())
+            .unwrap(); // ldr r0, [r1]
+        cpu.write_memory(0x1004, &0xe282_2001u32.to_le_bytes())
+            .unwrap(); // add r2, r2, #1
+        cpu.write_register(arm::CORE[1], &0x4000u32.to_le_bytes())
+            .unwrap();
+        let calls = Cell::new(0);
+        let hook = unsafe {
+            cpu.install_hook(Hook::Fault {
+                callback: record_unmapped_read,
+                data: (&calls as *const Cell<u32>).cast_mut().cast(),
+            })
+        }
+        .unwrap();
+
+        let result = cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(1),
+        });
+
+        assert!(matches!(
+            result,
+            Err(ExecutionError::Memory {
+                fault: Fault::ReadUnmapped,
+                ..
+            })
+        ));
+        assert_eq!(calls.get(), 1);
+        assert_eq!(cpu.instruction_progress(), Some(1));
+        assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) }, 0);
+        cpu.remove_hook(hook).unwrap();
     }
 
     #[test]
