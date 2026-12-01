@@ -1,5 +1,6 @@
 //! Code tracking by host backing address, shared by CPU backends.
 
+use crate::RunExitSignal;
 use std::ptr;
 use std::sync::{
     Arc, Weak,
@@ -79,6 +80,7 @@ impl<T> Drop for List<T> {
 
 struct WatchedPage {
     address: usize,
+    native_watch_published: AtomicBool,
     /// One bit per backing word, with an exact byte mask and byte values in
     /// each marked word. Publishing a mask and its values is one atomic update.
     watched: [AtomicU64; PAGE / WORD / 64],
@@ -136,6 +138,7 @@ struct Queue {
     next: AtomicUsize,
     pending: AtomicBool,
     overflow: AtomicBool,
+    exit: Option<Arc<RunExitSignal>>,
 }
 
 impl Queue {
@@ -150,7 +153,13 @@ impl Queue {
         } else {
             self.overflow.store(true, Release);
         }
-        self.pending.store(true, Release);
+        if let Some(exit) = &self.exit {
+            if !self.pending.swap(true, Release) {
+                exit.request();
+            }
+        } else {
+            self.pending.store(true, Release);
+        }
     }
 }
 
@@ -188,6 +197,7 @@ impl Invalidations {
 struct WatchedPages {
     pages: Box<[List<WatchedPage>]>,
     watch_revision: AtomicU64,
+    native_writes: AtomicBool,
     subscribers: List<Weak<Queue>>,
 }
 
@@ -196,6 +206,7 @@ impl Default for WatchedPages {
         Self {
             pages: (0..BUCKETS).map(|_| List::default()).collect(),
             watch_revision: AtomicU64::new(0),
+            native_writes: AtomicBool::new(false),
             subscribers: List::default(),
         }
     }
@@ -208,12 +219,17 @@ pub struct CodeTracker(Arc<WatchedPages>);
 
 impl CodeTracker {
     pub fn subscribe(&self) -> Invalidations {
+        self.subscribe_with_exit(None)
+    }
+
+    pub fn subscribe_with_exit(&self, exit: Option<Arc<RunExitSignal>>) -> Invalidations {
         let queue = Arc::new(Queue {
             slots: (0..QUEUE_SIZE).map(|_| AtomicUsize::new(0)).collect(),
             ready: [const { AtomicU64::new(0) }; QUEUE_SIZE / 64],
             next: AtomicUsize::new(0),
             pending: AtomicBool::new(false),
             overflow: AtomicBool::new(false),
+            exit,
         });
         self.0.subscribers.insert(Arc::downgrade(&queue), |_| false);
         Invalidations(queue)
@@ -232,33 +248,62 @@ impl CodeTracker {
     }
 
     /// Record the bytes used by a translation. Return the new watch revision
-    /// if any backing page in the span was first registered by this call.
+    /// if this call publishes any backing page to native writers.
     pub fn watch_bytes(&self, pointer: *const u8, bytes: &[u8]) -> Option<u64> {
         let start = pointer.addr();
-        let mut added = false;
+        let mut revision = None;
         for (page, first, end) in spans(start, bytes.len()) {
-            let (watched, new) = if let Some(watched) = self.page(page) {
-                (watched, false)
+            let watched = if let Some(watched) = self.page(page) {
+                watched
             } else {
-                self.bucket(page).insert(
-                    WatchedPage {
-                        address: page,
-                        watched: [const { AtomicU64::new(0) }; PAGE / WORD / 64],
-                        words: [const { AtomicU64::new(0) }; PAGE / WORD],
-                    },
-                    |p| p.address == page,
-                )
+                self.bucket(page)
+                    .insert(
+                        WatchedPage {
+                            address: page,
+                            native_watch_published: AtomicBool::new(false),
+                            watched: [const { AtomicU64::new(0) }; PAGE / WORD / 64],
+                            words: [const { AtomicU64::new(0) }; PAGE / WORD],
+                        },
+                        |p| p.address == page,
+                    )
+                    .0
             };
             let offset = page + first - start;
             watched.watch(first, &bytes[offset..offset + end - first]);
-            added |= new;
+            // An overlapping registration must also publish the revision
+            // before returning, even if the thread that inserted the page
+            // has not reached this point yet.
+            if !watched.native_watch_published.load(Acquire) {
+                revision = Some(self.0.watch_revision.fetch_add(1, Release).wrapping_add(1));
+                watched.native_watch_published.store(true, Release);
+            }
         }
-        added.then(|| self.0.watch_revision.fetch_add(1, Release).wrapping_add(1))
+        revision
     }
 
     /// Changes when a previously unwatched page is registered.
     pub fn watch_revision(&self) -> u64 {
         self.0.watch_revision.load(Acquire)
+    }
+
+    /// The revision word for generated code. It remains live while this
+    /// tracker is held, and readers must use an atomic acquire load.
+    pub fn watch_revision_word(&self) -> *const AtomicU64 {
+        &self.0.watch_revision
+    }
+
+    pub fn enable_native_writes(&self) {
+        self.0.native_writes.store(true, Release);
+    }
+
+    /// Pair watch publication with a native writer's post-store check before
+    /// the caller rereads backing bytes for a translation.
+    pub fn synchronize_native_watches(&self) -> bool {
+        let enabled = self.0.native_writes.load(Acquire);
+        if enabled {
+            std::sync::atomic::fence(SeqCst);
+        }
+        enabled
     }
 
     /// Visit the host address of every watched 4 KiB backing page.

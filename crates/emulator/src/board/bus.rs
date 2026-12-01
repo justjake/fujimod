@@ -1,6 +1,6 @@
 //! Common device dispatch, discovery ledger and causal wakeups.
 use fujimod_emulator_devices::bus::{FastReadValue, FastReadWord, HostRequest};
-use fujimod_emulator_devices::graph::{Mapping, Node, validate_mappings};
+use fujimod_emulator_devices::graph::{ClockGate, Mapping, Node, validate_mappings};
 use fujimod_emulator_devices::{Cx, Device, Host};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -30,8 +30,19 @@ struct Window {
     device: Box<dyn Device>,
     #[cfg(not(target_os = "emscripten"))]
     device: super::parallel_bus::DeviceSlot,
+    access_cost: super::run_report::AccessCost,
     native_dependencies: Vec<usize>,
+    clock_gates: Vec<ClockGate>,
 }
+impl Window {
+    fn clock_gate(&self, address: u64) -> Option<&ClockGate> {
+        self.clock_gates.iter().find(|gate| {
+            (gate.mapping.base..gate.mapping.base + gate.mapping.size).contains(&address)
+        })
+    }
+}
+
+const UNCLOCKED_MMIO: &str = "unclocked-mmio";
 
 /// One device's complete typed state and its bus wiring.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +50,7 @@ pub struct DeviceState {
     pub kind: String,
     pub mappings: Vec<Mapping>,
     pub native_dependencies: Vec<usize>,
+    pub clock_gates: Vec<ClockGate>,
     pub checkpoint: fujimod_emulator_devices::checkpoint::Checkpoint,
 }
 
@@ -135,6 +147,7 @@ pub struct Bus {
     /// processor thread that services them.
     continuation: Option<std::sync::Arc<std::sync::Mutex<super::continuation::Stops>>>,
     windows: Vec<Window>,
+    measure_accesses: bool,
     /// Offset into the profiler's device names for this graph bus.
     perf_offset: usize,
     // Sparse 1 MiB groups of 4 KiB pages. Several independent register blocks
@@ -198,6 +211,8 @@ pub(super) struct Checkpoint {
     #[serde(skip)]
     devices: Vec<fujimod_emulator_devices::checkpoint::Checkpoint>,
     windows: Vec<(Vec<Mapping>, Vec<usize>)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    clock_gates: BTreeMap<usize, Vec<ClockGate>>,
     mode: Mode,
     continue_refusals: bool,
     transactions: Option<Transactions>,
@@ -246,6 +261,13 @@ impl Bus {
                 .iter()
                 .map(|w| (w.mappings.clone(), w.native_dependencies.clone()))
                 .collect(),
+            clock_gates: self
+                .windows
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| !w.clock_gates.is_empty())
+                .map(|(id, w)| (id, w.clock_gates.clone()))
+                .collect(),
             mode: self.mode,
             continue_refusals: self.continue_refusals,
             transactions: self.transactions.clone(),
@@ -264,13 +286,19 @@ impl Bus {
             return Err("keyframe execution mode differs".into());
         }
         if self.windows.len() != saved.devices.len()
-            || self
-                .windows
-                .iter()
-                .zip(&saved.windows)
-                .any(|(node, (maps, deps))| {
-                    &node.mappings != maps || &node.native_dependencies != deps
-                })
+            || self.windows.iter().zip(&saved.windows).enumerate().any(
+                |(id, (node, (maps, deps)))| {
+                    &node.mappings != maps
+                        || &node.native_dependencies != deps
+                        || node.clock_gates.as_slice()
+                            != saved
+                                .clock_gates
+                                .get(&id)
+                                .map(Vec::as_slice)
+                                .unwrap_or_default()
+                },
+            )
+            || saved.clock_gates.keys().any(|&id| id >= self.windows.len())
         {
             return Err("keyframe device graph differs".into());
         }
@@ -317,6 +345,7 @@ impl Bus {
                     kind: node.device.name().to_owned(),
                     mappings: node.mappings.clone(),
                     native_dependencies: node.native_dependencies.clone(),
+                    clock_gates: node.clock_gates.clone(),
                     checkpoint: node
                         .device
                         .checkpoint()
@@ -324,19 +353,6 @@ impl Bus {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let mut frontier = self
-            .unknown
-            .iter()
-            .map(|(site, r)| {
-                json!({
-                    "first":r.first,"count":r.count,"tick":r.tick,"pcs":r.pcs,"model":r.model,
-                    "kind":site.kind,"device":site.device,"phase":site.phase,"cpu":site.cpu,
-                    "pc":site.pc,"address":site.address,"size":site.size,"write":site.write,
-                    "value":site.value,"message":site.message,
-                })
-            })
-            .collect::<Vec<_>>();
-        frontier.sort_by_key(|r| r["first"].as_u64().unwrap());
         Ok(State {
             mode: self.mode,
             unmodeled: self
@@ -351,7 +367,7 @@ impl Bus {
                 .collect(),
             discovery_shadow: json!(self.shadow.iter().collect::<Vec<_>>()),
             continue_refusals: self.continue_refusals,
-            frontier: Value::Array(frontier),
+            frontier: Value::Array(self.frontier(None)),
             skipped_deadlines: self.skipped_deadlines.clone(),
             touched: self.touched.clone(),
             dirty: self.dirty.clone(),
@@ -417,6 +433,28 @@ impl Bus {
                 (
                     node.mappings.first().map(|mapping| mapping.base),
                     node.device.name(),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn device_costs(&self, domain: Option<&str>) -> Vec<super::run_report::DeviceCost> {
+        self.windows
+            .iter()
+            .enumerate()
+            .filter_map(|(id, window)| {
+                let costs = window.access_cost;
+                #[cfg(not(target_os = "emscripten"))]
+                let costs = {
+                    let mut costs = costs;
+                    costs.merge(window.device.worker_access_cost());
+                    costs
+                };
+                costs.report(
+                    id,
+                    domain,
+                    window.device.name(),
+                    window.mappings.first().map(|mapping| mapping.base),
                 )
             })
             .collect()
@@ -574,6 +612,7 @@ impl Bus {
             names.push(node.device.name());
             dependencies[index] = node.native_dependencies;
             let device = bus.register_windows(node.mappings, node.device)?;
+            bus.windows[device].clock_gates = node.clock_gates;
             local[index] = Some(device);
             slots[index] = Some(DeviceSlot {
                 domain: domain.clone(),
@@ -594,6 +633,7 @@ impl Bus {
             transactions: None,
             continuation: None,
             windows: vec![],
+            measure_accesses: std::env::var("FUJIMOD_DEVICE_COSTS").ok().as_deref() != Some("0"),
             perf_offset: 0,
             pages: BTreeMap::new(),
             dependents: vec![],
@@ -701,7 +741,9 @@ impl Bus {
             model: model.map(Into::into),
             ..Unknown::default()
         });
-        if row.count == 0 {
+        // A clock fault already has the issuing PC, including when a
+        // processor domain cannot observe peer PCs.
+        if row.count == 0 && site.kind != UNCLOCKED_MMIO {
             self.pending_pcs.push(site.clone());
         }
         row.count += 1;
@@ -790,8 +832,15 @@ impl Bus {
             .collect()
     }
 
+    /// Keep the whole bus on the board when a clock gate is registered.
+    /// Clock writes and gated accesses then share ordinary dispatch and its
+    /// fault ledger. Worker ports can only serve devices they have borrowed.
     #[cfg(not(target_os = "emscripten"))]
-    pub(super) fn lend_worker_devices(&mut self) {
+    #[must_use]
+    pub(super) fn try_lend_worker_devices(&mut self) -> bool {
+        if self.windows.iter().any(|node| !node.clock_gates.is_empty()) {
+            return false;
+        }
         for node in self
             .windows
             .iter_mut()
@@ -799,6 +848,7 @@ impl Bus {
         {
             node.device.lend();
         }
+        true
     }
 
     #[cfg(not(target_os = "emscripten"))]
@@ -837,6 +887,10 @@ impl Bus {
         let mut reads = Vec::new();
         for node in &self.windows {
             for mapping in &node.mappings {
+                // Published reads bypass ordinary dispatch and its fault ledger.
+                if node.clock_gate(mapping.base).is_some() {
+                    continue;
+                }
                 let Some(mapping_end) = mapping.base.checked_add(mapping.size) else {
                     continue;
                 };
@@ -872,6 +926,9 @@ impl Bus {
         let mut reads = Vec::new();
         for node in &self.windows {
             for mapping in &node.mappings {
+                if node.clock_gate(mapping.base).is_some() {
+                    continue;
+                }
                 let Some(mapping_end) = mapping.base.checked_add(mapping.size) else {
                     continue;
                 };
@@ -937,8 +994,10 @@ impl Bus {
             #[cfg(target_os = "emscripten")]
             device,
             #[cfg(not(target_os = "emscripten"))]
-            device: super::parallel_bus::DeviceSlot::new(device),
+            device: super::parallel_bus::DeviceSlot::new(device, self.measure_accesses),
+            access_cost: Default::default(),
             native_dependencies: vec![],
+            clock_gates: vec![],
         });
         self.dependents.push(vec![]);
         self.dirty.push(false);
@@ -959,7 +1018,7 @@ impl Bus {
         self.mark(id);
     }
     fn mark(&mut self, id: usize) {
-        if self.external_sources.contains(&id) {
+        if !self.external_sources.is_empty() && self.external_sources.contains(&id) {
             self.external_wakes.insert(id);
         }
         if !self.dirty[id] {
@@ -1104,7 +1163,11 @@ impl Bus {
         let source = self
             .window_at(address, size)
             .ok_or("published MMIO mapping disappeared")?;
+        let sample = self.windows[source]
+            .access_cost
+            .begin(self.measure_accesses);
         self.touch(source);
+        self.windows[source].access_cost.end(sample);
         self.wake_dependents(host, source)
     }
     pub(super) fn project_read(
@@ -1118,9 +1181,11 @@ impl Bus {
             return None;
         }
         let device = self.window_at(address, size)?;
-        let value = self.windows[device]
-            .device
-            .read_without_advance(address, size, at)?;
+        let node = &self.windows[device];
+        if node.clock_gate(address).is_some() {
+            return None;
+        }
+        let value = node.device.read_without_advance(address, size, at)?;
         // The ordinary read would wake each direct dependent. The proposed
         // read can do that cheaply only when none is due and its published
         // deadline would not change at this precise tick.
@@ -1158,15 +1223,19 @@ impl Bus {
     pub fn poll_stable(&self, address: u64, size: u8) -> bool {
         self.transactions.is_none()
             && self.mode == Mode::Strict
-            && self
-                .window_at(address, size)
-                .is_some_and(|id| self.windows[id].device.poll_stable(address, size))
+            && self.window_at(address, size).is_some_and(|id| {
+                let node = &self.windows[id];
+                node.clock_gate(address).is_none() && node.device.poll_stable(address, size)
+            })
     }
     /// The model that answers an access, as `dispatch` finds it.
     /// The device whose window answers every read of the 4 KiB page at
     /// `page` and offers it for execution (`ExecuteInPlace`), with its epoch.
     pub fn execute_in_place(&self, page: u64) -> Option<(usize, u64)> {
         let id = self.window_at(page, 4)?;
+        if self.windows[id].clock_gate(page).is_some() {
+            return None;
+        }
         self.windows[id]
             .mappings
             .iter()
@@ -1252,6 +1321,41 @@ impl Bus {
                     })
                 })
         });
+        let sample = index.and_then(|id| self.windows[id].access_cost.begin(self.measure_accesses));
+        if let Some(id) = index
+            && let Some(gate) = self.windows[id].clock_gate(address)
+            && !self.windows[id]
+                .device
+                .mmio_clock_ready(gate.mapping.base, host.now())
+        {
+            let stall = gate.stall;
+            let model = self.windows[id].device.name();
+            let message = format!("{} is unclocked", gate.block);
+            self.windows[id].access_cost.end(sample);
+            self.record_frontier(
+                host.now(),
+                Site {
+                    kind: UNCLOCKED_MMIO.into(),
+                    device: Some(id),
+                    phase: if value.is_some() { "write" } else { "read" }.into(),
+                    cpu: Some(cpu),
+                    pc,
+                    address: Some(address),
+                    size: Some(size),
+                    write: Some(value.is_some()),
+                    value: value.map(|value| value & mask),
+                    message: message.clone(),
+                },
+                Some(model),
+            );
+            return if stall {
+                Err(format!(
+                    "{message}: CPU{cpu} stalled at PC={pc:#x} accessing {address:#x}"
+                ))
+            } else {
+                Ok(0)
+            };
+        }
         let mut supported = false;
         let mut reason = None;
         let mut continuation = None;
@@ -1270,6 +1374,7 @@ impl Bus {
                     fujimod_perf::DevicePhase::AdvanceRead,
                 );
                 drop(started);
+                self.windows[id].access_cost.end(sample);
                 self.wake_dependents(host, id)?;
                 return Ok(result & mask);
             }
@@ -1331,6 +1436,7 @@ impl Bus {
                 Ok(supported)
             })();
             drop(started);
+            self.windows[id].access_cost.end(sample);
             self.publication_after(id, publication);
             supported = match outcome {
                 Ok(supported) => supported,
@@ -1614,32 +1720,38 @@ impl Bus {
             self.pass_deadlines.fill((0, None));
             self.wake_generation = 1;
         }
+        let generation = self.wake_generation;
         self.wake_queue.push(source);
-        self.visited[source] = self.wake_generation;
-        let now = host.now();
+        self.visited[source] = generation;
+        let start = host.now();
+        // Only advancing a dependent can move the host clock: ask it again
+        // after each advance instead of for every dependent.
+        let mut now = start;
         let mut quiet = true;
         while let Some(source) = self.wake_queue.pop() {
             for index in 0..self.dependents[source].len() {
                 let id = self.dependents[source][index];
-                if self.visited[id] == self.wake_generation {
+                if self.visited[id] == generation {
                     continue;
                 }
-                self.visited[id] = self.wake_generation;
+                self.visited[id] = generation;
                 self.mark(id);
-                let deadline = self.deadline(id, host.now());
-                if !deadline.is_some_and(|t| t <= host.now()) {
-                    self.pass_deadlines[id] = (self.wake_generation, deadline);
+                let deadline = self.deadline(id, now);
+                if !deadline.is_some_and(|t| t <= now) {
+                    self.pass_deadlines[id] = (generation, deadline);
                 } else {
                     quiet = false;
-                    if !self.advance_dependency(host, id)? {
+                    let advanced = self.advance_dependency(host, id)?;
+                    now = host.now();
+                    if !advanced {
                         continue;
                     }
                     self.wake_queue.push(id);
                 }
             }
         }
-        if quiet && host.now() == now {
-            self.pass = Some((self.wake_generation, now));
+        if quiet && now == start {
+            self.pass = Some((generation, start));
         }
         Ok(())
     }
@@ -1652,11 +1764,17 @@ impl Bus {
         if self.touched.len() * 4 >= self.dirty.len() {
             // A wake of many dependents (XP4 boards make every model depend on
             // every other) marks most nodes: collect the marks in node order
-            // with one pass over the flags instead of sorting them.
-            self.touched.clear();
-            let dirty = &self.dirty;
-            self.touched
-                .extend((0..dirty.len()).filter(|&id| dirty[id]));
+            // with one pass over the flags instead of sorting them. Each node
+            // is written and kept only when marked, without a branch per flag.
+            let (touched, dirty) = (&mut self.touched, &self.dirty);
+            touched.clear();
+            touched.resize(dirty.len(), 0);
+            let mut marked = 0;
+            for (id, &flag) in dirty.iter().enumerate() {
+                touched[marked] = id;
+                marked += usize::from(flag);
+            }
+            touched.truncate(marked);
         } else {
             self.touched.sort_unstable();
         }
@@ -1719,12 +1837,19 @@ impl Bus {
             value["state"] = w.device.save();
             value
         }).collect();
-        self.state_with_devices(Value::Array(devices))
+        let mut state = self.observation();
+        state["devices"] = Value::Array(devices);
+        state
     }
-    fn state_with_devices(&self, devices: Value) -> Value {
+    pub(super) fn clock_faults(&self) -> Vec<Value> {
+        self.frontier(Some(UNCLOCKED_MMIO))
+    }
+
+    fn frontier(&self, kind: Option<&str>) -> Vec<Value> {
         let mut frontier = self
             .unknown
             .iter()
+            .filter(|(site, _)| kind.is_none_or(|kind| site.kind == kind))
             .map(|(site, r)| {
                 json!({
                     "first":r.first,"count":r.count,"tick":r.tick,"pcs":r.pcs,"model":r.model,
@@ -1735,11 +1860,13 @@ impl Bus {
             })
             .collect::<Vec<_>>();
         frontier.sort_by_key(|r| r["first"].as_u64().unwrap());
-        let mut state = json!({"mode":self.mode.name(),
+        frontier
+    }
+
+    pub(super) fn observation(&self) -> Value {
+        json!({"mode":self.mode.name(),
             "unmodeled":self.unknown.iter().filter(|(site,_)|site.kind=="unmodeled-mmio").map(|(site,r)|json!({"address":site.address,"pc":site.pc,"reads":r.reads,"writes":r.writes,"sizes":r.sizes,"cpus":r.cpus,"values":r.values,"values_omitted":r.values_omitted,"reasons":r.reasons})).collect::<Vec<_>>(),"discovery_shadow":self.shadow.iter().collect::<Vec<_>>(),
-            "continue_refusals":self.continue_refusals,"frontier":frontier});
-        state["devices"] = devices;
-        state
+            "continue_refusals":self.continue_refusals,"frontier":self.frontier(None)})
     }
     pub fn finish(&mut self) -> Result<(), String> {
         self.pass = None;
@@ -2035,6 +2162,37 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "emscripten"))]
+    #[test]
+    fn worker_device_loan_keeps_clock_gated_buses_on_the_board() {
+        use fujimod_emulator_devices::graph::DeviceGraph;
+
+        let mut graph = DeviceGraph::new();
+        let gated = graph.register(0x1000, 4, Box::new(Register(7))).unwrap();
+        graph.register(0x2000, 4, Box::new(Register(0))).unwrap();
+        graph
+            .gate_mmio(
+                gated,
+                ClockGate {
+                    block: "test register".into(),
+                    mapping: Mapping {
+                        base: 0x1000,
+                        size: 4,
+                    },
+                    stall: true,
+                },
+            )
+            .unwrap();
+        let mut bus = Bus::from_graph_one_bus(Mode::Strict, graph).unwrap();
+
+        assert!(!bus.try_lend_worker_devices());
+        assert!(
+            bus.windows
+                .iter()
+                .all(|window| window.device.board.is_some())
+        );
+    }
+
     /// A bus master that, on any write, queues two writes to another window.
     struct Master;
     impl Device for Master {
@@ -2199,6 +2357,8 @@ mod tests {
     fn device_dispatch_observations_never_enter_guest_or_device_state() {
         let mut plain = Bus::new(Mode::Strict);
         let mut observed = Bus::new(Mode::Strict);
+        plain.measure_accesses = false;
+        observed.measure_accesses = true;
         for bus in [&mut plain, &mut observed] {
             bus.register(0x1000, 4, Box::new(Register(5))).unwrap();
         }
@@ -2209,6 +2369,19 @@ mod tests {
             );
             assert_eq!(plain.state(), observed.state());
         }
+        observed
+            .finish_published_read(&mut Services, 0x1000, 4)
+            .unwrap();
+        plain
+            .finish_published_read(&mut Services, 0x1000, 4)
+            .unwrap();
+        assert_eq!(plain.state(), observed.state());
+        assert!(plain.device_costs(None).is_empty());
+        let report = observed.device_costs(None);
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].base, Some(0x1000));
+        assert_eq!(report[0].accesses, 4);
+        assert_eq!(report[0].samples, 1);
     }
 
     #[test]

@@ -70,6 +70,16 @@ impl Board {
         Ok(serde_json::json!(state.bus.device_state_values(kind)?))
     }
 
+    /// Guest accesses to configured but unclocked peripheral windows.
+    pub fn clock_faults(&self) -> Result<Vec<serde_json::Value>, String> {
+        let state = self.state.try_borrow().map_err(|_| "board is executing")?;
+        let mut faults = state.bus.clock_faults();
+        if let Some(domain) = &state.domain {
+            faults.extend(domain.clock_faults()?);
+        }
+        Ok(faults)
+    }
+
     /// The current execution failure without observing devices.
     pub fn failure(&self) -> Result<Option<String>, String> {
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
@@ -109,6 +119,17 @@ impl Board {
     /// Inspect the same paused execution state without adding device dependencies.
     pub fn inspection_observation(&self) -> Result<serde_json::Value, String> {
         self.execution_observation(false)
+    }
+
+    /// Execution and bus diagnostics for periodic status reporting.
+    /// Keep the same device observation dependencies as a full board report.
+    pub fn status_observation(&self) -> Result<serde_json::Value, String> {
+        let mut observation = self.execution_observation(false)?;
+        let state = self.state.try_borrow().map_err(|_| "board is executing")?;
+        self.track_all_devices(&state.bus);
+        observation["bus"] = state.bus.observation();
+        observation["discovery_callee_stubs"] = self.discovery_callee_stubs();
+        Ok(observation)
     }
 
     pub fn inspect_device<T: Device, R>(

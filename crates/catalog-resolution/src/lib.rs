@@ -129,6 +129,22 @@ impl ResolvedConfiguration {
         Ok(())
     }
 
+    /// Apply a CPU backend after catalog overlays have resolved.
+    pub fn override_cpu_backend(&mut self, backend: RunCpuBackend) -> Result<(), String> {
+        validate_cpu_backend(backend, &self.reference)?;
+        // Preserve the session definition when selecting its existing backend,
+        // including the implicit Unicorn backend of saved sessions. XP5
+        // distinguishes an explicit Unicorn companion from its native default.
+        if self.reference.soc.id == "xp5" || self.configuration.cpu_backend() != backend {
+            self.configuration
+                .preset
+                .get_or_insert_with(Default::default)
+                .factory_options
+                .cpu_backend = Some(backend);
+        }
+        Ok(())
+    }
+
     /// The reset inputs the board powers on with: the run's service-entry
     /// inputs when it declares them, else the body's resting inputs.
     pub fn hardware_inputs(&self) -> Option<&fujimod_catalog_run_inputs::HardwareReset> {
@@ -357,6 +373,25 @@ impl ResolvedConfiguration {
     }
 }
 
+fn validate_cpu_backend(
+    backend: RunCpuBackend,
+    selection: &ResolvedSelection,
+) -> Result<(), String> {
+    if backend == RunCpuBackend::Dynarmic
+        && !selection.soc.processors.iter().any(|processor| {
+            matches!(
+                processor.model,
+                ProcessorModel::CortexA7 | ProcessorModel::CortexR5f | ProcessorModel::CortexM4
+            )
+        })
+    {
+        return Err(
+            "cpu_backend=dynarmic requires a Cortex-A7, Cortex-R5F, or Cortex-M4 processor".into(),
+        );
+    }
+    Ok(())
+}
+
 /// Check that every run-input identity exists in the selected hardware.
 fn validate_selection(
     configuration: &RunConfiguration,
@@ -371,16 +406,7 @@ fn validate_selection(
         return Err("run configuration identities differ from resolved hardware".into());
     }
 
-    if configuration.cpu_backend() == RunCpuBackend::Dynarmic
-        && !selection.soc.processors.iter().any(|processor| {
-            matches!(
-                processor.model,
-                ProcessorModel::CortexA7 | ProcessorModel::CortexM4
-            )
-        })
-    {
-        return Err("cpu_backend=dynarmic requires a Cortex-A7 or Cortex-M4 processor".into());
-    }
+    validate_cpu_backend(configuration.cpu_backend(), selection)?;
 
     if selection.body.dram_bytes.is_none() && selection.firmware.dram_address_space.is_none() {
         return Err(format!(

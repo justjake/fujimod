@@ -1498,6 +1498,17 @@
               },
               "type": "array"
             },
+            "converted_osd": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConvertedOsd"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pixel order and alpha representation of converted OSD pixels."
+            },
             "frame_basis": {
               "description": "Frame-law basis, kept separately from the output basis.",
               "type": [
@@ -3623,6 +3634,13 @@
             "model": {
               "const": "renderer",
               "type": "string"
+            },
+            "preserve_rgba8_pixmap_words": {
+              "description": "Keep the renderer's RGBA8 words when reading back a linear pixmap.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
@@ -4852,6 +4870,13 @@
             "string",
             "null"
           ]
+        },
+        "peripheral_clock_gates": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PeripheralClockGate"
+          },
+          "description": "MMIO windows that start unclocked, by SoC block ID.",
+          "type": "object"
         },
         "pin_interrupts": {
           "description": "Declared pin interrupts.",
@@ -7554,6 +7579,32 @@
         },
         {
           "additionalProperties": false,
+          "description": "A motor-driven contact cam; its travel is the body's attached\ncontact-cam part.",
+          "properties": {
+            "gpio": {
+              "description": "GPIO output connection.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "contact-cam",
+              "type": "string"
+            },
+            "release": {
+              "description": "Logic-level wire whose rising edge releases the cam's latch.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "gpio"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "exr2-interrupt-controller hardware.",
           "properties": {
             "base": {
@@ -7711,6 +7762,13 @@
             "kind": {
               "const": "face-detector",
               "type": "string"
+            },
+            "routes": {
+              "description": "IRQ routes that carry declared external results' completions.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -7885,6 +7943,21 @@
           "additionalProperties": false,
           "description": "image-input hardware.",
           "properties": {
+            "comparator_outputs": {
+              "description": "Logic-level wires the six comparator outputs drive.",
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "edges": {
               "description": "edges.",
               "type": "string"
@@ -11245,6 +11318,21 @@
         {
           "const": "right",
           "description": "Right side of the body.",
+          "type": "string"
+        }
+      ]
+    },
+    "ConvertedOsd": {
+      "description": "Pixel formats for a display controller's converted OSD.",
+      "oneOf": [
+        {
+          "const": "bgra8888_straight",
+          "description": "Blue, green, red and straight alpha, in memory order.",
+          "type": "string"
+        },
+        {
+          "const": "abgr8888_premultiplied",
+          "description": "Alpha, premultiplied blue, green and red, in memory order.",
           "type": "string"
         }
       ]
@@ -18567,6 +18655,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "synced_modes": {
+          "description": "Drive modes (register 0 bits 2..7) whose entry keeps sync.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "ticks_per_second": {
           "description": "Declared ticks per second.",
           "format": "uint64",
@@ -19087,6 +19185,17 @@
             }
           ],
           "description": "Declared USB PHY programming-port state."
+        },
+        "xp4_still_develop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4StillDevelop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 still develop from the sensor."
         },
         "xp4_storage_dma_audio": {
           "anyOf": [
@@ -21937,6 +22046,10 @@
         "companion_secondary": {
           "type": "boolean"
         },
+        "gate_start_edges": {
+          "description": "A phase gate that turns on starts a sensor frame at once.",
+          "type": "boolean"
+        },
         "mode": {
           "$ref": "#/$defs/NativeImageInputInputsClockMode"
         },
@@ -23581,6 +23694,58 @@
         "unit"
       ],
       "type": "object"
+    },
+    "PeripheralClockGate": {
+      "additionalProperties": false,
+      "description": "Opt-in response to accesses before a peripheral's hardware clock starts.",
+      "properties": {
+        "bit": {
+          "description": "Enable bit within the clock-controller register.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "register": {
+          "description": "Clock-controller register for a register-backed gate.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stall": {
+          "description": "Stop guest execution on the access. Otherwise reads return zero and writes are discarded.",
+          "type": "boolean"
+        },
+        "start": {
+          "$ref": "#/$defs/PeripheralClockStart"
+        }
+      },
+      "required": [
+        "start",
+        "stall"
+      ],
+      "type": "object"
+    },
+    "PeripheralClockStart": {
+      "description": "Hardware event that clocks a peripheral's register window.",
+      "oneOf": [
+        {
+          "const": "hdmi-sink",
+          "description": "First connection of the HDMI sink, through the transmitter input.",
+          "type": "string"
+        },
+        {
+          "const": "lz-clock",
+          "description": "The XP5 LZ/OSD engine's clock-controller latch.",
+          "type": "string"
+        }
+      ]
     },
     "PeripheralPart": {
       "description": "Reusable endpoint protocols with no processor addresses or startup state.",
@@ -29522,6 +29687,54 @@
       ],
       "type": "object"
     },
+    "ResetXp4StillDevelop": {
+      "additionalProperties": false,
+      "description": "The XP4 still develop from the sensor: a full-height sensor RAW DMA\nframe is the still picture, written from the host scene, and RECC\ndevelops its bands from the picture it recorded through the colour pages\nthe firmware programs (film simulations among them). Read by the board\noptions `imaging_still_scene` and the RECC and RESZ `still_engines` rows,\nonly when the host selects the modelled still data path\n(`XT5_STILL_PATH=real`).",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "file_site": {
+          "description": "X-Trans site (line, sample) of the first sample of a RAW the firmware\nreads back from a RAF file (RAW CONVERSION); absent, such bands refuse.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "min_lines": {
+          "description": "Fewest lines a sensor RAW DMA frame has to be a still picture;\nshorter frames (live-view strips) keep the plain read-out.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "optical_black": {
+          "description": "Optical black margin of the still read-out: samples on the left,\nlines at the top.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "optical_black",
+        "min_lines"
+      ],
+      "type": "object"
+    },
     "ResetXp4StorageDmaAudio": {
       "additionalProperties": false,
       "description": "Storage DMA channels of the XP4 that carry sound: a peripheral FIFO side\nthat moves at the far end's pace, linked descriptor lists, and the\nchannel interrupt at the end of a list only. Read by the board option\n`storage_dma_audio`, with the processor's `cpu-tick` clock as its tick\nrate.",
@@ -31199,6 +31412,15 @@
                 "type": "integer"
               },
               "type": "array"
+            },
+            "counts_per_tick": {
+              "description": "Channel clock counts per guest tick (1 when absent).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "initial_phase": {
               "format": "uint64",

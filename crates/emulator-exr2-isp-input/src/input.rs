@@ -184,12 +184,13 @@ impl ImageInput {
         let mask = r[0x38c / 4];
         match c.mode {
             ClockMode::InputEnable => {
-                if r[0x48 / 4] & 1 == 0 || r[0x70 / 4] & 1 != 0 || mask & 0x10000 == 0 {
+                if r[0x48 / 4] & 1 == 0 || r[0x70 / 4] & 1 != 0 {
                     return [false; 2];
                 }
                 [
                     mask & 1 != 0,
                     c.secondary
+                        && mask & 0x10000 != 0
                         && (mask & 1 == 0 && mask & 2 != 0
                             || c.companion_secondary && mask & 2 != 0),
                 ]
@@ -652,6 +653,45 @@ impl ImageInput {
             self.publish_grid()?;
         }
         self.sync_clocks(cx.now())
+    }
+    /// A phase gate turning on starts a sensor frame when the clock declares
+    /// it (X-E2S card 62: irq 41 0.02 ms after the still-prep selection of
+    /// source 1, then every frame period from there), unless the sensor is
+    /// still acquiring sync after a drive-mode change.
+    fn start_gated_frame(&mut self, before: [bool; 2], cx: &mut Cx<'_>) -> Result<(), String> {
+        let after = self.clock_gates();
+        let opened: Vec<usize> = (0..2).filter(|&i| after[i] && !before[i]).collect();
+        if opened.is_empty()
+            || !self.uses_sensor_clock()
+            || !self
+                .options
+                .clock
+                .as_ref()
+                .is_some_and(|c| c.gate_start_edges)
+            || self.wiring.sensor.as_ref().is_none_or(|s| s.syncing())
+        {
+            return Ok(());
+        }
+        let now = cx.now();
+        let index = {
+            let edges = self
+                .wiring
+                .edges
+                .lock()
+                .map_err(|_| "phase edges poisoned")?;
+            edges.iter().flatten().map(|e| e.index).max().unwrap_or(0)
+        }
+        .checked_add(1)
+        .ok_or("phase frame index overflow")?;
+        let edge = FrameEdge { index, tick: now };
+        for i in opened {
+            self.publish_phase(i, edge, cx)?;
+        }
+        let period = self.phase_period()?;
+        if period > 0 {
+            self.state.sensor_due = Some(due(now, period)?);
+        }
+        self.arm_comparators(now)
     }
     fn publish_grid(&self) -> Result<(), String> {
         if let Some(grid) = &self.wiring.statistics_grid {
@@ -1122,7 +1162,12 @@ impl Device for ImageInput {
             cx.fail("active command DMA status is unmodeled");
             return 0;
         }
-        self.state.r[o / 4] as u64
+        let v = self.state.r[o / 4];
+        if o == 0x38c && v & 0x10000 != 0 {
+            // Measured on an X-E2S: with bit 16 set, bits 1 and 9 read back exchanged.
+            return (v & !0x202 | (v & 2) << 8 | (v & 0x200) >> 8) as u64;
+        }
+        v as u64
     }
     fn write(&mut self, cx: &mut Cx<'_>, a: u64, s: u8, v: u64) {
         let Some(o) = word(cx, a, s, 0xfff10000, 0x400) else {
@@ -1132,7 +1177,11 @@ impl Device for ImageInput {
             cx.unmodeled();
             return;
         }
-        if let Err(e) = self.store(cx, o, v as u32) {
+        let before = self.clock_gates();
+        if let Err(e) = self
+            .store(cx, o, v as u32)
+            .and_then(|()| self.start_gated_frame(before, cx))
+        {
             cx.fail(e);
         }
     }

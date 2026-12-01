@@ -1,5 +1,6 @@
 //! Eight-byte sensor command packets fetched by programmed DMA.
 //! Completion is scheduled; stock code owns its busy polls, cleanup and retries.
+use fujimod_emulator_devices::bus::ReadValidity;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_imaging::exposure::{Exposure, ExposureHandle};
@@ -151,6 +152,27 @@ pub struct StillChannel {
     /// 66 (input 0xbb10d1e0 in the RAW at 0xbb00f6b0, pitch 0x3d80), so (24, 66).
     pub optical_black: (u32, u32),
 }
+/// Full read-outs that carry the host scene (opt-in, [`Sensor::with_scene_readout`]).
+///
+/// The XP4 sensor writes its still read-out through an ordinary RAW DMA channel: X-T4 2.12
+/// writes 6276x4212 16-bit samples (format code 4) through channel 0 at 0x47497fd0, pitch
+/// 0x31e0, while live view writes 6240x86 strips through the same channel. Without this
+/// option every frame is the synthetic ramp. With it, a 16-bit frame of at least
+/// `min_lines` lines holds the scene instead, as X-Trans samples with site (0, 0) at the
+/// destination and `optical_black` margins (samples on the left, lines on top) at black
+/// level, at the levels of the still channel ([`StillChannel`]); the frame is recorded as
+/// the last still picture ([`Sensor::still_raw_at`]), so a develop engine can find it.
+/// Shorter and packed 12-bit frames keep the ramp.
+#[derive(Clone, Copy)]
+pub struct SceneReadout {
+    /// The picture the sensor sees.
+    pub scene: fn() -> &'static fujimod_emulator_imaging::frame::Scene,
+    /// Optical black margins (samples on the left, lines on top). X-T4 2.12 develops
+    /// 6256 samples a line from sample 24 of line 36 of its read-out, so (24, 36).
+    pub optical_black: (u32, u32),
+    /// The shortest frame (in lines) that is a still read-out.
+    pub min_lines: u32,
+}
 /// Where the still channel wrote its last picture.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StillRaw {
@@ -241,6 +263,7 @@ pub struct Sensor(
     ExposureHandle,
     Option<FrameTiming>,
     Option<fn() -> &'static Scene>,
+    Option<SceneReadout>,
 );
 impl Sensor {
     pub fn new(routes: Option<ImageRoutes>, gates: Gates) -> Self {
@@ -254,6 +277,7 @@ impl Sensor {
             gates,
             None,
             ExposureHandle::default(),
+            None,
             None,
             None,
         )
@@ -297,6 +321,12 @@ impl Sensor {
     /// sensor is cloned into its devices.
     pub fn with_still_channel(mut self, still: StillChannel) -> Self {
         self.3 = Some(still);
+        self
+    }
+    /// Let full 16-bit read-outs carry the host scene (see [`SceneReadout`]). Set it before
+    /// the sensor is cloned into its devices.
+    pub fn with_scene_readout(mut self, readout: SceneReadout) -> Self {
+        self.7 = Some(readout);
         self
     }
     /// Feed the packed movie RAW DMA channels from the host scene.
@@ -452,7 +482,6 @@ impl Sensor {
             exposure: self.relative_exposure(),
         })
     }
-
     pub fn frame(&self, cx: &mut Cx<'_>, channel: usize) -> Result<(), String> {
         let Some(routes) = self.1 else { return Ok(()) };
         let Some(dma) = routes.dma else { return Ok(()) };
@@ -531,6 +560,30 @@ impl Sensor {
             } else {
                 s.movie_field = Some((channel, cx.now(), picture));
             }
+        } else if let Some(readout) = self.7.filter(|r| !packed12 && height >= r.min_lines) {
+            let exposure = self.relative_exposure();
+            let (left, top) = write_scene(
+                cx,
+                (readout.scene)(),
+                (address, stride),
+                (width, height),
+                false,
+                readout.optical_black,
+                exposure,
+            )?;
+            s.record_still_raw(StillRaw {
+                address,
+                pitch: stride,
+                width,
+                lines: height,
+                packed12: false,
+                phase: (0, 0),
+                exposure,
+            });
+            cx.log(&format!(
+                "RAW DMA channel {channel}: scene {width}x{height} X-Trans 16-bit at {address:#x} pitch \
+                 {stride:#x}, exposure {exposure:.3} x reference, optical black {left} samples / {top} lines"
+            ));
         } else {
             let frame = s.frames[channel];
             let mut bytes = vec![0u8; line as usize];
@@ -605,35 +658,14 @@ impl Sensor {
             return Err("still RAW frame exceeds functional DMA limit".into());
         }
         let exposure = self.relative_exposure();
-        let lut = xtrans::Response::xt5(exposure).mosaic_lut();
-        let (left, top) = match still.optical_black {
-            (left, top) if !packed12 && width > 2 * left && lines > 2 * top => {
-                (left as usize, top as usize)
-            }
-            _ => (0, 0),
-        };
-        let mut samples = vec![0u8; samples_bytes];
-        let black = xtrans::BLACK.to_le_bytes().repeat(width as usize);
-        for y in 0..top {
-            cx.ram_write(address + pitch * y as u64, &black)?;
-        }
-        samples[..2 * left].copy_from_slice(&black[..2 * left]);
-        let mut packed = vec![0u8; if packed12 { line as usize } else { 0 }];
-        fujimod_emulator_imaging::frame::render_rgb_lines(
+        let (left, top) = write_scene(
+            cx,
             (still.scene)(),
-            width as usize - left,
-            lines as usize - top,
-            |y, rgb| {
-                let y = y + top;
-                xtrans::mosaic_line_with(rgb, (y, left), &mut samples[2 * left..], &lut);
-                let bytes = if packed12 {
-                    xtrans::pack12_line(&samples, &mut packed);
-                    &packed
-                } else {
-                    &samples
-                };
-                cx.ram_write(address + pitch * y as u64, bytes)
-            },
+            (address, pitch),
+            (width, lines),
+            packed12,
+            still.optical_black,
+            exposure,
         )?;
         s.still_programmed = false;
         s.frames[still.channel] += 1;
@@ -694,6 +726,57 @@ struct State {
 /// is modeled: it clears after the command latency. What the channels drive
 /// on the sensor (likely trigger/sync lines) is unknown.
 const CHANNEL_BASE: u64 = 0x280;
+/// Write `scene` into the frame at `address` (line pitch `pitch`) as X-Trans samples with
+/// site (0, 0) at `address`, at the X-T5 sensor response for `exposure`: 16-bit containers,
+/// or packed 12-bit lines. A 16-bit frame larger than twice the `optical_black` margins
+/// (samples on the left, lines on top) holds black there and the scene, rendered at the
+/// size of the rest, in its active area. Returns the margins used.
+fn write_scene(
+    cx: &mut Cx<'_>,
+    scene: &fujimod_emulator_imaging::frame::Scene,
+    (address, pitch): (u64, u64),
+    (width, lines): (u32, u32),
+    packed12: bool,
+    optical_black: (u32, u32),
+    exposure: f64,
+) -> Result<(usize, usize), String> {
+    let lut = xtrans::Response::xt5(exposure).mosaic_lut();
+    let (left, top) = match optical_black {
+        (left, top) if !packed12 && width > 2 * left && lines > 2 * top => {
+            (left as usize, top as usize)
+        }
+        _ => (0, 0),
+    };
+    let line = if packed12 {
+        fujimod_emulator_imaging::xtrans::packed12_bytes(width as usize)
+    } else {
+        width as usize * 2
+    };
+    let mut samples = vec![0u8; width as usize * 2];
+    let black = xtrans::BLACK.to_le_bytes().repeat(width as usize);
+    for y in 0..top {
+        cx.ram_write(address + pitch * y as u64, &black)?;
+    }
+    samples[..2 * left].copy_from_slice(&black[..2 * left]);
+    let mut packed = vec![0u8; if packed12 { line } else { 0 }];
+    fujimod_emulator_imaging::frame::render_rgb_lines(
+        scene,
+        width as usize - left,
+        lines as usize - top,
+        |y, rgb| {
+            let y = y + top;
+            xtrans::mosaic_line_with(rgb, (y, left), &mut samples[2 * left..], &lut);
+            let bytes = if packed12 {
+                xtrans::pack12_line(&samples, &mut packed);
+                &packed
+            } else {
+                &samples
+            };
+            cx.ram_write(address + pitch * y as u64, bytes)
+        },
+    )?;
+    Ok((left, top))
+}
 /// Line `y` of frame `frame` of the explicit RAW14 moving ramp (the normal REC14 profile) into
 /// `out`: sample `x` is `(31 x + 17 y + 131 frame) mod 2^14`. `out` holds the whole line: two
 /// bytes a sample (16-bit little-endian containers) or, with `packed12`, three bytes for each
@@ -954,6 +1037,14 @@ impl Command {
         cx.schedule(at, self.state.generation);
         Ok(())
     }
+
+    fn next_completion(&self) -> Option<u64> {
+        self.state
+            .deadline
+            .into_iter()
+            .chain(self.state.channels.values().copied())
+            .min()
+    }
 }
 impl Device for Command {
     fn future_deadline_is_stable(&self) -> bool {
@@ -961,6 +1052,20 @@ impl Device for Command {
     }
     fn name(&self) -> &'static str {
         "imaging-sensor"
+    }
+    fn projected_value_until(&self, address: u64, size: u8) -> Option<ReadValidity> {
+        if size != 4 || address.checked_sub(self.base) != Some(0x204) {
+            return None;
+        }
+        // An ordinary read would settle both command and channel completions.
+        Some(ReadValidity {
+            before: self.next_completion().unwrap_or(u64::MAX),
+            countdown_expiry: None,
+        })
+    }
+    fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
+        let validity = self.projected_value_until(address, size)?;
+        (now < validity.before).then(|| u64::from(self.reg(0x204)))
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         let o = address.wrapping_sub(self.base);
@@ -1102,11 +1207,7 @@ impl Device for Command {
         }
     }
     fn next_deadline(&self, _: u64) -> Option<u64> {
-        self.state
-            .deadline
-            .into_iter()
-            .chain(self.state.channels.values().copied())
-            .min()
+        self.next_completion()
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         let now = cx.now();
@@ -1752,6 +1853,80 @@ mod tests {
         }
     }
     #[test]
+    fn a_scene_readout_fills_full_frames_and_records_them_while_strips_keep_the_ramp() {
+        let sensor = Sensor::new(
+            Some(ImageRoutes {
+                dma: Some([97, 98]),
+                timing: [102, 100],
+                line_stride: true,
+                frame_start_pulse: None,
+            }),
+            gates((0x59, 4)),
+        )
+        .with_scene_readout(SceneReadout {
+            scene: bars,
+            optical_black: (6, 6),
+            min_lines: 12,
+        });
+        let (width, pitch) = (24usize, 0x40usize);
+        let mut host = RecordingHost {
+            ram: vec![0x55; pitch * 18],
+            ram_base: 0x1000,
+            ..Default::default()
+        };
+        let frame = |host: &mut RecordingHost, lines: u32| {
+            for (offset, value) in [
+                (0x40, 1),
+                (0x44, width as u32),
+                (0x48, lines),
+                (0x50, 0x1000),
+                (0x58, pitch as u32),
+                (0x60, 1),
+            ] {
+                sensor.image_write(&mut Cx::new(host, 0, 0, 0), offset, value);
+            }
+            sensor.frame_start(0);
+            sensor.frame(&mut Cx::new(host, 0, 0, 0), 0).unwrap();
+        };
+        let sample = |host: &RecordingHost, y: usize, x: usize| {
+            u16::from_le_bytes([host.ram[y * pitch + 2 * x], host.ram[y * pitch + 2 * x + 1]])
+        };
+        // A strip shorter than `min_lines` is the ramp, and no still picture.
+        frame(&mut host, 4);
+        assert_eq!(sample(&host, 0, 1), 31);
+        assert!(sensor.still_raw().is_none());
+        // A full frame: black margins, the scene from (6, 6) at site (0, 0), recorded.
+        frame(&mut host, 18);
+        let lut = xtrans::Response::xt5(1.).mosaic_lut();
+        for y in 0..18 {
+            for x in 0..width {
+                if y < 6 || x < 6 {
+                    assert_eq!(
+                        sample(&host, y, x),
+                        xtrans::BLACK,
+                        "optical black ({x}, {y})"
+                    );
+                }
+            }
+        }
+        assert_eq!(sample(&host, 6, 6), lut.0[0][235]);
+        assert_eq!(sample(&host, 7, 6), lut.0[1][235]);
+        let picture = sensor
+            .still_raw_at(0x1000 + 7 * pitch as u64, pitch as u64)
+            .unwrap();
+        assert_eq!(
+            (
+                picture.address,
+                picture.pitch,
+                picture.width,
+                picture.lines,
+                picture.phase
+            ),
+            (0x1000, pitch as u64, width as u32, 18, (0, 0))
+        );
+        assert!(host.irqs.iter().rev().find(|(i, _)| *i == 97).unwrap().1);
+    }
+    #[test]
     fn raw_dma_line_stride_places_each_line_and_refuses_short_strides() {
         let sensor = Sensor::new(
             Some(ImageRoutes {
@@ -1989,6 +2164,49 @@ mod tests {
         let mut cx = Cx::new(&mut host, 1, 0, 0);
         command.read(&mut cx, 0xff948220, 4);
         assert!(cx.is_unmodeled());
+    }
+    #[test]
+    fn command_busy_projection_stops_at_each_due_completion() {
+        let base = 0xfff6c000;
+        let busy = base + 0x204;
+        let mut command = Command::new(base, Sensor::new(None, gates((0x51, 8))), 17).unwrap();
+        let mut host = RecordingHost {
+            ram_base: 0x1000,
+            ram: vec![0x81, 0, 0x51, 8, 0, 0, 0, 0, 0x81, 0, 0, 4, 0, 0, 0, 0],
+            ..Default::default()
+        };
+        assert_eq!(command.read_without_advance(busy, 4, 0), Some(0));
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        for (offset, value) in [
+            (0x284, 1),
+            (0x208, 0x10402),
+            (0x210, 0x1000),
+            (0x218, 8),
+            (0x204, 1),
+        ] {
+            command.write(&mut cx, base + offset, 4, value);
+            assert!(cx.refusal().is_none());
+        }
+
+        for (before, due, busy_after) in [(16, 17, 1), (33, 34, 0)] {
+            let saved = command.save();
+            host.now = before;
+            let validity = command.projected_value_until(busy, 4).unwrap();
+            assert_eq!(validity.before, due);
+            assert_eq!(validity.countdown_expiry, None);
+            assert_eq!(command.read_without_advance(busy, 4, before), Some(1));
+            assert_eq!(command.read(&mut Cx::new(&mut host, 0, 0, 0), busy, 4), 1);
+            assert_eq!(command.save(), saved);
+            assert_eq!(command.read_without_advance(busy, 4, due), None);
+
+            host.now = due;
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            assert_eq!(command.read(&mut cx, busy, 4), busy_after);
+            assert!(cx.refusal().is_none());
+        }
+        assert_eq!(command.read_without_advance(busy, 4, 34), Some(0));
+        assert_eq!(command.read_without_advance(busy, 2, 34), None);
+        assert_eq!(command.read_without_advance(busy + 4, 4, 34), None);
     }
     #[test]
     fn trigger_channel_start_bit_clears_after_the_command_latency() {

@@ -129,8 +129,13 @@ pub(super) fn open_startup(
         .and_then(|profile| profile.preload.as_deref())
         .unwrap_or_default();
     state.preload.splice(..0, preloads.iter().cloned());
-    let update_bytes = update.read(crate::firmware_file::MAX_BYTES)?;
-    let firmware = firmware::Firmware::from_update(&firmware_id, update_bytes, true)?;
+    let update_bytes = update.read_measured(crate::firmware_file::MAX_BYTES)?;
+    let firmware = firmware::Firmware::from_update_with_parallel_decode(
+        &firmware_id,
+        update_bytes,
+        true,
+        execution_policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+    )?;
     if let Some(directory) = &run_directory {
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     }

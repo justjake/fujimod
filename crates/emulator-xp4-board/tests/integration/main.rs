@@ -24,6 +24,7 @@ mod power_eye_sensor;
 mod power_input;
 mod register_blocks;
 mod request_acknowledgment;
+mod sensor_trigger_channels;
 mod spi3_controller;
 mod spi_dma;
 mod stabilizer_link;

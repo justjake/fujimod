@@ -9,6 +9,8 @@ use super::{Prepared, read_rows};
 use fujimod_emulator_devices::Cx;
 use fujimod_emulator_imaging::exr2_isp::dma::{MAX_BYTES, Raster};
 
+const MIN_ROWS: usize = 16;
+
 pub(super) fn prepare(cx: &Cx<'_>, word: impl Fn(u16) -> u32) -> Result<Prepared, String> {
     let control = word(4);
     let mask_scale = 1usize << ((control >> 12) & 3);
@@ -39,6 +41,13 @@ pub(super) fn prepare(cx: &Cx<'_>, word: impl Fn(u16) -> u32) -> Result<Prepared
         || word(0x4c) != 0
     {
         return Err("unsupported combination pyramid geometry, format or transform".into());
+    }
+    // The X-E2S wrote 4 rows of an 8-row job as zeros and never completed it
+    // (camera, 2026-11-30); stock's pyramids are far taller.
+    if height < MIN_ROWS {
+        return Err(format!(
+            "combination pyramid of {height} rows: the hardware stalls below {MIN_ROWS}"
+        ));
     }
     let raster = |offset: u16, width, height, bytes_per_unit| -> Result<Raster, String> {
         let address = u64::from(word(offset));
@@ -135,7 +144,7 @@ pub(super) mod tests {
             (4, 0x2002),
             (0x30, 0x80000),
             (0x34, 24),
-            (0x38, 0x00080010),
+            (0x38, 0x00100010),
             (0x3c, 0x00080018),
             (0x54, 0x60000),
             (0x58, 8),
@@ -152,13 +161,13 @@ pub(super) mod tests {
             words.insert(0x10 + level as u16 * 8, address as u32);
             words.insert(0x14 + level as u16 * 8, 32);
             let width = 16 >> level;
-            for y in 0..8 >> level {
+            for y in 0..16 >> level {
                 for offset in 0..width * 2 {
                     host.ram[address + y * 64 + offset] = pairs[level][offset % pairs[level].len()];
                 }
             }
         }
-        for y in 0..2 {
+        for y in 0..4 {
             host.ram[0x60000 + y * 8..0x60004 + y * 8].copy_from_slice(&[0, 64, 128, 255]);
         }
         for (index, entry) in [(0, 0x0180u32), (64, 0x1240), (128, 0x23ff), (255, 0x3000)] {
@@ -189,7 +198,7 @@ pub(super) mod tests {
             ]
         );
         assert!(host.effects.is_empty());
-        assert_eq!(host.ram[0x80000..0x80180], [0; 384]);
+        assert_eq!(host.ram[0x80000..0x80300], [0; 768]);
     }
 
     #[test]
@@ -209,6 +218,18 @@ pub(super) mod tests {
             assert!(host.effects.is_empty());
         }
     }
+    #[test]
+    fn a_job_shorter_than_the_hardware_completes_refuses() {
+        // X-E2S camera, 2026-11-30: a 32 x 8 job with these words stalled.
+        let (mut host, mut words) = fixture();
+        words.insert(0x38, 0x00080010);
+        let Err(error) = prepare(&host.cx(), |o| words.get(&o).copied().unwrap_or(0)) else {
+            panic!("an 8-row pyramid was accepted");
+        };
+        assert!(error.contains("8 rows"), "{error}");
+        assert!(host.effects.is_empty());
+    }
+
     #[test]
     fn inactive_signed_coefficients_and_other_mode_tables_do_not_change_pyramid_pixels() {
         let (mut host, mut words) = fixture();

@@ -105,6 +105,9 @@ def resolve(repository: Repository, paths: list[str]) -> None:
     save_conflicts(repository, conflicts)
 
 
+NULL_MODE = "000000"
+
+
 def entry(repository: Repository, tree: str, path: str) -> tuple[str, str] | None:
     """(mode, object) of a path in a commit, or None when absent."""
     line = repository.output("ls-tree", "-z", tree, "--", path).rstrip("\0")
@@ -113,6 +116,38 @@ def entry(repository: Repository, tree: str, path: str) -> tuple[str, str] | Non
     meta, _ = line.split("\t", 1)
     mode, _, obj = meta.split()
     return mode, obj
+
+
+def diff_entries(
+    repository: Repository, old_tree: str, new_tree: str
+) -> dict[str, tuple[tuple[str, str] | None, tuple[str, str] | None]]:
+    """Changed paths between two trees -> ``(old, new)`` ``(mode, object)`` pairs in one git call."""
+    raw = repository.git(
+        "diff-tree",
+        "-r",
+        "--raw",
+        "--no-renames",
+        "--no-abbrev",
+        "-z",
+        old_tree,
+        new_tree,
+    ).stdout
+    if not raw:
+        return {}
+    tokens = raw.rstrip("\0").split("\0")
+    if len(tokens) % 2:
+        raise Failure(
+            f"unexpected diff-tree output between {old_tree[:10]} and {new_tree[:10]}"
+        )
+    out: dict[str, tuple[tuple[str, str] | None, tuple[str, str] | None]] = {}
+    for index in range(0, len(tokens), 2):
+        meta = tokens[index].lstrip(":").split()
+        path = tokens[index + 1]
+        old_mode, new_mode, old_oid, new_oid = meta[0], meta[1], meta[2], meta[3]
+        old = None if old_mode == NULL_MODE else (old_mode, old_oid)
+        new = None if new_mode == NULL_MODE else (new_mode, new_oid)
+        out[path] = (old, new)
+    return out
 
 
 def blob(repository: Repository, obj: str) -> bytes:
@@ -389,9 +424,7 @@ def moved_pins(
     alone.
     """
     targets: dict[str, str] = {}
-    for path in repository.names("diff", "--no-renames", parent, commit):
-        old = entry(repository, parent, path)
-        new = entry(repository, commit, path)
+    for path, (old, new) in diff_entries(repository, parent, commit).items():
         if (
             old is None
             or new is None
@@ -552,25 +585,23 @@ def rebase(
 def advance(repository: Repository, ref: str, current: str, remote: str) -> Result:
     # Compare files on disk with the current commit, not with stale index entries.
     repository.reset_index()
-    changed = repository.names("diff", "--no-renames", current, remote)
+    entries = diff_entries(repository, current, remote)
+    changed = list(entries)
     edited = set(repository.names("diff", "--no-renames", current)).intersection(
         changed
     )
     # Untracked files where origin adds a path.
     present = {
         path
-        for path in changed
-        if entry(repository, current, path) is None
-        and Path(repository.root, path).exists()
+        for path, (old, _new) in entries.items()
+        if old is None and Path(repository.root, path).exists()
     }
     conflicts = load_conflicts(repository)
     result = Result(remote)
     clean_present: list[str] = []
     clean_deleted: list[str] = []
 
-    for path in changed:
-        old = entry(repository, current, path)
-        new = entry(repository, remote, path)
+    for path, (old, new) in entries.items():
         if GITLINK in (old or ("",))[0] or GITLINK in (new or ("",))[0]:
             follow_pin(repository, path, old, new)
             continue

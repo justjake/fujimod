@@ -6,7 +6,7 @@ use fujimod_emulator_xp4_io::adc::Adc;
 use fujimod_emulator_xp4_io::spi::Spi;
 use fujimod_emulator_xp4_storage::serial_link::{self, SerialLinks};
 use fujimod_emulator_xp4_storage::storage::{self, DmaController, SerialFlashController};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 /// A declared SPI controller as the XP4 DMA engine sees it: channels whose
@@ -289,6 +289,11 @@ pub struct Devices {
     /// Declared SPI controllers the XP4 DMA engine can move words through,
     /// whichever of the two is declared first.
     serial_links: SerialLinks,
+    /// Models whose deadline only their own accesses and their own due work
+    /// change (X-Processor Pro register blocks).
+    private_deadlines: BTreeSet<usize>,
+    /// The declared imaging sensor, for engines that develop its pictures.
+    sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
 }
 
 impl Devices {
@@ -323,6 +328,7 @@ impl Devices {
         base: u64,
         inputs: [u16; 16],
         interrupts: Vec<fujimod_emulator_devices::parts::gpio::InputIrq>,
+        pad_readback: Option<[u16; 16]>,
     ) -> Result<(), String> {
         let end = base + 0x400;
         let carved: Vec<(u64, u64)> = self
@@ -339,7 +345,8 @@ impl Devices {
         {
             return Err("Overlapping GPIO wiring".into());
         }
-        let pins = fujimod_emulator_ip::socionext::gpio::Pins::new(inputs);
+        let pins =
+            fujimod_emulator_ip::socionext::gpio::Pins::with_pad_readback(inputs, pad_readback);
         let id = self.models.len();
         self.models.push(Some(Box::new(
             fujimod_emulator_ip::socionext::gpio::Gpio::new(base, pins.clone())?
@@ -826,8 +833,24 @@ impl Devices {
         if wiring.compute {
             model = model.computing()?;
         }
+        if wiring.lens_distortion {
+            model = model.lens_distortion()?;
+        }
         if let Some(raw) = wiring.raw {
+            if wiring.raw_from_sensor {
+                return Err(format!(
+                    "{} declares both raw and raw_from_sensor",
+                    model.name()
+                ));
+            }
             model = model.developing(raw)?;
+        }
+        if wiring.raw_from_sensor {
+            let sensor = self
+                .sensor
+                .clone()
+                .ok_or("A RECC raw_from_sensor requires the imaging sensor")?;
+            model = model.developing_from_sensor(sensor)?;
         }
         if let Some(site) = wiring.file_raw_site {
             model = model.file_raw(site)?;
@@ -843,6 +866,24 @@ impl Devices {
         }
         if wiring.firmware_chroma_matrix {
             model = model.firmware_chroma_matrix()?;
+        }
+        if wiring.firmware_absolute_gains {
+            model = model.firmware_absolute_gains()?;
+        }
+        if wiring.firmware_lens_shading {
+            model = model.firmware_lens_shading()?;
+        }
+        if wiring.firmware_hue_window {
+            model = model.firmware_hue_window()?;
+        }
+        if wiring.firmware_tone_gain {
+            model = model.firmware_tone_gain()?;
+        }
+        if wiring.firmware_lut {
+            model = model.firmware_lut()?;
+        }
+        if wiring.firmware_shared_stage {
+            model = model.firmware_shared_stage()?;
         }
         let windows = model.windows();
         for &(lo, hi) in &windows {
@@ -1005,6 +1046,7 @@ impl Devices {
         ibuf: Option<(u64, u32, u64, u64, u64, String)>,
         statistics_in_memory: bool,
         frame_start_pulse: Option<u32>,
+        still_scene: Option<crate::definition::ImagingStillScene>,
     ) -> Result<(), String> {
         use fujimod_emulator_sensor_input::{sensor, slvs};
         let (command_base, receiver_base, normal_irqs, error_irqs, timing_irqs, raw_dma_irqs) = map;
@@ -1047,6 +1089,15 @@ impl Devices {
                 standby: gates.1,
             },
         );
+        let sensor = match still_scene {
+            Some(scene) => sensor.with_scene_readout(sensor::SceneReadout {
+                scene: fujimod_emulator_imaging::frame::still_scene,
+                optical_black: scene.optical_black,
+                min_lines: scene.min_lines,
+            }),
+            None => sensor,
+        };
+        let shared_sensor = sensor.clone();
         let command = sensor::Command::new(command_base, sensor.clone(), command_ticks)?
             .with_retained_words();
         let mut receiver = slvs::Receiver::new(
@@ -1086,9 +1137,17 @@ impl Devices {
             } else {
                 Statistics::new(sram, bank_size as usize)?
             };
-            statistics.set_scene(
-                &serde_json::from_str(&scene).map_err(|e| format!("statistics scene: {e}"))?,
-            )?;
+            // With a still scene the metering sees that scene through the
+            // sensor exposure, so exposure and white balance follow the
+            // picture a capture develops; otherwise the declared uniform
+            // statistics scene.
+            if still_scene.is_some() {
+                statistics = statistics.with_sensor_scene(shared_sensor.exposure());
+            } else {
+                statistics.set_scene(
+                    &serde_json::from_str(&scene).map_err(|e| format!("statistics scene: {e}"))?,
+                )?;
+            }
             let input = InputBuffer::new(
                 Wiring {
                     base,
@@ -1122,8 +1181,12 @@ impl Devices {
                 extra.push((sram, bank_size * 2, Box::new(statistics)));
             }
         }
+        // The command window runs to 0x400: after the command words (..0x240), X-T3 5.11 drives the
+        // trigger channels 0x280, 0x2c0, 0x300 and 0x340 (setters 0x104d5e0..0x104d8xx: FUN_01dcd514
+        // configures a channel, writing 0x40100 to +0x288; FUN_01dcd818 starts and stops it through
+        // +0x284 bit 0; FUN_01dcd9d4 reads it back). The sensor command model owns those channels.
         for (base, size, model) in [
-            (command_base, 0x244, Box::new(command) as Box<dyn Device>),
+            (command_base, 0x400, Box::new(command) as Box<dyn Device>),
             (receiver_base, 0x254, Box::new(receiver) as Box<dyn Device>),
         ]
         .into_iter()
@@ -1140,6 +1203,7 @@ impl Devices {
             self.models.push(Some(model));
             self.windows.push((base, base + size, id));
         }
+        self.sensor = Some(shared_sensor);
         Ok(())
     }
     /// The device models as nodes of the shared board's device graph, in
@@ -1214,9 +1278,13 @@ impl Devices {
         }
         // XP4 models share state through ports they do not declare (the
         // serial-flash controller and its DMA, the imaging chain), and this
-        // board re-checks every model's deadline after any device access.
+        // board re-checks every model's deadline after any device access,
+        // except the deadlines no other model can change.
         let count = graph.nodes.len();
         for device in 0..count {
+            if self.private_deadlines.contains(&device) {
+                continue;
+            }
             graph.depend_on(
                 device,
                 (0..count).filter(|&source| source != device).collect(),
@@ -1236,6 +1304,8 @@ impl Devices {
             usb_presence: None,
             carved: Vec::new(),
             serial_links: SerialLinks::default(),
+            private_deadlines: BTreeSet::new(),
+            sensor: None,
         }
     }
     pub fn io_groups(&mut self, base: u64) -> Result<(), String> {
@@ -1458,6 +1528,8 @@ impl Devices {
             ],
             carved: Vec::new(),
             serial_links,
+            private_deadlines: BTreeSet::new(),
+            sensor: None,
         };
         if let Some(pad) = pad {
             if devices
@@ -1906,6 +1978,11 @@ impl Devices {
         let id = self.models.len();
         self.models.push(Some(Box::new(model)));
         self.windows.push((block.base, end, id));
+        // A block's deadline is its job or frame instant. Only its own
+        // register writes start or stop them and only its own due work moves
+        // them; a DMA store into an audio window changes words, not the
+        // deadline. Another model's access cannot change it.
+        self.private_deadlines.insert(id);
         Ok(())
     }
     pub fn xpp_statistics(
@@ -2176,6 +2253,7 @@ mod imaging_admission_tests {
                         (Some((0x59, 4)), Some((0, 1))),
                         None,
                         false,
+                        None,
                         None
                     )
                     .is_err()
@@ -2191,6 +2269,7 @@ mod imaging_admission_tests {
                     (Some((0x59, 4)), Some((0, 1))),
                     None,
                     false,
+                    None,
                     None,
                 )
                 .unwrap();
@@ -2209,7 +2288,8 @@ mod imaging_admission_tests {
                         (Some((0x59, 4)), Some((0, 1))),
                         None,
                         false,
-                        Some(line)
+                        Some(line),
+                        None
                     )
                     .is_err(),
                 "line {line}"
@@ -2231,6 +2311,7 @@ mod imaging_admission_tests {
                 None,
                 false,
                 pulse,
+                None,
             )
             .unwrap();
         let mut command = devices.models[0].take().unwrap();
@@ -2289,6 +2370,32 @@ mod graph_tests {
         assert_eq!(graph.at(0xfff10000).unwrap(), 0);
         assert_eq!(graph.at(0xfff32024).unwrap(), 1);
         assert!(graph.at(0xfff32028).is_err());
+    }
+
+    #[test]
+    fn register_blocks_wake_other_models_but_no_access_wakes_them() {
+        let mut devices = Devices::empty();
+        devices.io_groups(0xfff10000).unwrap();
+        devices
+            .xpp_register_block(
+                crate::definition::XppRegisterBlock {
+                    base: 0xfff71000,
+                    size: 0x1000,
+                    idle: vec![],
+                    frames: None,
+                    job: None,
+                    fixed: vec![],
+                    commands: vec![],
+                    audio_converter: false,
+                },
+                None,
+            )
+            .unwrap();
+        devices.spi(0xfff32000, true).unwrap();
+        let (graph, _) = devices.into_graph().unwrap();
+        assert_eq!(graph.nodes[0].native_dependencies, vec![1, 2]);
+        assert!(graph.nodes[1].native_dependencies.is_empty());
+        assert_eq!(graph.nodes[2].native_dependencies, vec![0, 1]);
     }
 
     #[test]

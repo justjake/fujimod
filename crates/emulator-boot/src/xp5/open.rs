@@ -919,12 +919,13 @@ pub(crate) fn open_from(
         ));
     }
     let reference = &resolved.reference;
+    let backend = crate::cpu_backend(resolved);
     let mut execution = graph::assemble_with_starts(
         reference,
         dram_limit,
         run.instructions_per_tick,
         Some(ticks_per_second),
-        resolved.configuration.cpu_backend(),
+        backend,
         &startup.processors,
     )?;
     // The XP5 catalog currently declares the companion's translated views;
@@ -1376,6 +1377,7 @@ pub(crate) fn open_from(
         images,
         scene,
     })?;
+    session.board.set_report_tick_rate(ticks_per_second);
     if let Some((options, names)) = panel {
         fujimod_emulator_xp5_board::panel::connect(
             &mut session,

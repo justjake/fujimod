@@ -85,6 +85,7 @@ pub struct Options {
     unicorn_workers: Option<bool>,
     mprofile_domain_worker: bool,
     parallel_window_ticks: Option<WindowTicks>,
+    dynarmic_a64: bool,
 }
 
 impl Options {
@@ -98,7 +99,25 @@ impl Options {
             unicorn_workers: None,
             mprofile_domain_worker: false,
             parallel_window_ticks: None,
+            dynarmic_a64: false,
         }
+    }
+
+    /// Use the A64 engine for fixed Interactive windows.
+    pub fn with_dynarmic_a64(mut self) -> Result<Self, String> {
+        if !dynarmic_a64_available() {
+            return Err(
+                "Dynarmic A64 requires an ARM64 Linux or macOS build with A64 support".into(),
+            );
+        }
+        if self.parallel_window_ticks.is_none()
+            || self.engine != RunEngine::Unicorn
+            || self.coherence.is_some()
+        {
+            return Err("Dynarmic A64 requires fixed windows with coherent RAM".into());
+        }
+        self.dynarmic_a64 = true;
+        Ok(self)
     }
 
     /// Initialize declared physical memory before boot images are loaded.
@@ -153,8 +172,19 @@ impl Options {
             standard: ticks,
             parked,
             parked_native_time_scale,
+            #[cfg(not(target_os = "emscripten"))]
+            overlap_settlement: false,
         });
         Ok(self)
+    }
+
+    /// Permit eligible native workers to start before the previous window settles.
+    #[cfg(not(target_os = "emscripten"))]
+    pub fn with_overlapping_settlement(mut self, enabled: bool) -> Self {
+        if let Some(windows) = &mut self.parallel_window_ticks {
+            windows.overlap_settlement = enabled;
+        }
+        self
     }
 
     /// Run a Unicorn XP5 board's cores on worker threads in concurrent
@@ -233,6 +263,14 @@ pub fn validate_engine(
 }
 
 pub(super) struct Engines {
+    #[cfg(all(
+        target_arch = "aarch64",
+        any(
+            all(target_os = "linux", feature = "dynarmic"),
+            all(target_os = "macos", feature = "dynarmic-a64")
+        )
+    ))]
+    a64_cluster: Option<fujimod_emulator_cpu_dynarmic::a64::Cluster>,
     unicorn: Option<Library>,
     #[cfg(not(target_os = "emscripten"))]
     unicorn_workers: bool,
@@ -293,17 +331,7 @@ impl Engines {
             options.engine,
             graph.processors.iter().map(|processor| processor.model),
         )?;
-        if options.parallel_window_ticks.is_some()
-            && (cfg!(target_os = "emscripten")
-                || !cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
-                || !graph
-                    .processors
-                    .iter()
-                    .all(|p| matches!(p.model, Model::ArmV8A | Model::CortexM4))
-                || graph.processors.iter().any(|p| {
-                    p.model == Model::CortexM4 && p.cpu_backend != RunCpuBackend::Dynarmic
-                }))
-        {
+        if options.parallel_window_ticks.is_some() && !graph.supports_parallel_windows() {
             return Err(
                 "fixed windows require native AArch64 or Dynarmic Cortex-M processors".into(),
             );
@@ -335,6 +363,16 @@ impl Engines {
             return Err("Hypervisor engine requires macOS ARM64".into());
         }
         Ok(Self {
+            #[cfg(all(
+                target_arch = "aarch64",
+                any(
+                    all(target_os = "linux", feature = "dynarmic"),
+                    all(target_os = "macos", feature = "dynarmic-a64")
+                )
+            ))]
+            a64_cluster: options.dynarmic_a64.then(|| {
+                fujimod_emulator_cpu_dynarmic::a64::Cluster::new(_shared_memory.exclusive_domain())
+            }),
             unicorn,
             #[cfg(not(target_os = "emscripten"))]
             unicorn_workers: unicorn_workers(graph, options),
@@ -352,7 +390,7 @@ impl Engines {
     }
     fn cpu(
         &self,
-        processor: &Processor,
+        (core_index, processor): (usize, &Processor),
         options: &Options,
         translation_cache_size_bytes: u32,
         memory: &fujimod_emulator_cpu_unicorn::memory::Memory,
@@ -361,6 +399,29 @@ impl Engines {
         _owns_domain: bool,
     ) -> Result<Box<dyn Cpu>, String> {
         let model = processor.model;
+        #[cfg(all(
+            target_arch = "aarch64",
+            any(
+                all(target_os = "linux", feature = "dynarmic"),
+                all(target_os = "macos", feature = "dynarmic-a64")
+            )
+        ))]
+        if let Some(cluster) = self.a64_cluster.as_ref().filter(|_| model == Model::ArmV8A) {
+            let cluster = cluster.clone();
+            let tracker = ram.code_tracker.clone();
+            return Ok(Box::new(
+                fujimod_emulator_cpu_unicorn::worker::spawn_external_window_aprofile(
+                    memory.shared(),
+                    move |pins, pause| {
+                        Ok(Box::new(
+                            fujimod_emulator_cpu_dynarmic::a64::Core::in_cluster(
+                                tracker, pins, pause, cluster,
+                            )?,
+                        ))
+                    },
+                )?,
+            ));
+        }
         if processor.cpu_backend == RunCpuBackend::Dynarmic {
             #[cfg(all(
                 feature = "dynarmic",
@@ -368,6 +429,40 @@ impl Engines {
                 any(target_os = "linux", target_os = "macos")
             ))]
             {
+                use fujimod_emulator_cpu_dynarmic::{Core, RProfileConfig};
+                let code_tracker = ram.code_tracker.clone();
+                if let Some(config) = &processor.rprofile {
+                    if config
+                        .data_cache
+                        .as_ref()
+                        .is_some_and(|cache| !cache.checked.is_empty())
+                    {
+                        return Err(
+                            "Dynarmic cannot model declared Cortex-R data-cache coherence checks"
+                                .into(),
+                        );
+                    }
+                    let core = Core::new_rprofile(
+                        RProfileConfig {
+                            core_index,
+                            tcm: config.tcm,
+                            high_vectors: config.high_vectors,
+                            cp14_identity: config.cp14_identity,
+                        },
+                        code_tracker,
+                    )?;
+                    if let Some(cache) = &config.data_cache {
+                        core.set_cache_ids([cache.geometry().ccsidr(), 0, 0]);
+                    }
+                    let monitors = memory.shared().exclusive_domain();
+                    let owner = monitors
+                        .lock()
+                        .map_err(|_| "exclusive monitors poisoned")?
+                        .register(4)?;
+                    core.set_armv7a_exclusive_context(monitors, owner);
+                    core.set_armv7a_owner_exclusives(true)?;
+                    return Ok(Box::new(core));
+                }
                 if options.parallel_window_ticks.is_some() {
                     let tracker = ram.code_tracker.clone();
                     let domain = memory.shared().exclusive_domain();
@@ -416,7 +511,10 @@ impl Engines {
                 any(target_arch = "aarch64", target_arch = "x86_64"),
                 any(target_os = "linux", target_os = "macos")
             )))]
-            return Err(dynarmic_unavailable());
+            {
+                let _ = core_index;
+                return Err(dynarmic_unavailable());
+            }
         }
         if model == Model::ArmV8A && matches!(options.engine, RunEngine::Hypervisor) {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -501,7 +599,42 @@ fn dynarmic_unavailable() -> String {
         .into()
 }
 
+/// Whether this build can construct a native Dynarmic processor.
+pub const fn dynarmic_available() -> bool {
+    cfg!(all(
+        feature = "dynarmic",
+        any(target_arch = "aarch64", target_arch = "x86_64"),
+        any(target_os = "linux", target_os = "macos")
+    ))
+}
+
+/// ARM64 Linux builds with Dynarmic include A64 system execution.
+pub const fn dynarmic_a64_available() -> bool {
+    cfg!(all(
+        target_arch = "aarch64",
+        any(
+            all(target_os = "linux", feature = "dynarmic"),
+            all(target_os = "macos", feature = "dynarmic-a64")
+        )
+    ))
+}
+
 impl Graph {
+    /// Whether the declared processors can run in fixed windows on this host.
+    pub fn supports_parallel_windows(&self) -> bool {
+        cfg!(all(
+            not(target_os = "emscripten"),
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        )) && self
+            .processors
+            .iter()
+            .all(|processor| match processor.model {
+                Model::ArmV8A => true,
+                Model::CortexM4 => processor.cpu_backend == RunCpuBackend::Dynarmic,
+                _ => false,
+            })
+    }
+
     fn coherence_domain(&self, options: &Options) -> Result<Option<CoherenceDomain>, String> {
         let Some(config) = &options.coherence else {
             return Ok(None);
@@ -576,9 +709,16 @@ impl Graph {
                 .iter()
                 .filter(|processor| processor.cpu_backend == RunCpuBackend::Dynarmic)
         };
-        if dynarmic().any(|processor| !matches!(processor.model, Model::CortexA7 | Model::CortexM4))
-        {
-            return Err("cpu_backend=dynarmic requires a Cortex-A7 or Cortex-M4 processor".into());
+        if dynarmic().any(|processor| {
+            !matches!(
+                processor.model,
+                Model::CortexA7 | Model::CortexR5F | Model::CortexM4
+            )
+        }) {
+            return Err(
+                "cpu_backend=dynarmic requires a Cortex-A7, Cortex-R5F, or Cortex-M4 processor"
+                    .into(),
+            );
         }
         #[cfg(not(all(
             feature = "dynarmic",
@@ -771,6 +911,7 @@ impl Graph {
         };
         let shared_memory = fujimod_emulator_cpu_unicorn::memory::SharedMemory::default();
         let engines = Engines::new(&self, &options, &ram, &shared_memory)?;
+        ram.checkpoint_all_pages = options.dynarmic_a64;
         ram.all_code_writers_report = true;
         ram.window_dma_tracking =
             options.parallel_window_ticks.is_some() && options.engine == RunEngine::Unicorn;
@@ -794,7 +935,7 @@ impl Graph {
             .enumerate()
             .map(|(core, p)| {
                 engines.cpu(
-                    p,
+                    (core, p),
                     &options,
                     translation_cache_size_bytes,
                     &memory,
@@ -868,6 +1009,7 @@ impl Graph {
             ram,
             start_tick,
             previous_instructions,
+            options.parallel_window_ticks,
         )?;
         {
             let mut state = board.state.borrow_mut();
@@ -881,7 +1023,6 @@ impl Graph {
         if let Some(attachment) = domain {
             board.attach_domain(attachment.seed, attachment.slots, attachment.core)?;
         }
-        board.parallel_window_ticks = options.parallel_window_ticks;
         #[cfg(not(target_os = "emscripten"))]
         if board.parallel_window_ticks.is_some() {
             board

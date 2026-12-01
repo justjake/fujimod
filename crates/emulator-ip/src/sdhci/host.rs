@@ -60,8 +60,9 @@ pub struct Options {
     /// Further DRAM banks SDMA reaches: (physical base, bytes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ram_banks: Vec<(u64, u64)>,
-    /// 0x40000000..0x60000000 aliases DRAM at 0 (address & 0x3fffffff), as on
-    /// the X-Processor 4 and earlier bodies. XP5 maps separate DRAM there.
+    /// 0x40000000..0x60000000 aliases DRAM at 0 (address & 0x3fffffff). XP5
+    /// maps separate DRAM there, and so does an XP4 body whose DRAM space
+    /// covers the window: its hosts turn the alias off.
     #[serde(default = "dram_alias_default")]
     pub dram_alias: bool,
     /// Absolute address of this port's DMA address-high word, which lies

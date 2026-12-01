@@ -42,6 +42,12 @@ pub struct Clock {
     pub source: ClockSource,
     pub secondary: bool,
     pub companion_secondary: bool,
+    /// With a sensor frame clock, a phase gate that turns on while the
+    /// sensor has sync starts a frame: its phase edge is raised at once,
+    /// comparators arm against that start and the next edge follows one
+    /// frame period later.
+    #[serde(default)]
+    pub gate_start_edges: bool,
 }
 
 #[derive(Clone, Deserialize)]

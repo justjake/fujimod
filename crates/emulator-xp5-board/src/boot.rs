@@ -10,8 +10,8 @@ use fujimod_catalog::{
     reference::{AProfileState, ConnectionSignal, ProcessorModel, ResolvedSelection, SocBlockKind},
     soc::BlockDevice,
 };
-use fujimod_catalog_configuration::RunEngine;
 use fujimod_catalog_configuration::application::ApplicationRunScene;
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::aprofile::generic_timer;
 use fujimod_emulator::board::{
@@ -631,9 +631,54 @@ pub fn windows_from_blocks(
             return Err(format!("XP5 processor emulation names unknown block {id}"));
         }
     }
+    let body_board = selection
+        .body
+        .hardware
+        .as_ref()
+        .and_then(|hardware| hardware.board.as_ref());
+    let clock_gates = body_board.map(|board| &board.peripheral_clock_gates);
+    for (id, gate) in clock_gates.into_iter().flatten() {
+        use fujimod_catalog::profiles::PeripheralClockStart;
+        if !matches!(
+            (gate.start, gate.register, gate.bit),
+            (PeripheralClockStart::HdmiSink, None, None)
+                | (PeripheralClockStart::LzClock, Some(_), Some(0..=31))
+        ) {
+            return Err(format!(
+                "XP5 clock gate {id} has invalid clock configuration"
+            ));
+        }
+        if !selection.soc.blocks.iter().any(|block| {
+            &block.id == id
+                && matches!(
+                    (gate.start, &block.device),
+                    (
+                        PeripheralClockStart::HdmiSink,
+                        Some(BlockDevice::HdmiTransmitter { .. })
+                    ) | (
+                        PeripheralClockStart::LzClock,
+                        Some(BlockDevice::Decompressor { .. })
+                    )
+                )
+        }) {
+            return Err(format!(
+                "XP5 clock gate {id} has no matching hardware input"
+            ));
+        }
+    }
     let mut devices = Vec::new();
     for block in &selection.soc.blocks {
-        let Some(device) = &block.device else {
+        let device = body_hardware(selection)
+            .and_then(|hardware| hardware.board.as_ref())
+            .and_then(|board| {
+                board
+                    .block_overrides
+                    .iter()
+                    .find(|row| row.block_id == block.id)
+            })
+            .map(|row| &row.device)
+            .or(block.device.as_ref());
+        let Some(device) = device else {
             continue;
         };
         if let Some((kind, options)) = block_window(
@@ -651,6 +696,21 @@ pub fn windows_from_blocks(
             memory,
         )? {
             let mut options = options;
+            if let Some(gate) = clock_gates.and_then(|gates| gates.get(&block.id)) {
+                options.insert("clock_block".into(), toml::Value::String(block.id.clone()));
+                options.insert("clock_stall".into(), toml::Value::Boolean(gate.stall));
+                if let (Some(register), Some(bit)) = (gate.register, gate.bit) {
+                    options.insert(
+                        "clock_register".into(),
+                        toml::Value::Integer(
+                            register
+                                .try_into()
+                                .map_err(|_| "clock register out of range")?,
+                        ),
+                    );
+                    options.insert("clock_bit".into(), toml::Value::Integer(bit.into()));
+                }
+            }
             if !options.contains_key("registers")
                 && block
                     .registers
@@ -1825,7 +1885,18 @@ fn block_window(
             "sdhci-uhs2"
         }
         BlockDevice::DisplayOutputLink { .. } => "display-output-link",
-        BlockDevice::Renderer { .. } => "renderer",
+        BlockDevice::Renderer {
+            preserve_rgba8_pixmap_words,
+            ..
+        } => {
+            if let Some(preserve) = preserve_rgba8_pixmap_words {
+                options.insert(
+                    "preserve_rgba8_pixmap_words".into(),
+                    toml::Value::Boolean(*preserve),
+                );
+            }
+            "renderer"
+        }
         BlockDevice::ImagingPhy { .. } => "imaging-phy",
         BlockDevice::ImagingInput { .. } => {
             if body_hardware(selection)
@@ -2278,7 +2349,15 @@ fn block_window(
             "imaging-sensor"
         }
         BlockDevice::ImagingReceiver { .. } => "imaging-receiver",
-        BlockDevice::Display { .. } => "display",
+        BlockDevice::Display { converted_osd, .. } => {
+            if let Some(format) = converted_osd {
+                options.insert(
+                    "converted_osd".into(),
+                    toml::Value::try_from(format).map_err(|error| error.to_string())?,
+                );
+            }
+            "display"
+        }
         BlockDevice::IoGroups { .. } => "pin-control",
         BlockDevice::Usb { .. } => {
             options.insert(
@@ -2776,6 +2855,17 @@ fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(),
     Ok(())
 }
 
+/// Select the XP5 companion backend before assembling its processor graph.
+pub fn companion_backend(configured: Option<RunCpuBackend>) -> RunCpuBackend {
+    configured.unwrap_or_else(|| {
+        if factory::dynarmic_available() {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::Unicorn
+        }
+    })
+}
+
 /// Open a caller-described XP5 board using FujiMod's standard bus, CPU factory
 /// and session, with the inputs that drive its keys and GPIO pins. Firmware
 /// selection and byte identity policy belong to caller.
@@ -2784,9 +2874,21 @@ pub fn open(
 ) -> Result<(fujimod_emulator_session::Session, crate::session::Inputs), String> {
     let policy = options.execution_policy;
     let mut factory_options = factory::Options::new(options.engine);
+    let hvf = options.engine == RunEngine::Hypervisor;
+    let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
+    let a64 = match a64_setting.as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => cfg!(target_os = "linux") && !hvf && factory::dynarmic_a64_available(),
+    };
+    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
     let parallel_windows = options.mode == Mode::Strict
         && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
-        && std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS").as_deref() == Ok("1");
+        && match window_setting.as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => (hvf || a64) && options.processors.supports_parallel_windows(),
+        };
     if parallel_windows {
         let ticks_per_second = options
             .aprofile
@@ -2796,7 +2898,7 @@ pub fn open(
             .clock
             .ticks_per_second;
         let standard = ticks_per_second / 10_000;
-        factory_options = if options.engine == RunEngine::Hypervisor {
+        factory_options = if hvf {
             factory_options.with_parallel_window_timing(
                 standard,
                 ticks_per_second / 2_000,
@@ -2805,6 +2907,13 @@ pub fn open(
         } else {
             factory_options.with_parallel_windows(standard)?
         };
+        #[cfg(not(target_os = "emscripten"))]
+        if hvf {
+            factory_options = factory_options.with_overlapping_settlement(
+                std::env::var_os("FUJIMOD_XP5_OVERLAP_SETTLEMENT").as_deref()
+                    != Some(std::ffi::OsStr::new("0")),
+            );
+        }
     }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;
@@ -2828,6 +2937,9 @@ pub fn open(
         .processors
         .iter()
         .position(|processor| processor.model == fujimod_emulator_cpu::Model::CortexM4);
+    if parallel_windows && a64 {
+        factory_options = factory_options.with_dynarmic_a64()?;
+    }
     let attachment = match domain {
         Some(seed) => Some(DomainAttachment {
             seed,
@@ -3075,6 +3187,35 @@ mod dram_tests {
                 ])
             })
             .collect()
+    }
+
+    #[test]
+    fn catalog_selects_premultiplied_osd_for_the_shared_panel_bank() {
+        for (id, panel_format) in [
+            ("xh2s-730", Some("abgr8888_premultiplied")),
+            ("xt5-431", None),
+        ] {
+            let resolved = ResolvedConfiguration::bundled(id).unwrap();
+            let windows = device_windows(&resolved, &catalog_dram(&resolved)).unwrap();
+            for (base, expected) in [(0xff99_0000, None), (0xff9a_0000, panel_format)] {
+                let window = windows.iter().find(|window| window.base == base).unwrap();
+                assert_eq!(window.kind, "display");
+                let format = window
+                    .options
+                    .get("converted_osd")
+                    .and_then(toml::Value::as_str);
+                assert_eq!(format, expected, "{id}, bank {base:#x}");
+            }
+            let renderer = windows
+                .iter()
+                .find(|window| window.kind == "renderer")
+                .unwrap();
+            let preserve = renderer
+                .options
+                .get("preserve_rgba8_pixmap_words")
+                .and_then(toml::Value::as_bool);
+            assert_eq!(preserve, panel_format.map(|_| true), "{id}");
+        }
     }
 
     #[test]
@@ -3594,5 +3735,23 @@ mod completion_tests {
         let acknowledged = stub(0xffd2_7000);
         assert!(!acknowledged.options.contains_key("irq_pulse"));
         assert!(acknowledged.options.contains_key("ack"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn companion_backend_uses_available_dynarmic_and_preserves_overrides() {
+        use super::{RunCpuBackend, companion_backend};
+
+        let expected = if super::factory::dynarmic_available() {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::Unicorn
+        };
+        assert_eq!(companion_backend(None), expected);
+        for backend in [RunCpuBackend::Unicorn, RunCpuBackend::Dynarmic] {
+            assert_eq!(companion_backend(Some(backend)), backend);
+        }
     }
 }

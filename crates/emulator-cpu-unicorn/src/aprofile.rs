@@ -21,6 +21,8 @@ use std::{
 };
 mod a64;
 mod backend;
+#[cfg(not(target_os = "emscripten"))]
+mod clocked_poll;
 pub mod coherence;
 mod coherent_cpu;
 #[cfg(test)]
@@ -56,6 +58,8 @@ struct Execution {
     loop_window: Cell<bool>,
     prove_loops: Cell<bool>,
     proofs: a64::Proofs,
+    #[cfg(not(target_os = "emscripten"))]
+    clocked_polls: Option<clocked_poll::Polls>,
     ring: UnsafeCell<Box<[u64; 64]>>,
     owned: RefCell<Vec<fujimod_emulator_cpu::memory::Backing>>,
     count: Cell<u64>,
@@ -197,6 +201,10 @@ impl Core {
             loop_window: Cell::new(false),
             prove_loops: Cell::new(false),
             proofs: a64::Proofs::default(),
+            #[cfg(not(target_os = "emscripten"))]
+            clocked_polls: (pending_interrupts.is_some()
+                && std::env::var_os("FUJIMOD_POLL_LOOPS").is_none_or(|value| value != "0"))
+            .then(clocked_poll::Polls::default),
             ring: UnsafeCell::new(Box::new([0; 64])),
             owned: RefCell::new(vec![]),
             count: Cell::new(0),
@@ -1050,29 +1058,17 @@ impl Execution {
                     room = room.min(available);
                 }
             } else {
-                let mut spin = 0;
-                loop {
-                    let available = turn.credit(retired, block);
-                    if available != 0 {
-                        room = room.min(available);
-                        break;
-                    }
-                    if self
-                        .pause_requested
+                let available = turn.wait_for_credit(retired, block, || {
+                    self.pause_requested
                         .as_ref()
                         .is_some_and(|stop| stop.load(Ordering::Acquire) != 0)
-                    {
-                        self.stopped.set(true);
-                        self.reset();
-                        return self.cpu.stop();
-                    }
-                    if spin == 64 {
-                        std::thread::yield_now();
-                        spin = 0;
-                    }
-                    spin += 1;
-                    std::hint::spin_loop();
+                });
+                if available == 0 {
+                    self.stopped.set(true);
+                    self.reset();
+                    return self.cpu.stop();
                 }
+                room = room.min(available);
             }
         }
         if n > room {
@@ -1415,7 +1411,7 @@ unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
     })
 }
 unsafe fn device(access: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
-    if access != Access::Read || data.is_null() {
+    if data.is_null() {
         return;
     }
     // The hook lives on this execution's engine and runs before its MMIO
@@ -1423,6 +1419,13 @@ unsafe fn device(access: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
     // so clocked reads need a fresh tick at the actual access.
     let execution = unsafe { &*data.cast::<Execution>() };
     if execution.policy.get() == ExecutionPolicy::Interactive {
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(polls) = &execution.clocked_polls {
+            polls.note_access();
+        }
+        if access != Access::Read {
+            return;
+        }
         let tick = execution
             .progress()
             .zip(execution.clock.get())
@@ -2347,6 +2350,72 @@ mod interactive_tests {
     }
 
     unsafe fn write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn native_load_pairs_keep_ram_values_mmio_accesses_and_faults() {
+        let cpu = core();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        cpu.map_zeroed(0x8000, 0x1000, 7).unwrap();
+        let code = [0xa940_0801u32, 0xa900_0861]; // ldp x1,x2,[x0]; stp x1,x2,[x3]
+        let image: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+        cpu.write_memory(0x1000, &image).unwrap();
+        for (address, data) in [(0x8000, 0x1234u64), (0x8008, 0x5678), (0x8ff8, 0x9abc)] {
+            cpu.write_memory(address, &data.to_le_bytes()).unwrap();
+        }
+        let reads = Cell::new(0u32);
+        unsafe {
+            cpu.map_mmio(
+                0x9000,
+                0x1000,
+                Mmio {
+                    read,
+                    write,
+                    data: (&raw const reads).cast_mut().cast(),
+                },
+            )
+        }
+        .unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.raw().set_entry_exits(true).unwrap();
+        cpu.raw()
+            .check(unsafe { crate::ffi::uc_embedder_set_a64_coarse_guard(cpu.raw().raw, true) })
+            .unwrap();
+
+        set_x(&cpu, 0, 0x8000);
+        set_x(&cpu, 3, 0x8100);
+        run(&cpu, 0x1000, 2);
+        run(&cpu, 0x1000, 2); // Repeat with the RAM translation armed.
+        for (address, data) in [(0x8100, 0x1234), (0x8108, 0x5678)] {
+            let mut bytes = [0; 8];
+            cpu.read_memory(address, &mut bytes).unwrap();
+            assert_eq!(u64::from_le_bytes(bytes), data);
+        }
+
+        set_x(&cpu, 0, 0x8ff8);
+        run(&cpu, 0x1000, 1);
+        assert_eq!(value(&cpu, Register::X(1)), 0x9abc);
+        // The bus presents the 64-bit MMIO read as two 32-bit reads.
+        assert_eq!(value(&cpu, Register::X(2)), 0x002a_0000_002a);
+        assert_eq!(reads.get(), 2);
+
+        set_x(&cpu, 0, 0x9ff8);
+        set_x(&cpu, 1, 0x1234);
+        set_x(&cpu, 2, 0x5678);
+        assert!(
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1),
+            })
+            .is_err()
+        );
+        assert_eq!(reads.get(), 4);
+        assert_eq!(value(&cpu, Register::X(1)), 0x1234);
+        assert_eq!(value(&cpu, Register::X(2)), 0x5678);
+    }
 
     #[test]
     fn fast_reads_use_interactive_clock_and_exact_reads_use_device() {

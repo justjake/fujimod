@@ -265,13 +265,21 @@ fn byte(v: i32) -> u8 {
 /// channel gains, the 2x2 chroma matrix unless
 /// [`FirmwareColor::with_chroma_matrix`] reads the YCbCr page's, and the
 /// luma bands unless [`FirmwareColor::with_luma_bands`] reads the YCbCr
-/// page's. The pages' other units (brightness gain, chroma modes, 3D lookup
-/// table) are not applied.
+/// page's, and the 3D lookup table unless [`FirmwareColor::with_lut`] reads
+/// one that is switched on. The pages' other units (brightness gain, chroma
+/// modes) are not applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FirmwareColor {
     matrix: [[i32; 3]; 3],
-    /// One 14-bit input to byte lookup per output channel.
-    curves: [Vec<u8>; 3],
+    /// Each output channel's curve, sampled at every 14-bit input, on the
+    /// 0..255 scale.
+    curves: [Vec<f32>; 3],
+    /// The tone page's gain by brightness, when [`Self::with_tone_gain`]
+    /// reads one.
+    tone: Option<ToneGain>,
+    /// The shared stage after the film's own, when
+    /// [`Self::with_shared_stage`] reads one.
+    shared: Option<SharedStage>,
     /// The YCbCr page's four luma band bounds and five (slope, Q8 gain)
     /// bands, when [`Self::with_luma_bands`] reads programmed bands.
     luma_bands: Option<([i32; 4], [(i32, i32); 5])>,
@@ -279,12 +287,366 @@ pub struct FirmwareColor {
     /// Q12 factors of the tone page's channel gains relative to a declared
     /// reference, when [`Self::with_white_balance`] reads programmed gains.
     white_balance: Option<[u32; 3]>,
-    /// The YCbCr page's Q10 2x2 chroma matrix (rows Cb, Cr), when
+    /// The YCbCr page's Q10 2x2 chroma matrix (rows Cr, Cb, each acting on
+    /// (Cr, Cb)), when
     /// [`Self::with_chroma_matrix`] reads one that is switched on.
     chroma: Option<[[i32; 2]; 2]>,
+    /// The 3D lookup table's nodes and conversion matrices, when
+    /// [`Self::with_lut`] reads a table that is switched on.
+    lut: Option<Lut>,
+    /// The lens shading correction and the output line of the band's first
+    /// line, when [`Self::with_lens_shading`] reads one that is switched on.
+    shading: Option<(LensShading, usize)>,
+    /// The YCbCr page's hue window, when [`Self::with_hue_window`] reads one
+    /// that is switched on.
+    hue_window: Option<HueWindow>,
+}
+
+/// The RECC lens shading page's switch (+0x000 bit 7), centre (+0x090,
+/// x high, y low), control (+0x094: mode, flags and scale in bytes 3 and 2
+/// and the low 13 bits) and 28 gain points (+0x098..+0x0cc, two to a word,
+/// the earlier high, 14-bit, Q11).
+const SHADING_SWITCH: u32 = 1 << 7;
+const SHADING_CENTER: u64 = 0x090;
+const SHADING_CONTROL: u64 = 0x094;
+const SHADING_POINTS: u64 = 0x098;
+
+/// A radial gain: 28 Q11 points as nine cubic Bezier segments, point index
+/// `3 * s / 2^30` of `s = r^2 * scale << (mode + flags)` (less 2^21), `r` the
+/// distance of an output pixel from the centre.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LensShading {
+    center: [i64; 2],
+    scale: u64,
+    shift: u32,
+    /// The curve at each 1/1024 of a segment, floored, and its last point.
+    gains: Vec<u16>,
+}
+
+impl LensShading {
+    /// The correction of the shading page's words (offsets within the page),
+    /// `None` while its switch is off.
+    ///
+    /// Read (X-T4 2.12 firmware): the places, the
+    /// switch, the packing and the Q11 scale; the firmware fills them from
+    /// the lens model for a capture and from the RAF's stored block for RAW
+    /// CONVERSION. Declared: the law, the X70 front end's measured one (same
+    /// header fields and packing, nine floored Bezier segments with a 10-bit
+    /// `t`, the 2^21 offset), which with the RAF's own block makes the
+    /// emulated JPEG's corners match the camera's. Selectors other than the
+    /// measured isotropic (1, 1) and (2, 2) refuse.
+    pub fn from_words(page: &BTreeMap<u64, u32>) -> Result<Option<Self>, String> {
+        let w = |o: u64| page.get(&o).copied().unwrap_or(0);
+        if w(0) & SHADING_SWITCH == 0 {
+            return Ok(None);
+        }
+        let (center, control) = (w(SHADING_CENTER), w(SHADING_CONTROL));
+        let (mode, flags) = (control >> 24 & 63, control >> 16 & 63);
+        if center & !0x3fff_3fff != 0
+            || control & !0x3f3f_1fff != 0
+            || mode != flags
+            || !matches!(mode, 1 | 2)
+        {
+            return Err(
+                "unmodeled lens shading selectors; measured isotropic modes are (1,1) and (2,2)"
+                    .into(),
+            );
+        }
+        let points: Vec<u64> = (0..14u64)
+            .flat_map(|i| {
+                let word = w(SHADING_POINTS + 4 * i);
+                [u64::from(word >> 16 & 0x3fff), u64::from(word & 0x3fff)]
+            })
+            .collect();
+        let mut gains = Vec::with_capacity(9 * 1024 + 1);
+        for k in 0..9 {
+            let p = &points[3 * k..3 * k + 4];
+            for t in 0..1024u64 {
+                let u = 1024 - t;
+                gains.push(
+                    ((u * u * u * p[0]
+                        + 3 * u * u * t * p[1]
+                        + 3 * u * t * t * p[2]
+                        + t * t * t * p[3])
+                        >> 30) as u16,
+                );
+            }
+        }
+        gains.push(points[27] as u16);
+        Ok(Some(Self {
+            center: [i64::from(center >> 16), i64::from(center & 0xffff)],
+            scale: u64::from(control & 0x1fff),
+            shift: mode + flags,
+            gains,
+        }))
+    }
+    /// The Q11 gain at output pixel (x, y).
+    pub fn gain(&self, x: usize, y: usize) -> u16 {
+        let (dx, dy) = (x as i64 - self.center[0], y as i64 - self.center[1]);
+        let r2 = (dx * dx + dy * dy) as u64;
+        let s = ((r2 * self.scale) << self.shift).saturating_sub(1 << 21);
+        self.gains[((s >> 20) as usize).min(9 * 1024)]
+    }
+}
+
+/// The YCbCr page's hue window switch (+0x200 bit 14) and its first record
+/// (+0x300..+0x334); a second record of the same layout follows at +0x338.
+const HUE_WINDOW_SWITCH: u32 = 1 << 14;
+const HUE_WINDOW: u64 = 0x300;
+const HUE_WINDOW_SECOND: u64 = 0x338;
+
+/// A chroma boost limited to a hue window (X-T4 2.12, the YCbCr page's
+/// block of two 14-word records; among the stock films only Eterna Bleach
+/// Bypass switches it on).
+///
+/// Read, from the firmware's record-to-register function (`0x02086a84`) and
+/// the records it copies: the record fields and their widths, and their
+/// register places. Words of the first record, from +0x300:
+/// - 0, 1: a Q9 2x2 rotation of signed 11-bit halves, `u = (r0 Cr + r1 Cb)
+///   / 512` (word 0, r0 low) and `v = (r2 Cr + r3 Cb) / 512` (word 1);
+///   Bleach Bypass's turns its window centre, 131.4 deg on (Cb, Cr), onto
+///   +u;
+/// - 2: two widths, the low half for `v >= 0`, the high half for `v < 0`;
+/// - 3: the boost, signed 8-bit, Q8;
+/// - 4..8: a first knot/slope/intercept curve (slopes in words 4, 5,
+///   intercepts in words 6, 7, three knot bytes in word 8);
+/// - 9..13: the window curve: slopes in word 9 (two halves) and the low half
+///   of word 10, intercepts in word 11 (two halves) and the low half of
+///   word 12, knots in the low bytes of word 13's halves; the value at `t`
+///   is `(intercept + slope t / 256) / 256` of the segment `t` falls in
+///   (the luma bands' law). Slopes are signed 12-bit, intercepts too.
+///
+/// Measured, with two stock RAW CONVERSIONs of one Bleach Bypass scene
+/// against the camera's JPEG: the boost multiplies both chroma components
+/// by `1 + boost * curve(t) / 256`, `t = width * |v| / u` (the window's
+/// tangent, for `u > 0`; no boost for `u <= 0`). With Bleach Bypass's
+/// values (widths 108, boost 32, curve 1 to `t = 16` and down to 0 at 80)
+/// this needs no fitting. Declared: the place after the luma bands, the
+/// width halves' sides, and the rounding. The first curve's input is not
+/// read: a record whose first curve is not the identity (zero slopes, Q8
+/// intercepts of 256) refuses, as does a second record with a boost.
+#[derive(Clone, Debug, PartialEq)]
+struct HueWindow {
+    rotation: [[i32; 2]; 2],
+    widths: [i32; 2],
+    boost: i32,
+    knots: [i32; 2],
+    slopes: [i32; 3],
+    intercepts: [i32; 3],
+}
+
+impl HueWindow {
+    fn from_words(ycbcr: &BTreeMap<u64, u32>) -> Result<Option<Self>, String> {
+        let c = |o: u64| ycbcr.get(&o).copied().unwrap_or(0);
+        if c(YCBCR_SWITCHES) & HUE_WINDOW_SWITCH == 0 {
+            return Ok(None);
+        }
+        let w = |i: u64| c(HUE_WINDOW + 4 * i);
+        let signed = |v: u32, bits: u32| ((v << (32 - bits)) as i32) >> (32 - bits);
+        if w(4) != 0 || w(5) != 0 || w(6) != 0x0100_0100 || w(7) != 0x0100_0100 {
+            return Err("the hue window's first curve is not the identity".into());
+        }
+        if signed(c(HUE_WINDOW_SECOND + 12), 8) != 0 {
+            return Err("the hue window's second record boosts".into());
+        }
+        let rotation = [
+            [signed(w(0), 11), signed(w(0) >> 16, 11)],
+            [signed(w(1), 11), signed(w(1) >> 16, 11)],
+        ];
+        if rotation[0] == [0, 0] || rotation[1] == [0, 0] {
+            return Err("the hue window is switched on without its rotation".into());
+        }
+        Ok(Some(Self {
+            rotation,
+            widths: [(w(2) & 0xffff) as i32, (w(2) >> 16) as i32],
+            boost: signed(w(3), 8),
+            knots: [(w(13) & 0xff) as i32, (w(13) >> 16 & 0xff) as i32],
+            slopes: [signed(w(9), 12), signed(w(9) >> 16, 12), signed(w(10), 12)],
+            intercepts: [
+                signed(w(11), 12),
+                signed(w(11) >> 16, 12),
+                signed(w(12), 12),
+            ],
+        }))
+    }
+    /// The chroma factor for centred (Cb, Cr).
+    fn gain(&self, cb: f64, cr: f64) -> f64 {
+        let [u, v] = self
+            .rotation
+            .map(|[a, b]| (f64::from(a) * cr + f64::from(b) * cb) / 512.0);
+        if u <= 0.0 {
+            return 1.0;
+        }
+        let width = self.widths[usize::from(v < 0.0)];
+        let t = f64::from(width) * v.abs() / u;
+        let k = self.knots.iter().filter(|&&b| f64::from(b) <= t).count();
+        let curve = (f64::from(self.intercepts[k]) + f64::from(self.slopes[k]) * t / 256.0) / 256.0;
+        1.0 + f64::from(self.boost) * curve / 256.0
+    }
+}
+
+/// A 16 x 16 x 16 lookup table of 12-bit RGB nodes, node `r + 16 g + 256 b`
+/// at input `(r, g, b) * 273` of 4095, with the Q10 matrices that take a
+/// pixel to RGB before it and back to YCbCr after it.
+#[derive(Clone, Debug, PartialEq)]
+struct Lut {
+    nodes: Vec<[i64; 3]>,
+    to_rgb: [[i32; 3]; 3],
+    to_ycbcr: [[i32; 3]; 3],
+}
+
+/// The 3D lookup table's switch: bit 0 of its control page's first word.
+const LUT_SWITCH: u32 = 1;
+/// The control page's YCbCr to RGB (+0x04) and RGB to YCbCr (+0x1c)
+/// matrices, each three rows of two words like the tone page's matrix.
+const LUT_TO_RGB: u64 = 0x04;
+const LUT_TO_YCBCR: u64 = 0x1c;
+/// Nodes of the 3D lookup table per axis.
+const LUT_AXIS: usize = 16;
+
+/// Cubic Bezier spline value at `x`: `points` hold `3n + 1` control
+/// points, segment `k` spans `widths[k]` of the input, and `x` is clamped
+/// to the segments' sum.
+fn bezier(points: &[f64], widths: &[f64], x: f64) -> f64 {
+    let span: f64 = widths.iter().sum();
+    let x = x.clamp(0.0, span);
+    let mut start = 0.0;
+    for (k, &width) in widths.iter().enumerate() {
+        if x < start + width || k + 1 == widths.len() {
+            let t = ((x - start) / width).clamp(0.0, 1.0);
+            let u = 1.0 - t;
+            let p = &points[3 * k..3 * k + 4];
+            return u * u * u * p[0]
+                + 3.0 * u * u * t * p[1]
+                + 3.0 * u * t * t * p[2]
+                + t * t * t * p[3];
+        }
+        start += width;
+    }
+    unreachable!("a spline has segments")
+}
+
+/// `table` read at fractional position `at` (clamped), between neighbours.
+fn sampled(table: &[f32], at: f64) -> f64 {
+    let last = table.len() - 1;
+    let at = at.clamp(0.0, last as f64);
+    let i = (at as usize).min(last.saturating_sub(1));
+    let f = at - i as f64;
+    let (a, b) = (f64::from(table[i]), f64::from(table[(i + 1).min(last)]));
+    a + (b - a) * f
+}
+
+/// A curve of the 14-bit unsigned point layout shared by the channel and
+/// shared curves: two words of ten 4-bit segment widths (`16 << nibble`,
+/// summing to 8192 in the firmware's records) and 31 points packed two to
+/// a word, the earlier point low. Sampled at 16384 inputs `0..=1` of full
+/// scale (`x = 8192 * input`), output `0..=1` of 16383.
+fn unit_curve(words: impl Fn(u64) -> u32, widths_at: u64, points_at: u64) -> Vec<f32> {
+    let nibbles = u64::from(words(widths_at)) | u64::from(words(widths_at + 4)) << 32;
+    let widths: [f64; 10] =
+        std::array::from_fn(|k| f64::from(16u32 << ((nibbles >> (4 * k)) & 15)));
+    let points: [f64; 31] = std::array::from_fn(|i| {
+        f64::from((words(points_at + 4 * (i / 2) as u64) >> (16 * (i % 2))) & 0x3fff)
+    });
+    (0..16384)
+        .map(|i| (bezier(&points, &widths, f64::from(i) * 8192.0 / 16383.0) / 16383.0) as f32)
+        .collect()
+}
+
+/// A matrix of three rows of two words, signed 13-bit halves (row `r`:
+/// `m[r][0]` low and `m[r][1]` high of the first word, `m[r][2]` low of the
+/// second), as Q10 factors.
+fn page_matrix(words: impl Fn(u64) -> u32, at: u64) -> [[f64; 3]; 3] {
+    std::array::from_fn(|row| {
+        let o = at + 8 * row as u64;
+        [
+            signed13(words(o)),
+            signed13(words(o) >> 16),
+            signed13(words(o + 4)),
+        ]
+        .map(|v| f64::from(v) / 1024.0)
+    })
+}
+
+fn times(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+}
+
+/// The tone page's gain by brightness (tone40): brightness weights and a
+/// gain curve over a 12-bit brightness.
+#[derive(Clone, Debug, PartialEq)]
+struct ToneGain {
+    /// Weights taking 14-bit R, G, B to the 12-bit brightness.
+    weights: [f64; 3],
+    /// Gain (1.0 = 512) at each 12-bit brightness 0..=4096.
+    gain: Vec<f32>,
+}
+
+/// The tone page's brightness weights (+0x004, bytes 0, 1, 2: 6 bits each,
+/// summing to 32) and gain points (+0x008..+0x054: 40 points, two to a word,
+/// the earlier low, 14-bit unsigned), over the 13 fixed segment widths.
+const TONE_WEIGHTS: u64 = 0x004;
+const TONE_GAIN: u64 = 0x008;
+const TONE_GAIN_WIDTHS: [f64; 13] = [
+    4.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0, 512.0, 512.0, 1024.0, 1024.0,
+];
+
+/// The shared stage's page (RECC + 0x8000, 0xfff8a000): YCbCr to RGB at
+/// +0x504, RGB to YCbCr at +0x51c, the first curve's widths at +0x534 and
+/// points from +0x53c, the RGB matrix at +0x588, the second curve's widths
+/// at +0x5a0 and points from +0x5a8.
+const SHARED_TO_RGB: u64 = 0x504;
+const SHARED_TO_YCBCR: u64 = 0x51c;
+const SHARED_FIRST_CURVE: (u64, u64) = (0x534, 0x53c);
+const SHARED_MATRIX: u64 = 0x588;
+const SHARED_SECOND_CURVE: (u64, u64) = (0x5a0, 0x5a8);
+
+#[derive(Clone, Debug, PartialEq)]
+struct SharedStage {
+    to_rgb: [[f64; 3]; 3],
+    first: Vec<f32>,
+    matrix: [[f64; 3]; 3],
+    second: Vec<f32>,
+    to_ycbcr: [[f64; 3]; 3],
+}
+
+impl SharedStage {
+    /// Centred Y, Cb, Cr (0..255 scale) through the stage.
+    fn apply(&self, ycc: [f64; 3]) -> [f64; 3] {
+        let rgb = times(&self.to_rgb, ycc).map(|v| (v / 255.0).clamp(0.0, 1.0));
+        let decoded = rgb.map(|v| sampled(&self.first, v * 16383.0));
+        let mixed = times(&self.matrix, decoded).map(|v| v.clamp(0.0, 1.0));
+        let encoded = mixed.map(|v| 255.0 * sampled(&self.second, v * 16383.0));
+        times(&self.to_ycbcr, encoded)
+    }
+}
+
+impl Lut {
+    /// `rgb` (0..255 each, fractional) through the table, trilinear between
+    /// the eight nodes around it, on the 0..255 scale.
+    fn apply(&self, rgb: [f64; 3]) -> [f64; 3] {
+        let p = rgb.map(|v| v.clamp(0.0, 255.0) / 255.0 * (LUT_AXIS - 1) as f64);
+        let i = p.map(|v| (v as usize).min(LUT_AXIS - 2));
+        let f: [f64; 3] = std::array::from_fn(|c| p[c] - i[c] as f64);
+        let mut sum = [0.0; 3];
+        for corner in 0..8usize {
+            let d = [corner & 1, corner >> 1 & 1, corner >> 2 & 1];
+            let weight: f64 = (0..3)
+                .map(|c| if d[c] == 1 { f[c] } else { 1.0 - f[c] })
+                .product();
+            let node = self.nodes[(i[0] + d[0]) + 16 * (i[1] + d[1]) + 256 * (i[2] + d[2])];
+            for c in 0..3 {
+                sum[c] += weight * node[c] as f64;
+            }
+        }
+        sum.map(|v| v * 255.0 / 4095.0)
+    }
 }
 
 const TONE_MATRIX: u64 = 0x204;
+/// The tone page's switches (+0x200): bit 8 turns the 3x3 matrix on.
+const TONE_SWITCHES: u64 = 0x200;
+const MATRIX_SWITCH: u32 = 1 << 8;
 const TONE_WIDTHS: u64 = 0x21c;
 const TONE_CURVES: [u64; 3] = [0x224, 0x264, 0x2a4];
 /// The tone page's channel gains, R, G, B: the low and high halves of +0x088
@@ -298,6 +660,8 @@ const LUMA_BANDS: u64 = 0x25c;
 /// The YCbCr page's switches (+0x200): bit 4 turns the 2x2 chroma matrix on.
 const YCBCR_SWITCHES: u64 = 0x200;
 const CHROMA_SWITCH: u32 = 1 << 4;
+/// Bit 10 of the YCbCr page's switches turns the luma bands on.
+const BANDS_SWITCH: u32 = 1 << 10;
 /// The YCbCr page's 2x2 chroma matrix, signed 13-bit halves: m00 low and m01
 /// high at +0x238, m11 low and m10 high at +0x23c.
 const CHROMA_MATRIX: [u64; 2] = [0x238, 0x23c];
@@ -305,21 +669,6 @@ const CHROMA_IDENTITY: [[i32; 2]; 2] = [[1024, 0], [0, 1024]];
 
 fn signed13(v: u32) -> i32 {
     ((v << 19) as i32) >> 19
-}
-
-/// Points joined linearly over segments `widths` wide, at `x / 16384`
-/// (rounded).
-fn joined(points: &[i64], widths: &[i64], x: i64) -> i64 {
-    let mut start = 0;
-    for (k, &width) in widths.iter().enumerate() {
-        let span = width << 14;
-        if x < start + span {
-            let rise = points[k + 1] - points[k];
-            return points[k] + (rise * (x - start) + span / 2).div_euclid(span);
-        }
-        start += span;
-    }
-    *points.last().unwrap()
 }
 
 impl FirmwareColor {
@@ -332,7 +681,7 @@ impl FirmwareColor {
     ) -> Result<Self, String> {
         let t = |o: u64| tone.get(&o).copied().unwrap_or(0);
         let c = |o: u64| ycbcr.get(&o).copied().unwrap_or(0);
-        let matrix: [[i32; 3]; 3] = std::array::from_fn(|row| {
+        let mut matrix: [[i32; 3]; 3] = std::array::from_fn(|row| {
             let o = TONE_MATRIX + 8 * row as u64;
             [signed13(t(o)), signed13(t(o) >> 16), signed13(t(o + 4))]
         });
@@ -342,25 +691,78 @@ impl FirmwareColor {
         if matrix.iter().any(|r| r == &[0; 3]) || ycbcr[0] == [0; 3] {
             return Err("the firmware color pages are not programmed".into());
         }
-        let nibbles = u64::from(t(TONE_WIDTHS)) | u64::from(t(TONE_WIDTHS + 4)) << 32;
-        let widths: [i64; 30] = std::array::from_fn(|i| 1 << ((nibbles >> (4 * (i / 3))) & 15));
-        let domain: i64 = widths.iter().sum();
+        if t(TONE_SWITCHES) & MATRIX_SWITCH == 0 && t(TONE_SWITCHES) != 0 {
+            // A matrix the page holds but switches off (plain ACROS).
+            matrix = [[1024, 0, 0], [0, 1024, 0], [0, 0, 1024]];
+        }
         let curves = TONE_CURVES.map(|slot| {
-            let points: [i64; 31] = std::array::from_fn(|i| {
-                i64::from((t(slot + 4 * (i / 2) as u64) >> (16 * (i % 2))) & 16383)
-            });
-            (0..16384)
-                .map(|v| (joined(&points, &widths, v * domain) >> 6).clamp(0, 255) as u8)
+            unit_curve(t, TONE_WIDTHS, slot)
+                .into_iter()
+                .map(|v| v * 255.0)
                 .collect()
         });
         Ok(Self {
             matrix,
             curves,
+            tone: None,
+            shared: None,
             luma_bands: None,
             ycbcr,
             white_balance: None,
             chroma: None,
+            lut: None,
+            shading: None,
+            hue_window: None,
         })
+    }
+    /// The same law with the 3D lookup table (opt-in), when bit 0 of its
+    /// control page's first word switches it on: after the luma bands the
+    /// pixel goes to RGB through the control page's YCbCr to RGB matrix,
+    /// through the table (trilinear) and back through its RGB to YCbCr
+    /// matrix.
+    ///
+    /// Read (X-T4 2.12): the switch, set only for the films that use a table
+    /// (Eterna Bleach Bypass and Sepia among the stock ones); the two
+    /// matrices, at +0x04 and +0x1c of the control page in the tone page's
+    /// matrix layout (three rows of two words, signed 13-bit Q10 halves; the
+    /// firmware programs the JFIF ones); and the node layout in `nodes`
+    /// (offsets from the table's first word): two words a node, R low and G
+    /// high in the first, B low in the second, 12 bits each (larger values
+    /// saturate), node index `r + 16 g + 256 b`, nodes spaced 273 of 4095.
+    /// Declared: the trilinear interpolation (tetrahedral is not told apart
+    /// on a colour chart), the place after the luma bands and the rounding.
+    /// A table switched on without its matrices refuses.
+    pub fn with_lut(
+        mut self,
+        nodes: &BTreeMap<u64, u32>,
+        control: &BTreeMap<u64, u32>,
+    ) -> Result<Self, String> {
+        let c = |o: u64| control.get(&o).copied().unwrap_or(0);
+        if c(0) & LUT_SWITCH == 0 {
+            self.lut = None;
+            return Ok(self);
+        }
+        let matrix = |base: u64| -> [[i32; 3]; 3] {
+            std::array::from_fn(|row| {
+                let o = base + 8 * row as u64;
+                [signed13(c(o)), signed13(c(o) >> 16), signed13(c(o + 4))]
+            })
+        };
+        let (to_rgb, to_ycbcr) = (matrix(LUT_TO_RGB), matrix(LUT_TO_YCBCR));
+        if to_rgb.iter().chain(&to_ycbcr).any(|row| row == &[0; 3]) {
+            return Err("the 3D lookup table is switched on without its matrices".into());
+        }
+        let w = |o: u64| nodes.get(&o).copied().unwrap_or(0);
+        let level = |v: u32| i64::from((v & 0xffff).min(4095));
+        let nodes = (0..LUT_AXIS.pow(3) as u64)
+            .map(|n| [level(w(8 * n)), level(w(8 * n) >> 16), level(w(8 * n + 4))])
+            .collect();
+        self.lut = Some(Lut {
+            nodes,
+            to_rgb,
+            to_ycbcr,
+        });
+        Ok(self)
     }
     /// The same law with the white balance of the tone page's channel gains
     /// (opt-in): each 14-bit linear level is first scaled by the Q12 factor
@@ -389,6 +791,38 @@ impl FirmwareColor {
         self.white_balance = (!gains.contains(&0)).then(|| relative(gains, reference));
         Ok(self)
     }
+    /// The same law with the tone page's channel gains applied as they are
+    /// (opt-in): each 14-bit level, `(s - black) * 16383 / (white - black)`
+    /// of its sample, is scaled by `gain / 4096`, clamped to full scale.
+    ///
+    /// Read (X-T4 2.12): the gains are absolute Q12 factors. RAW CONVERSION
+    /// of a RAF shot at G 302, R 376, B 751 programs G 4530, R 5640, B 11266
+    /// (the RAF's ratios, green 1.106), and with them the emulated JPEG's
+    /// flat areas match the camera's own. Gains not all programmed leave the
+    /// stage out.
+    pub fn with_absolute_white_balance(mut self, tone: &BTreeMap<u64, u32>) -> Self {
+        let gains =
+            TONE_GAINS.map(|(o, shift)| tone.get(&o).copied().unwrap_or(0) >> shift & 0xffff);
+        self.white_balance = (!gains.contains(&0)).then_some(gains);
+        self
+    }
+    /// The same law with the lens shading correction of the shading page's
+    /// words (opt-in, see [`LensShading::from_words`]): each 14-bit level is
+    /// multiplied by the gain at its output pixel after the white balance,
+    /// clamped to full scale. `first_line` is the output line of the band's
+    /// first line.
+    pub fn with_lens_shading(
+        mut self,
+        page: &BTreeMap<u64, u32>,
+        first_line: usize,
+    ) -> Result<Self, String> {
+        self.shading = LensShading::from_words(page)?.map(|s| (s, first_line));
+        Ok(self)
+    }
+    /// The lens shading gain (Q11) at pixel (x, y) of the band, when read.
+    fn shading_gain(&self, x: usize, y: usize) -> Option<u16> {
+        self.shading.as_ref().map(|(s, first)| s.gain(x, first + y))
+    }
     /// The same law with the 2x2 chroma matrix of the YCbCr page's words
     /// (opt-in): after the YCbCr matrix, the centred chroma becomes
     /// `Cb' = (m00 * Cb + m01 * Cr) / 1024` and
@@ -408,6 +842,8 @@ impl FirmwareColor {
     pub fn with_chroma_matrix(mut self, ycbcr: &BTreeMap<u64, u32>) -> Self {
         let c = |o: u64| ycbcr.get(&o).copied().unwrap_or(0);
         let [a, b] = CHROMA_MATRIX.map(c);
+        // Rows Cr, Cb, each acting on (Cr, Cb): Cr' = lo(a) Cr + hi(a) Cb,
+        // Cb' = hi(b) Cr + lo(b) Cb.
         let m = [
             [signed13(a), signed13(a >> 16)],
             [signed13(b >> 16), signed13(b)],
@@ -416,36 +852,126 @@ impl FirmwareColor {
         self.chroma = (switched && m != CHROMA_IDENTITY).then_some(m);
         self
     }
+    /// The same law with the tone page's gain by brightness (opt-in): before
+    /// the matrix, each 14-bit linear level is multiplied by `g / 512`,
+    /// `g` the Bezier spline of the 40 points at +0x008 over the fixed
+    /// segment widths 4, 4, 8, ..., 1024, 1024 (4096 in all), at the 12-bit
+    /// brightness `(w0 R + w1 G + w2 B) / 32` of the weights at +0x004, and
+    /// clamped to full scale.
+    ///
+    /// Read (X-T4 2.12 firmware): the words' places, the
+    /// weights (6, 14, 12 on every film) and the cubic Bezier reading, which
+    /// predicts the camera's JPEGs from its RAW. Points all zero (not
+    /// programmed) leave the stage out.
+    pub fn with_tone_gain(mut self, tone: &BTreeMap<u64, u32>) -> Self {
+        let t = |o: u64| tone.get(&o).copied().unwrap_or(0);
+        let points: [f64; 40] = std::array::from_fn(|i| {
+            f64::from((t(TONE_GAIN + 4 * (i / 2) as u64) >> (16 * (i % 2))) & 0x3fff)
+        });
+        let w: [f64; 3] =
+            std::array::from_fn(|i| f64::from(((t(TONE_WEIGHTS) >> (8 * i)) & 63).min(32)));
+        self.tone =
+            (points.iter().any(|&p| p != 0.0) && w.iter().sum::<f64>() > 0.0).then(|| ToneGain {
+                weights: w.map(|w| w / 32.0 * 4096.0 / 16383.0),
+                gain: (0..=4096)
+                    .map(|b| (bezier(&points, &TONE_GAIN_WIDTHS, f64::from(b)) / 512.0) as f32)
+                    .collect(),
+            });
+        self
+    }
+    /// The same law with the shared stage of its page's words (opt-in), last:
+    /// the pixel goes to RGB through the page's YCbCr to RGB matrix, each
+    /// channel (0..1, clamped) through the first curve, the RGB matrix
+    /// (clamped to 0..1), each channel through the second curve, and back to
+    /// YCbCr through the page's RGB to YCbCr matrix.
+    ///
+    /// Read (X-T4 2.12 firmware): the places, the curves'
+    /// layout (the channel curves'), and the matrices (the firmware programs
+    /// JFIF conversions around the Adobe RGB to sRGB matrix 1432, -408, 0,
+    /// 0, 1024, 0, 0, -44, 1068 on the colour films, and a luma matrix on the
+    /// monochrome ones). The stage's place after the 3D lookup table is the
+    /// one that predicts the camera's JPEGs. A page whose conversion matrices
+    /// hold a zero row is not programmed and leaves the stage out.
+    pub fn with_shared_stage(mut self, shared: &BTreeMap<u64, u32>) -> Self {
+        let s = |o: u64| shared.get(&o).copied().unwrap_or(0);
+        let (to_rgb, to_ycbcr) = (
+            page_matrix(s, SHARED_TO_RGB),
+            page_matrix(s, SHARED_TO_YCBCR),
+        );
+        let matrix = page_matrix(s, SHARED_MATRIX);
+        let programmed = [&to_rgb, &to_ycbcr, &matrix]
+            .iter()
+            .all(|m| m.iter().all(|row| row.iter().any(|&v| v != 0.0)));
+        self.shared = programmed.then(|| SharedStage {
+            to_rgb,
+            first: unit_curve(s, SHARED_FIRST_CURVE.0, SHARED_FIRST_CURVE.1),
+            matrix,
+            second: unit_curve(s, SHARED_SECOND_CURVE.0, SHARED_SECOND_CURVE.1),
+            to_ycbcr,
+        });
+        self
+    }
     /// Y, Cb, Cr of a 14-bit linear (R, G, B) level: the white balance when
     /// read, the matrix, each output's curve, the YCbCr matrix, then the 2x2
     /// chroma matrix and the luma bands when read.
     pub fn pixel(&self, linear: [u16; 3]) -> [i32; 3] {
+        self.shaded_pixel(linear, None)
+    }
+    /// [`Self::pixel`] with a lens shading gain (Q11) after the white balance.
+    fn shaded_pixel(&self, linear: [u16; 3], shading: Option<u16>) -> [i32; 3] {
         let mut linear = linear.map(|v| v.min(16383));
         if let Some(factors) = self.white_balance {
             linear = std::array::from_fn(|c| balanced(linear[c], factors[c]));
         }
-        let l = linear.map(i32::from);
-        let toned: [i32; 3] = std::array::from_fn(|c| {
+        let mut l = linear.map(f64::from);
+        if let Some(gain) = shading {
+            l = l.map(|v| (v * f64::from(gain) / 2048.0).min(16383.0));
+        }
+        if let Some(tone) = &self.tone {
+            let b = tone.weights[0] * l[0] + tone.weights[1] * l[1] + tone.weights[2] * l[2];
+            let g = sampled(&tone.gain, b);
+            l = l.map(|v| (v * g).min(16383.0));
+        }
+        let toned: [f64; 3] = std::array::from_fn(|c| {
             let m = self.matrix[c];
-            (m[0] * l[0] + m[1] * l[1] + m[2] * l[2] + 512) >> 10
+            (f64::from(m[0]) * l[0] + f64::from(m[1]) * l[1] + f64::from(m[2]) * l[2]) / 1024.0
         });
-        let rgb: [i32; 3] =
-            std::array::from_fn(|c| i32::from(self.curves[c][toned[c].clamp(0, 16383) as usize]));
-        let [y, mut cb, mut cr]: [i32; 3] = std::array::from_fn(|row| {
+        let rgb: [f64; 3] = std::array::from_fn(|c| sampled(&self.curves[c], toned[c]));
+        let [y, mut cb, mut cr] = std::array::from_fn(|row| {
             let m = self.ycbcr[row];
-            (m[0] * rgb[0] + m[1] * rgb[1] + m[2] * rgb[2] + 512) >> 10
+            (f64::from(m[0]) * rgb[0] + f64::from(m[1]) * rgb[1] + f64::from(m[2]) * rgb[2])
+                / 1024.0
         });
         if let Some(k) = self.chroma {
-            (cb, cr) = (
-                (k[0][0] * cb + k[0][1] * cr + 512) >> 10,
-                (k[1][0] * cb + k[1][1] * cr + 512) >> 10,
-            );
+            let k = k.map(|row| row.map(|v| f64::from(v) / 1024.0));
+            (cr, cb) = (k[0][0] * cr + k[0][1] * cb, k[1][0] * cr + k[1][1] * cb);
         }
-        if let Some(f) = self.luma_gain(y) {
-            cb = (cb * f + 128) >> 8;
-            cr = (cr * f + 128) >> 8;
+        if let Some(f) = self.luma_gain_f(y) {
+            cb *= f;
+            cr *= f;
         }
-        [y, cb + 128, cr + 128]
+        if let Some(window) = &self.hue_window {
+            let f = window.gain(cb, cr);
+            cb *= f;
+            cr *= f;
+        }
+        let mut ycc = [y, cb, cr];
+        if let Some(lut) = &self.lut {
+            let q10 = |m: [i32; 3], v: [f64; 3]| {
+                (f64::from(m[0]) * v[0] + f64::from(m[1]) * v[1] + f64::from(m[2]) * v[2]) / 1024.0
+            };
+            let rgb = lut.to_rgb.map(|row| q10(row, ycc));
+            let rgb = lut.apply(rgb);
+            ycc = lut.to_ycbcr.map(|row| q10(row, rgb));
+        }
+        if let Some(shared) = &self.shared {
+            ycc = shared.apply(ycc);
+        }
+        [
+            ycc[0].round() as i32,
+            (ycc[1] + 128.0).round() as i32,
+            (ycc[2] + 128.0).round() as i32,
+        ]
     }
     /// The same law with the luma bands of the YCbCr page's words (opt-in):
     /// centred Cb and Cr are scaled by `f / 256`, `f = gain + slope * Y / 256`
@@ -465,13 +991,32 @@ impl FirmwareColor {
             let w = c(LUMA_BANDS + 4 * i as u64);
             (((w << 21) as i32) >> 21, ((w >> 16) & 1023) as i32)
         });
-        self.luma_bands = bands.iter().any(|&(_, gain)| gain != 0).then(|| {
+        // X-T4 2.12 switches the stage with bit 10 of +0x200 (clear on
+        // Classic Neg, the monochrome films and Sepia, which still hold band
+        // words); a page without the switch word keeps the gains' rule.
+        let switched = c(YCBCR_SWITCHES) == 0 || c(YCBCR_SWITCHES) & BANDS_SWITCH != 0;
+        self.luma_bands = (switched && bands.iter().any(|&(_, gain)| gain != 0)).then(|| {
             let bounds = std::array::from_fn(|i| ((c(LUMA_BOUNDS) >> (8 * i)) & 255) as i32);
             (bounds, bands)
         });
         self
     }
+    /// The same law with the YCbCr page's hue window (opt-in, see
+    /// [`HueWindow`]): after the luma bands, chroma inside the window is
+    /// boosted. A window that is switched off is left out.
+    pub fn with_hue_window(mut self, ycbcr: &BTreeMap<u64, u32>) -> Result<Self, String> {
+        self.hue_window = HueWindow::from_words(ycbcr)?;
+        Ok(self)
+    }
+    /// The chroma gain of the luma bands at luma `y` (0..255), when read.
+    fn luma_gain_f(&self, y: f64) -> Option<f64> {
+        let (bounds, bands) = self.luma_bands.as_ref()?;
+        let y = y.clamp(0.0, 255.0);
+        let (slope, gain) = bands[bounds.iter().filter(|&&b| f64::from(b) <= y).count()];
+        Some((f64::from(gain) + f64::from(slope) * y / 256.0) / 256.0)
+    }
     /// The Q8 chroma gain of the luma bands at luma `y`, when read.
+    #[cfg(test)]
     fn luma_gain(&self, y: i32) -> Option<i32> {
         let (bounds, bands) = self.luma_bands.as_ref()?;
         let y = y.clamp(0, 255);
@@ -567,7 +1112,7 @@ fn develop_with(
                     let levels = [level(0, rgb[0]), level(1, rgb[1]), level(2, rgb[2])];
                     *pixel = match (pixels.as_mut(), firmware) {
                         (Some(pixels), _) => pixels.develop(levels).map(i32::from),
-                        (None, Some(color)) => color.pixel(levels),
+                        (None, Some(color)) => color.shaded_pixel(levels, color.shading_gain(x, y)),
                         (None, None) => ycbcr(rgb.map(|s| response[usize::from(s)])),
                     };
                 }
@@ -807,6 +1352,123 @@ pub(crate) mod tests {
         (tone, ycbcr)
     }
 
+    fn shading_page(
+        switch: u32,
+        center: [u32; 2],
+        control: u32,
+        points: [u32; 28],
+    ) -> BTreeMap<u64, u32> {
+        let mut page: BTreeMap<u64, u32> = [
+            (0, switch),
+            (0x090, center[0] << 16 | center[1]),
+            (0x094, control),
+        ]
+        .into();
+        for (i, p) in points.as_chunks::<2>().0.iter().enumerate() {
+            page.insert(0x098 + 4 * i as u64, p[0] << 16 | p[1]);
+        }
+        page
+    }
+
+    #[test]
+    fn the_lens_shading_is_the_x70_radial_law_on_the_xt4_page() {
+        // Spikes at points 6, 14 and 22, the X70 front end's measured pattern:
+        // the same distances give the same gains.
+        let mut points = [2048; 28];
+        for i in [6, 14, 22] {
+            points[i] = 3072;
+        }
+        for (mode, scale, expected) in [
+            (1, 243, [2048, 2048, 2048, 2518, 2048, 2048, 2048]),
+            (1, 486, [2048, 2048, 2587, 2048, 2473, 2048, 2048]),
+            (2, 243, [2048, 2048, 2048, 2286, 2048, 2048, 2048]),
+        ] {
+            let page = shading_page(0xc0, [2472, 1648], mode << 24 | mode << 16 | scale, points);
+            let s = LensShading::from_words(&page).unwrap().unwrap();
+            assert_eq!(
+                [0, 32, 1000, 1400, 2000, 2600, 5000].map(|d| s.gain(2472 + d, 1648)),
+                expected
+            );
+            assert_eq!(s.gain(2472, 1648 + 1400), s.gain(2472 + 1400, 1648));
+        }
+        // X-T4 2.12 RAW CONVERSION of a RAF programs its stored block: 0x800
+        // at the centre up to 0x9ce (1.226) at the frame's corner.
+        let raf = [
+            0x800, 0x805, 0x80a, 0x810, 0x815, 0x819, 0x828, 0x830, 0x841, 0x853, 0x861, 0x879,
+            0x889, 0x89b, 0x8a3, 0x8b7, 0x8c6, 0x8d2, 0x8f2, 0x905, 0x926, 0x950, 0x96f, 0x9a4,
+            0x9ce, 0x9ce, 0x9ce, 0x9ce,
+        ];
+        let s = LensShading::from_words(&shading_page(0x1c3, [0xc35, 0x827], 0x0101_0098, raf))
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.gain(0xc35, 0x827), 0x800);
+        assert!(
+            (0x990..=0x9ce).contains(&s.gain(0, 0)),
+            "{:#x}",
+            s.gain(0, 0)
+        );
+        assert_eq!(s.gain(0, 0), s.gain(2 * 0xc35, 2 * 0x827));
+        // The switch off leaves the stage out; other selectors refuse.
+        assert_eq!(
+            LensShading::from_words(&shading_page(0x40, [0, 0], 0x0101_0098, raf)).unwrap(),
+            None
+        );
+        assert!(LensShading::from_words(&shading_page(0x80, [0, 0], 0x0102_0098, raf)).is_err());
+        assert!(LensShading::from_words(&shading_page(0x80, [0, 0], 0x0303_0098, raf)).is_err());
+    }
+
+    #[test]
+    fn the_lens_shading_brightens_a_band_by_its_output_position() {
+        let (tone, ycbcr) = firmware_units();
+        let plain = FirmwareColor::from_words(&tone, &ycbcr).unwrap();
+        let (lines, width) = (12, 12);
+        let raw: Vec<u8> = (0..lines * width)
+            .flat_map(|_| (crate::imaging::BLACK + 3000).to_le_bytes())
+            .collect();
+        let flat = [2048; 28];
+        let unity = plain
+            .clone()
+            .with_lens_shading(&shading_page(0x80, [0, 0], 0x0101_1fff, flat), 0)
+            .unwrap();
+        let reference = develop_firmware(&raw, 2 * width, lines, width, (0, 0), &plain).unwrap();
+        assert_eq!(
+            develop_firmware(&raw, 2 * width, lines, width, (0, 0), &unity).unwrap(),
+            reference
+        );
+        // A steep falloff centred on the first pixel: luma grows away from
+        // it, and the band's output line moves the centre.
+        let mut steep = [8000; 28];
+        steep[0] = 2048;
+        let page = shading_page(0x80, [0, 0], 0x0202_1fff, steep);
+        let shaded = develop_firmware(
+            &raw,
+            2 * width,
+            lines,
+            width,
+            (0, 0),
+            &plain.clone().with_lens_shading(&page, 0).unwrap(),
+        )
+        .unwrap();
+        let y = |rows: &Vec<Vec<u8>>, line: usize, x: usize| rows[line][2 * (x / 2) * 2 + x % 2];
+        assert_eq!(y(&shaded, 0, 0), y(&reference, 0, 0));
+        assert!(
+            y(&shaded, 10, 10) > y(&shaded, 0, 0),
+            "{} {}",
+            y(&shaded, 10, 10),
+            y(&shaded, 0, 0)
+        );
+        let lower = develop_firmware(
+            &raw,
+            2 * width,
+            lines,
+            width,
+            (0, 0),
+            &plain.with_lens_shading(&page, 10).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(y(&lower, 0, 10), y(&shaded, 10, 10));
+    }
+
     #[test]
     fn the_firmware_color_units_decode_as_the_shot_programs_them() {
         let (tone, ycbcr) = firmware_units();
@@ -822,21 +1484,25 @@ pub(crate) mod tests {
         for curve in &color.curves {
             assert_eq!(curve.len(), 16384);
             assert!(curve.windows(2).all(|w| w[0] <= w[1]));
-            // Three segments 2^n wide per nibble 3 3 4 5 6 6 6 7 6 6 sum to
-            // 1536: input 256 (x 24) is point 3 (1421), input 8192 (x 768)
-            // point 21 (13165), as 14-bit levels' top bytes.
-            assert_eq!(
-                (curve[0], curve[256], curve[8192], curve[16383]),
-                (0, 22, 205, 255)
+            // Ten segments 16 << n wide for nibbles 3 3 4 5 6 6 6 7 6 6 sum to
+            // 8192, the curve's domain at full scale. A cubic Bezier spline
+            // passes through every third point: point 3 (1421) at 128 of
+            // 8192 (input 256), point 21 (13165) at 4096 (input 8192).
+            let near = |v: f32, want: f64| (f64::from(v) - want).abs() < 0.05;
+            assert!(near(curve[0], 0.0), "{}", curve[0]);
+            assert!(near(curve[256], 1421.0 * 255.0 / 16383.0), "{}", curve[256]);
+            assert!(
+                near(curve[8192], 13165.0 * 255.0 / 16383.0),
+                "{}",
+                curve[8192]
             );
+            assert!(near(curve[16383], 255.0), "{}", curve[16383]);
         }
-        // Between knots the points are joined linearly: input 128 (x 12) is
-        // halfway from point 1 to point 2.
-        let point = |i: u64| i64::from((tone[&(0x224 + 4 * (i / 2))] >> (16 * (i % 2))) & 16383);
-        assert_eq!(
-            i64::from(color.curves[0][128]),
-            ((point(1) + point(2) + 1) / 2) >> 6
-        );
+        // Between knots the curve follows the Bezier spline, not the straight
+        // line through the points: input 128 is the first segment's middle.
+        let point = |i: u64| f64::from((tone[&(0x224 + 4 * (i / 2))] >> (16 * (i % 2))) & 16383);
+        let middle = (point(0) + 3.0 * point(1) + 3.0 * point(2) + point(3)) / 8.0;
+        assert!((f64::from(color.curves[0][128]) - middle * 255.0 / 16383.0).abs() < 0.2);
         // Rows of the matrix sum to 1024, so grey stays grey.
         assert_eq!(color.pixel([16383; 3]), [255, 128, 128]);
         assert_eq!(color.pixel([0; 3]), [0, 128, 128]);
@@ -954,6 +1620,103 @@ pub(crate) mod tests {
         assert!(develop_firmware(&raw, stride, lines, width + 8, (2, 2), &color).is_err());
     }
 
+    /// The lookup table's control page as X-T4 2.12 programs it for Eterna
+    /// Bleach Bypass (the JFIF conversions), with switch word `switch`.
+    pub(crate) fn lut_control(switch: u32) -> BTreeMap<u64, u32> {
+        BTreeMap::from([
+            (0x00, switch),
+            (0x04, 0x400),
+            (0x08, 0x59c),
+            (0x0c, 0x1ea0_0400),
+            (0x10, 0x1d25),
+            (0x14, 0x0717_0400),
+            (0x1c, 0x0259_0132),
+            (0x20, 0x75),
+            (0x24, 0x1ead_1f53),
+            (0x28, 0x200),
+            (0x2c, 0x1e53_0200),
+            (0x30, 0x1fad),
+        ])
+    }
+
+    /// Lookup-table words: node `r + 16 g + 256 b` holds `node(r, g, b)`.
+    fn lut_words(node: impl Fn(u32, u32, u32) -> [u32; 3]) -> BTreeMap<u64, u32> {
+        let mut words = BTreeMap::new();
+        for n in 0..4096u32 {
+            let [r, g, b] = node(n % 16, n / 16 % 16, n / 256);
+            words.insert(8 * u64::from(n), r | g << 16);
+            words.insert(8 * u64::from(n) + 4, b);
+        }
+        words
+    }
+
+    #[test]
+    fn the_lut_follows_its_switch_keeps_the_identity_and_moves_colours_by_its_nodes() {
+        let (tone, ycbcr) = firmware_units();
+        let plain = FirmwareColor::from_words(&tone, &ycbcr).unwrap();
+        let on = lut_control(1);
+        let identity = lut_words(|r, g, b| [r * 273, g * 273, b * 273]);
+        // Switched off (or not programmed): the stage is left out.
+        assert_eq!(
+            plain.clone().with_lut(&identity, &lut_control(2)).unwrap(),
+            plain
+        );
+        assert_eq!(
+            plain.clone().with_lut(&identity, &BTreeMap::new()).unwrap(),
+            plain
+        );
+        let inputs = [
+            [0; 3],
+            [16383; 3],
+            [4096; 3],
+            [8192, 2048, 2048],
+            [2048, 2048, 8192],
+            [500, 900, 300],
+        ];
+        // The identity table changes a pixel by the YCbCr round trip only.
+        let same = plain.clone().with_lut(&identity, &on).unwrap();
+        for input in inputs {
+            let (a, b) = (plain.pixel(input), same.pixel(input));
+            assert!(
+                (0..3).all(|c| (a[c] - b[c]).abs() <= 2),
+                "{input:?}: {a:?} against {b:?}"
+            );
+        }
+        // A table that swaps red and blue swaps the Cb and Cr of a colour
+        // about their centre, roughly, and keeps a grey.
+        let swapped = plain
+            .clone()
+            .with_lut(&lut_words(|r, g, b| [b * 273, g * 273, r * 273]), &on)
+            .unwrap();
+        let grey = plain.pixel([4096; 3]);
+        let swapped_grey = swapped.pixel([4096; 3]);
+        assert!((0..3).all(|c| (grey[c] - swapped_grey[c]).abs() <= 2));
+        let red = plain.pixel([8192, 2048, 2048]);
+        let blue_now = swapped.pixel([8192, 2048, 2048]);
+        assert!(
+            red[2] > 160 && blue_now[1] > 160 && blue_now[2] < 140,
+            "{red:?} -> {blue_now:?}"
+        );
+        // Node values above 12 bits saturate; a table of 4095 everywhere is
+        // white.
+        let white = plain
+            .clone()
+            .with_lut(&lut_words(|_, _, _| [0xffff; 3]), &on)
+            .unwrap();
+        let p = white.pixel([500, 900, 300]);
+        assert!(
+            p[0] >= 253 && (p[1] - 128).abs() <= 2 && (p[2] - 128).abs() <= 2,
+            "{p:?}"
+        );
+        // Switched on without its matrices: refused.
+        assert!(
+            plain
+                .clone()
+                .with_lut(&identity, &BTreeMap::from([(0, 1)]))
+                .is_err()
+        );
+    }
+
     #[test]
     fn the_chroma_matrix_follows_its_switch_keeps_greys_and_luma_and_greys_monochrome() {
         let (tone, ycbcr) = firmware_units();
@@ -1007,8 +1770,16 @@ pub(crate) mod tests {
         for x in inputs {
             let p = plain.pixel(x);
             let (cb, cr) = (p[1] - 128, p[2] - 128);
-            let row = |k: [i32; 2]| ((k[0] * cb + k[1] * cr + 512) >> 10) + 128;
-            assert_eq!(color.pixel(x), [p[0], row([1109, -31]), row([111, 1454])]);
+            // Rows Cr, Cb acting on (Cr, Cb); the law keeps fractions until
+            // the end, so a level may differ by one.
+            let row =
+                |k: [i32; 2]| (f64::from(k[0] * cr + k[1] * cb) / 1024.0).round() as i32 + 128;
+            let want = [p[0], row([111, 1454]), row([1109, -31])];
+            let got = color.pixel(x);
+            assert!(
+                got.iter().zip(want).all(|(a, b)| (a - b).abs() <= 1),
+                "{got:?} {want:?}"
+            );
         }
         assert_eq!(color.pixel([4096; 3])[1..], [128, 128]);
         // PROVIA's gains above 1024 saturate: a red's Cr moves away from 128.
@@ -1081,7 +1852,11 @@ pub(crate) mod tests {
             let p = plain.pixel(x);
             let k = f(p[0]);
             let scaled = |c: i32| (((c - 128) * k + 128) >> 8) + 128;
-            assert_eq!(provia.pixel(x), [p[0], scaled(p[1]), scaled(p[2])]);
+            let (got, want) = (provia.pixel(x), [p[0], scaled(p[1]), scaled(p[2])]);
+            assert!(
+                got.iter().zip(want).all(|(a, b)| (a - b).abs() <= 1),
+                "{got:?} {want:?}"
+            );
         }
         assert_eq!(provia.pixel([4096; 3])[1..], [128, 128]);
         // A dark red loses saturation.
@@ -1089,6 +1864,122 @@ pub(crate) mod tests {
         let (p, q) = (plain.pixel(dark), provia.pixel(dark));
         assert!(p[0] < 64 && p[2] > 128, "{p:?}");
         assert!(q[2] < p[2] && q[0] == p[0], "{p:?} {q:?}");
+    }
+
+    /// Eterna Bleach Bypass's hue window, as X-T4 2.12 programs it (YCbCr
+    /// page +0x300.., both records), switched on.
+    fn bleach_bypass_window(ycbcr: &mut BTreeMap<u64, u32>) {
+        let words = [
+            0x06b0_0183,
+            0x0183_0150,
+            0x006c_006c,
+            0x20,
+            0,
+            0,
+            0x0100_0100,
+            0x0100_0100,
+            0x00c8_9664,
+            0x0c04_0000,
+            0,
+            0x013f_0100,
+            0,
+            0x0050_0010,
+            0x200,
+            0x0200_0000,
+        ];
+        for (i, w) in words.into_iter().enumerate() {
+            ycbcr.insert(0x300 + 4 * i as u64, w);
+        }
+        let switches = ycbcr.get(&0x200).copied().unwrap_or(0);
+        ycbcr.insert(0x200, switches | 1 << 14);
+    }
+
+    #[test]
+    fn the_hue_window_boosts_bleach_bypass_chroma_by_its_tangent() {
+        let mut ycbcr = BTreeMap::new();
+        assert_eq!(HueWindow::from_words(&ycbcr), Ok(None));
+        bleach_bypass_window(&mut ycbcr);
+        let window = HueWindow::from_words(&ycbcr).unwrap().unwrap();
+        let at = |hue: f64, chroma: f64| {
+            let h = hue.to_radians();
+            window.gain(chroma * h.cos(), chroma * h.sin())
+        };
+        // The centre, 131.4 deg on (Cb, Cr): the full Q8 boost of 32, at
+        // any chroma.
+        for chroma in [2.0, 20.0, 100.0] {
+            assert!((at(131.4, chroma) - 1.125).abs() < 1e-3, "{chroma}");
+        }
+        // The window curve: 1 to t = 16, down to 0 at t = 80, t = 108
+        // tan(off centre); symmetric (equal widths).
+        let curve = |off: f64| {
+            let t = 108.0 * off.to_radians().tan();
+            if t < 16.0 {
+                1.0
+            } else {
+                ((319.0 - 1020.0 * t / 256.0) / 256.0).max(0.0)
+            }
+        };
+        for off in [5.0, 10.0, 20.0, 30.0, 36.0] {
+            for side in [-1.0, 1.0] {
+                let want = 1.0 + 32.0 * curve(off) / 256.0;
+                let got = at(131.0 + side * off, 30.0);
+                assert!((got - want).abs() < 0.004, "{off} {side}: {got} {want}");
+            }
+        }
+        assert!(at(161.0, 30.0) > 1.0 && at(161.0, 30.0) < at(151.0, 30.0));
+        // Outside the window, the opposite hue included: unchanged.
+        for hue in [60.0, 200.0, 311.0, 0.0] {
+            assert_eq!(at(hue, 30.0), 1.0, "{hue}");
+        }
+        // A first curve that is not the identity, or a boosting second
+        // record, refuses.
+        let mut other = ycbcr.clone();
+        other.insert(0x304 + 0x14, 0x0100_0101);
+        assert!(HueWindow::from_words(&other).is_err());
+        let mut other = ycbcr.clone();
+        other.insert(0x338 + 12, 0x10);
+        assert!(HueWindow::from_words(&other).is_err());
+    }
+
+    #[test]
+    fn the_hue_window_keeps_luma_and_greys_and_follows_its_switch() {
+        let (tone, mut ycbcr) = firmware_units();
+        let plain = FirmwareColor::from_words(&tone, &ycbcr).unwrap();
+        assert_eq!(plain.clone().with_hue_window(&ycbcr).unwrap(), plain);
+        bleach_bypass_window(&mut ycbcr);
+        let bypass = plain.clone().with_hue_window(&ycbcr).unwrap();
+        assert!(bypass.hue_window.is_some());
+        assert_eq!(bypass.pixel([4096; 3]), plain.pixel([4096; 3]));
+        for x in [
+            [2048, 6000, 5000],
+            [9000, 5000, 1500],
+            [9000, 2000, 2000],
+            [2000, 2000, 9000],
+        ] {
+            let (p, q) = (plain.pixel(x), bypass.pixel(x));
+            assert_eq!(q[0], p[0], "{x:?}");
+            let chroma = |a: [i32; 3]| ((a[1] - 128).pow(2) + (a[2] - 128).pow(2)) as f64;
+            assert!(chroma(q) >= chroma(p), "{x:?}: {p:?} {q:?}");
+        }
+        // Colours near the window centre (131.4 deg on (Cb, Cr), the
+        // oranges) gain chroma; colours well outside it keep theirs.
+        let (mut inside, mut outside) = (0, 0);
+        for r in (1000..16000).step_by(1500) {
+            for g in (1000..16000).step_by(1500) {
+                let x = [r, g, 1500];
+                let (p, q) = (plain.pixel(x), bypass.pixel(x));
+                let (cb, cr) = (f64::from(p[1] - 128), f64::from(p[2] - 128));
+                let off = (cr.atan2(cb).to_degrees() - 131.4 + 540.0) % 360.0 - 180.0;
+                if cb.hypot(cr) > 20.0 && off.abs() < 15.0 {
+                    assert!(q[1] < p[1] && q[2] > p[2], "{x:?}: {p:?} {q:?}");
+                    inside += 1;
+                } else if off.abs() > 45.0 {
+                    assert_eq!(q, p, "{x:?}");
+                    outside += 1;
+                }
+            }
+        }
+        assert!(inside > 0 && outside > 0, "{inside} {outside}");
     }
 
     /// drm_fourcc.h's layout: Y0 1, Cb 5, Y1 2, Y2 3, Cr 6, Y3 4.

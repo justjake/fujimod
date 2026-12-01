@@ -17,6 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::marker::PhantomData;
+use std::num::NonZeroU64;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -54,6 +55,7 @@ pub struct CpuWorker {
     owner_accounting: bool,
     mprofile_batch: Cell<Option<MProfileBatchCallback>>,
     external_mprofile: bool,
+    external_aprofile: bool,
     external_store_gate: RefCell<Option<(Option<exclusive::Shared>, bool)>>,
     /// A device domain adopted onto this worker's thread.
     domain_adopted: Cell<bool>,
@@ -64,6 +66,9 @@ pub struct CpuWorker {
     /// Where the adopted domain should place its clock at the next callback.
     domain_anchor: Cell<Option<DomainAnchor>>,
     reports_worker_writes: bool,
+    external_instruction_grants: bool,
+    instruction_grant_hint: Option<NonZeroU64>,
+    run_exit: Option<Arc<RunExitSignal>>,
     board_exclusives: bool,
     pending_interrupts: Option<Arc<InterruptPins>>,
     execution_policy: Cell<ExecutionPolicy>,
@@ -233,7 +238,31 @@ pub fn spawn_mprofile_backend(
     )
 }
 
+/// Start a windowed A-profile backend on a dedicated worker thread.
+pub fn spawn_external_window_aprofile(
+    memory: SharedMemory,
+    create: impl FnOnce(Arc<InterruptPins>, Arc<AtomicU32>) -> Result<Box<dyn Cpu>, String>
+    + Send
+    + 'static,
+) -> Result<CpuWorker, String> {
+    spawn_engine(
+        EngineConfig::ExternalAprofile {
+            create: Box::new(create),
+            pins: Arc::default(),
+        },
+        0,
+        memory,
+    )
+}
+
+type AprofileBackend =
+    dyn FnOnce(Arc<InterruptPins>, Arc<AtomicU32>) -> Result<Box<dyn Cpu>, String> + Send;
+
 enum EngineConfig {
+    ExternalAprofile {
+        create: Box<AprofileBackend>,
+        pins: Arc<InterruptPins>,
+    },
     MprofileBackend(Box<dyn FnOnce() -> Result<Box<dyn Cpu>, String> + Send>),
     Rprofile(core::Options),
     /// An A32 core without block accounting, for tests that need a 32-bit
@@ -250,7 +279,7 @@ enum EngineConfig {
 }
 
 enum Engine {
-    MprofileBackend(Box<dyn Cpu>),
+    External(Box<dyn Cpu>),
     #[cfg(test)]
     Raw(Box<crate::Core>),
     Rprofile(core::Core),
@@ -264,7 +293,7 @@ enum Engine {
 impl Engine {
     fn cpu(&self) -> &dyn Cpu {
         match self {
-            Self::MprofileBackend(cpu) => &**cpu,
+            Self::External(cpu) => &**cpu,
             #[cfg(test)]
             Self::Raw(cpu) => cpu.as_ref(),
             Self::Rprofile(cpu) => cpu,
@@ -279,7 +308,7 @@ impl Engine {
             Self::Raw(_) => Ok(()),
             Self::Rprofile(cpu) => cpu.owner_callback_parked(parked),
             Self::Aprofile(cpu) => cpu.owner_callback_parked(parked),
-            Self::Mprofile { .. } | Self::MprofileBackend(_) => Ok(()),
+            Self::Mprofile { .. } | Self::External(_) => Ok(()),
         }
     }
 
@@ -309,6 +338,9 @@ impl Engine {
 struct Ready {
     domain_response: Receiver<DomainResponse>,
     reports_worker_writes: bool,
+    instruction_grants: bool,
+    instruction_grant_hint: Option<NonZeroU64>,
+    run_exit: Option<Arc<RunExitSignal>>,
     identity: Identity,
     features: Features,
     pause_requested: Arc<AtomicU32>,
@@ -325,7 +357,7 @@ fn spawn_engine(
         EngineConfig::Rprofile(_) => Model::CortexR5F,
         #[cfg(test)]
         EngineConfig::Armv7a => Model::CortexA7,
-        EngineConfig::Aprofile { .. } => Model::ArmV8A,
+        EngineConfig::Aprofile { .. } | EngineConfig::ExternalAprofile { .. } => Model::ArmV8A,
         EngineConfig::Mprofile { .. } | EngineConfig::MprofileBackend(_) => Model::CortexM4,
     };
     let owner_accounting = matches!(
@@ -334,19 +366,22 @@ fn spawn_engine(
             owner_accounting: true
         }
     );
-    let board_exclusives = matches!(
-        config,
-        EngineConfig::Aprofile {
-            board_exclusives: true,
-            ..
-        }
-    );
+    let external_aprofile = matches!(config, EngineConfig::ExternalAprofile { .. });
+    let board_exclusives = external_aprofile
+        || matches!(
+            config,
+            EngineConfig::Aprofile {
+                board_exclusives: true,
+                ..
+            }
+        );
     let external_mprofile = matches!(config, EngineConfig::MprofileBackend(_));
     let pending_interrupts = match &config {
         EngineConfig::Aprofile {
             window: Some((_, pins)),
             ..
-        } => Some(pins.clone()),
+        }
+        | EngineConfig::ExternalAprofile { pins, .. } => Some(pins.clone()),
         _ => None,
     };
     let worker_memory = memory.clone();
@@ -395,12 +430,16 @@ fn spawn_engine(
                 owner_accounting,
                 mprofile_batch: Cell::new(None),
                 external_mprofile,
+                external_aprofile,
                 external_store_gate: RefCell::new(None),
                 domain_adopted: Cell::new(false),
                 domain_response: ready.domain_response,
                 domain_report: RefCell::new(None),
                 domain_anchor: Cell::new(None),
                 reports_worker_writes: ready.reports_worker_writes,
+                external_instruction_grants: ready.instruction_grants,
+                instruction_grant_hint: ready.instruction_grant_hint,
+                run_exit: ready.run_exit,
                 board_exclusives,
                 pending_interrupts,
                 execution_policy: Cell::new(ExecutionPolicy::Exact),
@@ -479,6 +518,7 @@ enum Message {
 enum RunMode {
     Plain,
     Bounded(RunTurn),
+    Coordinated(Arc<RunStart>),
     MProfileOwner,
     MProfileLocal(Arc<dyn LocalMProfile>),
 }
@@ -1619,7 +1659,7 @@ fn serve(
         EngineConfig::Aprofile {
             window: Some(_),
             ..
-        }
+        } | EngineConfig::ExternalAprofile { .. }
     );
     let mut context = Box::new(WorkerLoop {
         commands: RefCell::new(commands),
@@ -1649,18 +1689,27 @@ fn serve(
     });
     let engine = (|| -> Result<Engine, String> {
         let config = match config {
+            EngineConfig::ExternalAprofile { create, pins } => {
+                let cpu = create(pins, context.pause_requested.clone())?;
+                if cpu.model() != Model::ArmV8A {
+                    return Err("A-profile worker requires an A64 backend".into());
+                }
+                return Ok(Engine::External(cpu));
+            }
             EngineConfig::MprofileBackend(create) => {
                 let cpu = create()?;
                 if cpu.model() != Model::CortexM4 {
                     return Err("M-profile worker requires a Cortex-M4 backend".into());
                 }
-                return Ok(Engine::MprofileBackend(cpu));
+                return Ok(Engine::External(cpu));
             }
             other => other,
         };
         let raw = Library::linked()?.open(model, cache_bytes)?;
         Ok(match config {
-            EngineConfig::MprofileBackend(_) => unreachable!(),
+            EngineConfig::MprofileBackend(_) | EngineConfig::ExternalAprofile { .. } => {
+                unreachable!()
+            }
             #[cfg(test)]
             EngineConfig::Armv7a => Engine::Raw(Box::new(raw)),
             EngineConfig::Rprofile(options) => Engine::Rprofile(core::Core::new_parallel_worker(
@@ -1730,6 +1779,9 @@ fn serve(
         .send(Ok(Ready {
             domain_response,
             reports_worker_writes: cpu.reports_exclusive_writes(),
+            instruction_grants: cpu.supports_instruction_grants(),
+            instruction_grant_hint: cpu.instruction_grant_hint(),
+            run_exit: cpu.run_exit_signal(),
             identity: cpu.identity(),
             features: cpu.features(),
             pause_requested: context.pause_requested.clone(),
@@ -1796,6 +1848,7 @@ fn serve(
                         }),
                         RunMode::Bounded(turn) => match &engine {
                             Engine::Aprofile(cpu) => cpu.run_turn(request, turn),
+                            Engine::External(cpu) => cpu.run_with_turn(request, turn),
                             _ => Err("bounded execution requires A-profile".into()),
                         },
                         RunMode::Plain if context.domain.borrow().is_some() => context
@@ -1804,6 +1857,17 @@ fn serve(
                                 local_progress = Some(progress);
                                 exit
                             }),
+                        RunMode::Coordinated(start) => {
+                            start.arrive();
+                            if start.closed()
+                                || context.pause_requested.load(Ordering::Acquire) != 0
+                            {
+                                local_progress = Some(0);
+                                Ok(Exit::Stopped)
+                            } else {
+                                engine.run(request)
+                            }
+                        }
                         RunMode::Plain => engine.run(request),
                     });
                 if let Some(error) = context.callback_error.borrow_mut().take() {
@@ -1989,7 +2053,7 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
                 .insert(callback, (address, bytes as u64));
             let data = context.callback_context(callback);
             // The mapping owns this distinct callback context until unmap.
-            unsafe { (*data.cast::<CallbackContext>()).shared_mmio = shared_mmio };
+            unsafe { (*data.cast::<CallbackContext>()).shared_mmio = shared_mmio.clone() };
             let callbacks = Mmio {
                 read: mmio_read,
                 write: mmio_write,
@@ -1997,7 +2061,17 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             };
             unsafe {
                 if !fast_reads.is_empty() {
-                    cpu.map_mmio_fast(address, bytes, callbacks, fast_reads)?;
+                    match (engine, shared_mmio) {
+                        (Engine::Aprofile(cpu), Some(shared)) => {
+                            cpu.map_window_mmio(address, bytes, callbacks, fast_reads, shared)?;
+                        }
+                        (Engine::External(cpu), Some(shared))
+                            if cpu.supports_isolated_clocked_polls() =>
+                        {
+                            cpu.map_mmio_shared(address, bytes, callbacks, fast_reads, shared)?;
+                        }
+                        _ => cpu.map_mmio_fast(address, bytes, callbacks, fast_reads)?,
+                    }
                 } else {
                     cpu.map_mmio(address, bytes, callbacks)?;
                 }
@@ -2436,6 +2510,13 @@ impl CpuWorker {
         self.callback_depth
             .set(self.callback_depth.get().saturating_sub(1));
         result.unwrap_or(CallbackResult::Error)
+    }
+
+    fn request_worker_pause(&self) {
+        self.pause_requested.store(1, Ordering::Release);
+        if let Some(exit) = &self.run_exit {
+            exit.request();
+        }
     }
 
     fn start(
@@ -3009,12 +3090,31 @@ impl Cpu for CpuWorker {
     fn start_run(&self, request: Run) -> Result<RunToken, ExecutionError> {
         self.start(request, RunMode::Plain, None)
     }
+    fn try_start_window_run(
+        &self,
+        request: Run,
+        start: Option<Arc<RunStart>>,
+    ) -> Result<Option<RunToken>, ExecutionError> {
+        let mode = if self.external_aprofile {
+            start.map_or(RunMode::Plain, RunMode::Coordinated)
+        } else {
+            RunMode::Plain
+        };
+        self.start(request, mode, None).map(Some)
+    }
     fn supports_instruction_grants(&self) -> bool {
-        self.pending_interrupts.is_some()
+        if self.external_aprofile {
+            self.external_instruction_grants
+        } else {
+            self.pending_interrupts.is_some()
+        }
+    }
+    fn instruction_grant_hint(&self) -> Option<NonZeroU64> {
+        self.instruction_grant_hint
     }
     fn start_turn(&self, request: Run, turn: RunTurn) -> Result<RunToken, ExecutionError> {
-        if self.pending_interrupts.is_none() {
-            return Err("instruction credit requires a windowed AArch64 worker".into());
+        if !self.supports_instruction_grants() {
+            return Err("instruction credit requires a counted AArch64 worker".into());
         }
         self.start(request, RunMode::Bounded(turn), None)
     }
@@ -3067,11 +3167,11 @@ impl Cpu for CpuWorker {
     fn request_pause(&self, run: RunToken) -> Result<(), ExecutionError> {
         self.validate_run(run)?;
         if self.running.get() {
-            self.pause_requested.store(1, Ordering::Release);
+            self.request_worker_pause();
             // The accounting flag is only sampled by the hook and at a block
             // entry. A core looping through translated blocks notices the
             // engine's own wakeup instead, which every block entry tests.
-            if !self.external_mprofile {
+            if !self.external_mprofile && !self.external_aprofile {
                 Library::request_pause(self.identity).map_err(ExecutionError::Backend)?;
             }
         }
@@ -3107,7 +3207,7 @@ impl Cpu for CpuWorker {
         // admitted entry. After that entry, return the processor to the
         // cohort before it runs ahead of a peer waiting at a callback.
         if yields_after_entry && !self.retried_block.get() {
-            self.pause_requested.store(1, Ordering::Release);
+            self.request_worker_pause();
         }
         let deferred = self.deferred_instruction_limit.take();
         let tighten = (!matches!(result, CallbackResult::Error))
@@ -3157,7 +3257,7 @@ impl Cpu for CpuWorker {
 
     fn cancel_pending_callback(&self, run: RunToken) -> Result<(), ExecutionError> {
         self.validate_run(run)?;
-        self.pause_requested.store(1, Ordering::Release);
+        self.request_worker_pause();
         let Some((id, _, _, _, _, _)) = self.pending_callback.borrow_mut().take() else {
             return Ok(());
         };
@@ -3492,7 +3592,7 @@ impl Cpu for CpuWorker {
 
 impl Drop for CpuWorker {
     fn drop(&mut self) {
-        self.pause_requested.store(1, Ordering::Release);
+        self.request_worker_pause();
         let _ = self.commands.send(Message::Shutdown);
         if let Some(worker) = self.worker.get_mut().take() {
             let _ = worker.join();
@@ -4084,6 +4184,136 @@ mod tests {
         let tick = read_scalar(&cpu, Register::X(2)).unwrap();
         assert!((1118..=1120).contains(&tick), "last MMIO tick was {tick}");
         assert_eq!(cpu.callback_events.get(), 0);
+    }
+
+    #[test]
+    fn window_clocked_poll_keeps_the_registers_store_and_guest_boundary() {
+        use std::sync::atomic::AtomicU64;
+
+        const DEADLINE: u64 = 811;
+        struct Ready {
+            isolated: bool,
+            first_ready: AtomicU64,
+        }
+        impl SharedMmio for Ready {
+            fn access(
+                &self,
+                tick: u64,
+                _: u64,
+                _: u32,
+                _: Option<u64>,
+            ) -> Option<Result<u64, String>> {
+                let ready = tick >= DEADLINE;
+                if ready {
+                    self.first_ready.fetch_min(tick, Ordering::Relaxed);
+                }
+                Some(Ok(u64::from(ready)))
+            }
+            fn clocked_polls_are_isolated(&self) -> bool {
+                self.isolated
+            }
+        }
+        unsafe fn unexpected_read(_: u64, _: u32, _: *mut c_void) -> u64 {
+            u64::MAX
+        }
+        unsafe fn unexpected_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+
+        let run = |isolated, ratio| {
+            let cpu = spawn_window_aprofile(
+                1 << 20,
+                SharedMemory::default(),
+                code::CodeTracker::default(),
+            )
+            .unwrap();
+            cpu.set_execution_policy(ExecutionPolicy::Interactive)
+                .unwrap();
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            let device = Arc::new(Ready {
+                isolated,
+                first_ready: AtomicU64::new(u64::MAX),
+            });
+            unsafe {
+                cpu.map_mmio_shared(
+                    0x8000,
+                    4096,
+                    Mmio {
+                        read: unexpected_read,
+                        write: unexpected_write,
+                        data: std::ptr::null_mut(),
+                    },
+                    vec![FastMmioRead::clocked_u32(
+                        0,
+                        Arc::new(|tick| (tick < DEADLINE).then_some((0, DEADLINE))),
+                    )],
+                    device.clone(),
+                )
+            }
+            .unwrap();
+            cpu.write_register(Register::X(19), &0x8000u64.to_le_bytes())
+                .unwrap();
+            cpu.write_register(Register::X(20), &0x1800u64.to_le_bytes())
+                .unwrap();
+            // mov x0,x19; bl read; tbz w0,#0,loop; nop; nop; str w0,[x20]; wfi
+            write_words(
+                &cpu,
+                0x1000,
+                &[
+                    0xaa13_03e0,
+                    0x9400_0007,
+                    0x3607_ffc0,
+                    0xd503_201f,
+                    0xd503_201f,
+                    0xb900_0280,
+                    0xd503_207f,
+                ],
+            );
+            // read: ldr w0,[x0]; ret
+            write_words(&cpu, 0x1020, &[0xb940_0000, 0xd65f_03c0]);
+            cpu.set_guest_clock(Clock {
+                now: 120,
+                phase: 0,
+                ratio,
+            })
+            .unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1000),
+            })
+            .unwrap();
+            let state = [
+                Register::Pc,
+                Register::X(0),
+                Register::X(30),
+                Register::Pstate,
+            ]
+            .map(|register| read_scalar(&cpu, register).unwrap());
+            let mut word = [0; 4];
+            cpu.read_memory(0x1800, &mut word).unwrap();
+            let skipped = cpu
+                .exit_counters()
+                .unwrap()
+                .get("window_clocked_poll_instructions")
+                .copied()
+                .unwrap_or(0);
+            let first_ready = device.first_ready.load(Ordering::Relaxed);
+            (
+                (state, word, cpu.instruction_progress(), first_ready),
+                skipped,
+            )
+        };
+
+        for (denominator, minimum_skipped) in [(1, 500), (3, 100)] {
+            let ratio = timeline::Ratio::new(1, denominator).unwrap();
+            let (ordinary, unproved) = run(false, ratio);
+            let (accelerated, proved) = run(true, ratio);
+            assert_eq!(ordinary, accelerated);
+            assert_eq!(ordinary.1, 1u32.to_le_bytes());
+            assert!((DEADLINE..DEADLINE + 5 * denominator).contains(&ordinary.3));
+            assert_eq!(unproved, 0);
+            assert!(proved > minimum_skipped, "skipped {proved} entries");
+        }
     }
 
     #[test]

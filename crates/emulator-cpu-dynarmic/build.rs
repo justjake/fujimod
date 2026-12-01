@@ -13,7 +13,10 @@ fn main() {
         std::path::Path::new("vendor/dynarmic/externals/fmt/CMakeLists.txt").is_file(),
         "initialize the pinned Dynarmic source and its dependencies with git submodule update --init --recursive"
     );
-    let output = cmake::Config::new(".")
+    let mut build = cmake::Config::new(".");
+    let a64 = cfg!(feature = "a64-system") && arch == "aarch64";
+    build.define("FUJIMOD_DYNARMIC_A64", if a64 { "ON" } else { "OFF" });
+    let output = build
         .generator("Ninja")
         .profile("Release")
         .build_target("dynarmic_ffi")
@@ -30,7 +33,7 @@ fn main() {
         "cargo:rustc-link-lib={}",
         if os == "macos" { "c++" } else { "stdc++" }
     );
-    for path in ["CMakeLists.txt", "csrc", "vendor/dynarmic"] {
+    for path in ["CMakeLists.txt", "csrc", "patches", "vendor/dynarmic"] {
         println!("cargo:rerun-if-changed={path}");
     }
 }

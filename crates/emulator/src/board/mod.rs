@@ -48,6 +48,7 @@ pub mod preservation;
 mod preservation_tests;
 #[cfg(test)]
 mod restart_tests;
+pub mod run_report;
 mod schedule;
 #[cfg(test)]
 mod schedule_tests;
@@ -326,6 +327,7 @@ struct State {
     irq_observations: Option<(usize, Vec<Value>)>,
     console: Vec<String>,
     frames: std::collections::BTreeMap<usize, fujimod_emulator_devices::graphics::scanout::Frame>,
+    run_timing: run_report::Timing,
     outputs: std::collections::BTreeMap<usize, Value>,
     mprofile: Vec<Option<mprofile::ProfileSlot>>,
     aprofile: Vec<Option<aprofile::Profile>>,
@@ -362,6 +364,8 @@ struct State {
     settled: Settled,
     active_slice: Option<schedule::Slice>,
     parallel: Option<interactive::Epoch>,
+    #[cfg(not(target_os = "emscripten"))]
+    overlap: Option<windows::OverlapEffects>,
     decoders: decoder::Decoders,
     /// The isolated caller's device policy, while a harness session holds one.
     device_guard: Option<harness::DeviceGuard>,
@@ -597,11 +601,14 @@ fn memory_kind(mair: u64, attribute: Option<u8>) -> Result<MemoryKind, String> {
         _ => Ok(MemoryKind::Normal),
     }
 }
+type ShootingScreenObserver = Box<dyn Fn(&Board) -> bool>;
+
 /// Devices and callbacks have one owner. Interactive native processors run
 /// concurrently between barriers; exact execution uses ordered slices.
 pub struct Board {
     cpus: Rc<Vec<Rc<dyn Cpu>>>,
     state: Rc<RefCell<State>>,
+    shooting_screen_observer: Option<ShootingScreenObserver>,
     access_histogram: Option<access_histogram::SharedStatistics>,
     run_wakeup: fujimod_emulator_cpu::RunWakeup,
     // Native hooks hold raw pointers into each box; boxing keeps them stable as the Vec grows.
@@ -674,6 +681,13 @@ pub struct Board {
     // Native hooks hold raw pointers into each box; boxing keeps them stable as the Vec grows.
     #[allow(clippy::vec_box)]
     watches: Vec<Box<observe::Watch>>,
+    /// The CPU hooks of `watches`, in installation order.
+    watch_hooks: Vec<observe::WatchHook>,
+    /// A watch recorded a first entry since the hooks were last fitted.
+    watch_recorded: Rc<Cell<bool>>,
+    /// The board instruction count before which recorded watches keep their
+    /// hooks, and the interval to the next such count.
+    watch_prune: Cell<(u64, u64)>,
     entries: Rc<RefCell<observe::Entries>>,
     // Native hooks hold raw pointers into each box; boxing keeps them stable as the Vec grows.
     #[allow(clippy::vec_box)]
@@ -984,11 +998,13 @@ impl Board {
         released: Vec<bool>,
         memory: memory::Memory,
     ) -> Result<Self, String> {
-        Self::new_at(cpus, bus, ratio, interrupts, released, memory, 0, None)
+        Self::new_at(
+            cpus, bus, ratio, interrupts, released, memory, 0, None, None,
+        )
     }
 
     /// Construct fresh processors and devices on a continuing host timeline.
-    pub(crate) fn new_at(
+    fn new_at(
         cpus: Vec<Box<dyn Cpu>>,
         bus: Bus,
         ratio: Ratio,
@@ -997,6 +1013,7 @@ impl Board {
         memory: memory::Memory,
         start_tick: u64,
         previous_instructions: Option<Vec<u64>>,
+        parallel_window_ticks: Option<windows::WindowTicks>,
     ) -> Result<Self, String> {
         if cpus.is_empty() || cpus.len() != released.len() || !released.iter().any(|r| *r) {
             return Err("invalid released processor set".into());
@@ -1075,6 +1092,7 @@ impl Board {
             irq_observations: None,
             console: vec![],
             frames: Default::default(),
+            run_timing: Default::default(),
             outputs: Default::default(),
             mprofile: (0..n).map(|_| None).collect(),
             aprofile: (0..n).map(|_| None).collect(),
@@ -1096,6 +1114,8 @@ impl Board {
             settled: Settled::new(),
             active_slice: None,
             parallel: None,
+            #[cfg(not(target_os = "emscripten"))]
+            overlap: None,
             decoders: decoder::Decoders::default(),
             device_guard: None,
             memory_access: false,
@@ -1108,6 +1128,7 @@ impl Board {
             run_wakeup: Default::default(),
             host_pause,
             progress_observer: None,
+            shooting_screen_observer: None,
             guest_profile_active: Cell::new(false),
             isolated_core: Cell::new(None),
             isolated_caller: Cell::new(false),
@@ -1117,6 +1138,9 @@ impl Board {
             mappings: vec![],
             read_set: RefCell::new(None),
             watches: vec![],
+            watch_hooks: vec![],
+            watch_recorded: Default::default(),
+            watch_prune: Cell::new((0, 1 << 20)),
             entries: Default::default(),
             discovery_stub_contexts: vec![],
             translation_cache_size_bytes: 0,
@@ -1139,7 +1163,7 @@ impl Board {
             mmio: vec![],
             m4_engine_reads: vec![],
             mmio_callback_counts,
-            parallel_window_ticks: None,
+            parallel_window_ticks,
             #[cfg(not(target_os = "emscripten"))]
             window_services: Default::default(),
             interactive_windows: Cell::new(0),
@@ -1181,7 +1205,14 @@ impl Board {
                 board.execution_hooks.push(core);
                 board.barrier_hooks[core] = Some(hook);
             }
-            let observes_every = observes_every_instruction(&*board.cpus[core]);
+            // Fixed-window A64 workers settle device deadlines at the barrier.
+            // They need architectural exits and entry accounting, while a
+            // mid-slice device deadline can only shorten an ordered run.
+            let windowed_a64 = parallel_window_ticks.is_some()
+                && board.cpus[core].model() == Model::ArmV8A
+                && features.architectural_exits
+                && features.instruction_progress;
+            let observes_every = !windowed_a64 && observes_every_instruction(&*board.cpus[core]);
             let security_tracked = board
                 .state
                 .borrow()
@@ -1284,6 +1315,37 @@ impl Board {
     }
     pub fn now(&self) -> u64 {
         self.state.borrow().timeline.now()
+    }
+    /// Supply the modeled clock rate used by this session's runner.
+    pub fn set_report_tick_rate(&self, ticks_per_second: u64) {
+        if let Some(rate) = std::num::NonZeroU64::new(ticks_per_second) {
+            self.state.borrow_mut().run_timing.set_tick_rate(rate);
+        }
+    }
+    /// Record a first presented frame for a runner that polls a scanout device.
+    pub fn note_first_frame(&self) {
+        let mut state = self.state.borrow_mut();
+        let now = state.timeline.now();
+        state.run_timing.first_frame(now);
+    }
+    /// Record a shooting screen confirmed by the host's boot observer.
+    pub fn note_shooting_screen(&self) {
+        let mut state = self.state.borrow_mut();
+        let now = state.timeline.now();
+        state.run_timing.shooting_screen(now);
+    }
+    /// Check for a shooting screen at existing stopped execution boundaries.
+    pub fn observe_shooting_screen(&mut self, observer: impl Fn(&Board) -> bool + 'static) {
+        self.shooting_screen_observer = Some(Box::new(observer));
+    }
+    /// Read host timing and device costs at a stopped board boundary.
+    pub fn run_report(&self) -> Result<run_report::RunReport, String> {
+        let state = self.state.borrow();
+        let mut devices = state.bus.device_costs(None);
+        if let Some(domain) = &state.domain {
+            devices.extend(domain.device_costs()?);
+        }
+        Ok(state.run_timing.report(devices, state.instructions.len()))
     }
     /// Whether a connected device has removed the board supply.
     pub fn is_powered_off(&self) -> bool {
@@ -2036,6 +2098,43 @@ impl Board {
         pause_after: Option<u64>,
         quantum: usize,
     ) -> Result<(), String> {
+        {
+            let State {
+                run_timing,
+                timeline,
+                instructions,
+                ..
+            } = &mut *self.state.borrow_mut();
+            run_timing.begin(timeline.now(), instructions);
+        }
+        let result = self.execute(until, instruction_limit, pause_after, quantum);
+        {
+            let State {
+                run_timing,
+                timeline,
+                instructions,
+                ..
+            } = &mut *self.state.borrow_mut();
+            run_timing.end(timeline.now(), instructions);
+        }
+        if result.is_ok()
+            && self
+                .shooting_screen_observer
+                .as_ref()
+                .is_some_and(|observe| observe(self))
+        {
+            self.note_shooting_screen();
+            self.shooting_screen_observer = None;
+        }
+        result
+    }
+    fn execute(
+        &mut self,
+        until: Option<u64>,
+        instruction_limit: Option<u64>,
+        pause_after: Option<u64>,
+        quantum: usize,
+    ) -> Result<(), String> {
         if self.is_powered_off() {
             return Err("cannot run an unpowered board".into());
         }
@@ -2086,6 +2185,16 @@ impl Board {
         let mut completed_slice = None;
         let mut next_progress = 0;
         loop {
+            if self.watch_recorded.get() {
+                // Watch hooks change only while no processor is inside a slice.
+                let stopped = {
+                    let s = self.state.borrow();
+                    s.active_slice.is_none() && s.parallel.is_none()
+                };
+                if stopped {
+                    self.prune_watch_hooks()?;
+                }
+            }
             if let Some(observer) = &mut self.progress_observer {
                 let (instructions, now) = {
                     let s = self.state.borrow();
@@ -2183,7 +2292,17 @@ impl Board {
                     std::num::NonZeroU64::MIN
                 };
                 drop(s);
-                self.run_fixed_window(end, room, native_time_scale)?;
+                #[cfg(not(target_os = "emscripten"))]
+                let allow_overlap = widths.overlap_settlement
+                    && instruction_limit.is_none_or(|limit| limit == u64::MAX)
+                    && pause_after.is_none();
+                self.run_fixed_window(
+                    end,
+                    room,
+                    native_time_scale,
+                    #[cfg(not(target_os = "emscripten"))]
+                    allow_overlap,
+                )?;
                 continue;
             }
             if s.execution_policy == ExecutionPolicy::Interactive {
@@ -2719,10 +2838,29 @@ impl Board {
     }
     /// The hook wiring a snapshot or keyframe binds to: the execution core's
     /// own hooks by owner, as constructed, then every hook another owner
-    /// installed (PC witnesses, write watches, discovery stubs) by identity.
+    /// installed (PC witnesses, write watches, discovery stubs) in
+    /// installation order, by identity. A PC witness hook is listed by owner,
+    /// since it is removed once it has recorded everything it covers.
     /// It does not change when the execution core installs or removes its own
     /// hooks between runs.
     pub(super) fn hook_wiring(&self) -> Vec<(usize, Option<HookId>)> {
+        let mut witnesses = self.watch_hooks.iter().peekable();
+        let mut wiring: Vec<_> = self
+            .execution_hooks
+            .iter()
+            .map(|&core| (core, None))
+            .collect();
+        for (index, (core, hook)) in self.other_owners_hooks().enumerate() {
+            while let Some(witness) = witnesses.next_if(|w| w.position <= index) {
+                wiring.push((witness.core(&self.watches), None));
+            }
+            wiring.push((core, Some(hook)));
+        }
+        wiring.extend(witnesses.map(|w| (w.core(&self.watches), None)));
+        wiring
+    }
+    /// The hooks in `hooks` that the execution core does not own.
+    fn other_owners_hooks(&self) -> impl Iterator<Item = (usize, HookId)> + '_ {
         let own = |core: usize, hook: HookId| {
             self.barrier_hooks[core] == Some(hook)
                 || self.observer_hooks[core] == Some(hook)
@@ -2730,16 +2868,10 @@ impl Board {
                 || self.store_hooks_on_demand[core] == Some(Some(hook))
                 || self.block_hooks[core].contains(&hook)
         };
-        self.execution_hooks
+        self.hooks
             .iter()
-            .map(|&core| (core, None))
-            .chain(
-                self.hooks
-                    .iter()
-                    .filter(|&&(core, hook)| !own(core, hook))
-                    .map(|&(core, hook)| (core, Some(hook))),
-            )
-            .collect()
+            .copied()
+            .filter(move |&(core, hook)| !own(core, hook))
     }
     /// Allow or forbid block execution of M-profile processors. Both ways run
     /// the same guest instructions and reach the same state. Block execution
@@ -3159,6 +3291,11 @@ impl Drop for Board {
         let _ = self.release_store_watch();
         // The board exclusively owns processors; bindings hold only Weak
         // handles. CPUs drop before their still-valid callback contexts.
+        for witness in std::mem::take(&mut self.watch_hooks) {
+            if let Some(hook) = witness.hook {
+                let _ = self.cpus[witness.core(&self.watches)].remove_hook(hook);
+            }
+        }
         for (core, hook) in self.hooks.drain(..) {
             let _ = self.cpus[core].remove_hook(hook);
         }
@@ -4012,6 +4149,7 @@ impl State {
             irq_observations,
             console,
             frames,
+            run_timing,
             outputs,
             mprofile,
             exclusive,
@@ -4020,12 +4158,20 @@ impl State {
             decoders,
             active_slice,
             parallel,
+            #[cfg(not(target_os = "emscripten"))]
+            overlap,
             memory_access,
             settled,
             device_guard,
             ..
         } = self;
         settled.clear();
+        #[cfg(not(target_os = "emscripten"))]
+        let (overlap_dma, deferred_signals) = overlap.as_mut().map_or((None, None), |effects| {
+            (Some(&mut effects.dma), Some(&mut effects.signals))
+        });
+        #[cfg(target_os = "emscripten")]
+        let overlap_dma = None;
         let mut host = Services {
             execution_policy: *execution_policy,
             device_workers: *device_workers,
@@ -4046,6 +4192,7 @@ impl State {
             irq_observations,
             console,
             frames,
+            run_timing,
             outputs,
             mprofile,
             exclusive,
@@ -4058,7 +4205,10 @@ impl State {
                 .map(|(core, _)| core)
                 .or_else(|| active_slice.map(|s| s.core)),
             accessor_tick: accessor.map(|(_, tick)| tick),
-            pending_dma: accessor.and_then(|_| parallel.as_mut().map(|epoch| &mut epoch.dma)),
+            pending_dma: overlap_dma
+                .or_else(|| accessor.and_then(|_| parallel.as_mut().map(|epoch| &mut epoch.dma))),
+            #[cfg(not(target_os = "emscripten"))]
+            deferred_signals,
             memory_access: *memory_access,
         };
         let result = f(bus, &mut host);
@@ -4138,6 +4288,11 @@ impl State {
         if let Some(domain) = self.domain.as_mut() {
             let owner = domain.core();
             for (physical, bytes) in domain.take_written() {
+                #[cfg(not(target_os = "emscripten"))]
+                if let Some(effects) = self.overlap.as_mut() {
+                    effects.domain_writes.push((owner, physical, bytes));
+                    continue;
+                }
                 self.memory
                     .note_domain_write(cpus, owner, physical, bytes)?;
             }
@@ -4313,17 +4468,22 @@ impl State {
                 }
             }
         }
-        for (core, p) in self.mprofile.iter_mut().enumerate() {
+        settled &= !self.wake_pending_mprofile();
+        self.settled.pass = settled && !changed;
+        Ok(changed)
+    }
+
+    fn wake_pending_mprofile(&mut self) -> bool {
+        let mut woke = false;
+        for (core, p) in self.mprofile.iter().enumerate() {
             if let Some(p) = p
                 && self.released[core]
                 && p.lock().pending()
             {
-                settled &= !self.waiting[core];
-                self.waiting[core] = false;
+                woke |= std::mem::replace(&mut self.waiting[core], false);
             }
         }
-        self.settled.pass = settled && !changed;
-        Ok(changed)
+        woke
     }
     /// Whether the instruction observer may skip its pin push and deadline
     /// refresh: both are a fixed point and guest time is before the next
@@ -5086,6 +5246,7 @@ struct Services<'a> {
         usize,
         fujimod_emulator_devices::graphics::scanout::Frame,
     >,
+    run_timing: &'a mut run_report::Timing,
     outputs: &'a mut std::collections::BTreeMap<usize, Value>,
     mprofile: &'a mut [Option<mprofile::ProfileSlot>],
     cpus: &'a [Rc<dyn Cpu>],
@@ -5097,6 +5258,8 @@ struct Services<'a> {
     active_core: Option<usize>,
     accessor_tick: Option<u64>,
     pending_dma: Option<&'a mut Vec<(u64, u64, Vec<u8>)>>,
+    #[cfg(not(target_os = "emscripten"))]
+    deferred_signals: Option<&'a mut Vec<parallel_bus::Effect>>,
     memory_access: bool,
 }
 impl Services<'_> {
@@ -5107,12 +5270,42 @@ impl Services<'_> {
             *self.error = Some(e);
         }
     }
+
+    #[cfg(not(target_os = "emscripten"))]
+    fn defer_core_signal(&mut self, cpu: usize, effect: parallel_bus::Effect) -> bool {
+        if let Some(signals) = self.deferred_signals.as_mut()
+            && (self.mprofile.get(cpu).is_none_or(Option::is_none)
+                || self
+                    .pending_dma
+                    .as_ref()
+                    .is_some_and(|writes| !writes.is_empty()))
+        {
+            signals.push(effect);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn check_dma_read(&self, address: u64, len: usize) -> Result<(), String> {
+        if self.decoders.pending() {
+            return Err("DMA requires committed memory decoding".into());
+        }
+        if let Some(guard) = self.device_guard.as_ref() {
+            guard.model_read(address, len as u64)?;
+        }
+        Ok(())
+    }
 }
 impl Host for Services<'_> {
     fn compute_workers(&self) -> usize {
         device_workers(self.execution_policy, self.device_workers)
     }
     fn select_memory(&mut self, decoder: usize, choice: usize) -> Result<(), String> {
+        #[cfg(not(target_os = "emscripten"))]
+        if self.deferred_signals.is_some() {
+            return self.decoders.select(decoder, choice, false);
+        }
         self.decoders.select(
             decoder,
             choice,
@@ -5167,6 +5360,11 @@ impl Host for Services<'_> {
         self.remember(r);
     }
     fn set_irq(&mut self, line: u32, level: bool) {
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(signals) = self.deferred_signals.as_mut() {
+            signals.push(parallel_bus::Effect::SpiLevel(line, level));
+            return;
+        }
         *self.pins_dirty = true;
         let r = self
             .interrupts
@@ -5176,6 +5374,11 @@ impl Host for Services<'_> {
         self.remember(r);
     }
     fn pulse_irq(&mut self, line: u32) {
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(signals) = self.deferred_signals.as_mut() {
+            signals.push(parallel_bus::Effect::SpiPulse(line));
+            return;
+        }
         *self.pins_dirty = true;
         let r = self
             .interrupts
@@ -5185,6 +5388,10 @@ impl Host for Services<'_> {
         self.remember(r);
     }
     fn raise_irq(&mut self, cpu: usize, line: u32) -> Result<(), String> {
+        #[cfg(not(target_os = "emscripten"))]
+        if self.defer_core_signal(cpu, parallel_bus::Effect::CorePulse(cpu, line)) {
+            return Ok(());
+        }
         *self.pins_dirty = true;
         if let Some(Some(controller)) = self.core_interrupts.get(cpu) {
             controller.inputs.pulse(line)?;
@@ -5209,6 +5416,10 @@ impl Host for Services<'_> {
         self.set_core_irq(cpu, line, true)
     }
     fn set_core_irq(&mut self, cpu: usize, line: u32, level: bool) -> Result<(), String> {
+        #[cfg(not(target_os = "emscripten"))]
+        if self.defer_core_signal(cpu, parallel_bus::Effect::CoreLevel(cpu, line, level)) {
+            return Ok(());
+        }
         if self.cpus.get(cpu).is_some_and(|core| {
             matches!(
                 core.model(),
@@ -5247,6 +5458,10 @@ impl Host for Services<'_> {
             .set_ppi(cpu, line as usize, level)
     }
     fn reset_core(&mut self, cpu: usize, asserted: bool) -> Result<(), String> {
+        #[cfg(not(target_os = "emscripten"))]
+        if self.defer_core_signal(cpu, parallel_bus::Effect::Reset(cpu, asserted)) {
+            return Ok(());
+        }
         *self.pins_dirty = true;
         let r = self
             .released
@@ -5274,12 +5489,7 @@ impl Host for Services<'_> {
         Ok(())
     }
     fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
-        if self.decoders.pending() {
-            return Err("DMA requires committed memory decoding".into());
-        }
-        if let Some(guard) = self.device_guard.as_ref() {
-            guard.model_read(address, out.len() as u64)?;
-        }
+        self.check_dma_read(address, out.len())?;
         if let Some(dma) = self.pending_dma.as_ref() {
             self.memory.read_dma_concurrent(address, out)?;
             let end = address.saturating_add(out.len() as u64);
@@ -5298,6 +5508,25 @@ impl Host for Services<'_> {
             self.memory.read_dma(address, out)
         }
     }
+    fn ram_bytes_if_changed(
+        &self,
+        address: u64,
+        previous: &[u8],
+    ) -> Result<Option<Vec<u8>>, String> {
+        self.check_dma_read(address, previous.len())?;
+        let equal = if self.execution_policy == ExecutionPolicy::Exact && self.pending_dma.is_none()
+        {
+            self.memory.dma_bytes_equal(address, previous)?
+        } else {
+            None
+        };
+        if equal == Some(true) {
+            return Ok(None);
+        }
+        let mut bytes = vec![0; previous.len()];
+        self.ram_read(address, &mut bytes)?;
+        Ok((equal == Some(false) || bytes != previous).then_some(bytes))
+    }
     fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
         if self.decoders.pending() {
             return Err("DMA requires committed memory decoding".into());
@@ -5307,6 +5536,10 @@ impl Host for Services<'_> {
         }
         let tick = self.now();
         if let Some(dma) = self.pending_dma.as_mut() {
+            #[cfg(not(target_os = "emscripten"))]
+            if self.deferred_signals.is_some() {
+                self.memory.check_dma_write(address, bytes.len())?;
+            }
             dma.push((tick, address, bytes.to_vec()));
             return Ok(());
         }
@@ -5355,6 +5588,7 @@ impl Host for Services<'_> {
         &mut self,
         frame: fujimod_emulator_devices::graphics::scanout::Frame,
     ) -> Result<(), String> {
+        self.run_timing.first_frame(self.now());
         self.frames.insert(frame.output, frame);
         Ok(())
     }

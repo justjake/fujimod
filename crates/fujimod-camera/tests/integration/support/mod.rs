@@ -129,7 +129,7 @@ pub fn built_card(library: &Library, firmware: &str) -> Vec<(String, Vec<u8>)> {
         .unwrap_or_else(|error| panic!("{firmware}: library files: {error}"))
         .update;
     let mut files: Vec<(String, Vec<u8>)> = recipe
-        .build_ota_startup(&update)
+        .build_ota_startup(update.bytes())
         .expect("build the SD card entry")
         .into_iter()
         .map(|file| (file.name, file.bytes))

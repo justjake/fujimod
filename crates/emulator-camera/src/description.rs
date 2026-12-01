@@ -95,6 +95,7 @@ pub fn request(camera: &CameraDescription, base: &Path) -> Result<Request, Strin
             Some(ExecutionPolicyName::Interactive) => ExecutionPolicy::Interactive,
         },
         engine,
+        cpu_backend: None,
         cache: if camera.boot_cache.unwrap_or(true) && camera.snapshot.is_none() {
             crate::BootCache::Reuse
         } else {

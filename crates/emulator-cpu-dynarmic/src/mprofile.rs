@@ -80,7 +80,7 @@ impl CoreShared {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Registers {
     // Dynarmic's R13 holds the active stack. Exchange it with this value
     // on a mode or SPSEL change so guest writes immediately reach the bank.
@@ -115,10 +115,27 @@ impl Registers {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Snapshot {
     registers: Registers,
     floating: [u32; 32],
     cpacr: u32,
+}
+
+impl Snapshot {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        let registers = self.registers;
+        if registers.control & !7 != 0
+            || registers.primask > 1
+            || registers.basepri > 0xff
+            || registers.faultmask > 1
+            || registers.ipsr > IPSR_MASK
+            || self.cpacr & !CP10_CP11 != 0
+        {
+            return Err("invalid Dynarmic Cortex-M4 system registers".into());
+        }
+        Ok(())
+    }
 }
 
 impl Core {
@@ -569,7 +586,7 @@ impl Core {
                 recheck = true;
                 continue;
             }
-            self.shared.flush_changed_code(false);
+            self.shared.flush_changed_code(false, 0);
             if !single_entry {
                 self.shared.thumb_transfer_rejected.set(false);
                 self.shared.transfer.set(None);

@@ -114,6 +114,7 @@ impl Decoder<'_> {
             work_width: w,
             work_height: h,
             order,
+            alpha: Default::default(),
         }))
     }
 }

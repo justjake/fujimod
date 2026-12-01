@@ -159,6 +159,17 @@
               },
               "type": "array"
             },
+            "converted_osd": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConvertedOsd"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pixel order and alpha representation of converted OSD pixels."
+            },
             "frame_basis": {
               "description": "Frame-law basis, kept separately from the output basis.",
               "type": [
@@ -2284,6 +2295,13 @@
             "model": {
               "const": "renderer",
               "type": "string"
+            },
+            "preserve_rgba8_pixmap_words": {
+              "description": "Keep the renderer's RGBA8 words when reading back a linear pixmap.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
@@ -3306,6 +3324,21 @@
         "offset"
       ],
       "type": "object"
+    },
+    "ConvertedOsd": {
+      "description": "Pixel formats for a display controller's converted OSD.",
+      "oneOf": [
+        {
+          "const": "bgra8888_straight",
+          "description": "Blue, green, red and straight alpha, in memory order.",
+          "type": "string"
+        },
+        {
+          "const": "abgr8888_premultiplied",
+          "description": "Alpha, premultiplied blue, green and red, in memory order.",
+          "type": "string"
+        }
+      ]
     },
     "Evidence": {
       "additionalProperties": false,

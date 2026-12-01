@@ -25,7 +25,9 @@ fn every_processor_declares_its_emulation_choices() {
     assert_eq!(c5931.runtime_abi, "c5931-arm926-v1");
     assert_eq!(
         c5931.limits,
-        ["Physical CPU identity, TCM capacity and setup, and installed DRAM capacity are unmeasured."]
+        [
+            "Physical CPU identity, TCM capacity and setup, and installed DRAM capacity are unmeasured."
+        ]
     );
 }
 

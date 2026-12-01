@@ -7,6 +7,7 @@ use fujimod_framebuffer::raster::{self, PixelOrder, Snapshot};
 use fujimod_framebuffer_xp4::{Picture, Video};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct State {
@@ -15,7 +16,7 @@ struct State {
     phase: usize,
     frames: u64,
     sequence: u64,
-    last_image: Option<(u32, u32, Vec<u8>)>,
+    last_image: Option<(u32, u32, Arc<[u8]>)>,
 }
 pub struct Lcdc {
     base: u64,
@@ -141,14 +142,17 @@ impl Lcdc {
                     raster::composite_snapshot(rows, width, height, &mut rgba)?;
                 }
                 let last = self.state.last_image.as_ref();
-                if last.map(|(w, h, image)| (*w, *h, image.as_slice()))
-                    != Some((width, height, rgba.as_slice()))
+                self.input = Some((width, height, captured));
+                if let Some((w, h, image)) = last
+                    && (*w, *h, image.as_ref()) == (width, height, rgba.as_slice())
                 {
+                    image.clone()
+                } else {
+                    let rgba: Arc<[u8]> = rgba.into();
                     self.state.sequence += 1;
                     self.state.last_image = Some((width, height, rgba.clone()));
+                    rgba
                 }
-                self.input = Some((width, height, captured));
-                rgba
             }
         };
         cx.scanout(Frame {
@@ -204,7 +208,7 @@ impl SavedLcdc {
                 if length != Some(data.blobs()[0].len()) {
                     return Err("XP4 LCDC checkpoint image size differs".to_owned());
                 }
-                Ok((width, height, data.blobs()[0].to_vec()))
+                Ok((width, height, data.blobs()[0].clone()))
             })
             .transpose()?;
         Ok(State {
@@ -361,7 +365,7 @@ impl Device for Lcdc {
                 .with_blobs(
                     image
                         .into_iter()
-                        .map(|(_, _, bytes)| std::sync::Arc::from(bytes.as_slice()))
+                        .map(|(_, _, bytes)| bytes.clone())
                         .collect(),
                 ),
         )
@@ -541,8 +545,8 @@ mod tests {
             (1, 1, 4, 2)
         );
         assert_eq!(
-            frame.rgba,
-            [
+            frame.rgba.as_ref(),
+            &[
                 10, 20, 30, 255, 10, 20, 30, 255, 30, 40, 50, 255, 30, 40, 50, 255
             ]
             .repeat(2)
@@ -628,8 +632,8 @@ mod tests {
         d.advance(&mut Cx::new(&mut h, 0, 0, 0));
         let gray = |v| [v, v, v, 255];
         assert_eq!(
-            h.images[0].rgba,
-            [0, 255, 76, 150, 255, 0, 150, 76]
+            h.images[0].rgba.as_ref(),
+            &[0, 255, 76, 150, 255, 0, 150, 76]
                 .into_iter()
                 .flat_map(gray)
                 .collect::<Vec<_>>()

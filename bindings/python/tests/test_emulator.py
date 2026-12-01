@@ -5,7 +5,7 @@ import importlib
 import struct
 import weakref
 from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 from fujimod import catalog, emulator, usb
@@ -159,6 +159,10 @@ def test_board_runs_authored_program_and_releases_native_state() -> None:
         board.run(1)
         assert board.instructions == 1
         assert board.cpus[0].reg_read({"Arm32": {"R": 0}}) == 42
+        report = board.run_report()
+        assert report["instructions_by_core"] == [1]
+        assert report["first_frame"] is None
+        assert report["devices"] == []
     finally:
         board.close()
     assert board.closed
@@ -211,8 +215,10 @@ def test_board_from_inputs_validates_configuration_and_paths_first() -> None:
         )
 
 
+@pytest.mark.parametrize("cpu_backend", [None, "unicorn", "dynarmic"])
 def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
     monkeypatch: pytest.MonkeyPatch,
+    cpu_backend: Literal["unicorn", "dynarmic"] | None,
 ) -> None:
     calls: list[dict[str, object]] = []
 
@@ -235,6 +241,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
         update="update.dat",
         boot_rom="boot.rom",
         flash_seeds=((0x4000, "seed.dat"),),
+        cpu_backend=cpu_backend,
     )
     assert calls == [
         {
@@ -257,6 +264,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
             "camera_settings": {},
             "flash_seeds": [(0x4000, "seed.dat")],
             "engine": None,
+            "cpu_backend": cpu_backend,
             "manifest": None,
             "application_plan": None,
             "discovery": False,

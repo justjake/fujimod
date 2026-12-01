@@ -7,13 +7,14 @@ use std::any::Any;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 pub mod a64_round;
 pub mod arm;
 pub mod arm64;
 pub mod armv5;
 pub mod armv7a;
+pub mod armv7r;
 pub mod code;
 pub mod domain;
 pub mod events;
@@ -383,7 +384,7 @@ impl ExecutionPolicy {
 }
 /// Guest-clock anchor for architectural registers implemented by a backend.
 /// Its phase and ratio are supplied by the execution owner, never host time.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Clock {
     pub now: u64,
     pub phase: u64,
@@ -508,19 +509,57 @@ pub enum Interrupt {
     Fiq,
 }
 
+/// An exit request backed by the native engine's atomic halt word.
+pub struct RunExitSignal {
+    word: AtomicU32,
+    mask: u32,
+}
+
+impl RunExitSignal {
+    pub fn new(mask: u32) -> Self {
+        Self {
+            word: AtomicU32::new(0),
+            mask,
+        }
+    }
+
+    pub fn request(&self) {
+        self.word.fetch_or(self.mask, Ordering::Release);
+    }
+
+    pub fn halt_word(&self) -> &AtomicU32 {
+        &self.word
+    }
+}
+
 /// Interrupt levels published to a processor from another host thread.
 #[derive(Default)]
-pub struct InterruptPins(AtomicU32);
+pub struct InterruptPins {
+    levels: AtomicU32,
+    exit: OnceLock<Arc<RunExitSignal>>,
+}
 
 impl InterruptPins {
+    pub fn set_exit_signal(&self, signal: Arc<RunExitSignal>) -> Result<(), String> {
+        self.exit
+            .set(signal)
+            .map_err(|_| "interrupt pins already have an exit signal".into())
+    }
+
     pub fn levels(&self) -> (bool, bool) {
-        let bits = self.0.load(Ordering::Acquire);
+        let bits = self.levels.load(Ordering::Acquire);
         (bits & 1 != 0, bits & 2 != 0)
     }
 
     pub fn publish(&self, irq: bool, fiq: bool) {
-        self.0
-            .store(u32::from(irq) | (u32::from(fiq) << 1), Ordering::Release);
+        let bits = u32::from(irq) | (u32::from(fiq) << 1);
+        if let Some(signal) = self.exit.get() {
+            if self.levels.swap(bits, Ordering::Release) != bits {
+                signal.request();
+            }
+        } else {
+            self.levels.store(bits, Ordering::Release);
+        }
     }
 
     pub fn set(&self, line: Interrupt, asserted: bool) {
@@ -528,10 +567,15 @@ impl InterruptPins {
             Interrupt::Irq => 1,
             Interrupt::Fiq => 2,
         };
-        if asserted {
-            self.0.fetch_or(mask, Ordering::Release);
+        let previous = if asserted {
+            self.levels.fetch_or(mask, Ordering::Release)
         } else {
-            self.0.fetch_and(!mask, Ordering::Release);
+            self.levels.fetch_and(!mask, Ordering::Release)
+        };
+        if (previous & mask != 0) != asserted
+            && let Some(signal) = self.exit.get()
+        {
+            signal.request();
         }
     }
 }
@@ -553,6 +597,13 @@ pub trait SharedMmio: Send + Sync {
         size: u32,
         value: Option<u64>,
     ) -> Option<Result<u64, String>>;
+
+    /// Until this worker returns, only it can execute guest instructions
+    /// or change a device publication. The owner grants this after joining
+    /// every other worker for the current window.
+    fn clocked_polls_are_isolated(&self) -> bool {
+        false
+    }
 
     /// Serve a native access and report whether admission changed.
     fn access_native(
@@ -658,6 +709,9 @@ impl FastMmioRead {
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Release);
     }
+    pub fn has_clocked_deadline(&self) -> bool {
+        matches!(self.kind, FastMmioReadKind::ClockedU32(_))
+    }
     /// Return a constant snapshot only for the exact declared access width.
     /// Clocked and consuming reads are excluded from instruction-loop proofs.
     pub fn read(&self, offset: u64, size: u32) -> Option<u64> {
@@ -698,7 +752,7 @@ impl FastMmioRead {
         self.published_held_at(offset, size, tick)
             .map(|(value, _)| value)
     }
-    fn published_held_at(
+    pub fn published_held_at(
         &self,
         offset: u64,
         size: u32,
@@ -1189,6 +1243,17 @@ pub trait Cpu {
     fn gate_store_hooks(&self, _domain: Option<exclusive::Shared>) -> Result<bool, String> {
         Ok(false)
     }
+
+    /// Reservation identity of a mapped address, shared by all bus aliases.
+    /// Private RAM must use a domain that no bus alias can name.
+    fn exclusive_address(
+        &self,
+        mapped: u64,
+        _bytes: usize,
+        _access: Access,
+    ) -> Result<u64, String> {
+        Ok(mapped)
+    }
     fn model(&self) -> Model;
     fn features(&self) -> Features;
     fn set_guest_clock(&self, _clock: Clock) -> Result<(), String> {
@@ -1210,6 +1275,10 @@ pub trait Cpu {
     /// installed it; one that does not keeps every access on its callbacks.
     fn set_inline_device(&self, _device: InlineDevice) -> Result<bool, String> {
         Ok(false)
+    }
+    /// The backend uses worker-side MMIO routes to prove isolated poll rounds.
+    fn supports_isolated_clocked_polls(&self) -> bool {
+        false
     }
     fn supports_projected_device_reads(&self) -> bool {
         false
@@ -1470,6 +1539,18 @@ pub trait Cpu {
     /// Whether the worker can enforce nonoverlapping grants of counted instructions.
     fn supports_instruction_grants(&self) -> bool {
         false
+    }
+    /// Recommended counted grant size for this backend, in guest instructions.
+    fn instruction_grant_hint(&self) -> Option<std::num::NonZeroU64> {
+        None
+    }
+    /// Wake a running native backend after the owner publishes a pause.
+    fn run_exit_signal(&self) -> Option<Arc<RunExitSignal>> {
+        None
+    }
+    /// Execute an admitted turn on the backend's host thread.
+    fn run_with_turn(&self, _request: Run, _turn: RunTurn) -> Result<Exit, ExecutionError> {
+        Err("backend does not support shared instruction credit".into())
     }
     /// Start a run whose block admissions honor shared instruction credit.
     fn start_turn(&self, _request: Run, _turn: RunTurn) -> Result<RunToken, ExecutionError> {

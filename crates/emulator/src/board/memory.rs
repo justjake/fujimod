@@ -99,6 +99,7 @@ pub struct Memory {
     regions: Vec<(u64, Arc<Backing>)>,
     mappings: RefCell<Vec<BusMapping>>,
     trackers: Vec<fujimod_emulator_cpu::memory::pages::Tracker>,
+    pub(super) checkpoint_all_pages: bool,
     coherence: Option<CoherenceDomain>,
     pub(super) code_tracker: fujimod_emulator_cpu::code::CodeTracker,
     pub(super) all_code_writers_report: bool,
@@ -271,9 +272,15 @@ impl Memory {
             .zip(&self.trackers)
             .filter_map(|((_, b), t)| t.observer(NonNull::new(b.as_ptr()).unwrap()))
             .collect::<Vec<_>>();
-        for cpu in cpus {
-            unsafe {
-                cpu.observe_backings(&ranges)?;
+        if self.checkpoint_all_pages {
+            // Native stores leave the bitmap untouched. Scan at the stopped
+            // boundary, so peers also avoid recording writes into this bitmap.
+            for range in &ranges {
+                unsafe { range.mark_all()? };
+            }
+        } else {
+            for cpu in cpus {
+                unsafe { cpu.observe_backings(&ranges)? };
             }
         }
         Ok(())
@@ -283,7 +290,7 @@ impl Memory {
     /// untouched. Boards whose processors cannot be observed keep reading
     /// every page at their first keyframe.
     pub(super) fn track_from_fill(&self, cpus: &[Rc<dyn Cpu>], fill: u8) {
-        if self.rearm(cpus).is_ok() {
+        if !self.checkpoint_all_pages && self.rearm(cpus).is_ok() {
             for tracker in &self.trackers {
                 tracker.assume_uniform(fill);
             }
@@ -664,21 +671,39 @@ impl Memory {
         Ok(())
     }
     pub(super) fn host_bytes_equal(&self, address: u64, expected: &[u8]) -> Result<bool, String> {
+        let equal = self.bytes_equal(address, expected, Access::Host)?;
+        self.observe_transfer("host-read", address, expected.len());
+        Ok(equal)
+    }
+    fn bytes_equal(&self, address: u64, expected: &[u8], access: Access) -> Result<bool, String> {
         let mut offset = 0;
-        let mut equal = true;
-        for chunk in self.chunks(address, expected.len(), Access::Host)? {
+        for chunk in self.chunks(address, expected.len(), access)? {
             let (_, pointer, len) = chunk?;
-            // Physical backing is readable for the lifetime of the validated
-            // chunk and processors are stopped during host display capture.
+            // The caller has exclusive execution. The validated physical
+            // backing stays readable for the duration of the comparison.
             let actual = unsafe { std::slice::from_raw_parts(pointer.as_ptr(), len) };
             if actual != &expected[offset..offset + len] {
-                equal = false;
-                break;
+                return Ok(false);
             }
             offset += len;
         }
-        self.observe_transfer("host-read", address, expected.len());
-        Ok(equal)
+        Ok(true)
+    }
+    /// Compare a DMA input while processors execute serially. Coherent
+    /// backings require the ordinary DMA read to assemble the device view.
+    pub(super) fn dma_bytes_equal(
+        &self,
+        address: u64,
+        expected: &[u8],
+    ) -> Result<Option<bool>, String> {
+        if self.coherence.is_some() {
+            return Ok(None);
+        }
+        let equal = self.bytes_equal(address, expected, Access::Read)?;
+        if equal {
+            self.observe_transfer("model-bus-read", address, expected.len());
+        }
+        Ok(Some(equal))
     }
     /// The physical (address, bytes) pieces of a bus range; an unmapped piece ends the list.
     pub(super) fn physical_spans(&self, address: u64, bytes: usize) -> Vec<(u64, usize)> {
@@ -711,6 +736,13 @@ impl Memory {
             offset += count;
         }
         self.observe_transfer("model-bus-read", address, bytes.len());
+        Ok(())
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn check_dma_write(&self, address: u64, bytes: usize) -> Result<(), String> {
+        for chunk in self.chunks(address, bytes, Access::Write)? {
+            chunk?;
+        }
         Ok(())
     }
     fn write(

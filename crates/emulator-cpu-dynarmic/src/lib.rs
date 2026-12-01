@@ -4,10 +4,16 @@
     any(target_os = "linux", target_os = "macos")
 ))]
 
+#[cfg(all(feature = "a64-system", target_arch = "aarch64"))]
+pub mod a64;
 mod ffi;
 mod loops;
 mod mprofile;
+mod rprofile;
+mod snapshot;
 mod status;
+
+pub use rprofile::Config as RProfileConfig;
 
 use fujimod_emulator_cpu::{
     code::{CodeTracker, Invalidations},
@@ -20,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 #[derive(Clone, Copy)]
 enum Mapping {
@@ -33,7 +40,67 @@ enum Mapping {
         bytes: usize,
         callbacks: Mmio,
         project: Option<DeviceReadProjection>,
+        /// Device offset of the mapping's first byte: nonzero for the part of
+        /// a window above a page that `unmap` took out of it.
+        bias: u64,
     },
+}
+
+impl Mapping {
+    fn bytes(self) -> usize {
+        match self {
+            Self::Backing { bytes, .. } | Self::Mmio { bytes, .. } => bytes,
+        }
+    }
+    /// The same mapping from `delta` bytes in, `bytes` long.
+    fn slice(self, delta: usize, bytes: usize) -> Self {
+        match self {
+            Self::Backing {
+                permissions,
+                ptr,
+                canonical_base,
+                ..
+            } => Self::Backing {
+                bytes,
+                permissions,
+                // SAFETY: `delta` lies inside the mapped backing.
+                ptr: unsafe { NonNull::new_unchecked(ptr.as_ptr().add(delta)) },
+                canonical_base: canonical_base + delta as u64,
+            },
+            Self::Mmio {
+                callbacks,
+                project,
+                bias,
+                ..
+            } => Self::Mmio {
+                bytes,
+                callbacks,
+                project,
+                bias: bias + delta as u64,
+            },
+        }
+    }
+    fn permissions(self) -> u32 {
+        match self {
+            Self::Backing { permissions, .. } => permissions,
+            Self::Mmio { .. } => 3,
+        }
+    }
+}
+
+fn ram_window_end(address: u64, physical: u64, bytes: usize) -> Result<u64, String> {
+    let end = address
+        .checked_add(bytes as u64)
+        .ok_or("Dynarmic mapping overflows")?;
+    if bytes == 0
+        || end > 1 << 32
+        || physical.checked_add(bytes as u64).is_none()
+        || !address.is_multiple_of(4096)
+        || !bytes.is_multiple_of(4096)
+    {
+        return Err("Dynarmic requires a nonempty page-aligned 32-bit mapping".into());
+    }
+    Ok(end)
 }
 
 extern "C" fn batch_instruction(word: u32) -> u32 {
@@ -53,8 +120,12 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
     if word >> 28 == 15
         || armv7a::framework_instruction(word)
         || armv7a::exclusive_instruction(word)
+        || loops::is_self_branch(word)
     {
         return 0;
+    }
+    if body & 0x0f00_0e10 == 0x0e00_0a00 {
+        return 8; // VFP data processing, gated by the translation context.
     }
     if body & 0x0fff_0fff == 0x010f_0000 && (body >> 12) & 15 != 15 {
         return 1;
@@ -77,7 +148,15 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
     let unconditional = word >> 28 == 14;
     match (body >> 25) & 7 {
         5 => {
-            if word >> 28 != 10 {
+            if word == 0x1aff_fffd {
+                7 // A two-instruction BNE loop, subject to the runtime proof.
+            } else if loops::is_shift_count_branch(word) {
+                9 // A branch that may close a shift-counting loop.
+            } else if loops::is_word_fill_branch(word) {
+                10 // A branch that may close a counted RAM fill.
+            } else if loops::is_doubleword_copy_branch(word) {
+                11 // A branch that may close a counted RAM copy.
+            } else if word >> 28 != 10 {
                 1
             } else if body & 0x0180_0000 == 0x0080_0000 {
                 7
@@ -87,7 +166,7 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
         }
         2 | 3 => {
             let register_shift = body & (1 << 25) != 0 && body & 16 != 0;
-            if !writeback && !register_shift && (pre || (rn != 15 && rd != 15)) {
+            if !writeback && !register_shift && (pre || (rn != 15 && rd != 15 && rn != rd)) {
                 2
             } else if unconditional
                 && pre
@@ -116,14 +195,18 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
             }
         }
         0 | 1 => {
-            if unconditional
-                && body & 0x0e00_0090 == 0x0000_0090
-                && body & 0x60 != 0
-                && rn != 15
-                && rd < 14
-                && (pre || !writeback)
-            {
-                3
+            let extra_transfer = body & 0x0e00_0090 == 0x0000_0090 && body & 0x60 != 0;
+            if extra_transfer && rn != 15 && rd < 14 && (pre || !writeback) {
+                let single = body & 0x0e10_00d0 != 0x0000_00d0;
+                if single && !writeback && (pre || (unconditional && rn != rd)) {
+                    // For post-indexing, the transfer address is the old base.
+                    // A fault can recover it without a preflight callback.
+                    2
+                } else if unconditional {
+                    3
+                } else {
+                    0
+                }
             } else if body & 0x0fbf_0fff == 0x010f_0000
                 || body & 0x0fb0_fff0 == 0x0120_f000
                 || body & 0x0fb0_f000 == 0x0320_f000
@@ -159,6 +242,20 @@ enum GuardedTransfer {
     },
 }
 
+const NATIVE_PAGES_PER_ACCESS: usize = 16;
+const NATIVE_SECTIONS_PER_ACCESS: usize = 8;
+const NATIVE_SECTION_SHIFT: u32 = 20;
+
+type TableDescriptors = [Option<(*const [u8; 4], u32)>; 2];
+
+#[derive(Clone, Copy)]
+struct NativeSection {
+    generation: u64,
+    section: u32,
+    physical_base: u64,
+    descriptor: (*const [u8; 4], u32),
+}
+
 #[derive(Clone, Copy)]
 struct NativePage {
     generation: u64,
@@ -166,7 +263,7 @@ struct NativePage {
     physical_page: u64,
     mapped_base: u64,
     mapping: Mapping,
-    descriptors: [Option<(*const [u8; 4], u32)>; 2],
+    descriptors: TableDescriptors,
 }
 
 #[derive(Clone, Copy)]
@@ -209,10 +306,11 @@ impl NativePage {
                 bytes,
                 callbacks,
                 project,
+                bias,
             } if access != Access::Fetch && end <= bytes => {
                 Some(NativeAccess::Mmio(PreparedMmio {
                     callbacks,
-                    offset: mapped_offset as u64,
+                    offset: bias + mapped_offset as u64,
                     project,
                 }))
             }
@@ -230,12 +328,40 @@ struct BoardExclusive {
 struct NativeReadWindow {
     address: u32,
     generation: u64,
-    descriptors: [Option<(*const [u8; 4], u32)>; 2],
+    descriptors: TableDescriptors,
     data: *mut c_void,
     entry_limit: u64,
     value: u64,
     window: ProjectedDeviceWindow,
     additional_reads: u64,
+}
+
+/// Most translated backing words have a single guest address. Allocate a
+/// list only when another mapping actually translates the same word.
+enum CompiledAddresses {
+    One(u32),
+    Aliases(Vec<u32>),
+}
+
+impl CompiledAddresses {
+    fn insert(&mut self, address: u32) {
+        match self {
+            Self::One(first) if *first != address => {
+                *self = Self::Aliases(vec![*first, address]);
+            }
+            Self::Aliases(addresses) if !addresses.contains(&address) => {
+                addresses.push(address);
+            }
+            _ => {}
+        }
+    }
+
+    fn addresses(&self) -> &[u32] {
+        match self {
+            Self::One(address) => std::slice::from_ref(address),
+            Self::Aliases(addresses) => addresses,
+        }
+    }
 }
 
 struct CoreShared {
@@ -261,6 +387,13 @@ struct CoreShared {
     batch_entries: Cell<u64>,
     thumb_cpacr: Cell<u32>,
     thumb_stepping: Cell<bool>,
+    /// An instruction observer runs before the entry it observes.
+    observing_entry: Cell<bool>,
+    /// `watched_pcs` of the current observers, rebuilt after a hook change.
+    watched: RefCell<Option<Option<std::sync::Arc<[u32]>>>>,
+    /// The watched set last given to the JIT.
+    watched_installed: RefCell<Option<std::sync::Arc<[u32]>>>,
+    rprofile: Option<rprofile::Profile>,
     exclusive: RefCell<Option<BoardExclusive>>,
     observe_exclusive_stores: Cell<bool>,
     #[cfg(test)]
@@ -271,13 +404,14 @@ struct CoreShared {
     seen_watch_revision: Cell<u64>,
     memory_flushes: Cell<u64>,
     selective_pages: Cell<u64>,
-    compiled_words: RefCell<HashMap<usize, BTreeSet<u32>>>,
+    compiled_words: RefCell<HashMap<usize, CompiledAddresses>>,
     compiled_descriptors: RefCell<HashMap<usize, BTreeSet<u32>>>,
     unreported_writes: Cell<bool>,
     thumb_code: RefCell<HashMap<u32, mprofile::CodePage>>,
     control_flushes: Cell<u64>,
-    mmu_context: Cell<Option<ffi::DynarmicMemoryControl>>,
-    contexts: RefCell<Vec<ffi::DynarmicMemoryControl>>,
+    mmu_context: Cell<Option<TranslationContext>>,
+    batch_memory_control: Cell<Option<ffi::DynarmicMemoryControl>>,
+    contexts: RefCell<Vec<TranslationContext>>,
     fault_hooks: RefCell<Vec<FaultHook>>,
     next_hook_id: Cell<usize>,
     observers: RefCell<Vec<(usize, Hook)>>,
@@ -308,11 +442,20 @@ struct CoreShared {
     direct_pages: Cell<*mut *mut u8>,
     direct_code_watches: Cell<*mut *const u64>,
     touched_pages: RefCell<Vec<u32>>,
+    observed_backings: RefCell<Vec<BackingObserver>>,
 
-    native_pages: [Cell<Option<NativePage>>; 24],
+    native_pages: [[Cell<Option<NativePage>>; NATIVE_PAGES_PER_ACCESS]; 3],
+    native_sections: [[Cell<Option<NativeSection>>; NATIVE_SECTIONS_PER_ACCESS]; 3],
     fault: RefCell<Option<ExecutionError>>,
     abort: Cell<Option<(u32, u32, Access)>>,
     inst: Cell<*mut ffi::DynarmicInstance>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TranslationContext {
+    control: ffi::DynarmicMemoryControl,
+    protection_regions: Option<rprofile::Regions>,
+    vfp_enabled: bool,
 }
 
 fn contains(range: HookRange, address: u64) -> bool {
@@ -349,6 +492,44 @@ impl CoreShared {
         Ok(observe_all)
     }
 
+    fn clear_reservation(&self) -> Result<(), String> {
+        if let Some(context) = self.exclusive.borrow().as_ref() {
+            context
+                .monitors
+                .lock()
+                .map_err(|_| "exclusive monitors poisoned")?
+                .clear(context.owner);
+        }
+        Ok(())
+    }
+
+    fn mark_backing_write(&self, pointer: *mut u8, bytes: usize) {
+        let start = pointer.addr();
+        let end = start + bytes;
+        for range in self.observed_backings.borrow().iter() {
+            let base = range.backing.as_ptr().addr();
+            let first = start.max(base);
+            let limit = end.min(base + range.bytes);
+            if first >= limit {
+                continue;
+            }
+            let first_page = (first - base) >> range.page_shift;
+            let last_page = (limit - 1 - base) >> range.page_shift;
+            for page in first_page..=last_page {
+                let word = page / 64;
+                // SAFETY: observe_backings requires both bitmaps to cover the backing.
+                unsafe {
+                    (*range.bitmap.as_ptr().add(word))
+                        .fetch_or(1 << (page % 64), Ordering::Relaxed);
+                    if let Some(summary) = range.summary {
+                        (*summary.as_ptr().add(word / 64))
+                            .fetch_or(1 << (word % 64), Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+    }
+
     fn refresh_exclusive_stores(&self) -> Result<(), String> {
         let context = self.exclusive.borrow();
         let observing = match &*context {
@@ -361,6 +542,10 @@ impl CoreShared {
         };
         if self.observe_exclusive_stores.replace(observing) != observing {
             unsafe { ffi::dynarmic_observe_stores(self.inst.get(), observing) };
+            if !cfg!(target_arch = "aarch64") {
+                // Without a native store guard, revoke writable inline pages.
+                self.clear_inline_pages();
+            }
         }
         Ok(())
     }
@@ -389,6 +574,7 @@ impl CoreShared {
                 unsafe { self.code_tracker.note_write(pointer, bytes.len()) };
             }
         }
+        self.mark_backing_write(pointer, bytes.len());
     }
 
     fn note_guest_store(&self, canonical: u64, size: usize) {
@@ -466,67 +652,146 @@ impl CoreShared {
         }
     }
 
-    fn observe_instruction(&self, pc: u32, bytes: u32) {
-        let single = {
-            let hooks = self.observers.borrow();
-            match hooks.as_slice() {
-                [] => return,
-                [(_, hook)] => Some(*hook),
-                _ => None,
-            }
-        };
-        let invoke = |hook| {
-            if let Hook::Instruction {
-                callback,
-                data,
-                range,
+    /// The addresses of every observer when all of them watch a few ARM
+    /// instruction entries: native blocks exit before those, and the step
+    /// path observes them. None when an observer needs every instruction or
+    /// memory access.
+    fn watched_pcs(&self) -> Option<std::sync::Arc<[u32]>> {
+        if let Some(cached) = &*self.watched.borrow() {
+            return cached.clone();
+        }
+        let pcs = self.collect_watched_pcs().map(std::sync::Arc::from);
+        *self.watched.borrow_mut() = Some(pcs.clone());
+        pcs
+    }
+
+    fn collect_watched_pcs(&self) -> Option<Vec<u32>> {
+        const MAX_WATCHED: usize = 16384;
+        let mut pcs = Vec::new();
+        for (_, hook) in self.observers.borrow().iter() {
+            let Hook::Instruction {
+                range: HookRange::Inclusive { begin, end },
+                ..
             } = hook
-                && contains(range, pc.into())
-            {
-                unsafe { callback(pc.into(), bytes, data) };
+            else {
+                return None;
+            };
+            if end < begin || end - begin >= 4 * 64 || *end > u64::from(u32::MAX) {
+                return None;
             }
-        };
-        if let Some(hook) = single {
-            invoke(hook);
-        } else {
-            let hooks = self.observers.borrow().clone();
-            for (_, hook) in hooks {
-                invoke(hook);
-                if self.stopped.get() {
-                    break;
-                }
+            pcs.extend((*begin..=*end).step_by(4).map(|pc| pc as u32));
+            if pcs.len() > MAX_WATCHED {
+                return None;
+            }
+        }
+        pcs.sort_unstable();
+        pcs.dedup();
+        Some(pcs)
+    }
+
+    fn observe_instruction(&self, pc: u32, bytes: u32) {
+        type Observer = (unsafe fn(u64, u32, *mut c_void), *mut c_void);
+        // A callback may install or remove hooks, so collect the observers of
+        // this entry before calling any. Every single step takes this path,
+        // next to a store hook while a reservation is live: keep the usual
+        // few on the stack.
+        let mut inline: [Option<Observer>; 4] = [None; 4];
+        let mut more = Vec::new();
+        for (index, observer) in self
+            .observers
+            .borrow()
+            .iter()
+            .filter_map(|&(_, hook)| match hook {
+                Hook::Instruction {
+                    callback,
+                    data,
+                    range,
+                } if contains(range, pc.into()) => Some((callback, data)),
+                _ => None,
+            })
+            .enumerate()
+        {
+            match inline.get_mut(index) {
+                Some(slot) => *slot = Some(observer),
+                None => more.push(observer),
+            }
+        }
+        for (callback, data) in inline.into_iter().flatten().chain(more) {
+            self.observing_entry.set(true);
+            unsafe { callback(pc.into(), bytes, data) };
+            self.observing_entry.set(false);
+            if self.stopped.get() {
+                break;
             }
         }
     }
 
     fn mapping(&self, address: u64, bytes: usize) -> Option<(Mapping, usize)> {
+        if let Some(profile) = &self.rprofile
+            && profile.overlaps_tcm(address, bytes)
+        {
+            return profile.tcm_region(address, bytes);
+        }
         let mappings = self.mappings.borrow();
         let (&base, &mapping) = mappings.range(..=address).next_back()?;
-        let size = match mapping {
-            Mapping::Backing { bytes, .. } | Mapping::Mmio { bytes, .. } => bytes,
-        };
+        let size = mapping.bytes();
         let offset = usize::try_from(address - base).ok()?;
         (offset.checked_add(bytes)? <= size).then_some((mapping, offset))
     }
 
-    fn translate(&self, address: u32, access: Access) -> Result<u64, String> {
-        self.walk(address, access)?
-            .map_err(|status| format!("ARMv7 page fault at {address:#010x} (status {status:#04x})"))
+    fn has_mmio(&self, address: u64, bytes: usize) -> bool {
+        self.mappings.borrow().iter().any(|(&base, mapping)| {
+            matches!(mapping, Mapping::Mmio { bytes: length, .. }
+                if base < address + bytes as u64 && address < base + *length as u64)
+        })
     }
 
-    fn walk(&self, address: u32, access: Access) -> Result<Result<u64, u32>, String> {
-        self.walk_descriptors(address, access, |_, _| {})
+    fn translate(&self, address: u32, access: Access) -> Result<u64, String> {
+        self.walk(address, 1, access)?.map_err(|status| {
+            format!("ARMv7 memory fault at {address:#010x} (status {status:#04x})")
+        })
+    }
+
+    fn walk(&self, address: u32, bytes: usize, access: Access) -> Result<Result<u64, u32>, String> {
+        self.walk_descriptors(address, bytes, access, |_, _| {})
+    }
+
+    fn walk_native_page(
+        &self,
+        address: u32,
+        access: Access,
+        descriptor: impl FnMut(*const [u8; 4], u32),
+    ) -> Result<Result<u64, u32>, String> {
+        if self.rprofile.is_some() {
+            let begin = address & !4095;
+            // The MPU can change permissions inside a page. Cache a pointer
+            // only after checking the entire page for the requested access.
+            return self
+                .walk_descriptors(begin, 4096, access, descriptor)
+                .map(|result| result.map(|physical| physical + u64::from(address - begin)));
+        }
+        self.walk_descriptors(address, 1, access, descriptor)
+    }
+
+    fn read_memory_control(&self) -> ffi::DynarmicMemoryControl {
+        let mut control = ffi::DynarmicMemoryControl::default();
+        unsafe { ffi::dynarmic_memory_control(self.inst.get(), &mut control) };
+        control
     }
 
     fn walk_descriptors(
         &self,
         address: u32,
+        bytes: usize,
         access: Access,
         mut descriptor: impl FnMut(*const [u8; 4], u32),
     ) -> Result<Result<u64, u32>, String> {
-        let inst = self.inst.get();
-        let mut control = ffi::DynarmicMemoryControl::default();
-        unsafe { ffi::dynarmic_memory_control(inst, &mut control) };
+        let control = if self.batching.get() {
+            self.batch_memory_control.get()
+        } else {
+            None
+        }
+        .unwrap_or_else(|| self.read_memory_control());
         let ffi::DynarmicMemoryControl {
             sctlr,
             ttbr0,
@@ -535,7 +800,15 @@ impl CoreShared {
             dacr,
             fcseidr,
             cpsr,
+            ..
         } = control;
+        if let Some(profile) = &self.rprofile {
+            return Ok(profile
+                .mpu
+                .borrow()
+                .check(sctlr, cpsr, address, bytes, access)
+                .map(|()| u64::from(address)));
+        }
         if sctlr & 1 == 0 {
             return Ok(Ok(address.into()));
         }
@@ -571,7 +844,9 @@ impl CoreShared {
 
     fn watch_code_backing(&self, pointer: *const u8) {
         let bytes = self.load_ram_word(pointer.cast());
-        let Some(revision) = self.code_tracker.watch_bytes(pointer, &bytes) else {
+        let revision = self.code_tracker.watch_bytes(pointer, &bytes);
+        self.code_tracker.synchronize_native_watches();
+        let Some(revision) = revision else {
             return;
         };
         // Leave a peer's unseen registration pending for the next entry even
@@ -589,8 +864,11 @@ impl CoreShared {
 
     fn before_run(&self, inline_allowed: bool) {
         let revision = self.code_tracker.watch_revision();
-        if self.seen_watch_revision.replace(revision) != revision || !inline_allowed {
+        let changed = self.seen_watch_revision.replace(revision) != revision;
+        if !inline_allowed {
             self.clear_inline_pages();
+        } else if changed {
+            self.revoke_inline_stores(|page| self.code_tracker.watched(page as *const u8));
         }
     }
 
@@ -627,15 +905,23 @@ impl CoreShared {
         unsafe { ffi::dynarmic_clear_cache(self.inst.get()) };
     }
 
-    fn flush_changed_code(&self, read_context: bool) {
+    fn flush_changed_code(&self, read_context: bool, fpexc: u32) {
         let mut recycle_contexts = false;
         if read_context {
-            let mut control = ffi::DynarmicMemoryControl::default();
-            unsafe { ffi::dynarmic_memory_control(self.inst.get(), &mut control) };
+            let mut control = self.read_memory_control();
+            // A native batch ends before an instruction can change memory permissions.
+            self.batch_memory_control.set(Some(control));
+            let vfp_enabled = fpexc != 0 && status::vfp_permitted(control.cpacr, control.cpsr);
+            control.cpacr = 0;
             // Key the native translations by the inputs the short-descriptor
             // walker uses. Guest reads still see unmodified CP15 registers.
             control.cpsr = u32::from(control.cpsr & 31 == 0x10);
-            control.sctlr &= (1 << 29) | (1 << 25) | (1 << 23) | 1;
+            let rprofile = self.rprofile.is_some();
+            control.sctlr &= if rprofile {
+                (1 << 17) | (1 << 13) | 1
+            } else {
+                (1 << 29) | (1 << 25) | (1 << 23) | 1
+            };
             control.ttbcr &= (1 << 31) | (1 << 5) | (1 << 4) | 7;
             let split = control.ttbcr & 7;
             control.ttbr0 &= u32::MAX << (14 - split);
@@ -645,36 +931,48 @@ impl CoreShared {
                 control.ttbr1 = 0;
                 control.ttbcr &= !(1 << 5);
             }
-            if control.sctlr & 1 == 0 {
+            if control.sctlr & 1 == 0 || rprofile {
                 control = ffi::DynarmicMemoryControl {
                     cpsr: control.cpsr,
+                    sctlr: if rprofile { control.sctlr } else { 0 },
                     ..Default::default()
                 };
             }
-            if self.mmu_context.replace(Some(control)) != Some(control) {
+            let context = TranslationContext {
+                control,
+                protection_regions: self
+                    .rprofile
+                    .as_ref()
+                    .filter(|_| control.sctlr & 1 != 0)
+                    .map(|profile| profile.mpu.borrow().region_registers()),
+                vfp_enabled,
+            };
+            if self.mmu_context.replace(Some(context)) != Some(context) {
                 self.clear_inline_pages();
                 self.control_flushes.set(self.control_flushes.get() + 1);
-                if cfg!(target_arch = "aarch64") {
+                let position = if cfg!(target_arch = "aarch64") {
                     let mut contexts = self.contexts.borrow_mut();
                     let position =
                         contexts
                             .iter()
-                            .position(|c| *c == control)
+                            .position(|c| *c == context)
                             .unwrap_or_else(|| {
                                 if contexts.len() == 32 {
                                     contexts.clear();
                                     recycle_contexts = true;
                                 }
                                 let id = contexts.len();
-                                contexts.push(control);
+                                contexts.push(context);
                                 id
                             });
-                    unsafe {
-                        ffi::dynarmic_set_translation_context(self.inst.get(), position as u32)
-                    };
+                    position as u32
                 } else {
                     recycle_contexts = true;
-                }
+                    0
+                };
+                unsafe {
+                    ffi::dynarmic_set_translation_context(self.inst.get(), position, vfp_enabled)
+                };
             }
         }
         let mut words = BTreeSet::new();
@@ -684,7 +982,7 @@ impl CoreShared {
             let mut descriptors = self.compiled_descriptors.borrow_mut();
             self.invalidations.borrow_mut().drain(|word| {
                 if let Some(targets) = compiled.remove(&word) {
-                    words.extend(targets);
+                    words.extend(targets.addresses().iter().copied());
                 }
                 if let Some(targets) = descriptors.remove(&word) {
                     pages.extend(targets);
@@ -728,8 +1026,8 @@ impl CoreShared {
         self.compiled_words
             .borrow_mut()
             .entry(pointer.addr() & !3)
-            .or_default()
-            .insert(address);
+            .and_modify(|compiled| compiled.insert(address))
+            .or_insert(CompiledAddresses::One(address));
     }
 
     fn fetch_code(&self, address: u32, compiled: bool) -> Result<Result<u32, u32>, String> {
@@ -744,7 +1042,7 @@ impl CoreShared {
             self.watch_compiled_word(pointer, address);
             return Ok(Ok(u32::from_le_bytes(self.load_ram_word(pointer.cast()))));
         }
-        let physical = match self.walk_descriptors(address, Access::Fetch, |p, _| {
+        let physical = match self.walk_descriptors(address, 4, Access::Fetch, |p, _| {
             if compiled {
                 self.watch_compiled_descriptor(p, address);
             }
@@ -784,8 +1082,14 @@ impl CoreShared {
         unsafe { ffi::dynarmic_abort_access(self.inst.get()) };
     }
 
-    fn walk_for_guest(&self, address: u32, access: Access, protected: Fault) -> Option<u64> {
-        match self.walk(address, access) {
+    fn walk_for_guest(
+        &self,
+        address: u32,
+        bytes: usize,
+        access: Access,
+        protected: Fault,
+    ) -> Option<u64> {
+        match self.walk(address, bytes, access) {
             Ok(Ok(physical)) => Some(physical),
             Ok(Err(status)) => {
                 self.abort.set(Some((address, status, access)));
@@ -815,7 +1119,8 @@ impl CoreShared {
         let mut addresses = [(std::ptr::null_mut(), 0); 2];
         let needed = if output.is_some() { 2 } else { 1 };
         for (index, &(virtual_address, count)) in pieces.iter().enumerate() {
-            let Some(physical) = self.walk_for_guest(virtual_address, access, protected) else {
+            let Some(physical) = self.walk_for_guest(virtual_address, count, access, protected)
+            else {
                 return 0;
             };
             let Some((Mapping::Backing { ptr, permissions, canonical_base, .. }, offset)) = self
@@ -855,7 +1160,15 @@ impl CoreShared {
     }
 
     fn inline_page(&self, address: u32) -> *mut u8 {
-        unsafe { self.direct_pages.get().add((address >> 12) as usize).read() }
+        let offset = unsafe { self.direct_pages.get().add((address >> 12) as usize).read() };
+        if offset.is_null() {
+            return offset;
+        }
+        if self.thumb_only {
+            offset
+        } else {
+            offset.wrapping_add((address & !4095) as usize)
+        }
     }
 
     fn clear_inline_page(&self, page: u32) {
@@ -867,6 +1180,28 @@ impl CoreShared {
         }
     }
 
+    fn revoke_inline_stores(&self, watched: impl Fn(usize) -> bool) {
+        self.touched_pages.borrow_mut().retain(|&page| {
+            let pointer = self.inline_page(page << 12);
+            if pointer.is_null() {
+                return false;
+            }
+            if pointer.addr() & 1 != 0 || !watched(pointer.addr() & !4095) {
+                return true;
+            }
+            if cfg!(target_arch = "aarch64") {
+                // A new code watch changes store handling only. Reuse the
+                // read translation while keeping stores on the checked path.
+                let entry = unsafe { self.direct_pages.get().add(page as usize) };
+                unsafe { entry.write(entry.read().map_addr(|bias| bias | 1)) };
+                true
+            } else {
+                self.clear_inline_page(page);
+                false
+            }
+        });
+    }
+
     fn clear_inline_pages(&self) {
         self.native_generation
             .set(self.native_generation.get().wrapping_add(1));
@@ -876,49 +1211,66 @@ impl CoreShared {
     }
 
     fn install_inline_page(&self, address: u32, pointer: *mut u8, access: Access) {
-        if !self.inline_page(address).is_null() {
+        let previous = self.inline_page(address);
+        if !previous.is_null() && (previous.addr() & 1 == 0 || access != Access::Write) {
             return;
         }
-        let Ok(Ok(physical)) = self.walk_descriptors(address, Access::Read, |p, _| {
-            self.watch_code_backing(p.cast())
-        }) else {
-            return;
-        };
-        let Some((
-            Mapping::Backing {
-                ptr,
-                permissions,
-                canonical_base,
-                ..
-            },
-            offset,
-        )) = self.mapping(physical & !4095, 4096)
-        else {
-            return;
-        };
         let within = (address & 4095) as usize;
-        let backing_page = unsafe { ptr.as_ptr().add(offset) };
-        let watches = self.direct_code_watches.get();
-        let pointer_mask = if watches.is_null() { 1 } else { 3 };
-        if permissions & 1 == 0
-            || backing_page.addr() & pointer_mask != 0
-            || unsafe { backing_page.add(within) } != pointer
+        // A watched backing can never gain inline write access. Preserve its
+        // existing read entry when the checked store uses the same bytes.
+        if access == Access::Write
+            && (!cfg!(target_arch = "aarch64")
+                || (!previous.is_null()
+                    && previous.map_addr(|p| p & !1).wrapping_add(within) == pointer))
+            && self.code_tracker.watched(pointer)
         {
             return;
         }
-        let write_allowed = permissions & 2 != 0
-            && !self.thumb_observe_stores.get()
-            && self.inline_writes_allowed(backing_page, canonical_base + offset as u64)
-            && (access == Access::Write
-                || self.walk(address, Access::Write).ok().and_then(Result::ok) == Some(physical));
+        let guest_page = address & !4095;
+        let Some((checked, NativeAccess::Ram(backing_page, canonical))) =
+            self.native_page(guest_page, 4096, Access::Read)
+        else {
+            return;
+        };
+        let watches = self.direct_code_watches.get();
+        let pointer_mask = if watches.is_null() { 1 } else { 3 };
+        if backing_page.addr() & pointer_mask != 0 || unsafe { backing_page.add(within) } != pointer
+        {
+            return;
+        }
+        for (descriptor, _) in checked.descriptors.into_iter().flatten() {
+            self.watch_code_backing(descriptor.cast());
+        }
+        let write_allowed = !self.thumb_observe_stores.get()
+            && (access == Access::Write || self.observed_backings.borrow().is_empty())
+            && self.inline_writes_allowed(backing_page, canonical)
+            && (self.rprofile.is_none() && access == Access::Write
+                || self
+                    .native_page(guest_page, 4096, Access::Write)
+                    .is_some_and(|(page, prepared)| {
+                        matches!(prepared, NativeAccess::Ram(_, _))
+                            && page.physical_page == checked.physical_page
+                    }));
+        let watched = self.code_tracker.watched(pointer);
+        if !cfg!(target_arch = "aarch64")
+            && (!write_allowed || watched || self.observe_exclusive_stores.get())
+        {
+            return;
+        }
+        let base = if self.thumb_only {
+            backing_page
+        } else {
+            backing_page.wrapping_sub(guest_page as usize)
+        };
+        if base.is_null() {
+            return;
+        }
         let page = address >> 12;
         let slot = unsafe { self.direct_pages.get().add(page as usize) };
         let tag = if !write_allowed {
             1
         } else if let Some(words) = self.code_tracker.watched_words(pointer) {
             if self.sole_code_translator.get() && !watches.is_null() {
-                // No peer can add code watches during native execution.
-                // Keep this page read-only for whole-transfer preflight.
                 unsafe { watches.add(page as usize).write(words.as_ptr().cast()) };
                 3
             } else {
@@ -927,9 +1279,11 @@ impl CoreShared {
         } else {
             0
         };
-        let tagged = backing_page.map_addr(|p| p | tag);
+        let tagged = base.map_addr(|p| p | tag);
         unsafe { slot.write(tagged) };
-        self.touched_pages.borrow_mut().push(page);
+        if previous.is_null() {
+            self.touched_pages.borrow_mut().push(page);
+        }
     }
 
     fn inline_writes_allowed(&self, backing_page: *mut u8, canonical: u64) -> bool {
@@ -1092,10 +1446,12 @@ impl CoreShared {
         let generation = self.native_generation.get();
         let group = match access {
             Access::Read => 0,
-            Access::Write => 8,
-            Access::Fetch => 16,
+            Access::Write => 1,
+            Access::Fetch => 2,
         };
-        let slot = &self.native_pages[group + (page as usize & 7)];
+        // Fold page-number bits so equal offsets in distant regions can coexist.
+        let index = (page ^ (page >> 4) ^ (page >> 8)) as usize & (NATIVE_PAGES_PER_ACCESS - 1);
+        let slot = &self.native_pages[group][index];
         if let Some(cached) = slot.get()
             && cached.generation == generation
             && cached.page == page
@@ -1108,15 +1464,8 @@ impl CoreShared {
         {
             return Some((cached, prepared));
         }
-        let mut descriptors = [None; 2];
-        let mut n = 0;
-        let physical = self
-            .walk_descriptors(address, access, |ptr, value| {
-                descriptors[n] = Some((ptr, value));
-                n += 1;
-            })
-            .ok()?
-            .ok()?;
+        let (physical, descriptors) =
+            self.native_translation(address, access, group, generation)?;
         let (mapping, mapped_offset) = self.mapping(physical, len)?;
         let cached = NativePage {
             generation,
@@ -1131,6 +1480,54 @@ impl CoreShared {
         Some((cached, prepared))
     }
 
+    fn native_translation(
+        &self,
+        address: u32,
+        access: Access,
+        group: usize,
+        generation: u64,
+    ) -> Option<(u64, TableDescriptors)> {
+        let section = address >> NATIVE_SECTION_SHIFT;
+        let offset = u64::from(address & ((1 << NATIVE_SECTION_SHIFT) - 1));
+        let slot = self.rprofile.is_none().then(|| {
+            let index = (section ^ (section >> 3)) as usize & (NATIVE_SECTIONS_PER_ACCESS - 1);
+            &self.native_sections[group][index]
+        });
+        if let Some(cached) = slot.and_then(Cell::get)
+            && cached.generation == generation
+            && cached.section == section
+            && u32::from_le_bytes(self.load_ram_word(cached.descriptor.0)) == cached.descriptor.1
+        {
+            return Some((
+                cached.physical_base + offset,
+                [Some(cached.descriptor), None],
+            ));
+        }
+        let mut descriptors = [None; 2];
+        let mut count = 0;
+        let physical = self
+            .walk_native_page(address, access, |pointer, value| {
+                descriptors[count] = Some((pointer, value));
+                count += 1;
+            })
+            .ok()?
+            .ok()?;
+        // One first-level descriptor covers exactly 1 MiB of this walk.
+        // Neighboring descriptors still require independent checks.
+        if let Some(slot) = slot
+            && let [Some(descriptor), None] = descriptors
+            && descriptor.1 & 2 != 0
+        {
+            slot.set(Some(NativeSection {
+                generation,
+                section,
+                physical_base: physical.checked_sub(offset)?,
+                descriptor,
+            }));
+        }
+        Some((physical, descriptors))
+    }
+
     fn fetch_with_cached_page(&self, address: u32) -> Result<Result<u32, u32>, String> {
         if let Some(NativeAccess::Ram(pointer, _)) = self.native_access(address, 4, Access::Fetch) {
             Ok(Ok(u32::from_le_bytes(self.load_ram_word(pointer.cast()))))
@@ -1141,6 +1538,14 @@ impl CoreShared {
 
     fn access(&self, address: u32, size: usize, output: Option<u64>) -> u64 {
         self.access_at(address, size, output, None)
+    }
+
+    /// Entries of a native run at an access `elapsed` instructions in. The
+    /// board counts the accessing instruction as entered; an A32 block's
+    /// elapsed count stops before it.
+    #[inline]
+    fn entered_at(&self, elapsed: u64) -> u64 {
+        elapsed + u64::from(!self.thumb_only)
     }
 
     #[inline]
@@ -1162,7 +1567,7 @@ impl CoreShared {
         let relative = self
             .native_base
             .get()
-            .checked_add(elapsed)?
+            .checked_add(self.entered_at(elapsed))?
             .checked_sub(anchor.entries)?;
         if relative >= cached.entry_limit {
             return None;
@@ -1185,10 +1590,12 @@ impl CoreShared {
         countdown_expiry: Option<u64>,
         entry_limit: u64,
     ) -> Option<ffi::DynarmicDirectRead> {
+        // The JIT reads at `origin - remaining`, the same entry count as
+        // `entered_at` for the access.
         let origin = self
             .native_base
             .get()
-            .checked_add(self.native_budget.get())?
+            .checked_add(self.entered_at(self.native_budget.get()))?
             .checked_sub(anchor.entries)?;
         let (value, denominator, numerator, scaled_origin) = match countdown_expiry {
             Some(expiry) => {
@@ -1243,7 +1650,10 @@ impl CoreShared {
     ) -> Option<u64> {
         let project = prepared.project?;
         let anchor = self.read_anchor.get()?;
-        let entries = self.native_base.get().checked_add(elapsed?)?;
+        let entries = self
+            .native_base
+            .get()
+            .checked_add(self.entered_at(elapsed?))?;
         let relative = entries.checked_sub(anchor.entries)?;
         self.account_read_window();
         let at = anchor.clock.after(relative).ok()?.now;
@@ -1375,8 +1785,8 @@ impl CoreShared {
                         canonical: canonical + size as u64,
                     }));
                 } else if self.invalidations.borrow().pending() {
-                    // Each Thumb memory instruction is its own block. A
-                    // peer may have registered a watch after preflight.
+                    // The preflighted transfer ends its block. A peer may
+                    // have registered a watch after preflight.
                     unsafe { ffi::dynarmic_halt_after_access(self.inst.get()) };
                 }
                 return 0;
@@ -1509,6 +1919,7 @@ impl CoreShared {
                     unsafe {
                         std::ptr::copy_nonoverlapping(value.to_le_bytes().as_ptr(), pointer, size)
                     };
+                    self.mark_backing_write(pointer, size);
                     self.note_guest_store(canonical, size);
                 }
                 if room == size {
@@ -1540,7 +1951,7 @@ impl CoreShared {
         if size > room {
             return self.cross_page_ram(address, size, room, access, protected, output);
         }
-        let Some(physical) = self.walk_for_guest(address, access, protected) else {
+        let Some(physical) = self.walk_for_guest(address, size, access, protected) else {
             return 0;
         };
         let mut mapped = self.mapping(physical, size);
@@ -1604,14 +2015,20 @@ impl CoreShared {
                 },
                 Some(value),
             ) => {
+                let pointer = unsafe { ptr.as_ptr().add(offset) };
                 unsafe {
-                    let pointer = ptr.as_ptr().add(offset);
                     self.store_ram(pointer, &value.to_le_bytes()[..size], true);
                 }
                 self.note_guest_store(canonical_base + offset as u64, size);
                 0
             }
-            (Mapping::Mmio { callbacks, .. }, value) => {
+            (
+                Mapping::Mmio {
+                    callbacks, bias, ..
+                },
+                value,
+            ) => {
+                let offset = bias as usize + offset;
                 self.read_anchor.set(None);
                 // A device operation can create a new deadline inside this slice.
                 self.device_accessed.set(true);
@@ -1631,7 +2048,6 @@ pub struct Core {
     identity: Identity,
     model: Model,
     shared: Box<CoreShared>,
-    memory_regions: RefCell<Vec<MemoryRegion>>,
     last_progress: Cell<u64>,
     thumb_batches: Cell<u64>,
     pending_anchor: Cell<Option<DeviceReadAnchor>>,
@@ -1669,12 +2085,33 @@ impl Core {
         self.shared.parallel_ram.set(true);
         self.shared.parallel_domain.replace(Some(domain));
         self.shared.sole_code_translator.set(sole_code_translator);
+        if cfg!(all(target_arch = "aarch64", target_os = "linux")) {
+            unsafe { ffi::dynarmic_enable_thumb_access_fusion(self.inst) };
+        }
     }
 
     pub fn new_with_code_tracker(model: Model, code_tracker: CodeTracker) -> Result<Self, String> {
-        if !matches!(model, Model::CortexA7 | Model::CortexM4) {
-            return Err("Dynarmic requires a Cortex-A7 or Cortex-M4 processor".into());
-        }
+        let profile = match model {
+            Model::CortexA7 | Model::CortexM4 => None,
+            Model::CortexR5F => Some(RProfileConfig::default()),
+            _ => {
+                return Err(
+                    "Dynarmic requires a Cortex-A7, Cortex-R5F, or Cortex-M4 processor".into(),
+                );
+            }
+        };
+        Self::construct(model, code_tracker, profile)
+    }
+
+    pub fn new_rprofile(config: RProfileConfig, code_tracker: CodeTracker) -> Result<Self, String> {
+        Self::construct(Model::CortexR5F, code_tracker, Some(config))
+    }
+
+    fn construct(
+        model: Model,
+        code_tracker: CodeTracker,
+        profile: Option<RProfileConfig>,
+    ) -> Result<Self, String> {
         let thumb_only = model == Model::CortexM4;
         let shared = Box::new(CoreShared {
             thumb_only,
@@ -1696,6 +2133,10 @@ impl Core {
             batch_entries: Cell::new(0),
             thumb_cpacr: Cell::new(0),
             thumb_stepping: Cell::new(false),
+            observing_entry: Cell::new(false),
+            watched: RefCell::new(None),
+            watched_installed: RefCell::new(None),
+            rprofile: profile.map(rprofile::Profile::new).transpose()?,
             exclusive: RefCell::new(None),
             observe_exclusive_stores: Cell::new(false),
             #[cfg(test)]
@@ -1712,6 +2153,7 @@ impl Core {
             thumb_code: RefCell::new(HashMap::new()),
             control_flushes: Cell::new(0),
             mmu_context: Default::default(),
+            batch_memory_control: Cell::new(None),
             contexts: Default::default(),
             fault_hooks: RefCell::new(Vec::new()),
             next_hook_id: Cell::new(0),
@@ -1738,8 +2180,10 @@ impl Core {
             direct_pages: Cell::new(std::ptr::null_mut()),
             direct_code_watches: Cell::new(std::ptr::null_mut()),
             touched_pages: RefCell::new(Vec::with_capacity(16)),
+            observed_backings: RefCell::new(Vec::new()),
 
             native_pages: Default::default(),
+            native_sections: Default::default(),
             fault: RefCell::new(None),
             abort: Cell::new(None),
             inst: Cell::new(std::ptr::null_mut()),
@@ -1756,6 +2200,7 @@ impl Core {
             },
             batch_instruction,
             thumb_batch_instruction: Self::thumb_batch_instruction,
+            is_counted_loop: loops::is_counted_loop,
             guard_transfer: Self::guard_transfer,
             guard_thumb_transfer: Self::guard_thumb_transfer,
             mprofile_registers: mprofile::Registers::native_fields(&mprofile),
@@ -1765,7 +2210,7 @@ impl Core {
             write: Self::write,
         };
 
-        let inst = unsafe { ffi::dynarmic_create(&cb, thumb_only) };
+        let inst = unsafe { ffi::dynarmic_create(&cb, thumb_only, model == Model::CortexR5F) };
         if inst.is_null() {
             return Err("failed to create Dynarmic JIT instance".into());
         }
@@ -1777,14 +2222,19 @@ impl Core {
         shared
             .direct_code_watches
             .set(unsafe { ffi::dynarmic_code_watch_pages(inst) });
-        unsafe { ffi::dynarmic_set_cpsr(inst, 0xd3 | (u32::from(thumb_only) << 5)) };
+        // Reset state: Supervisor, IRQ and FIQ masked; ARMv7-A also masks
+        // asynchronous aborts (CPSR.A), as Unicorn's Cortex-A7 does.
+        let abort_mask = if model == Model::CortexA7 { 0x100 } else { 0 };
+        unsafe { ffi::dynarmic_set_cpsr(inst, 0xd3 | abort_mask | (u32::from(thumb_only) << 5)) };
+        if profile.is_some_and(|config| config.high_vectors) {
+            unsafe { ffi::dynarmic_set_cp15(inst, 0, 1, 0, 0, 1 << 13) };
+        }
 
         Ok(Self {
             inst,
             identity: Identity::allocate(),
             model,
             shared,
-            memory_regions: RefCell::new(Vec::new()),
             last_progress: Cell::new(0),
             thumb_batches: Cell::new(0),
             pending_anchor: Cell::new(None),
@@ -1853,6 +2303,14 @@ impl Core {
         callbacks: Mmio,
         project: Option<DeviceReadProjection>,
     ) -> Result<(), String> {
+        if self
+            .shared
+            .rprofile
+            .as_ref()
+            .is_some_and(|profile| profile.overlaps_tcm(address, bytes))
+        {
+            return Err("TCM overlay of MMIO is unmodeled".into());
+        }
         self.shared.mapping_changed();
         self.shared.thumb_fast_reads.borrow_mut().remove(&address);
         self.shared.mappings.borrow_mut().insert(
@@ -1861,14 +2319,45 @@ impl Core {
                 bytes,
                 callbacks,
                 project,
+                bias: 0,
             },
         );
-        self.memory_regions.borrow_mut().push(MemoryRegion {
-            begin: address,
-            end: address + (bytes as u64) - 1,
-            permissions: 3,
-        });
         Ok(())
+    }
+
+    /// Take whole pages out of one mapping, keeping the parts below and
+    /// above them. Execute-in-place maps a copy over a page of a device
+    /// window this way.
+    fn unmap_part(
+        &self,
+        base: u64,
+        mapping: Mapping,
+        address: u64,
+        end: u64,
+    ) -> Result<(), String> {
+        if !address.is_multiple_of(4096) || !end.is_multiple_of(4096) {
+            return Err("Dynarmic can only unmap whole pages of a mapping".into());
+        }
+        if matches!(mapping, Mapping::Backing { .. }) && self.owned.borrow().contains_key(&base) {
+            return Err("Dynarmic cannot split RAM it allocated".into());
+        }
+        let top = base + mapping.bytes() as u64;
+        self.shared.mapping_changed();
+        {
+            let mut mappings = self.shared.mappings.borrow_mut();
+            mappings.remove(&base);
+            if address > base {
+                mappings.insert(base, mapping.slice(0, (address - base) as usize));
+            }
+            if end < top {
+                mappings.insert(
+                    end,
+                    mapping.slice((end - base) as usize, (top - end) as usize),
+                );
+            }
+        }
+        self.shared.thumb_fast_reads.borrow_mut().remove(&base);
+        self.invalidate_code(Some((address, end)))
     }
 
     pub fn set_cache_ids(&self, ids: [u32; 3]) {
@@ -2007,13 +2496,20 @@ impl Drop for Core {
 
 pub struct SnapshotData {
     owner: Identity,
+    state: MProfileState,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct MProfileState {
     regs: [u32; 16],
     cpsr: u32,
     fpscr: u32,
     banks: status::Banks,
     fpexc: u32,
-    mprofile: Option<mprofile::Snapshot>,
+    mprofile: mprofile::Snapshot,
 }
+
+const MPROFILE_SNAPSHOT_FORMAT: &[u8] = b"dynarmic-m4-v1\0";
 
 impl Snapshot for SnapshotData {
     fn owner(&self) -> Identity {
@@ -2021,6 +2517,10 @@ impl Snapshot for SnapshotData {
     }
     fn as_any(&self) -> &dyn Any {
         self
+    }
+    fn export(&self) -> Result<Vec<u8>, String> {
+        postcard::to_extend(&self.state, MPROFILE_SNAPSHOT_FORMAT.to_vec())
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -2052,6 +2552,19 @@ impl Cpu for Core {
         }
     }
 
+    fn checkpoint_backings(&self) -> Result<Vec<(NonNull<u8>, usize)>, String> {
+        Ok(self
+            .shared
+            .mappings
+            .borrow()
+            .values()
+            .filter_map(|mapping| match *mapping {
+                Mapping::Backing { ptr, bytes, .. } => Some((ptr, bytes)),
+                Mapping::Mmio { .. } => None,
+            })
+            .collect())
+    }
+
     fn set_armv7a_affinity(&self, mpidr: u32) -> Result<(), String> {
         unsafe { ffi::dynarmic_set_cp15(self.inst, 0, 0, 0, 5, mpidr) };
         Ok(())
@@ -2067,11 +2580,9 @@ impl Cpu for Core {
     }
 
     fn set_armv7a_exclusive_context(&self, monitors: exclusive::Shared, owner: exclusive::Owner) {
-        if cfg!(target_arch = "aarch64") {
-            self.shared
-                .exclusive
-                .replace(Some(BoardExclusive { monitors, owner }));
-        }
+        self.shared
+            .exclusive
+            .replace(Some(BoardExclusive { monitors, owner }));
     }
 
     fn gate_store_hooks(&self, domain: Option<exclusive::Shared>) -> Result<bool, String> {
@@ -2114,13 +2625,30 @@ impl Cpu for Core {
         self.shared.parallel_ram.get()
     }
 
+    fn exclusive_address(&self, mapped: u64, bytes: usize, access: Access) -> Result<u64, String> {
+        let required = if access == Access::Write { 2 } else { 1 };
+        match self.shared.mapping(mapped, bytes) {
+            Some((
+                Mapping::Backing {
+                    canonical_base,
+                    permissions,
+                    ..
+                },
+                offset,
+            )) if permissions & required != 0 => Ok(canonical_base + offset as u64),
+            _ => Err(format!(
+                "exclusive access requires permitted RAM at {mapped:#x}"
+            )),
+        }
+    }
+
     fn features(&self) -> Features {
         Features {
             architectural_exits: true,
             instruction_limit: true,
             instruction_progress: true,
             tighten_instruction_limit: true,
-            guest_clock: self.shared.parallel_ram.get(),
+            guest_clock: self.shared.parallel_ram.get() || self.shared.rprofile.is_some(),
             ..Default::default()
         }
     }
@@ -2133,7 +2661,11 @@ impl Cpu for Core {
         Ok(true)
     }
     fn set_guest_clock(&self, clock: Clock) -> Result<(), String> {
-        self.shared.guest_clock.set(Some(clock));
+        if let Some(profile) = &self.shared.rprofile {
+            profile.clock.set(Some(clock));
+        } else {
+            self.shared.guest_clock.set(Some(clock));
+        }
         Ok(())
     }
 
@@ -2163,7 +2695,7 @@ impl Cpu for Core {
     }
 
     fn exception_entries(&self) -> Option<armv7a::Entries> {
-        (self.model == Model::CortexA7).then(|| self.exception_entries.get())
+        (self.model != Model::CortexM4).then(|| self.exception_entries.get())
     }
 
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String> {
@@ -2191,9 +2723,13 @@ impl Cpu for Core {
             }
         };
         let bytes = val.to_le_bytes();
-        let len = bytes.len().min(out.len());
-        out[..len].copy_from_slice(&bytes[..len]);
-        Ok(len)
+        if let Some(word) = out.first_chunk_mut::<4>() {
+            *word = bytes;
+            Ok(4)
+        } else {
+            out.copy_from_slice(&bytes[..out.len()]);
+            Ok(out.len())
+        }
     }
 
     fn write_register(&self, register: Register, bytes: &[u8]) -> Result<(), String> {
@@ -2222,8 +2758,17 @@ impl Cpu for Core {
     }
 
     fn coprocessor(&self, register: arm::Coprocessor, value: Option<u64>) -> Result<u64, String> {
-        if self.model != Model::CortexA7 || register.cp != 15 || register.wide {
-            return Err("Dynarmic only supports 32-bit CP15 accesses on Cortex-A7".into());
+        if self.shared.rprofile.is_some()
+            && let Some(register) = rprofile::SystemRegister::decode(register)
+        {
+            let value = value
+                .map(u32::try_from)
+                .transpose()
+                .map_err(|_| "CP15 value exceeds 32 bits")?;
+            return self.rprofile_register(register, value).map(u64::from);
+        }
+        if self.model == Model::CortexM4 || register.cp != 15 || register.wide {
+            return Err("Dynarmic only supports modeled 32-bit system accesses".into());
         }
         if let Some(val) = value {
             let word = u32::try_from(val).map_err(|_| "CP15 value exceeds 32 bits")?;
@@ -2253,40 +2798,25 @@ impl Cpu for Core {
     }
 
     fn read_memory(&self, address: u64, bytes: &mut [u8]) -> Result<(), String> {
-        let mappings = self.shared.mappings.borrow();
-        if let Some((&base, mapping)) = mappings.range(..=address).next_back() {
-            match mapping {
-                Mapping::Backing {
-                    bytes: m_bytes,
-                    ptr,
-                    ..
-                } => {
-                    let offset = (address - base) as usize;
-                    if offset + bytes.len() <= *m_bytes {
-                        unsafe {
-                            self.shared.load_ram(ptr.as_ptr().add(offset), bytes);
-                        }
-                        return Ok(());
-                    }
-                }
-                Mapping::Mmio {
-                    bytes: m_bytes,
-                    callbacks,
-                    ..
-                } => {
-                    let offset = address - base;
-                    if offset + (bytes.len() as u64) <= *m_bytes as u64 {
-                        for (i, b) in bytes.iter_mut().enumerate() {
-                            *b = unsafe {
-                                (callbacks.read)(offset + (i as u64), 1, callbacks.data) as u8
-                            };
-                        }
-                        return Ok(());
-                    }
+        let (mapping, offset) = self
+            .shared
+            .mapping(address, bytes.len())
+            .ok_or_else(|| format!("unmapped read at {address:#x}"))?;
+        match mapping {
+            Mapping::Backing { ptr, .. } => unsafe {
+                self.shared.load_ram(ptr.as_ptr().add(offset), bytes);
+            },
+            Mapping::Mmio {
+                callbacks, bias, ..
+            } => {
+                for (i, b) in bytes.iter_mut().enumerate() {
+                    *b = unsafe {
+                        (callbacks.read)(bias + (offset + i) as u64, 1, callbacks.data) as u8
+                    };
                 }
             }
         }
-        Err(format!("unmapped read at {address:#x}"))
+        Ok(())
     }
 
     fn translate(&self, address: u64, access: Access) -> Result<u64, String> {
@@ -2304,9 +2834,16 @@ impl Cpu for Core {
             Access::Fetch => 4,
         };
         while !bytes.is_empty() {
-            let translated = self.translate(address, access)?;
             let room = 4096 - (address as usize & 4095);
             let (chunk, remaining) = bytes.split_at_mut(room.min(bytes.len()));
+            let address32 =
+                u32::try_from(address).map_err(|_| "Dynarmic virtual address exceeds 32 bits")?;
+            let translated =
+                self.shared
+                    .walk(address32, chunk.len(), access)?
+                    .map_err(|status| {
+                        format!("ARMv7 memory fault at {address:#010x} (status {status:#04x})")
+                    })?;
             let Some((
                 Mapping::Backing {
                     ptr, permissions, ..
@@ -2331,51 +2868,71 @@ impl Cpu for Core {
     }
 
     fn write_memory(&self, address: u64, bytes: &[u8]) -> Result<(), String> {
-        let mappings = self.shared.mappings.borrow();
-        if let Some((&base, mapping)) = mappings.range(..=address).next_back() {
-            match mapping {
-                Mapping::Backing {
-                    bytes: m_bytes,
-                    ptr,
-                    ..
-                } => {
-                    let offset = (address - base) as usize;
-                    if offset + bytes.len() <= *m_bytes {
-                        unsafe {
-                            let pointer = ptr.as_ptr().add(offset);
-                            self.shared.store_ram(pointer, bytes, true);
-                            ffi::dynarmic_invalidate_cache(self.inst, address as u32, bytes.len());
-                        }
-                        return Ok(());
-                    }
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let (mapping, offset) = self
+            .shared
+            .mapping(address, bytes.len())
+            .ok_or_else(|| format!("unmapped write at {address:#x}"))?;
+        match mapping {
+            Mapping::Backing { ptr, .. } => {
+                let pointer = unsafe { ptr.as_ptr().add(offset) };
+                unsafe {
+                    self.shared.store_ram(pointer, bytes, true);
                 }
-                Mapping::Mmio {
-                    bytes: m_bytes,
-                    callbacks,
-                    ..
-                } => {
-                    let offset = address - base;
-                    if offset + (bytes.len() as u64) <= *m_bytes as u64 {
-                        for (i, &b) in bytes.iter().enumerate() {
-                            unsafe {
-                                (callbacks.write)(
-                                    offset + (i as u64),
-                                    1,
-                                    u64::from(b),
-                                    callbacks.data,
-                                )
-                            };
-                        }
-                        return Ok(());
-                    }
+                // Guest translations watch the backing, including any aliases.
+                if self.model == Model::CortexM4 {
+                    unsafe {
+                        ffi::dynarmic_invalidate_cache(self.inst, address as u32, bytes.len())
+                    };
+                }
+            }
+            Mapping::Mmio {
+                callbacks, bias, ..
+            } => {
+                for (i, &b) in bytes.iter().enumerate() {
+                    unsafe {
+                        (callbacks.write)(
+                            bias + (offset + i) as u64,
+                            1,
+                            u64::from(b),
+                            callbacks.data,
+                        )
+                    };
                 }
             }
         }
-        Err(format!("unmapped write at {address:#x}"))
+        Ok(())
     }
 
     fn memory_regions(&self) -> Result<Vec<MemoryRegion>, String> {
-        Ok(self.memory_regions.borrow().clone())
+        Ok(self
+            .shared
+            .mappings
+            .borrow()
+            .iter()
+            .map(|(&begin, &mapping)| MemoryRegion {
+                begin,
+                end: begin + mapping.bytes() as u64 - 1,
+                permissions: mapping.permissions(),
+            })
+            .collect())
+    }
+
+    fn rprofile_identity(&self, value: Option<u32>) -> Result<u32, String> {
+        let profile = self
+            .shared
+            .rprofile
+            .as_ref()
+            .ok_or("Dynarmic has no R-profile")?;
+        if let Some(value) = value {
+            if self.run_limit.get().is_some() {
+                return Err("identity changes require a stopped processor".into());
+            }
+            profile.cp14_identity.set(value);
+        }
+        Ok(profile.cp14_identity.get())
     }
 
     unsafe fn map_backing(
@@ -2396,24 +2953,8 @@ impl Cpu for Core {
         permissions: u32,
         backing: NonNull<u8>,
     ) -> Result<(), String> {
-        let end = address
-            .checked_add(bytes as u64)
-            .ok_or("Dynarmic mapping overflows")?;
-        if bytes == 0
-            || end > 1 << 32
-            || !address.is_multiple_of(4096)
-            || !bytes.is_multiple_of(4096)
-        {
-            return Err("Dynarmic requires a nonempty page-aligned 32-bit mapping".into());
-        }
-        let canonical_base = if self.shared.parallel_ram.get() {
-            physical
-        } else {
-            address
-        };
-        canonical_base
-            .checked_add(bytes as u64)
-            .ok_or("Dynarmic physical mapping overflows")?;
+        let canonical_base = physical;
+        ram_window_end(address, canonical_base, bytes)?;
         self.shared.mapping_changed();
         self.shared.mappings.borrow_mut().insert(
             address,
@@ -2425,12 +2966,83 @@ impl Cpu for Core {
             },
         );
 
-        self.memory_regions.borrow_mut().push(MemoryRegion {
-            begin: address,
-            end: address + (bytes as u64) - 1,
-            permissions,
-        });
+        Ok(())
+    }
 
+    unsafe fn replace_physical(
+        &self,
+        address: u64,
+        physical: u64,
+        bytes: usize,
+        permissions: u32,
+        backing: NonNull<u8>,
+    ) -> Result<(), String> {
+        if self.run_limit.get().is_some() {
+            return Err("physical replacement requires a stopped Dynarmic processor".into());
+        }
+        let end = ram_window_end(address, physical, bytes)?;
+        let mut maps = self.shared.mappings.borrow_mut();
+        let mut previous = Vec::new();
+        let mut pieces = Vec::new();
+        let mut cursor = address;
+        while cursor < end {
+            let Some((
+                &base,
+                &Mapping::Backing {
+                    bytes,
+                    permissions,
+                    ptr,
+                    canonical_base,
+                },
+            )) = maps.range(..=cursor).next_back()
+            else {
+                return Err("physical replacement has no complete external RAM underlay".into());
+            };
+            let limit = base + bytes as u64;
+            if limit <= cursor {
+                return Err("physical replacement has no complete external RAM underlay".into());
+            }
+            previous.push(base);
+            if base < address {
+                pieces.push((
+                    base,
+                    Mapping::Backing {
+                        bytes: (address - base) as usize,
+                        permissions,
+                        ptr,
+                        canonical_base,
+                    },
+                ));
+            }
+            if end < limit {
+                let offset = (end - base) as usize;
+                pieces.push((
+                    end,
+                    Mapping::Backing {
+                        bytes: (limit - end) as usize,
+                        permissions,
+                        ptr: unsafe { ptr.add(offset) },
+                        canonical_base: canonical_base + offset as u64,
+                    },
+                ));
+            }
+            cursor = limit;
+        }
+        for base in previous {
+            maps.remove(&base);
+        }
+        maps.extend(pieces);
+        maps.insert(
+            address,
+            Mapping::Backing {
+                bytes,
+                permissions,
+                ptr: backing,
+                canonical_base: physical,
+            },
+        );
+        drop(maps);
+        self.shared.mapping_changed();
         Ok(())
     }
 
@@ -2484,23 +3096,26 @@ impl Cpu for Core {
     }
 
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String> {
-        if !self.memory_regions.borrow().iter().any(|r| {
-            r.begin == address
-                && r.end
-                    .checked_sub(address)
-                    .and_then(|delta| delta.checked_add(1))
-                    == Some(bytes as u64)
-        }) {
-            return Err("Dynarmic can only unmap an entire mapped range".into());
+        let end = address
+            .checked_add(bytes as u64)
+            .ok_or("Dynarmic unmap overflows")?;
+        let (base, mapping) = self
+            .shared
+            .mappings
+            .borrow()
+            .range(..=address)
+            .next_back()
+            .map(|(&base, &mapping)| (base, mapping))
+            .filter(|&(base, mapping)| bytes != 0 && end <= base + mapping.bytes() as u64)
+            .ok_or("Dynarmic can only unmap a range inside one mapping")?;
+        if base != address || mapping.bytes() != bytes {
+            return self.unmap_part(base, mapping, address, end);
         }
         self.shared.mapping_changed();
         self.shared.mappings.borrow_mut().remove(&address);
         self.shared.thumb_fast_reads.borrow_mut().remove(&address);
         self.owned.borrow_mut().remove(&address);
         self.invalidate_code(Some((address, address + bytes as u64)))?;
-        self.memory_regions
-            .borrow_mut()
-            .retain(|r| r.begin != address);
         Ok(())
     }
 
@@ -2514,9 +3129,9 @@ impl Cpu for Core {
         backing: NonNull<u8>,
         bytes: usize,
     ) -> Result<(), String> {
-        unsafe {
-            self.shared.code_tracker.note_write(backing.as_ptr(), bytes);
-            ffi::dynarmic_invalidate_cache(self.inst, physical as u32, bytes);
+        unsafe { self.shared.code_tracker.note_write(backing.as_ptr(), bytes) };
+        if self.model == Model::CortexM4 {
+            unsafe { ffi::dynarmic_invalidate_cache(self.inst, physical as u32, bytes) };
         }
         Ok(())
     }
@@ -2575,9 +3190,23 @@ impl Cpu for Core {
         };
         self.shared.device_accessed.set(false);
         self.shared.stopped.set(false);
+        // Observers of a few instruction entries keep native execution:
+        // translated blocks exit before each watched address, which then
+        // steps through the observers.
+        let watched = self.shared.watched_pcs();
+        if let Some(pcs) = &watched {
+            let mut installed = self.shared.watched_installed.borrow_mut();
+            if installed
+                .as_ref()
+                .is_none_or(|old| !std::sync::Arc::ptr_eq(old, pcs))
+            {
+                unsafe { ffi::dynarmic_set_watched_pcs(self.inst, pcs.as_ptr(), pcs.len()) };
+                *installed = Some(pcs.clone());
+            }
+        }
         let allow_batch = stable
             && request.until.is_none()
-            && self.shared.observers.borrow().is_empty()
+            && watched.is_some()
             && self.shared.fault_hooks.borrow().is_empty();
         self.shared.before_run(allow_batch);
         self.shared.refresh_exclusive_stores()?;
@@ -2589,11 +3218,23 @@ impl Cpu for Core {
                 break ffi::DynarmicExitReason::Timeout;
             }
             self.shared
-                .flush_changed_code(std::mem::take(&mut check_context));
+                .flush_changed_code(std::mem::take(&mut check_context), self.fpexc.get());
             if std::mem::take(&mut check_irq) && self.irq.get() && armv7a::enter_irq(self)? {
+                self.shared.clear_reservation()?;
                 let mut entries = self.exception_entries.get();
                 entries.irq += 1;
                 self.exception_entries.set(entries);
+                if allow_batch
+                    && self.last_progress.get() == 0
+                    && !self.shared.device_accessed.get()
+                {
+                    // Exception entry spends no guest instructions. The
+                    // board's admitted window still owns the handler's first
+                    // instruction, now in the new privilege and register bank.
+                    self.shared.refresh_exclusive_stores()?;
+                    check_context = true;
+                    continue;
+                }
                 return Ok(Exit::Stopped);
             }
             let must_step = std::mem::take(&mut replay);
@@ -2625,7 +3266,12 @@ impl Cpu for Core {
                         let base = (instruction >> 16) & 15;
                         unsafe { ffi::dynarmic_set_reg(self.inst, base, address) };
                     }
-                    if self.complete_mmio(pc, instruction, address, prepared) {
+                    // The replayed access is inside this instruction: board
+                    // callbacks count it as entered, as in a single step.
+                    self.shared.thumb_stepping.set(true);
+                    let completed = self.complete_mmio(pc, instruction, address, prepared);
+                    self.shared.thumb_stepping.set(false);
+                    if completed {
                         check_irq = true;
                         if self.shared.stopped.get() {
                             break ffi::DynarmicExitReason::Stopped;
@@ -2666,6 +3312,7 @@ impl Cpu for Core {
                 Ok(word) => word,
                 Err(status) => {
                     armv7a::abort::enter_reported(self, pc, status, Access::Fetch)?;
+                    self.shared.clear_reservation()?;
                     return Ok(Exit::Stopped);
                 }
             };
@@ -2681,8 +3328,7 @@ impl Cpu for Core {
             {
                 continue;
             }
-            if allow_batch
-                && remaining() > 1
+            if (self.shared.rprofile.is_some() || (allow_batch && remaining() > 1))
                 && self.board_owns_instructions.get()
                 && armv7a::exclusive_instruction(word)
                 && let Some(context) = self.shared.exclusive.borrow().clone()
@@ -2700,6 +3346,7 @@ impl Cpu for Core {
                 continue;
             }
             if self.board_owns_instructions.get()
+                && self.shared.rprofile.is_none()
                 && ((armv7a::framework_instruction(word) && !armv7a::mpidr_read(word))
                     || armv7a::exclusive_instruction(word))
             {
@@ -2719,6 +3366,18 @@ impl Cpu for Core {
                 && (word >> 28 == 15 || arm::condition_passes(word >> 28, cpsr))
                 && !self.vfp_accessible()
             {
+                if self.shared.rprofile.is_some() && armv7a::enter_disabled_vfp(self)? {
+                    self.shared.clear_reservation()?;
+                    let mut entries = self.exception_entries.get();
+                    entries.undefined += 1;
+                    self.exception_entries.set(entries);
+                    self.last_progress.set(self.last_progress.get() + 1);
+                    return Ok(Exit::Stopped);
+                }
+                // The refused instruction was entered, as Unicorn counts it
+                // before reporting it invalid; the board then takes the
+                // undefined exception and the handler runs it again.
+                self.last_progress.set(self.last_progress.get() + 1);
                 return Err(ExecutionError::InvalidInstruction(format!(
                     "VFP or Advanced SIMD disabled at {pc:#010x}"
                 )));
@@ -2739,7 +3398,11 @@ impl Cpu for Core {
                 check_irq = true;
                 check_context = true;
             }
+            // Board callbacks during the step count this instruction as
+            // entered, as the Thumb step and batch positions do.
+            self.shared.thumb_stepping.set(true);
             let status = unsafe { ffi::dynarmic_step(self.inst, &mut executed) };
+            self.shared.thumb_stepping.set(false);
 
             if self.tightened.get() && self.shared.device_accessed.replace(false) {
                 // The device callback refreshed the board's deadline. The
@@ -2749,6 +3412,7 @@ impl Cpu for Core {
             if let Some((address, status, access)) = self.shared.abort.take() {
                 armv7a::abort::enter_reported(self, address, status, access)
                     .map_err(|error| format!("ARMv7 abort at {pc:#010x}, {access:?} {address:#010x}, FSR {status:#04x}: {error}"))?;
+                self.shared.clear_reservation()?;
                 return Ok(Exit::Stopped);
             }
             if let Some(error) = self.shared.fault.take() {
@@ -2801,7 +3465,12 @@ impl Cpu for Core {
         {
             return Err("Dynarmic Cortex-M4 has no loop acceleration".into());
         }
-        self.loops.mode.set(mode);
+        use fujimod_emulator_cpu::loops::LoopMode;
+        let previous = self.loops.mode.replace(mode);
+        let enabled = mode == LoopMode::Accelerate;
+        if cfg!(target_arch = "aarch64") && (previous == LoopMode::Accelerate) != enabled {
+            unsafe { ffi::dynarmic_set_native_loop_acceleration(self.inst, enabled) };
+        }
         Ok(())
     }
 
@@ -2827,35 +3496,56 @@ impl Cpu for Core {
         )
     }
 
+    fn stop_before_instruction(&self) -> Result<(), String> {
+        // Observers run before the step, so the stopped entry stays
+        // unexecuted and uncounted, and the next run starts at it.
+        if !self.shared.observing_entry.get() || self.shared.stopped.get() {
+            return Err("instruction interception requires a live entry".into());
+        }
+        self.stop()
+    }
+
     fn stop(&self) -> Result<(), String> {
         self.shared.stopped.set(true);
         unsafe { ffi::dynarmic_stop(self.inst) };
         Ok(())
     }
 
-    fn snapshot(&self, _previous: Option<&dyn Snapshot>) -> Result<Box<dyn Snapshot>, String> {
+    fn snapshot(&self, previous: Option<&dyn Snapshot>) -> Result<Box<dyn Snapshot>, String> {
+        if previous.is_some_and(|saved| saved.owner() != self.identity) {
+            return Err("Dynarmic CPU snapshot belongs to another processor".into());
+        }
+        if self.model != Model::CortexM4 {
+            return snapshot::Saved::capture(self);
+        }
         let regs = std::array::from_fn(|i| self.reg(i as u32));
         let cpsr = self.cpsr();
         let fpscr = unsafe { ffi::dynarmic_get_fpscr(self.inst) };
         Ok(Box::new(SnapshotData {
             owner: self.identity,
-            regs,
-            cpsr,
-            fpscr,
-            banks: self.banks.borrow().clone(),
-            fpexc: self.fpexc.get(),
-            mprofile: (self.model == Model::CortexM4).then(|| self.snapshot_mprofile()),
+            state: MProfileState {
+                regs,
+                cpsr,
+                fpscr,
+                banks: self.banks.borrow().clone(),
+                fpexc: self.fpexc.get(),
+                mprofile: self.snapshot_mprofile(),
+            },
         }))
     }
 
     fn restore(&self, snapshot: &dyn Snapshot) -> Result<(), String> {
+        if self.model != Model::CortexM4 {
+            return snapshot::Saved::restore(self, snapshot);
+        }
         if snapshot.owner() != self.identity {
             return Err("Dynarmic CPU snapshot belongs to another processor".into());
         }
-        let state = snapshot
+        let state = &snapshot
             .as_any()
             .downcast_ref::<SnapshotData>()
-            .ok_or("invalid snapshot type")?;
+            .ok_or("invalid snapshot type")?
+            .state;
         *self.banks.borrow_mut() = state.banks.clone();
         self.fpexc.set(state.fpexc);
         for (i, &val) in state.regs.iter().enumerate() {
@@ -2865,10 +3555,28 @@ impl Cpu for Core {
             ffi::dynarmic_set_cpsr(self.inst, state.cpsr);
             ffi::dynarmic_set_fpscr(self.inst, state.fpscr);
         }
-        if let Some(mprofile) = &state.mprofile {
-            self.restore_mprofile(mprofile);
+        self.restore_mprofile(&state.mprofile);
+        self.invalidate_code(None)
+    }
+
+    fn import_snapshot(&self, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
+        if self.model == Model::CortexM4 {
+            let bytes = bytes
+                .strip_prefix(MPROFILE_SNAPSHOT_FORMAT)
+                .ok_or("expected a Dynarmic Cortex-M4 snapshot")?;
+            let (state, rest): (MProfileState, _) =
+                postcard::take_from_bytes(bytes).map_err(|error| error.to_string())?;
+            status::bank(state.cpsr)?;
+            state.mprofile.validate()?;
+            if !rest.is_empty() || state.fpexc & !0x4000_0000 != 0 || state.regs[15] & 1 != 0 {
+                return Err("invalid Dynarmic Cortex-M4 snapshot state".into());
+            }
+            return Ok(Box::new(SnapshotData {
+                owner: self.identity,
+                state,
+            }));
         }
-        Ok(())
+        snapshot::Saved::import(self, bytes)
     }
 
     unsafe fn install_scheduler_hook(
@@ -2898,6 +3606,7 @@ impl Cpu for Core {
             });
         } else if matches!(hook, Hook::Instruction { .. } | Hook::Memory { .. }) {
             self.shared.observers.borrow_mut().push((key, hook));
+            self.shared.watched.replace(None);
         } else {
             return Err("Dynarmic does not support this CPU hook".into());
         }
@@ -2913,6 +3622,7 @@ impl Cpu for Core {
                 .observers
                 .borrow_mut()
                 .retain(|(id, _)| *id != hook.key);
+            self.shared.watched.replace(None);
             self.shared
                 .fault_hooks
                 .borrow_mut()
@@ -2937,7 +3647,18 @@ impl Cpu for Core {
         None
     }
 
-    unsafe fn observe_backings(&self, _ranges: &[BackingObserver]) -> Result<(), String> {
+    unsafe fn observe_backings(&self, ranges: &[BackingObserver]) -> Result<(), String> {
+        if ranges.iter().any(|range| {
+            range.page_shift != 12
+                || range.backing.as_ptr().addr() & 4095 != 0
+                || range.bytes & 4095 != 0
+        }) {
+            return Err("Dynarmic backing observers require aligned 4 KiB pages".into());
+        }
+        let mut observers = self.shared.observed_backings.borrow_mut();
+        observers.clear();
+        observers.extend_from_slice(ranges);
+        self.shared.clear_inline_pages();
         Ok(())
     }
 
@@ -3307,6 +4028,41 @@ mod tests {
 
     #[test]
     #[cfg(target_arch = "aarch64")]
+    fn fused_thumb_access_replays_after_retiring_the_mixed_width_prefix() {
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        // MOVS R0,#1; ADD.W R0,R0,#2; LDR R2,[R1]; WFI.
+        let code = [0x2001u16, 0xf100, 0x0002, 0x680a, 0xbf30];
+        cpu.write_memory(
+            0x1000,
+            &code
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        cpu.set_reg(0, 0);
+        cpu.set_reg(1, 0x3000); // Unmapped, so the checked access needs replay.
+        cpu.set_reg(2, 55);
+        cpu.set_reg(15, 0x1000);
+        cpu.shared.batching.set(true);
+        unsafe { ffi::dynarmic_enable_thumb_access_fusion(cpu.inst) };
+
+        let mut executed = 0;
+        unsafe { ffi::dynarmic_run(cpu.inst, 2, &mut executed) };
+        assert_eq!(executed, 0, "the fused block must respect its full budget");
+        assert_eq!(cpu.reg(15), 0x1000);
+
+        unsafe { ffi::dynarmic_run(cpu.inst, 3, &mut executed) };
+        assert_eq!(executed, 2);
+        assert_eq!(cpu.reg(0), 3);
+        assert_eq!(cpu.reg(2), 55);
+        assert_eq!(cpu.reg(15), 0x1006);
+        assert_eq!(cpu.shared.replay_memory.take(), Some(0x3000));
+    }
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
     fn thumb_halfword_reads_use_the_entry_tick_and_fall_back_at_the_deadline() {
         unsafe fn fallback(_: u64, _: u32, _: *mut c_void) -> u64 {
             0xabcd
@@ -3316,6 +4072,7 @@ mod tests {
         }
 
         let cpu = Core::new(Model::CortexM4).unwrap();
+        unsafe { ffi::dynarmic_enable_thumb_access_fusion(cpu.inst) };
         cpu.map_zeroed(0x1000, 4096, 7).unwrap();
         let ticks = Arc::new(std::sync::Mutex::new(Vec::new()));
         let observed = ticks.clone();
@@ -3590,6 +4347,98 @@ mod tests {
     }
 
     #[test]
+    fn rearmed_backing_tracks_the_first_store_even_after_an_inline_read() {
+        let backing = Backing::aligned_zeros(8192, 4096).unwrap();
+        let tracker = memory::pages::Tracker::new(backing.len());
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        let pointer = NonNull::new(backing.as_ptr()).unwrap();
+        unsafe { cpu.map_backing(0x1000, backing.len(), 7, pointer) }.unwrap();
+        assert_eq!(cpu.checkpoint_backings().unwrap(), [(pointer, 8192)]);
+        for (offset, word) in [
+            0xe591_2000u32, // ldr r2, [r1]
+            0xe581_0000,    // str r0, [r1]
+            0xe581_0004,    // str r0, [r1, #4]
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cpu.write_memory(0x1000 + offset as u64 * 4, &word.to_le_bytes())
+                .unwrap();
+        }
+        let observer = tracker.observer(pointer).unwrap();
+        let mut previous = 0u32;
+        for value in [17u32, 42] {
+            let before = unsafe { tracker.capture(backing.as_ptr()) };
+            unsafe { cpu.observe_backings(&[observer]) }.unwrap();
+            cpu.write_register(arm::CORE[0], &value.to_le_bytes())
+                .unwrap();
+            cpu.write_register(arm::CORE[1], &0x2000u32.to_le_bytes())
+                .unwrap();
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(3),
+            })
+            .unwrap();
+            let after = unsafe { tracker.capture(backing.as_ptr()) };
+            assert_eq!(before.page(1).unwrap()[..4], previous.to_le_bytes());
+            assert_eq!(after.page(1).unwrap()[..4], value.to_le_bytes());
+            assert_eq!(after.page(1).unwrap()[4..8], value.to_le_bytes());
+            assert_eq!(before.shared_pages(&after), 1);
+            previous = value;
+        }
+    }
+
+    #[test]
+    fn batched_word_transfers_use_the_current_checked_page() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 0x4000, 7).unwrap();
+        let code: [u32; 4] = [
+            0xe898_00e0, // ldmia r8, {r5, r6, r7}
+            0xe8a8_001c, // stmia r8!, {r2, r3, r4}
+            0xe938_00e0, // ldmdb r8!, {r5, r6, r7}
+            0xe289_9001, // add r9, r9, #1
+        ];
+        cpu.write_memory(0x1000, &code.map(u32::to_le_bytes).concat())
+            .unwrap();
+        for (round, base) in [0x2100u32, 0x2100, 0x2ff8, 0x4100, 0x4100, 0x1100, 0x1100]
+            .into_iter()
+            .enumerate()
+        {
+            let values = [0x11u32, 0x22, 0x33].map(|v| v + round as u32);
+            for (register, value) in (2..5).zip(values) {
+                cpu.write_register(arm::CORE[register], &value.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.write_register(arm::CORE[8], &base.to_le_bytes())
+                .unwrap();
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(code.len()),
+            })
+            .unwrap();
+
+            let register = |index| {
+                let mut value = [0; 4];
+                cpu.read_register(arm::CORE[index], &mut value).unwrap();
+                u32::from_le_bytes(value)
+            };
+            assert_eq!([register(5), register(6), register(7)], values);
+            assert_eq!(register(8), base);
+            assert_eq!(register(9), round as u32 + 1);
+            assert_eq!(cpu.instruction_progress(), Some(code.len() as u64));
+            let mut stored = [0; 12];
+            cpu.read_memory(u64::from(base), &mut stored).unwrap();
+            assert_eq!(stored.as_slice(), values.map(u32::to_le_bytes).concat());
+        }
+    }
+
+    #[test]
     fn test_dynarmic_execution() {
         let core = Core::new(Model::CortexA7).expect("create dynarmic core");
         let mut ram = vec![0u8; 0x10000];
@@ -3666,7 +4515,7 @@ mod tests {
             Exit::Stopped
         ));
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x10);
-        assert_eq!(cpu.spsr().unwrap(), 0xd3);
+        assert_eq!(cpu.spsr().unwrap(), 0x1d3);
         assert_eq!(cpu.coprocessor(cp(5), None).unwrap(), 5);
         assert_eq!(cpu.coprocessor(cp(6), None).unwrap(), 0x0200_0000);
     }
@@ -3708,6 +4557,39 @@ mod tests {
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, 0x7856_3412);
     }
     #[test]
+    fn new_peer_code_watch_keeps_unrelated_inline_pages() {
+        let backing = Backing::aligned_zeros(8192, 4096).unwrap();
+        let first = backing.as_ptr();
+        let second = unsafe { first.add(4096) };
+        let visibility = CodeTracker::default();
+        let reader = Core::new_with_code_tracker(Model::CortexA7, visibility.clone()).unwrap();
+        let writer = Core::new_with_code_tracker(Model::CortexA7, visibility).unwrap();
+        unsafe {
+            writer
+                .map_backing(0x3000, 8192, 7, NonNull::new(first).unwrap())
+                .unwrap();
+        }
+        writer
+            .shared
+            .install_inline_page(0x3000, first, Access::Write);
+        writer
+            .shared
+            .install_inline_page(0x4000, second, Access::Write);
+        assert_eq!(writer.shared.inline_page(0x3000), first);
+        assert_eq!(writer.shared.inline_page(0x4000), second);
+
+        reader.shared.watch_code_backing(first);
+        writer.shared.before_run(true);
+        assert_eq!(writer.shared.inline_page(0x4000), second);
+        let watched = writer.shared.inline_page(0x3000);
+        if cfg!(target_arch = "aarch64") {
+            assert_eq!(watched, first.map_addr(|addr| addr | 1));
+        } else {
+            assert!(watched.is_null());
+        }
+    }
+
+    #[test]
     fn peer_alias_write_is_visible_after_translation() {
         for allow_native in [false, true] {
             let backing = Backing::aligned_zeros(4096, 4096).unwrap();
@@ -3717,6 +4599,7 @@ mod tests {
             let writer = Core::new_with_code_tracker(Model::CortexA7, tracker).unwrap();
             unsafe {
                 reader.map_backing(0x1000, 4096, 7, ptr).unwrap();
+                reader.map_backing(0x2000, 4096, 7, ptr).unwrap();
                 writer.map_backing(0x3000, 4096, 7, ptr).unwrap();
             }
             reader
@@ -3737,8 +4620,10 @@ mod tests {
                 .unwrap();
             for (cpu, begin, count, window) in [
                 (&reader, 0x1000, 40, allow_native),
+                (&reader, 0x2000, 40, allow_native),
                 (&writer, 0x8000, 1, false),
                 (&reader, 0x1000, 40, allow_native),
+                (&reader, 0x2000, 40, allow_native),
             ] {
                 cpu.set_loop_window(window).unwrap();
                 cpu.run(Run {
@@ -3751,7 +4636,29 @@ mod tests {
             }
             let mut bytes = [0; 4];
             reader.read_register(arm::CORE[0], &mut bytes).unwrap();
-            assert_eq!(u32::from_le_bytes(bytes), 60, "native={allow_native}");
+            assert_eq!(u32::from_le_bytes(bytes), 120, "native={allow_native}");
+
+            // A device writes the backing directly and reports its physical
+            // address, while both cached translations used other addresses.
+            unsafe {
+                ptr.cast::<[u8; 4]>()
+                    .as_ptr()
+                    .write(0xe280_0003u32.to_le_bytes());
+                reader.backing_written(0x3000, ptr, 4).unwrap();
+            }
+            for begin in [0x1000, 0x2000] {
+                reader.set_loop_window(allow_native).unwrap();
+                reader
+                    .run(Run {
+                        begin,
+                        until: None,
+                        watchdog_us: 0,
+                        instructions: Some(40),
+                    })
+                    .unwrap();
+            }
+            reader.read_register(arm::CORE[0], &mut bytes).unwrap();
+            assert_eq!(u32::from_le_bytes(bytes), 240, "native={allow_native}");
         }
     }
     #[test]
@@ -3798,6 +4705,10 @@ mod tests {
             .write_memory(0x3040, &0xe280_0002u32.to_le_bytes())
             .unwrap();
         assert_eq!(run(), 60);
+        reader
+            .write_memory(0x1040, &0xe280_0003u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(run(), 120);
     }
 
     #[test]
@@ -4082,13 +4993,17 @@ mod tests {
                 window: None,
             })
         }
-        for mapped in [true, false] {
+        for (mapped, post_indexed) in [(true, false), (false, false), (true, true), (false, true)] {
             let cpu = Core::new(Model::CortexA7).unwrap();
             cpu.map_zeroed(0x1000, 4096, 7).unwrap();
             let instructions = [
                 0xe3a0_0005u32,
                 0xe280_0007,
-                0xe591_0000,
+                if post_indexed {
+                    0xe491_0004
+                } else {
+                    0xe591_0000
+                },
                 0xe280_0001,
                 0xe592_0000,
                 0xeaff_fffe,
@@ -4134,11 +5049,15 @@ mod tests {
                 instructions: Some(8),
             });
             let loaded = unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) };
+            let base = unsafe { ffi::dynarmic_get_reg(cpu.inst, 1) };
             if mapped {
                 result.unwrap();
-                assert_eq!(*observed.borrow(), [102, 104]);
+                // The loads are the third and fifth instructions; each
+                // counts as entered while it reads, as on Unicorn.
+                assert_eq!(*observed.borrow(), [103, 105]);
                 assert_eq!(cpu.instruction_progress(), Some(8));
                 assert_eq!(loaded, 42);
+                assert_eq!(base, if post_indexed { 0x8004 } else { 0x8000 });
             } else {
                 assert!(matches!(
                     result,
@@ -4201,6 +5120,76 @@ mod tests {
         }
     }
 
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn native_link_stops_before_zero_cycle_replay_when_budget_is_exhausted() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        for (address, word) in [
+            (0x1000, 0xe280_0001u32), // add r0, r0, #1
+            (0x1004, 0xea00_003d),    // b 0x1100
+            (0x1100, 0xe320_f003),    // wfi, an exact replay entry
+        ] {
+            cpu.write_memory(address, &word.to_le_bytes()).unwrap();
+        }
+        cpu.set_loop_window(true).unwrap();
+        let warm = cpu
+            .run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(3),
+            })
+            .unwrap();
+        assert!(matches!(warm, Exit::Hint(Hint::WaitForInterrupt)));
+
+        let mut executed = 0;
+        let exit = unsafe {
+            ffi::dynarmic_set_reg(cpu.inst, 15, 0x1000);
+            ffi::dynarmic_run(cpu.inst, 2, &mut executed)
+        };
+        assert!(matches!(exit, ffi::DynarmicExitReason::Timeout));
+        assert_eq!(executed, 2);
+        assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x1100);
+    }
+
+    #[test]
+    fn native_run_and_step_discard_cached_code_after_a_host_write() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        let set_increment = |increment: u32| {
+            let add = 0xe280_0000u32 | increment;
+            cpu.write_memory(0x1000, &add.to_le_bytes()).unwrap();
+        };
+        // add r0, r0, #2
+        cpu.write_memory(0x1004, &0xe280_0002u32.to_le_bytes())
+            .unwrap();
+        // b .
+        cpu.write_memory(0x1008, &0xeaff_fffeu32.to_le_bytes())
+            .unwrap();
+        let run = |count, expected| {
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(count),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(count as u64));
+            assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, expected);
+        };
+
+        set_increment(1);
+        run(2, 3);
+        run(1, 4);
+        run(2, 7);
+        run(1, 8);
+        set_increment(4);
+        run(1, 12);
+        run(2, 18);
+    }
+
     #[test]
     fn native_conditional_block_stops_at_the_instruction_budget() {
         for (cpsr, expected) in [(0x4000_00d3u32, 2), (0x0000_00d3, 0)] {
@@ -4227,6 +5216,338 @@ mod tests {
             assert_eq!(unsafe { ffi::dynarmic_get_reg(core.inst, 0) }, expected);
             assert_eq!(unsafe { ffi::dynarmic_get_reg(core.inst, 15) }, 0x1008);
         }
+    }
+
+    #[test]
+    fn predicated_alu_keeps_live_flags_and_respects_short_budgets() {
+        let run = |batch, count| {
+            let cpu = Core::new(Model::CortexA7).unwrap();
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            for (index, word) in [
+                0xe150_0121u32, // cmp r0, r1, lsr #2
+                0x2040_0121,    // subcs r0, r0, r1, lsr #2
+                0x2182_2003,    // orrcs r2, r2, r3
+                0x33a0_4048,    // movcc r4, #72
+                0xe150_0121,    // cmp r0, r1, lsr #2
+                0x2040_0121,    // subcs r0, r0, r1, lsr #2
+                0x2182_20a3,    // orrcs r2, r2, r3, lsr #1
+                0x31a0_4001,    // movcc r4, r1
+                0x23a0_4050,    // movcs r4, #80
+                0x4284_4005,    // addmi r4, r4, #5
+                0x4084_4083,    // addmi r4, r4, r3, lsl #1
+                0x4264_4064,    // rsbmi r4, r4, #100
+                0x4060_0083,    // rsbmi r0, r0, r3, lsl #1
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
+                    .unwrap();
+            }
+            for (reg, value) in [17u32, 44, 1, 8, 7].into_iter().enumerate() {
+                cpu.write_register(arm::CORE[reg], &value.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.set_loop_window(batch).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(count),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(count as u64));
+            let regs = [0, 2, 4, 15].map(|reg| unsafe { ffi::dynarmic_get_reg(cpu.inst, reg) });
+            let flags = unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } >> 28;
+            (regs, flags)
+        };
+        for count in 1..=13 {
+            assert_eq!(run(true, count), run(false, count), "budget {count}");
+        }
+        assert_eq!(run(true, 13), ([10, 9, 35, 0x1034], 8));
+    }
+
+    #[test]
+    fn flags_before_a_memory_fault_remain_visible_after_a_predicated_select() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        for (index, word) in [
+            0xe150_0000u32, // cmp r0, r0
+            0x03a0_0005,    // moveq r0, #5
+            0xe591_2000,    // ldr r2, [r1]
+            0xe350_0000,    // cmp r0, #0
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
+                .unwrap();
+        }
+        cpu.write_register(arm::CORE[1], &0x2000u32.to_le_bytes())
+            .unwrap();
+        cpu.set_loop_window(true).unwrap();
+        let result = cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(4),
+        });
+        assert!(matches!(
+            result,
+            Err(ExecutionError::Memory {
+                fault: Fault::ReadUnmapped,
+                ..
+            })
+        ));
+        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, 5);
+        assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } >> 28, 6);
+    }
+
+    #[test]
+    fn native_shift_counting_matches_single_step_at_each_boundary() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        for (index, word) in [
+            0xe1a0_2122u32, // mov r2, r2, lsr #2
+            0xe284_4003,    // add r4, r4, #3
+            0xe352_0003,    // cmp r2, #3
+            0x8aff_fffb,    // bhi 0x1000
+            0xe3a0_500c,    // mov r5, #12
+            0xeaff_fffe,    // b .
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
+                .unwrap();
+        }
+        let run = |batch, value: u32, budget| {
+            for (reg, value) in [(2, value), (4, u32::MAX - 1), (5, 0)] {
+                cpu.write_register(arm::CORE[reg], &value.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.set_cpsr(0x0800_00d3).unwrap();
+            cpu.set_loop_window(batch).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(budget),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(budget as u64));
+            let regs = [2, 4, 5, 15].map(|reg| unsafe { ffi::dynarmic_get_reg(cpu.inst, reg) });
+            (regs, unsafe { ffi::dynarmic_get_cpsr(cpu.inst) })
+        };
+        let mut skipped_inside_loop = false;
+        for value in [0, 16, 0x7fff_ffff, u32::MAX] {
+            for budget in 1..=65 {
+                let skipped = cpu.loops.skipped.get();
+                assert_eq!(run(true, value, budget), run(false, value, budget));
+                if value == u32::MAX && budget < 60 {
+                    skipped_inside_loop |= cpu.loops.skipped.get() > skipped;
+                }
+            }
+        }
+        assert!(skipped_inside_loop);
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn arm64_shift_count_loop_keeps_exact_budget_and_code_visibility() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        for (index, word) in [
+            0xe1a0_1001u32, // mov r1, r1
+            0xe1a0_6006,    // mov r6, r6
+            0xe1a0_20a2,    // mov r2, r2, lsr #1
+            0xe284_4001,    // add r4, r4, #1
+            0xe352_0001,    // cmp r2, #1
+            0x8aff_fffb,    // bhi 0x1008
+            0xe3a0_500c,    // mov r5, #12
+            0xeaff_fffe,    // b .
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
+                .unwrap();
+        }
+        let run = |batch, value: u32, budget| {
+            for (reg, value) in [(2, value), (4, u32::MAX - 1), (5, 0)] {
+                cpu.write_register(arm::CORE[reg], &value.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.set_cpsr(0x0800_00d3).unwrap();
+            cpu.set_loop_window(batch).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(budget),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(budget as u64));
+            let regs = [2, 4, 5, 15].map(|reg| unsafe { ffi::dynarmic_get_reg(cpu.inst, reg) });
+            (regs, unsafe { ffi::dynarmic_get_cpsr(cpu.inst) })
+        };
+        for value in [0, 1, 2, 16, 0x8000_0021, u32::MAX] {
+            for budget in 1..=129 {
+                assert_eq!(run(true, value, budget), run(false, value, budget));
+            }
+        }
+        // After the prefix, the budget fits exactly the complete loop. It can
+        // finish in native code without the Rust loop handler or self-branch.
+        let skipped = cpu.loops.skipped.get();
+        assert_eq!(run(true, u32::MAX, 126), run(false, u32::MAX, 126));
+        assert_eq!(cpu.loops.skipped.get(), skipped);
+
+        // Changing the watched comparison must invalidate the proof.
+        cpu.write_memory(0x1010, &0xe352_0003u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(run(true, u32::MAX, 126), run(false, u32::MAX, 126));
+    }
+
+    #[test]
+    fn native_irq_entry_keeps_the_admitted_budget_in_the_handler() {
+        for model in [Model::CortexA7, Model::CortexR5F] {
+            let cpu = Core::new(model).unwrap();
+            cpu.map_zeroed(0, 4096, 7).unwrap();
+            for (address, word) in [(0x18, 0xe3a0_0007u32), (0x1c, 0xe280_0001)] {
+                cpu.write_memory(address, &word.to_le_bytes()).unwrap();
+            }
+            let run = |begin, native| {
+                cpu.set_loop_window(native).unwrap();
+                cpu.run(Run {
+                    begin,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(2),
+                })
+                .unwrap()
+            };
+            for native in [false, true] {
+                cpu.set_cpsr(0x13).unwrap();
+                cpu.set_interrupt(Interrupt::Irq, true).unwrap();
+                let before = cpu.exception_entries().unwrap().irq;
+                assert!(matches!(run(0x100, native), Exit::Stopped));
+                if !native {
+                    assert_eq!(cpu.instruction_progress(), Some(0));
+                    assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x18);
+                    assert!(matches!(run(0x18, false), Exit::Stopped));
+                }
+                assert_eq!(cpu.exception_entries().unwrap().irq, before + 1);
+                assert_eq!(cpu.instruction_progress(), Some(2));
+                assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, 8);
+                assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 14) }, 0x104);
+                assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x20);
+                assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } & 0x9f, 0x92);
+            }
+        }
+    }
+
+    #[test]
+    fn native_word_fill_matches_single_step_across_ram_pages() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 0x3000, 7).unwrap();
+        for (index, word) in [
+            0xe480_1004u32, // str r1, [r0], #4
+            0xe252_2001,    // subs r2, r2, #1
+            0x1aff_fffc,    // bne 0x1000
+            0xe280_1001,    // add r1, r0, #1
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
+                .unwrap();
+        }
+        let run = |batch, budget| {
+            cpu.write_memory(0x2ff0, &[0x7d; 48]).unwrap();
+            for (reg, value) in [0x2ff0u32, 0x89ab_cdef, 9].into_iter().enumerate() {
+                cpu.write_register(arm::CORE[reg], &value.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.set_cpsr(0xd3).unwrap();
+            cpu.set_loop_window(batch).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(budget),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(budget as u64));
+            let mut memory = [0; 48];
+            cpu.read_memory(0x2ff0, &mut memory).unwrap();
+            let regs = [0, 1, 2, 15].map(|reg| unsafe { ffi::dynarmic_get_reg(cpu.inst, reg) });
+            (memory, regs, unsafe { ffi::dynarmic_get_cpsr(cpu.inst) })
+        };
+        for budget in 1..=28 {
+            assert_eq!(run(true, budget), run(false, budget), "budget {budget}");
+        }
+        assert!(cpu.loops.skipped.get() > 0);
+    }
+
+    #[test]
+    fn native_doubleword_copy_matches_single_step_across_pages_and_aliases() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 0x6000, 7).unwrap();
+        for (index, word) in [
+            0xe0c0_20d8u32, // ldrd r2, r3, [r0], #8
+            0xe0c1_20f8,    // strd r2, r3, [r1], #8
+            0xe254_4001,    // subs r4, r4, #1
+            0x1aff_fffb,    // bne 0x1000
+            0xeaff_fffe,    // b .
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cpu.write_memory(0x1000 + 4 * index as u64, &word.to_le_bytes())
+                .unwrap();
+        }
+        let before = std::array::from_fn::<_, 96, _>(|i| i as u8);
+        let run = |batch, budget, destination: u32| {
+            cpu.write_memory(destination.into(), &[0x7d; 96]).unwrap();
+            cpu.write_memory(0x2ff0, &before).unwrap();
+            for (reg, value) in [(0, 0x2ff0u32), (1, destination), (2, 0), (3, 0), (4, 9)] {
+                cpu.write_register(arm::CORE[reg], &value.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.set_cpsr(0xd3).unwrap();
+            cpu.set_loop_window(batch).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(budget),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(budget as u64));
+            let mut source = [0; 96];
+            let mut copied = [0; 96];
+            cpu.read_memory(0x2ff0, &mut source).unwrap();
+            cpu.read_memory(destination.into(), &mut copied).unwrap();
+            let regs =
+                [0, 1, 2, 3, 4, 15].map(|reg| unsafe { ffi::dynarmic_get_reg(cpu.inst, reg) });
+            (source, copied, regs, unsafe {
+                ffi::dynarmic_get_cpsr(cpu.inst)
+            })
+        };
+        for destination in [0x4ff8, 0x2ff8] {
+            for budget in 1..=39 {
+                assert_eq!(
+                    run(true, budget, destination),
+                    run(false, budget, destination),
+                    "destination {destination:#x}, budget {budget}"
+                );
+            }
+        }
+        let skipped = cpu.loops.skipped.get();
+        run(true, 34, 0x4ff8);
+        // This budget ends before the branch following the copy can run.
+        assert!(cpu.loops.skipped.get() > skipped);
     }
 
     #[test]
@@ -4262,6 +5583,366 @@ mod tests {
                 expected_value
             );
             assert_eq!(unsafe { ffi::dynarmic_get_reg(core.inst, 15) }, expected_pc);
+        }
+    }
+
+    #[test]
+    fn native_conditional_branch_observes_flags_set_by_its_prefix() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        for (offset, word) in [
+            (0, 0xe350_0000u32), // cmp r0, #0
+            (4, 0x0a00_0000),    // beq 0x100c
+            (8, 0xe3a0_1001),    // mov r1, #1
+            (12, 0xe3a0_1002),   // mov r1, #2
+        ] {
+            cpu.write_memory(0x1000 + offset, &word.to_le_bytes())
+                .unwrap();
+        }
+        for (r0, initial_flags, branch_target) in [(0u32, 0, 0x100c), (1, 1 << 30, 0x1008)] {
+            for (count, pc) in [(1, 0x1004), (2, branch_target), (3, branch_target + 4)] {
+                cpu.set_cpsr(initial_flags | 0xd3).unwrap();
+                cpu.write_register(arm::CORE[0], &r0.to_le_bytes()).unwrap();
+                cpu.set_loop_window(true).unwrap();
+                cpu.run(Run {
+                    begin: 0x1000,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(count),
+                })
+                .unwrap();
+                assert_eq!(cpu.instruction_progress(), Some(count as u64));
+                assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, pc);
+            }
+        }
+    }
+
+    #[test]
+    fn native_branches_test_each_saved_flag_and_its_inverse() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        cpu.write_memory(0x1000, &0xe1a0_0000u32.to_le_bytes())
+            .unwrap(); // mov r0, r0
+        for condition in 0..=7 {
+            let word = (condition << 28) | 0x0a00_0000u32;
+            cpu.write_memory(0x1004, &word.to_le_bytes()).unwrap();
+            for flags in [0, 1 << 28, 1 << 29, 1 << 30, 1 << 31] {
+                let cpsr = flags | 0xd3;
+                cpu.set_cpsr(cpsr).unwrap();
+                cpu.set_loop_window(true).unwrap();
+                cpu.run(Run {
+                    begin: 0x1000,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(2),
+                })
+                .unwrap();
+                let target = if arm::condition_passes(condition, cpsr) {
+                    0x100c
+                } else {
+                    0x1008
+                };
+                assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, target);
+                assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) }, cpsr);
+            }
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn restoring_division_matches_steps_and_watches_its_back_edge() {
+        let code = 0x1000;
+        let remainder = 7;
+        let divisor = 4;
+        let place = 6;
+        let quotient = 3;
+        let mut words = [0xe1a0_0000u32; 64];
+        for shift in 0..4 {
+            let operand_shift = if shift == 0 { 0 } else { (shift << 7) | 32 };
+            words[shift as usize * 3] = 0xe150_0000 | remainder << 16 | divisor | operand_shift;
+            words[shift as usize * 3 + 1] =
+                0x2040_0000 | remainder << 16 | remainder << 12 | divisor | operand_shift;
+            words[shift as usize * 3 + 2] =
+                0x2180_0000 | quotient << 16 | quotient << 12 | place | operand_shift;
+        }
+        words[12] = 0xe350_0000 | remainder << 16;
+        words[13] = 0x11b0_0220 | place << 12 | place;
+        words[14] = 0x11a0_0220 | divisor << 12 | divisor;
+        words[15] = 0x1aff_ffef;
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(code, 4096, 7).unwrap();
+        let raw: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        cpu.write_memory(code, &raw).unwrap();
+        let run = |batched, budget, operands: [u32; 4]| {
+            for (register, value) in [remainder, divisor, place, quotient]
+                .into_iter()
+                .zip(operands)
+            {
+                unsafe { ffi::dynarmic_set_reg(cpu.inst, register, value) };
+            }
+            cpu.set_cpsr(0xb000_00d3).unwrap();
+            cpu.set_loop_window(batched).unwrap();
+            cpu.run(Run {
+                begin: code,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(budget),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(budget as u64));
+            let registers = [remainder, divisor, place, quotient, 15]
+                .map(|reg| unsafe { ffi::dynarmic_get_reg(cpu.inst, reg) });
+            (registers, unsafe { ffi::dynarmic_get_cpsr(cpu.inst) })
+        };
+        for operands in [
+            [5678, 17 << 8, 1 << 8, 0x8000_0000], // Remainder after a partial final group.
+            [255 * 17, 17 << 8, 1 << 8, 0],       // Exact division.
+            [256 * 17, 17 << 8, 1 << 8, 0],       // Early exit after the first group.
+            [5678, 17 << 8, 3 << 8, 0],           // Multiple bits in the place.
+            [9000, 17 << 8 | 3, 1 << 8, 0],       // Unaligned divisor.
+            [u32::MAX, 17 << 8, 1 << 8, 0],       // Quotient exceeds the place range.
+        ] {
+            for budget in [9, 15, 16, 17, 32, 48, 49] {
+                assert_eq!(run(true, budget, operands), run(false, budget, operands));
+            }
+        }
+        // Change a word beyond the initial translated prefix and verify that
+        // the warmed fast entry observes the new fall-through behavior.
+        cpu.write_memory(code + 60, &0xe1a0_0000u32.to_le_bytes())
+            .unwrap();
+        let operands = [5678, 17 << 8, 1 << 8, 0];
+        assert_eq!(run(true, 48, operands), run(false, 48, operands));
+    }
+
+    #[test]
+    fn native_post_indexed_halfword_matches_single_step_on_completion_and_fault() {
+        let run = |batch, address: u32| {
+            let cpu = Core::new(Model::CortexA7).unwrap();
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            cpu.map_zeroed(0x2000, 4096, 3).unwrap();
+            cpu.write_memory(0x2000, &0x8001u16.to_le_bytes()).unwrap();
+            for (index, word) in [
+                0xe3a0_0005u32, // mov r0, #5
+                0xe0d1_20f2,    // ldrsh r2, [r1], #2
+                0xe280_0007,    // add r0, r0, #7
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                cpu.write_memory(0x1000 + 4 * index as u64, &word.to_le_bytes())
+                    .unwrap();
+            }
+            cpu.write_register(arm::CORE[1], &address.to_le_bytes())
+                .unwrap();
+            cpu.set_cpsr(0xd3).unwrap();
+            cpu.set_loop_window(batch).unwrap();
+            let outcome = cpu
+                .run(Run {
+                    begin: 0x1000,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(3),
+                })
+                .map(|_| ())
+                .map_err(|error| error.kind());
+            let registers =
+                [0, 1, 2, 15].map(|index| unsafe { ffi::dynarmic_get_reg(cpu.inst, index) });
+            (outcome, cpu.instruction_progress(), registers)
+        };
+        let mapped = run(true, 0x2000);
+        assert!(mapped.0.is_ok());
+        assert_eq!(mapped.1, Some(3));
+        assert_eq!(mapped.2, [12, 0x2002, 0xffff_8001, 0x100c]);
+        assert_eq!(mapped, run(false, 0x2000));
+        let unmapped = run(true, 0x4000);
+        assert_eq!(unmapped.0.unwrap_err(), "read-unmapped");
+        assert_eq!(unmapped.1, Some(1));
+        assert_eq!(unmapped, run(false, 0x4000));
+    }
+
+    #[test]
+    fn predicated_halfword_transfers_run_natively_and_suppress_false_accesses() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        let address = 0x1000;
+        let ram = 0x2000;
+        cpu.map_zeroed(address, 4096, 7).unwrap();
+        cpu.map_zeroed(ram, 4096, 3).unwrap();
+        for (offset, word) in [
+            (0, 0xe350_0000u32), // cmp r0, #0
+            (4, 0xc1c1_20b0),    // strhgt r2, [r1]
+            (8, 0xc1d1_30f0),    // ldrshgt r3, [r1]
+            (12, 0xe280_0001),   // add r0, r0, #1
+        ] {
+            cpu.write_memory(address + offset, &word.to_le_bytes())
+                .unwrap();
+        }
+        cpu.set_cpsr(0xd3).unwrap();
+        for (condition, base, expected) in [(1, ram as u32, 0xffff_8001), (0, 0x4000, 0x55)] {
+            let mut executed = 0;
+            cpu.shared.batching.set(true);
+            let reason = unsafe {
+                ffi::dynarmic_set_reg(cpu.inst, 0, condition);
+                ffi::dynarmic_set_reg(cpu.inst, 1, base);
+                ffi::dynarmic_set_reg(cpu.inst, 2, 0x8001);
+                ffi::dynarmic_set_reg(cpu.inst, 3, 0x55);
+                ffi::dynarmic_set_reg(cpu.inst, 15, address as u32);
+                ffi::dynarmic_run(cpu.inst, 4, &mut executed)
+            };
+            cpu.shared.batching.set(false);
+            assert_eq!(reason, ffi::DynarmicExitReason::Timeout);
+            assert_eq!(executed, 4);
+            assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, condition + 1);
+            assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 3) }, expected);
+            assert!(cpu.shared.replay_memory.get().is_none());
+        }
+        let mut output = [0; 2];
+        cpu.read_memory(ram, &mut output).unwrap();
+        assert_eq!(u16::from_le_bytes(output), 0x8001);
+
+        #[cfg(target_arch = "aarch64")]
+        {
+            cpu.set_cpsr(0x2000_00d3).unwrap();
+            let mut executed = 0;
+            cpu.shared.batching.set(true);
+            let reason = unsafe {
+                ffi::dynarmic_set_reg(cpu.inst, 1, ram as u32);
+                ffi::dynarmic_set_reg(cpu.inst, 15, address as u32 + 4);
+                ffi::dynarmic_run(cpu.inst, 1, &mut executed)
+            };
+            cpu.shared.batching.set(false);
+            assert_eq!(reason, ffi::DynarmicExitReason::Timeout);
+            assert_eq!(executed, 0); // Both stores and loads now share a single predicate.
+        }
+
+        // Fault the second transfer after the first has retired. The first
+        // store and preceding compare must remain visible at the exact exit.
+        cpu.write_memory(address + 8, &0xc1d4_30f0u32.to_le_bytes())
+            .unwrap(); // ldrshgt r3, [r4]
+        for (register, value) in [(0, 1), (1, ram as u32), (2, 0x8002), (4, 0x4000)] {
+            unsafe { ffi::dynarmic_set_reg(cpu.inst, register, value) };
+        }
+        cpu.set_loop_window(true).unwrap();
+        let result = cpu.run(Run {
+            begin: address,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(4),
+        });
+        assert!(matches!(
+            result,
+            Err(ExecutionError::Memory {
+                fault: Fault::ReadUnmapped,
+                ..
+            })
+        ));
+        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(unsafe { ffi::dynarmic_get_cpsr(cpu.inst) } >> 28, 2);
+        cpu.read_memory(ram, &mut output).unwrap();
+        assert_eq!(u16::from_le_bytes(output), 0x8002);
+    }
+
+    #[test]
+    fn translated_vfp_arithmetic_tracks_enable_and_privilege() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        // Supervisor-only access to CP10 and CP11.
+        let cpacr = arm::Coprocessor {
+            cp: 15,
+            crn: 1,
+            crm: 0,
+            opc1: 0,
+            opc2: 2,
+            secure: 0,
+            wide: false,
+        };
+        cpu.coprocessor(cpacr, Some(0x0050_0000)).unwrap();
+        cpu.set_cpsr(0xd3).unwrap();
+        cpu.set_fpexc(1 << 30).unwrap();
+        for (index, word) in [
+            0xee00_0a10u32, // vmov s0, r0
+            0xee00_1a90,    // vmov s1, r1
+            0xee30_0a20,    // vadd.f32 s0, s0, s1
+            0xee30_0a20,    // vadd.f32 s0, s0, s1
+            0xee10_2a10,    // vmov r2, s0
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cpu.write_memory(0x1000 + index as u64 * 4, &word.to_le_bytes())
+                .unwrap();
+        }
+        cpu.write_register(arm::CORE[0], &1.0f32.to_bits().to_le_bytes())
+            .unwrap();
+        cpu.write_register(arm::CORE[1], &2.0f32.to_bits().to_le_bytes())
+            .unwrap();
+        let run = |begin, count| {
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(count),
+            })
+        };
+        run(0x1000, 5).unwrap();
+        assert_eq!(
+            unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) },
+            5.0f32.to_bits()
+        );
+        // Warm the entry point that the following requests will try to reuse.
+        run(0x1008, 3).unwrap();
+        assert_eq!(
+            unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) },
+            9.0f32.to_bits()
+        );
+        cpu.set_cpsr(0xd0).unwrap();
+        assert!(matches!(
+            run(0x1008, 3),
+            Err(ExecutionError::InvalidInstruction(_))
+        ));
+        cpu.set_cpsr(0xd3).unwrap();
+        cpu.set_fpexc(0).unwrap();
+        assert!(matches!(
+            run(0x1008, 3),
+            Err(ExecutionError::InvalidInstruction(_))
+        ));
+        cpu.set_fpexc(1 << 30).unwrap();
+        run(0x1008, 3).unwrap();
+        assert_eq!(
+            unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) },
+            13.0f32.to_bits()
+        );
+
+        #[cfg(target_arch = "aarch64")]
+        {
+            let read_fpcr = || {
+                let value: u64;
+                unsafe { std::arch::asm!("mrs {value}, fpcr", value = out(reg) value) };
+                value
+            };
+            let saved = read_fpcr();
+            let round_up = 1 << 22;
+            let host = saved & !(3 << 22) | round_up;
+            cpu.write_register(arm::CORE[0], &1.0f32.to_bits().to_le_bytes())
+                .unwrap();
+            cpu.write_register(arm::CORE[1], &0x3380_0000u32.to_le_bytes())
+                .unwrap(); // Half an ULP at 1.0.
+            unsafe { ffi::dynarmic_set_fpscr(cpu.inst, 0) };
+            unsafe { std::arch::asm!("msr fpcr, {value}", value = in(reg) host) };
+            let different_modes = run(0x1000, 5);
+            let different_host = read_fpcr();
+            let nearest = unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) };
+            unsafe { ffi::dynarmic_set_fpscr(cpu.inst, round_up as u32) };
+            let equal_modes = run(0x1000, 5);
+            let equal_host = read_fpcr();
+            let upward = unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) };
+            unsafe { std::arch::asm!("msr fpcr, {value}", value = in(reg) saved) };
+            different_modes.unwrap();
+            equal_modes.unwrap();
+            assert_eq!(different_host, host);
+            assert_eq!(equal_host, host);
+            assert_eq!(nearest, 1.0f32.to_bits());
+            assert_eq!(upward, 1.0f32.to_bits() + 2);
         }
     }
 
@@ -4328,6 +6009,50 @@ mod tests {
         assert_eq!(core.shared.memory_flushes.get(), 1);
     }
     #[test]
+    fn section_translation_reuses_one_descriptor_and_checks_rewrites() {
+        let core = Core::new(Model::CortexA7).unwrap();
+        core.map_zeroed(0, 0x20_3000, 7).unwrap();
+        let cp = |crn| arm::Coprocessor {
+            cp: 15,
+            crn,
+            crm: 0,
+            opc1: 0,
+            opc2: 0,
+            secure: 0,
+            wide: false,
+        };
+        core.coprocessor(cp(3), Some(1)).unwrap();
+        core.coprocessor(cp(1), Some(0x0080_0001)).unwrap();
+        core.coprocessor(cp(2), Some(0x4000)).unwrap();
+        let descriptor = |word: u32| core.write_memory(0x4800, &word.to_le_bytes()).unwrap();
+        let physical = |address, access| match core.shared.native_access(address, 4, access) {
+            Some(NativeAccess::Ram(_, physical)) => Some(physical),
+            _ => None,
+        };
+
+        descriptor(0x0010_0c02);
+        assert_eq!(physical(0x2000_0100, Access::Read), Some(0x0010_0100));
+        assert_eq!(physical(0x2000_1100, Access::Read), Some(0x0010_1100));
+        assert_eq!(physical(0x2010_0100, Access::Read), None);
+        assert_eq!(
+            core.shared.native_sections[0]
+                .iter()
+                .filter(|slot| slot.get().is_some())
+                .count(),
+            1,
+        );
+
+        // A live table write must invalidate existing pages and any new
+        // page lookup through the same section, even before the next run.
+        descriptor(0x0020_0c12);
+        assert_eq!(physical(0x2000_0100, Access::Read), Some(0x0020_0100));
+        assert_eq!(physical(0x2000_2100, Access::Read), Some(0x0020_2100));
+        assert_eq!(physical(0x2000_2100, Access::Fetch), None);
+        descriptor(0);
+        assert_eq!(physical(0x2000_0100, Access::Read), None);
+    }
+
+    #[test]
     fn cached_loop_proof_checks_changed_instructions() {
         let cpu = Core::new(Model::CortexA7).unwrap();
         cpu.map_zeroed(0x1000, 4096, 7).unwrap();
@@ -4353,5 +6078,289 @@ mod tests {
             assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 1) }, value);
             assert!(cpu.loops.skipped.get() > skipped);
         }
+    }
+
+    #[test]
+    fn a_self_branch_can_only_use_the_current_instruction_budget() {
+        use fujimod_emulator_cpu::loops::LoopMode;
+
+        for (word, condition) in [(0xeaff_fffeu32, true), (0x0aff_fffe, false)] {
+            let run = |mode| {
+                let cpu = Core::new(Model::CortexA7).unwrap();
+                cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+                cpu.write_memory(0x1000, &word.to_le_bytes()).unwrap();
+                for address in (0x1004..0x1200).step_by(4) {
+                    cpu.write_memory(address, &0xe280_0001u32.to_le_bytes())
+                        .unwrap(); // add r0, r0, #1
+                }
+                cpu.set_armv7a_owner_exclusives(true).unwrap();
+                cpu.set_loop_mode(mode).unwrap();
+                cpu.set_loop_window(true).unwrap();
+                cpu.run(Run {
+                    begin: 0x1000,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(97),
+                })
+                .unwrap();
+                assert_eq!(cpu.instruction_progress(), Some(97));
+                (
+                    cpu.snapshot(None).unwrap().export().unwrap(),
+                    cpu.loops.skipped.get(),
+                )
+            };
+            let (stepped, no_skips) = run(LoopMode::Disabled);
+            let (accelerated, skips) = run(LoopMode::Accelerate);
+            assert_eq!(accelerated, stepped);
+            assert_eq!(no_skips, 0);
+            assert_eq!(skips, if condition { 97 } else { 0 });
+        }
+    }
+
+    #[test]
+    fn a_two_instruction_countdown_exits_at_the_same_instruction() {
+        use fujimod_emulator_cpu::loops::LoopMode;
+
+        let run = |mode| {
+            let cpu = Core::new(Model::CortexA7).unwrap();
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            for (address, word) in [
+                (0x1000, 0xe250_0001u32), // subs r0, r0, #1
+                (0x1004, 0x1aff_fffd),    // bne 0x1000
+                (0x1008, 0xe3a0_1005),    // mov r1, #5
+            ] {
+                cpu.write_memory(address, &word.to_le_bytes()).unwrap();
+            }
+            cpu.write_register(arm::CORE[0], &100u32.to_le_bytes())
+                .unwrap();
+            cpu.set_armv7a_owner_exclusives(true).unwrap();
+            cpu.set_loop_mode(mode).unwrap();
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(201),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(201));
+            assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, 0);
+            assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 1) }, 5);
+            (
+                cpu.snapshot(None).unwrap().export().unwrap(),
+                cpu.loops.skipped.get(),
+            )
+        };
+        let (plain, _) = run(LoopMode::Disabled);
+        let (fast, skipped) = run(LoopMode::Accelerate);
+        assert_eq!(plain, fast);
+        assert!(skipped > 100);
+    }
+
+    #[test]
+    fn cortex_a7_resets_with_asynchronous_aborts_masked() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        assert_eq!(cpu.cpsr() & 0x1ff, 0x1d3);
+    }
+
+    #[test]
+    fn unmapping_a_page_of_a_device_window_keeps_the_offsets_around_it() {
+        unsafe fn page_of(offset: u64, _: u32, _: *mut c_void) -> u64 {
+            0x100 + (offset >> 12)
+        }
+        unsafe fn ignore(_: u64, _: u32, _: u64, _: *mut c_void) {}
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        unsafe {
+            cpu.map_mmio(
+                0x10000,
+                0x4000,
+                Mmio {
+                    read: page_of,
+                    write: ignore,
+                    data: std::ptr::null_mut(),
+                },
+            )
+            .unwrap();
+        }
+        assert!(cpu.unmap(0x11800, 0x800).is_err());
+        cpu.unmap(0x11000, 0x1000).unwrap();
+        let mut byte = [0];
+        assert!(cpu.read_memory(0x11000, &mut byte).is_err());
+        for (address, page) in [(0x10000u64, 0u8), (0x12000, 2), (0x13ffc, 3)] {
+            cpu.read_memory(address, &mut byte).unwrap();
+            assert_eq!(byte[0], page, "{address:#x}");
+        }
+        cpu.map_zeroed(0x11000, 0x1000, 3).unwrap();
+        // ldr r0, [r1]; ldr r2, [r3]: the guest sees the device offset too.
+        cpu.write_memory(0x1000, &0xe591_0000u32.to_le_bytes())
+            .unwrap();
+        cpu.write_memory(0x1004, &0xe593_2000u32.to_le_bytes())
+            .unwrap();
+        cpu.set_reg(1, 0x13000);
+        cpu.set_reg(3, 0x11000);
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(2),
+        })
+        .unwrap();
+        assert_eq!(cpu.reg(0), 0x103);
+        assert_eq!(cpu.reg(2), 0);
+    }
+
+    struct Entries {
+        cpu: *const Core,
+        seen: Vec<u64>,
+        stop_at: Option<u64>,
+    }
+
+    unsafe fn record_entry(pc: u64, _: u32, data: *mut c_void) {
+        let entries = unsafe { &mut *data.cast::<Entries>() };
+        entries.seen.push(pc);
+        if entries.stop_at == Some(pc) {
+            unsafe { (*entries.cpu).stop_before_instruction() }.unwrap();
+        }
+    }
+
+    /// Eight `add r0, r0, #1` at 0x1000 and a hook on 0x1010.
+    fn watched_adds(entries: &mut Entries) -> Box<Core> {
+        let cpu = Box::new(Core::new(Model::CortexA7).unwrap());
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        for i in 0..8 {
+            cpu.write_memory(0x1000 + i * 4, &0xe280_0001u32.to_le_bytes())
+                .unwrap();
+        }
+        entries.cpu = &*cpu;
+        unsafe {
+            cpu.install_hook(Hook::Instruction {
+                callback: record_entry,
+                data: (entries as *mut Entries).cast(),
+                range: HookRange::Inclusive {
+                    begin: 0x1010,
+                    end: 0x1010,
+                },
+            })
+        }
+        .unwrap();
+        cpu.set_loop_window(true).unwrap();
+        cpu
+    }
+
+    #[test]
+    fn a_few_watched_entries_keep_native_batches() {
+        let mut entries = Entries {
+            cpu: std::ptr::null(),
+            seen: vec![],
+            stop_at: None,
+        };
+        let cpu = watched_adds(&mut entries);
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(8),
+        })
+        .unwrap();
+        assert_eq!(cpu.reg(0), 8);
+        assert_eq!(entries.seen, [0x1010]);
+        assert_eq!(
+            cpu.shared.watched_installed.borrow().as_deref(),
+            Some(&[0x1010u32][..])
+        );
+        // A hook over every instruction still steps each one.
+        assert!(cpu.shared.watched_pcs().is_some());
+        unsafe {
+            cpu.install_hook(Hook::Instruction {
+                callback: record_entry,
+                data: (&mut entries as *mut Entries).cast(),
+                range: HookRange::All,
+            })
+        }
+        .unwrap();
+        assert!(cpu.shared.watched_pcs().is_none());
+    }
+
+    #[test]
+    fn every_observer_of_an_entry_runs_until_one_stops() {
+        for stopper in [None, Some(1)] {
+            let mut first = Entries {
+                cpu: std::ptr::null(),
+                seen: vec![],
+                stop_at: None,
+            };
+            let cpu = watched_adds(&mut first);
+            // More observers of the same entry than the inline slots hold.
+            let mut more: Vec<Box<Entries>> = (0..5)
+                .map(|index| {
+                    Box::new(Entries {
+                        cpu: &*cpu,
+                        seen: vec![],
+                        stop_at: (stopper == Some(index)).then_some(0x1010),
+                    })
+                })
+                .collect();
+            for entries in &mut more {
+                unsafe {
+                    cpu.install_hook(Hook::Instruction {
+                        callback: record_entry,
+                        data: (&mut **entries as *mut Entries).cast(),
+                        range: HookRange::Inclusive {
+                            begin: 0x1000,
+                            end: 0x1010,
+                        },
+                    })
+                }
+                .unwrap();
+            }
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(8),
+            })
+            .unwrap();
+            assert_eq!(first.seen, [0x1010]);
+            for (index, entries) in more.iter().enumerate() {
+                let observed = stopper.is_none_or(|stopper| index <= stopper);
+                assert_eq!(
+                    entries.seen.last() == Some(&0x1010),
+                    observed,
+                    "observer {index}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stopping_before_a_watched_entry_leaves_it_to_the_next_run() {
+        let mut entries = Entries {
+            cpu: std::ptr::null(),
+            seen: vec![],
+            stop_at: Some(0x1010),
+        };
+        let cpu = watched_adds(&mut entries);
+        assert!(cpu.stop_before_instruction().is_err());
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(8),
+        })
+        .unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(4));
+        assert_eq!(cpu.reg(0), 4);
+        assert_eq!(cpu.reg(15), 0x1010);
+        entries.stop_at = None;
+        cpu.run(Run {
+            begin: 0x1010,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(4),
+        })
+        .unwrap();
+        assert_eq!(cpu.reg(0), 8);
+        assert_eq!(entries.seen, [0x1010, 0x1010]);
     }
 }

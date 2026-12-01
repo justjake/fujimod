@@ -35,6 +35,9 @@ jobs:
             state=$(gh api "repos/$REPO/commits/$sha/statuses" \
               --jq '[.[] | select(.context == "CI required")][0].state // ""')
             [ "$state" = success ] || continue
+            # A pull request that conflicts with main cannot be rebased; leave it
+            # for its author instead of failing every sweep.
+            [ "$(gh api "repos/$REPO/pulls/$number" --jq .mergeable_state)" = dirty ] && continue
             decisions=$(gh api "repos/$REPO/pulls/$number/reviews" --paginate \
               --jq '.[] | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED") | [.user.login, .state, .commit_id] | @tsv' |
               awk -F'\t' '{last[$1]=$2"\t"$3} END {for (u in last) print u"\t"last[u]}')

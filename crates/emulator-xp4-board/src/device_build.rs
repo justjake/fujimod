@@ -74,6 +74,7 @@ pub(crate) fn build(
         dmp,
         adc,
         gpio,
+        gpio_pad_readback,
         gpio_base,
         mut gpio_interrupts,
         temperature,
@@ -87,6 +88,7 @@ pub(crate) fn build(
         checksum_power_alarm,
         imaging,
         imaging_frame_start_pulse,
+        imaging_still_scene,
         movdc,
         movdc_packed10,
         sd_clocks,
@@ -496,6 +498,12 @@ pub(crate) fn build(
     if imaging_frame_start_pulse.is_some() && imaging.is_none() {
         return Err("An imaging frame start pulse requires the imaging wiring".into());
     }
+    if imaging_still_scene.is_some() && imaging.is_none() {
+        return Err("An imaging still scene requires the imaging wiring".into());
+    }
+    if still_engines.iter().any(|e| e.raw_from_sensor) && imaging_still_scene.is_none() {
+        return Err("A RECC raw_from_sensor requires the imaging still scene".into());
+    }
     if let Some((map, timing, gates, ibuf)) = imaging {
         // The statistics banks are guest memory when a declared memory
         // region holds them (the boot ROM start keeps its SRAM there).
@@ -513,6 +521,7 @@ pub(crate) fn build(
                 ibuf,
                 statistics_in_memory,
                 imaging_frame_start_pulse,
+                imaging_still_scene,
             )?;
     }
     if !movdc.is_empty() {
@@ -544,9 +553,10 @@ pub(crate) fn build(
             gpio_base.unwrap_or(0xfff41000),
             inputs,
             gpio_interrupts,
+            gpio_pad_readback,
         )?;
-    } else if !gpio_interrupts.is_empty() {
-        return Err("GPIO interrupts require GPIO wiring".into());
+    } else if !gpio_interrupts.is_empty() || gpio_pad_readback.is_some() {
+        return Err("GPIO interrupts or pad readback require GPIO wiring".into());
     }
     if let Some(keys) = xpp_key_lines {
         let lines = external_lines

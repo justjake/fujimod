@@ -344,7 +344,7 @@ lto = "thin"
 codegen-units = 16
 strip = "debuginfo"
 
-# The native `mise run emulator-build` uses ThinLTO and Rust PGO together.
+# The native `mise run emulator-build -- --pgo` uses ThinLTO and Rust PGO together.
 # Keep its slower builds separate from fast `release` development builds.
 [profile.release-emulator]
 inherits = "release"

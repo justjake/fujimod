@@ -27,6 +27,10 @@ pub struct Options {
     /// receiver sees no frame edge for them.
     #[serde(default)]
     pub mode_change_frames: u8,
+    /// Drive modes (register 0 & 0xfc) entered without losing sync: no
+    /// frames are withheld after switching to them.
+    #[serde(default)]
+    pub synced_modes: Vec<u8>,
     /// Full preview field containing command 0B..0E's selected rows. Register
     /// 0A selects two-row (2) or four-row (3) window-count units.
     pub preview_field: Option<[usize; 2]>,
@@ -58,6 +62,10 @@ struct State {
     /// Guest tick of the first curtain's comparator edge, until the second.
     #[serde(default)]
     first_curtain: Option<u64>,
+    /// Global-reset integration so far with neither curtain released, as in
+    /// a long-exposure dark frame: the sum of the frame periods since reset.
+    #[serde(default)]
+    closed_seconds: Option<f64>,
 }
 pub struct Sensor {
     state: State,
@@ -93,6 +101,7 @@ impl Sensor {
                 rolling_seconds: None,
                 settling: 0,
                 first_curtain: None,
+                closed_seconds: None,
             },
             shutter: options
                 .shutter
@@ -149,35 +158,8 @@ impl Sensor {
         if gain >= 4095 {
             return Err("sensor AGC reaches its singular code4095".into());
         }
-        // The input receiver's padded vertical raster can include a long
-        // idle interval. Selected sensor drive modes declare one scan's reset
-        // reference, independent of that receiver raster's padding. Matching
-        // the entire scan tuple keeps shorter rasters on their actual counter.
-        // Longer reset windows below can span several of those scans.
-        let reference = self
-            .options
-            .rolling_references
-            .iter()
-            .find(|r| {
-                s.registers[0] & 0xfc == r.mode
-                    && s.horizontal == r.horizontal
-                    && s.vertical == r.vertical
-            })
-            .map_or(s.vertical, |r| r.lines);
-        let extension = u64::from(word(2)) + 1;
         let reset = u64::from(word(5));
-        let base_rows = u64::from(reference) * extension;
-        // The reset counter can address a later scan in the receiver's
-        // programmed window. A reference describes one scan, not a ceiling
-        // on the counter: complete whole scans until the reset is inside the
-        // active frame. Keep the receiver's programmed extent as the bound.
-        // In particular, SHR2106 in an 857-row scan belongs to a three-scan
-        // frame (2571 rows), leaving 465 rows of integration.
-        let exposure_rows = if base_rows > 0 && base_rows < u64::from(s.vertical) * extension {
-            ((reset / base_rows + 1) * base_rows).min(u64::from(s.vertical) * extension)
-        } else {
-            base_rows
-        };
+        let exposure_rows = self.frame_rows();
         if let Some((output, tick_hz)) = &self.frame_clock {
             // The reset window also times frame publication. Padding alone
             // does not lengthen a scan; addressing a later reset cycle does.
@@ -194,11 +176,10 @@ impl Sensor {
             .exposure
             .lock()
             .map_err(|_| "sensor exposure poisoned")? = Exposure {
-            seconds: if s.horizontal == 0
-                || s.vertical == 0
-                || (s.registers[1] & 4 != 0 && s.global_seconds.is_none())
-            {
+            seconds: if s.horizontal == 0 || s.vertical == 0 {
                 0.
+            } else if s.registers[1] & 4 != 0 && s.global_seconds.is_none() {
+                s.closed_seconds.unwrap_or(0.)
             } else {
                 s.global_seconds.unwrap_or(
                     integration as f64 * s.horizontal as f64 / self.options.pixel_clock_hz as f64,
@@ -207,6 +188,41 @@ impl Sensor {
             analog_gain: 4095. / f64::from(4095 - gain),
         };
         Ok(())
+    }
+    /// Rows of one frame period: the reset reference scan, extended, and
+    /// whole scans up to the reset counter within the receiver's window.
+    fn frame_rows(&self) -> u64 {
+        let s = &self.state;
+        let word = |n: usize| u32::from(s.registers[n]) | (u32::from(s.registers[n + 1] & 15) << 8);
+        let reset = u64::from(word(5));
+        // The input receiver's padded vertical raster can include a long
+        // idle interval. Selected sensor drive modes declare one scan's reset
+        // reference, independent of that receiver raster's padding. Matching
+        // the entire scan tuple keeps shorter rasters on their actual counter.
+        // Longer reset windows below can span several of those scans.
+        let reference = self
+            .options
+            .rolling_references
+            .iter()
+            .find(|r| {
+                s.registers[0] & 0xfc == r.mode
+                    && s.horizontal == r.horizontal
+                    && s.vertical == r.vertical
+            })
+            .map_or(s.vertical, |r| r.lines);
+        let extension = u64::from(word(2)) + 1;
+        let base_rows = u64::from(reference) * extension;
+        // The reset counter can address a later scan in the receiver's
+        // programmed window. A reference describes one scan, not a ceiling
+        // on the counter: complete whole scans until the reset is inside the
+        // active frame. Keep the receiver's programmed extent as the bound.
+        // In particular, SHR2106 in an 857-row scan belongs to a three-scan
+        // frame (2571 rows), leaving 465 rows of integration.
+        if base_rows > 0 && base_rows < u64::from(s.vertical) * extension {
+            ((reset / base_rows + 1) * base_rows).min(u64::from(s.vertical) * extension)
+        } else {
+            base_rows
+        }
     }
     pub fn attach_frame_clock(
         &mut self,
@@ -246,6 +262,9 @@ impl Sensor {
     }
 }
 impl Controls for Sensor {
+    fn syncing(&self) -> bool {
+        self.state.settling > 0
+    }
     fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         fujimod_emulator_devices::checkpoint::Checkpoint::encode(
             "xtrans16-controls",
@@ -270,6 +289,9 @@ impl Controls for Sensor {
                 .is_some_and(|v| !v.is_finite() || v <= 0.)
             || state
                 .rolling_seconds
+                .is_some_and(|v| !v.is_finite() || v <= 0.)
+            || state
+                .closed_seconds
                 .is_some_and(|v| !v.is_finite() || v <= 0.)
             || state.settling > options.mode_change_frames
             || !saved.blobs().is_empty()
@@ -312,13 +334,19 @@ impl Controls for Sensor {
                 if changed || restarted {
                     self.state.global_seconds = None;
                     self.state.first_curtain = None;
+                    self.state.closed_seconds = None;
                     self.state.rolling_seconds = None;
-                    self.state.settling = self.options.mode_change_frames;
+                    self.state.settling = if self.options.synced_modes.contains(&(b[2] & 0xfc)) {
+                        0
+                    } else {
+                        self.options.mode_change_frames
+                    };
                 }
             }
             if b[1] == 1 && b[2] & 4 != 0 && self.state.registers[1] & 4 == 0 {
                 self.state.global_seconds = None;
                 self.state.first_curtain = None;
+                self.state.closed_seconds = None;
             }
             self.state.registers[b[1] as usize] = b[2];
         }
@@ -357,6 +385,18 @@ impl Controls for Sensor {
         }
         let valid = self.state.settling == 0;
         self.state.settling = self.state.settling.saturating_sub(1);
+        if self.state.registers[1] & 4 != 0
+            && self.options.curtains.is_some()
+            && self.state.first_curtain.is_none()
+            && self.state.global_seconds.is_none()
+            && self.state.horizontal != 0
+        {
+            // The frame period just ended counts toward an integration no
+            // curtain has opened; publish exposes it at the following edge.
+            let period = self.frame_rows() as f64 * f64::from(self.state.horizontal)
+                / self.options.pixel_clock_hz as f64;
+            self.state.closed_seconds = Some(self.state.closed_seconds.unwrap_or(0.) + period);
+        }
         self.integrate()?;
         Ok(valid)
     }
@@ -384,6 +424,8 @@ impl Controls for Sensor {
         };
         if output == curtains.first_output {
             self.state.first_curtain = Some(tick);
+            self.state.closed_seconds = None;
+            self.publish()?;
         } else if output == curtains.second_output
             && let Some(first) = self.state.first_curtain.take()
             && self.state.registers[1] & 4 != 0
@@ -393,14 +435,21 @@ impl Controls for Sensor {
                 .frame_clock
                 .as_ref()
                 .ok_or("focal-plane curtains need the sensor frame clock")?;
+            // Curtains released together pass no light (X-E2S cards 46 and
+            // 62: comparators 0 and 1 started at point 0 fire on one edge).
             if tick <= first {
-                return Err("second curtain precedes the first".into());
+                return Ok(());
             }
             self.state.global_seconds =
                 Some((tick - first) as f64 / *tick_hz as f64 + curtains.light_offset_seconds);
             self.publish()?;
         }
         Ok(())
+    }
+    fn shutter_closed(&self) -> bool {
+        self.state.registers[1] & 4 != 0
+            && self.state.global_seconds.is_none()
+            && self.state.closed_seconds.is_some()
     }
     fn save(&self) -> serde_json::Value {
         serde_json::to_value(&self.state).unwrap()
@@ -428,6 +477,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: Some([2496, 3344]),
                 curtains: None,
             },
@@ -498,6 +548,7 @@ mod tests {
                         lines: scan,
                     }],
                     mode_change_frames: 0,
+                    synced_modes: vec![],
                     preview_field: None,
                     curtains: None,
                 },
@@ -577,6 +628,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -634,6 +686,7 @@ mod tests {
                     lines: 857,
                 }],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -684,6 +737,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -722,6 +776,7 @@ mod tests {
                     lines: 1000,
                 }],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -770,6 +825,7 @@ mod tests {
                 }),
                 rolling_references: vec![],
                 mode_change_frames: 2,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -822,6 +878,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 2,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: None,
             },
@@ -869,6 +926,7 @@ mod tests {
                 shutter: None,
                 rolling_references: vec![],
                 mode_change_frames: 0,
+                synced_modes: vec![],
                 preview_field: None,
                 curtains: Some(Curtains {
                     first_output: 0,
@@ -913,5 +971,66 @@ mod tests {
         sensor.comparator_edge(2, 10).unwrap();
         sensor.comparator_edge(1, 20).unwrap();
         assert_eq!(exposure.lock().unwrap().seconds, 0.);
+        // X-E2S cards 46 and 62: both comparators started at point 0 fire on
+        // one edge and pass no light; the next pair still exposes.
+        sensor.comparator_edge(0, 30).unwrap();
+        sensor.comparator_edge(1, 30).unwrap();
+        assert_eq!(exposure.lock().unwrap().seconds, 0.);
+        sensor.comparator_edge(0, 1000 + first).unwrap();
+        sensor.comparator_edge(1, 1000 + shots[1].1).unwrap();
+        assert!(exposure.lock().unwrap().seconds > 0.);
+    }
+    #[test]
+    fn closed_shutter_global_reset_integrates_frame_periods() {
+        // X-E2S long-exposure dark frame: after a 32 s still the firmware
+        // repeats its global-reset sequence (01=84, 00=2e, then 00=2c for
+        // readout) with no comparator edge, so both curtains stay closed.
+        let exposure = std::sync::Arc::new(std::sync::Mutex::new(Exposure::default()));
+        let aperture = std::sync::Arc::new(std::sync::Mutex::new(1.));
+        let mut sensor = Sensor::new(
+            Options {
+                pixel_clock_hz: 33_000_000,
+                shutter: None,
+                rolling_references: vec![],
+                mode_change_frames: 0,
+                synced_modes: vec![],
+                preview_field: None,
+                curtains: Some(Curtains {
+                    first_output: 0,
+                    second_output: 1,
+                    light_offset_seconds: 0.00042,
+                }),
+            },
+            exposure.clone(),
+            aperture,
+        )
+        .unwrap();
+        sensor
+            .attach_frame_clock(std::sync::Arc::new(std::sync::Mutex::new(0)), 12_000_000)
+            .unwrap();
+        sensor.timing(1482, 3374, None).unwrap();
+        let period = 1482. * 3374. / 33_000_000.;
+        sensor.command(&[0x81, 1, 0x84, 0, 0, 0, 0, 0]).unwrap();
+        sensor.command(&[0x81, 0, 0x2e, 0, 0, 0, 0, 0]).unwrap();
+        assert!(!sensor.shutter_closed());
+        for _ in 0..9 {
+            assert!(sensor.frame().unwrap());
+        }
+        sensor.command(&[0x81, 0, 0x2c, 0, 0, 0, 0, 0]).unwrap();
+        assert!(sensor.frame().unwrap());
+        assert!(sensor.shutter_closed());
+        let dark = exposure.lock().unwrap().seconds;
+        assert!((dark - 10. * period).abs() < 1e-9, "{dark}");
+        // A first curtain edge starts light, which the second curtain times.
+        sensor.command(&[0x81, 1, 0x80, 0, 0, 0, 0, 0]).unwrap();
+        sensor.command(&[0x81, 1, 0x84, 0, 0, 0, 0, 0]).unwrap();
+        assert!(sensor.frame().unwrap());
+        sensor.comparator_edge(0, 1000).unwrap();
+        assert!(!sensor.shutter_closed());
+        assert_eq!(exposure.lock().unwrap().seconds, 0.);
+        sensor.comparator_edge(1, 13_000).unwrap();
+        assert!(!sensor.shutter_closed());
+        let light = exposure.lock().unwrap().seconds;
+        assert!((light - (0.001 + 0.00042)).abs() < 1e-9, "{light}");
     }
 }

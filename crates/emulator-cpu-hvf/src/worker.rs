@@ -44,9 +44,26 @@ pub struct FastWindow {
     pub base: u64,
     pub end: u64,
     pub offset: u64,
+    /// Sorted by register offset, preserving declaration order within an offset.
     pub reads: Arc<[FastMmioRead]>,
     pub permissions: u32,
     pub shared: Option<Arc<dyn SharedMmio>>,
+}
+impl FastWindow {
+    fn published_read(
+        &self,
+        offset: u64,
+        size: u32,
+        tick: Option<u64>,
+    ) -> Option<(u64, Option<u64>)> {
+        let first = self
+            .reads
+            .partition_point(|read| read.register_offset < offset);
+        self.reads[first..]
+            .iter()
+            .take_while(|read| read.register_offset == offset)
+            .find_map(|read| read.held_at(offset, size, tick))
+    }
 }
 /// One decoded transfer of a trapped load/store, translated on the vCPU
 /// thread. `ram` marks a transfer that touches mapped RAM; the owner then
@@ -591,16 +608,8 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
     let mut armed_generation = None;
     let mut fired_generation = None;
     loop {
-        let (
-            active,
-            generation,
-            limit_ns,
-            start_ticks,
-            deadline_reached,
-            shutting_down,
-            coordinated,
-        ) = {
-            let cohort = shared
+        let (active, generation, limit_ns, start_ticks, deadline_reached, shutting_down) = {
+            let _guard = shared
                 .budget_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -611,7 +620,6 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 shared.budget_start_ticks.load(Ordering::Acquire),
                 shared.deadline.load(Ordering::Acquire),
                 shared.budget_shutdown.load(Ordering::Acquire),
-                cohort.is_some(),
             )
         };
         if shutting_down {
@@ -644,9 +652,10 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 ident: generation,
                 filter: ffi::EVFILT_TIMER,
                 flags: ffi::EV_ADD | ffi::EV_ENABLE | ffi::EV_ONESHOT,
-                fflags: ffi::NOTE_MACHTIME
-                    | ffi::NOTE_ABSOLUTE
-                    | if coordinated { ffi::NOTE_CRITICAL } else { 0 },
+                // A core can stay inside HVF through a whole budget without
+                // an exit. Timer coalescing lets it overrun and holds up the
+                // other workers at the window boundary.
+                fflags: ffi::NOTE_MACHTIME | ffi::NOTE_ABSOLUTE | ffi::NOTE_CRITICAL,
                 data: mach_deadline(start_ticks, limit_ns, timebase).min(i64::MAX as u64) as i64,
                 udata: std::ptr::null_mut(),
             };
@@ -1540,10 +1549,7 @@ impl Processor {
             return Ok(None);
         }
         let offset = window.offset + (address - window.base);
-        let value = window
-            .reads
-            .iter()
-            .find_map(|read| read.held_at(offset, u32::from(transfer.size), tick));
+        let value = window.published_read(offset, u32::from(transfer.size), tick);
         if value.is_some()
             && let Some(histogram) = self.fast_read_histogram.borrow_mut().as_mut()
         {
@@ -2523,6 +2529,35 @@ mod tests {
             fast_counter_read(syndrome(0xdce8, 0), Clock { now: 10, ..clock }, 0, counters),
             None
         );
+    }
+
+    #[test]
+    fn published_lookup_tries_matching_descriptors_in_order() {
+        use std::sync::atomic::{AtomicU16, AtomicU32};
+
+        let reads = [
+            FastMmioRead::atomic_u32(4, Arc::new(AtomicU32::new(3))),
+            FastMmioRead::clocked_u32(8, Arc::new(|tick| (tick < 20).then_some((7, 20)))),
+            FastMmioRead::atomic_u16(8, Arc::new(AtomicU16::new(8))),
+            FastMmioRead::atomic_u32(8, Arc::new(AtomicU32::new(9))),
+            FastMmioRead::atomic_u32(12, Arc::new(AtomicU32::new(10))),
+        ];
+        for read in &reads {
+            read.set_enabled(true);
+        }
+        let window = FastWindow {
+            base: 0,
+            end: 16,
+            offset: 0,
+            reads: Arc::from(reads),
+            permissions: 1,
+            shared: None,
+        };
+        assert_eq!(window.published_read(8, 4, Some(19)), Some((7, Some(20))));
+        assert_eq!(window.published_read(8, 4, Some(20)), Some((9, None)));
+        assert_eq!(window.published_read(8, 2, Some(19)), Some((8, None)));
+        assert_eq!(window.published_read(6, 4, Some(19)), None);
+        assert_eq!(window.published_read(12, 2, Some(19)), None);
     }
 
     #[test]

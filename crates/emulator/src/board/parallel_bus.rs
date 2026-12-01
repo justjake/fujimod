@@ -3,6 +3,7 @@
 use super::interrupts::shared::SharedGic;
 use super::memory::DmaView;
 use super::mprofile::{ProfileSlot, window::Inputs};
+use super::run_report::{AccessCost, AccessSample};
 use fujimod_emulator_cpu::{
     Cpu, SharedMmio,
     timeline::{Event, Target},
@@ -15,10 +16,11 @@ use fujimod_emulator_devices::{
 use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex, OnceLock, RwLock,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 type Model = Option<Box<dyn Device>>;
+pub(super) type DmaWrite = (u64, u64, Vec<u8>);
 
 /// CPU callbacks only see the worker slot. The board transfers the model
 /// while every CPU is stopped and recovers it before observing the bus.
@@ -29,14 +31,18 @@ pub(super) struct DeviceSlot {
 pub(super) struct WorkerDevice {
     model: Model,
     touched: bool,
+    access_cost: AccessCost,
+    measure_accesses: bool,
 }
 impl DeviceSlot {
-    pub(super) fn new(model: Box<dyn Device>) -> Self {
+    pub(super) fn new(model: Box<dyn Device>, measure_accesses: bool) -> Self {
         Self {
             board: Some(model),
             worker: Arc::new(Mutex::new(WorkerDevice {
                 model: None,
                 touched: false,
+                access_cost: AccessCost::default(),
+                measure_accesses,
             })),
         }
     }
@@ -50,9 +56,13 @@ impl DeviceSlot {
         self.board = slot.model.take();
         std::mem::take(&mut slot.touched)
     }
+    pub(super) fn worker_access_cost(&self) -> AccessCost {
+        self.worker.lock().unwrap().access_cost
+    }
 }
 impl std::ops::Deref for DeviceSlot {
     type Target = dyn Device;
+    #[inline]
     fn deref(&self) -> &Self::Target {
         self.board
             .as_deref()
@@ -60,6 +70,7 @@ impl std::ops::Deref for DeviceSlot {
     }
 }
 impl std::ops::DerefMut for DeviceSlot {
+    #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.board
             .as_deref_mut()
@@ -77,11 +88,14 @@ pub(super) struct WindowServices {
     current: RwLock<Option<Window>>,
     gic: OnceLock<SharedGic>,
     processor_memory: OnceLock<SharedMemory>,
+    clocked_poll_core: AtomicUsize,
 }
+
 struct Window {
     dma: DmaView,
     workers: usize,
     pending: Mutex<Pending>,
+    previous_writes: usize,
     earliest: Vec<AtomicU64>,
     dma_pending: Vec<AtomicBool>,
     gic: Option<SharedGic>,
@@ -150,6 +164,11 @@ fn overlay_write(address: u64, end: u64, out: &mut [u8], target: u64, bytes: &[u
     }
 }
 impl WindowServices {
+    pub(super) fn admit_clocked_polls(&self, core: Option<usize>) {
+        self.clocked_poll_core
+            .store(core.map_or(0, |core| core + 1), Ordering::Release);
+    }
+
     pub(super) fn install_processor_memory(&self, memory: SharedMemory) {
         assert!(self.processor_memory.set(memory).is_ok());
     }
@@ -187,13 +206,20 @@ impl WindowServices {
         devices: usize,
         events: Vec<Event>,
         processors: &[Option<ProfileSlot>],
+        previous_writes: Vec<DmaWrite>,
     ) {
         let mut window = self.current.write().unwrap();
         assert!(window.is_none());
+        let count = previous_writes.len();
+        let mut pending = Pending::default();
+        for (tick, address, bytes) in previous_writes {
+            pending.push(tick, Effect::Write(address, bytes));
+        }
         let next = Window {
             dma,
             workers,
-            pending: Mutex::new(Pending::default()),
+            pending: Mutex::new(pending),
+            previous_writes: count,
             earliest: (0..devices).map(|_| AtomicU64::new(u64::MAX)).collect(),
             dma_pending: (0..devices).map(|_| AtomicBool::new(false)).collect(),
             gic: self.gic.get().cloned(),
@@ -224,23 +250,28 @@ impl WindowServices {
             .clone()
     }
 
-    pub(super) fn finish(&self, processors: &mut [Option<ProfileSlot>]) -> Vec<(u64, Effect)> {
+    pub(super) fn finish(
+        &self,
+        processors: &mut [Option<ProfileSlot>],
+    ) -> (Vec<DmaWrite>, Vec<(u64, Effect)>) {
         let Some(window) = self.current.write().unwrap().take() else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         for (inputs, profile) in window.mprofile.into_iter().zip(processors) {
             if let (Some(inputs), Some(profile)) = (inputs, profile) {
                 inputs.apply(&mut profile.lock());
             }
         }
-        window
-            .pending
-            .into_inner()
-            .unwrap()
-            .effects
-            .into_iter()
-            .flatten()
-            .collect()
+        let mut effects = window.pending.into_inner().unwrap().effects.into_iter();
+        let previous_writes = effects
+            .by_ref()
+            .take(window.previous_writes)
+            .map(|effect| match effect {
+                Some((tick, Effect::Write(address, bytes))) => (tick, address, bytes),
+                _ => unreachable!("previous window's DMA slot changed"),
+            })
+            .collect();
+        (previous_writes, effects.flatten().collect())
     }
 }
 
@@ -314,7 +345,7 @@ impl Window {
         earliest.store(next.map_or(u64::MAX, |(at, _, _)| at), Ordering::Release);
         let (at, index, token) = next.filter(|(at, _, _)| *at <= tick)?;
         if let Some((_, Effect::Existing(event))) = pending.effects[index].take() {
-            pending.push(at, Effect::Consumed(event.sequence));
+            pending.push(at, Effect::Consumed(event));
         }
         Some((at, token))
     }
@@ -328,6 +359,10 @@ pub(super) struct Port {
     pub(super) interrupts: bool,
 }
 impl SharedMmio for Port {
+    fn clocked_polls_are_isolated(&self) -> bool {
+        self.services.clocked_poll_core.load(Ordering::Acquire) == self.core + 1
+    }
+
     fn access_on(
         &self,
         cpu: &dyn Cpu,
@@ -392,11 +427,17 @@ impl SharedMmio for Port {
         let window = self.services.current.read().unwrap();
         let window = window.as_ref()?;
         let mut slot = route.target.lock().unwrap();
-        let WorkerDevice { model, touched } = &mut *slot;
+        let WorkerDevice {
+            model,
+            touched,
+            access_cost,
+            measure_accesses,
+        } = &mut *slot;
         let model = model.as_deref_mut()?;
         if !matches!(size, 1 | 2 | 4 | 8) {
             return Some(Err("invalid worker MMIO access width".into()));
         }
+        let _sample = AccessSample::new(access_cost, *measure_accesses);
         let mask = u64::MAX >> (64 - size * 8);
         *touched = true;
         while let Some((at, token)) = window.take_due(route.id, tick) {
@@ -476,7 +517,7 @@ fn access_outcome(cx: &mut Cx<'_>) -> Result<(), String> {
 pub(super) enum Effect {
     Schedule { device: usize, at: u64, token: u64 },
     Existing(Event),
-    Consumed(u64),
+    Consumed(Event),
     SpiLevel(u32, bool),
     SpiPulse(u32),
     CoreLevel(usize, u32, bool),
@@ -635,6 +676,34 @@ impl Host for AccessHost<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previous_window_dma_is_visible_to_device_reads_before_publication() {
+        let services = WindowServices::default();
+        let memory = super::super::memory::Memory::default();
+        services.begin(
+            memory.dma_view(),
+            0,
+            0,
+            Vec::new(),
+            &[],
+            vec![(10, 0, vec![7])],
+        );
+        {
+            let current = services.current.read().unwrap();
+            let window = current.as_ref().unwrap();
+            let mut pending = window.pending.lock().unwrap();
+            pending.push(20, Effect::Write(0, vec![9]));
+            let mut bytes = [0];
+            pending.overlay(10, 0, 1, &mut bytes);
+            assert_eq!(bytes, [7]);
+            pending.overlay(20, 0, 1, &mut bytes);
+            assert_eq!(bytes, [9]);
+        }
+        let (previous, current) = services.finish(&mut []);
+        assert_eq!(previous, [(10, 0, vec![7])]);
+        assert!(matches!(&current[..], [(20, Effect::Write(0, bytes))] if bytes == &[9]));
+    }
 
     #[test]
     fn dma_reads_overlay_only_due_writes_in_guest_time_order() {

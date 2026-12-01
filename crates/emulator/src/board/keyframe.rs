@@ -155,6 +155,8 @@ impl State {
             active_slice: _,
             code_write_deferred: _,
             parallel: _,
+            #[cfg(not(target_os = "emscripten"))]
+                overlap: _,
             decoders: _,
             device_guard: _,
             memory_access: _,
@@ -163,6 +165,7 @@ impl State {
             // proof leaves no architectural trace to restore.
             mprofile_loops: _,
             // Host-only diagnostics; not part of a keyframe.
+            run_timing: _,
             access_histogram: _,
             store_observer: _,
             callback_service_time: _,
@@ -238,7 +241,12 @@ impl State {
             }
         }
         self.aprofile.clone_from(&saved.aprofile);
-        self.armv7a.clone_from(&saved.armv7a);
+        for (profile, saved) in self.armv7a.iter_mut().zip(&saved.armv7a) {
+            match (profile, saved) {
+                (Some(profile), Some(saved)) => profile.restore_from(saved),
+                (profile, saved) => profile.clone_from(saved),
+            }
+        }
         self.implementation_cluster
             .clone_from(&saved.implementation_cluster);
         self.unmodeled_system.clone_from(&saved.unmodeled_system);
@@ -433,7 +441,10 @@ impl Board {
         self.quantum.set(saved.quantum);
         self.host_pause.set(saved.host_pause);
         self.isolated_core.set(saved.isolated_core);
-        Ok(())
+        drop(state);
+        // Watch the addresses the restored entries have not recorded yet.
+        self.watch_prune.set((0, self.watch_prune.get().1));
+        self.sync_watch_hooks()
     }
 }
 

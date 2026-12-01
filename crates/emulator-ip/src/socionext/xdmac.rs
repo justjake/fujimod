@@ -339,7 +339,10 @@ impl Pair {
         if !c.enabled() || self.state.control & ENABLE == 0 {
             return Ok(false);
         }
-        match self.connection(lane, c)? {
+        Self::requested(c, self.connection(lane, c)?)
+    }
+    fn requested(c: &Channel, connection: Option<&Connection>) -> Result<bool, String> {
+        match connection {
             None => Ok(c.control & SOFTWARE != 0),
             Some(p) => Ok(p
                 .port
@@ -365,11 +368,16 @@ impl Pair {
             }
         }
     }
-    fn beat(&mut self, cx: &mut Cx<'_>, lane: usize) -> Result<(), String> {
+    fn beat(
+        &mut self,
+        cx: &mut Cx<'_>,
+        lane: usize,
+        connection: Option<&Connection>,
+    ) -> Result<(), String> {
         let c = &self.state.channels[lane];
         let width = c.width();
         let mut bytes = [0; 8];
-        match self.connection(lane, c)? {
+        match connection {
             Some(p) if p.direction == Direction::Receive => {
                 // Check destination before consuming an irreversible FIFO word.
                 dma::bus_read(
@@ -437,6 +445,51 @@ impl Pair {
             self.routing.lock().unwrap().enabled[lane] = false;
         }
         Ok(())
+    }
+    fn advance_lane(&mut self, cx: &mut Cx<'_>, lane: usize) {
+        let c = &self.state.channels[lane];
+        if !c.enabled() || self.state.control & ENABLE == 0 {
+            return;
+        }
+        // Routing rejects selector and address-high changes while this
+        // channel is enabled, so every beat in this pass uses the same port.
+        let connection = match self.connection(lane, c) {
+            Ok(connection) => connection.cloned(),
+            Err(error) => {
+                cx.unsupported(error);
+                return;
+            }
+        };
+        // A paced port changes its request on each transfer. Re-evaluate
+        // that request at every beat, in order, at the same guest tick.
+        while self.state.channels[lane].enabled() {
+            match Self::requested(&self.state.channels[lane], connection.as_ref()) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    cx.unsupported(error);
+                    break;
+                }
+            }
+            if let Err(e) = self.beat(cx, lane, connection.as_ref()) {
+                // Retire the failed channel without a normal completion.
+                self.state.channels[lane].control &= !(ENABLE | SOFTWARE);
+                self.state.channels[lane].started = false;
+                self.routing.lock().unwrap().enabled[lane] = false;
+                // Name the failed transfer: a bare bus error does not say which copy it was.
+                let c = &self.state.channels[lane];
+                let request = self.routing.lock().unwrap().requests[lane];
+                let e = format!(
+                    "{e}; lane={lane} request={request} control={:#x} source={:#x} destination={:#x} remaining={:#x}",
+                    c.control, c.source, c.destination, c.remaining
+                );
+                cx.unsupported(e);
+                break;
+            }
+            if connection.is_none() {
+                break;
+            }
+        }
     }
     fn offset(&self, address: u64, size: u8) -> Option<u64> {
         let offset = address.checked_sub(self.base)?;
@@ -597,43 +650,7 @@ impl Device for Pair {
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         for lane in 0..2 {
-            // A channel paced by a peripheral moves every beat it is ready
-            // for at this instant: the port updates its request inside each
-            // transfer, so the loop stops where separate service calls
-            // would, and serial clocks supply later beats. A software
-            // transfer moves one beat per service call.
-            let paced = matches!(
-                self.connection(lane, &self.state.channels[lane]),
-                Ok(Some(_))
-            );
-            loop {
-                match self.ready(lane, &self.state.channels[lane]) {
-                    Ok(true) => {}
-                    Ok(false) => break,
-                    Err(e) => {
-                        cx.unsupported(e);
-                        break;
-                    }
-                }
-                if let Err(e) = self.beat(cx, lane) {
-                    // Retire the failed channel without a normal completion.
-                    self.state.channels[lane].control &= !(ENABLE | SOFTWARE);
-                    self.state.channels[lane].started = false;
-                    self.routing.lock().unwrap().enabled[lane] = false;
-                    // Name the failed transfer: a bare bus error does not say which copy it was.
-                    let c = &self.state.channels[lane];
-                    let request = self.routing.lock().unwrap().requests[lane];
-                    let e = format!(
-                        "{e}; lane={lane} request={request} control={:#x} source={:#x} destination={:#x} remaining={:#x}",
-                        c.control, c.source, c.destination, c.remaining
-                    );
-                    cx.unsupported(e);
-                    break;
-                }
-                if !paced {
-                    break;
-                }
-            }
+            self.advance_lane(cx, lane);
             self.publish(cx, lane);
         }
         self.publish_fast_view();

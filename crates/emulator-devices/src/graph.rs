@@ -21,12 +21,20 @@ pub struct Mapping {
     pub base: u64,
     pub size: u64,
 }
+/// A named MMIO window that needs a hardware clock before it will answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ClockGate {
+    pub block: String,
+    pub mapping: Mapping,
+    pub stall: bool,
+}
 pub struct Node {
     pub mappings: Vec<Mapping>,
     pub device: Box<dyn Device>,
     pub native_dependencies: Vec<usize>,
     /// Device domain served by another bus, when the design assigns one.
     pub domain: Option<String>,
+    pub clock_gates: Vec<ClockGate>,
 }
 #[derive(Default)]
 pub struct DeviceGraph {
@@ -62,6 +70,7 @@ impl DeviceGraph {
             device,
             native_dependencies: vec![],
             domain: None,
+            clock_gates: vec![],
         });
         id
     }
@@ -100,6 +109,20 @@ impl DeviceGraph {
             })
             .ok_or_else(|| format!("no device at {address:#x}"))
     }
+    pub fn gate_mmio(&mut self, device: usize, gate: ClockGate) -> Result<(), String> {
+        let node = self.nodes.get_mut(device).ok_or("no clock-gated device")?;
+        if !node.mappings.contains(&gate.mapping)
+            || node
+                .clock_gates
+                .iter()
+                .any(|other| other.mapping == gate.mapping)
+        {
+            return Err(format!("invalid clock-gated window for {}", gate.block));
+        }
+        node.clock_gates.push(gate);
+        Ok(())
+    }
+
     pub fn depend_on(&mut self, device: usize, sources: Vec<usize>) -> Result<(), String> {
         if device >= self.nodes.len()
             || sources

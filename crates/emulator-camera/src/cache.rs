@@ -3,9 +3,8 @@
 //!
 //! The key is everything that decides what a boot reaches: the firmware
 //! update, the resolved run configuration, the start, the SD card's files and
-//! options, the execution policy, the engine and this builder's version. A
-//! saved boot lives in `<state>/boot-cache/<firmware>/v<format>-<version>-<start>-<policy>-<engine>-<key>.snapshot.zst`;
-//! saving one removes the other keys of the same slot.
+//! options, the execution policy, the engine, the CPU backend and this builder's
+//! version. Saving a boot replaces older keys in its own execution slot.
 //!
 //! The cache holds at most `FUJIMOD_BOOT_CACHE_MAX` bytes (1 GiB by default).
 //! Saving past the limit deletes the least recently used saves first. Opening
@@ -19,7 +18,7 @@ use crate::{
     CardContents, CardFile, Flash, Library, OpenError, Opened, Plan, Request, Stage, Start,
     StateDir,
 };
-use fujimod_catalog_configuration::RunEngine;
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator_boot as boot;
 use sha2::{Digest, Sha256};
@@ -70,7 +69,7 @@ fn prefix() -> String {
 /// One saved boot's place in the state directory.
 pub(crate) struct Key {
     directory: PathBuf,
-    /// Shared by every key of one firmware, start, policy and engine.
+    /// Shared by every key of one firmware, start, policy, engine and CPU backend.
     slot: String,
     file: String,
 }
@@ -84,7 +83,7 @@ impl Key {
             Start::Loader(_) => "loader".to_owned(),
         };
         let policy = request.policy.name();
-        let engine = engine_name(resolved);
+        let engine = execution_name(resolved);
         let slot = format!("{start}-{policy}-{engine}");
         let key = identity(request, plan)?;
         let file = format!("{}{slot}-{key}.snapshot.zst", prefix());
@@ -254,14 +253,18 @@ fn saved(directory: &Path) -> Vec<Save> {
 }
 
 /// The engine a boot runs, from the request's override or the configuration.
-fn engine_name(resolved: &ResolvedConfiguration) -> String {
-    match resolved
+fn execution_name(resolved: &ResolvedConfiguration) -> String {
+    let engine = match resolved
         .configuration
         .execution
         .map(|execution| execution.engine)
     {
         Some(engine) => name(engine),
         None => "none".into(),
+    };
+    match fujimod_emulator_boot::cpu_backend(resolved) {
+        RunCpuBackend::Unicorn => engine,
+        RunCpuBackend::Dynarmic => format!("dynarmic-{engine}"),
     }
 }
 
@@ -313,7 +316,7 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
         part(value.as_bytes());
     }
     part(request.policy.name().as_bytes());
-    part(engine_name(resolved).as_bytes());
+    part(execution_name(resolved).as_bytes());
     match &request.face_result_profile {
         Some(profile) => {
             part(b"face-result-profile");
@@ -425,6 +428,41 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boot_cache_slots_distinguish_cpu_backends() {
+        let state = StateDir::at("state");
+        let library = Library::without_directory().unwrap();
+        let mut request = Request::new("x70", crate::FirmwareChoice::Named("x70-110".into()));
+        let mut key = |backend| {
+            request.cpu_backend = Some(backend);
+            let plan = crate::plan(&library, &request).unwrap();
+            Key::new(&state, &request, &plan).unwrap()
+        };
+        let unicorn = key(RunCpuBackend::Unicorn);
+        let dynarmic = key(RunCpuBackend::Dynarmic);
+        assert_ne!(unicorn.path(), dynarmic.path());
+        assert!(!unicorn.supersedes(&dynarmic.file));
+        assert!(!dynarmic.supersedes(&unicorn.file));
+    }
+
+    #[test]
+    fn xp5_cache_key_uses_the_selected_companion_backend() {
+        let state = StateDir::at("state");
+        let library = Library::without_directory().unwrap();
+        let mut request = Request::new("xt5", crate::FirmwareChoice::Named("xt5-431".into()));
+        request.engine = Some(RunEngine::Unicorn);
+        let mut key = |backend| {
+            request.cpu_backend = backend;
+            let plan = crate::plan(&library, &request).unwrap();
+            let selected = fujimod_emulator_boot::cpu_backend(&plan.resolved);
+            (Key::new(&state, &request, &plan).unwrap(), selected)
+        };
+        let (default, backend) = key(None);
+        let (unicorn, explicit) = key(Some(RunCpuBackend::Unicorn));
+        assert_eq!(explicit, RunCpuBackend::Unicorn);
+        assert_eq!(default.path() == unicorn.path(), backend == explicit);
+    }
 
     fn directory(name: &str) -> PathBuf {
         let path =

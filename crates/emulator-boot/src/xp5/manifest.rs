@@ -544,6 +544,20 @@ mod tests {
                 sink,
                 "{firmware}"
             );
+            assert_eq!(
+                transmitter
+                    .options
+                    .get("clock_block")
+                    .and_then(toml::Value::as_str),
+                (firmware == "xh2s-730").then_some("hdmi-transmitter")
+            );
+            assert_eq!(
+                transmitter
+                    .options
+                    .get("clock_stall")
+                    .and_then(toml::Value::as_bool),
+                (firmware == "xh2s-730").then_some(true)
+            );
             assert!(
                 windows
                     .iter()

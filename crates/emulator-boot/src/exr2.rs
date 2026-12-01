@@ -7,8 +7,11 @@
 //! stay in catalog data; no identity or device value is chosen here.
 
 use fujimod_catalog::ResolvedSelection;
+use fujimod_catalog::profiles::{BodyBoard, Radiometry};
+use fujimod_catalog::reference::PartModel;
 use fujimod_catalog_configuration::{Exr2RunScene, RunVirtualCard};
 use fujimod_catalog_resolution::ResolvedConfiguration;
+use fujimod_catalog_run_inputs::{RunFaceResultProfile, RunSensorFrameClock};
 use fujimod_emulator_exr2_plan::{BootEntry, Model, Plan};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -27,11 +30,15 @@ pub(super) fn available(resolved: &ResolvedConfiguration) -> bool {
     construction_board(resolved).is_some()
 }
 
-/// Build the closed EXR II plan the body's board exports.
+/// The scene input, and the asset of its initial exposure, of a connected sensor.
+pub(super) const SENSOR_FRAMES: &str = "capture_sensor";
+
+/// Build the closed EXR II plan the body's board exports, with the initial
+/// RGB exposure of its sensor scene input when the run connects the sensor.
 pub(super) fn assemble(
     resolved: &ResolvedConfiguration,
     scene_input: &Exr2RunScene,
-) -> Result<(Plan, Value, Value), String> {
+) -> Result<(Plan, Value, Value, Option<Vec<u8>>), String> {
     let configuration = &resolved.configuration;
     let selection = &resolved.reference;
     let preset = configuration.preset.as_ref();
@@ -103,6 +110,11 @@ pub(super) fn assemble(
             "model": model,
         }));
     }
+    for node in &mut nodes {
+        if node["model"]["kind"] == "contact-cam" {
+            node["model"]["options"] = contact_cam(selection, board)?;
+        }
+    }
     // A run that declares a virtual card replaces any clock-only node with the
     // card host. The host owns the SDHCI clock and reset windows.
     if let Some(card) = virtual_card {
@@ -133,11 +145,24 @@ pub(super) fn assemble(
         }
     }
 
+    if let Some(profile) =
+        preset.and_then(|preset| preset.factory_options.face_result_profile.as_ref())
+    {
+        declare_face_results(&mut nodes, profile);
+    }
     let browser = configuration.browser_camera.is_some();
-    if browser {
+    let sensor_clock = preset.and_then(|preset| preset.factory_options.sensor_frame_clock.as_ref());
+    let initial_rgb = match sensor_clock {
+        Some(clock) => Some(connect_sensor(selection, board, clock, &mut nodes)?),
+        None => None,
+    };
+    if browser || initial_rgb.is_some() {
         wires.insert("sensor_exposure".into(), json!("exposure"));
         wires.insert("sensor_frame_period".into(), json!("frame-period"));
         wires.insert("sensor_statistics_grid".into(), json!("image-grid"));
+    }
+    if initial_rgb.is_some() {
+        wires.insert("lens_aperture".into(), json!("aperture"));
     }
     let plan_value = json!({
         "schema": 1,
@@ -154,7 +179,235 @@ pub(super) fn assemble(
     if virtual_card.is_some() {
         scene_value["files"] = json!({"virtual_card_files": {}});
     }
-    Ok((plan, plan_value, scene_value))
+    if initial_rgb.is_some() {
+        scene_value["sensors"] = json!({SENSOR_FRAMES: {
+            "width": 1, "height": 1, "pixels": "rgb24", "asset": SENSOR_FRAMES}});
+    }
+    Ok((plan, plan_value, scene_value, initial_rgb))
+}
+
+/// Connect the body's declared sensor to the construction's image input and
+/// live view: an xtrans16 exposure model fed by the scene's sensor input, with
+/// its frame clock, statistics grid and shutter outputs wired. Every value is
+/// the board's declared imaging facts. Returns the sensor's initial exposure.
+fn connect_sensor(
+    selection: &ResolvedSelection,
+    board: &BodyBoard,
+    clock: &RunSensorFrameClock,
+    nodes: &mut [Value],
+) -> Result<Vec<u8>, String> {
+    let body = &selection.body.id;
+    let imaging = board.imaging.as_ref();
+    let capture = imaging
+        .and_then(|imaging| imaging.sensor_capture.as_ref())
+        .ok_or_else(|| format!("body {body} declares no sensor capture geometry"))?;
+    let color = imaging
+        .and_then(|imaging| imaging.capture_color.as_ref())
+        .ok_or_else(|| format!("body {body} declares no capture color"))?;
+    let radiometry = color
+        .radiometry
+        .as_ref()
+        .ok_or_else(|| format!("body {body} capture color declares no radiometry"))?;
+    // The command-window preview field is a fact of the attached sensor part.
+    let preview_field = selection
+        .body
+        .sensor
+        .as_ref()
+        .and_then(|sensor| {
+            selection
+                .parts
+                .iter()
+                .find(|part| part.id == sensor.part_id)
+        })
+        .and_then(|part| match &part.model {
+            PartModel::ImageSensor { radiometry, .. } => radiometry.as_ref(),
+            _ => None,
+        })
+        .and_then(|radiometry| radiometry.preview_field);
+    let input = node_named(nodes, "image-input", body)?;
+    let input_name = input["name"].clone();
+    let model = &mut input["model"];
+    if let RunSensorFrameClock::Sensor = clock {
+        model["options"]["clock"]
+            .as_object_mut()
+            .ok_or_else(|| {
+                format!("body {body} image input has no phase clock for a sensor clock")
+            })?
+            .insert("source".into(), json!({"kind": "sensor"}));
+    }
+    model["options"]["sensor_period_ticks"] = json!(capture.period_ticks);
+    model["options"]["raw_dma_ticks"] = json!(capture.dma_ticks);
+    model["shutter_output"] = json!(radiometry.shutter_output);
+    model["frame_period"] = json!("sensor_frame_period");
+    model["statistics_grid"] = json!("sensor_statistics_grid");
+    model["sensor"] = json!({
+        "frames": SENSOR_FRAMES,
+        "options": {
+            "width": capture.width,
+            "height": capture.height,
+            "image_area": color.sensor_image_area,
+            "cfa": color.sensor_cfa,
+            "black": color.black,
+            "full_scale": color.full_scale,
+            "reference_white": color.reference_white,
+        },
+        "controls": {
+            "kind": "xtrans16",
+            "options": {
+                "pixel_clock_hz": radiometry.pixel_clock_hz,
+                "mode_change_frames": radiometry.mode_change_frames,
+                "synced_modes": radiometry.synced_modes,
+                "preview_field": preview_field,
+                "shutter": radiometry.shutter,
+                "curtains": radiometry.curtains,
+                "rolling_references": radiometry.rolling_references,
+            },
+            "calibration": calibration(color.full_scale, &color.reference_white, &color.sensor_cfa,
+                                       radiometry, false),
+            "exposure": "sensor_exposure",
+            "aperture": "lens_aperture",
+            "projection": radiometry.projection,
+            "frame_clock": {
+                "output": "sensor_frame_period",
+                "ticks_per_second": radiometry.ticks_per_second,
+            },
+        },
+    });
+    let parameters = node_named(nodes, "parameters", body)?["model"]["bank"].clone();
+    let live = node_named(nodes, "external-frames", body)?;
+    let dependencies = live["dependencies"]
+        .as_array_mut()
+        .ok_or_else(|| format!("body {body} live view declares no dependencies"))?;
+    if !dependencies.contains(&input_name) {
+        dependencies.push(input_name);
+    }
+    let live = &mut live["model"];
+    live["sensor_clock"] = json!(SENSOR_FRAMES);
+    live["frame_period"] = Value::Null;
+    live["radiometric"] = json!({
+        "frames": SENSOR_FRAMES,
+        "exposure": "sensor_exposure",
+        "aperture": "lens_aperture",
+        "parameters": parameters,
+        "calibration": calibration(color.full_scale, &color.reference_white, &color.sensor_cfa,
+                                   radiometry, true),
+        "projection": radiometry.projection,
+    });
+    for node in nodes.iter_mut() {
+        if node["model"]["kind"] == "statistics" {
+            node["model"]["grid"] = json!("sensor_statistics_grid");
+        }
+    }
+    color
+        .initial_rgb
+        .iter()
+        .map(|value| {
+            u8::try_from(*value).map_err(|_| format!("body {body} initial RGB exceeds a byte"))
+        })
+        .collect()
+}
+
+/// The travel, pads and reset position of the body's one attached contact cam.
+fn contact_cam(selection: &ResolvedSelection, board: &BodyBoard) -> Result<Value, String> {
+    let body = &selection.body.id;
+    let ids = board
+        .attachments
+        .as_ref()
+        .and_then(|attachments| attachments.contact_cams.as_deref())
+        .unwrap_or_default();
+    let [id] = ids else {
+        return Err(format!(
+            "body {body} constructs a contact cam but attaches {} cams",
+            ids.len()
+        ));
+    };
+    let part = selection
+        .parts
+        .iter()
+        .find(|part| &part.id == id)
+        .ok_or_else(|| format!("body {body} contact cam {id} is not a selected part"))?;
+    let PartModel::ContactCam {
+        run_drive,
+        hold_drives,
+        release_drives,
+        positions,
+        latch_overrun_ticks,
+        release_ticks,
+    } = &part.model
+    else {
+        return Err(format!("part {id} is not a contact cam"));
+    };
+    let attachment = part
+        .attachment
+        .as_ref()
+        .ok_or_else(|| format!("contact cam {id} declares no attachment"))?;
+    Ok(json!({
+        "drive": attachment.drive_pins,
+        "contacts": attachment.contact_pins,
+        "run_drive": run_drive,
+        "hold_drives": hold_drives,
+        "release_drives": release_drives,
+        "positions": positions,
+        "initial_run_ticks": attachment.initial_position,
+        "latch_overrun_ticks": latch_overrun_ticks,
+        "release_ticks": release_ticks,
+    }))
+}
+
+/// Answer the body's face detector with the run's declared external results.
+/// A configuration-mode detector completes its own ordered requests with empty
+/// results; any other declared result replaces the detector bank. A
+/// construction that models no face detector has no request to answer.
+fn declare_face_results(nodes: &mut [Value], profile: &RunFaceResultProfile) {
+    let Some(node) = nodes
+        .iter_mut()
+        .find(|node| node["model"]["kind"] == "face-detector")
+    else {
+        return;
+    };
+    let model = &mut node["model"];
+    if *profile == RunFaceResultProfile::Empty && model["options"]["mode"] == "configuration" {
+        model["options"]["results"] = json!(profile);
+    } else {
+        *model = json!({"kind": "face-results", "profile": profile, "routes": model["routes"]});
+    }
+}
+
+/// The one construction node of a model kind.
+fn node_named<'a>(nodes: &'a mut [Value], kind: &str, body: &str) -> Result<&'a mut Value, String> {
+    let mut matching = nodes
+        .iter_mut()
+        .filter(|node| node["model"]["kind"] == kind);
+    match (matching.next(), matching.next()) {
+        (Some(node), None) => Ok(node),
+        _ => Err(format!(
+            "body {body} construction needs exactly one {kind} node"
+        )),
+    }
+}
+
+/// The radiometric calibration of the still readout or, when the body
+/// declares one, the separately calibrated live-view path.
+fn calibration(
+    full_scale: u64,
+    reference_white: &[u64],
+    cfa: &[u64],
+    radiometry: &Radiometry,
+    live: bool,
+) -> Value {
+    let (reference_white, saturation) = match radiometry.live_view.as_ref().filter(|_| live) {
+        Some(live) => (live.reference_white.as_slice(), live.saturation_lux_seconds),
+        None => (reference_white, radiometry.saturation_lux_seconds),
+    };
+    let weights: Vec<usize> = (0..3)
+        .map(|color| cfa.iter().filter(|&&c| c == color).count())
+        .collect();
+    json!({
+        "full_scale": full_scale,
+        "reference_white": reference_white,
+        "saturation_lux_seconds": saturation,
+        "color_sample_weights": weights,
+    })
 }
 
 /// The SDHC card host with its virtual card, wired through the body's slot.

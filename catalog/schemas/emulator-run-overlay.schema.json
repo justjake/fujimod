@@ -378,6 +378,17 @@
           ],
           "description": "Declared USB PHY programming-port state."
         },
+        "xp4_still_develop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4StillDevelop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 still develop from the sensor."
+        },
         "xp4_storage_dma_audio": {
           "anyOf": [
             {
@@ -3630,6 +3641,54 @@
       ],
       "type": "object"
     },
+    "ResetXp4StillDevelop": {
+      "additionalProperties": false,
+      "description": "The XP4 still develop from the sensor: a full-height sensor RAW DMA\nframe is the still picture, written from the host scene, and RECC\ndevelops its bands from the picture it recorded through the colour pages\nthe firmware programs (film simulations among them). Read by the board\noptions `imaging_still_scene` and the RECC and RESZ `still_engines` rows,\nonly when the host selects the modelled still data path\n(`XT5_STILL_PATH=real`).",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "file_site": {
+          "description": "X-Trans site (line, sample) of the first sample of a RAW the firmware\nreads back from a RAF file (RAW CONVERSION); absent, such bands refuse.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "min_lines": {
+          "description": "Fewest lines a sensor RAW DMA frame has to be a still picture;\nshorter frames (live-view strips) keep the plain read-out.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "optical_black": {
+          "description": "Optical black margin of the still read-out: samples on the left,\nlines at the top.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "optical_black",
+        "min_lines"
+      ],
+      "type": "object"
+    },
     "ResetXp4StorageDmaAudio": {
       "additionalProperties": false,
       "description": "Storage DMA channels of the XP4 that carry sound: a peripheral FIFO side\nthat moves at the far end's pace, linked descriptor lists, and the\nchannel interrupt at the end of a list only. Read by the board option\n`storage_dma_audio`, with the processor's `cpu-tick` clock as its tick\nrate.",
@@ -3901,7 +3960,7 @@
       "type": "string"
     },
     "RunCpuBackend": {
-      "description": "Execution backend for Cortex-A7 and Cortex-M4 processors.",
+      "description": "Execution backend for Cortex-A7, Cortex-R5F, and Cortex-M4 processors.",
       "enum": [
         "unicorn",
         "dynarmic"
@@ -4135,7 +4194,7 @@
               "type": "null"
             }
           ],
-          "description": "CPU backend for Cortex-A7 and Cortex-M4 processors. Absence selects Unicorn."
+          "description": "CPU backend override for Cortex-A7, Cortex-R5F, and Cortex-M4 processors."
         },
         "display_frame_ticks": {
           "description": "Selected display frame ticks. Absence preserves the base selection.",

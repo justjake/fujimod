@@ -851,16 +851,82 @@ impl Catalog {
                 "run_ticks": decoder.number("run_ticks")?}),
             );
         }
+        // A declared still develop, on the modelled still data path only: the
+        // full-height sensor frame is the scene, RECC develops it through the
+        // firmware's colour pages and RESZ scales the result.
+        let declared = &self.board["xp4_still_develop"];
+        let develop = declared.is_object() && fujimod_emulator_imaging::frame::still_path_real();
+        if develop {
+            out.insert(
+                "imaging_still_scene".into(),
+                json!({"optical_black": declared["optical_black"],
+                "min_lines": declared["min_lines"]}),
+            );
+        }
         let engines = self
             .with_device("still_engine")
             .into_iter()
             .map(|b| {
-                Ok(
-                    json!({"engine": b.field("engine")?, "base": b.base(), "irq": b.interrupt(None),
-                "run_ticks": b.number("run_ticks")?}),
-                )
+                let engine = b.field("engine")?;
+                let mut row = json!({"engine": engine, "base": b.base(), "irq": b.interrupt(None),
+                "run_ticks": b.number("run_ticks")?});
+                if develop && engine.as_str() == Some("recc") {
+                    if declared["file_site"].is_array() {
+                        row["file_raw_site"] = declared["file_site"].clone();
+                    }
+                    for flag in [
+                        "raw_from_sensor",
+                        "firmware_color",
+                        "firmware_chroma_matrix",
+                        "firmware_luma_bands",
+                        "firmware_lut",
+                        "firmware_tone_gain",
+                        "firmware_shared_stage",
+                        "firmware_absolute_gains",
+                        "firmware_lens_shading",
+                        "firmware_hue_window",
+                    ] {
+                        row[flag] = json!(true);
+                    }
+                }
+                if develop && engine.as_str() == Some("resz") {
+                    row["compute"] = json!(true);
+                    row["lens_distortion"] = json!(true);
+                }
+                Ok(row)
             })
             .collect::<Result<Vec<_>, String>>()?;
+        // A developing RECC owns the shared stage's page (RECC + 0x8000) and
+        // the 3D lookup table's pages (RECC + 0xe000..+0x17000), which are
+        // otherwise plain register storage.
+        if let Some(recc) = engines
+            .iter()
+            .find(|e| develop && e["engine"] == "recc")
+            .and_then(|e| e["base"].as_u64())
+            && let Some(banks) = out.get_mut("register_banks").and_then(Value::as_array_mut)
+        {
+            // The shared stage's page (RECC + 0x8000) and the table pages.
+            for (lo, hi) in [
+                (recc + 0x8000, recc + 0x9000),
+                (recc + 0xe000, recc + 0x17000),
+            ] {
+                let mut kept = Vec::new();
+                for bank in banks.drain(..) {
+                    let (a, b) = (bank[0].as_u64().unwrap_or(0), bank[1].as_u64().unwrap_or(0));
+                    if hi <= a || b <= lo {
+                        kept.push(bank);
+                        continue;
+                    }
+                    if a < lo {
+                        kept.push(json!([a, lo]));
+                    }
+                    if hi < b {
+                        kept.push(json!([hi, b]));
+                    }
+                }
+                *banks = kept;
+            }
+        }
         out.insert("still_engines".into(), json!(engines));
         let dsp = required("dsp")?;
         out.insert(

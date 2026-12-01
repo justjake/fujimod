@@ -8,6 +8,7 @@ use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::xp5::panel_clocks::Clocks;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_framebuffer::raster::{self, PixelOrder};
+pub use fujimod_framebuffer_xp5::ConvertedOsd;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -20,7 +21,7 @@ struct State {
     phase: usize,
     deadline: Option<u64>,
     frames: u64,
-    last_rgba: Vec<u8>,
+    last_rgba: Arc<[u8]>,
 }
 #[derive(Debug)]
 struct Timing {
@@ -39,6 +40,8 @@ pub struct Config {
     pub period_ns: Option<u64>,
     /// Diagnostic transport overrides; converter transport is the default.
     pub raw_formats: [Option<PixelOrder>; 4],
+    /// Color order and alpha representation of converter publications.
+    pub converted_osd: ConvertedOsd,
 }
 struct DisplayFastView {
     regs: Vec<u32>,
@@ -51,6 +54,7 @@ pub struct Display {
     period_ns: Option<u64>,
     clocks: Clocks,
     formats: [Option<PixelOrder>; 4],
+    converted_osd: ConvertedOsd,
     needs_publication: bool,
     blank: Option<(u32, u32)>,
     input: Option<(u32, u32, Vec<raster::Snapshot>)>,
@@ -82,11 +86,12 @@ impl Display {
                 phase: 0,
                 deadline: None,
                 frames: 0,
-                last_rgba: Vec::new(),
+                last_rgba: Arc::default(),
             },
             fast_view,
             period_ns: config.period_ns,
             formats: config.raw_formats,
+            converted_osd: config.converted_osd,
             clocks,
             needs_publication: true,
             blank: None,
@@ -170,6 +175,7 @@ impl Display {
     fn scanout(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
         let decoder = fujimod_framebuffer_xp5::Decoder {
             bank: self.bank,
+            converted_osd: self.converted_osd,
             regs: &self.state.regs,
             formats: self.formats.map(|p| {
                 p.map_or(
@@ -228,14 +234,14 @@ impl Display {
             raster::composite_snapshot(p, width, height, &mut rgba)?;
         }
         self.input = Some((width, height, captured));
-        let changed = rgba != self.state.last_rgba;
+        let changed = rgba.as_slice() != self.state.last_rgba.as_ref();
         if changed {
             self.state.frames = self
                 .state
                 .frames
                 .checked_add(1)
                 .ok_or("scanout sequence overflow")?;
-            self.state.last_rgba = rgba.clone();
+            self.state.last_rgba = rgba.into();
         } else if !self.needs_publication {
             if blank {
                 self.blank = Some((width, height));
@@ -247,7 +253,7 @@ impl Display {
             sequence: self.state.frames,
             width,
             height,
-            rgba,
+            rgba: self.state.last_rgba.clone(),
         })?;
         self.needs_publication = false;
         if changed {
@@ -656,6 +662,7 @@ mod tests {
             Config {
                 period_ns: Some(30_000_000),
                 raw_formats: [Some(PixelOrder::Bgra), None, None, None],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -790,8 +797,8 @@ mod tests {
             assert_eq!(h.frames.len(), 1);
             assert_eq!(h.logs, [format!("display bank{bank} frame1 2x2")]);
             assert_eq!(
-                h.frames[0].rgba,
-                [
+                h.frames[0].rgba.as_ref(),
+                &[
                     255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255
                 ]
             );
@@ -856,7 +863,10 @@ mod tests {
             (h.frames[0].output, h.frames[0].width, h.frames[0].height),
             (1, 2, 2)
         );
-        assert_eq!(h.frames[0].rgba, [0, 0, 0, 255].repeat(4));
+        assert_eq!(
+            h.frames[0].rgba.as_ref(),
+            [0, 0, 0, 255].repeat(4).as_slice()
+        );
         let blank_sequence = h.frames[0].sequence;
 
         // The preconfigured 2x2 OSD uses synthetic pixels from the host's RAM.
@@ -869,8 +879,8 @@ mod tests {
         assert_eq!(h.frames[1].sequence, blank_sequence + 1);
         assert_eq!(h.frames[1].output, 1);
         assert_eq!(
-            h.frames[1].rgba,
-            [
+            h.frames[1].rgba.as_ref(),
+            &[
                 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
             ]
         );
@@ -910,8 +920,8 @@ mod tests {
         due(&mut d, &mut h);
         due(&mut d, &mut h);
         assert_eq!(
-            h.frames[0].rgba,
-            [
+            h.frames[0].rgba.as_ref(),
+            &[
                 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255
             ]
         );
@@ -978,7 +988,7 @@ mod tests {
         h.ram[80..112].copy_from_slice(&header);
         d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
         assert_eq!(h.frames.len(), 2);
-        assert_eq!(h.frames[1].rgba, [255; 16]);
+        assert_eq!(h.frames[1].rgba.as_ref(), &[255; 16]);
         assert_eq!(h.frames[1].sequence, 2);
         h.ram[108] = 1;
         assert!(d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).is_err());
