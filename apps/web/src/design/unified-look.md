@@ -12,8 +12,9 @@ they differ, the choice below takes the better of the two.
   between black lines, a lighter plate on the focused row. The playback
   screens are redrawn with these plates.
 - **BLACK**: flat, pure black, hairline dividers. The playback demo's Fuji
-  dark. It also serves where high contrast is wanted, with a thicker focus
-  ring; there is no separate high contrast theme.
+  dark.
+- **HIGH CONTRAST**: BLACK with a ring added on whatever has the focus, a
+  plain text menu row included.
 - **GLASS**: one definition, from the two prototypes' Glass themes.
 
 No theme is named after the stock menus.
@@ -78,7 +79,7 @@ keyboard, number pad and QR code.
 
 ## Order of work
 
-1. The three themes and the typeface in the design library.
+1. The four themes and the typeface in the design library.
 2. The shared parts, built once in the design library.
 3. Each screen of both prototypes moves onto the shared parts.
 4. The flow between playback and the editor.
