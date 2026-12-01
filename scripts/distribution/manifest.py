@@ -50,7 +50,11 @@ def main() -> None:
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.commit):
         parser.error("expected a full Git commit SHA")
-    manifest = {"schema": 1, "commit": args.commit, "assets": package_assets(args.directory)}
+    manifest = {
+        "schema": 1,
+        "commit": args.commit,
+        "assets": package_assets(args.directory),
+    }
     print(json.dumps(manifest, indent=2))
 
 
