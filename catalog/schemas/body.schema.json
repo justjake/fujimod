@@ -17176,10 +17176,9 @@
           "description": "Declared basis.",
           "type": "string"
         },
-        "h265": {
-          "default": false,
-          "description": "The firmware encodes H.265 (the unit answers with stand-in H.265 NAL\nunits); otherwise it answers the queue messages and encodes nothing.",
-          "type": "boolean"
+        "encoder": {
+          "$ref": "#/$defs/ResetXp4VideoEncoder",
+          "description": "The codec of the recording the unit stands in for. The firmware takes\na header buffer of any other codec as a fault and stops, so this must\nmatch the movie format the run selects (the stock default is H.264)."
         },
         "irq": {
           "description": "Interrupt line of the unit.",
@@ -17205,9 +17204,25 @@
         "base",
         "irq",
         "ticks",
-        "queues"
+        "queues",
+        "encoder"
       ],
       "type": "object"
+    },
+    "ResetXp4VideoEncoder": {
+      "description": "The codec whose NAL units the stand-in video unit returns.",
+      "oneOf": [
+        {
+          "const": "h264",
+          "description": "Flat grey H.264 pictures of a stand-in size.",
+          "type": "string"
+        },
+        {
+          "const": "h265",
+          "description": "Fixed stand-in H.265 NAL units (not a decodable stream).",
+          "type": "string"
+        }
+      ]
     },
     "ResetZoneStatistics": {
       "additionalProperties": false,

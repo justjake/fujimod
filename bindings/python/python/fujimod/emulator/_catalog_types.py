@@ -6217,10 +6217,13 @@ class ResetXp4StorageDmaLinked(TypedDict, total=False):
 class ResetXp4Video(TypedDict, total=False):
     base: Required[int]
     basis: Required[str]
-    h265: NotRequired[bool]
+    encoder: Required[ResetXp4VideoEncoder]
     irq: Required[int]
     queues: Required[int]
     ticks: Required[int]
+
+
+type ResetXp4VideoEncoder = Literal["h264", "h265"]
 
 
 class ResetZoneStatistics(TypedDict, total=False):
