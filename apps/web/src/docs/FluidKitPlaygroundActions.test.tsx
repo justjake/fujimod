@@ -1,0 +1,170 @@
+import { render } from '@solidjs/web';
+import { createSignal, flush } from 'solid-js';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { FluidKitPlaygroundActions } from './FluidKitPlaygroundActions';
+
+let dispose: (() => void) | undefined;
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  vi.useRealTimers();
+  document.body.replaceChildren();
+});
+
+test('runs the rail steps in upstream order through the Focal touch input bridge', async () => {
+  const host = document.createElement('div');
+  const frame = document.createElement('iframe');
+  document.body.append(host, frame);
+  const status = frame.contentDocument!.createElement('div');
+  status.id = 'status';
+  status.dataset.state = 'ready';
+  frame.contentDocument!.body.append(status);
+  const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {});
+  dispose = render(
+    () => (
+      <FluidKitPlaygroundActions
+        caseId="drag-snap"
+        steps={['Middle', 'Right', 'Left']}
+        speed={1}
+        frame={() => frame}
+      />
+    ),
+    host,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const next = host.querySelector<HTMLButtonElement>('button[aria-label="Step: Middle"]')!;
+  next.click();
+  flush();
+  expect(postMessage.mock.calls.map(([message]) => message)).toEqual([
+    { type: 'focal-preview-touch', phase: 1, x: 220, y: 110 },
+    { type: 'focal-preview-touch', phase: 3, x: 220, y: 110 },
+  ]);
+  expect(host.querySelector('button[aria-label="Step: Right"]')).not.toBeNull();
+
+  host.querySelector<HTMLButtonElement>('button[aria-label="Step: Right"]')!.click();
+  flush();
+  host.querySelector<HTMLButtonElement>('button[aria-label="Step: Left"]')!.click();
+  expect(postMessage.mock.calls.slice(2).map(([message]) => message)).toEqual([
+    { type: 'focal-preview-touch', phase: 1, x: 356, y: 110 },
+    { type: 'focal-preview-touch', phase: 3, x: 356, y: 110 },
+    { type: 'focal-preview-touch', phase: 1, x: 84, y: 110 },
+    { type: 'focal-preview-touch', phase: 3, x: 84, y: 110 },
+  ]);
+});
+
+test('waits for the loaded iframe status to report Wasm ready', async () => {
+  const host = document.createElement('div');
+  const frame = document.createElement('iframe');
+  document.body.append(host, frame);
+  const status = frame.contentDocument!.createElement('div');
+  status.id = 'status';
+  frame.contentDocument!.body.append(status);
+  dispose = render(
+    () => (
+      <FluidKitPlaygroundActions
+        caseId="drag-snap"
+        steps={['Middle', 'Right', 'Left']}
+        speed={1}
+        frame={() => frame}
+      />
+    ),
+    host,
+  );
+
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const next = host.querySelector<HTMLButtonElement>('button[aria-label="Step: Middle"]')!;
+  expect(next.disabled).toBe(true);
+  status.dataset.state = 'ready';
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(next.disabled).toBe(false);
+});
+
+test('updates labels and targets when reactive case props change', async () => {
+  const host = document.createElement('div');
+  const frame = document.createElement('iframe');
+  document.body.append(host, frame);
+  const status = frame.contentDocument!.createElement('div');
+  status.id = 'status';
+  status.dataset.state = 'ready';
+  frame.contentDocument!.body.append(status);
+  const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {});
+  const [caseId, setCaseId] = createSignal('drag-snap');
+  const [steps, setSteps] = createSignal<readonly string[]>(['Middle', 'Right', 'Left']);
+  dispose = render(
+    () => (
+      <FluidKitPlaygroundActions caseId={caseId()} steps={steps()} speed={1} frame={() => frame} />
+    ),
+    host,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  host.querySelector<HTMLButtonElement>('button[aria-label="Step: Middle"]')!.click();
+  flush();
+  expect(host.querySelector('button[aria-label="Step: Right"]')).not.toBeNull();
+  setCaseId('blur-scroll');
+  setSteps(['Scroll down', 'Scroll up']);
+  flush();
+  expect(host.querySelector('button[aria-label="Step: Scroll down"]')).not.toBeNull();
+  host.querySelector<HTMLButtonElement>('button[aria-label="Step: Scroll down"]')!.click();
+  expect(postMessage.mock.calls.slice(2).map(([message]) => message)).toEqual([
+    { type: 'focal-preview-touch', phase: 1, x: 155, y: 303 },
+    { type: 'focal-preview-touch', phase: 3, x: 155, y: 303 },
+  ]);
+});
+
+test('hides step controls when a case has no verified native driver', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <FluidKitPlaygroundActions
+        caseId="drag-bounds"
+        steps={[]}
+        speed={1}
+        frame={() => undefined}
+      />
+    ),
+    host,
+  );
+
+  expect(host.textContent).toBe('');
+});
+
+test('Auto starts with the current step and can be stopped', async () => {
+  const host = document.createElement('div');
+  const frame = document.createElement('iframe');
+  document.body.append(host, frame);
+  const status = frame.contentDocument!.createElement('div');
+  status.id = 'status';
+  status.dataset.state = 'ready';
+  frame.contentDocument!.body.append(status);
+  const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {});
+  dispose = render(
+    () => (
+      <FluidKitPlaygroundActions
+        caseId="drag-snap"
+        steps={['Middle', 'Right', 'Left']}
+        speed={0.25}
+        frame={() => frame}
+      />
+    ),
+    host,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  vi.useFakeTimers();
+
+  const auto = host.querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!;
+  auto.click();
+  flush();
+  expect(postMessage).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('button[aria-pressed="true"]')).not.toBeNull();
+  vi.advanceTimersByTime(5600);
+  flush();
+  expect(postMessage).toHaveBeenCalledTimes(4);
+  host.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!.click();
+  flush();
+  vi.advanceTimersByTime(5600);
+  expect(postMessage).toHaveBeenCalledTimes(4);
+});

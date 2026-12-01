@@ -3,6 +3,7 @@ import { getRequestEvent } from '@solidjs/web';
 import { SiteFrame } from '../ui/SiteFrame';
 import { DocsLayout } from './DocsLayout';
 import FocalUIPreview, { FocalPreviewFrame } from './FocalUIPreview';
+import { FluidKitPlaygroundActions } from './FluidKitPlaygroundActions';
 import { Markdown } from './Markdown';
 import { focalComponents } from './sdk-data';
 import {
@@ -188,6 +189,7 @@ function Playground() {
   const [revision, reset] = createSignal(1);
   const current = createMemo(() => CASES.find((item) => item.id === selected()) ?? CASES[0]);
   const example = createMemo(() => previewsByCase.get(current().id));
+  let frame: HTMLIFrameElement | undefined;
   const groups = createMemo(() => {
     const search = query().trim().toLowerCase();
     return PACKAGES.map(([pkg, title]) => ({
@@ -298,6 +300,16 @@ function Playground() {
                     )}
                   </For>
                 </div>
+                <Show when={revision()} keyed>
+                  {(_revision) => (
+                    <FluidKitPlaygroundActions
+                      caseId={current().id}
+                      steps={current().steps}
+                      speed={speed()}
+                      frame={() => frame}
+                    />
+                  )}
+                </Show>
                 <button class="fluid-kit-reset" type="button" onClick={() => reset((n) => n + 1)}>
                   Reset
                 </button>
@@ -309,7 +321,14 @@ function Playground() {
                 {(preview) => (
                   <Show when={revision()} keyed>
                     {(_revision) => (
-                      <FocalUIPreview preview={preview()} title={current().title} speed={speed()} />
+                      <FocalUIPreview
+                        preview={preview()}
+                        title={current().title}
+                        speed={speed()}
+                        onFrame={(element) => {
+                          frame = element;
+                        }}
+                      />
                     )}
                   </Show>
                 )}
