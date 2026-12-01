@@ -4324,6 +4324,67 @@ mod tests {
     }
 
     #[test]
+    fn mprofile_store_guard_keeps_cached_pages_on_the_hook_path() {
+        unsafe fn count_store(_: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
+            let count = unsafe { &*data.cast::<Cell<u64>>() };
+            count.set(count.get() + 1);
+        }
+        let cpu = Core::new(Model::CortexM4).unwrap();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        let data = Backing::aligned_zeros(0x1000, 0x1000).unwrap();
+        unsafe {
+            cpu.map_physical(
+                0x3000,
+                0xa000,
+                0x1000,
+                3,
+                NonNull::new(data.as_ptr()).unwrap(),
+            )
+            .unwrap();
+        }
+        // str r1, [r0]; b 0x1000
+        cpu.write_memory(0x1000, &[0x01, 0x60, 0xfd, 0xe7]).unwrap();
+        let stores = Cell::new(0u64);
+        unsafe {
+            cpu.install_hook(Hook::Memory {
+                callback: count_store,
+                data: (&stores as *const Cell<u64>).cast_mut().cast(),
+                read: false,
+                write: true,
+                range: HookRange::All,
+            })
+            .unwrap();
+        }
+        let domain = exclusive::Shared::default();
+        let peer = domain.lock().unwrap().register(64).unwrap();
+        assert!(cpu.gate_store_hooks(Some(domain.clone())).unwrap());
+        // A peer's live reservation raises the guard. Stores through a cached
+        // writable page must still reach the hook.
+        domain.lock().unwrap().load(peer, 0xa800, 4);
+        cpu.set_reg(0, 0x3000);
+        for value in 1..4u32 {
+            cpu.set_reg(1, value);
+            cpu.shared
+                .install_inline_page(0x3000, data.as_ptr(), Access::Write);
+            let before = stores.get();
+            cpu.run_mprofile_batch(
+                Run {
+                    begin: 0x1001,
+                    until: None,
+                    watchdog_us: 0,
+                    instructions: Some(8),
+                },
+                &mut |_| Ok(MProfileAction::Execute),
+            )
+            .unwrap();
+            assert!(stores.get() > before);
+            let mut stored = [0; 4];
+            cpu.read_memory(0x3000, &mut stored).unwrap();
+            assert_eq!(u32::from_le_bytes(stored), value);
+        }
+    }
+
+    #[test]
     #[cfg(target_arch = "aarch64")]
     fn mprofile_inline_shared_stores_respect_new_physical_watches() {
         let cpu = Core::new(Model::CortexM4).unwrap();
