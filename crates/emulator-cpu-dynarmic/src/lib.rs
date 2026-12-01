@@ -2226,6 +2226,16 @@ impl Core {
         // asynchronous aborts (CPSR.A), as Unicorn's Cortex-A7 does.
         let abort_mask = if model == Model::CortexA7 { 0x100 } else { 0 };
         unsafe { ffi::dynarmic_set_cpsr(inst, 0xd3 | abort_mask | (u32::from(thumb_only) << 5)) };
+        if model == Model::CortexA7 {
+            // Cortex-A7 MPCore TRM DDI0464F Table 4-3: ACTLR and CPACR
+            // reset to zero when the FPU and Advanced SIMD are implemented.
+            // Set both explicitly because Dynarmic's construction defaults
+            // otherwise enable SMP and CP10/CP11 access.
+            unsafe {
+                ffi::dynarmic_set_cp15(inst, 0, 1, 0, 1, 0); // ACTLR.
+                ffi::dynarmic_set_cp15(inst, 0, 1, 0, 2, 0); // CPACR.
+            }
+        }
         if profile.is_some_and(|config| config.high_vectors) {
             unsafe { ffi::dynarmic_set_cp15(inst, 0, 1, 0, 0, 1 << 13) };
         }
@@ -5842,9 +5852,19 @@ mod tests {
     }
 
     #[test]
-    fn translated_vfp_arithmetic_tracks_enable_and_privilege() {
+    fn a7_reset_cpacr_permissions_control_vfp_access() {
         let cpu = Core::new(Model::CortexA7).unwrap();
         cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        let actlr = arm::Coprocessor {
+            cp: 15,
+            crn: 1,
+            crm: 0,
+            opc1: 0,
+            opc2: 1,
+            secure: 0,
+            wide: false,
+        };
+        assert_eq!(cpu.coprocessor(actlr, None).unwrap(), 0);
         // Supervisor-only access to CP10 and CP11.
         let cpacr = arm::Coprocessor {
             cp: 15,
@@ -5855,7 +5875,7 @@ mod tests {
             secure: 0,
             wide: false,
         };
-        cpu.coprocessor(cpacr, Some(0x0050_0000)).unwrap();
+        assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
         cpu.set_cpsr(0xd3).unwrap();
         cpu.set_fpexc(1 << 30).unwrap();
         for (index, word) in [
@@ -5884,6 +5904,12 @@ mod tests {
                 instructions: Some(count),
             })
         };
+        assert!(matches!(
+            run(0x1000, 1),
+            Err(ExecutionError::InvalidInstruction(_))
+        ));
+        cpu.coprocessor(cpacr, Some(0x0050_0000)).unwrap();
+        assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0x0050_0000);
         run(0x1000, 5).unwrap();
         assert_eq!(
             unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) },
@@ -5912,6 +5938,12 @@ mod tests {
             unsafe { ffi::dynarmic_get_reg(cpu.inst, 2) },
             13.0f32.to_bits()
         );
+        cpu.coprocessor(cpacr, Some(0)).unwrap();
+        assert_eq!(cpu.coprocessor(cpacr, None).unwrap(), 0);
+        assert!(matches!(
+            run(0x1008, 3),
+            Err(ExecutionError::InvalidInstruction(_))
+        ));
 
         #[cfg(target_arch = "aarch64")]
         {
