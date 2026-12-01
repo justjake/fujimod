@@ -262,7 +262,6 @@ struct DynarmicInstance {
     std::unique_ptr<Jit> jit;
     DynarmicExitReason exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
     std::atomic<bool> stop_requested{false};
-    bool vfp_enabled = false;
     bool loop_acceleration = true;
     // Sorted A32 addresses whose entry the host observes: native blocks end
     // before them and exit there, so the host steps each one with its hooks.
@@ -539,7 +538,6 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
             static_cast<std::uint32_t>(pc))) {
         kind = 0;
     }
-    if (kind == 8) kind = instance->vfp_enabled ? 1 : 0;
     if (kind == 9 || kind == 10 || kind == 11) {
         // This affects dispatch only. The runtime proof checks the current
         // instruction bytes again before advancing the loop.
@@ -742,8 +740,7 @@ void dynarmic_destroy(DynarmicInstance* inst) {
     }
 }
 
-void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value, bool vfp_enabled) {
-    inst->vfp_enabled = vfp_enabled;
+void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value) {
     inst->jit->SetTranslationContext(value);
 }
 

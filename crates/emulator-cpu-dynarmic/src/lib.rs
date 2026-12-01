@@ -125,7 +125,9 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
         return 0;
     }
     if body & 0x0f00_0e10 == 0x0e00_0a00 {
-        return 8; // VFP data processing, gated by the translation context.
+        // VFP data processing. The host step checks FPEXC and the CPACR
+        // privilege, so a translation never depends on whether VFP is on.
+        return 0;
     }
     if body & 0x0fff_0fff == 0x010f_0000 && (body >> 12) & 15 != 15 {
         return 1;
@@ -495,7 +497,6 @@ struct CoreShared {
 struct TranslationContext {
     control: ffi::DynarmicMemoryControl,
     protection_regions: Option<rprofile::Regions>,
-    vfp_enabled: bool,
 }
 
 fn contains(range: HookRange, address: u64) -> bool {
@@ -972,13 +973,12 @@ impl CoreShared {
         unsafe { ffi::dynarmic_clear_cache(self.inst.get()) };
     }
 
-    fn flush_changed_code(&self, read_context: bool, fpexc: u32) {
+    fn flush_changed_code(&self, read_context: bool) {
         let mut recycle_contexts = false;
         if read_context {
             let mut control = self.read_memory_control();
             // A native batch ends before an instruction can change memory permissions.
             self.batch_memory_control.set(Some(control));
-            let vfp_enabled = fpexc != 0 && status::vfp_permitted(control.cpacr, control.cpsr);
             control.cpacr = 0;
             // Key the native translations by the inputs the short-descriptor
             // walker uses. Guest reads still see unmodified CP15 registers.
@@ -1012,18 +1012,11 @@ impl CoreShared {
                     .as_ref()
                     .filter(|_| control.sctlr & 1 != 0)
                     .map(|profile| profile.mpu.borrow().region_registers()),
-                vfp_enabled,
             };
-            let previous = self.mmu_context.replace(Some(context));
-            if previous != Some(context) {
-                // VFP access keys the translated code only. The guest's lazy
-                // VFP switches leave every page translation as it was.
-                if previous.is_none_or(|previous| {
-                    previous.control != context.control
-                        || previous.protection_regions != context.protection_regions
-                }) {
-                    self.clear_inline_pages();
-                }
+            // VFP access is not part of the context: the guest's lazy VFP
+            // switches keep both the translated code and the inline pages.
+            if self.mmu_context.replace(Some(context)) != Some(context) {
+                self.clear_inline_pages();
                 self.control_flushes.set(self.control_flushes.get() + 1);
                 let position = {
                     let mut contexts = self.contexts.borrow_mut();
@@ -1042,9 +1035,7 @@ impl CoreShared {
                             });
                     position as u32
                 };
-                unsafe {
-                    ffi::dynarmic_set_translation_context(self.inst.get(), position, vfp_enabled)
-                };
+                unsafe { ffi::dynarmic_set_translation_context(self.inst.get(), position) };
             }
         }
         let mut words = BTreeSet::new();
@@ -3358,7 +3349,7 @@ impl Cpu for Core {
                 break ffi::DynarmicExitReason::Timeout;
             }
             self.shared
-                .flush_changed_code(std::mem::take(&mut check_context), self.fpexc.get());
+                .flush_changed_code(std::mem::take(&mut check_context));
             if std::mem::take(&mut check_irq) && self.irq.get() && armv7a::enter_irq(self)? {
                 self.shared.clear_reservation()?;
                 let mut entries = self.exception_entries.get();
@@ -6523,7 +6514,7 @@ mod tests {
         let flushes = cpu.shared.control_flushes.get();
         cpu.set_fpexc(1 << 30).unwrap();
         run(0x1004, 2);
-        assert_eq!(cpu.shared.control_flushes.get(), flushes + 1);
+        assert_eq!(cpu.shared.control_flushes.get(), flushes);
         assert_eq!(cpu.shared.inline_page(0x3000), inline);
         // Leaving the privileged mode changes page permissions.
         cpu.set_cpsr(0xd0).unwrap();
