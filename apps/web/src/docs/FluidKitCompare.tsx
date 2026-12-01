@@ -3,6 +3,7 @@ import { getRequestEvent } from '@solidjs/web';
 import { SiteFrame } from '../ui/SiteFrame';
 import { DocsLayout } from './DocsLayout';
 import FocalUIPreview, { FocalPreviewFrame } from './FocalUIPreview';
+import { FluidKitIssueReport } from './FluidKitIssueReport';
 import { FluidKitPlaygroundActions } from './FluidKitPlaygroundActions';
 import { Markdown } from './Markdown';
 import { focalComponents } from './sdk-data';
@@ -190,6 +191,7 @@ function Playground() {
   const current = createMemo(() => CASES.find((item) => item.id === selected()) ?? CASES[0]);
   const example = createMemo(() => previewsByCase.get(current().id));
   let frame: HTMLIFrameElement | undefined;
+  let exampleControls: HTMLDivElement | undefined;
   const groups = createMemo(() => {
     const search = query().trim().toLowerCase();
     return PACKAGES.map(([pkg, title]) => ({
@@ -276,7 +278,12 @@ function Playground() {
                 )}
               </p>
               <p>{current().expect}</p>
-              <div class="fluid-kit-example-controls">
+              <div
+                class="fluid-kit-example-controls"
+                ref={(element) => {
+                  exampleControls = element;
+                }}
+              >
                 <div class="fluid-kit-speed" role="group" aria-label="Speed">
                   <For each={PLAYGROUND_SPEEDS}>
                     {(option) => (
@@ -313,6 +320,21 @@ function Playground() {
                 <button class="fluid-kit-reset" type="button" onClick={() => reset((n) => n + 1)}>
                   Reset
                 </button>
+                <FluidKitIssueReport
+                  caseMeta={current()}
+                  packageTitle={
+                    PACKAGES.find(([pkg]) => pkg === current().pkg)?.[1] ?? current().pkg
+                  }
+                  component={item.component}
+                  preview={previewFor(item.component, item.preview)}
+                  speed={speed()}
+                  nextStep={() =>
+                    exampleControls
+                      ?.querySelector<HTMLButtonElement>('button[aria-label^="Step:"]')
+                      ?.textContent?.trim()
+                  }
+                  frame={() => exampleControls?.parentElement?.querySelector('iframe') ?? undefined}
+                />
               </div>
               <Show
                 when={previewFor(item.component, item.preview)}
