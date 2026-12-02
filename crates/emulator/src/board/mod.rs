@@ -1221,7 +1221,7 @@ impl Board {
             // They need architectural exits and entry accounting, while a
             // mid-slice device deadline can only shorten an ordered run.
             let windowed_a64 = parallel_window_ticks.is_some()
-                && board.cpus[core].model() == Model::ArmV8A
+                && matches!(board.cpus[core].model(), Model::ArmV8A | Model::CortexA7)
                 && features.architectural_exits
                 && features.instruction_progress;
             let observes_every = !windowed_a64 && observes_every_instruction(&*board.cpus[core]);
@@ -1931,8 +1931,10 @@ impl Board {
                 let local = is_m4
                     && physical < mprofile::window::END
                     && physical.saturating_add(bytes as u64) > mprofile::window::BASE;
-                let interrupts = cpu.model() == fujimod_emulator_cpu::Model::ArmV8A
-                    && self.window_services.maps_gic(core, physical, bytes);
+                let interrupts = matches!(
+                    cpu.model(),
+                    fujimod_emulator_cpu::Model::ArmV8A | fujimod_emulator_cpu::Model::CortexA7
+                ) && self.window_services.maps_gic(core, physical, bytes);
                 (local || interrupts || !routes.is_empty()).then(|| {
                     std::sync::Arc::new(parallel_bus::Port {
                         routes,
@@ -2894,10 +2896,12 @@ impl Board {
         let features = cpu.features();
         let mut s = self.state.borrow_mut();
         let active = self.poll_loops.get()
-            && cpu.model() == fujimod_emulator_cpu::Model::ArmV8A
+            && matches!(
+                cpu.model(),
+                fujimod_emulator_cpu::Model::ArmV8A | fujimod_emulator_cpu::Model::CortexA7
+            )
             && features.instruction_progress
             && features.tighten_instruction_limit
-            && s.execution_policy == ExecutionPolicy::Exact
             && s.parallel.is_none()
             && s.entry_points[core].is_empty()
             && !s.memory.watching_writes()
@@ -3301,7 +3305,7 @@ impl Drop for Board {
         // The board exclusively owns processors; bindings hold only Weak
         // handles. CPUs drop before their still-valid callback contexts.
         for witness in std::mem::take(&mut self.watch_hooks) {
-            if let Some(hook) = witness.hook {
+            if let Some(hook) = witness.hook.take() {
                 let _ = self.cpus[witness.core(&self.watches)].remove_hook(hook);
             }
         }
@@ -4971,27 +4975,54 @@ impl State {
             registers: None,
             proven: last.and_then(|p| p.proven),
         };
+        let max_round = match cpu.model() {
+            fujimod_emulator_cpu::Model::ArmV8A => fujimod_emulator_cpu::a64_round::LONGEST_ROUND,
+            fujimod_emulator_cpu::Model::CortexA7 => fujimod_emulator_cpu::a32_round::LONGEST_ROUND,
+            _ => 0,
+        };
         if let Some(last) = last
             && poll.stable
             && last.value == value
             && self.pins[core] == (false, false)
             && let Some(steps) = instructions.checked_sub(last.instructions)
-            && (2..=fujimod_emulator_cpu::a64_round::LONGEST_ROUND).contains(&steps)
+            && (2..=max_round).contains(&steps)
         {
-            let mut registers = [0; 33];
-            for (index, slot) in registers.iter_mut().enumerate() {
-                *slot = scalar(
-                    cpu,
-                    match index {
-                        0..=30 => Register::X(index as u8),
-                        31 => Register::Sp,
-                        _ => Register::Pstate,
-                    },
-                )?;
-            }
+            let (registers, link, is_a32) = match cpu.model() {
+                fujimod_emulator_cpu::Model::ArmV8A => {
+                    let mut regs = [0; 33];
+                    for (index, slot) in regs.iter_mut().enumerate() {
+                        *slot = scalar(
+                            cpu,
+                            match index {
+                                0..=30 => Register::X(index as u8),
+                                31 => Register::Sp,
+                                _ => Register::Pstate,
+                            },
+                        )?;
+                    }
+                    (poll_loops::PollRegisters::A64(regs), regs[30], false)
+                }
+                fujimod_emulator_cpu::Model::CortexA7 => {
+                    let cpsr = scalar(cpu, fujimod_emulator_cpu::arm::CPSR)?;
+                    if cpsr & 0x20 != 0 {
+                        // Thumb poll rounds are not proven here.
+                        self.polls.last[core] = Some(poll);
+                        return Ok(());
+                    }
+                    let mut regs = [0; 16];
+                    for (index, slot) in regs.iter_mut().enumerate() {
+                        *slot = if index < 15 {
+                            scalar(cpu, fujimod_emulator_cpu::arm::CORE[index])?
+                        } else {
+                            cpsr
+                        };
+                    }
+                    (poll_loops::PollRegisters::A32(regs), regs[14], true)
+                }
+                _ => unreachable!(),
+            };
             poll.registers = Some(registers);
             if last.registers == Some(registers) {
-                let link = registers[30];
                 let pure = match poll.proven {
                     Some((length, at, pure)) if length == steps && at == link => pure,
                     _ => {
@@ -5001,9 +5032,15 @@ impl State {
                                 .ok()
                                 .map(|()| u32::from_le_bytes(word))
                         };
-                        let pure = fujimod_emulator_cpu::a64_round::round_is_pure(
-                            &mut read, pc, steps, link,
-                        );
+                        let pure = if is_a32 {
+                            fujimod_emulator_cpu::a32_round::round_is_pure(
+                                &mut read, pc, steps, link,
+                            )
+                        } else {
+                            fujimod_emulator_cpu::a64_round::round_is_pure(
+                                &mut read, pc, steps, link,
+                            )
+                        };
                         poll.proven = Some((steps, link, pure));
                         if !pure {
                             self.polls.refused[core] += 1;
@@ -6415,6 +6452,7 @@ unsafe fn project_device_read(
                 .and_then(|validity| validity.countdown_expiry),
             source: read.device | if domain { DOMAIN_SOURCE } else { 0 },
             account: account_projected_reads,
+            generation: None,
         }),
     })
 }

@@ -177,9 +177,12 @@ impl Core {
                 Ok(Step::Retired { boundary: false })
             }
             Mapped::Status(word) => {
+                // Thumb keeps checking interrupts and the context after every
+                // status operation (`boundary: true` below).
                 let target = self
                     .status_operation(word, next)
-                    .map_err(|error| format!("{error} (Thumb {pair:#010x} at {pc:#010x})"))?;
+                    .map_err(|error| format!("{error} (Thumb {pair:#010x} at {pc:#010x})"))?
+                    .map(|outcome| outcome.next);
                 let Some(target) = target else {
                     return Ok(Step::Jit { boundary: true });
                 };
@@ -210,6 +213,7 @@ impl Core {
                 if let Some(target) = self
                     .status_operation(word, next)
                     .map_err(|error| format!("{error} (Thumb {pair:#010x} at {pc:#010x})"))?
+                    .map(|outcome| outcome.next)
                 {
                     self.retire_thumb(target, true);
                     return Ok(Step::Retired { boundary: true });

@@ -24,7 +24,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 #[path = "rprofile/worker/durable.rs"]
 mod durable;
 
@@ -67,6 +66,7 @@ pub struct CpuWorker {
     domain_anchor: Cell<Option<DomainAnchor>>,
     reports_worker_writes: bool,
     external_instruction_grants: bool,
+    supports_projected_device_reads: bool,
     instruction_grant_hint: Option<NonZeroU64>,
     run_exit: Option<Arc<RunExitSignal>>,
     board_exclusives: bool,
@@ -94,6 +94,8 @@ pub struct CpuWorker {
     stopped_pstate: Cell<Option<u64>>,
     stopped_scr_el3: Cell<Option<u64>>,
     loop_window: Cell<Option<bool>>,
+    sole_window_processor: Cell<Option<bool>>,
+    device_read_anchor: Cell<Option<Option<DeviceReadAnchor>>>,
     next_clock: Cell<Option<Clock>>,
     pending_callback: RefCell<
         Option<(
@@ -245,8 +247,20 @@ pub fn spawn_external_window_aprofile(
     + Send
     + 'static,
 ) -> Result<CpuWorker, String> {
+    spawn_external_window_aprofile_for_model(Model::ArmV8A, memory, create)
+}
+
+/// Start a windowed A-profile backend for a specific model on a dedicated worker thread.
+pub fn spawn_external_window_aprofile_for_model(
+    model: Model,
+    memory: SharedMemory,
+    create: impl FnOnce(Arc<InterruptPins>, Arc<AtomicU32>) -> Result<Box<dyn Cpu>, String>
+    + Send
+    + 'static,
+) -> Result<CpuWorker, String> {
     spawn_engine(
         EngineConfig::ExternalAprofile {
+            model,
             create: Box::new(create),
             pins: Arc::default(),
         },
@@ -260,6 +274,7 @@ type AprofileBackend =
 
 enum EngineConfig {
     ExternalAprofile {
+        model: Model,
         create: Box<AprofileBackend>,
         pins: Arc<InterruptPins>,
     },
@@ -339,6 +354,7 @@ struct Ready {
     domain_response: Receiver<DomainResponse>,
     reports_worker_writes: bool,
     instruction_grants: bool,
+    supports_projected_device_reads: bool,
     instruction_grant_hint: Option<NonZeroU64>,
     run_exit: Option<Arc<RunExitSignal>>,
     identity: Identity,
@@ -357,7 +373,8 @@ fn spawn_engine(
         EngineConfig::Rprofile(_) => Model::CortexR5F,
         #[cfg(test)]
         EngineConfig::Armv7a => Model::CortexA7,
-        EngineConfig::Aprofile { .. } | EngineConfig::ExternalAprofile { .. } => Model::ArmV8A,
+        EngineConfig::Aprofile { .. } => Model::ArmV8A,
+        EngineConfig::ExternalAprofile { model, .. } => *model,
         EngineConfig::Mprofile { .. } | EngineConfig::MprofileBackend(_) => Model::CortexM4,
     };
     let owner_accounting = matches!(
@@ -438,6 +455,7 @@ fn spawn_engine(
                 domain_anchor: Cell::new(None),
                 reports_worker_writes: ready.reports_worker_writes,
                 external_instruction_grants: ready.instruction_grants,
+                supports_projected_device_reads: ready.supports_projected_device_reads,
                 instruction_grant_hint: ready.instruction_grant_hint,
                 run_exit: ready.run_exit,
                 board_exclusives,
@@ -465,6 +483,8 @@ fn spawn_engine(
                 stopped_pstate: Cell::new(None),
                 stopped_scr_el3: Cell::new(None),
                 loop_window: Cell::new(Some(false)),
+                sole_window_processor: Cell::new(None),
+                device_read_anchor: Cell::new(None),
                 next_clock: Cell::new(None),
                 pending_callback: RefCell::new(None),
                 run_result: RefCell::new(None),
@@ -716,6 +736,14 @@ enum Operation {
     StopOnEl3Transitions,
     ExitCounters,
     GateStoreHooks(Option<exclusive::Shared>),
+    SetArmv7aAffinity(u32),
+    SetArmv7aConfigurationBase(u32, u64),
+    SetArmv7aOwnerExclusives(bool),
+    SetArmv7aExclusiveContext(exclusive::Shared, exclusive::Owner),
+    SelectArmv7aAffinityPolicy(ExecutionPolicy),
+    SetWindowSoleProcessor(bool),
+    SetDeviceReadAnchor(Option<DeviceReadAnchor>),
+    ExceptionEntries,
     #[cfg(test)]
     CallbackContexts,
 }
@@ -906,7 +934,15 @@ impl Operation {
             | Self::Restart
             | Self::StopOnEl3Transitions
             | Self::ExitCounters
-            | Self::GateStoreHooks(_) => return None,
+            | Self::GateStoreHooks(_)
+            | Self::SetArmv7aAffinity(_)
+            | Self::SetArmv7aConfigurationBase(_, _)
+            | Self::SetArmv7aOwnerExclusives(_)
+            | Self::SetArmv7aExclusiveContext(_, _)
+            | Self::SelectArmv7aAffinityPolicy(_)
+            | Self::SetWindowSoleProcessor(_)
+            | Self::SetDeviceReadAnchor(_)
+            | Self::ExceptionEntries => return None,
             #[cfg(test)]
             Self::CallbackContexts => return None,
         })
@@ -948,6 +984,7 @@ enum Value {
     Snapshot(u64),
     Identity(u32),
     Counters(Vec<(&'static str, u64)>),
+    ExceptionEntries(Option<armv7a::Entries>),
 }
 
 struct CallbackContext {
@@ -987,25 +1024,8 @@ struct WorkerLoop {
     local_store_observer: Cell<bool>,
 }
 
-fn receive_command(commands: &Receiver<Message>, after_window: bool) -> Option<Message> {
-    if after_window {
-        // The next dispatch can arrive shortly after this worker publishes
-        // its stop. Use a bounded poll before blocking on the channel.
-        let until = Instant::now() + Duration::from_micros(32);
-        loop {
-            for _ in 0..32 {
-                match commands.try_recv() {
-                    Ok(message) => return Some(message),
-                    Err(mpsc::TryRecvError::Disconnected) => return None,
-                    Err(mpsc::TryRecvError::Empty) => std::hint::spin_loop(),
-                }
-            }
-            if Instant::now() >= until {
-                break;
-            }
-        }
-    }
-    commands.recv().ok()
+fn receive_command(commands: &Receiver<Message>, _after_window: bool) -> Option<Message> {
+    handoff_recv(commands).ok()
 }
 fn read_scalar(cpu: &dyn Cpu, register: Register) -> Option<u64> {
     let mut bytes = [0; 8];
@@ -1286,11 +1306,7 @@ impl WorkerLoop {
 
     fn receive_command(&self) -> Result<Message, mpsc::RecvError> {
         let commands = self.commands.borrow();
-        if self.domain.borrow().is_some() {
-            handoff_recv(&commands)
-        } else {
-            commands.recv()
-        }
+        handoff_recv(&commands)
     }
     fn callback_context(&self, callback: usize) -> *mut std::ffi::c_void {
         let mut contexts = self.callback_contexts.borrow_mut();
@@ -1513,6 +1529,16 @@ unsafe fn callback_context(data: *mut std::ffi::c_void) -> &'static CallbackCont
 unsafe fn callback_loop(data: *mut std::ffi::c_void) -> &'static WorkerLoop {
     unsafe { &*callback_context(data).loop_state }
 }
+unsafe fn project_shared_read(
+    offset: u64,
+    size: u32,
+    at: u64,
+    data: *mut std::ffi::c_void,
+) -> Option<fujimod_emulator_cpu::ProjectedDeviceRead> {
+    let context = unsafe { callback_context(data) };
+    let shared = context.shared_mmio.as_ref()?;
+    shared.project_read(at, offset, size)
+}
 unsafe fn mmio_read(offset: u64, size: u32, data: *mut std::ffi::c_void) -> u64 {
     let context = unsafe { callback_context(data) };
     let worker = unsafe { callback_loop(data) };
@@ -1689,10 +1715,16 @@ fn serve(
     });
     let engine = (|| -> Result<Engine, String> {
         let config = match config {
-            EngineConfig::ExternalAprofile { create, pins } => {
+            EngineConfig::ExternalAprofile {
+                model: expected_model,
+                create,
+                pins,
+            } => {
                 let cpu = create(pins, context.pause_requested.clone())?;
-                if cpu.model() != Model::ArmV8A {
-                    return Err("A-profile worker requires an A64 backend".into());
+                if cpu.model() != expected_model
+                    || !matches!(expected_model, Model::ArmV8A | Model::CortexA7)
+                {
+                    return Err("A-profile worker model mismatch".into());
                 }
                 return Ok(Engine::External(cpu));
             }
@@ -1780,6 +1812,7 @@ fn serve(
             domain_response,
             reports_worker_writes: cpu.reports_exclusive_writes(),
             instruction_grants: cpu.supports_instruction_grants(),
+            supports_projected_device_reads: cpu.supports_projected_device_reads(),
             instruction_grant_hint: cpu.instruction_grant_hint(),
             run_exit: cpu.run_exit_signal(),
             identity: cpu.identity(),
@@ -1876,7 +1909,7 @@ fn serve(
                 let progress = local_progress.or_else(|| context.progress(&engine));
                 let pc = read_scalar(cpu, Register::Pc);
                 let pstate = read_scalar(cpu, Register::Pstate);
-                let scr_el3 = windowed_aprofile
+                let scr_el3 = (windowed_aprofile && model == Model::ArmV8A)
                     .then(|| read_scalar(cpu, SCR_EL3))
                     .flatten();
                 let _ = events.send(Event::RunComplete {
@@ -2070,8 +2103,29 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
                         {
                             cpu.map_mmio_shared(address, bytes, callbacks, fast_reads, shared)?;
                         }
+                        (Engine::External(cpu), Some(_))
+                            if cpu.supports_projected_device_reads() =>
+                        {
+                            cpu.map_mmio_projected(
+                                address,
+                                bytes,
+                                callbacks,
+                                fast_reads,
+                                project_shared_read,
+                            )?;
+                        }
                         _ => cpu.map_mmio_fast(address, bytes, callbacks, fast_reads)?,
                     }
+                } else if matches!(engine, Engine::External(cpu) if cpu.supports_projected_device_reads())
+                    && shared_mmio.is_some()
+                {
+                    cpu.map_mmio_projected(
+                        address,
+                        bytes,
+                        callbacks,
+                        Vec::new(),
+                        project_shared_read,
+                    )?;
                 } else {
                     cpu.map_mmio(address, bytes, callbacks)?;
                 }
@@ -2315,17 +2369,42 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             context.local_store_observer.set(local && gated);
             Value::U64(gated.into())
         }
+        Operation::SetArmv7aAffinity(mpidr) => {
+            cpu.set_armv7a_affinity(mpidr)?;
+            Value::Unit
+        }
+        Operation::SetArmv7aConfigurationBase(cbar, cycles_per_tick) => {
+            cpu.set_armv7a_configuration_base(cbar, cycles_per_tick)?;
+            Value::Unit
+        }
+        Operation::SetArmv7aOwnerExclusives(on) => {
+            cpu.set_armv7a_owner_exclusives(on)?;
+            Value::Unit
+        }
+        Operation::SetArmv7aExclusiveContext(monitors, owner) => {
+            cpu.set_armv7a_exclusive_context(monitors, owner);
+            Value::Unit
+        }
+        Operation::SelectArmv7aAffinityPolicy(policy) => {
+            cpu.select_armv7a_affinity_policy(policy)?;
+            Value::Unit
+        }
+        Operation::SetWindowSoleProcessor(sole) => {
+            cpu.set_window_sole_processor(sole);
+            Value::Unit
+        }
+        Operation::SetDeviceReadAnchor(anchor) => {
+            cpu.set_device_read_anchor(anchor);
+            Value::Unit
+        }
+        Operation::ExceptionEntries => Value::ExceptionEntries(cpu.exception_entries()),
     };
     Ok(result)
 }
 
 impl CpuWorker {
     fn receive_reply<T>(&self, response: &Receiver<T>) -> Result<T, mpsc::RecvError> {
-        if self.domain_adopted.get() {
-            handoff_recv(response)
-        } else {
-            response.recv()
-        }
+        handoff_recv(response)
     }
 
     fn accounting_accessible(&self) -> bool {
@@ -2539,7 +2618,7 @@ impl CpuWorker {
         self.stopped_pc.set(None);
         self.stopped_pstate.set(None);
         self.stopped_scr_el3.set(None);
-        if !self.external_mprofile {
+        if !self.external_mprofile && !self.external_aprofile {
             self.loop_window.set(None);
         }
         self.pending_callback.borrow_mut().take();
@@ -2644,7 +2723,7 @@ impl CpuWorker {
                 self.stopped_pc.set(pc);
                 self.stopped_pstate.set(pstate);
                 self.stopped_scr_el3.set(scr_el3);
-                if !self.external_mprofile {
+                if !self.external_mprofile && !self.external_aprofile {
                     self.loop_window.set(Some(false));
                 }
                 *self.run_result.borrow_mut() = Some(result.clone());
@@ -2798,10 +2877,48 @@ impl Cpu for CpuWorker {
             return Err("Unicorn CPU worker returned an unexpected store-hook gate".into());
         };
         let active = gated != 0;
-        if self.external_mprofile {
+        if self.external_mprofile || self.external_aprofile {
             *self.external_store_gate.borrow_mut() = Some((domain, active));
         }
         Ok(active)
+    }
+    fn exception_entries(&self) -> Option<armv7a::Entries> {
+        match self.rpc(Operation::ExceptionEntries).ok()? {
+            Value::ExceptionEntries(entries) => entries,
+            _ => None,
+        }
+    }
+    fn set_armv7a_affinity(&self, mpidr: u32) -> Result<(), String> {
+        self.unit(Operation::SetArmv7aAffinity(mpidr))
+    }
+    fn set_armv7a_configuration_base(&self, cbar: u32, cycles_per_tick: u64) -> Result<(), String> {
+        self.unit(Operation::SetArmv7aConfigurationBase(cbar, cycles_per_tick))
+    }
+    fn set_armv7a_owner_exclusives(&self, on: bool) -> Result<(), String> {
+        self.unit(Operation::SetArmv7aOwnerExclusives(on))
+    }
+    fn set_armv7a_exclusive_context(&self, monitors: exclusive::Shared, owner: exclusive::Owner) {
+        let _ = self.unit(Operation::SetArmv7aExclusiveContext(monitors, owner));
+    }
+    fn select_armv7a_affinity_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {
+        self.unit(Operation::SelectArmv7aAffinityPolicy(policy))
+    }
+    fn set_window_sole_processor(&self, sole: bool) {
+        if self.sole_window_processor.get() == Some(sole) {
+            return;
+        }
+        let _ = self.unit(Operation::SetWindowSoleProcessor(sole));
+        self.sole_window_processor.set(Some(sole));
+    }
+    fn supports_projected_device_reads(&self) -> bool {
+        self.supports_projected_device_reads
+    }
+    fn set_device_read_anchor(&self, anchor: Option<DeviceReadAnchor>) {
+        if matches!(self.device_read_anchor.get(), Some(None)) && anchor.is_none() {
+            return;
+        }
+        let _ = self.unit(Operation::SetDeviceReadAnchor(anchor));
+        self.device_read_anchor.set(Some(anchor));
     }
     fn model(&self) -> Model {
         self.model
@@ -2903,7 +3020,8 @@ impl Cpu for CpuWorker {
         let pc_width = if self.model == Model::ArmV8A { 8 } else { 4 };
         if matches!(register, Register::Pc | arm::PC)
             && out.len() >= pc_width
-            && (self.callback_depth.get() != 0
+            && (!self.running.get()
+                || self.callback_depth.get() != 0
                 || self.pending_callback.borrow().is_some()
                 || self.run_result.borrow().is_some())
             && let Some(pc) = self.stopped_pc.get()
@@ -2913,7 +3031,8 @@ impl Cpu for CpuWorker {
         }
         if matches!(register, Register::Pstate | arm::CPSR)
             && out.len() >= 4
-            && (self.callback_depth.get() != 0
+            && (!self.running.get()
+                || self.callback_depth.get() != 0
                 || self.pending_callback.borrow().is_some()
                 || self.run_result.borrow().is_some())
             && let Some(pstate) = self.stopped_pstate.get()
@@ -3332,6 +3451,9 @@ impl Cpu for CpuWorker {
         self.stopped_idle.get()
     }
     fn stop(&self) -> Result<(), String> {
+        if !self.running.get() && self.callback_depth.get() == 0 {
+            return Ok(());
+        }
         self.unit(Operation::Stop)
     }
     fn stop_before_instruction(&self) -> Result<(), String> {
@@ -3603,7 +3725,6 @@ impl Drop for CpuWorker {
 #[cfg(test)]
 mod architecture_tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     unsafe fn unexpected_read(_: u64, _: u32, _: *mut std::ffi::c_void) -> u64 {
         0xdead

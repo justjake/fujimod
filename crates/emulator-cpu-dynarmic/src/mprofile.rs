@@ -563,7 +563,7 @@ impl Core {
         if self.shared.thumb_observe_stores.replace(observe_stores) && !observe_stores {
             self.shared.clear_inline_pages();
         }
-        self.shared.before_run(!single_entry);
+        self.shared.before_run(!single_entry, false);
         let mut recheck = false;
         while remaining() != 0 {
             let pc = self.reg(15);

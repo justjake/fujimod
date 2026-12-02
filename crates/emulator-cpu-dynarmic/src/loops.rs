@@ -8,6 +8,7 @@ use fujimod_emulator_cpu::{
     loops::LoopMode,
 };
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::Ordering;
 
 const PROOF_CACHE_SLOTS: usize = 16;
 
@@ -245,6 +246,15 @@ impl Core {
         if (source | destination) as usize & (width - 1) != 0 {
             return None;
         }
+        if self.shared.parallel_ram.get() {
+            if self.shared.window_write_pages.borrow().is_none() {
+                return None;
+            }
+            self.shared.sync_code_watch_guard();
+            if self.shared.code_watch_guard.load(Ordering::Acquire) != 0 {
+                return None;
+            }
+        }
         let destination_address = destination;
         let source_page = self.shared.inline_page(source);
         let destination_page = self.shared.inline_page(destination);
@@ -290,6 +300,15 @@ impl Core {
         let address = proof.address(&before);
         if address & 3 != 0 {
             return None;
+        }
+        if self.shared.parallel_ram.get() {
+            if self.shared.window_write_pages.borrow().is_none() {
+                return None;
+            }
+            self.shared.sync_code_watch_guard();
+            if self.shared.code_watch_guard.load(Ordering::Acquire) != 0 {
+                return None;
+            }
         }
         let page = self.shared.inline_page(address);
         if page.is_null() || page.addr() & 1 != 0 {

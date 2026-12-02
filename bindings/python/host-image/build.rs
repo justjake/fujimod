@@ -5,11 +5,15 @@ fn main() {
 fn build_jpeg(wasm: bool) {
     let mut jpeg = cc::Build::new();
     jpeg.file("src/jpeg_scanlines.c").warnings(true).pic(true);
+    let msvc_libjpeg = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+        && std::path::Path::new(r"C:\libjpeg-turbo64\include\jpeglib.h").is_file();
     if wasm {
         jpeg.flag("-sMAIN_MODULE=2")
             .flag("-sUSE_LIBJPEG=1")
             .flag("-fwasm-exceptions")
             .flag("-sSUPPORT_LONGJMP=wasm");
+    } else if msvc_libjpeg {
+        jpeg.include(r"C:\libjpeg-turbo64\include");
     } else {
         for path in pkg_config::Config::new()
             .cargo_metadata(false)
@@ -40,6 +44,9 @@ fn build_jpeg(wasm: bool) {
                 .display()
         );
         println!("cargo:rustc-link-lib=static=jpeg");
+    } else if msvc_libjpeg {
+        println!(r"cargo:rustc-link-search=native=C:\libjpeg-turbo64\lib");
+        println!("cargo:rustc-link-lib=static=jpeg-static");
     } else {
         pkg_config::Config::new()
             .probe("libjpeg")

@@ -9,6 +9,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
+pub mod a32_round;
 pub mod a64_round;
 pub mod arm;
 pub mod arm64;
@@ -135,9 +136,28 @@ pub enum RunStatus {
 struct WakeupState {
     published: std::sync::atomic::AtomicU64,
     waiters: std::sync::atomic::AtomicUsize,
+    #[cfg(not(target_os = "windows"))]
     gate: Mutex<()>,
+    #[cfg(not(target_os = "windows"))]
     changed: Condvar,
 }
+#[cfg(target_os = "windows")]
+#[link(name = "winmm")]
+unsafe extern "system" {
+    fn timeBeginPeriod(period_ms: u32) -> u32;
+}
+#[cfg(target_os = "windows")]
+#[link(name = "synchronization")]
+unsafe extern "system" {
+    fn WaitOnAddress(
+        address: *const std::ffi::c_void,
+        compare_address: *const std::ffi::c_void,
+        address_size: usize,
+        dw_milliseconds: u32,
+    ) -> i32;
+    fn WakeByAddressAll(address: *const std::ffi::c_void);
+}
+
 /// How long a thread waiting for its peer's answer spins before it blocks.
 /// A blocked thread takes several microseconds to wake, as long as a whole
 /// turn of guest work; `FUJIMOD_HANDOFF_SPIN_US` sets the spin (0 blocks at
@@ -145,11 +165,16 @@ struct WakeupState {
 pub fn handoff_spin() -> std::time::Duration {
     static SPIN: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
     *SPIN.get_or_init(|| {
+        #[cfg(target_os = "windows")]
+        unsafe {
+            // Avoid Windows' default 15.6 ms timer tick on worker park/wake.
+            timeBeginPeriod(1);
+        }
         std::time::Duration::from_micros(
             std::env::var("FUJIMOD_HANDOFF_SPIN_US")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(50),
+                .unwrap_or(150),
         )
     })
 }
@@ -159,9 +184,18 @@ pub fn handoff_recv<T>(
 ) -> Result<T, std::sync::mpsc::RecvError> {
     let spin = handoff_spin();
     if !spin.is_zero() {
+        for _ in 0..64 {
+            match receiver.try_recv() {
+                Ok(value) => return Ok(value),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Err(std::sync::mpsc::RecvError);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => std::hint::spin_loop(),
+            }
+        }
         let started = std::time::Instant::now();
         loop {
-            for _ in 0..64 {
+            for _ in 0..256 {
                 match receiver.try_recv() {
                     Ok(value) => return Ok(value),
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -190,41 +224,74 @@ impl RunWakeup {
         // pairs sequentially consistent, it must see the publication if
         // the publisher saw no waiters.
         if self.0.waiters.load(Ordering::SeqCst) != 0 {
-            let _gate = self
-                .0
-                .gate
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.0.changed.notify_all();
+            #[cfg(target_os = "windows")]
+            unsafe {
+                WakeByAddressAll((&self.0.published as *const std::sync::atomic::AtomicU64).cast());
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _gate = self
+                    .0
+                    .gate
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.0.changed.notify_all();
+            }
         }
     }
     pub fn wait_for_change(&self, observed: u64) {
         let spin = handoff_spin();
         if !spin.is_zero() {
+            for _ in 0..64 {
+                if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
+                    return;
+                }
+                std::hint::spin_loop();
+            }
             let started = std::time::Instant::now();
             while started.elapsed() < spin {
-                for _ in 0..64 {
+                for _ in 0..256 {
                     if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
                         return;
                     }
                     std::hint::spin_loop();
                 }
             }
+        } else if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
+            return;
         }
-        let mut gate = self
-            .0
-            .gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.0.waiters.fetch_add(1, Ordering::SeqCst);
-        while self.0.published.load(Ordering::SeqCst) == observed {
-            gate = self
+        #[cfg(target_os = "windows")]
+        {
+            self.0.waiters.fetch_add(1, Ordering::SeqCst);
+            while self.0.published.load(Ordering::SeqCst) == observed {
+                unsafe {
+                    WaitOnAddress(
+                        (&self.0.published as *const std::sync::atomic::AtomicU64).cast(),
+                        (&observed as *const u64).cast(),
+                        std::mem::size_of::<u64>(),
+                        u32::MAX,
+                    );
+                }
+            }
+            self.0.waiters.fetch_sub(1, Ordering::SeqCst);
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let mut gate = self
                 .0
-                .changed
-                .wait(gate)
+                .gate
+                .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.0.waiters.fetch_add(1, Ordering::SeqCst);
+            while self.0.published.load(Ordering::SeqCst) == observed {
+                gate = self
+                    .0
+                    .changed
+                    .wait(gate)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+            self.0.waiters.fetch_sub(1, Ordering::SeqCst);
         }
-        self.0.waiters.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -426,6 +493,8 @@ pub struct ProjectedDeviceWindow {
     pub countdown_expiry: Option<u64>,
     pub source: usize,
     pub account: unsafe fn(usize, u64, *mut c_void),
+    /// Optional live device epoch word validated on every repeated/inline read.
+    pub generation: Option<(*const std::sync::atomic::AtomicU32, u32)>,
 }
 
 /// A side-effect-free device read at an exact guest tick. An optional window
@@ -622,6 +691,11 @@ pub trait SharedMmio: Send + Sync {
         value: Option<u64>,
     ) -> Option<Result<u64, String>> {
         self.access(tick, offset, size, value)
+    }
+
+    /// Optional side-effect-free read projection for worker-owned devices.
+    fn project_read(&self, _tick: u64, _offset: u64, _size: u32) -> Option<ProjectedDeviceRead> {
+        None
     }
 }
 
@@ -1132,6 +1206,9 @@ pub trait Cpu {
     /// Set the wired affinity for a backend that implements MPIDR reads.
     /// The board supplies these reads for backends that use its instruction observer.
     fn set_armv7a_affinity(&self, _mpidr: u32) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_armv7a_configuration_base(&self, _cbar: u32, _cycles_per_tick: u64) -> Result<(), String> {
         Ok(())
     }
     /// Exit before every ARM-state LDREX/STREX (all widths) and CLREX, so the

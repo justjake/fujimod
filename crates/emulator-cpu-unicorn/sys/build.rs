@@ -116,6 +116,8 @@ fn main() {
         panic!("the pinned Unicorn source submodule is not initialized");
     }
 
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let use_legacy_archive = target_env != "msvc";
     let mut config = cmake::Config::new(&source);
     config
         // A compiler-path change makes CMake discard its cache and rerun
@@ -123,13 +125,60 @@ fn main() {
         // architectures survive toolchain changes in a reused Cargo directory.
         .configure_arg("--fresh")
         .define("BUILD_SHARED_LIBS", "OFF")
-        .define("UNICORN_LEGACY_STATIC_ARCHIVE", "ON")
+        .define(
+            "UNICORN_LEGACY_STATIC_ARCHIVE",
+            if use_legacy_archive { "ON" } else { "OFF" },
+        )
         .define("UNICORN_ARCH", "arm;aarch64")
         .define("UNICORN_TCG_INTERPRETER", "OFF")
         .define("UNICORN_BUILD_TESTS", "OFF")
         .define("UNICORN_INSTALL", "OFF")
         .define("UNICORN_FUZZ", "OFF")
-        .build_target("unicorn_archive");
+        .build_target(if use_legacy_archive {
+            "unicorn_archive"
+        } else {
+            "unicorn"
+        });
+    if target_env == "msvc" {
+        let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        let shim = out_dir.join("msvc_atomic_shim.h");
+        std::fs::write(
+            &shim,
+            concat!(
+                "#ifdef _MSC_VER\n",
+                "#include <intrin.h>\n",
+                "enum { __ATOMIC_RELAXED = 0, __ATOMIC_ACQUIRE = 2, __ATOMIC_RELEASE = 3, __ATOMIC_ACQ_REL = 4, __ATOMIC_SEQ_CST = 5 };\n",
+                "static __inline unsigned long long __atomic_fetch_or(\n",
+                "    volatile unsigned long long *ptr, unsigned long long val, int memorder) {\n",
+                "    (void)memorder;\n",
+                "    return (unsigned long long)_InterlockedOr64((volatile long long *)ptr, (long long)val);\n",
+                "}\n",
+                "static __inline unsigned int __atomic_exchange_n(\n",
+                "    volatile void *ptr, unsigned int val, int memorder) {\n",
+                "    (void)memorder;\n",
+                "    return (unsigned int)_InterlockedExchange((volatile long *)ptr, (long)val);\n",
+                "}\n",
+                "static __inline void __atomic_store_n(\n",
+                "    volatile void *ptr, unsigned int val, int memorder) {\n",
+                "    (void)memorder;\n",
+                "    _InterlockedExchange((volatile long *)ptr, (long)val);\n",
+                "}\n",
+                "static __inline unsigned int __atomic_load_n(\n",
+                "    const volatile void *ptr, int memorder) {\n",
+                "    (void)memorder;\n",
+                "    unsigned int v = *(const volatile unsigned int *)ptr;\n",
+                "    _ReadWriteBarrier();\n",
+                "    return v;\n",
+                "}\n",
+                "#endif\n",
+            ),
+        )
+        .expect("write MSVC atomic shim");
+        config.cflag(format!(
+            "/FI{}",
+            shim.display().to_string().replace('\\', "/")
+        ));
+    }
     let gcov = configure_gcc_profile(&mut config);
     let output = config.build();
     let cache = std::fs::read_to_string(output.join("build/CMakeCache.txt"))
@@ -144,11 +193,22 @@ fn main() {
         "Unicorn must be configured for ARM and AArch64"
     );
 
-    println!(
-        "cargo:rustc-link-search=native={}",
-        output.join("build").display()
-    );
-    println!("cargo:rustc-link-lib=static=unicorn");
+    let build_dir = output.join("build");
+    println!("cargo:rustc-link-search=native={}", build_dir.display());
+    if target_env == "msvc" {
+        for subdir in ["Release", "Debug", "RelWithDebInfo", "MinSizeRel"] {
+            let candidate = build_dir.join(subdir);
+            if candidate.is_dir() {
+                println!("cargo:rustc-link-search=native={}", candidate.display());
+            }
+        }
+        println!("cargo:rustc-link-lib=static=unicorn");
+        println!("cargo:rustc-link-lib=static=arm-softmmu");
+        println!("cargo:rustc-link-lib=static=aarch64-softmmu");
+        println!("cargo:rustc-link-lib=static=unicorn-common");
+    } else {
+        println!("cargo:rustc-link-lib=static=unicorn");
+    }
     if let Some(directory) = gcov {
         println!("cargo:rustc-link-search=native={}", directory.display());
         println!("cargo:rustc-link-lib=static=gcov");
