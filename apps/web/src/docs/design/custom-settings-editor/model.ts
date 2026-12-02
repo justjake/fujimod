@@ -1050,6 +1050,7 @@ export interface RawFrame {
   info: string;
   src?: string;
   photoNo?: number;
+  picked?: boolean;
   zoom?: number;
   x?: number;
   y?: number;
@@ -1184,7 +1185,7 @@ export type RecipeItem =
   | 'share';
 /** A film's file rows. */
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
-type RawItem = 'strip' | 'reflect' | 'create' | number;
+type RawItem = 'strip' | 'reflect' | 'create' | 'createAll' | 'createPicked' | number;
 
 /* Grids of menu rows, as they are laid out: LEFT and RIGHT move along a row, UP and DOWN
    between rows, and only OK changes anything. */
@@ -1211,10 +1212,19 @@ export function filmGridFor(s: UnifiedState): FilmFileItem[][] {
   return activeFilmEntry(s).isCard ? FILM_GRID : STOCK_FILM_GRID;
 }
 export const RAW_GRID: RawItem[][] = [['strip'], [0, 1], [2, 3], [4, 5], ['reflect', 'create']];
+export function rawGridFor(s: UnifiedState): RawItem[][] {
+  const raws = stateRaws(s);
+  if (raws.length <= 1) return RAW_GRID;
+  const pickedCount = raws.filter((r) => r.picked).length;
+  if (pickedCount > 0 && pickedCount < raws.length) {
+    return [...RAW_GRID, ['createPicked', 'createAll']];
+  }
+  return [...RAW_GRID, ['createAll']];
+}
 
 export type FocusTarget =
   | { kind: 'rail'; id: RailId }
-  | { kind: 'raw'; item: 'strip' | 'reflect' | 'create' | number }
+  | { kind: 'raw'; item: RawItem }
   | { kind: 'recipe'; item: RecipeItem }
   | { kind: 'header'; section: TopSection }
   | { kind: 'film-tiles' }
@@ -1280,6 +1290,8 @@ export interface UnifiedState {
   savedRecipes?: SavedRecipe[];
   raw: number[];
   created: number;
+  /** True after batch CREATE ALL / CREATE PICKED has been run for current edits. */
+  createdAll?: boolean;
 
   /** Recipe metadata & values. */
   slot: string;
@@ -1946,7 +1958,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
   const stops: FocusTarget[] = [];
   if (s.mode === 'raw') stops.push({ kind: 'header', section: 'raw' });
   if (s.mode === 'raw' && !s.collapsed.raw) {
-    for (const item of RAW_GRID.flat()) stops.push({ kind: 'raw', item });
+    for (const item of rawGridFor(s).flat()) stops.push({ kind: 'raw', item });
   }
   stops.push({ kind: 'header', section: 'recipe' });
   if (!s.collapsed.recipe) {
@@ -2001,7 +2013,8 @@ function gridAt(
       focus: (c: unknown) => make(c as T),
     };
   };
-  if (focus.kind === 'raw') return locate(RAW_GRID, focus.item, (item) => ({ kind: 'raw', item }));
+  if (focus.kind === 'raw')
+    return locate(rawGridFor(s), focus.item, (item) => ({ kind: 'raw', item }));
   if (focus.kind === 'recipe')
     return locate(RECIPE_GRID, focus.item, (item) => ({ kind: 'recipe', item }));
   if (focus.kind === 'film-action')
@@ -2402,6 +2415,9 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     if (key !== 'ok') return s;
     if (f.item === 'reflect') return requestReflectShootingCond(s);
     if (f.item === 'create') return { ...s, created: s.crop };
+    if (f.item === 'createAll' || f.item === 'createPicked') {
+      return { ...s, created: s.crop, createdAll: true };
+    }
     if (typeof f.item === 'number') {
       return { ...s, picker: { kind: 'raw-option', index: f.item, at: s.raw[f.item] ?? 0 } };
     }

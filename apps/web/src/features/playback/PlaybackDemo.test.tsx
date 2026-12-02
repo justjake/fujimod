@@ -215,6 +215,20 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('ok');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
+
+    // Step right to the 5-frame otter burst, pick 1 frame, -> Q opens with ALL (5) & PICKED (1)
+    press('right');
+    press('up');
+    press('ael');
+    press('q');
+    const burstEd = host.querySelector('.pb-editor-host');
+    expect(burstEd?.textContent).toContain('ALL (5)');
+    expect(burstEd?.textContent).toContain('PICKED (1)');
+    // Make an edit -> Q exit prompt offers CREATE ALL 5 & EXIT and CREATE 1 PICKED & EXIT
+    press('right');
+    press('q');
+    expect(burstEd?.textContent).toContain('CREATE ALL 5 & EXIT');
+    expect(burstEd?.textContent).toContain('CREATE 1 PICKED & EXIT');
   } finally {
     dispose();
     host.remove();

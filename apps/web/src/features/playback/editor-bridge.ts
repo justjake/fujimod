@@ -224,6 +224,7 @@ export function photoToRawFrame(p: Photo): RawFrame {
     info: `${p.f} · ${p.ss} · ${p.iso}`,
     src,
     photoNo: p.no,
+    picked: p.picked,
     filmId: preset.filmId,
     recipeName: p.recipe.toUpperCase(),
     slot: p.c,
@@ -303,7 +304,7 @@ export function buildLiveEditorState(
   });
 }
 
-export type ExitPromptAction = 'create' | 'save' | 'discard' | 'cancel';
+export type ExitPromptAction = 'create' | 'createAll' | 'createPicked' | 'save' | 'discard' | 'cancel';
 
 export interface ExitPromptOption {
   id: ExitPromptAction;
@@ -335,20 +336,32 @@ export interface EditorDispatchResult {
   exit?: boolean;
   exitAction?: ExitPromptAction;
   createJpegFrame?: RawFrame;
+  createBatch?: { frames: RawFrame[]; label: string };
   syncedSlot?: { slot: CustomSlot; recipeName: string };
 }
 
 export function isEditorUnsaved(s: UnifiedState): boolean {
   const dirty = isRecipeDirty(s) || isFilmDirty(s);
   if (!dirty) return false;
-  if (s.mode === 'raw' && s.created === s.crop && s.created > 0) return false;
+  if (s.mode === 'raw' && (s.createdAll || (s.created === s.crop && s.created > 0))) return false;
   return true;
 }
 
 export function exitPromptOptions(s: UnifiedState): ExitPromptOption[] {
   const opts: ExitPromptOption[] = [];
   if (s.mode === 'raw') {
-    opts.push({ id: 'create', label: 'CREATE JPEG & EXIT' });
+    const raws = stateRaws(s);
+    if (raws.length > 1) {
+      opts.push({ id: 'createAll', label: `CREATE ALL ${raws.length} & EXIT` });
+      const picked = raws.filter((r) => r.picked);
+      if (picked.length > 0 && picked.length < raws.length) {
+        opts.push({ id: 'createPicked', label: `CREATE ${picked.length} PICKED & EXIT` });
+      } else {
+        opts.push({ id: 'create', label: 'CREATE THIS JPEG & EXIT' });
+      }
+    } else {
+      opts.push({ id: 'create', label: 'CREATE JPEG & EXIT' });
+    }
   }
   const isCustomSlot = (val: string): val is CustomSlot =>
     (CUSTOM_SLOTS as readonly string[]).includes(val);
@@ -510,19 +523,29 @@ export function dispatchEditorKey(
     return requestEditorExit(s, aux);
   }
 
-  // Detect CREATE JPEG triggered via OK
+  // Detect CREATE JPEG / CREATE ALL / CREATE PICKED triggered via OK
   const triggeringCreate =
     k === 'ok' &&
     !hasBlockingOverlay(s) &&
     s.focus.kind === 'raw' &&
     s.focus.item === 'create';
+  const triggeringCreateAll =
+    k === 'ok' &&
+    !hasBlockingOverlay(s) &&
+    s.focus.kind === 'raw' &&
+    s.focus.item === 'createAll';
+  const triggeringCreatePicked =
+    k === 'ok' &&
+    !hasBlockingOverlay(s) &&
+    s.focus.kind === 'raw' &&
+    s.focus.item === 'createPicked';
 
   const ck = toCameraKey(k);
   if (!ck) return { state: s, aux };
 
   let next = press(s, ck);
   if (next.recipe !== s.recipe || next.film !== s.film || next.filmId !== s.filmId) {
-    next = { ...next, created: 0 };
+    next = { ...next, created: 0, createdAll: false };
   }
 
   // Detect slot sync (MOVE TO or SAVE on a C1-C7 slot)
@@ -536,10 +559,18 @@ export function dispatchEditorKey(
     syncedSlot = { slot: next.slot, recipeName: titleCaseRecipe(next.recipeName) };
   }
 
+  let createBatch: { frames: RawFrame[]; label: string } | undefined;
+  if (triggeringCreateAll) {
+    createBatch = { frames: stateRaws(next), label: 'ALL' };
+  } else if (triggeringCreatePicked) {
+    createBatch = { frames: stateRaws(next).filter((r) => r.picked), label: 'PICKED' };
+  }
+
   return {
     state: next,
     aux,
     createJpegFrame: triggeringCreate ? activeRawFrame(next) : undefined,
+    createBatch,
     syncedSlot,
   };
 }
@@ -651,6 +682,10 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
           : 'Close tools'
         : f.kind === 'raw' && f.item === 'create'
           ? 'Create JPEG'
+          : f.kind === 'raw' && f.item === 'createAll'
+            ? `Create all ${raws.length}`
+            : f.kind === 'raw' && f.item === 'createPicked'
+              ? 'Create picked'
           : f.kind === 'film-curve' || f.kind === 'film-luma'
             ? 'Edit graph'
             : f.kind === 'setting'
