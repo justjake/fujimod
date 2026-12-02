@@ -4634,11 +4634,11 @@ impl Cpu for Core {
                 && armv7a::exclusive_instruction(word)
                 && let Some(context) = self.shared.exclusive.borrow().clone()
             {
-                if word >> 28 == 15 || arm::condition_passes(word >> 28, cpsr) {
-                    if let Some(fault) = self.execute_exclusive_fast(word, cpsr, &context)? {
-                        self.enter_exclusive_abort(pc, fault)?;
-                        return Ok(Exit::Stopped);
-                    }
+                if (word >> 28 == 15 || arm::condition_passes(word >> 28, cpsr))
+                    && let Some(fault) = self.execute_exclusive_fast(word, cpsr, &context)?
+                {
+                    self.enter_exclusive_abort(pc, fault)?;
+                    return Ok(Exit::Stopped);
                 }
                 unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
                 self.last_progress.set(self.last_progress.get() + 1);
