@@ -435,6 +435,10 @@ pub enum Model {
         bytes_per_tick: u64,
         transfer_ticks: u64,
         nor: Vec<Nor>,
+        /// The body's declared input-capture bank, whose transmit port joins
+        /// this PL330's destinations. Absent keeps the bank page unmapped.
+        #[serde(default)]
+        capture: Option<crate::capture::Options>,
     },
 }
 pub struct Built {
@@ -1563,6 +1567,7 @@ pub fn build(
                 bytes_per_tick,
                 transfer_ticks,
                 nor,
+                capture,
             } => {
                 let bytes = assets
                     .get(&asset)
@@ -1621,6 +1626,15 @@ pub fn build(
                         .iter()
                         .map(|link| Arc::new(link.clone()) as Arc<dyn pl330::Source>),
                 );
+                if let Some(declared) = &capture {
+                    let (bank, port) = crate::capture::Channel2::new(declared)?;
+                    sources.push(port);
+                    devices.register(
+                        declared.base,
+                        crate::capture::Channel2::WINDOW,
+                        Box::new(bank),
+                    )?;
+                }
                 let engine = pl330::Pl330::new(
                     dma,
                     irq_routes,

@@ -866,35 +866,13 @@ pub struct XppStorage {
     /// program stores to. Absent keeps the page and the port unmapped, and a
     /// boot that reaches either refuses.
     #[serde(default)]
-    pub xpro2_channel2: Option<Xpro2Channel2Completion>,
+    pub xpro2_channel2: Option<fujimod_emulator_xpp::capture::Options>,
     /// Interrupt line of the controller status.
     #[serde(default)]
     pub irq: Option<u32>,
     /// NOR device attached to one chip select, with its array timing.
     #[serde(default)]
     pub nor: Option<XppNor>,
-}
-
-/// Declared completion behavior for X-Pro2's observed channel-2 data port.
-///
-/// The endpoint identity and the physical latency are unmeasured. The
-/// declaration carries only what the observed run shows: the bank page the
-/// driver reads and acknowledges, the channel whose transmit register its DMA
-/// program stores to, the line the bank's status output drives, and how long a
-/// request waits for its answer. That delay is a test value: 145 ticks is the
-/// first number that kept the acquisition worker submitting, and nothing here
-/// claims it is hardware timing.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Xpro2Channel2Completion {
-    /// Base of the input-capture bank page that holds the channel registers.
-    pub base: u64,
-    /// Channel whose transmit register the DMA program stores to.
-    pub channel: u8,
-    /// Interrupt line the bank's status output drives.
-    pub irq: u32,
-    /// Ticks between an admitted request and its answer. Declared, not measured.
-    pub completion_ticks: u64,
 }
 
 /// Declared NOR register device and array behind one X-Processor Pro chip select.
