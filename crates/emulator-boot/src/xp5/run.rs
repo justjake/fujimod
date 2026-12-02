@@ -104,6 +104,8 @@ pub struct Run {
     pub configuration: ResolvedConfiguration,
     pub load_snapshot: Option<PathBuf>,
     pub save_snapshot: Option<PathBuf>,
+    /// A complete saved linear flash image, restored before the first instruction.
+    pub flash_image: Option<PathBuf>,
     /// The original update file.
     pub update: crate::FirmwareFile,
     pub manifest: Option<PathBuf>,
@@ -172,6 +174,7 @@ impl Run {
             configuration,
             load_snapshot: None,
             save_snapshot: None,
+            flash_image: None,
             update: update.into(),
             manifest: None,
             watch_pcs: None,
@@ -288,6 +291,7 @@ impl RunHost {
             mut configuration,
             load_snapshot,
             save_snapshot,
+            flash_image,
             update,
             manifest,
             watch_pcs,
@@ -403,7 +407,7 @@ impl RunHost {
             execution_policy: policy,
             quantum: quantum_override.or_else(|| interactive_quantum(policy)),
             camera_settings,
-            flash_seeds: Vec::new(),
+            flash_seeds: flash_image.into_iter().map(|path| (0, path)).collect(),
         };
         let snapshot = load_snapshot
             .as_deref()

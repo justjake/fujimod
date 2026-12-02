@@ -369,7 +369,7 @@
       "description": "The firmware's update and boot ROM as host files, in place of the\nfirmware library's."
     },
     "flash_image": {
-      "description": "Host path of a saved image of the internal flash's stage-1 blocks.",
+      "description": "Host path of a saved image of the internal flash's stage-1 blocks for open,\nor the complete 128 MiB linear flash aperture for an XP5 boot run.",
       "type": [
         "string",
         "null"

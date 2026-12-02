@@ -712,6 +712,103 @@ mod tests {
     }
 
     #[test]
+    fn xt50_controls_drive_and_release_their_independent_wires() {
+        let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let panel = compile(
+            &options,
+            &names,
+            &Nodes {
+                adc: "adc".into(),
+                gpio: "gpio".into(),
+                power: ("spi".into(), 0),
+                rear_dial: None,
+                front_dial: None,
+            },
+            &Idle {
+                adc: &[4095; 15],
+                register: &|_| Ok(0),
+            },
+            1_000_000_000,
+        )
+        .unwrap();
+        let switches = SwitchPanel::new(panel.wiring).unwrap();
+        for (id, channel, sample) in [
+            ("menu_ok_button", 2, 2213),
+            ("disp_back_bluetooth_button", 2, 3408),
+            ("ae_lock_button", 2, 2842),
+            ("focus_stick", 2, 394),
+            ("playback_button", 1, 3408),
+            ("drive_delete_button", 1, 2842),
+            ("quick_menu_button", 1, 2213),
+            ("focus_stick.up", 14, 1604),
+            ("focus_stick.down", 14, 3408),
+            ("focus_stick.left", 14, 2842),
+            ("focus_stick.right", 14, 2213),
+        ] {
+            let pressed = switches.transition(id, "pressed").unwrap();
+            assert!(
+                pressed
+                    .signals()
+                    .unwrap()
+                    .contains(&analog(channel, sample)),
+                "{id}"
+            );
+            let released = pressed.transition(id, "released").unwrap();
+            assert_eq!(
+                released.signals().unwrap(),
+                switches.signals().unwrap(),
+                "{id}"
+            );
+        }
+        // A direction and MENU use separate wires and can be held together.
+        let both = switches
+            .transition("menu_ok_button", "pressed")
+            .unwrap()
+            .transition("focus_stick.up", "pressed")
+            .unwrap();
+        assert!(both.signals().unwrap().contains(&analog(2, 2213)));
+        assert!(both.signals().unwrap().contains(&analog(14, 1604)));
+        for (stage, levels) in [("half", [false, true]), ("full", [false, false])] {
+            let pressed = switches.transition("shutter_button", stage).unwrap();
+            for (pin, high) in levels.into_iter().enumerate() {
+                assert!(pressed.signals().unwrap().contains(&Signal::Gpio {
+                    node: "gpio".into(),
+                    pin: Pin {
+                        port: 0,
+                        pin: pin as u8
+                    },
+                    high,
+                }));
+            }
+            assert_eq!(
+                pressed
+                    .transition("shutter_button", "released")
+                    .unwrap()
+                    .signals()
+                    .unwrap(),
+                switches.signals().unwrap()
+            );
+        }
+        assert_eq!(switches.positions()["power_switch"], "ON");
+        assert!(
+            switches
+                .transition("power_switch", "OFF")
+                .unwrap()
+                .signals()
+                .unwrap()
+                .contains(&Signal::SerialStatus {
+                    node: "spi".into(),
+                    route: 0,
+                    register: 0,
+                    mask: 1 << 10,
+                    value: 1 << 10,
+                })
+        );
+    }
+
+    #[test]
     fn xh2s_buttons_use_catalog_ladders_and_the_record_pad() {
         let switches = SwitchPanel::new(xh2s(3774).wiring).unwrap();
         for (id, channel, sample) in [

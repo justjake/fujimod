@@ -3,7 +3,7 @@ version = 1
 firmware = "xt50-132"
 load_firmware = true
 
-# Low Normal memory and the Linux/shared arenas described by stock 0x3172d7c.
+# Low Normal memory and the arenas declared by stock 0x3172d7c and 0x30d26ac.
 [[ram]]
 base = 0
 size = 0x40000000
@@ -11,7 +11,7 @@ dram = true
 
 [[ram]]
 base = 0x40000000
-size = 0x28000000
+size = 0x40000000
 dram = true
 
 # XP5 DDR PHY register/firmware address spaces.

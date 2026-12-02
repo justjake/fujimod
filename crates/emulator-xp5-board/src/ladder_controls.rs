@@ -25,7 +25,7 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 29] = [
+const CONTROL_KEYS: [(&str, Key); 30] = [
     ("afon_button", Key::AfOn),
     ("fn_button", Key::Fn1),
     ("iso_button", Key::Iso),
@@ -53,6 +53,7 @@ const CONTROL_KEYS: [(&str, Key); 29] = [
     ("play_button", Key::Play),
     ("q_button", Key::Quick),
     ("ael_button", Key::AeLock),
+    ("ae_lock_button", Key::AeLock),
     ("ael_afl_button", Key::AeLock),
     ("af_on_button", Key::AfOn),
 ];
@@ -209,6 +210,20 @@ fn extension(
     inputs: &ApplicationRunInputs,
 ) -> Result<(), String> {
     match body {
+        "xt50" => {
+            options.switches.push(ladders::RegisterSwitch {
+                name: "power".into(),
+                register: 0,
+                bit: 10,
+                set: "OFF".into(),
+                clear: "ON".into(),
+                basis: "X-T50 1.32 scanner row 14 (physical POWER 0x18) reads the inverted \
+                        bit 10 of power-controller register 0. Callback 0x14f6e88; \
+                        register sampled by 0x14f8b98."
+                    .into(),
+            });
+            Ok(())
+        }
         "xt5" => xt5_extension(options),
         "x100vi" => x100vi_extension(options),
         "xh2" => xh2_extension(options),
@@ -769,6 +784,7 @@ fn extension_ids(
     &'static [(&'static str, &'static str)],
 ) {
     match body {
+        "xt50" => (&[], &[("power", "power_switch")]),
         "xs20" => (
             &[
                 (
@@ -942,11 +958,13 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         .map(|&(model, id)| Ok((model.to_owned(), (id.to_owned(), label(id)?))))
         .collect::<Result<_, String>>()?;
     let shutter = match controls.controls.get("shutter_button") {
-        Some(control) if matches!(body.as_str(), "xt5" | "x100vi" | "xh2" | "xs20") => Some((
-            ("shutter_button".to_owned(), control.name.clone()),
-            // S1 (half press) on GPIO 0.0 and S2 on 0.1, both active low.
-            [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }],
-        )),
+        Some(control) if matches!(body.as_str(), "xt5" | "xt50" | "x100vi" | "xh2" | "xs20") => {
+            Some((
+                ("shutter_button".to_owned(), control.name.clone()),
+                // S1 (half press) on GPIO 0.0 and S2 on 0.1, both active low.
+                [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }],
+            ))
+        }
         _ => None,
     };
     let dial = |id: &str| -> Result<Option<(String, String)>, String> {
@@ -1116,6 +1134,7 @@ mod tests {
     fn every_mapped_identity_is_a_catalog_control() {
         let bodies = [
             ("xt5-431", "xt5"),
+            ("xt50-132", "xt50"),
             ("xh2-530", "xh2"),
             ("xh2-533", "xh2"),
             ("xh2s-730", "xh2s"),
