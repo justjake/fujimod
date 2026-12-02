@@ -3398,6 +3398,15 @@
             "array",
             "null"
           ]
+        },
+        "ycbcr": {
+          "description": "Base of the still YCbCr unit's register block, whose chroma pair and\nluma bands the still development applies in place of the color unit's.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

@@ -1372,6 +1372,10 @@ pub struct StillDevelopment {
     /// bands and white balance stay the color unit's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<u64>,
+    /// Base of the still YCbCr unit's register block, whose chroma pair and
+    /// luma bands the still development applies in place of the color unit's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ycbcr: Option<u64>,
     /// Declared (R, G, B) white-balance gains at which the scene renders
     /// neutral; the color unit's programmed gains act by their ratio to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

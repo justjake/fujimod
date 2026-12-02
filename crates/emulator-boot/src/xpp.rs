@@ -1369,6 +1369,12 @@ fn nodes(
                     }
                     law["tone"] = json!(tone);
                 }
+                if let Some(ycbcr) = development.ycbcr {
+                    if development.tone.is_none() {
+                        return Err("a still YCbCr unit needs the still tone unit".into());
+                    }
+                    law["ycbcr"] = json!(ycbcr);
+                }
                 Some(law)
             } else if block.base == development.resizer {
                 Some(json!({ "law": "resize", "profile": development.profile }))
@@ -2843,6 +2849,7 @@ mod tests {
             source_phase: (2, 2),
             color: None,
             tone: None,
+            ycbcr: None,
             white_balance_reference: None,
         });
         let (starts, assets) = (starts(), assets());
@@ -2884,6 +2891,22 @@ mod tests {
             .find(|node| node["model"]["base"] == 0xfff9_8000u64)
             .unwrap();
         assert_eq!(developer["model"]["work"]["tone"], 0xfffa_c000u64);
+        reset.still_development.as_mut().unwrap().ycbcr = Some(0xfffa_d000);
+        let nodes = super::nodes(&maps, &reset, 0, &banks, &inputs).unwrap();
+        let developer = nodes
+            .iter()
+            .find(|node| node["model"]["base"] == 0xfff9_8000u64)
+            .unwrap();
+        assert_eq!(developer["model"]["work"]["ycbcr"], 0xfffa_d000u64);
+        reset.still_development.as_mut().unwrap().tone = None;
+        assert_eq!(
+            super::nodes(&maps, &reset, 0, &banks, &inputs)
+                .err()
+                .unwrap(),
+            "a still YCbCr unit needs the still tone unit"
+        );
+        reset.still_development.as_mut().unwrap().tone = Some(0xfffa_c000);
+        reset.still_development.as_mut().unwrap().ycbcr = None;
         reset.still_development.as_mut().unwrap().color = None;
         assert_eq!(
             super::nodes(&maps, &reset, 0, &banks, &inputs)

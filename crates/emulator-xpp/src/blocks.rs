@@ -276,6 +276,12 @@ const DEVELOP_DESTINATION_STRIDE: u64 = 0x20;
 const DEVELOP_RAW_DESTINATION: u64 = 0x28;
 const DEVELOP_RAW_DESTINATION_STRIDE: u64 = 0x2c;
 const DEVELOP_RAW_OUTPUT: u32 = 0x010c_0c02;
+/// Second pass of X-T20 2.11 RAW conversion: after developing the RAF mosaic
+/// with the shot's mode (0x01666602), the firmware runs the engine again on
+/// that packed 4:2:2 output, 24 lines in, writing one stride less 128 pixels
+/// past its own source. What the pass changes is not decoded; it is declared
+/// to keep the picture.
+const DEVELOP_PICTURE_PASS: u32 = 0x013a_3a01;
 const RESIZE_INPUT: u64 = 0x08;
 const RESIZE_OUTPUT: u64 = 0x14;
 const RESIZE_STEP_X: u64 = 0x18;
@@ -403,6 +409,9 @@ pub struct Block {
     /// The still tone unit's words (matrix, curves and brightness table of the
     /// still law), for a development job.
     tone: Option<Published>,
+    /// The still YCbCr unit's words (chroma pair and luma bands of the still
+    /// law), for a development job.
+    ycbcr: Option<Published>,
     /// The configured phase applies to the raster named by the sensor port.
     /// Other source addresses carry the zero-phase X-Trans memory layout.
     readout_port: Option<crate::imaging::ReadoutPort>,
@@ -463,6 +472,7 @@ impl Block {
             published: None,
             color: None,
             tone: None,
+            ycbcr: None,
             readout_port: None,
             film_exposure: None,
             film_light: None,
@@ -543,6 +553,17 @@ impl Block {
             return Err("Only a development job reads a still tone unit".into());
         }
         self.tone = Some(words);
+        Ok(self)
+    }
+    /// Develop with the chroma pair and luma bands of the still YCbCr unit's
+    /// published words in place of the color unit's.
+    pub fn with_ycbcr(mut self, words: Published) -> Result<Self, String> {
+        if self.tone.is_none() {
+            return Err(
+                "Only a development job with a still tone unit reads a still YCbCr unit".into(),
+            );
+        }
+        self.ycbcr = Some(words);
         Ok(self)
     }
     fn publish(&self) {
@@ -643,39 +664,58 @@ impl Block {
                 let (lines, width) = crate::development::size(word(DEVELOP_SIZE));
                 let source = address(DEVELOP_SOURCE);
                 let source_stride = stride(DEVELOP_SOURCE_STRIDE);
-                let raw = cx.ram_bytes(source, source_stride * (lines - 1) + 2 * width)?;
-                let phase = if self.readout_port.as_ref().is_some_and(|port| {
-                    !port.lock().unwrap().contains(source, source_stride as u64)
-                }) {
-                    (0, 0)
+                if word(DEVELOP_MODE) == DEVELOP_PICTURE_PASS {
+                    // Packed 4:2:2: four bytes per pixel pair.
+                    let row = 4 * width.div_ceil(2);
+                    let picture = cx.ram_bytes(source, source_stride * (lines - 1) + row)?;
+                    let rows = (0..lines)
+                        .map(|y| picture[y * source_stride..y * source_stride + row].to_vec())
+                        .collect();
+                    (
+                        rows,
+                        address(DEVELOP_DESTINATION),
+                        stride(DEVELOP_DESTINATION_STRIDE),
+                    )
                 } else {
-                    phase
-                };
-                let phase = (usize::from(phase.0), usize::from(phase.1));
-                let film = match &self.color {
-                    Some((words, reference)) => {
-                        let words = words.lock().unwrap();
-                        let still = self.tone.as_ref().map(|tone| tone.lock().unwrap());
-                        Some((
-                            crate::development::film(still.as_deref(), &words)?,
-                            crate::development::white_balance(&words, *reference)?,
-                        ))
-                    }
-                    None => None,
-                };
-                let rows = crate::development::develop(
-                    &raw,
-                    source_stride,
-                    lines,
-                    width,
-                    phase,
-                    film.as_ref().map(|(film, factors)| (film, *factors)),
-                )?;
-                (
-                    rows,
-                    address(DEVELOP_DESTINATION),
-                    stride(DEVELOP_DESTINATION_STRIDE),
-                )
+                    let raw = cx.ram_bytes(source, source_stride * (lines - 1) + 2 * width)?;
+                    let phase = if self.readout_port.as_ref().is_some_and(|port| {
+                        !port.lock().unwrap().contains(source, source_stride as u64)
+                    }) {
+                        (0, 0)
+                    } else {
+                        phase
+                    };
+                    let phase = (usize::from(phase.0), usize::from(phase.1));
+                    let film = match &self.color {
+                        Some((words, reference)) => {
+                            let words = words.lock().unwrap();
+                            let still = self.tone.as_ref().map(|tone| tone.lock().unwrap());
+                            let ycbcr = self.ycbcr.as_ref().map(|ycbcr| ycbcr.lock().unwrap());
+                            Some((
+                                crate::development::still_film(
+                                    still.as_deref(),
+                                    ycbcr.as_deref(),
+                                    &words,
+                                )?,
+                                crate::development::white_balance(&words, *reference)?,
+                            ))
+                        }
+                        None => None,
+                    };
+                    let rows = crate::development::develop(
+                        &raw,
+                        source_stride,
+                        lines,
+                        width,
+                        phase,
+                        film.as_ref().map(|(film, factors)| (film, *factors)),
+                    )?;
+                    (
+                        rows,
+                        address(DEVELOP_DESTINATION),
+                        stride(DEVELOP_DESTINATION_STRIDE),
+                    )
+                }
             }
             Work::Resize => {
                 if ![RESIZE_PACKED_422, RESIZE_PACKED_422_PLAYBACK].contains(&word(RESIZE_FORMAT)) {
@@ -2046,6 +2086,54 @@ mod tests {
         engine.advance(&mut cx);
         assert_eq!(cx.refusal(), Some("Unmodeled still RAW output geometry"));
         assert_eq!(engine.state.jobs, 1);
+    }
+
+    #[test]
+    fn the_raw_conversion_picture_pass_keeps_its_packed_picture() {
+        use fujimod_emulator_devices::test_host::advance;
+        const BASE: u64 = 0xfff98000;
+        const STRIDE: usize = 32;
+        const SOURCE: usize = 0x1000;
+        // RAW conversion's geometry: one stride less 128 pixels past its own
+        // source; here less 4 pixels, so the output overlaps its input.
+        const DESTINATION: usize = SOURCE + STRIDE - 8;
+        let mut h = TestHost::new();
+        let picture: Vec<u8> = (0..4 * STRIDE).map(|i| (i * 7 % 251) as u8).collect();
+        h.ram[SOURCE..SOURCE + picture.len()].copy_from_slice(&picture);
+        let mut engine = Block::new(BASE, 0x1000, vec![(0, 1)], None)
+            .unwrap()
+            .with_job(Job {
+                start: (DEVELOP_CONTROL, 1),
+                status: None,
+                stop: Some((0, 1)),
+                irq: 130,
+                ticks: 10,
+            })
+            .unwrap()
+            .with_work(Work::Develop { phase: (0, 0) })
+            .unwrap();
+        for (register, value) in [
+            (DEVELOP_SOURCE, SOURCE as u32),
+            (DEVELOP_SOURCE_STRIDE, STRIDE as u32 / 2),
+            // 4 lines of 11 pixels: 6 pairs, 24 bytes.
+            (DEVELOP_SIZE, (3 << 16) | 10),
+            (DEVELOP_MODE, DEVELOP_PICTURE_PASS),
+            (DEVELOP_DESTINATION, DESTINATION as u32),
+            (DEVELOP_DESTINATION_STRIDE, STRIDE as u32 / 2),
+        ] {
+            write(&mut engine, &mut h, BASE + register, value);
+        }
+        write(&mut engine, &mut h, BASE + DEVELOP_CONTROL, 1);
+        advance(&mut engine, &mut h, 10);
+        assert_eq!(engine.state.status, 1);
+        for y in 0..4 {
+            let at = DESTINATION + y * STRIDE;
+            assert_eq!(
+                h.ram[at..at + 24],
+                picture[y * STRIDE..y * STRIDE + 24],
+                "line {y}"
+            );
+        }
     }
 
     #[test]
