@@ -1,7 +1,7 @@
 import { render } from '@solidjs/web';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import FluidKitCompare from './FluidKitCompare';
-import { fluidKitPlayground } from './fluid-kit-pages';
+import { fluidKitPages, fluidKitPlayground } from './fluid-kit-pages';
 
 let dispose: (() => void) | undefined;
 
@@ -12,6 +12,14 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
   delete document.documentElement.dataset.theme;
   vi.restoreAllMocks();
+});
+
+test('keeps the Morph guide sort example separate from its playground preview', () => {
+  const morph = fluidKitPages.find((page) => page.slug === 'morph')!;
+  const capsule = morph.sections.flatMap((section) => section.examples ?? [])
+    .find((example) => example.caseId === 'morph-capsule');
+  expect(capsule?.preview).toBe('a-sort-pill-moving-into-its-menu');
+  expect(capsule?.playgroundPreview).toBe('sort-menu');
 });
 
 test('offers persisted backdrop choices and forwards theme-aware changes to the preview', async () => {

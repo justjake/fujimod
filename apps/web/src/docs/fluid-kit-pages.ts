@@ -354,6 +354,7 @@ In the Sort menu, the icon moves into the heading and the selected label moves i
             'fluid-morph',
             'a-sort-pill-moving-into-its-menu',
             fluidKitExampleSources.morph.match,
+            'sort-menu',
           ),
         ],
       },
