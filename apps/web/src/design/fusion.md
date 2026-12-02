@@ -159,8 +159,10 @@ focus is.
   starts V3. The numbers say what a change does without further copy.
 - **REVERT TO ORIGINAL** returns the edit to the shot as taken, as stock's
   REFLECT SHOOTING COND. does; it can be undone.
-- **CROP** is the second section: a strip of shapes (ORIGINAL, 1:1, 4:5,
-  5:4, 3:2, 16:9, …, FREE), ANGLE (a tape dial like the film's HUE, ±45° in half degrees), one row
+- **CROP** is the second section: a strip of shapes under the aspect ratio
+  icon (AS SHOT, FREE, then the aspect ratio mod's ratios in its order,
+  widest first: 17:6, 65:24, 2.35:1, 16:9, 3:2, 4:3, 5:4, 7:6, 1:1; a tall
+  crop is a wide one turned), ANGLE (a tape dial like the film's HUE, ±45° in half degrees), one row
   of icon buttons (rotate left, mirror, rotate right), EDIT CROP and RESET
   CROP. While a CROP row has the
   focus, the picture beside the column is the whole photo with the crop's

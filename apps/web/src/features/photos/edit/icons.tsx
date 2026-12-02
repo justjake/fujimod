@@ -5,6 +5,7 @@ import { Show } from 'solid-js';
 
 import { Artwork, Wordmark, stockArtwork } from '../../../design/artwork';
 import { ICON_WORDS, type RailId, type RowIcon } from './develop/model';
+import featureIcons from '../../../ui/assets/feature-icons.svg?url';
 import modIcons from '../../../ui/assets/mod-icons.generated.svg?url';
 
 export type SectionIconId = RailId | 'crop' | 'output' | 'rotl' | 'rotr' | 'flip';
@@ -75,12 +76,13 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
       <Show when={props.id === 'crop'}>
         <path d="M10 4v20h20M4 10h20v20" {...stroke()} />
       </Show>
-      {/* A quarter turn: the frame and the arrow that turns it. */}
+      {/* A quarter turn: the frame, and over it the arrow that turns it,
+          its head on the side the frame turns toward. */}
       <Show when={props.id === 'rotl' || props.id === 'rotr'}>
         <g transform={props.id === 'rotl' ? 'matrix(-1 0 0 1 34 0)' : undefined}>
-          <rect x="12" y="13" width="16" height="16" rx="2" {...stroke()} />
-          <path d="M6 17V11a5 5 0 0 1 5-5h7" {...stroke()} />
-          <path d="M15 2.5L18.5 6 15 9.5" {...stroke()} />
+          <rect x="5" y="13" width="16" height="16" rx="2" {...stroke()} />
+          <path d="M9 6h14a5 5 0 0 1 5 5v7" {...stroke()} />
+          <path d="M24.5 14.5L28 18l3.5-3.5" {...stroke()} />
         </g>
       </Show>
       {/* A mirror: two halves about a dashed axis. */}
@@ -103,16 +105,20 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
   );
 }
 
+const mod = (symbol: string) => `${modIcons}#${symbol}`;
+/** Each mod setting's icon: its menu icon, or for the aspect ratio our
+ * outline mark, as the camera's is a plate. */
 const MOD_ICON_SYMBOLS: Record<string, string> = {
-  d_range_priority: 'mod-d-range-priority',
-  clarity: 'mod-clarity',
-  color_chrome: 'mod-color-chrome-effect',
-  color_chrome_blue: 'mod-color-chrome-blue',
-  film_grain: 'mod-film-grain-effect-item',
-  halation: 'mod-halation-item',
-  light_leaks: 'mod-light-leaks-item',
-  borders: 'mod-borders-item',
-  date_stamp: 'mod-date-stamp-item',
+  aspect_ratio: `${featureIcons}#aspect`,
+  d_range_priority: mod('mod-d-range-priority'),
+  clarity: mod('mod-clarity'),
+  color_chrome: mod('mod-color-chrome-effect'),
+  color_chrome_blue: mod('mod-color-chrome-blue'),
+  film_grain: mod('mod-film-grain-effect-item'),
+  halation: mod('mod-halation-item'),
+  light_leaks: mod('mod-light-leaks-item'),
+  borders: mod('mod-borders-item'),
+  date_stamp: mod('mod-date-stamp-item'),
 };
 
 /** A mod's setting icon, or its word when it has none. */
@@ -122,9 +128,9 @@ function ModIcon(props: { slug: string; color: string }) {
       when={MOD_ICON_SYMBOLS[props.slug]}
       fallback={<Wordmark word={ICON_WORDS[props.slug] ?? props.slug} color={props.color} />}
     >
-      {(sym) => (
+      {(href) => (
         <svg class="h-[26px] w-[39px] shrink-0" style={{ color: props.color }} aria-hidden="true">
-          <use href={`${modIcons}#${sym()}`} />
+          <use href={href()} />
         </svg>
       )}
     </Show>

@@ -1135,17 +1135,26 @@ export function UnifiedEditor(props: {
       case 'aspect':
         return (
           <div
-            class="flex h-[46px] items-center px-[6px]"
+            class="flex items-center"
             data-anchor="crop-aspect"
             data-focused={focused() ? '' : undefined}
-            style={rowStyle()}
+            style={{ ...rowStyle(), height: `${ROW_H}px`, 'padding-right': `${ROW_INSET.right}px` }}
             onClick={() => focusRaw('aspect')}
           >
+            <div
+              class="flex shrink-0 items-center justify-center self-stretch"
+              style={{ width: `${ICON_COL}px` }}
+            >
+              <RowIconView
+                icon={{ mod: 'aspect_ratio' }}
+                color={focused() ? '#fff' : 'rgb(255 255 255 / 0.7)'}
+              />
+            </div>
             <Choice
               items={ASPECTS.map((a) => a.name)}
               value={crop.aspect}
-              width={SCROLLER - 12}
-              height={40}
+              width={controlWidth()}
+              height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
               focused={focused()}
               changed={false}
               bare

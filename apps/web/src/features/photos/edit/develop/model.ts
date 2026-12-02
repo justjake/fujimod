@@ -1091,18 +1091,34 @@ export function settingValueName(setting: RecipeSetting, recipe: RecipeValues): 
 
 /* ---- RAW conversion -------------------------------------------------------------- */
 
-/** A crop's shape: the frame's own, a fixed ratio, or any. */
-export type AspectId = 'original' | '1:1' | '4:5' | '5:4' | '3:2' | '16:9' | '65:24' | 'free';
+/** A crop's shape: the frame's own, any, or a fixed ratio. */
+export type AspectId =
+  | 'original'
+  | 'free'
+  | '17:6'
+  | '65:24'
+  | '2.35:1'
+  | '16:9'
+  | '3:2'
+  | '4:3'
+  | '5:4'
+  | '7:6'
+  | '1:1';
 
+/** The frame's own shape and FREE, then the aspect ratio mod's ratios in
+ * its order, widest first. A tall crop is a wide one turned. */
 export const ASPECTS: { id: AspectId; name: string; ratio: number | null }[] = [
-  { id: 'original', name: 'ORIGINAL', ratio: 3 / 2 },
-  { id: '1:1', name: '1:1', ratio: 1 },
-  { id: '4:5', name: '4:5', ratio: 4 / 5 },
-  { id: '5:4', name: '5:4', ratio: 5 / 4 },
-  { id: '3:2', name: '3:2', ratio: 3 / 2 },
-  { id: '16:9', name: '16:9', ratio: 16 / 9 },
-  { id: '65:24', name: '65:24', ratio: 65 / 24 },
+  { id: 'original', name: 'AS SHOT', ratio: 3 / 2 },
   { id: 'free', name: 'FREE', ratio: null },
+  { id: '17:6', name: '17:6', ratio: 17 / 6 },
+  { id: '65:24', name: '65:24', ratio: 65 / 24 },
+  { id: '2.35:1', name: '2.35:1', ratio: 2.35 },
+  { id: '16:9', name: '16:9', ratio: 16 / 9 },
+  { id: '3:2', name: '3:2', ratio: 3 / 2 },
+  { id: '4:3', name: '4:3', ratio: 4 / 3 },
+  { id: '5:4', name: '5:4', ratio: 5 / 4 },
+  { id: '7:6', name: '7:6', ratio: 7 / 6 },
+  { id: '1:1', name: '1:1', ratio: 1 },
 ];
 
 export const RAWS = [
