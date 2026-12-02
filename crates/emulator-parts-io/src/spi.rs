@@ -19,6 +19,10 @@ pub trait Endpoint: Send {
     fn status_input(&mut self, _register: u8, _value: u8) -> Result<(), String> {
         Err("serial endpoint has no external register status input".into())
     }
+    /// Explicit removal of the endpoint's backup power while the camera is off.
+    fn backup_power_lost(&mut self, _at: u64) -> Result<(), String> {
+        Err("serial endpoint has no modeled backup power".into())
+    }
     fn name(&self) -> &'static str {
         std::any::type_name::<Self>()
     }
@@ -117,6 +121,35 @@ impl RegisterFile {
             readable: options.readable,
             clock: options.clock,
         })
+    }
+
+    /// Clear the declared backup registers and restart the RTC from its epoch.
+    pub fn clear_backup_state(
+        &mut self,
+        registers: std::ops::Range<usize>,
+        at: u64,
+    ) -> Result<(), String> {
+        let clock = self.clock.as_mut().ok_or("backup power requires an RTC")?;
+        if registers.is_empty()
+            || self
+                .present
+                .get(registers.clone())
+                .is_none_or(|values| !values.iter().all(|v| *v))
+            || self.status[registers.clone()].iter().any(|v| *v)
+            || clock
+                .registers
+                .iter()
+                .any(|&r| registers.contains(&usize::from(r)))
+        {
+            return Err("invalid backup register bank".into());
+        }
+        self.values[registers].fill(0);
+        for address in clock.registers {
+            self.values[usize::from(address)] = 0;
+        }
+        clock.initial_seconds = 0;
+        clock.started = at;
+        Ok(())
     }
 }
 impl Endpoint for RegisterFile {
