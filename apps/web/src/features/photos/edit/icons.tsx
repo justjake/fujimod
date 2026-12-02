@@ -25,11 +25,11 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
         <rect x="4" y="8" width="26" height="18" rx="2" {...stroke()} />
         <path d="M14 12.5v9l7.5-4.5z" fill={props.color} />
       </Show>
-      {/* CUSTOM SETTINGS: the C-slot badge, a C and a placeholder X in a box. */}
+      {/* CUSTOM SETTINGS: a C slot in front of the slots stacked behind it. */}
       <Show when={props.id === 'recipe'}>
-        <rect x="3.5" y="7.5" width="27" height="19" rx="3" {...stroke()} />
-        <path d="M15.4 13.2a4.6 4.6 0 1 0 0 7.6" {...stroke()} />
-        <path d="M19.5 12.5l6 9M25.5 12.5l-6 9" {...stroke()} />
+        <path d="M9 5.5h17.5a3 3 0 0 1 3 3V22" {...stroke()} />
+        <rect x="4.5" y="10" width="21" height="18.5" rx="3" {...stroke()} />
+        <path d="M18.6 15.6a4.4 4.4 0 1 0 0 6.3" {...stroke()} />
       </Show>
       {/* FILM SIMULATION: a frame of 35 mm film, its sprocket holes above
           and below. */}
@@ -58,33 +58,36 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
         <path d="M7 24v-4M12 24v-9M17 24v-13M22 24v-7M27 24v-3" {...stroke()} />
         <path d="M5 28h24" {...stroke()} stroke-opacity="0.5" />
       </Show>
-      {/* LIGHT: the sun, eight even rays clear of its disc. */}
+      {/* LIGHT: the sun, half lit, eight even rays clear of its disc. */}
       <Show when={props.id === 'light'}>
-        <circle cx="17" cy="17" r="5.5" {...stroke()} />
+        <circle cx="17" cy="17" r="6.5" {...stroke()} />
+        <path d="M17 17V10.5A6.5 6.5 0 0 1 17 23.5z" fill={props.color} />
         <path
-          d="M17 4.5v3M17 26.5v3M4.5 17h3M26.5 17h3M8.2 8.2l2.1 2.1M23.7 23.7l2.1 2.1M25.8 8.2l-2.1 2.1M10.3 23.7l-2.1 2.1"
+          d="M17 3.5v2.5M17 28v2.5M3.5 17H6M28 17h2.5M7.5 7.5l1.8 1.8M24.7 24.7l1.8 1.8M26.5 7.5l-1.8 1.8M9.3 24.7l-1.8 1.8"
           {...stroke()}
         />
       </Show>
-      {/* COLOR: a drop with a highlight. */}
+      {/* COLOR: a thermometer and its scale, for white balance. */}
       <Show when={props.id === 'color'}>
-        <path
-          d="M17 4.5C13 9.5 8.5 15 8.5 20a8.5 8.5 0 0 0 17 0c0-5-4.5-10.5-8.5-15.5z"
-          {...stroke()}
-        />
-        <path d="M12.8 20.5a4.3 4.3 0 0 0 3.2 4" {...stroke()} stroke-width="2" />
+        <path d="M14 20.6V8a3 3 0 0 1 6 0v12.6a5.6 5.6 0 1 1-6 0z" {...stroke()} />
+        <circle cx="17" cy="25.2" r="2.6" fill={props.color} />
+        <path d="M17 22.5v-8" {...stroke()} />
+        <path d="M23.5 9h3.5M23.5 13.5h2.5M23.5 18h3.5" {...stroke()} stroke-width="2" />
       </Show>
+      {/* DETAIL: a sharp edge, the triangle's one half solid. */}
       <Show when={props.id === 'detail'}>
         <path d="M17 5 29 27H5z" {...stroke()} />
-        <path d="M17 13v8" {...stroke()} stroke-width="2" />
+        <path d="M17 5v22H5z" {...stroke()} fill={props.color} />
       </Show>
-      {/* EFFECTS: two sparkles, their sides drawn in. */}
+      {/* EFFECTS: two solid sparkles. */}
       <Show when={props.id === 'effects'}>
-        <path d="M14 8.5Q15 17 23.5 18Q15 19 14 27.5Q13 19 4.5 18Q13 17 14 8.5z" {...stroke()} />
         <path
-          d="M25 4.5Q25.4 7.6 28.5 8Q25.4 8.4 25 11.5Q24.6 8.4 21.5 8Q24.6 7.6 25 4.5z"
-          {...stroke()}
-          stroke-width="2"
+          d="M14 7Q15.2 16.8 24.5 18Q15.2 19.2 14 29Q12.8 19.2 3.5 18Q12.8 16.8 14 7z"
+          fill={props.color}
+        />
+        <path
+          d="M25.5 3.5Q26 7.5 30 8Q26 8.5 25.5 12.5Q25 8.5 21 8Q25 7.5 25.5 3.5z"
+          fill={props.color}
         />
       </Show>
       <Show when={props.id === 'crop'}>
