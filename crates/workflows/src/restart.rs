@@ -307,12 +307,26 @@ pub async fn request(
             let tag = u32::try_from(stage).map_err(|_| {
                 BulkError::Check("Parameter staging beyond 32-bit addressing".into())
             })?;
+            let unchanged = original.clone();
             let mut borrowed = BorrowedQueries::new(
                 address(slot)?,
                 address(*stock_callback)?,
                 address(stage)?,
                 original,
             )?;
+            // The header goes to the power controller before the power-off is
+            // requested; the staged record is left as it was for this call.
+            if let Some(publish) = power_off.boot_flag.and_then(|flag| flag.publish) {
+                let header = u32::try_from(publish.header).map_err(|_| {
+                    BulkError::Check("Wake header beyond 32-bit addressing".into())
+                })?;
+                borrowed.call(
+                    address(publish.function)?,
+                    DiagnosticTag::Research(header),
+                    vec![(0, 0)],
+                    unchanged,
+                )?;
+            }
             let sender = m
                 .sender
                 .ok_or_else(|| BulkError::Check("No restart sender is published".into()))?;
@@ -442,6 +456,7 @@ mod tests {
     const FLAG: BootFlag = BootFlag {
         address: 0x2882c9c,
         mask: 0x20,
+        publish: None,
     };
 
     fn boot_flag(

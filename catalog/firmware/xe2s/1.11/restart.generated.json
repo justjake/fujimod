@@ -113,7 +113,11 @@
       "fixed_interval": null,
       "boot_flag": {
         "address": 13357131,
-        "mask": 16
+        "mask": 16,
+        "publish": {
+          "function": 9058084,
+          "header": 13357120
+        }
       }
     },
     "early_boot": {
