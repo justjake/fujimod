@@ -1,8 +1,9 @@
 # X-T50 1.32 experimental loader start
 
 This profile starts the unmodified update at the loader's reconstructed EL1
-handoff. It is a bring-up profile, not a validated REC boot or support for
-installing FujiMod on a camera. No camera flash or boot-ROM capture was used.
+handoff and reaches the stock first-run language setup screen. It is a
+bring-up profile, not a validated REC boot or support for installing FujiMod
+on a camera. No camera flash or boot-ROM capture was used.
 
 The required update is `FWUP0033.DAT`, 110561484 bytes, SHA-256
 `2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212`.
@@ -100,8 +101,8 @@ cargo build --locked --release -p fujimod-emulator-cli --no-default-features
 codesign --sign - --force --entitlements crates/emulator-cli/entitlements.plist \
   target/release/fujimod-emulator
 target/release/fujimod-emulator boot \
-  --camera '{"body":"xt50","firmware":"1.32","engine":"hypervisor","firmware_files":{"update":"/path/to/FWUP0033.DAT"}}' \
-  --seconds 2 --wall-seconds 600 --status-every 0.001 --quantum 1000 \
+  --camera '{"body":"xt50","firmware":"1.32","engine":"hypervisor","execution_policy":"interactive","firmware_files":{"update":"/path/to/FWUP0033.DAT"}}' \
+  --seconds 10 --wall-seconds 120 --status-every 0.01 --quantum 1000 \
   --output /tmp/xt50-132-boot
 ```
 
@@ -130,14 +131,40 @@ instructions and 2481 M4 register callbacks without an unsupported access.
 Earlier strict stops identified the missing M4 serial peer and the A53
 `0x68000000` drain; those connections are now declared.
 
-The final extended run of this profile stopped on its host-time budget after
-605.85 seconds, at 146000000 guest ticks (146 ms). Instruction counts were
-`[51932958, 6052666, 3049875, 49827832, 2474093]` for the four A53s and M4.
-The report had no failure, frontier, unmodeled accesses, patches, or discovery
-stubs. The M4 reached its WFI idle loop at `0x2f58`; SPI4 and the power controller
-had exchanged commands. Both display outputs remained disabled with sequence
-zero; neither SPI5 panel endpoint had yet received a command. There was no
-first frame or shooting-screen observation. This is startup progress, not a
-completed boot. The next work is to trace the remaining application startup
-and obtain the first stock UI frame, then validate REC and controls. Physical
-installation remains outside this experiment.
+An initial extended run stopped on its host-time budget after 605.85 seconds,
+at 146000000 guest ticks (146 ms), before display initialization. Timing probes
+identified a scheduler problem: SPI/DMA dependency notifications bounced
+between the shared bus and the M4 domain until the relay's 10000-pass cap on
+many register accesses. Receiving a notification was incorrectly published as
+a fresh device change, even when the receiving device had no effect due.
+
+The scheduler implementation comes unchanged from
+[upstream PR #1059](https://github.com/justjake/fujimod/pull/1059), commit
+`65dc850db81ea808c8006683b41de8970457445a`. It refreshes local deadlines without
+echoing quiet notifications across domain links, including deferred dependency
+passes. A dependent that advances still publishes its change. The additional
+regression test `cyclic_domain_dependencies_settle_and_relay_later_changes`
+fails on the original implementation and verifies both settling and subsequent
+input changes. It passes alongside the upstream regression. No firmware code,
+PCs, software flags, or task structures participate in the scheduler fix.
+
+With PR #1059, a strict Hypervisor cold boot completed ten seconds of guest time
+in 26.21 seconds of measured execution time. The first display frame appeared at
+354927819 guest ticks (approximately 355 ms), after 2.67 seconds of measured
+execution time. The captured 960x640 stock UI shows the first-run language
+selection screen. All four A53 cores and the M4 remained released, with no
+failure, frontier, unmodeled access, patches, or discovery stubs. The run stopped
+normally at its guest-time limit. Native interactive timing varies between runs.
+
+The emulator library suite with PR #1059 reports 422 passing tests, no failures,
+and two ignored tests. All four engine-selection integration tests pass.
+One existing concurrent test,
+`a53_mmio_interrupts_the_running_m4_without_losing_thumb_entries`, fails
+intermittently at its quiescence assertion in earlier runs. It failed five of
+ten isolated runs with the original bus implementation; it passed in this
+suite run and has not been changed.
+
+The first-run UI establishes stock startup through display initialization.
+There is still no shooting-screen observation, validated REC capture, or
+validated physical-control mapping. Setup completion and REC remain follow-up
+work; physical installation remains outside this experiment.
