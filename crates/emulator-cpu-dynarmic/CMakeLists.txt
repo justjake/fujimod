@@ -35,8 +35,8 @@ if (FUJIMOD_DYNARMIC_A64)
 endif()
 target_compile_features(dynarmic_ffi PRIVATE cxx_std_20)
 if (MSVC)
-    target_compile_options(dynarmic PRIVATE /Zc:preprocessor)
-    target_compile_options(dynarmic_ffi PRIVATE /bigobj /Zc:preprocessor)
+    target_compile_options(dynarmic PRIVATE /Zc:preprocessor /arch:AVX2)
+    target_compile_options(dynarmic_ffi PRIVATE /bigobj /Zc:preprocessor /arch:AVX2)
 endif()
 # The adapter includes Dynarmic IR headers, which include Boost. Dynarmic
 # keeps its Boost dependency private, so the adapter names it itself; on
