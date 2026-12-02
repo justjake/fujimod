@@ -3,6 +3,7 @@ import { getRequestEvent } from '@solidjs/web';
 import {
   SPLIT,
   type RawFrame,
+  type SavedRecipe,
   type UnifiedState,
 } from '../../docs/design/custom-settings-editor/model';
 import { developFrameToDataUrl } from '../../docs/design/custom-settings-editor/picture';
@@ -153,10 +154,22 @@ export function PlaybackDemo() {
     panelHidden: false,
     previewZoom: 1,
   });
+  const [editorToast, setEditorToast] = createSignal<string | null>(null);
   const [editorStepped, setEditorStepped] = createSignal<'slider' | 'tape'>('slider');
   let editorSourcePhotos: Photo[] = [];
+  let editorToastTimer: ReturnType<typeof setTimeout> | undefined;
+  let customSlotRecipes: Partial<Record<CustomSlot, SavedRecipe>> = {};
   let latestEditor: UnifiedState | null = null;
   let latestAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
+
+  const flashEditorToast = (msg: string, ms = 2200) => {
+    setEditorToast(msg);
+    if (editorToastTimer) clearTimeout(editorToastTimer);
+    editorToastTimer = setTimeout(() => {
+      editorToastTimer = undefined;
+      setEditorToast(null);
+    }, ms);
+  };
 
   const setEditorSync = (ed: UnifiedState | null, aux?: EditorAuxState) => {
     latestEditor = ed;
@@ -225,7 +238,7 @@ export function PlaybackDemo() {
   const openEditorFromRequest = (req: OpenEditorRequest) => {
     const prevCombined = snap();
     editorSourcePhotos = req.photos;
-    const nextEd = buildEditorStateFromPlayback(req, engine.liveSlots);
+    const nextEd = buildEditorStateFromPlayback(req, engine.liveSlots, customSlotRecipes);
     const nextAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
     setEditorSync(nextEd, nextAux);
     const combined = buildCombinedSnapshot(engine.snapshot(), nextEd, nextAux);
@@ -237,7 +250,7 @@ export function PlaybackDemo() {
     const prevCombined = snap();
     const curPhoto = engine.st.photo;
     editorSourcePhotos = curPhoto ? [curPhoto] : [];
-    const nextEd = buildLiveEditorState(engine.liveSlots, curPhoto);
+    const nextEd = buildLiveEditorState(engine.liveSlots, curPhoto, customSlotRecipes);
     const nextAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
     setEditorSync(nextEd, nextAux);
     const combined = buildCombinedSnapshot(engine.snapshot(), nextEd, nextAux);
@@ -248,11 +261,25 @@ export function PlaybackDemo() {
   const closeEditor = () => {
     if (!latestEditor) return;
     const prevCombined = snap();
+    setEditorToast(null);
     const nextAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
     setEditorSync(null, nextAux);
     const combined = buildCombinedSnapshot(engine.snapshot(), null, nextAux);
     setSnap(combined);
     syncTourProgress(prevCombined, combined);
+  };
+
+  const rememberSlotRecipe = (ed: UnifiedState, slot: CustomSlot) => {
+    customSlotRecipes[slot] = {
+      slot,
+      name: ed.recipeName,
+      author: ed.recipeAuthor,
+      filmId: ed.filmId,
+      recipe: { ...ed.recipe },
+    };
+    const label = titleCaseRecipe(ed.recipeName);
+    engine.syncSlot(slot, label);
+    flashEditorToast(`${slot} SAVED · ${label.toUpperCase()}`);
   };
 
   const handleCreateJpeg = (ed: UnifiedState, frame: RawFrame) => {
@@ -265,13 +292,14 @@ export function PlaybackDemo() {
     const summary = summarizeDevelopedRecipe(ed);
     const slot = ed.slot;
     void developFrameToDataUrl(ed.film, ed.recipe, ed.filmOnly, ed.crop, frame).then((dataUrl) => {
-      engine.addDevelopedPhoto(sourcePhoto, {
+      const created = engine.addDevelopedPhoto(sourcePhoto, {
         dataUrl,
         recipeName,
         film,
         slot,
         summary,
       });
+      flashEditorToast(`CREATED DSCF${String(created.no).padStart(4, '0')}.JPG · ADDED TO CARD`);
     });
   };
 
@@ -288,7 +316,7 @@ export function PlaybackDemo() {
         nextEd.recipeName !== prevEd.recipeName) &&
       isCustomSlot(nextEd.slot)
     ) {
-      engine.syncSlot(nextEd.slot, titleCaseRecipe(nextEd.recipeName));
+      rememberSlotRecipe(nextEd, nextEd.slot);
     }
     const combined = buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux);
     setSnap(combined);
@@ -405,6 +433,7 @@ export function PlaybackDemo() {
       if (eraseHoldTimer) clearTimeout(eraseHoldTimer);
       if (hintEraseHoldTimer) clearTimeout(hintEraseHoldTimer);
       if (pulseTimer) clearTimeout(pulseTimer);
+      if (editorToastTimer) clearTimeout(editorToastTimer);
       stopTourPlayback();
       engine.unmount();
     };
@@ -451,9 +480,12 @@ export function PlaybackDemo() {
         closeEditor();
         return;
       }
+      if (res.aux.previewZoom !== latestAux.previewZoom) {
+        flashEditorToast(res.aux.previewZoom > 1 ? `PREVIEW ZOOM ×${res.aux.previewZoom}` : 'PREVIEW FIT', 1400);
+      }
       setEditorSync(res.state, res.aux);
       if (res.syncedSlot) {
-        engine.syncSlot(res.syncedSlot.slot, res.syncedSlot.recipeName);
+        rememberSlotRecipe(res.state, res.syncedSlot.slot);
       }
       if (res.createJpegFrame) {
         handleCreateJpeg(res.state, res.createJpegFrame);
@@ -991,6 +1023,13 @@ export function PlaybackDemo() {
                       onExit={closeEditor}
                       onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
                     />
+                    <Show when={editorToast()}>
+                      {(msg) => (
+                        <div class="pb-ed-toast" role="status">
+                          {msg()}
+                        </div>
+                      )}
+                    </Show>
                   </div>
                 )}
               </Show>
@@ -1659,6 +1698,7 @@ export function PlaybackDemo() {
           blurAnd(e, () => {
             stopTourPlayback();
             closeEditor();
+            customSlotRecipes = {};
             setDoneIds([]);
             setTourIdx(0);
             engine.reset();

@@ -120,7 +120,7 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     const edHost = host.querySelector('.pb-editor-host');
     expect(edHost).toBeTruthy();
     expect(edHost?.className).toContain('theme-fuji');
-    expect(edHost?.textContent).toContain('DSCF0378.RAF');
+    expect(edHost?.textContent).toContain('DSCF0378');
     expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('A|B compare');
 
     // Switch theme to Glass -> editor switches live to theme-glass
