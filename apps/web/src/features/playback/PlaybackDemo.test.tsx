@@ -181,6 +181,20 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('back');
     expect(host.querySelector('.pb-hint [data-h="ael"] span')?.textContent).toBe('Peek photo');
 
+    // Touch / wheel zoom & pan on editor preview surface + clickable reset badge
+    const surface = host.querySelector<HTMLDivElement>('[data-preview-surface]');
+    expect(surface).toBeTruthy();
+    surface?.dispatchEvent(
+      new WheelEvent('wheel', { deltaY: -220, clientX: 540, clientY: 240, bubbles: true }),
+    );
+    flush();
+    const zoomReset = host.querySelector<HTMLButtonElement>('button[title="Reset zoom"]');
+    expect(zoomReset).toBeTruthy();
+    expect(zoomReset?.textContent).toContain('×');
+    zoomReset?.click();
+    flush();
+    expect(host.querySelector('button[title="Reset zoom"]')).toBeNull();
+
     // Unedited: Q toggles cleanly right back to Playback
     press('q');
     expect(host.querySelector('.pb-editor-host')).toBeNull();

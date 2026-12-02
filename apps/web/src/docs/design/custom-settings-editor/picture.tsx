@@ -331,6 +331,66 @@ function Canvas(props: {
   );
 }
 
+export function clampPreviewPan(
+  pan: readonly [number, number],
+  zoom: number,
+  paneFit: boolean,
+  panelHidden: boolean,
+): [number, number] {
+  if (zoom <= 1) return [0.5, 0.5];
+  if (paneFit) {
+    const vpWidth = W - PICTURE_LEFT;
+    const scale = 0.5 * zoom;
+    const pw = W * scale;
+    const ph = H * scale;
+    const minCx = pw <= vpWidth ? 0.5 : vpWidth / 2 / pw;
+    const minCy = ph <= H ? 0.5 : H / 2 / ph;
+    return [
+      Math.max(minCx, Math.min(1 - minCx, pan[0])),
+      Math.max(minCy, Math.min(1 - minCy, pan[1])),
+    ];
+  }
+  const vpLeft = panelHidden ? 0 : PICTURE_LEFT;
+  const vcx = vpLeft + (W - vpLeft) / 2;
+  const pw = W * zoom;
+  const ph = H * zoom;
+  const minCx = vcx / pw;
+  const maxCx = 1 - (W - vcx) / pw;
+  const minCy = H / 2 / ph;
+  const maxCy = 1 - minCy;
+  return [
+    Math.max(minCx, Math.min(maxCx, pan[0])),
+    Math.max(minCy, Math.min(maxCy, pan[1])),
+  ];
+}
+
+export function previewTransformMetrics(
+  zoom: number,
+  pan: readonly [number, number],
+  paneFit: boolean,
+  paneShiftUp: boolean,
+  panelHidden: boolean,
+): { scale: number; tx: number; ty: number; cx: number; cy: number } {
+  const z = Math.max(1, zoom);
+  const [cx, cy] = clampPreviewPan(pan, z, paneFit, panelHidden);
+  if (paneFit) {
+    if (z <= 1) {
+      return { scale: 0.5, tx: PICTURE_LEFT, ty: paneShiftUp ? 98 : 112, cx: 0.5, cy: 0.5 };
+    }
+    const scale = 0.5 * z;
+    const vcx = PICTURE_LEFT + (W - PICTURE_LEFT) / 2;
+    const vcy = H / 2;
+    return { scale, tx: vcx - cx * W * scale, ty: vcy - cy * H * scale, cx, cy };
+  }
+  if (z <= 1) {
+    return { scale: 1, tx: 0, ty: 0, cx: 0.5, cy: 0.5 };
+  }
+  const vpLeft = panelHidden ? 0 : PICTURE_LEFT;
+  const vcx = vpLeft + (W - vpLeft) / 2;
+  const vcy = H / 2;
+  return { scale: z, tx: vcx - cx * W * z, ty: vcy - cy * H * z, cx, cy };
+}
+
 export function Picture(props: {
   film: Film;
   recipe: RecipeValues;
@@ -338,70 +398,42 @@ export function Picture(props: {
   crop: number;
   rawFrame?: RawFrame;
   previewZoom?: number;
+  previewPan?: readonly [number, number];
+  /** Disable transform easing during active touch pinch/drag for 1:1 responsiveness. */
+  interacting?: boolean;
   /** Fit the full 3:2 frame inside the visible right preview pane (for opaque sidebars). */
   paneFit?: boolean;
   /** Slight upward shift in paneFit when a bottom RAW strip is visible. */
   paneShiftUp?: boolean;
+  /** Full-screen peek mode (affects zoom anchor & pan bounds). */
+  panelHidden?: boolean;
   compare?: { film: Film; recipe: RecipeValues; split: number };
 }) {
   const previewSrc = () => props.rawFrame?.src ?? PHOTO;
-  const zoom = () => props.previewZoom ?? 1;
+  const metrics = () =>
+    previewTransformMetrics(
+      props.previewZoom ?? 1,
+      props.previewPan ?? [0.5, 0.5],
+      Boolean(props.paneFit),
+      Boolean(props.paneShiftUp),
+      Boolean(props.panelHidden),
+    );
 
-  const paneTop = () => (props.paneShiftUp ? 98 : 112);
-
-  // Compute GPU transform so opaque sidebars never crop off the photo's subject:
-  // - paneFit at 1x fits the entire 720x480 frame cleanly in the 360px right pane (360x240)
-  // - paneFit at 2x / 4x zooms into the right 360x480 viewport centered on the photo
-  // - full-screen (Glass or AE-L peek) uses full 720x480 canvas with center zoom
   const stageStyle = (): JSX.CSSProperties => {
-    const z = zoom();
-    if (props.paneFit) {
-      if (z <= 1) {
-        return {
-          '--stage-tx': `${PICTURE_LEFT}px`,
-          '--stage-ty': `${paneTop()}px`,
-          'transform-origin': '0 0',
-          transform: `translate(${PICTURE_LEFT}px, ${paneTop()}px) scale(0.5)`,
-          transition: 'transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1)',
-        };
-      }
-      // Zoomed inside the right 360px pane: center photo's midpoint (360, 240) at right pane center (540, 240)
-      const scale = z * 0.5;
-      const tx = PICTURE_LEFT + (W - PICTURE_LEFT) / 2 - (W / 2) * scale;
-      const ty = H / 2 - (H / 2) * scale;
-      return {
-        'transform-origin': '0 0',
-        transform: `translate(${tx}px, ${ty}px) scale(${scale})`,
-        transition: 'transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1)',
-      };
-    }
-    if (z <= 1) {
-      return {
-        'transform-origin': '0 0',
-        transform: 'translate(0px, 0px) scale(1)',
-        transition: 'transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1)',
-      };
-    }
-    const cx = (PICTURE_LEFT + W) / 2;
-    const cy = H / 2;
+    const m = metrics();
     return {
-      'transform-origin': `${cx}px ${cy}px`,
-      transform: `scale(${z})`,
-      transition: 'transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1)',
+      '--stage-tx': `${m.tx}px`,
+      '--stage-ty': `${m.ty}px`,
+      'transform-origin': '0 0',
+      transform: `translate(${m.tx}px, ${m.ty}px) scale(${m.scale})`,
+      transition: props.interacting ? 'none' : 'transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1)',
     };
   };
 
   // Map screen-space compare split X into the stage's 720px coordinate space
   const compareClipX = (screenSplit: number): number => {
-    const z = zoom();
-    if (props.paneFit) {
-      const scale = z <= 1 ? 0.5 : z * 0.5;
-      const tx = z <= 1 ? PICTURE_LEFT : PICTURE_LEFT + (W - PICTURE_LEFT) / 2 - (W / 2) * scale;
-      return Math.max(0, Math.min(W, (screenSplit - tx) / scale));
-    }
-    if (z <= 1) return screenSplit;
-    const cx = (PICTURE_LEFT + W) / 2;
-    return Math.max(0, Math.min(W, cx + (screenSplit - cx) / z));
+    const m = metrics();
+    return Math.max(0, Math.min(W, (screenSplit - m.tx) / m.scale));
   };
 
   return (
