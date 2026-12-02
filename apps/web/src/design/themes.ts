@@ -255,7 +255,7 @@ const BLACK_EDITOR = `
     --m-rail: #000; --m-rail-edge: inset -1px 0 0 #1e1e1e;
     --m-panel: #060606;
     --m-group: transparent; --m-group-edge: none; --m-group-gap: 0px; --m-group-margin: -6px; --m-group-margin-end: -4px;
-    --m-cell: transparent; --m-cell-edge: inset 0 -1px 0 #1c1c1c;
+    --m-cell: transparent; --m-cell-edge: inset 0 -1px 0 #1c1c1c, inset -1px 0 0 #1c1c1c;
     --m-chip: #0a0a0a; --m-chip-edge: inset 0 0 0 1px #2c2c2c;
     --m-track: transparent; --m-track-edge: none;
     --m-focus: #1f1f1f; --m-focus-edge: inset 0 0 0 2px #fff;
@@ -303,7 +303,7 @@ const EMBOSSED_EDITOR = `
 const HIGH_CONTRAST_EDITOR = `${BLACK_EDITOR}
     --m-column-edge: inset -2px 0 0 #fff;
     --m-popup-edge: inset 0 0 0 2px #fff; --m-cursor-edge: inset 0 0 0 3px #fff; --m-separator: rgb(255 255 255 / 0.4);
-    --m-cell-edge: inset 0 -1px 0 #555;
+    --m-cell-edge: inset 0 -1px 0 #555, inset -1px 0 0 #555;
     --m-slider: #555;
     --m-focus: #262626; --m-focus-edge: inset 0 0 0 3px #fff;
     --m-divider: inset 0 2px 0 rgb(255 255 255 / 0.55);
