@@ -3434,7 +3434,7 @@ mod gpio_feedback_tests {
 
     #[test]
     fn declared_bodies_feed_the_sensor_power_enable_back_to_its_pad() {
-        for firmware in ["x100vi-131", "xt5-431"] {
+        for firmware in ["x100vi-131", "xt5-431", "xt50-132"] {
             let wire = &feedback(&resolved(firmware)).unwrap()[0];
             assert_eq!(
                 (
