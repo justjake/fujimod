@@ -2182,6 +2182,13 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
     advance(&mut d, &mut h, 60);
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
     assert_eq!(wire.lock().unwrap().seconds, light);
+    // X70 1.10 acknowledges a phase by writing 2 over 3 in this word, also
+    // while the fired comparator's output is high.
+    write(&mut d, &mut h, 0xfff1013c, 1);
+    write(&mut d, &mut h, 0xfff100d8, 2);
+    assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x8000_0002);
+    advance(&mut d, &mut h, 62);
+    assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x8000_0003);
     // X-E2S card 49: restarted, the comparator keeps its output high until
     // its next fire drops it (0x80010003, then 0x3); the first curtain is
     // released on that fall.

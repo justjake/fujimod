@@ -590,6 +590,8 @@ impl ImageInput {
                 return Err("unknown or pending input phase fields".into());
             }
             if v & 3 == 2 {
+                // The comparator's output is not part of the request.
+                let (old, v) = (old & !COMPARATOR_OUTPUT, v & !COMPARATOR_OUTPUT);
                 let preserve = self.options.phase_ack == PhaseAck::PreserveFields;
                 // An input-enable clock runs from the same enable bit that
                 // gates it, so a phase published while the input runs is
