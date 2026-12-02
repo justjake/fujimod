@@ -1484,6 +1484,17 @@ export function UnifiedEditor(props: {
                   collapsed={s().collapsed.raw}
                   focused={isHeadingFocused('raw')}
                   onToggle={() => toggleSection('raw')}
+                  accessory={
+                    <Show when={s().collapsed.raw}>
+                      <span
+                        class="text-[13px] leading-none font-medium tracking-[0.03em] tabular-nums"
+                        style={{ color: 'rgb(255 255 255 / 0.65)' }}
+                      >
+                        {activeRawFrame(s()).name.replace(/\.RAF$/i, '')}
+                        {rawList().length > 1 ? ` · ${s().crop}/${rawList().length}` : ''}
+                      </span>
+                    </Show>
+                  }
                 />
                 <Reveal open={!s().collapsed.raw}>
                   <div
@@ -2231,6 +2242,20 @@ export function UnifiedEditor(props: {
               </button>
             </Show>
           </div>
+          <Show when={s().mode === 'raw' && !s().compare && props.onCreateJpeg}>
+            <div class="absolute right-[10px] bottom-[10px] flex items-center gap-[6px]">
+              <button
+                type="button"
+                class={`pb-ed-pill pb-ed-pill-btn${s().created === s().crop ? ' pb-ed-pill-accent' : ''}`}
+                onClick={() => {
+                  update({ ...s(), created: s().crop });
+                  props.onCreateJpeg?.(activeRawFrame(s()));
+                }}
+              >
+                {s().created === s().crop ? '✓ JPEG SAVED' : 'CREATE JPEG'}
+              </button>
+            </div>
+          </Show>
         </Show>
 
         {/* Key hints: shown in standalone mode; hidden when hosted in Playback (which has the 12-slot hint bar) */}

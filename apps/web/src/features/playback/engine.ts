@@ -3499,8 +3499,13 @@ export class PlaybackEngine {
       a.cur = Math.max(0, Math.min(rs.length - 1, a.cur + (k === 'down' ? 1 : -1)));
       return;
     }
-    if (k === 'back' || k === 'q') {
+    if (k === 'back') {
       this.st.view = a.from;
+      return;
+    }
+    if (k === 'q') {
+      this.st.view = a.from;
+      this.triggerEditor(this.st.inGroup ? this.st.photo : this.keyOf(g), g);
       return;
     }
     const frameTarget = a.frame ?? (a.from === 'single' && this.st.inGroup ? this.st.photo : null);
@@ -3680,8 +3685,15 @@ export class PlaybackEngine {
       this.st.q = Math.max(0, Math.min(rs.length - 1, this.st.q + (k === 'down' ? 1 : -1)));
       return;
     }
-    if (k === 'back' || k === 'q') {
+    if (k === 'back') {
       close();
+      return;
+    }
+    if (k === 'q') {
+      close();
+      const grpForQ =
+        this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null);
+      this.triggerEditor(p, grpForQ);
       return;
     }
     const grp =
@@ -4047,7 +4059,7 @@ export class PlaybackEngine {
           ok: 'Run',
           disp: 'Close',
           fd: canFrame ? 'Frame / Group' : '',
-          q: 'Close',
+          q: 'Edit look (RAW)',
         };
       }
       case 'compare': {
@@ -4090,7 +4102,7 @@ export class PlaybackEngine {
           ok: 'Change',
           disp: 'Close',
           fd: grp ? 'Frame / Group' : '',
-          q: 'Close',
+          q: 'Edit look (RAW)',
         };
       }
       case 'slotpick':
@@ -4314,7 +4326,9 @@ export class PlaybackEngine {
     if (!p) return null;
     if (this.st.inGroup) {
       const fr = this.gFrames(this.st.inGroup);
-      return fr[(fr.indexOf(p) + d + fr.length) % fr.length];
+      const next = fr.indexOf(p) + d;
+      if (next < 0 || next >= fr.length) return null;
+      return fr[next];
     }
     const list = this.navList();
     const i = this.itemIndexOf(p, list);
@@ -4400,10 +4414,10 @@ export class PlaybackEngine {
       this.stopMovie();
       const prev = this.neighbor(-1);
       const next = this.neighbor(1);
-      if (prev && next) {
+      if (prev || next) {
         this.G.kind = 'swipe';
-        this.G.prev = this.ghost(prev, -720);
-        this.G.next = this.ghost(next, 720);
+        if (prev) this.G.prev = this.ghost(prev, -720);
+        if (next) this.G.next = this.ghost(next, 720);
       }
     } else if (v === 'zoom') {
       this.G.kind = 'pan';
@@ -4434,13 +4448,12 @@ export class PlaybackEngine {
   private moveDrag(): void {
     if (!this.G || !this.viewEl) return;
     const { dx, dy } = this.G;
-    if (this.G.kind === 'swipe' && this.G.prev && this.G.next) {
-      const pairs: readonly (readonly [HTMLElement, number])[] = [
-        [this.viewEl, 0],
-        [this.G.prev, -720],
-        [this.G.next, 720],
-      ];
-      for (const [el, o] of pairs) el.style.transform = `translateX(${o + dx}px)`;
+    if (this.G.kind === 'swipe') {
+      const hasEdge = (dx > 0 && !this.G.prev) || (dx < 0 && !this.G.next);
+      const effDx = hasEdge ? dx * 0.25 : dx;
+      this.viewEl.style.transform = `translateX(${effDx}px)`;
+      if (this.G.prev) this.G.prev.style.transform = `translateX(${-720 + effDx}px)`;
+      if (this.G.next) this.G.next.style.transform = `translateX(${720 + effDx}px)`;
     } else if ((this.G.kind === 'pan' || this.G.kind === 'cpan') && this.G.els) {
       for (const el of this.G.els) el.style.transform = `translate(${dx}px,${dy}px)`;
     } else if (this.G.kind === 'scroll' && this.G.sc) {
@@ -4451,26 +4464,34 @@ export class PlaybackEngine {
   private endDrag(): void {
     if (!this.G || !this.viewEl) return;
     const { dx, dy } = this.G;
-    if (this.G.kind === 'swipe' && this.G.prev && this.G.next) {
+    if (this.G.kind === 'swipe') {
       const fast = Math.abs(this.G.vx) > 0.45 && Math.abs(dx) > 30;
-      const d = Math.abs(dx) > 110 || fast ? (dx < 0 ? 1 : -1) : 0;
+      let d = Math.abs(dx) > 110 || fast ? (dx < 0 ? 1 : -1) : 0;
+      if ((d < 0 && !this.G.prev) || (d > 0 && !this.G.next)) {
+        if (d !== 0 && this.st.inGroup) {
+          this.toast(
+            d < 0
+              ? 'FIRST FRAME IN BURST · ▼ OR BACK TO EXIT'
+              : 'LAST FRAME IN BURST · ▼ OR BACK TO EXIT',
+          );
+        }
+        d = 0;
+      }
       const end = d ? -d * 720 : 0;
       const prevEl = this.G.prev;
       const nextEl = this.G.next;
       const curEl = this.viewEl;
       this.busy = true;
-      const pairs: readonly (readonly [HTMLElement, number])[] = [
-        [curEl, 0],
-        [prevEl, -720],
-        [nextEl, 720],
-      ];
+      const pairs: (readonly [HTMLElement, number])[] = [[curEl, 0]];
+      if (prevEl) pairs.push([prevEl, -720]);
+      if (nextEl) pairs.push([nextEl, 720]);
       for (const [el, o] of pairs) {
         el.style.transition = EASE;
         el.style.transform = `translateX(${o + end}px)`;
       }
       setTimeout(() => {
-        prevEl.remove();
-        nextEl.remove();
+        prevEl?.remove();
+        nextEl?.remove();
         this.busy = false;
         if (d) {
           this.rollSkip = true;
@@ -4708,7 +4729,13 @@ export class PlaybackEngine {
         const p = this.st.photo;
         const g = this.st.inGroup ?? (p?.group && this.gOn(p.group) ? p.group : null);
         if (g && p) {
-          this.act(() => this.openStack(g, 'single', this.gFrames(g).indexOf(p)));
+          if (!this.st.inGroup) {
+            this.act(() => {
+              this.st.inGroup = g;
+            });
+          } else {
+            this.act(() => this.openStack(g, 'single', this.gFrames(g).indexOf(p)));
+          }
           return;
         }
       }
