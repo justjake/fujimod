@@ -56,9 +56,12 @@ const authoredFluidKitPages: readonly Page[] = [
         id: 'start',
         title: 'Get started',
         content: `
-Add \`focal/fluid-kit\` to your library dependencies and include \`Glass.h\`. Declare the contents inside \`FOCAL_FLUID_GLASS\`. Put the artwork in an earlier sibling layer so it shows through.
+Add \`focal/fluid-kit\` to your library dependencies. Include \`focal_ui.h\` for keyed components and \`Glass.h\` for the material. Declare the contents inside \`FOCAL_FLUID_GLASS\`. Put the artwork in an earlier sibling layer so it shows through.
 
 \`\`\`c
+#include "focal_ui.h"
+#include "Glass.h"
+
 FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
     .variants.interactive = 1, .dark = 1) {
     FOCAL_FLUID_GLASS_LABEL(.label = "Select");
@@ -70,7 +73,7 @@ FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
         id: 'entries',
         title: 'Entries',
         content: `
-The Focal port is a C library. Add \`focal/fluid-kit\` to the library's \`libs\` list and include \`Glass.h\`. Include \`FluidKit.h\` for the combined public API, or use the individual headers when a component only needs part of the library. The glass pane and group are declared with \`FOCAL_FLUID_GLASS\` and \`FOCAL_FLUID_GLASS_GROUP\`; neither needs a separate runtime installer.
+The Focal port is a C library. Add \`focal/fluid-kit\` to the library's \`libs\` list. Include \`focal_ui.h\` and \`Glass.h\` to declare glass components. Include \`FluidKit.h\` for the combined public API, or use the individual headers when a component only needs part of the library. The glass pane and group are declared with \`FOCAL_FLUID_GLASS\` and \`FOCAL_FLUID_GLASS_GROUP\`; neither needs a separate runtime installer.
 
 The upstream web package has optional press and group scripts. Focal handles those behaviors through its component, input, and render lifecycle, so the web package entries and install calls do not apply here.
 `,
@@ -159,8 +162,24 @@ Assign \`FOCAL_GLASS_EFFECTS\` to disable all four effects, or zero to restore a
       {
         id: 'colors',
         title: 'Colors',
-        content:
-          'Set `dark` to choose the dark palette. Set `variants.tint` and `variants.tint_color` for a colored fill, and pass `label_color` to `FOCAL_FLUID_GLASS_LABEL` to override the label color.',
+        content: `
+Set \`.dark\` on the pane to choose the palette. For a tint, set \`.variants.tint = 1\` and supply a \`Clay_Color\` in \`.variants.tint_color\`. Set \`.label_color\` on \`FOCAL_FLUID_GLASS_LABEL\` when a custom fill needs a different text color.
+
+For independent fill, shading, and rim colors, resolve a material and pass it to the pane. This warm-glass example keeps the fill opacity calculated for the selected palette.
+
+\`\`\`c
+struct Focal_FluidGlassLook warm;
+Focal_FluidGlassVariants_resolve(NULL, dark, &warm);
+warm.fill = (Clay_Color){255, 224, 138, warm.fill.a};
+warm.shade_color = (Clay_Color){90, 42, 0, 255};
+warm.shine_color = (Clay_Color){255, 244, 192, 255};
+
+FOCAL_FLUID_GLASS("warm", .width = 176, .height = 48,
+    .dark = dark, .resolved_look = &warm) {
+    FOCAL_FLUID_GLASS_LABEL(.label = "Select", .label_color = {23, 23, 23, 255});
+}
+\`\`\`
+`,
       },
       {
         id: 'theming',

@@ -74,6 +74,10 @@ test('documents the C fields, enums and defaults for native glass', () => {
   expect(example).toMatch(/FOCAL_FLUID_GLASS\("select",[\s\S]*FOCAL_FLUID_STRETCH_X[\s\S]*\)\s*\{\s*FOCAL_FLUID_GLASS_LABEL\(/);
   expect(customize.textContent).toContain('.variants.transparency');
   expect(customize.textContent).toContain('FOCAL_GLASS_BACKDROP');
+  const colors = host.querySelector('#colors pre code')?.textContent;
+  expect(colors).toContain('Focal_FluidGlassVariants_resolve(NULL, dark, &warm)');
+  expect(colors).toContain('.resolved_look = &warm');
+  expect(colors).toContain('.label_color = {23, 23, 23, 255}');
   expect(host.querySelector('#groups')?.textContent).toContain('FOCAL_FLUID_GROUP_MERGE');
   expect(host.querySelector('#press')?.textContent).toContain('Focal_FluidPressStyle_defaults()');
   for (const guide of fluidKitPages) {
