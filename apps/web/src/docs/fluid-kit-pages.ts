@@ -215,7 +215,7 @@ FOCAL_FLUID_GLASS("warm", .width = 176, .height = 48,
         id: 'press',
         title: 'Press effects',
         content:
-          'Set `variants.interactive` to enable highlight, swell, and stretch together. Use `highlight`, `swell`, and `stretch` to enable them individually. Set `stretch` to `FOCAL_FLUID_STRETCH_X` or `FOCAL_FLUID_STRETCH_Y` to constrain it to one axis. When driving a press directly, `Focal_FluidPressStyle_defaults()` sets `swell` to 1.1 and `stretch` to 2.',
+          'Set `variants.interactive` to enable highlight, swell, and stretch together. Use `highlight`, `swell`, and `stretch` to enable them individually. Set `stretch` to `FOCAL_FLUID_STRETCH_X` or `FOCAL_FLUID_STRETCH_Y` to constrain it to one axis. Set `variants.swell_scale` to choose the held scale at button size (default 1.1). Set `variants.stretch_strength` to choose how far the glass follows a drag (default 2). The slider thumb uses 0.5 along the x axis. Set `variants.has_stretch_strength = 1` with a strength of zero to turn off the pull while keeping the other press effects.',
       },
       {
         id: 'groups',

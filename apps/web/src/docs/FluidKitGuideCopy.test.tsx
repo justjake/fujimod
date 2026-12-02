@@ -79,7 +79,8 @@ test('documents the C fields, enums and defaults for native glass', () => {
   expect(colors).toContain('.resolved_look = &warm');
   expect(colors).toContain('.label_color = {23, 23, 23, 255}');
   expect(host.querySelector('#groups')?.textContent).toContain('FOCAL_FLUID_GROUP_MERGE');
-  expect(host.querySelector('#press')?.textContent).toContain('Focal_FluidPressStyle_defaults()');
+  expect(host.querySelector('#press')?.textContent).toContain('variants.swell_scale');
+  expect(host.querySelector('#press')?.textContent).toContain('variants.stretch_strength');
   for (const guide of fluidKitPages) {
     for (const section of guide.sections) {
       expect([section.content, section.upstreamContent].join(' ')).not.toMatch(/--(?:lb|fk)-[a-z]/);
