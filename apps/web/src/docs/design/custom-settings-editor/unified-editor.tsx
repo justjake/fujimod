@@ -849,6 +849,8 @@ export interface CropControls {
 
 export const ANGLE_MAX = 45;
 export const ANGLE_STEP = 0.5;
+/** ANGLE's value beside its scale: room for "−44.5°". */
+const ANGLE_READOUT = 76;
 export const angleName = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}°`;
 
 /* ---- Main Unified Editor --------------------------------------------------------- */
@@ -1169,22 +1171,34 @@ export function UnifiedEditor(props: {
       case 'angle':
         return (
           <div
-            class="py-[2px]"
+            class="flex items-center"
             data-anchor="crop-angle"
             data-focused={focused() ? '' : undefined}
-            style={{ 'grid-column': 'span 6' }}
+            style={{ ...rowStyle(), height: `${ROW_H}px`, 'padding-right': `${ROW_INSET.right}px` }}
             onClick={() => focusRaw('angle')}
           >
+            <div
+              class="flex shrink-0 items-center justify-center self-stretch"
+              style={{ width: `${ICON_COL}px` }}
+            >
+              <RailIcon
+                id="angle"
+                color={focused() ? '#fff' : 'rgb(255 255 255 / 0.7)'}
+                size={26}
+              />
+            </div>
             <Dial
-              name={<RailIcon id="angle" color="currentColor" size={26} />}
               value={crop.angle}
               min={-ANGLE_MAX}
               max={ANGLE_MAX}
               step={ANGLE_STEP}
               format={angleName}
-              width={rowWidth()}
+              readout={ANGLE_READOUT}
+              width={controlWidth()}
+              height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
               focused={focused()}
               changed={crop.angle !== 0}
+              bare
               set={crop.setAngle}
               onFocus={() => focusRaw('angle')}
             />
