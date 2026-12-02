@@ -1675,6 +1675,107 @@ mod tests {
     }
 
     #[test]
+    fn cyclic_domain_dependencies_settle_and_relay_later_changes() {
+        // A serial controller and its DMA engine can depend on each other
+        // across the board/domain boundary. A quiet dependency notification
+        // must not become a fresh change to send back to its source.
+        struct Peer {
+            input: Arc<AtomicU32>,
+            output: Arc<AtomicU32>,
+            seen: u32,
+            queries: Arc<AtomicU32>,
+            advances: Arc<AtomicU32>,
+        }
+        impl Device for Peer {
+            fn name(&self) -> &'static str {
+                "domain-cycle-peer"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                self.output.load(Ordering::Relaxed).into()
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+                self.output.store(value as u32, Ordering::Relaxed);
+            }
+            fn next_deadline(&self, now: u64) -> Option<u64> {
+                self.queries.fetch_add(1, Ordering::Relaxed);
+                (self.input.load(Ordering::Relaxed) != self.seen).then_some(now)
+            }
+            fn advance(&mut self, _: &mut Cx<'_>) {
+                let input = self.input.load(Ordering::Relaxed);
+                if input != self.seen {
+                    self.seen = input;
+                    self.output.store(input, Ordering::Relaxed);
+                    self.advances.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        let ports = [Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0))];
+        let queries = Arc::new(AtomicU32::new(0));
+        let advances = Arc::new(AtomicU32::new(0));
+        let mut graph = DeviceGraph::new();
+        let ids = [0, 1].map(|n| {
+            graph
+                .register(
+                    0x1000 + n as u64 * 0x1000,
+                    4,
+                    Box::new(Peer {
+                        input: ports[1 - n].clone(),
+                        output: ports[n].clone(),
+                        seen: 0,
+                        queries: queries.clone(),
+                        advances: advances.clone(),
+                    }),
+                )
+                .unwrap()
+        });
+        graph.assign_domain(0x2000, 4, "m4").unwrap();
+        graph.depend_on(ids[0], vec![ids[1]]).unwrap();
+        graph.depend_on(ids[1], vec![ids[0]]).unwrap();
+        let (shared, seed, slots) =
+            seed("m4", Bus::from_graph(Mode::Strict, graph).unwrap()).unwrap();
+        let cpu = fujimod_emulator_cpu_unicorn::Library::linked()
+            .unwrap()
+            .open(fujimod_emulator_cpu::Model::CortexM4, 1 << 20)
+            .unwrap();
+        let mut board = crate::board::Board::new(
+            vec![Box::new(cpu)],
+            shared,
+            Ratio::new(1, 1).unwrap(),
+            None,
+            vec![true],
+            crate::board::memory::Memory::new(Vec::new(), Vec::new()).unwrap(),
+        )
+        .unwrap();
+        board.attach_domain(seed.unwrap(), slots, 0).unwrap();
+        for value in 1..=2 {
+            queries.store(0, Ordering::Relaxed);
+            let mut state = board.state.borrow_mut();
+            state
+                .with_host(&board.cpus, |bus, host| {
+                    bus.access(host, 0, 0, 0x1000, 4, Some(value)).map(|_| ())
+                })
+                .unwrap();
+            state.relay_domain_links(&board.cpus).unwrap();
+            assert_eq!(ports[0].load(Ordering::Relaxed), value as u32);
+            assert_eq!(ports[1].load(Ordering::Relaxed), value as u32);
+            assert_eq!(advances.load(Ordering::Relaxed), 2 * value as u32);
+            assert!(
+                queries.load(Ordering::Relaxed) < 64,
+                "quiet cycle did not settle"
+            );
+            assert!(state.bus.take_external_wakes().is_empty());
+            assert!(
+                state
+                    .domain
+                    .as_mut()
+                    .unwrap()
+                    .take_external_wakes()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
     fn checkpoint_restore_returns_the_domain_to_its_saved_clock_and_devices() {
         let mut domain = domain_at(50);
         let mut board = board_clock();
