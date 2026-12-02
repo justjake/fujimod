@@ -288,6 +288,17 @@ configuration blob after a strict boot."
     {
         position.sample = initial_mode;
     }
+    // The front dial is the two ADC channels 1 and 2 as a Gray-code pair: stepping channel 1
+    // first reaches the key handler as physical 43 (CMD2_R) and channel 2 first as 42
+    // (CMD2_L), observed on a strict boot. Edge timing and phase follow the X-H2S front dial.
+    options.front_dial = Some(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Adc { channels: [1, 2] },
+        rest_phase: 3,
+        edge_period_ms: 50,
+        edges_per_step: -1,
+        basis: "X-S20 3.30 front dial: ADC 1 and 2 stepped as a Gray pair reach the key handler as physical 43 and 42 (events 70 and 69). Timing and rest phase are the X-H2S front dial's and are not tuned: on a strict boot some steps were lost or arrived a step late."
+            .into(),
+    });
     options.dials.push(ladders::PositionDial {
         name: "mode".into(),
         aliases: vec!["mode_dial".into()],
@@ -1201,6 +1212,7 @@ mod tests {
         assert_eq!(rung(Key::Delete), (2635, 3094, 2864));
         assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
         assert_eq!(rung(Key::AfOn), (0, 893, 446));
+        assert!(options.front_dial.is_some() && options.rear_dial.is_none());
         assert_eq!(rung(Key::StickPush), (2394, 3459, 2926));
         let names = panel_names(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
         assert!(names.shutter.is_some());
