@@ -1,9 +1,11 @@
 # X-T50 1.32 experimental loader start
 
 This profile starts the unmodified update at the loader's reconstructed EL1
-handoff and can navigate and finish the stock first-run setup screens. It is a
-bring-up profile, not a validated REC boot or support for installing FujiMod
-on a camera. No camera flash or boot-ROM capture was used.
+handoff, completes the stock first-run setup screens, and reaches the shooting
+screen with a synthetic preview. It remains an experimental bring-up profile;
+capture and settings persistence are not validated, and it does not establish
+support for installing FujiMod on a camera. No camera flash or boot-ROM capture
+was used.
 
 The required update is `FWUP0033.DAT`, 110561484 bytes, SHA-256
 `2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212`.
@@ -153,16 +155,51 @@ accepts the application introduction and standard power-off temperature.
 The physical inputs advance the stock UI. This first exposed an unmapped
 write at `0x7ec00000`; the corrected RAM extent removes that failure.
 
-A 25-second strict run with a formatted virtual SD card, followed by MENU,
-BACK, playback, half-press and full-press, reaches a blank enabled LCD with
-both OSD and picture layers disabled. It has no failure or unmodeled-access
-frontier, but no shooting-screen observation. The sensor accepts 849
-configuration writes; the receiver remains unarmed and produces zero frames.
-The SD card initializes, reads about 4 MiB and has 11 dirty sectors; those
+Before sensor-power feedback was declared, a 25-second strict run with a
+formatted virtual SD card, followed by MENU, BACK, playback, half-press and
+full-press, reached a blank enabled LCD with both OSD and picture layers
+disabled. It had no failure or unmodeled-access frontier, but no shooting-screen
+observation. The sensor accepted 849 configuration writes; the receiver
+remained unarmed and produced zero frames.
+The SD card initialized, read about 4 MiB and had 11 dirty sectors; those
 writes do not establish a captured image. No live view, shooting menu, or
-successful shutter capture has been demonstrated.
+successful shutter capture was demonstrated in that run.
 
-Persistence is still incomplete. Flash was exported through eight 16 MiB
+### Sensor-power feedback and shooting startup
+
+GPIO 4.4 senses its own sensor-power output latch. The stock pin table at
+`0x1c37140` maps logical pin 1 to `0x40004`; both the output accessor
+`0x16209c0` and input accessor `0x1620a5c` use that row. The power-state check
+at `0x33ba034` reads it before `0x33760cc` chooses cold initialization or
+mode switching. A high input with a low output incorrectly selects mode
+switching: the receiver driver remains uninitialized (`0x5289a10 == 0`),
+register writes are skipped, and image initialization waits forever for
+event bit `0x20` at `0x33c8564` (the following trace label is `TS_END`).
+
+The body now declares output-to-input feedback on GPIO 4.4 using the existing
+GPIO model. No shared device or CPU behavior changed. This is a board-wiring
+inference from the stock accessors and initialization sequence, not a measured
+electrical characteristic. Firmware addresses above are debugging evidence;
+the feedback consumes only the GPIO output latch.
+
+With this connection, a 12-second strict Hypervisor A53 / Unicorn M4 run
+using the setup script and virtual SD card reaches the 960x640 shooting
+screen. Receiver 0 initializes and produces 124 frames; the LCD has both
+OSD and picture enabled. There are no failures, unmodeled accesses, patches,
+or discovery interventions. The captured preview is flat gray; it does not
+establish the fidelity of the sensor/image-processing path or a saved still.
+
+Follow-up runs of 22 and 23 seconds exercise menu, playback, shutter, and
+power-off inputs. They do not yet establish a shooting-menu response, capture,
+or completed shutdown. A later wait in `saclac` at `0x32e5850` needs event bit
+`0x1000`; its request goes through the `subjdc` task, which is waiting for bit
+`0x2` at `0x345536c`. The completion block at `0xffd28000` has finished one
+request, but its pulsed interrupt is not retained by the level-configured GIC
+INTID 220. This is the next hardware-handshake investigation. Exported flash
+still matches the earlier stalled setup image.
+
+The earlier stalled runs also investigated persistence. Flash was exported
+through eight 16 MiB
 `--dump` ranges spanning `0xf0000000..0xf8000000`, concatenated in address
 order, and restored through `camera.flash_image`. This restores the medium
 before execution, not a CPU snapshot. Flash alone repeats language setup.
@@ -176,9 +213,8 @@ RTC, and corresponding reset handoff with a caller manifest. It skipped
 language/area/date setup, but still used Japanese and repeated the remaining
 prompts: the main settings record had not been committed. Moving the power
 switch OFF after the blank-screen stall changed its hardware register but
-did not complete shutdown or change flash. The next investigation is the
-startup wait before the sensor receiver is armed; successful shutdown and
-full settings persistence remain unverified.
+did not complete shutdown or change flash. The sensor-power connection above
+resolves the earlier startup wait; full settings persistence remains unverified.
 
 The CLI now accepts XP5 switch-position and HDMI actions (its admission
 check previously refused them unconditionally), and XP5 `boot` accepts a
@@ -234,7 +270,6 @@ intermittently at its quiescence assertion in earlier runs. It failed five of
 ten isolated runs with the original bus implementation; it passed in this
 suite run and has not been changed.
 
-The first-run UI establishes stock startup through display initialization.
-There is still no shooting-screen observation, validated REC capture, or
-validated physical-control mapping. Setup completion and REC remain follow-up
-work; physical installation remains outside this experiment.
+These earlier runs established stock startup through display initialization.
+The setup/control and shooting-screen observations above extend that result;
+physical installation remains outside this experiment.
