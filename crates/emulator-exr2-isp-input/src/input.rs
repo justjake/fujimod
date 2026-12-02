@@ -326,19 +326,19 @@ impl ImageInput {
         }
         Ok(())
     }
-    /// Publish one sensor-clock frame edge to every enabled phase gate. A frame
-    /// read out under global reset ends without a phase-0 edge (X-E2S card 64:
-    /// every still's exposure frame ended in irq 41 with phase status 0 and no
-    /// irq 39, with or without a release; its start and live-view frames raise
-    /// both).
+    /// Publish one sensor-clock frame edge to every enabled phase gate. A
+    /// free-running frame integrated under global reset ends without a phase-0
+    /// edge (X-E2S card 64: every still's exposure frame ended in irq 41 with
+    /// phase status 0 and no irq 39, with or without a release, while the
+    /// gate-started frame before it and live-view frames raised both).
     fn publish_frame_edge(
         &mut self,
         edge: FrameEdge,
-        global_reset: bool,
+        exposure_frame: bool,
         cx: &mut Cx<'_>,
     ) -> Result<(), String> {
         for (i, enabled) in self.clock_gates().into_iter().enumerate() {
-            if enabled && !(i == 0 && global_reset) {
+            if enabled && !(i == 0 && exposure_frame) {
                 self.publish_phase(i, edge, cx)?;
             }
         }
@@ -993,7 +993,7 @@ impl ImageInput {
         if self.state.sensor_due.is_some_and(|t| now >= t) {
             let period = self.selected_period(self.options.sensor_period_ticks.unwrap())?;
             let old = self.state.sensor_due.unwrap();
-            self.state.gated_frame = false;
+            let gated = std::mem::take(&mut self.state.gated_frame);
             self.state.sensor_due = Some(due(
                 old,
                 ((now - old) / period + 1)
@@ -1001,7 +1001,8 @@ impl ImageInput {
                     .ok_or("sensor clock overflow")?,
             )?);
             let idle = self.state.dma.deadline().is_none();
-            let global_reset = self.wiring.sensor.as_ref().is_some_and(|s| s.global_reset());
+            let exposure_frame =
+                !gated && self.wiring.sensor.as_ref().is_some_and(|s| s.global_reset());
             let latched = self.frame(cx)?;
             // X-E2S cards 49, 62 and 63: a restarted comparator fired at its
             // point after the next source selection (0.2 ms after it at line
@@ -1021,7 +1022,7 @@ impl ImageInput {
                 if idle && self.state.dma.deadline().is_some() && at_readout_end {
                     self.state.readout_edge = Some(edge);
                 } else {
-                    self.publish_frame_edge(edge, global_reset, cx)?;
+                    self.publish_frame_edge(edge, exposure_frame, cx)?;
                 }
             }
         }
