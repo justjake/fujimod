@@ -1,0 +1,49 @@
+update_sha256 = "2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212"
+
+[[sections]]
+name = "stream-001402bc"
+address = 8916992
+size = 2093104
+dat_offset = 1311420
+encoding = "method4"
+sha256 = "3dc4518218eff9314c63d7f4747b181bbd8957b02df6e6c32ab50a7c5954e96a"
+
+[[sections]]
+name = "stream-009c02bc"
+address = 18616320
+size = 12279808
+dat_offset = 10224316
+encoding = "method4"
+sha256 = "b64b4089e68a4b7182c87e10ed08d46d36b3deea1ed41c17ffa1b5f1f037b97e"
+
+[[sections]]
+name = "stream-011002bc"
+address = 46321664
+size = 22417408
+dat_offset = 17826492
+encoding = "method4"
+sha256 = "f4484b281581cddd1255184662ce5efdf62fc112f2a8c3da2aa11c56c68056f0"
+
+[[sections]]
+name = "loader-000c02bc"
+address = 528384
+size = 123584
+dat_offset = 787132
+encoding = "raw"
+sha256 = "584e9c41123d139f570d8402eae9a48431a600615fc32009333233bf6defac23"
+
+[[sections]]
+name = "boot-setup"
+address = 4286578688
+size = 73728
+dat_offset = 2748
+encoding = "raw"
+sha256 = "96a39ff275db2d8593d23ee5a97b613da84ab8ed9bd98c5aa43d34e6cee71a9d"
+
+[[verification]]
+name = "stream-01a402bc"
+address = 95694848
+decoded_size = 15470592
+dat_offset = 27525820
+encoding = "method4"
+sha256 = "2d1257d9e65020e2da6adcdda3065f57c095790496d350056747210c3bd0f6b1"

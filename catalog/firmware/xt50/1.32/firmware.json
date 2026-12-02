@@ -1,0 +1,235 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "xt50-132",
+  "body_id": "xt50",
+  "version": "1.32",
+  "start": {
+    "kind": "loader"
+  },
+  "update": {
+    "size": 110561484,
+    "sha256": "2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212"
+  },
+  "layouts": {
+    "profiles": {
+      "xt50-132": {
+        "cpu": [
+          {
+            "cpsr": 964,
+            "id": 0,
+            "pc": 627180,
+            "regs": {
+              "x19": 0,
+              "x20": 22845384,
+              "x21": 101584
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 131776,
+              "SP_EL1": 131776,
+              "VBAR_EL1": 632832
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 1,
+            "pc": 627180,
+            "regs": {
+              "x19": 1,
+              "x20": 22845384,
+              "x21": 101584
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 160448,
+              "SP_EL1": 160448,
+              "VBAR_EL1": 632832
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 2,
+            "pc": 627180,
+            "regs": {
+              "x19": 2,
+              "x20": 22845384,
+              "x21": 101584
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 189120,
+              "SP_EL1": 189120,
+              "VBAR_EL1": 632832
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 3,
+            "pc": 627180,
+            "regs": {
+              "x19": 3,
+              "x20": 22845384,
+              "x21": 101584
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 217792,
+              "SP_EL1": 217792,
+              "VBAR_EL1": 632832
+            }
+          }
+        ],
+        "flash_image": {
+          "dat_origin": 700,
+          "xor": 255
+        },
+        "gic_initial": {
+          "0x0": 7
+        },
+        "gic_redistributor_initial": [
+          {
+            "core": 0,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 1,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 2,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 3,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          }
+        ],
+        "limits": [
+          "Experimental EL1 handoff; reset hardware inputs and peripheral wiring remain under investigation."
+        ],
+        "preload": [
+          {
+            "address": 262144,
+            "dat_offset": 6554300,
+            "length": 2048,
+            "sha256": "502e6a387bccc149fe97d91faf49c0c93f9c37fbd67e4ecda4f49e66e6ee6d0d"
+          },
+          {
+            "address": 264192,
+            "dat_offset": 1180348,
+            "length": 2048,
+            "sha256": "4a62c3d10459edfd6949d69a7446217959214f0f1efe9c553b4005ee9a1ca08f"
+          },
+          {
+            "address": 101584,
+            "word_size": 4,
+            "words": [
+              65534,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535
+            ]
+          },
+          {
+            "address": 101664,
+            "word_size": 4,
+            "words": [
+              1398031684
+            ]
+          },
+          {
+            "address": 101792,
+            "word_size": 4,
+            "words": [
+              1398031684
+            ]
+          },
+          {
+            "address": 101920,
+            "word_size": 4,
+            "words": [
+              4,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "address": 102032,
+            "word_size": 4,
+            "words": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              98304,
+              0
+            ]
+          },
+          {
+            "address": 103068,
+            "word_size": 4,
+            "words": [
+              0,
+              0,
+              0,
+              267,
+              2145056,
+              0
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "dram_address_space": {
+    "limit_bytes": 1744830464,
+    "basis": "Stock 1.32 memory-map routine 0x3172d7c describes Linux and shared arenas from 0x40000000 through 0x68000000; this is an initial software-visible bound, not a measurement of installed DRAM."
+  }
+}

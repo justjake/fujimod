@@ -1,0 +1,57 @@
+# Reconstructed loader EL3 -> EL1t handoff; see ../README.md.
+version = 1
+firmware = "xt50-132"
+load_firmware = true
+
+# Low Normal memory and the Linux/shared arenas described by stock 0x3172d7c.
+[[ram]]
+base = 0
+size = 0x40000000
+dram = true
+
+[[ram]]
+base = 0x40000000
+size = 0x28000000
+dram = true
+
+# XP5 DDR PHY register/firmware address spaces.
+[[ram]]
+base = 0xfb000000
+size = 0x1a0000
+
+[[ram]]
+base = 0xfb400000
+size = 0x1a0000
+
+# Companion local SRAM and boot-setup SRAM.
+[[ram]]
+base = 0xfa200000
+size = 0x100000
+
+[[ram]]
+base = 0xff800000
+size = 0x40000
+
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+
+[[sd]]
+base = 0xff9b4000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
