@@ -37,78 +37,87 @@ test('a movie takes the stock keys: ▼ plays, ◀▶ set speed, MENU/OK shows v
   expect(e.st.view).toBe('single');
 });
 
-/** Where single view stands in the ▲▼ stack. */
+/** Where single view stands. */
 const level = (e: PlaybackEngine) =>
   e.st.view === 'qpage'
-    ? 'actions'
-    : e.st.disp === 2
-      ? `info ${e.st.infoPage + 1}`
-      : e.st.disp === 1
-        ? 'clean'
-        : e.st.inGroup
-          ? 'burst'
-          : 'photo';
+    ? e.st.qRateOnly
+      ? 'rating'
+      : 'actions'
+    : e.st.view === 'stack'
+      ? 'burst grid'
+      : e.st.disp === 2
+        ? `info ${e.st.infoPage + 1}`
+        : e.st.disp === 1
+          ? 'clean'
+          : e.st.inGroup
+            ? 'strip'
+            : 'photo';
 
-test('▲▼ walk the stack: info pages, burst, photo, clean photo, actions', () => {
-  const e = make();
+const press = (e: PlaybackEngine, k: Parameters<PlaybackEngine['press']>[0], n: number) => {
+  const seen: string[] = [];
+  for (let i = 0; i < n; i++) {
+    e.press(k);
+    seen.push(level(e));
+  }
+  return seen;
+};
+
+const burstCover = (e: PlaybackEngine) => {
   const cover = e.live().find((p) => p.type !== 'movie' && p.group && e.gOn(p.group));
   if (!cover?.group) throw new Error('the sample shots hold no burst');
-  e.st.photo = cover;
-  const walk = (k: 'up' | 'down', n: number) => {
-    const seen: string[] = [];
-    for (let i = 0; i < n; i++) {
-      e.press(k);
-      seen.push(level(e));
-    }
-    return seen;
-  };
-  expect(walk('up', 5)).toEqual(['burst', 'info 1', 'info 2', 'info 3', 'info 3']);
-  expect(walk('down', 6)).toEqual(['info 2', 'info 1', 'burst', 'photo', 'clean', 'actions']);
-  expect(walk('up', 2)).toEqual(['clean', 'photo']);
+  return cover;
+};
 
-  /* A photo outside a burst goes straight from the photo to its info. */
-  const single = e.live().find((p) => p.type !== 'movie' && !p.group);
-  if (!single) throw new Error('the sample shots hold no single photo');
-  e.st.photo = single;
-  expect(walk('up', 1)).toEqual(['info 1']);
-
-  /* DISP/BACK pops one level toward the photo. */
-  e.press('back');
-  expect(level(e)).toBe('photo');
-});
-
-test('MENU/OK enters a burst, then opens the playback menu; DISP/BACK leaves the burst', () => {
+test('▲ opens a burst: its strip, then its grid; ▼ and DISP/BACK step back out', () => {
   const e = make();
-  const cover = e.live().find((p) => p.type !== 'movie' && p.group && e.gOn(p.group));
-  if (!cover?.group) throw new Error('the sample shots hold no burst');
-  e.st.photo = cover;
-  e.press('ok');
-  expect(e.st.inGroup).toBe(cover.group);
-  e.press('back');
-  expect(e.st.inGroup).toBeNull();
-  e.press('ok');
-  e.press('ok');
-  expect(e.st.view).toBe('lib');
-  expect(e.st.lib.tab).toBe(4);
+  e.st.photo = burstCover(e);
+  expect(press(e, 'up', 2)).toEqual(['strip', 'burst grid']);
+  expect(press(e, 'back', 2)).toEqual(['strip', 'photo']);
+  press(e, 'up', 2);
+  /* ▼ leaves the grid from its last row. */
+  for (let i = 0; i < 8; i++) e.press('down');
+  expect(press(e, 'down', 1)).toEqual(['photo']);
 });
 
-test('DISP/BACK on the photo opens the drawer on its stars; OK lowers it', () => {
+test('in a burst ◀▶ stop at its first and last frame', () => {
+  const e = make();
+  const cover = burstCover(e);
+  const frames = e.gFrames(cover.group!);
+  e.st.photo = frames[0];
+  e.press('up');
+  e.press('left');
+  expect(e.st.photo).toBe(frames[0]);
+  for (let i = 0; i < frames.length + 2; i++) e.press('right');
+  expect(e.st.photo).toBe(frames.at(-1));
+});
+
+test('DISP/BACK cycles as stock: photo, clean, info, rating, photo; ▲▼ turn the info pages', () => {
   const e = make();
   const p = e.live().find((x) => x.type !== 'movie' && !x.group);
   if (!p) throw new Error('the sample shots hold no single photo');
   e.st.photo = p;
   p.rating = 0;
-  e.press('back');
-  expect(e.st.view).toBe('qpage');
-  expect(e.st.qRate).toBe(true);
-  e.press('up');
-  e.press('up');
+  expect(press(e, 'back', 2)).toEqual(['clean', 'info 1']);
+  expect(press(e, 'up', 3)).toEqual(['info 2', 'info 3', 'info 3']);
+  expect(press(e, 'down', 1)).toEqual(['info 2']);
+  expect(press(e, 'back', 1)).toEqual(['rating']);
   e.press('right');
-  e.press('down');
+  e.press('right');
   expect(p.rating).toBe(2);
+  expect(press(e, 'back', 1)).toEqual(['photo']);
+});
+
+test('MENU/OK raises THIS FRAME, on a burst too; MENU in it opens the playback menu', () => {
+  const e = make();
+  e.st.photo = burstCover(e);
   e.press('ok');
-  expect(e.st.view).toBe('single');
-  expect(e.st.photo).toBe(p);
+  expect(level(e)).toBe('actions');
+  expect(e.drawerGroup()).toBe(e.st.photo?.group);
+  const menu = e.qRows(e.st.photo!).findIndex((r) => r.a === 'menu');
+  for (let i = 0; i < menu; i++) e.press('right');
+  e.press('ok');
+  expect(e.st.view).toBe('lib');
+  expect(e.st.lib.tab).toBe(4);
 });
 
 test('the front dial changes the picture, also with the drawer up', () => {
@@ -119,12 +128,21 @@ test('the front dial changes the picture, also with the drawer up', () => {
   expect(second).not.toBe(first);
   e.press('fl');
   expect(e.st.photo).toBe(first);
-  e.press('down');
-  e.press('down');
+  e.press('ok');
   expect(e.st.view).toBe('qpage');
   e.press('fr');
   expect(e.st.view).toBe('qpage');
   expect(e.st.photo).toBe(second);
+});
+
+test('zooming out of an open burst shows its grid before the library', () => {
+  const e = make();
+  e.st.photo = burstCover(e);
+  e.press('up');
+  e.press('rl');
+  expect(e.st.view).toBe('stack');
+  e.press('rl');
+  expect(e.st.view).toBe('lib');
 });
 
 test('Q opens the editor on the frame', () => {

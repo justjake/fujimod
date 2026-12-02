@@ -61,6 +61,7 @@ function tool(row: ListRow, index: number): Tool {
     load: ['recipe', 'RECIPE'],
     send: ['send', 'SEND'],
     grouped: ['menu', 'GROUPED'],
+    menu: ['menu', 'MENU'],
   };
   const stock: Record<string, [ToolIcon, string]> = {
     RESIZE: ['resize', 'RESIZE'],
@@ -142,7 +143,7 @@ export function menuOver(engine: PlaybackEngine, view: ViewName): MenuOver | nul
     case 'qpage': {
       const p = st.photo;
       if (!p) return null;
-      const group = st.qGroup ?? (st.qFrom !== 'lib' && st.inGroup ? st.inGroup : null);
+      const group = engine.drawerGroup();
       const title = p.type === 'movie' ? 'THIS CLIP' : 'THIS FRAME';
       const versioned = engine.hasVersionScope(p);
       const names = [...(versioned ? ['VERSION'] : []), 'FRAME', ...(group ? ['GROUP'] : [])];

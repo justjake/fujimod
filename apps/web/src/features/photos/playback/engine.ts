@@ -1421,6 +1421,13 @@ export class PlaybackEngine {
     this.st.view = 'stack';
   }
 
+  /** The open burst's grid, on the shown frame; it steps back out to the
+   * strip. */
+  private openBurstGrid(g: PhotoGroup): void {
+    const p = this.st.photo;
+    this.openStack(g, 'single', p ? this.gFrames(g).indexOf(p) : 0);
+  }
+
   private openActions(g: PhotoGroup, from: ViewName, frame: Photo | null = null): void {
     this.st.act = { g, cur: 0, scroll: 0, from, frame };
     this.st.view = 'actions';
@@ -1784,11 +1791,23 @@ export class PlaybackEngine {
           ];
     const viewSec: ListRow[] =
       this.OPT.groupToggle === 'qview' ? [{ label: '', sec: 'VIEW' }, gRow] : [];
-    return [...base, ...tail, ...viewSec];
+    /* The playback menu, last, for the settings MENU/OK used to open. */
+    const menu: ListRow = { label: 'MENU', value: '', a: 'menu' };
+    return [...base, ...tail, ...viewSec, menu];
   }
 
-  /** The frame's actions: the bottom of single view's stack, a movie's
-   * MENU/OK, a library frame's Q. */
+  /** The burst THIS FRAME's GROUP scope acts on: the open burst, or the
+   * burst shown as one shot. */
+  drawerGroup(): PhotoGroup | null {
+    if (this.OPT.qStack !== 'drawer') return null;
+    if (this.st.qGroup) return this.st.qGroup;
+    if (this.st.qFrom === 'lib') return null;
+    if (this.st.inGroup) return this.st.inGroup;
+    const g = this.st.photo?.group;
+    return g && this.gOn(g) ? g : null;
+  }
+
+  /** The frame's actions: single view's MENU/OK, a library frame's Q. */
   private openFrameMenu(from: ViewName): void {
     this.stopMovie();
     this.st.view = 'qpage';
@@ -1814,13 +1833,14 @@ export class PlaybackEngine {
   }
 
   /** Shows the next (1) or previous (-1) picture: within the open burst's
-   * frames, otherwise in the library's order. */
+   * frames, stopping at its first and last, otherwise in the library's
+   * order. */
   private stepFrame(d: 1 | -1): void {
     const p = this.st.photo;
     if (!p) return;
     if (this.st.inGroup) {
       const fr = this.gFrames(this.st.inGroup);
-      this.st.photo = fr[(fr.indexOf(p) + d + fr.length) % fr.length];
+      this.st.photo = fr[Math.max(0, Math.min(fr.length - 1, fr.indexOf(p) + d))];
       return;
     }
     const list = this.navList();
@@ -2959,55 +2979,44 @@ export class PlaybackEngine {
       this.stepFrame(k === 'right' || k === 'fr' ? 1 : -1);
       return;
     }
-    /* ▲▼ walk one stack of levels, top to bottom: the info pages, a
-       burst's frames, the photo, the clean photo, then the frame's
-       actions. */
+    /* On the info pages ▲▼ turn them. Otherwise ▲ goes into a burst: its
+       strip, then its grid; ▼ comes back out. */
     if (k === 'up') {
-      if (this.st.disp === 1) this.st.disp = 0;
-      else if (this.st.disp === 2) this.st.infoPage = Math.min(2, this.st.infoPage + 1);
-      else if (!this.st.inGroup && g) this.st.inGroup = g;
-      else {
-        this.st.disp = 2;
-        this.st.infoPage = 0;
-      }
+      if (this.st.disp === 2) this.st.infoPage = Math.min(2, this.st.infoPage + 1);
+      else if (this.st.inGroup) this.openBurstGrid(this.st.inGroup);
+      else if (g) this.st.inGroup = g;
       return;
     }
     if (k === 'down') {
-      if (this.st.disp === 2) {
-        if (this.st.infoPage > 0) this.st.infoPage--;
-        else this.st.disp = 0;
-      } else if (this.st.inGroup) this.st.inGroup = null;
-      else if (this.st.disp === 0) this.st.disp = 1;
-      else this.openFrameMenu('single');
+      if (this.st.disp === 2) this.st.infoPage = Math.max(0, this.st.infoPage - 1);
+      else if (this.st.inGroup) this.st.inGroup = null;
       return;
     }
     if (k === 'ok') {
-      /* MENU/OK pushes into what is focused: a burst's frames, a movie's
-         actions, otherwise the playback menu. */
-      if (!this.st.inGroup && g) {
-        this.st.inGroup = g;
-        return;
-      }
-      if (isMovie) {
-        this.openFrameMenu('single');
-        return;
-      }
-      this.stopMovie();
-      this.openLib(TOOLS);
-      this.st.lib.scur = 0;
+      /* MENU/OK always raises THIS FRAME (THIS CLIP on a movie). */
+      this.openFrameMenu('single');
       return;
     }
     if (k === 'back') {
-      /* DISP/BACK pops one level toward the photo. */
-      if (this.st.disp === 2) this.st.disp = 0;
-      else if (this.st.inGroup) this.st.inGroup = null;
-      else if (this.st.disp === 1) this.st.disp = 0;
-      else this.openRating();
+      /* DISP/BACK leaves an open burst first. On the photo it cycles as
+         stock: the photo, the clean photo, the info pages, then the
+         rating, which returns to the photo. */
+      if (this.st.inGroup) this.st.inGroup = null;
+      else if (this.st.disp === 0) this.st.disp = 1;
+      else if (this.st.disp === 1) {
+        this.st.disp = 2;
+        this.st.infoPage = 0;
+      } else {
+        this.st.disp = 0;
+        this.openRating();
+      }
       return;
     }
     if (k === 'rl') {
+      /* Zooming out: a burst's grid comes before the library. */
       this.stopMovie();
-      this.openLib(0);
+      if (this.st.inGroup) this.openBurstGrid(this.st.inGroup);
+      else this.openLib(0);
       return;
     }
     if (k === 'rr' || k === 'rp') {
@@ -3413,10 +3422,22 @@ export class PlaybackEngine {
       this.st.view = s.from;
       return;
     }
+    /* A burst's grid opened from its strip steps back out to the strip
+       on the focused frame: DISP/BACK, or ▼ from the last row. */
+    const g = s.g;
+    const toStrip = () => {
+      this.st.photo = f;
+      this.st.inGroup = this.gOn(g) ? g : null;
+      this.st.view = 'single';
+    };
+    const fromStrip = s.from === 'single';
+    const lastRow = Math.floor(s.cur / 4) === Math.floor((fr.length - 1) / 4);
     if (k === 'left') s.cur = Math.max(0, s.cur - 1);
     else if (k === 'right') s.cur = Math.min(fr.length - 1, s.cur + 1);
     else if (k === 'up') s.cur = Math.max(0, s.cur - 4);
+    else if (k === 'down' && fromStrip && lastRow) toStrip();
     else if (k === 'down') s.cur = Math.min(fr.length - 1, s.cur + 4);
+    else if (k === 'back' && fromStrip) toStrip();
     else if (k === 'fl' || k === 'fr') {
       const gs = this.groupRows();
       const gi = gs.indexOf(s.g);
@@ -3664,10 +3685,7 @@ export class PlaybackEngine {
       close();
       return;
     }
-    const grp =
-      this.OPT.qStack === 'drawer'
-        ? (this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
-        : null;
+    const grp = this.drawerGroup();
     /* Fn, the one alternate, turns what the tools act on: the shown
        version or the whole burst instead of the frame. */
     if (k === 'fn' && this.hasVersionScope(p)) {
@@ -3709,6 +3727,11 @@ export class PlaybackEngine {
       if (!p.c) this.toast('No recipe stored with this frame');
       else this.openSlotPick(p.recipe, 'qpage');
     } else if (r.a === 'send') this.toast('Stock image transfer');
+    else if (r.a === 'menu') {
+      close();
+      this.openLib(TOOLS);
+      this.st.lib.scur = 0;
+    }
   }
 
   private keySlotPick(k: KeyCode): void {
@@ -3884,14 +3907,14 @@ export class PlaybackEngine {
             return {
               lr: m.playing ? 'Speed' : 'Frame',
               ud: m.playing ? '▲ Stop · ▼ Pause' : '▲ Stop · ▼ Play',
-              ok: m.playing ? 'Volume' : 'Menu',
+              ok: m.playing ? 'Volume' : 'This clip',
               disp: 'Display',
               rd: 'Library',
             };
           return {
             lr: 'Other file',
-            ud: '▲ Info · ▼ Play',
-            ok: 'Menu',
+            ud: '▼ Play',
+            ok: 'This clip',
             disp: 'Display',
             rd: 'Library',
             q: 'Clip actions',
@@ -3902,21 +3925,20 @@ export class PlaybackEngine {
         const ud =
           this.st.disp === 2
             ? '▲ More info · ▼ Less'
-            : this.st.disp === 1
-              ? '▲ Photo · ▼ Actions'
-              : this.st.inGroup
-                ? '▲ Info · ▼ Close burst'
-                : g
-                  ? '▲ Burst · ▼ Clean'
-                  : '▲ Info · ▼ Clean';
-        const ok = !this.st.inGroup && g ? 'Open burst' : 'Menu';
+            : this.st.inGroup
+              ? '▲ Burst grid · ▼ Close burst'
+              : g
+                ? '▲ Open burst'
+                : '';
+        const ok = 'This frame';
+        const rd = this.st.inGroup ? 'Burst grid / zoom' : 'Library / zoom';
         if (this.st.disp === 2) {
           return {
             lr: this.st.inGroup ? 'Group frame' : 'Next',
             ud,
             ok,
-            disp: 'Photo',
-            rd: 'Library / zoom',
+            disp: this.st.inGroup ? 'Close burst' : 'Rating',
+            rd,
             rp: '100%',
             fd: 'Next',
             q: 'Edit',
@@ -3936,8 +3958,8 @@ export class PlaybackEngine {
           lr: this.st.inGroup ? 'Group frame' : 'Next',
           ud,
           ok,
-          disp: this.st.inGroup ? 'Close burst' : this.st.disp === 1 ? 'Photo' : 'Rating',
-          rd: 'Library / zoom',
+          disp: this.st.inGroup ? 'Close burst' : this.st.disp === 1 ? 'Info' : 'Clean',
+          rd,
           rp: '100%',
           fd: 'Next',
           q: 'Edit',
@@ -4098,11 +4120,7 @@ export class PlaybackEngine {
           ael: 'Pick',
         };
       case 'qpage': {
-        const grp =
-          this.OPT.qStack === 'drawer'
-            ? (this.st.qGroup ??
-              (this.st.qFrom !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
-            : null;
+        const grp = this.drawerGroup();
         if (this.st.qRate) return { lr: 'Stars', ud: 'Stars', ok: 'Done', disp: 'Done' };
         return {
           lr: 'Choose',

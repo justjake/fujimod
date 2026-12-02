@@ -74,7 +74,7 @@ export function playbackScreen(o: {
   if (o.versionScope)
     engine.onVersionScope = (photo, index) =>
       o.versionScope?.(photo, index, {
-        group: Boolean(engine.st.qGroup ?? engine.st.inGroup),
+        group: Boolean(engine.drawerGroup()),
         closeFrame: () => engine.press('back'),
         toGroup: () => engine.press('fr'),
       });

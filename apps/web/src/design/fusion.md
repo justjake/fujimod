@@ -254,26 +254,31 @@ a ring or zoom buttons). Q, a trash button, AE-L/AF-L, Fn and a front dial are
 shortcuts for things also in a menu, since many bodies lack one or more of
 them.
 
-- **▲▼ walk one stack** in single view, top to bottom: the info pages, a
-  burst's frames (on a burst), the photo, the clean photo, then THIS FRAME.
-- **THIS FRAME is a drawer** risen from the bottom edge, the photo still in
-  view above it: one row of tools, each an icon over its name (PICK,
-  RATING, PROTECT, REJECT, EDIT, VERSIONS, RESIZE, RECIPE, SEND). ◀▶ move
-  along them and OK uses one; PICK, REJECT and PROTECT show when they are
-  on, and RATING shows its stars. OK on RATING swaps the tools for five
-  stars set with ◀▶ or ▲▼; OK or DISP/BACK puts them away. Otherwise ▲ or
-  DISP/BACK lowers the drawer. The drawer stays up while the front dial or
-  control ring changes the picture.
-- **MENU/OK pushes into what is focused:** on a burst it enters the burst's
-  frames; on a movie it opens THIS CLIP; otherwise it opens the playback
-  menu. **DISP/BACK pops out** one level: the info pages, a burst, the clean
-  photo, zoom and menus. On the photo itself it opens the drawer on
-  RATING's stars, as stock DISP/BACK rates; OK or DISP/BACK lowers it again.
+- **◀▶ step shot to shot**; a burst is one shot. Inside a burst they step
+  frame to frame and stop at its first and last frame.
+- **▲ goes into a burst:** the first press opens its strip along the
+  bottom, the second its grid. **▼ or DISP/BACK steps back out**, grid to
+  strip to the shot; in the grid ▼ leaves from the last row.
+- **MENU/OK always raises THIS FRAME** (THIS CLIP on a movie), a drawer
+  risen from the bottom edge, the photo still in view above it: one row of
+  tools, each an icon over its name (PICK, RATING, PROTECT, REJECT, EDIT,
+  VERSIONS, RESIZE, RECIPE, SEND, MENU). ◀▶ move along them and OK uses
+  one; PICK, REJECT and PROTECT show when they are on, and RATING shows its
+  stars. OK on RATING swaps the tools for five stars set with ◀▶ or ▲▼; OK
+  or DISP/BACK puts them away. RECIPE loads the frame's settings to C1–C7;
+  MENU opens the playback menu. On a burst Fn turns the tools to the whole
+  burst. ▲ or DISP/BACK lowers the drawer, which stays up while the front
+  dial or control ring changes the picture.
+- **DISP/BACK leaves first:** an open burst, zoom and menus. On the shot it
+  cycles as the X70's stock does: the photo, the clean photo, the info
+  pages (▲▼ turn them), then RATING's stars, after which it returns to the
+  photo.
 - **The front dial and control ring change the picture**, as on stock.
 - **Q edits**, as stock Q opens RAW CONVERSION: it opens the editor on the
   frame. A movie's edits are in THIS CLIP.
 - **The zoom control is one axis of scale.** Zooming out steps the
-  magnification down to the whole photo, then the grid, its larger grids, and
+  magnification down to the whole photo, the open burst's grid, then the
+  library's grid, its larger grids, and
   the calendar; zooming in returns the same way. Its press zooms to the focus
   point; a double tap zooms where it lands.
 - **Erase triages.** A press of the trash key marks reject; holding it opens

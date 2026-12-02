@@ -24,11 +24,8 @@ test('playback is home; the frame actions are a kit menu below the photo; EDIT o
     expect(screen()?.querySelector('.pb-screen')).toBeTruthy();
     expect(screen()?.querySelector('.k-menu')).toBeNull();
 
-    /* ▼ to the clean photo, ▼ again raises the drawer of the frame's
-       tools. */
-    press('ArrowDown');
-    expect(screen()?.querySelector('.k-drawer')).toBeNull();
-    press('ArrowDown');
+    /* MENU/OK raises the drawer of the frame's tools. */
+    press('Enter');
     const title = () => screen()?.querySelector('.k-drawer .k-title-text')?.textContent;
     expect(title()).toBe('THIS FRAME');
     const focused = () =>
@@ -79,8 +76,7 @@ test('held ERASE asks with CANCEL in focus; a tapped row is chosen', () => {
     expect(host.querySelector('.k-dialog')).toBeNull();
 
     /* Touch: a tap on one of the drawer's tools uses it. */
-    press('ArrowDown');
-    press('ArrowDown');
+    press('Enter');
     host.querySelector<HTMLElement>('.k-drawer-tool[aria-label="EDIT"]')?.click();
     flush();
     const top = [...host.querySelectorAll<HTMLElement>('.k-page')].filter(
@@ -324,8 +320,7 @@ test('single view shows the cover; VERSIONS shows them; erase asks about them', 
 
     /* The actions below the photo: VERSIONS opens the shot's versions,
        the cover in focus. */
-    press('ArrowDown');
-    press('ArrowDown');
+    press('Enter');
     host.querySelector<HTMLElement>('.k-drawer-tool[aria-label="VERSIONS"]')?.click();
     flush();
     const view = () => host.querySelector('[data-testid="versions"]');
@@ -399,8 +394,7 @@ test('the frame actions scope VERSION, FRAME; Fn turns between them', () => {
       );
     const scope = () =>
       [...host.querySelectorAll('.k-drawer .k-scope, .k-sheet .k-scope')].at(-1)?.textContent ?? '';
-    press('ArrowDown');
-    press('ArrowDown');
+    press('Enter');
     expect(titles()).toEqual(['THIS FRAME']);
     expect(scope()).toContain('VERSION');
     press('f');
@@ -466,13 +460,15 @@ test('LARGE: the Collection beside the screen chooses, moves and erases frames',
   }
 });
 
-test('OK on a photo opens the playback menu; BACK returns to the photo', () => {
+test('MENU in THIS FRAME opens the playback menu; BACK returns to the photo', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
   flush();
   try {
     press('Enter');
+    host.querySelector<HTMLElement>('.k-drawer-tool[aria-label="MENU"]')?.click();
+    flush();
     const on = host.querySelector('.k-screen [data-place][aria-selected="true"]');
     expect(on?.getAttribute('aria-label')).toBe('MENU');
     press('Escape');
