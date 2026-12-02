@@ -1324,11 +1324,7 @@ impl WorkerLoop {
 
     fn receive_command(&self) -> Result<Message, mpsc::RecvError> {
         let commands = self.commands.borrow();
-        if self.domain.borrow().is_some() {
-            handoff_recv(&commands)
-        } else {
-            commands.recv()
-        }
+        handoff_recv(&commands)
     }
     fn callback_context(&self, callback: usize) -> *mut std::ffi::c_void {
         let mut contexts = self.callback_contexts.borrow_mut();
@@ -2426,11 +2422,7 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
 
 impl CpuWorker {
     fn receive_reply<T>(&self, response: &Receiver<T>) -> Result<T, mpsc::RecvError> {
-        if self.domain_adopted.get() {
-            handoff_recv(response)
-        } else {
-            response.recv()
-        }
+        handoff_recv(response)
     }
 
     fn accounting_accessible(&self) -> bool {
