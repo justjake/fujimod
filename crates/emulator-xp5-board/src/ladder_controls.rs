@@ -303,23 +303,25 @@ configuration blob after a strict boot."
         basis: "X-S20 3.30 front dial: ADC 1 and 2 stepped as a Gray pair reach the key handler as physical 43 and 42 (events 70 and 69) once per two edges, on phases 0 and 3, at periods from 10 ms to 200 ms."
             .into(),
     });
-    // The rear dial is ADC channel 3 alone, read as a wheel: the firmware compares each
-    // sample with the last and delivers one step per roughly 200 to 350 counts of change,
-    // physical 40 (CMD_LEFT) for a rise and 41 (CMD_RIGHT) for a fall, and more steps for a
-    // larger change (600 counts is two, 1000 is four). A jump across the span counts as a
-    // step the other way (3840 to 256 is a rise), and levels near 0 and 4095 are ignored.
-    // The model steps 256 counts per detent from 256 up to 3840, wrapping.
+    // The rear dial is ADC channel 3 alone, read as a wheel. The firmware sums the change
+    // between samples and delivers one step each time the sum passes about 238 counts
+    // (carrying the remainder, steps spaced 237.7 counts apart on average over a 32-count
+    // walk), physical 40 (CMD_LEFT) for a rise and 41 (CMD_RIGHT) for a fall; 256-count
+    // detents drifted ahead and gave a double step about every 13 presses. The ring is 3840
+    // counts around, so a jump from 3840 to the lowest detent is one rise, and levels 0 and
+    // 4095 are ignored. The model steps 240 counts per detent over 240 to 3840 (16 detents),
+    // wrapping.
     options.rear_dial = Some(ladders::CommandDial::Quadrature(ladders::QuadratureDial {
         outputs: ladders::QuadratureOutputs::Wheel {
             channel: 3,
-            low: 256,
-            high: 3840,
-            detent: 256,
+            low: 240,
+            high: 4080,
+            detent: 240,
         },
         rest_phase: 3,
         edge_period_ms: 40,
         edges_per_step: -1,
-        basis: "X-S20 3.30 rear dial: ADC 3 read as a wheel; steps of 256 counts reach the key handler as physical 40 (rise) and 41 (fall), a wrap counts as a step the other way, and levels near 0 and 4095 are ignored (strict boot sweeps of ADC 3)."
+        basis: "X-S20 3.30 rear dial: ADC 3 read as a wheel; steps of 240 counts reach the key handler as physical 40 (rise) and 41 (fall) around a 3840-count ring, and levels 0 and 4095 are ignored (strict boot sweeps of ADC 3)."
             .into(),
     }));
     // Row 0 (physical 12, UI POWER) reads ((byte [0x01c44931] ^ 4) >> 2) & 1, byte 1 of the
@@ -1256,9 +1258,9 @@ mod tests {
             rear.outputs,
             ladders::QuadratureOutputs::Wheel {
                 channel: 3,
-                low: 256,
-                high: 3840,
-                detent: 256
+                low: 240,
+                high: 4080,
+                detent: 240
             }
         );
         assert_eq!(options.switches.len(), 1);

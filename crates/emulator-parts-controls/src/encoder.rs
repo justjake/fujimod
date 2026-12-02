@@ -360,17 +360,17 @@ mod tests {
     #[test]
     fn a_wheel_rests_in_the_middle_of_its_span() {
         let samples = Samples::new(vec![4095; 8]).unwrap();
-        wheel(256, 3840, 256, &samples).unwrap();
-        // 14 detents: rest at the 7th, 256 + 7 * 256.
-        assert_eq!(samples.get(3).unwrap(), 2048);
+        wheel(240, 4080, 240, &samples).unwrap();
+        // 16 detents: rest at the 8th, 240 + 8 * 240.
+        assert_eq!(samples.get(3).unwrap(), 2160);
     }
 
     #[test]
     fn a_wheel_needs_whole_detents_and_two_of_them() {
         let samples = Samples::new(vec![4095; 8]).unwrap();
-        assert!(wheel(256, 3840, 0, &samples).is_err());
-        assert!(wheel(256, 3800, 256, &samples).is_err());
-        assert!(wheel(256, 512, 256, &samples).is_err());
-        assert!(wheel(3840, 256, 256, &samples).is_err());
+        assert!(wheel(240, 4080, 0, &samples).is_err());
+        assert!(wheel(240, 3800, 240, &samples).is_err());
+        assert!(wheel(240, 480, 240, &samples).is_err());
+        assert!(wheel(4080, 240, 240, &samples).is_err());
     }
 }
