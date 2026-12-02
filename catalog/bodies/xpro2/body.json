@@ -167,6 +167,12 @@
         ],
         "section_table": true
       },
+      "usb_cable": {
+        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-Pro2. The X-Pro2 5.11 declares the same DesignWare USB3 device controller as the other X-Processor Pro bodies (register block at 0xffd00000, interrupt 82), so its map must be declared with a cable input; the X-Pro2 VBUS pad is not yet independently located. The pad is inert until a host connects a cable, which no published X-Pro2 run does. X-T20 basis: Declared input. VBUS of the USB port is GPIO bank 1 pin 14 (0xc4e138(0x1000e), 0x1527d94), 1 = cable: the USB driver task polls it every 25 ms (message 0x1433, 0x152e334) and after 16 equal polls posts 0x142f (connected) or 0x1430 (removed) through 0x152d82c. The X-T20's Micro-B port is USB 2.0, so a host negotiates high speed; the driver also programs DCFG for high speed (0x20000).",
+        "vbus_bank": 1,
+        "vbus_pin": 14,
+        "speed": "high"
+      },
       "sub_cpu": {
         "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-Pro2. The X-Pro2 5.11 firmware has the same path: the profile-header validator is 0xb9a814 (X-T20 0xcdd670), its serial-port-2 read of the 16 header registers is 0xb97ea4 (0xcdad80) and the checksum check 0xb98048 (0xcdaf24), each with the same arguments and stack table. X-T20 basis: Declared discovery input. Segment 5 reaches the sub-CPU through 16-bit words on serial port 2 (0xc6fb10, 0xc6fbb4; register table 0xed6a0c): bits 14..8 name the register, bit 15 writes the low byte, and the word read back from +0x60 (0xc4b964) carries the register value. Register 0x60 is the power-on cause; 0x10 is the normal start the camera reported (loader handoff word power_on_cause). Registers 0x50-0x5f hold the 16-byte settings header that 0xcdd670 validates; a selected user profile places its header there (profile_header); otherwise they read zero, so the firmware loads its defaults and writes the stock header back. Unlisted registers read zero; the register file is not measured beyond these reads.",
         "port": 4294090752,
