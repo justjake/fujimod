@@ -722,6 +722,27 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     assert_eq!(h.irqs, [(1, 41)]);
     advance(&mut d, &mut h, 13);
     assert_eq!(h.irqs.iter().filter(|&&irq| irq == (1, 41)).count(), 2);
+    // X-E2S kit 65 (1/15, CL): the raster changed 1.0 ms into a free-running
+    // 25 ms frame (0x27 = 0x43 at 117.85 ms); its edge still came 25.0 ms
+    // after the previous one, and the 82.8 ms frame began there.
+    let (mut d, mut h, _, period) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 13);
+    h.irqs.clear();
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 14);
+    *period.lock().unwrap() = 40;
+    write(&mut d, &mut h, 0xfff10388, 0);
+    let edges = |h: &TestHost| h.irqs.iter().filter(|&&irq| irq == (1, 41)).count();
+    advance(&mut d, &mut h, 22);
+    assert_eq!(edges(&h), 0);
+    advance(&mut d, &mut h, 23);
+    assert_eq!(edges(&h), 1);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    advance(&mut d, &mut h, 62);
+    assert_eq!(edges(&h), 1);
+    advance(&mut d, &mut h, 63);
+    assert_eq!(edges(&h), 2);
     let (mut d, mut h, _, _) = input(vec![0x2c]);
     write(&mut d, &mut h, 0xfff10388, 0);
     write(&mut d, &mut h, 0xfff100c8, 0);
