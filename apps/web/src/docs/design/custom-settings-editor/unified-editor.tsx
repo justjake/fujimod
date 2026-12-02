@@ -842,8 +842,9 @@ export interface CropControls {
   setAngle: (degrees: number) => void;
   turn: (by: 1 | -1) => void;
   mirror: () => void;
-  /** POSITION & SIZE: the crop's rectangle over the whole frame. */
-  edit: () => void;
+  /** POSITION or SIZE: the crop's rectangle over the whole frame, the pad
+   * moving it or, with `size`, resizing it. */
+  edit: (size: boolean) => void;
   reset: () => void;
 }
 
@@ -1070,7 +1071,8 @@ export function UnifiedEditor(props: {
           rotl: 'ROTATE',
           rotr: 'ROTATE',
           flip: 'MIRROR',
-          crop: 'EDIT',
+          position: 'EDIT',
+          size: 'EDIT',
           uncrop: props.crop?.cropped ? 'RESET' : undefined,
         }[f.item];
       case 'film-tiles':
@@ -1226,16 +1228,17 @@ export function UnifiedEditor(props: {
           </button>
         );
       }
-      case 'crop':
+      case 'position':
+      case 'size':
         return (
           <MenuTile
-            value="POSITION & SIZE"
+            value={item === 'position' ? 'POSITION' : 'SIZE'}
             opens
             focused={focused()}
-            anchor="crop-edit"
+            anchor={`crop-${item}`}
             run={() => {
-              focusRaw('crop');
-              crop.edit();
+              focusRaw(item);
+              crop.edit(item === 'size');
             }}
           />
         );
@@ -1632,8 +1635,11 @@ export function UnifiedEditor(props: {
                     {/* Six columns: a row's cells share them evenly. */}
                     <For each={CROP_GRID.flat()}>
                       {(item) =>
-                        item === 'crop' || item === 'uncrop' ? (
-                          <div class="grid" style={{ 'grid-column': 'span 6' }}>
+                        item === 'position' || item === 'size' || item === 'uncrop' ? (
+                          <div
+                            class="grid"
+                            style={{ 'grid-column': item === 'uncrop' ? 'span 6' : 'span 3' }}
+                          >
                             {rawCell(item)}
                           </div>
                         ) : (

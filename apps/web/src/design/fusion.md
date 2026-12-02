@@ -162,17 +162,18 @@ focus is.
 - **CROP** is the second section: a strip of shapes under the aspect ratio
   icon (AS SHOT, FREE, then the aspect ratio mod's ratios in its order,
   widest first: 17:6, 65:24, 2.35:1, 16:9, 3:2, 4:3, 5:4, 7:6, 1:1; a tall
-  crop is a wide one turned), POSITION & SIZE, the angle (a compact row:
+  crop is a wide one turned), a row of POSITION and SIZE, the angle (a compact row:
   the angle icon, the film dials' labeled tape without its title line, the
   value; ±45° in half degrees), one row of icon buttons (rotate left,
   mirror, rotate right), and last RESET CROP, which undoes all of them.
   While a CROP row has the focus, the picture beside the column is the
   whole photo with the crop's rectangle.
-- **POSITION & SIZE** fills the screen with the whole photo and the rectangle. The
-  pad moves the crop. The rear dial sizes it, or sets its width when the
-  shape is FREE; the front dial straightens it, or sets its height when the
-  shape is FREE. OK switches to resizing, where ▲▼ set the height and ◀▶ the
-  width (a fixed shape scales with either); OK again moves. BACK returns to
+- **POSITION** and **SIZE** each fill the screen with the whole photo and
+  the rectangle. In POSITION the pad moves the crop; in SIZE ▲▼ set its
+  height and ◀▶ its width (a fixed shape scales with either). In both, the
+  rear dial sizes it, or sets its width when the shape is FREE; the front
+  dial straightens it, or sets its height when the shape is FREE. OK
+  switches between moving and resizing. BACK returns to
   the column. The legend names each key.
 - **EXPOSURE**, stock's PUSH/PULL PROCESSING, leads LIGHT. DYNAMIC RANGE and
   D RANGE PRIORITY stay: the X100VI's RAW CONVERSION lists both.

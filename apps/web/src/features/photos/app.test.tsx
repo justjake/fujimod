@@ -200,7 +200,7 @@ test('an edit is kept as it changes; SAVE AS keeps a version and stays; leaving 
   }
 });
 
-test('CROP: ◀▶ choose a shape; POSITION & SIZE moves and resizes on the whole frame', () => {
+test('CROP: ◀▶ choose a shape; POSITION moves and SIZE resizes on the whole frame', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
@@ -218,8 +218,8 @@ test('CROP: ◀▶ choose a shape; POSITION & SIZE moves and resizes on the whol
     press('ArrowRight');
     expect(frame()).toContain('V1');
 
-    /* POSITION & SIZE: the pad moves, OK switches to resizing, BACK returns. */
-    editor()?.querySelector<HTMLElement>('[data-anchor="crop-edit"]')?.click();
+    /* POSITION: the pad moves, OK switches to resizing, BACK returns. */
+    editor()?.querySelector<HTMLElement>('[data-anchor="crop-position"]')?.click();
     flush();
     expect(legend()).toContain('MOVE');
     expect(legend()).toContain('RESIZE');
@@ -229,6 +229,12 @@ test('CROP: ◀▶ choose a shape; POSITION & SIZE moves and resizes on the whol
     press('Escape');
     expect(host.querySelector('.k-legend')).toBeNull();
     expect(editor()).toBeTruthy();
+
+    /* SIZE opens straight to resizing. */
+    editor()?.querySelector<HTMLElement>('[data-anchor="crop-size"]')?.click();
+    flush();
+    expect(legend()).toContain('HEIGHT');
+    press('Escape');
   } finally {
     dispose();
     host.remove();

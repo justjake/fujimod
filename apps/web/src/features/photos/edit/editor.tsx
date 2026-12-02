@@ -150,7 +150,7 @@ export function editorScreen(o: EditorOptions): Screen {
     ),
   );
   const [adjusting, setAdjusting] = createSignal(false);
-  /** In POSITION & SIZE, the pad resizes instead of moving. */
+  /** The pad resizes instead of moving: SIZE, or OK in POSITION. */
   const [resizing, setResizing] = createSignal(false);
 
   const edit = () => library.edit(photo);
@@ -324,14 +324,14 @@ export function editorScreen(o: EditorOptions): Screen {
     setAngle: (degrees) => setCrop(straightened(edit().crop, degrees)),
     turn: (by) => setCrop(turned(edit().crop, by)),
     mirror: () => setCrop({ ...edit().crop, flip: !edit().crop.flip }),
-    edit: () => {
-      setResizing(false);
+    edit: (size) => {
+      setResizing(size);
       setAdjusting(true);
     },
     reset: () => setCrop(FULL_CROP),
   };
 
-  /** POSITION & SIZE: the pad moves the crop; the rear dial sizes it, or sets its
+  /** POSITION and SIZE: the pad moves the crop; the rear dial sizes it, or sets its
    * width when its shape is FREE, and the front dial sets its height, or
    * straightens a fixed shape. OK turns the pad to resizing: ▲▼ the height,
    * ◀▶ the width. BACK is done. */
@@ -416,7 +416,7 @@ export function editorScreen(o: EditorOptions): Screen {
     else if (key !== 'ok') return false;
     else if (f.item === 'rotl' || f.item === 'rotr') crop.turn(f.item === 'rotl' ? -1 : 1);
     else if (f.item === 'flip') crop.mirror();
-    else if (f.item === 'crop') crop.edit();
+    else if (f.item === 'position' || f.item === 'size') crop.edit(f.item === 'size');
     else if (f.item === 'uncrop') crop.reset();
     else return false;
     return true;
