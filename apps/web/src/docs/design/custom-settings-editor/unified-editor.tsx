@@ -1193,7 +1193,6 @@ export function UnifiedEditor(props: {
               max={ANGLE_MAX}
               step={ANGLE_STEP}
               format={angleName}
-              every={1 / ANGLE_STEP}
               readout={ANGLE_READOUT}
               width={controlWidth()}
               height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}

@@ -432,8 +432,8 @@ export function Dial(props: {
    * the value over the mark; the steps between are plain ticks (EXPOSURE's
    * whole stops over its thirds). */
   every?: number;
-  /** Compact: the scale is ticks only, a major one every `every` steps, and
-   * the value stands beside it at the row's right end, in this many
+  /** Compact: the scale is a plain tick every step, and the value stands
+   * beside it at the row's right end, in this many
    * pixels of the width (CROP's ANGLE, after its icon). */
   readout?: number;
   set: (value: number) => void;
@@ -462,15 +462,13 @@ export function Dial(props: {
     : !fine
       ? Math.max(38, widest * 13 + 10)
       : compact
-        ? 8
+        ? 10
         : count() <= 11
           ? 30
           : count() <= 21
             ? 20
             : 15;
-  const MAJOR =
-    every ??
-    (compact ? (props.every ?? 5) : !named ? 1 : SPACING >= 30 ? 2 : SPACING >= 20 ? 4 : 5);
+  const MAJOR = every ?? (compact || !named ? 1 : SPACING >= 30 ? 2 : SPACING >= 20 ? 4 : 5);
   const label = (v: number) => (props.format ?? signed)(v);
   const indexOf = (v: number) => (v - props.min) / props.step;
   const zero = () => indexOf(props.zero ?? 0);
@@ -493,8 +491,8 @@ export function Dial(props: {
   });
   const shown = dial.shown;
   const active = dial.active;
-  /* A compact scale's ticks stand on a line above the well's bottom, the
-     major ones taller; the mark spans them. */
+  /* A compact scale's ticks stand on a line above the well's bottom; the
+     mark spans them. */
   const tickBottom = named ? 8 : compact ? 11 : 6;
   const card = (
     <RowCard
@@ -562,7 +560,7 @@ export function Dial(props: {
                       height: named
                         ? `${major() ? 15 : 11}px`
                         : compact
-                          ? `${major() ? 18 : 10}px`
+                          ? '14px'
                           : `${major() ? 20 : 12}px`,
                       background: `rgb(255 255 255 / ${(major() ? (fine ? 0.85 : 0.75) : 0.45) + near() * 0.25})`,
                     }}
