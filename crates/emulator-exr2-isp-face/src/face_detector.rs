@@ -25,12 +25,10 @@ pub const BASE: u64 = 0xfff14000;
 const IRQ: u32 = 47;
 const ACKNOWLEDGE: u16 = 0x8f4;
 const RESULT_COUNT: u16 = 0x600;
-/// Declared, unmeasured result latency: 4,000,000 ticks (333 ms at 12 MHz).
-/// X-E2S still capture changes path when a result precedes its capture wait,
-/// about 290 ms after the request in emulation; that earlier path stalls on
-/// other unmodeled work. This latency follows the stock path taken when the
-/// request is canceled by the firmware's own timeout.
-const RESULT_LATENCY: u64 = 4_000_000;
+/// Result latency: 223,200 ticks (18.6 ms at 12 MHz). X-E2S card 67 (camera,
+/// 1/15 CH bursts): stock's message that a still's detection ended came 18.63,
+/// 19.70, 18.82 and 18.89 ms after the operation that starts it completed.
+const RESULT_LATENCY: u64 = 223_200;
 
 const FIXED_WORDS: &[(u16, u32)] = &[(0x08, 0x01000000), (0x564, 0xffff), (0x57c, 0)];
 
