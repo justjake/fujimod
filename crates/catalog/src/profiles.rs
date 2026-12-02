@@ -1912,28 +1912,6 @@ pub struct Pl330 {
     pub basis: String,
 }
 
-/// Declared input-capture bank: the page the driver polls and acknowledges,
-/// the channel its peripheral program transmits to, and how long a request
-/// waits for its answer.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareCapture"))]
-pub struct Capture {
-    /// Register base of the bank page.
-    pub base: u64,
-    /// Channel whose transmit register the DMA program stores to.
-    pub channel: u8,
-    /// Interrupt line the bank's status output drives.
-    pub irq: u64,
-    /// Guest ticks a request waits for its answer. Declared, not measured.
-    pub completion_ticks: u64,
-    /// Declared timing qualification.
-    pub timing: String,
-    /// Declared basis.
-    pub basis: String,
-}
-
 /// Declared serial port facts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2085,9 +2063,6 @@ pub struct RegisterLayouts {
     /// Declared adc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adc: Option<Adc>,
-    /// Declared input-capture bank.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capture: Option<Capture>,
     /// Declared control bus0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_bus0: Option<PrimaryBusRegisters>,

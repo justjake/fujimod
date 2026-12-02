@@ -1697,6 +1697,28 @@ impl Xp4StorageDmaLinked {
     }
 }
 
+/// Declared input-capture bank: the page the driver polls and acknowledges,
+/// the channel its peripheral program transmits to, and how long a request
+/// waits for its answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetCapture"))]
+pub struct CaptureInputs {
+    /// Register base of the bank page.
+    pub base: u64,
+    /// Channel whose transmit register the DMA program stores to.
+    pub channel: u8,
+    /// Interrupt line the bank's status output drives.
+    pub irq: u64,
+    /// Guest ticks a request waits for its answer. Declared, not measured.
+    pub completion_ticks: u64,
+    /// Declared timing qualification.
+    pub timing: String,
+    /// Declared basis.
+    pub basis: String,
+}
+
 /// Declared hardware reset facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1705,6 +1727,9 @@ pub struct HardwareReset {
     /// Declared adc input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adc_input: Option<AdcInput>,
+    /// Declared input-capture bank of a X-Processor Pro peripheral channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureInputs>,
     /// Declared execution clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_clock: Option<ExecutionClock>,
