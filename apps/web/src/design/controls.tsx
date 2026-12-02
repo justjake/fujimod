@@ -628,9 +628,7 @@ export function Slider(props: {
   set: (value: number) => void;
   onFocus?: () => void;
 }) {
-  /* Room at the right end for the value: a third of a stop is written
-     "+2 2/3". */
-  const VALUE_WIDTH = props.every ? 78 : 56;
+  const VALUE_WIDTH = 56;
   const LEFT = 12;
   const count = () => Math.round((props.max - props.min) / props.step) + 1;
   const indexOf = (v: number) => (v - props.min) / props.step;
@@ -704,8 +702,9 @@ export function Slider(props: {
         <span
           class="absolute inset-x-0 -top-[3px] h-[5px] rounded-[3px]"
           style={{
-            background: 'rgb(0 0 0 / 0.6)',
-            'box-shadow': 'inset 0 1px 1px rgb(0 0 0 / 0.8), 0 1px 0 rgb(255 255 255 / 0.08)',
+            /* The look's track: flat dark gray in BLACK, sunken in EMBOSSED. */
+            background: 'var(--m-slider, #3a3a3a)',
+            'box-shadow': 'var(--m-slider-edge, none)',
           }}
         />
         <For each={Array.from({ length: count() }, (_, i) => i)}>
@@ -741,7 +740,7 @@ export function Slider(props: {
           style={{
             left: `${shown() * pitch()}px`,
             background: lit() ? '#fff' : 'rgb(164 164 168)',
-            'box-shadow': '0 1px 3px rgb(0 0 0 / 0.7)',
+            'box-shadow': 'var(--m-thumb-shadow, none)',
             transition: `${motion()}, background 120ms`,
           }}
         />

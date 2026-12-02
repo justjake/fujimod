@@ -810,17 +810,17 @@ const ON_OFF_CHOICES: ChoiceOption[] = [{ name: 'OFF' }, { name: 'ON' }];
 /** EXPOSURE: RAW CONVERSION's push/pull processing, in thirds of a stop. */
 export const EXPOSURE_STEPS: Step[] = [
   '−1',
-  '−2/3',
-  '−1/3',
+  '−⅔',
+  '−⅓',
   0,
-  '+1/3',
-  '+2/3',
+  '+⅓',
+  '+⅔',
   '+1',
-  '+1 1/3',
-  '+1 2/3',
+  '+1⅓',
+  '+1⅔',
   '+2',
-  '+2 1/3',
-  '+2 2/3',
+  '+2⅓',
+  '+2⅔',
   '+3',
 ];
 

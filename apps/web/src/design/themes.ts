@@ -261,6 +261,7 @@ const BLACK_EDITOR = `
     --m-focus: #1f1f1f; --m-focus-edge: inset 0 0 0 2px #fff;
     --m-divider: inset 0 1px 0 #1c1c1c;
     --m-well: transparent; --m-well-edge: none;
+    --m-slider: #3a3a3a; --m-slider-edge: none; --m-thumb-shadow: none;
     --m-subpanel: #0b0b0b; --m-subpanel-edge: inset 0 1px 0 #222, inset 0 -1px 0 #222; --m-rail-capsule-edge: inset 0 0 0 1px #222;
     --m-subcell: transparent; --m-subcell-edge: inset 0 -1px 0 #222;
     --m-subdivider: inset 0 1px 0 #222;
@@ -286,6 +287,7 @@ const EMBOSSED_EDITOR = `
     --m-focus: #3a3a3c; --m-focus-edge: inset 0 0 0 2px #fff;
     --m-divider: inset 0 1px 0 #000, inset 0 2px 0 rgb(255 255 255 / 0.09);
     --m-well: linear-gradient(#060606, #121212); --m-well-edge: inset 0 2px 3px rgb(0 0 0 / 0.9), inset 0 -1px 0 rgb(255 255 255 / 0.1);
+    --m-slider: #2c2c2c; --m-slider-edge: inset 0 1px 1px rgb(0 0 0 / 0.8), 0 1px 0 rgb(255 255 255 / 0.08); --m-thumb-shadow: 0 1px 3px rgb(0 0 0 / 0.7);
     --m-subpanel: #1e1e1e; --m-subpanel-edge: inset 0 7px 8px -5px rgb(0 0 0 / 0.95), inset 0 1px 0 #000, inset 0 -1px 0 #343434; --m-rail-capsule-edge: inset 0 4px 5px -3px rgb(0 0 0 / 0.9), inset 0 0 0 1px #343434;
     --m-subcell: #2a2a2a; --m-subcell-edge: inset 0 1px 0 #3a3a3a, inset 0 -2px 0 #0c0c0c;
     --m-subdivider: inset 0 1px 0 #0a0a0a, inset 0 2px 0 #303030;
@@ -302,6 +304,7 @@ const HIGH_CONTRAST_EDITOR = `${BLACK_EDITOR}
     --m-column-edge: inset -2px 0 0 #fff;
     --m-popup-edge: inset 0 0 0 2px #fff; --m-cursor-edge: inset 0 0 0 3px #fff; --m-separator: rgb(255 255 255 / 0.4);
     --m-cell-edge: inset 0 -1px 0 #555;
+    --m-slider: #555;
     --m-focus: #262626; --m-focus-edge: inset 0 0 0 3px #fff;
     --m-divider: inset 0 2px 0 rgb(255 255 255 / 0.55);
     --m-key-edge: inset 0 0 0 1px rgb(255 255 255 / 0.5); --m-key-focus: inset 0 0 0 4px #fff;`;
@@ -398,6 +401,7 @@ export function glassEditor({ opacity, contrast, lightness }: GlassDials): strin
     --m-key: rgb(255 255 255 / ${mix(0.28, 0.36, contrast)}); --m-key-special: rgb(255 255 255 / ${mix(0.1, 0.17, contrast)});
     --m-key-edge: inset 0 1px 0 rgb(255 255 255 / ${mix(0, 0.25, contrast)}); --m-key-focus: inset 0 0 0 3px #fff;
     --m-well: rgb(0 0 0 / ${mix(0.18, 0.34, opacity)}); --m-well-edge: inset 0 1px 0 rgb(0 0 0 / 0.3); --m-mark: #ff9f0a;
+    --m-slider: rgb(255 255 255 / ${mix(0.18, 0.28, contrast)}); --m-slider-edge: none; --m-thumb-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
     --m-edit: ${MARKS.amber};
     --m-subpanel: rgb(0 0 0 / ${fill(0.42)}); --m-subpanel-edge: inset 0 3px 8px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(0 0 0 / 0.4), inset 0 -1px 0 rgb(255 255 255 / ${edge(0.16)}); --m-rail-capsule-edge: inset 0 0 0 1px rgb(255 255 255 / ${edge(0.22)});
     --m-mark-plate: rgb(44 44 46 / 0.92); --m-mark-ink: #ff9f0a;`;
