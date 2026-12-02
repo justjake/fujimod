@@ -1,0 +1,229 @@
+{
+  "remaining": {
+    "crates/camera-mount/src/agent.rs": {
+      "FUJIMOD_USB_PROXY_TOKEN": 1
+    },
+    "crates/camera-mount/src/card.rs": {
+      "FUJIMOD_MOUNT_TRACE": 1,
+      "FUJIMOD_USB_DEVICE": 1
+    },
+    "crates/camera-mount/src/service.rs": {
+      "FUJIMOD_MOUNT_TRACE": 1
+    },
+    "crates/camera-mount/src/usb.rs": {
+      "FUJIMOD_MOUNT_TRACE": 1
+    },
+    "crates/catalog-assets/src/files/tests.rs": {
+      "CARGO_TARGET_DIR": 1
+    },
+    "crates/emulator-boot/src/application.rs": {
+      "FUJIMOD_XP4_DUMP": 1,
+      "FUJIMOD_XP4_FRAMES": 1,
+      "FUJIMOD_XP4_INSTRUCTIONS": 1,
+      "FUJIMOD_XP4_PLAN": 1,
+      "FUJIMOD_XP4_STATE": 1
+    },
+    "crates/emulator-boot/src/tests.rs": {
+      "FUJIMOD_TEST_BOOT_ROM": 2,
+      "FUJIMOD_TEST_RESTART_ENTRY": 1,
+      "FUJIMOD_TEST_RESTART_IMAGE": 1,
+      "FUJIMOD_TEST_UPDATE": 2
+    },
+    "crates/emulator-boot/src/xp5/open.rs": {
+      "FUJIMOD_MPROFILE_INSTRUCTIONS": 1,
+      "XT5_FLASH_ERASED": 1
+    },
+    "crates/emulator-boot/src/xp5/phase.rs": {
+      "FUJIMOD_EXECUTION_COUNTERS": 1
+    },
+    "crates/emulator-boot/src/xp5/profile.rs": {
+      "FUJIMOD_XT5_431_DAT": 1
+    },
+    "crates/emulator-boot/src/xp5/run.rs": {
+      "XT5_WATCH_AFTER_MS": 1
+    },
+    "crates/emulator-camera/src/cache.rs": {
+      "<computed>": 2
+    },
+    "crates/emulator-camera/src/library.rs": {
+      "<computed>": 1
+    },
+    "crates/emulator-camera/src/state.rs": {
+      "<computed>": 1
+    },
+    "crates/emulator-cpu-hvf/src/worker.rs": {
+      "FUJIMOD_ACCESS_HISTOGRAM": 1,
+      "FUJIMOD_EXECUTION_COUNTERS": 1,
+      "FUJIMOD_HVF_TIME_SCALE": 1,
+      "FUJIMOD_POLL_LOOPS": 1
+    },
+    "crates/emulator-cpu-unicorn/src/aprofile.rs": {
+      "FUJIMOD_A64_ALL_STORES": 1,
+      "FUJIMOD_ACCESS_HISTOGRAM": 1,
+      "FUJIMOD_POLL_LOOPS": 1
+    },
+    "crates/emulator-cpu-unicorn/src/aprofile/a64.rs": {
+      "FUJIMOD_LOOP_MODEL_FAILURES": 1
+    },
+    "crates/emulator-cpu-unicorn/src/aprofile/backend.rs": {
+      "FUJIMOD_A64_LOOP_PROOFS": 1
+    },
+    "crates/emulator-cpu-unicorn/src/hook_tlb_flush_tests.rs": {
+      "<computed>": 1
+    },
+    "crates/emulator-cpu-unicorn/src/jit/emit_tests.rs": {
+      "JIT_NODE": 1
+    },
+    "crates/emulator-cpu-unicorn/src/lib.rs": {
+      "FUJIMOD_EXECUTION_COUNTERS": 1
+    },
+    "crates/emulator-cpu-unicorn/src/rprofile/core/loops.rs": {
+      "FUJIMOD_LOOP_MODEL_FAILURES": 1
+    },
+    "crates/emulator-cpu-unicorn/src/worker.rs": {
+      "<computed>": 1
+    },
+    "crates/emulator-cpu/src/lib.rs": {
+      "FUJIMOD_HANDOFF_SPIN_US": 1
+    },
+    "crates/emulator-exr2-gpu/src/device.rs": {
+      "FUJIMOD_VECTOR_GPU_RECORD": 1
+    },
+    "crates/emulator-exr2-gpu/src/ui_paint.rs": {
+      "FUJIMOD_EXR2_CPU_GPU": 1
+    },
+    "crates/emulator-gui/src/launch.rs": {
+      "FUJIMOD_EMULATOR_GUI": 1
+    },
+    "crates/emulator-image-codecs/src/h264.rs": {
+      "FUJIMOD_H264_PIN": 1
+    },
+    "crates/emulator-image-processing/src/scene/raf.rs": {
+      "FUJIMOD_TEST_RAF": 3
+    },
+    "crates/emulator-imaging/src/focus.rs": {
+      "<computed>": 1,
+      "XT5_FOCUS_BLUR": 1,
+      "XT5_SCENE_FOCUS": 1
+    },
+    "crates/emulator-imaging/src/frame.rs": {
+      "XT5_MOVIE_PATH": 1,
+      "XT5_SCENE": 1,
+      "XT5_SCENE_EV": 1,
+      "XT5_STILL_PATH": 1
+    },
+    "crates/emulator-imaging/src/frame/live.rs": {
+      "XT5_FFMPEG": 1
+    },
+    "crates/emulator-ip-dmp/src/gles/capture.rs": {
+      "FUJIMOD_DMP_CAPTURE_DIR": 1,
+      "FUJIMOD_DMP_VERIFY_GPU": 1
+    },
+    "crates/emulator-ip-dmp/src/gles/gpu_draw.rs": {
+      "FUJIMOD_DMP_DRAW_TIMING": 1
+    },
+    "crates/emulator-ip-dmp/src/gles/mod.rs": {
+      "<computed>": 1,
+      "FUJIMOD_DMP_SHADER_CACHE_STATS": 1
+    },
+    "crates/emulator-ip-dmp/src/gles/tests.rs": {
+      "FUJIMOD_DMP_VERIFY_GPU": 1
+    },
+    "crates/emulator-ip-dmp/src/smaph/mod.rs": {
+      "FUJIMOD_SMAPH_CPU": 1,
+      "FUJIMOD_SMAPH_VERIFY_GPU": 1
+    },
+    "crates/emulator-sensor-input/src/statistics.rs": {
+      "<computed>": 1
+    },
+    "crates/emulator-xp4-board/src/catalog.rs": {
+      "FUJIMOD_XP4_BOARD_DUMP": 1,
+      "FUJIMOD_XP4_CATALOG_DIR": 1,
+      "FUJIMOD_XP4_CATALOG_DUMP": 1
+    },
+    "crates/emulator-xp5-board/src/board/codec.rs": {
+      "XT5_CODEC_TRACE": 1
+    },
+    "crates/emulator-xp5-board/src/board/general_dma/tests.rs": {
+      "XT5_LENS": 1
+    },
+    "crates/emulator-xp5-board/src/board/imaging.rs": {
+      "XT5_STILL_RAW16": 1
+    },
+    "crates/emulator-xp5-board/src/board/serial.rs": {
+      "XT5_POWER_REGISTERS": 1
+    },
+    "crates/emulator-xp5-board/src/boot.rs": {
+      "FUJIMOD_XP5_DYNARMIC_A64": 1,
+      "FUJIMOD_XP5_OVERLAP_SETTLEMENT": 1,
+      "FUJIMOD_XP5_PARALLEL_WINDOWS": 1
+    },
+    "crates/emulator-xp5-imaging/src/imaging_preview.rs": {
+      "XT5_RIFP_TRACE": 1
+    },
+    "crates/emulator-xp5-imaging/src/imaging_still.rs": {
+      "XT5_RIFP_CAPTURE": 1,
+      "XT5_TEST_RAF": 1,
+      "XT5_TEST_RAF_OUT": 1,
+      "XT5_TEST_RAF_STRIP": 1,
+      "XT5_TEST_RAF_WORDS": 1
+    },
+    "crates/emulator-xp5-io/src/adc.rs": {
+      "XT5_ADC": 1
+    },
+    "crates/emulator-xp5-io/src/input_capture.rs": {
+      "XT5_IBIS_SETTLE_FRAMES": 1
+    },
+    "crates/emulator-xp5-io/src/x_mount.rs": {
+      "<computed>": 2
+    },
+    "crates/emulator/src/board/bus.rs": {
+      "FUJIMOD_DEVICE_COSTS": 1
+    },
+    "crates/emulator/src/board/callback_timing.rs": {
+      "FUJIMOD_BLOCK_PHASES": 1
+    },
+    "crates/emulator/src/board/factory.rs": {
+      "FUJIMOD_A7_PER_INSTRUCTION": 2,
+      "FUJIMOD_UNICORN_WORKERS": 1
+    },
+    "crates/emulator/src/board/interactive/tests.rs": {
+      "<computed>": 1
+    },
+    "crates/emulator/src/board/mod.rs": {
+      "FUJIMOD_ACCESS_HISTOGRAM": 1,
+      "FUJIMOD_EXECUTION_COUNTERS": 2,
+      "FUJIMOD_POLL_LOOPS": 1,
+      "FUJIMOD_VERIFY_SETTLED": 1
+    },
+    "crates/emulator/src/board/observe.rs": {
+      "FUJIMOD_WATCH_HASH": 1,
+      "XT5_WATCH_ALL": 1
+    },
+    "crates/usb-proxy/src/client.rs": {
+      "FUJIMOD_USB_PROXY_REASON": 1
+    },
+    "crates/usb-proxy/src/protocol.rs": {
+      "UPDATE_VECTORS": 1
+    },
+    "crates/usb-proxy/src/relay.rs": {
+      "FUJIMOD_USB_PROXY_BINDINGS": 1
+    },
+    "crates/usb/src/connection.rs": {
+      "FUJIMOD_USB_PROXY_TOKEN": 1,
+      "FUJIMOD_USB_PROXY_URL": 1
+    },
+    "crates/usb/src/share_owner.rs": {
+      "FUJIMOD_USB_DEVICE": 1
+    },
+    "crates/usb/src/share_owner/source.rs": {
+      "FUJIMOD_USB_AGENT_READY": 1,
+      "FUJIMOD_USB_PROXY_URL": 1
+    },
+    "crates/webrtc/src/native.rs": {
+      "FUJIMOD_TURN_LIVE_CREDENTIAL": 1,
+      "FUJIMOD_TURN_LIVE_URL": 1,
+      "FUJIMOD_TURN_LIVE_USER": 1
+    }
+  }
+}

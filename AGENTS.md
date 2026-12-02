@@ -31,6 +31,21 @@ DMA, never PCs, firmware addresses, recognized code or software state. A CPU
 fast-forward is allowed only for a loop proven from the instructions being
 executed, with a regression test against execution without it.
 
+## Configuration
+
+Library code takes every input from its caller: a run definition, a camera
+description, a constructor option or an API call. It never reads environment
+variables. An environment variable is a hidden, process-wide input: it escapes
+run definitions, checkpoints and review, and two cameras in one process cannot
+differ in it. Add an explicit option instead, settable when the camera is
+created and, where it can change, through the runtime API.
+
+Only a command-line program (`src/bin/`, a crate's `src/main.rs`) may read the
+environment, and even there prefer a flag. Cargo build scripts (`build.rs`) read
+what Cargo sets. `crates/crate-graph/tests/environment.rs` enforces this: the
+reads that remain are listed in `crates/crate-graph/environment.json`, a new one
+fails, and the list only shrinks. Never add an entry.
+
 ## Checkouts and commits
 
 Work on a topic branch and open a pull request against `main`; nothing is
