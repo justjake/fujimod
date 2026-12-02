@@ -1346,6 +1346,20 @@ pub(crate) fn open_from(
                     levels: [encoder::Levels { low: 0, high: 4095 }; 2],
                 },
             ),
+            QuadratureOutputs::Wheel {
+                channel,
+                low,
+                high,
+                detent,
+            } => (
+                None,
+                encoder::Outputs::Wheel {
+                    channel: usize::from(channel),
+                    low,
+                    high,
+                    detent,
+                },
+            ),
         };
         encoder::Options {
             pins,

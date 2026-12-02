@@ -291,15 +291,37 @@ configuration blob after a strict boot."
     }
     // The front dial is the two ADC channels 1 and 2 as a Gray-code pair: stepping channel 1
     // first reaches the key handler as physical 43 (CMD2_R) and channel 2 first as 42
-    // (CMD2_L), observed on a strict boot. Edge timing and phase follow the X-H2S front dial.
+    // (CMD2_L), observed on a strict boot. The firmware delivers a step only when the pair
+    // lands on an even state (both channels equal), so one detent is two Gray edges from the
+    // rest phase 3; single edges alternated between a step and nothing. Pairs at edge periods
+    // from 10 ms to 200 ms all decode the same way.
     options.front_dial = Some(ladders::QuadratureDial {
         outputs: ladders::QuadratureOutputs::Adc { channels: [1, 2] },
         rest_phase: 3,
         edge_period_ms: 50,
-        edges_per_step: -1,
-        basis: "X-S20 3.30 front dial: ADC 1 and 2 stepped as a Gray pair reach the key handler as physical 43 and 42 (events 70 and 69). Timing and rest phase are the X-H2S front dial's and are not tuned: on a strict boot some steps were lost or arrived a step late."
+        edges_per_step: -2,
+        basis: "X-S20 3.30 front dial: ADC 1 and 2 stepped as a Gray pair reach the key handler as physical 43 and 42 (events 70 and 69) once per two edges, on phases 0 and 3, at periods from 10 ms to 200 ms."
             .into(),
     });
+    // The rear dial is ADC channel 3 alone, read as a wheel: the firmware compares each
+    // sample with the last and delivers one step per roughly 200 to 350 counts of change,
+    // physical 40 (CMD_LEFT) for a rise and 41 (CMD_RIGHT) for a fall, and more steps for a
+    // larger change (600 counts is two, 1000 is four). A jump across the span counts as a
+    // step the other way (3840 to 256 is a rise), and levels near 0 and 4095 are ignored.
+    // The model steps 256 counts per detent from 256 up to 3840, wrapping.
+    options.rear_dial = Some(ladders::CommandDial::Quadrature(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Wheel {
+            channel: 3,
+            low: 256,
+            high: 3840,
+            detent: 256,
+        },
+        rest_phase: 3,
+        edge_period_ms: 40,
+        edges_per_step: -1,
+        basis: "X-S20 3.30 rear dial: ADC 3 read as a wheel; steps of 256 counts reach the key handler as physical 40 (rise) and 41 (fall), a wrap counts as a step the other way, and levels near 0 and 4095 are ignored (strict boot sweeps of ADC 3)."
+            .into(),
+    }));
     // Row 0 (physical 12, UI POWER) reads ((byte [0x01c44931] ^ 4) >> 2) & 1, byte 1 of the
     // two-byte value the power-controller query 0x013d7808(0) fills into 0x01c44930: held while
     // register 0x00 bit 10 is clear, the X-H2's decode. A strict boot confirms it: OFF
@@ -1226,7 +1248,19 @@ mod tests {
         assert_eq!(rung(Key::Delete), (2635, 3094, 2864));
         assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
         assert_eq!(rung(Key::AfOn), (0, 893, 446));
-        assert!(options.front_dial.is_some() && options.rear_dial.is_none());
+        assert_eq!(options.front_dial.as_ref().unwrap().edges_per_step, -2);
+        let Some(ladders::CommandDial::Quadrature(rear)) = &options.rear_dial else {
+            panic!("the X-S20 rear dial is a wheel on ADC 3");
+        };
+        assert_eq!(
+            rear.outputs,
+            ladders::QuadratureOutputs::Wheel {
+                channel: 3,
+                low: 256,
+                high: 3840,
+                detent: 256
+            }
+        );
         assert_eq!(options.switches.len(), 1);
         assert_eq!(rung(Key::StickPush), (2394, 3459, 2926));
         let names = panel_names(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();

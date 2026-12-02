@@ -2685,7 +2685,7 @@ fn assemble_devices_with_domains(
                 OutputWiring::Gpio(Box::new(DialPads(resources.pins.clone()))),
                 &mut gpio_sources,
             ),
-            Outputs::Adc { .. } => (
+            Outputs::Adc { .. } | Outputs::Wheel { .. } => (
                 OutputWiring::Adc(
                     resources
                         .adc_samples

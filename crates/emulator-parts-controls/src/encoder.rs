@@ -2,6 +2,8 @@
 //! Host inspection never emits an edge. Firmware decodes GPIO or ADC levels;
 //! optional counter wiring delivers the same phases to the pulse unit.
 //! ADC channels and their low/high raw codes are explicit body configuration.
+//! A wheel output drives one ADC channel instead: each phase change moves the
+//! level by one detent, forward or back, and wraps inside the declared span.
 use fujimod_emulator_devices::exr2::pulse::PulsePins;
 use fujimod_emulator_devices::parts::analog::Samples;
 use fujimod_emulator_devices::parts::encoder_input::{EncoderInput, EncoderQueue};
@@ -27,6 +29,14 @@ pub enum Outputs {
     Adc {
         channels: [usize; 2],
         levels: [Levels; 2],
+    },
+    /// One ADC channel whose level steps by `detent` per phase change, from
+    /// `low` up to (not including) `high`, wrapping at both ends.
+    Wheel {
+        channel: usize,
+        low: u16,
+        high: u16,
+        detent: u16,
     },
 }
 
@@ -54,6 +64,8 @@ pub struct Encoder {
     wiring: Wiring,
     input: EncoderInput,
     phase: u8,
+    /// Detent index of a wheel output.
+    position: u16,
 }
 impl Encoder {
     pub fn new(options: Options, wiring: Wiring) -> Result<Self, String> {
@@ -81,6 +93,26 @@ impl Encoder {
                     }
                 }
             }
+            (
+                Outputs::Wheel {
+                    channel,
+                    low,
+                    high,
+                    detent,
+                },
+                OutputWiring::Adc(samples),
+            ) => {
+                if options.pins.is_some() || wiring.counter.is_some() {
+                    return Err("wheel encoder has no GPIO pads or counter".into());
+                }
+                samples.get(*channel)?;
+                if *detent == 0 || low >= high || (high - low) % detent != 0 || (high - low) / detent < 2
+                {
+                    return Err(
+                        "wheel encoder needs a span of at least two whole detents".into(),
+                    );
+                }
+            }
             _ => return Err("encoder output configuration differs from its wiring".into()),
         }
         if wiring.counter.as_ref().is_some_and(|p| {
@@ -102,16 +134,61 @@ impl Encoder {
             rest_phase: options.rest_phase,
         };
         let phase = options.rest_phase;
-        Ok(Self {
+        let position = match &options.outputs {
+            Outputs::Wheel {
+                low, high, detent, ..
+            } => (high - low) / detent / 2,
+            _ => 0,
+        };
+        let mut encoder = Self {
             options,
             wiring,
             input,
             phase,
-        })
+            position,
+        };
+        encoder.drive_wheel()?;
+        Ok(encoder)
     }
     /// Body initialization drives the declared external rest state explicitly.
     pub fn initialize(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
+        if matches!(self.options.outputs, Outputs::Wheel { .. }) {
+            return self.drive_wheel();
+        }
         Self::drive_phase(&self.options, &mut self.wiring.outputs, cx, self.phase)
+    }
+    fn drive_wheel(&self) -> Result<(), String> {
+        if let (
+            Outputs::Wheel {
+                channel,
+                low,
+                detent,
+                ..
+            },
+            OutputWiring::Adc(samples),
+        ) = (&self.options.outputs, &self.wiring.outputs)
+        {
+            samples.set(*channel, low + detent * self.position)?;
+        }
+        Ok(())
+    }
+    /// Move the wheel by the direction of a Gray-code phase change.
+    fn step_wheel(&mut self, phase: u8) -> Result<(), String> {
+        let Outputs::Wheel {
+            low, high, detent, ..
+        } = self.options.outputs
+        else {
+            return Ok(());
+        };
+        let order = [0u8, 1, 3, 2];
+        let index = |p: u8| order.iter().position(|q| *q == p).unwrap_or(0);
+        let count = (high - low) / detent;
+        match (index(phase) + 4 - index(self.phase)) % 4 {
+            1 => self.position = (self.position + 1) % count,
+            3 => self.position = (self.position + count - 1) % count,
+            _ => {}
+        }
+        self.drive_wheel()
     }
     fn drive_adc(
         samples: &Samples,
@@ -144,6 +221,8 @@ impl Encoder {
             (Outputs::Adc { channels, levels }, OutputWiring::Adc(samples)) => {
                 Self::drive_adc(samples, channels, levels, phase)?;
             }
+            // A wheel is driven by `step_wheel`, which knows the previous phase.
+            (Outputs::Wheel { .. }, OutputWiring::Adc(_)) => {}
             _ => return Err("encoder output configuration differs from its wiring".into()),
         }
         Ok(())
@@ -183,22 +262,24 @@ impl Device for Encoder {
     fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         fujimod_emulator_devices::checkpoint::Checkpoint::encode(
             self.name(),
-            &(self.phase, &self.input.events.lock().events),
+            &(self.phase, self.position, &self.input.events.lock().events),
         )
     }
     fn validate_checkpoint(
         &self,
         saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
     ) -> Result<(), String> {
-        let _: (u8, VecDeque<(u64, u8)>) = saved.decode(self.name())?;
+        let _: (u8, u16, VecDeque<(u64, u8)>) = saved.decode(self.name())?;
         Ok(())
     }
     fn restore_checkpoint(
         &mut self,
         saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
     ) -> Result<(), String> {
-        let (phase, events): (u8, VecDeque<(u64, u8)>) = saved.decode(self.name())?;
+        let (phase, position, events): (u8, u16, VecDeque<(u64, u8)>) =
+            saved.decode(self.name())?;
         self.phase = phase;
+        self.position = position;
         let mut queue = self.input.events.lock();
         queue.final_phase = events.back().map_or(phase, |event| event.1);
         queue.events = events;
@@ -207,7 +288,7 @@ impl Device for Encoder {
 
     fn fingerprint(&self) -> Result<serde_json::Value, String> {
         Ok(
-            serde_json::json!({"phase":self.phase,"rest_phase":self.input.rest_phase,"phase_ticks":self.input.phase_ticks,"events":self.input.events.lock().events}),
+            serde_json::json!({"phase":self.phase,"position":self.position,"rest_phase":self.input.rest_phase,"phase_ticks":self.input.phase_ticks,"events":self.input.events.lock().events}),
         )
     }
     fn name(&self) -> &'static str {
@@ -224,14 +305,15 @@ impl Device for Encoder {
         self.input.events.lock().events.front().map(|e| e.0)
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
-        let mut queue = self.input.events.lock();
+        let events = self.input.events.clone();
+        let mut queue = events.lock();
         while let Some(&(at, phase)) = queue.events.front() {
             if at > cx.now() {
                 break;
             }
-            if let Err(error) =
+            if let Err(error) = self.step_wheel(phase).and_then(|()| {
                 Self::drive_phase(&self.options, &mut self.wiring.outputs, cx, phase)
-            {
+            }) {
                 cx.fail(error);
                 return;
             }
@@ -248,5 +330,47 @@ impl Device for Encoder {
     }
     fn event(&mut self, cx: &mut Cx<'_>, _: u64) {
         self.advance(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wheel(low: u16, high: u16, detent: u16, samples: &Samples) -> Result<Encoder, String> {
+        Encoder::new(
+            Options {
+                pins: None,
+                outputs: Outputs::Wheel {
+                    channel: 3,
+                    low,
+                    high,
+                    detent,
+                },
+                phase_ticks: 10,
+                rest_phase: 3,
+            },
+            Wiring {
+                outputs: OutputWiring::Adc(samples.clone()),
+                counter: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_wheel_rests_in_the_middle_of_its_span() {
+        let samples = Samples::new(vec![4095; 8]).unwrap();
+        wheel(256, 3840, 256, &samples).unwrap();
+        // 14 detents: rest at the 7th, 256 + 7 * 256.
+        assert_eq!(samples.get(3).unwrap(), 2048);
+    }
+
+    #[test]
+    fn a_wheel_needs_whole_detents_and_two_of_them() {
+        let samples = Samples::new(vec![4095; 8]).unwrap();
+        assert!(wheel(256, 3840, 0, &samples).is_err());
+        assert!(wheel(256, 3800, 256, &samples).is_err());
+        assert!(wheel(256, 512, 256, &samples).is_err());
+        assert!(wheel(3840, 256, 256, &samples).is_err());
     }
 }
