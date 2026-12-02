@@ -610,8 +610,16 @@ fn a_global_reset_frame_ends_without_a_phase_0_edge() {
     };
     acknowledged(&mut d, &mut h, 13);
     assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
+    // A comparator started in the exposure frame fires at its point in the
+    // next frame while phase 0's gate stays selected (card 64: 1.58 ms after
+    // the frame's irq 41, at line 49).
+    write(&mut d, &mut h, 0xfff100c8, 0);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
     acknowledged(&mut d, &mut h, 23);
     assert_eq!(h.irqs, [(1, 41), (0, 40)]);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    advance(&mut d, &mut h, 24);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
 }
 #[test]
 fn a_gate_turning_on_starts_a_synced_sensor_frame() {
