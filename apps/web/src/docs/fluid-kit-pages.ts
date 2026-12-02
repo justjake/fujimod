@@ -135,6 +135,7 @@ Pass these fields to \`FOCAL_FLUID_GLASS\`. The label inherits the text palette 
 | \`.variants.depth\` | Defaults to 0.5. Increase toward 1 for stronger volume and rims. Use \`.variants.flat = 1\` for the flat endpoint. |
 | \`.variants.lens\` | Ranges from 0 for the normal material blur to 1 for a clear lens. |
 | \`.variants.tint_color\` | Supplies a \`Clay_Color\` when \`.variants.tint = 1\`. |
+| \`.variants.highlight_size\` | Multiplies the press highlight radius. The default is 1. Set \`.variants.has_highlight_size = 1\` with a size of 0 to keep only the uniform wash. |
 | \`.variants.stretch\` | Use \`FOCAL_FLUID_STRETCH_X\`, \`FOCAL_FLUID_STRETCH_Y\`, or \`FOCAL_FLUID_STRETCH_BOTH\` to select the drag axes. |
 | \`.dark\` | Selects the dark palette when set to 1. |
 | \`.radius\` | Zero uses the capsule shape. Set a radius in pixels, or set \`.has_corners = 1\` and supply four radii in \`.corners\`. |
