@@ -40,6 +40,9 @@ struct Sensor {
     height: usize,
     pixels: Pixels,
     asset: String,
+    /// Luminance of a white scene pixel in cd/m²; daylight when undeclared.
+    #[serde(default)]
+    white_luminance: Option<f64>,
 }
 fn decode<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|e| format!("scene input: {e}"))
@@ -117,14 +120,16 @@ pub(crate) fn prepare(
                 )
             }
         };
-        images.sensors.insert(
-            name,
-            Arc::new(Mutex::new(SensorFrames::new(Frame::new(
-                sensor.width,
-                sensor.height,
-                pixels,
-            )?))),
-        );
+        let mut frame = Frame::new(sensor.width, sensor.height, pixels)?;
+        if let Some(white) = sensor.white_luminance {
+            if !white.is_finite() || white <= 0. {
+                return Err("scene sensor white luminance must be positive".into());
+            }
+            frame.white_luminance = white;
+        }
+        images
+            .sensors
+            .insert(name, Arc::new(Mutex::new(SensorFrames::new(frame))));
     }
     Ok(Box::new(images))
 }
