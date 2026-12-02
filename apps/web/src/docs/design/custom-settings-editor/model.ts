@@ -1045,6 +1045,17 @@ export function settingValueName(setting: RecipeSetting, recipe: RecipeValues): 
 
 /* ---- RAW conversion -------------------------------------------------------------- */
 
+export interface EditVersion {
+  id: string;
+  label: string;
+  filmId: string;
+  film: Film;
+  recipeName: string;
+  slot: string;
+  recipe: RecipeValues;
+  filmOnly: boolean;
+}
+
 export interface RawFrame {
   name: string;
   info: string;
@@ -1058,6 +1069,8 @@ export interface RawFrame {
   recipeName?: string;
   slot?: string;
   recipe?: RecipeValues;
+  versions?: EditVersion[];
+  activeVersion?: number;
 }
 
 export const RAWS: RawFrame[] = [
@@ -1185,7 +1198,7 @@ export type RecipeItem =
   | 'share';
 /** A film's file rows. */
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
-type RawItem = 'strip' | 'reflect' | 'create' | 'createAll' | 'createPicked' | number;
+type RawItem = 'strip' | 'reflect' | 'create' | 'createAll' | 'createPicked' | 'newVersion' | number;
 
 /* Grids of menu rows, as they are laid out: LEFT and RIGHT move along a row, UP and DOWN
    between rows, and only OK changes anything. */
@@ -1214,12 +1227,15 @@ export function filmGridFor(s: UnifiedState): FilmFileItem[][] {
 export const RAW_GRID: RawItem[][] = [['strip'], [0, 1], [2, 3], [4, 5], ['reflect', 'create']];
 export function rawGridFor(s: UnifiedState): RawItem[][] {
   const raws = stateRaws(s);
-  if (raws.length <= 1) return RAW_GRID;
+  const base: RawItem[][] = s.versioned
+    ? [['strip'], [0, 1], [2, 3], [4, 5], ['reflect', 'newVersion']]
+    : RAW_GRID;
+  if (raws.length <= 1) return base;
   const pickedCount = raws.filter((r) => r.picked).length;
   if (pickedCount > 0 && pickedCount < raws.length) {
-    return [...RAW_GRID, ['createPicked', 'createAll']];
+    return [...base, ['createPicked', 'createAll']];
   }
-  return [...RAW_GRID, ['createAll']];
+  return [...base, ['createAll']];
 }
 
 export type FocusTarget =
@@ -1292,6 +1308,12 @@ export interface UnifiedState {
   created: number;
   /** True after batch CREATE ALL / CREATE PICKED has been run for current edits. */
   createdAll?: boolean;
+  /** Non-destructive Lightroom-style version history (embedded Playback mode). */
+  versioned?: boolean;
+  versions?: EditVersion[];
+  activeVersion?: number;
+  /** True once at least one version edit has been made in this session (for exit flush). */
+  versionDirty?: boolean;
 
   /** Recipe metadata & values. */
   slot: string;
@@ -2415,6 +2437,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     if (key !== 'ok') return s;
     if (f.item === 'reflect') return requestReflectShootingCond(s);
     if (f.item === 'create') return { ...s, created: s.crop };
+    if (f.item === 'newVersion') return s;
     if (f.item === 'createAll' || f.item === 'createPicked') {
       return { ...s, created: s.crop, createdAll: true };
     }

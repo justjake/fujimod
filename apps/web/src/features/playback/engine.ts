@@ -26,6 +26,7 @@ import {
   type KeyCode,
   type OpenEditorRequest,
   type Photo,
+  type PhotoEditVersion,
   type PhotoGroup,
   type PlaybackState,
   type Session,
@@ -1324,6 +1325,215 @@ export class PlaybackEngine {
     return created;
   }
 
+  /** Apply a non-destructive edit version (from the Lightroom-style editor) to a photo.
+   *  Supports both 'inplace' (updates photo in-place, version history inside editor) and
+   *  'promote' (promotes edited burst keepers to top-level / stacks multi-version singles). */
+  applyPhotoVersion(
+    sourcePhoto: Photo | null,
+    opts: {
+      versions: PhotoEditVersion[];
+      activeVersion: number;
+      dataUrl?: string;
+      recipeName: string;
+      film: FilmSim;
+      slot: string;
+      summary: Record<string, string>;
+      silent?: boolean;
+    },
+  ): Photo | null {
+    const base = sourcePhoto ?? this.st.photo;
+    if (!base) return null;
+    const versions = opts.versions.map((v, idx) =>
+      idx === opts.activeVersion && idx > 0
+        ? { ...v, developedUrl: opts.dataUrl ?? v.developedUrl, summary: opts.summary }
+        : { ...v },
+    );
+    const active = versions[opts.activeVersion] ?? versions[0];
+
+    // Reverted to AS SHOT (version 0)
+    if (opts.activeVersion <= 0) {
+      base.versions = versions;
+      base.activeVersion = 0;
+      base.developedUrl = undefined;
+      base.developedSummary = undefined;
+      base.versionLabel = undefined;
+      base.recipe = opts.recipeName;
+      base.film = opts.film;
+      base.c = opts.slot;
+      this.render('');
+      if (!opts.silent) this.toast('REVERTED TO AS SHOT');
+      return base;
+    }
+
+    const promoteMode = this.OPT.groupEditMode === 'promote';
+    const isBurstFrame = Boolean(base.group && base.group.kind !== 'edit');
+
+    // Option A — Promote edited burst frame to top-level right beside the burst (1-level deep)
+    if (promoteMode && isBurstFrame && base.group) {
+      const srcNo = base.sourcePhotoNo ?? base.no;
+      base.versions = versions;
+      base.activeVersion = opts.activeVersion;
+      const existingPromoted = this.photos.find(
+        (x) => !x.erased && x.sourcePhotoNo === srcNo && x.versionLabel === active.label,
+      );
+      if (existingPromoted) {
+        existingPromoted.versions = versions;
+        existingPromoted.activeVersion = opts.activeVersion;
+        existingPromoted.developedUrl = opts.dataUrl ?? existingPromoted.developedUrl;
+        existingPromoted.developedSummary = opts.summary;
+        existingPromoted.recipe = opts.recipeName;
+        existingPromoted.film = opts.film;
+        existingPromoted.c = opts.slot;
+        this.refresh();
+        if (!opts.silent) {
+          this.st.inGroup = null;
+          this.st.photo = existingPromoted;
+          this.toast(`UPDATED ${active.label} · ${opts.recipeName.toUpperCase()}`);
+        }
+        this.render('');
+        return existingPromoted;
+      }
+
+      const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+      const siblings = this.photos.filter((x) => !x.erased && x.sourcePhotoNo === srcNo);
+      let editGroup: PhotoGroup | null = siblings[0]?.group?.kind === 'edit' ? siblings[0].group : null;
+      if (!editGroup && siblings.length >= 1) {
+        editGroup = {
+          kind: 'edit',
+          short: 'EDIT',
+          label: `EDITS · DSCF${String(srcNo).padStart(4, '0')}`,
+          setting: 'bursts',
+          frames: [...siblings],
+          key: null,
+          ungrouped: false,
+        };
+        for (const sib of siblings) sib.group = editGroup;
+        this.groups.push(editGroup);
+      }
+
+      const lastBurstFrame = base.group.frames.at(-1) ?? base;
+      const promoted: Photo = {
+        ...base,
+        no: maxNo + 1,
+        abs: lastBurstFrame.abs + 1 + siblings.length,
+        developedUrl: opts.dataUrl,
+        developedSummary: opts.summary,
+        versions,
+        activeVersion: opts.activeVersion,
+        versionLabel: active.label,
+        sourcePhotoNo: srcNo,
+        film: opts.film,
+        recipe: opts.recipeName,
+        c: opts.slot,
+        drive: 'EDIT',
+        group: editGroup,
+        picked: true,
+        rejected: false,
+        jpeg: true,
+        raw: false,
+      };
+      const insertAfter = siblings.at(-1) ?? lastBurstFrame;
+      const idx = this.photos.indexOf(insertAfter);
+      if (idx >= 0) this.photos.splice(idx + 1, 0, promoted);
+      else this.photos.push(promoted);
+      if (editGroup) {
+        editGroup.frames.push(promoted);
+        editGroup.key = promoted;
+      }
+      this.refresh();
+      if (!opts.silent) {
+        this.st.inGroup = null;
+        this.st.photo = promoted;
+        this.st.view = 'single';
+        this.st.disp = 0;
+        this.toast(
+          editGroup
+            ? `SAVED ${active.label} · STACKED (${editGroup.frames.length} EDITS)`
+            : `SAVED ${active.label} · PROMOTED TO GALLERY`,
+        );
+      }
+      this.render('');
+      return promoted;
+    }
+
+    // Option B (default) — Update in-place (clean single slot, versions live inside editor)
+    // Also handles single stills in promote mode when still on V1, or stacks V2+ on singles!
+    if (promoteMode && !isBurstFrame && opts.activeVersion >= 2) {
+      const srcNo = base.sourcePhotoNo ?? base.no;
+      const existingVer = this.photos.find(
+        (x) =>
+          !x.erased &&
+          (x.sourcePhotoNo === srcNo || x.no === srcNo) &&
+          x.versionLabel === active.label,
+      );
+      if (!existingVer) {
+        let editGroup: PhotoGroup | null = base.group?.kind === 'edit' ? base.group : null;
+        if (!editGroup) {
+          editGroup = {
+            kind: 'edit',
+            short: 'EDIT',
+            label: `EDITS · DSCF${String(srcNo).padStart(4, '0')}`,
+            setting: 'bursts',
+            frames: [base],
+            key: null,
+            ungrouped: false,
+          };
+          base.group = editGroup;
+          this.groups.push(editGroup);
+        }
+        const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+        const forked: Photo = {
+          ...base,
+          no: maxNo + 1,
+          abs: base.abs + editGroup.frames.length,
+          developedUrl: opts.dataUrl,
+          developedSummary: opts.summary,
+          versions,
+          activeVersion: opts.activeVersion,
+          versionLabel: active.label,
+          sourcePhotoNo: srcNo,
+          film: opts.film,
+          recipe: opts.recipeName,
+          c: opts.slot,
+          drive: 'EDIT',
+          group: editGroup,
+          picked: true,
+          rejected: false,
+          jpeg: true,
+          raw: false,
+        };
+        const idx = this.photos.indexOf(editGroup.frames.at(-1) ?? base);
+        if (idx >= 0) this.photos.splice(idx + 1, 0, forked);
+        else this.photos.push(forked);
+        editGroup.frames.push(forked);
+        editGroup.key = forked;
+        for (const f of editGroup.frames) f.versions = versions;
+        this.refresh();
+        if (!opts.silent) {
+          this.st.photo = forked;
+          this.st.inGroup = null;
+          this.toast(`SAVED ${active.label} · STACKED (${editGroup.frames.length} EDITS)`);
+        }
+        this.render('');
+        return forked;
+      }
+    }
+
+    base.versions = versions;
+    base.activeVersion = opts.activeVersion;
+    base.developedUrl = opts.dataUrl ?? base.developedUrl;
+    base.developedSummary = opts.summary;
+    base.versionLabel = active.label;
+    base.recipe = opts.recipeName;
+    base.film = opts.film;
+    base.c = opts.slot;
+    this.render('');
+    if (!opts.silent) {
+      this.toast(`SAVED ${active.label} · ${opts.recipeName.toUpperCase()}`);
+    }
+    return base;
+  }
+
   /** Open the Custom Settings / RAW Editor for a photo or group. */
   private triggerEditor(p: Photo | null, g: PhotoGroup | null): void {
     if (!p && !g) return;
@@ -1331,19 +1541,28 @@ export class PlaybackEngine {
       this.toast('RAW development is for still photos');
       return;
     }
-    const candidates = g ? this.gFrames(g).filter((f) => f.raw) : p && p.raw ? [p] : [];
+    const isEditable = (f: Photo) =>
+      f.raw || Boolean(f.versions?.length || f.sourcePhotoNo !== undefined);
+    // An 'edit' version stack edits the selected photo's own version history directly
+    const groupForEditor = g && g.kind === 'edit' ? null : g;
+    const candidates = groupForEditor
+      ? this.gFrames(groupForEditor).filter(isEditable)
+      : p && isEditable(p)
+        ? [p]
+        : [];
     if (!candidates.length) {
       this.toast(g ? 'No RAW files in this group' : 'This frame has no RAW file');
       return;
     }
-    const target = p && candidates.includes(p) ? p : g ? this.keyOf(g) : candidates[0];
+    const target =
+      p && candidates.includes(p) ? p : groupForEditor ? this.keyOf(groupForEditor) : candidates[0];
     const activeIndex = Math.max(0, candidates.indexOf(target));
     if (this.onOpenEditor) {
       this.stopMovie();
-      this.onOpenEditor({ photos: candidates, activeIndex, group: g });
+      this.onOpenEditor({ photos: candidates, activeIndex, group: groupForEditor });
     } else {
       this.toast(
-        g
+        groupForEditor
           ? `Opens Custom Settings Editor with ${candidates.length} RAWs (${target.recipe})`
           : `Opens Custom Settings Editor with ${target.recipe}`,
       );
@@ -1894,11 +2113,16 @@ export class PlaybackEngine {
     h += `<div class="scrimT"></div><div class="scrimB"${this.st.inGroup ? ' style="height:220px"' : ''}></div>`;
     if (p.type === 'movie') h += this.renderSingleMovie(p);
     let chip = '';
+    const verChip = p.versionLabel
+      ? `<span class="chip" style="background:rgba(65,199,100,.22);border:1px solid rgba(65,199,100,.65);color:#bdf5ca">${p.versionLabel}</span>`
+      : '';
     if (this.st.inGroup) {
       const fr = this.gFrames(this.st.inGroup);
-      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}</span></span>`;
+      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}</span></span>${verChip}`;
     } else if (g) {
-      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${g.short} · ${this.gFrames(g).length}</span></span><span class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f4f4f4">▲ OPEN</span>`;
+      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${g.short} · ${this.gFrames(g).length}</span></span>${verChip}<span class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f4f4f4">▲ OPEN</span>`;
+    } else if (verChip) {
+      chip = verChip;
     } else if (p.developedUrl) {
       chip = '<span class="chip">DEV</span>';
     } else if (p.type === 'movie') {

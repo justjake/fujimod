@@ -22,6 +22,8 @@ import {
   settingValueName,
   stateRaws,
   visibleRailIds,
+  type EditVersion,
+  type FilmEntry,
   type RawFrame,
   type RecipeValues,
   type SavedRecipe,
@@ -36,6 +38,7 @@ import {
   type KeyCode,
   type OpenEditorRequest,
   type Photo,
+  type PhotoEditVersion,
 } from './types';
 
 const lv = (n: number) => LEVELS.indexOf(n);
@@ -216,19 +219,56 @@ export function buildSavedRecipesFromSlots(
   return out;
 }
 
-export function photoToRawFrame(p: Photo): RawFrame {
+export function ensurePhotoVersions(
+  p: Photo,
+  films: readonly FilmEntry[],
+): { versions: EditVersion[]; activeVersion: number } {
+  if (p.versions && p.versions.length > 0) {
+    const versions: EditVersion[] = p.versions.map((v) => ({
+      id: v.id,
+      label: v.label,
+      filmId: v.filmId,
+      film: cloneFilm(v.film),
+      recipeName: v.recipeName,
+      slot: v.slot,
+      recipe: { ...v.recipe },
+      filmOnly: v.filmOnly,
+    }));
+    const activeVersion = Math.max(0, Math.min(versions.length - 1, p.activeVersion ?? 0));
+    return { versions, activeVersion };
+  }
   const preset = presetForPhoto(p);
-  const src = p.developedUrl ?? (p.img !== undefined ? `/features/playback/img/${p.img}.webp` : undefined);
+  const entry = films.find((f) => f.id === preset.filmId) ?? films[3];
+  const asShot: EditVersion = {
+    id: 'as-shot',
+    label: 'AS SHOT',
+    filmId: entry.id,
+    film: cloneFilm(entry.film),
+    recipeName: p.recipe.toUpperCase(),
+    slot: p.c,
+    recipe: { ...preset.recipe },
+    filmOnly: false,
+  };
+  return { versions: [asShot], activeVersion: 0 };
+}
+
+export function photoToRawFrame(p: Photo, films?: readonly FilmEntry[]): RawFrame {
+  const preset = presetForPhoto(p);
+  // Always develop from the original unmodified source image, never double-grading a rendered JPEG
+  const src = p.img !== undefined ? `/features/playback/img/${p.img}.webp` : p.developedUrl;
+  const ver = films ? ensurePhotoVersions(p, films) : undefined;
   return {
     name: `DSCF${String(p.no).padStart(4, '0')}.RAF`,
     info: `${p.f} · ${p.ss} · ${p.iso}`,
     src,
     photoNo: p.no,
     picked: p.picked,
-    filmId: preset.filmId,
-    recipeName: p.recipe.toUpperCase(),
-    slot: p.c,
-    recipe: { ...preset.recipe },
+    filmId: ver ? ver.versions[ver.activeVersion].filmId : preset.filmId,
+    recipeName: ver ? ver.versions[ver.activeVersion].recipeName : p.recipe.toUpperCase(),
+    slot: ver ? ver.versions[ver.activeVersion].slot : p.c,
+    recipe: ver ? { ...ver.versions[ver.activeVersion].recipe } : { ...preset.recipe },
+    versions: ver?.versions,
+    activeVersion: ver?.activeVersion,
   };
 }
 
@@ -237,28 +277,41 @@ export function buildEditorStateFromPlayback(
   liveSlots: Record<CustomSlot, string>,
   overrides?: Partial<Record<CustomSlot, SavedRecipe>>,
 ): UnifiedState {
-  const rawFrames = req.photos.map(photoToRawFrame);
-  const activePhoto = req.photos[req.activeIndex] ?? req.photos[0];
-  const preset = presetForPhoto(activePhoto);
   const films = initialFilmCatalog();
-  const entry = films.find((f) => f.id === preset.filmId) ?? films[3];
+  const rawFrames = req.photos.map((p) => photoToRawFrame(p, films));
+  const activeIdx = Math.max(0, Math.min(rawFrames.length - 1, req.activeIndex));
+  const activePhoto = req.photos[activeIdx] ?? req.photos[0];
+  const activeFrame = rawFrames[activeIdx] ?? rawFrames[0];
+  const versions = activeFrame.versions ?? ensurePhotoVersions(activePhoto, films).versions;
+  const activeVersion = activeFrame.activeVersion ?? 0;
+  const current = versions[activeVersion] ?? versions[0];
+  const asShot = versions[0];
+  const preset = presetForPhoto(activePhoto);
   const savedRecipes = buildSavedRecipesFromSlots(liveSlots, overrides);
-  const slotMatch = CUSTOM_SLOTS.find((s) => liveSlots[s] === activePhoto.recipe) ?? activePhoto.c;
+  const slotMatch =
+    current.slot ||
+    CUSTOM_SLOTS.find((s) => liveSlots[s] === activePhoto.recipe) ||
+    activePhoto.c;
 
   return createInitialState({
     mode: 'raw',
-    crop: req.activeIndex + 1,
+    crop: activeIdx + 1,
     rawFrames,
     savedRecipes,
     slot: slotMatch,
-    recipeName: activePhoto.recipe.toUpperCase(),
+    recipeName: current.recipeName,
     recipeAuthor: preset.author,
-    recipe: { ...preset.recipe },
-    savedRecipe: { ...preset.recipe },
-    savedFilmId: entry.id,
+    recipe: { ...current.recipe },
+    savedRecipe: { ...asShot.recipe },
+    savedFilmId: asShot.filmId,
     films,
-    filmId: entry.id,
-    film: cloneFilm(entry.film),
+    filmId: current.filmId,
+    film: cloneFilm(current.film),
+    filmOnly: current.filmOnly,
+    versioned: true,
+    versions,
+    activeVersion,
+    versionDirty: false,
     collapsed: {
       raw: true,
       recipe: true,
@@ -270,6 +323,152 @@ export function buildEditorStateFromPlayback(
     },
     focus: { kind: 'film-tiles' },
     scrollTo: 'film',
+  });
+}
+
+function nextVersionNumber(versions: readonly EditVersion[]): number {
+  let max = 0;
+  for (const v of versions) {
+    const m = /^V(\d+)$/i.exec(v.label);
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return max + 1;
+}
+
+/** Sync live look edits into the non-destructive version stack:
+ *  - Editing while on AS SHOT (index 0) auto-creates a new working version (V1, V2, ...)
+ *  - Editing while on Vn updates Vn in-place (zero file/version spam)
+ *  - AS SHOT stays immutable */
+export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): UnifiedState {
+  if (!next.versioned || !next.versions?.length) return next;
+  const lookChanged =
+    next.recipe !== prev.recipe ||
+    next.film !== prev.film ||
+    next.filmId !== prev.filmId ||
+    next.filmOnly !== prev.filmOnly;
+  if (!lookChanged) return next;
+
+  const versions = [...next.versions];
+  let activeVersion = next.activeVersion ?? 0;
+
+  if (activeVersion === 0) {
+    const num = nextVersionNumber(versions);
+    const created: EditVersion = {
+      id: `v${num}`,
+      label: `V${num}`,
+      filmId: next.filmId,
+      film: cloneFilm(next.film),
+      recipeName: next.recipeName,
+      slot: next.slot,
+      recipe: { ...next.recipe },
+      filmOnly: next.filmOnly,
+    };
+    versions.push(created);
+    activeVersion = versions.length - 1;
+  } else {
+    const cur = versions[activeVersion];
+    versions[activeVersion] = {
+      ...cur,
+      filmId: next.filmId,
+      film: cloneFilm(next.film),
+      recipeName: next.recipeName,
+      slot: next.slot,
+      recipe: { ...next.recipe },
+      filmOnly: next.filmOnly,
+    };
+  }
+
+  const rawFrames = next.rawFrames
+    ? next.rawFrames.map((f, i) =>
+        i === next.crop - 1 ? { ...f, versions, activeVersion } : f,
+      )
+    : undefined;
+
+  return {
+    ...next,
+    versions,
+    activeVersion,
+    versionDirty: true,
+    created: 0,
+    createdAll: false,
+    rawFrames,
+  };
+}
+
+/** Switch to an existing version (0 = AS SHOT, 1..n = V1..Vn). */
+export function selectVersion(s: UnifiedState, index: number): UnifiedState {
+  if (!s.versions?.length) return s;
+  const clamped = Math.max(0, Math.min(s.versions.length - 1, index));
+  const target = s.versions[clamped];
+  if (!target) return s;
+  const rawFrames = s.rawFrames
+    ? s.rawFrames.map((f, i) =>
+        i === s.crop - 1 ? { ...f, versions: s.versions, activeVersion: clamped } : f,
+      )
+    : undefined;
+  return {
+    ...s,
+    activeVersion: clamped,
+    filmId: target.filmId,
+    film: cloneFilm(target.film),
+    recipeName: target.recipeName,
+    slot: target.slot,
+    recipe: { ...target.recipe },
+    filmOnly: target.filmOnly,
+    versionDirty: true,
+    rawFrames,
+  };
+}
+
+/** Freeze the current version and fork a brand-new version starting from the current look. */
+export function forkNewVersion(s: UnifiedState): UnifiedState {
+  if (!s.versions?.length) return s;
+  const num = nextVersionNumber(s.versions);
+  const created: EditVersion = {
+    id: `v${num}`,
+    label: `V${num}`,
+    filmId: s.filmId,
+    film: cloneFilm(s.film),
+    recipeName: s.recipeName,
+    slot: s.slot,
+    recipe: { ...s.recipe },
+    filmOnly: s.filmOnly,
+  };
+  const versions = [...s.versions, created];
+  const activeVersion = versions.length - 1;
+  const rawFrames = s.rawFrames
+    ? s.rawFrames.map((f, i) =>
+        i === s.crop - 1 ? { ...f, versions, activeVersion } : f,
+      )
+    : undefined;
+  return {
+    ...s,
+    versions,
+    activeVersion,
+    versionDirty: true,
+    rawFrames,
+  };
+}
+
+export function toPhotoEditVersions(
+  versions: readonly EditVersion[],
+  existing?: readonly PhotoEditVersion[],
+): PhotoEditVersion[] {
+  const byId = new Map((existing ?? []).map((v) => [v.id, v]));
+  return versions.map((v) => {
+    const prev = byId.get(v.id);
+    return {
+      id: v.id,
+      label: v.label,
+      filmId: v.filmId,
+      film: cloneFilm(v.film),
+      recipeName: v.recipeName,
+      slot: v.slot,
+      recipe: { ...v.recipe },
+      filmOnly: v.filmOnly,
+      developedUrl: prev?.developedUrl,
+      summary: prev?.summary,
+    };
   });
 }
 
@@ -341,6 +540,8 @@ export interface EditorDispatchResult {
 }
 
 export function isEditorUnsaved(s: UnifiedState): boolean {
+  // Versioned mode auto-saves seamlessly on exit — never nags with a Save/Discard modal.
+  if (s.versioned) return false;
   const dirty = isRecipeDirty(s) || isFilmDirty(s);
   if (!dirty) return false;
   if (s.mode === 'raw' && (s.createdAll || (s.created === s.crop && s.created > 0))) return false;
@@ -477,10 +678,10 @@ export function dispatchEditorKey(
     if (s.compare) {
       return { state: { ...s, compare: null }, aux };
     }
-    // When nothing is edited yet, compare against a contrasting base film (PROVIA or VELVIA)
-    // so the split immediately shows a live difference; once edited, compare against SAVED.
-    const dirty = isRecipeDirty(s) || isFilmDirty(s);
-    const defaultB: 'opened' | number = dirty ? 'opened' : s.filmId === 'provia' ? 1 : 0;
+    // When nothing is edited yet (on AS SHOT), compare against a contrasting base film
+    // so the split immediately shows a live difference; once edited (V1+), compare against AS SHOT.
+    const edited = s.versioned ? (s.activeVersion ?? 0) > 0 : isRecipeDirty(s) || isFilmDirty(s);
+    const defaultB: 'opened' | number = edited ? 'opened' : s.filmId === 'provia' ? 1 : 0;
     return {
       state: { ...s, compare: { b: defaultB, split: SPLIT } },
       aux,
@@ -540,11 +741,19 @@ export function dispatchEditorKey(
     s.focus.kind === 'raw' &&
     s.focus.item === 'createPicked';
 
+  const triggeringNewVersion =
+    k === 'ok' &&
+    !hasBlockingOverlay(s) &&
+    s.focus.kind === 'raw' &&
+    s.focus.item === 'newVersion';
+
   const ck = toCameraKey(k);
   if (!ck) return { state: s, aux };
 
-  let next = press(s, ck);
-  if (next.recipe !== s.recipe || next.film !== s.film || next.filmId !== s.filmId) {
+  let next = triggeringNewVersion ? forkNewVersion(s) : press(s, ck);
+  if (next.versioned) {
+    next = syncVersionAfterEdit(s, next);
+  } else if (next.recipe !== s.recipe || next.film !== s.film || next.filmId !== s.filmId) {
     next = { ...next, created: 0, createdAll: false };
   }
 
@@ -682,10 +891,12 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
           : 'Close tools'
         : f.kind === 'raw' && f.item === 'create'
           ? 'Create JPEG'
-          : f.kind === 'raw' && f.item === 'createAll'
-            ? `Create all ${raws.length}`
-            : f.kind === 'raw' && f.item === 'createPicked'
-              ? 'Create picked'
+          : f.kind === 'raw' && f.item === 'newVersion'
+            ? 'New version'
+            : f.kind === 'raw' && f.item === 'createAll'
+              ? `Apply all ${raws.length}`
+              : f.kind === 'raw' && f.item === 'createPicked'
+                ? 'Apply picked'
           : f.kind === 'film-curve' || f.kind === 'film-luma'
             ? 'Edit graph'
             : f.kind === 'setting'

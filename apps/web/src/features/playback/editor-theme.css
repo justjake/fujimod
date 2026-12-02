@@ -106,6 +106,21 @@
   transition: background-color 0.12s;
 }
 
+.pb-editor-host .pb-ed-ver-chip {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 13.5px;
+  letter-spacing: 0.55px;
+}
+
+.pb-editor-host .pb-ed-saved-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #41c764;
+  flex-shrink: 0;
+}
+
 .pb-editor-host .pb-ed-badge {
   display: inline-flex;
   align-items: center;
