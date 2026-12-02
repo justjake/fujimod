@@ -1,4 +1,4 @@
-import { histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
+import { histChannelsSvg, histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
 import {
   buildSampleCard,
   dateOf,
@@ -1942,10 +1942,18 @@ export class PlaybackEngine {
   }
 
   private renderHistOverlay(p: Photo, withHud: boolean): string {
-    const topPos = this.st.inGroup ? 'top:68px' : `bottom:${withHud ? 54 : 18}px`;
-    return `<div class="abs hist-ov" style="right:20px;${topPos}">
-      <div class="hist-ov-head"><span>${p.film === 'ACROS' ? 'LUMA' : 'RGB'} HISTOGRAM</span><span>▼ HIDE</span></div>
-      ${histSvg(p, 212, 74)}
+    const channels = this.OPT.histOverlayMode === 'channels';
+    const topPos = this.st.inGroup ? 'top:64px' : `bottom:${withHud ? 54 : 18}px`;
+    const title =
+      p.film === 'ACROS'
+        ? 'LUMA HISTOGRAM'
+        : channels
+          ? 'Y / R / G / B HISTOGRAM'
+          : 'RGB HISTOGRAM';
+    const body = channels ? histChannelsSvg(p, 252, 42) : histSvg(p, 252, 96);
+    return `<div class="abs hist-ov${channels ? ' is-channels' : ''}" style="right:20px;${topPos}">
+      <div class="hist-ov-head"><span>${title}</span><span>▼ HIDE</span></div>
+      ${body}
     </div>`;
   }
 

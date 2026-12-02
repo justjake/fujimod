@@ -64,6 +64,7 @@ export function defaultOptions(cssPpi = 96): DemoOptions {
     header: true,
     vignette: false,
     hudStyle: 'soft',
+    histOverlayMode: 'combined',
     recipeStyle: 'neutral',
     screenSize: 'fit',
     cssPpi,
