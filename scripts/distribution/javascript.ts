@@ -139,6 +139,16 @@ export function build(out: string, sha: string): string {
   const links: EmulatorLinks = JSON.parse(
     readFileSync(join(root, 'target/emulator/linked-crates.json'), 'utf8'),
   );
+  // The offline SBOM lookup resolves workspace metadata beyond the crates
+  // linked into these binaries. Seed Cargo's cache for both Wasm targets.
+  run('cargo', [
+    'fetch',
+    '--locked',
+    '--target',
+    'wasm32-unknown-unknown',
+    '--target',
+    'wasm32-unknown-emscripten',
+  ]);
   const components = mergeComponents([
     ...cargoComponents(root, [
       {
