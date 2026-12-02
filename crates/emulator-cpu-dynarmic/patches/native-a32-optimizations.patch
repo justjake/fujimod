@@ -1297,9 +1297,9 @@ index c852ac05b01ee18cd8f0615883f030df05e1a17e..911989672c0620b8995fd9d28f641168
 
 +void A32EmitX64::EmitCallHostFunction(A32EmitContext& ctx, IR::Inst* inst) {
 +    const u64 function = inst->GetArg(0).GetU64();
-+    const u64 word = inst->GetArg(2).GetU64();
-+    const auto span = function == reinterpret_cast<u64>(&fujimod_dynarmic_guard_transfer) && conf.page_table
-+        ? DecodeGuardSpan(static_cast<u32>(word)) : std::nullopt;
++    const bool guarded = function == reinterpret_cast<u64>(&fujimod_dynarmic_guard_transfer) && conf.page_table && inst->GetArg(2).IsImmediate();
++    const u64 word = guarded ? inst->GetArg(2).GetU64() : 0;
++    const auto span = guarded ? DecodeGuardSpan(static_cast<u32>(word)) : std::nullopt;
 +    if (!span) {
 +        EmitX64::EmitCallHostFunction(ctx, inst);
 +        return;
