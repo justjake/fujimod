@@ -180,8 +180,17 @@ pub(super) fn assemble(
         scene_value["files"] = json!({"virtual_card_files": {}});
     }
     if initial_rgb.is_some() {
+        // The scene's white pixel has the body's declared scene luminance
+        // (the radiometry the body was calibrated against), not daylight.
+        let white_luminance = board
+            .imaging
+            .as_ref()
+            .and_then(|imaging| imaging.capture_color.as_ref())
+            .and_then(|color| color.radiometry.as_ref())
+            .map(|radiometry| radiometry.white_luminance);
         scene_value["sensors"] = json!({SENSOR_FRAMES: {
-            "width": 1, "height": 1, "pixels": "rgb24", "asset": SENSOR_FRAMES}});
+            "width": 1, "height": 1, "pixels": "rgb24", "asset": SENSOR_FRAMES,
+            "white_luminance": white_luminance}});
     }
     Ok((plan, plan_value, scene_value, initial_rgb))
 }
