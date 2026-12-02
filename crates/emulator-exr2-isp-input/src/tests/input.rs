@@ -668,6 +668,77 @@ fn a_global_reset_frame_ends_without_a_phase_0_edge() {
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
 }
 #[test]
+fn an_exposure_frame_carrying_a_raw_ends_after_its_readout() {
+    // X-E2S kit 65 (camera, 1/15, CL): each burst RAW, latched at the end of
+    // its exposure frame, completed 0.21-0.22 ms before that frame's irq 41
+    // (raw-done 224.44 ms, irq 41 224.66 ms, and three more frames), and no
+    // irq 39 followed. Stock then deselected source 1 before source 0.
+    use std::sync::{Arc, Mutex};
+    let (mut sensor, _) = curtain_sensor(
+        vec![0x2c],
+        Some(fujimod_emulator_parts_sensor::xtrans16::Curtains {
+            first_output: 0,
+            second_output: 1,
+            light_offset_seconds: 0.,
+        }),
+    );
+    for word in [[0x81, 0, 0x2c, 0, 0, 0, 0, 0], [0x81, 1, 4, 0, 0, 0, 0, 0]] {
+        sensor.command(&word).unwrap();
+    }
+    let mut w = input_wiring();
+    w.frame_period = Some(Arc::new(Mutex::new(10)));
+    w.sensor = Some(sensor);
+    let mut o = input_options();
+    o.sensor_period_ticks = Some(100);
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+        secondary: true,
+        companion_secondary: true,
+        gate_start_edges: true,
+    });
+    let mut d = ImageInput::new(o, w).unwrap();
+    let mut h = TestHost::new();
+    write(&mut d, &mut h, 0xfff10048, 1);
+    advance(&mut d, &mut h, 3);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    let acknowledged = |d: &mut ImageInput, h: &mut TestHost, tick| {
+        h.irqs.clear();
+        write(d, h, 0xfff10388, 0);
+        write(d, h, 0xfff10388, 1);
+        advance(d, h, tick);
+    };
+    // Both curtains run inside the exposure frame.
+    for (offset, value) in [
+        (0xc8, 0),
+        (0xdc, 1 << 16),
+        (0xc4, 0x1_0003),
+        (0xd8, 0x1_0003),
+    ] {
+        write(&mut d, &mut h, 0xfff10000 + offset, value);
+    }
+    acknowledged(&mut d, &mut h, 13);
+    assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
+    for (offset, value) in [
+        (0x14, 1),
+        (0x18, 0),
+        (0x24, 2),
+        (0x28, 1),
+        (0x2c, 0),
+        (4, 1),
+        (0x354, 0x10300000),
+        (0x358, 0x8000),
+        (0x35c, 1),
+        (0x360, 16),
+    ] {
+        write(&mut d, &mut h, 0xfff10000 + offset, value);
+    }
+    acknowledged(&mut d, &mut h, 23);
+    assert!(h.irqs.is_empty());
+    advance(&mut d, &mut h, 28);
+    assert_eq!(h.irqs, [(0, 36), (1, 41), (0, 40)]);
+}
+#[test]
 fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     // X-E2S card 62 (camera, 1/15): after the still-prep switch (sensor
     // register 0 = 0x2d, then 0x2c) irq 41 followed the source-1 selection

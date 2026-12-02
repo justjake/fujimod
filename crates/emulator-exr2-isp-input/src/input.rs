@@ -71,9 +71,10 @@ struct State {
     raw3_dma: Transfer,
     raw_origins: std::collections::BTreeMap<u64, [usize; 2]>,
     /// Sensor-clock frame edge held until its RAW channel-2 readout completes,
-    /// for sensors whose capture frames end at readout.
+    /// for sensors whose capture frames end at readout, and whether it ends
+    /// an exposure frame (no phase-0 edge).
     #[serde(default)]
-    readout_edge: Option<FrameEdge>,
+    readout_edge: Option<(FrameEdge, bool)>,
     /// Guest tick at which each started comparator reaches its point in the
     /// sensor frame. Firing clears its started bit (16) and drives its output.
     #[serde(default)]
@@ -1051,7 +1052,12 @@ impl ImageInput {
             }
             if latched && self.uses_sensor_clock() {
                 let sensor = self.wiring.sensor.as_ref().unwrap();
-                let at_readout_end = sensor.edge_at_raw_readout_end();
+                // X-E2S kit 65 (1/15, CL): each burst RAW, latched at the end
+                // of its exposure frame, completed 0.21-0.22 ms before that
+                // frame's irq 41 (224.44 / 224.66 ms and three more). The
+                // single still's RAW, latched at a phase-0 edge, completed
+                // 13 ms after its edge.
+                let at_readout_end = sensor.edge_at_raw_readout_end() || exposure_frame;
                 let edge = sensor
                     .frames
                     .lock()
@@ -1059,7 +1065,7 @@ impl ImageInput {
                     .edge
                     .unwrap();
                 if idle && self.state.dma.deadline().is_some() && at_readout_end {
-                    self.state.readout_edge = Some(edge);
+                    self.state.readout_edge = Some((edge, exposure_frame));
                 } else {
                     self.publish_frame_edge(edge, exposure_frame, cx)?;
                 }
@@ -1078,9 +1084,9 @@ impl ImageInput {
         // The held capture frame ends when its RAW readout lands, after the
         // RAW completion interrupt above.
         if self.state.dma.deadline().is_none()
-            && let Some(edge) = self.state.readout_edge.take()
+            && let Some((edge, exposure_frame)) = self.state.readout_edge.take()
         {
-            self.publish_frame_edge(FrameEdge { tick: now, ..edge }, false, cx)?;
+            self.publish_frame_edge(FrameEdge { tick: now, ..edge }, exposure_frame, cx)?;
         }
         if self.state.raw3_dma.write(cx)? {
             self.state.raw3_ack = true;
