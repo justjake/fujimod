@@ -243,6 +243,7 @@ impl ImageInput {
             {
                 self.state.sensor_due = Some(due(now, period)?);
                 self.state.gated_frame = false;
+                self.state.frame_tick = now;
             }
         }
         if self.uses_sensor_clock() {
