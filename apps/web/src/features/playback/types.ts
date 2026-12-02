@@ -26,6 +26,8 @@ export type LayoutMode = 'tabs' | 'rail' | 'film';
 
 export type HudStyleMode = 'soft' | 'outline' | 'pills' | 'scrim';
 
+export type HistOverlayMode = 'combined' | 'channels';
+
 export type ScreenSizeMode = 'fit' | 'native' | 'actual';
 
 export type ViewName =
@@ -186,6 +188,7 @@ export interface DemoOptions {
   header: boolean;
   vignette: boolean;
   hudStyle: HudStyleMode;
+  histOverlayMode: HistOverlayMode;
   recipeStyle: 'neutral' | 'colored';
   screenSize: ScreenSizeMode;
   cssPpi: number;

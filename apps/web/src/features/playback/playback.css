@@ -2223,11 +2223,11 @@
 /* Overlaid RGB / Luma histogram toggled with ▼ on a normal still */
 .pb-screen .hist-ov {
   z-index: 6;
-  padding: 6px 8px 8px;
-  background: rgba(10, 10, 12, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  padding: 7px 9px 9px;
+  background: rgba(8, 8, 10, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 4px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
   pointer-events: none;
   animation: pb-hist-in 150ms cubic-bezier(0.2, 0.85, 0.25, 1) both;
 }
@@ -2236,31 +2236,59 @@
   align-items: center;
   justify-content: space-between;
   margin-bottom: 5px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.7px;
-  color: rgba(255, 255, 255, 0.78);
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
 }
 .pb-screen .hist-ov .histbox {
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.24);
 }
 .pb-screen .hist-ov .histbox svg rect {
   fill: transparent;
 }
+.pb-screen .hist-ov .histbox svg path[stroke='#262626'] {
+  stroke: rgba(255, 255, 255, 0.14);
+}
+.pb-screen .hist-ov .hist-ch-tag {
+  position: absolute;
+  left: 5px;
+  top: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.5px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+.pb-screen .hist-ov .hist-ch-clip {
+  position: absolute;
+  right: 5px;
+  top: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
 .pb-screen.theme-fuji .hist-ov {
-  background: rgba(6, 6, 6, 0.9);
-  border-color: #2c2c2c;
+  background: rgba(6, 6, 6, 0.58);
+  border-color: rgba(255, 255, 255, 0.2);
   border-radius: 2px;
 }
 .pb-screen.theme-glass .hist-ov {
-  background: rgba(20, 20, 22, 0.72);
+  background: rgba(18, 18, 20, 0.44);
   border: 0;
   border-radius: 8px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.43),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
     inset 0 0 0 1px rgba(255, 255, 255, 0.16),
-    0 8px 22px rgba(0, 0, 0, 0.48);
+    0 8px 22px rgba(0, 0, 0, 0.34);
+}
+.pb-screen.theme-glass .hist-ov .histbox {
+  border: 0;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 @keyframes pb-hist-in {
   from {

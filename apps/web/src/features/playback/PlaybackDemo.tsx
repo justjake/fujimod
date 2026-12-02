@@ -33,6 +33,7 @@ import {
   type GridHeadsMode,
   type GridSpacing,
   type HintSlotId,
+  type HistOverlayMode,
   type HudStyleMode,
   type KeyCode,
   type LayoutMode,
@@ -89,6 +90,11 @@ const HUD_OPTIONS: readonly { readonly v: HudStyleMode; readonly label: string }
   { v: 'outline', label: 'Crisp outline' },
   { v: 'pills', label: 'Tight pills' },
   { v: 'scrim', label: 'Gradient scrim' },
+];
+
+const HIST_OVERLAY_OPTIONS: readonly { readonly v: HistOverlayMode; readonly label: string }[] = [
+  { v: 'combined', label: 'Combined RGB' },
+  { v: 'channels', label: 'Individual Y/R/G/B' },
 ];
 
 const SIZE_OPTIONS: readonly { readonly v: ScreenSizeMode; readonly label: string }[] = [
@@ -407,6 +413,9 @@ export function PlaybackDemo() {
       }
       if (params.get('hist') === '1') {
         engine.st.histOverlay = true;
+      }
+      if (params.get('histmode') === 'channels') {
+        engine.OPT.histOverlayMode = 'channels';
       }
       const qEditor = params.get('editor');
       if (qEditor === '1' || qEditor === 'raw' || qEditor === 'live') {
@@ -1427,6 +1436,23 @@ export function PlaybackDemo() {
                     type="button"
                     aria-pressed={snap().options.hudStyle === item.v ? 'true' : 'false'}
                     onClick={(e) => blurAnd(e, () => engine.setOption('hudStyle', item.v))}
+                  >
+                    {item.label}
+                  </button>
+                )}
+              </For>
+            </span>
+          </div>
+
+          <div class="opt-row">
+            <span class="lbl">Histogram overlay</span>
+            <span class="seg">
+              <For each={HIST_OVERLAY_OPTIONS}>
+                {(item) => (
+                  <button
+                    type="button"
+                    aria-pressed={snap().options.histOverlayMode === item.v ? 'true' : 'false'}
+                    onClick={(e) => blurAnd(e, () => engine.setOption('histOverlayMode', item.v))}
                   >
                     {item.label}
                   </button>
