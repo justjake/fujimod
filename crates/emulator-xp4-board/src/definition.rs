@@ -104,6 +104,9 @@ pub struct Definition {
     pub storage_dma_routes: Vec<u32>,
     #[serde(default)]
     pub spi_inputs: Vec<(u64, bool)>,
+    /// Controllers with known wiring and no modeled external response.
+    #[serde(default)]
+    pub unknown_spi_inputs: Vec<u64>,
     #[serde(default)]
     pub control_requests: Vec<(u64, u64)>,
     /// Absolute addresses of write-only bank command words.
