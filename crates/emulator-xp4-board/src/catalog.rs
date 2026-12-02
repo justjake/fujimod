@@ -1907,4 +1907,57 @@ mod tests {
         assert_eq!(parsed.gpio_pad_readback.unwrap()[10], 272);
         assert_eq!(parsed.xp4_dotlcd.unwrap().transfer_bytes, 19488);
     }
+
+    #[test]
+    fn rtc_group_survives_body_fields_and_constructor_checks_membership() {
+        use fujimod_emulator_ip::socionext::gpio::Pins;
+        use fujimod_emulator_xp4_io::{
+            checksum_power_serial::ChecksumPowerSerial, rtc::StagedConfig,
+        };
+        use std::collections::BTreeMap;
+        let resolved = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let mut catalog = Catalog::new(&resolved).unwrap();
+        let pin = catalog.board["spi_inputs"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+            .find_map(|pin| pin.get_mut("power_checksum_registers"))
+            .unwrap();
+        let rtc = json!({"control":100,"read_low":101,"read_high":102,
+            "stage_low":103,"stage_high":104,"commit_value":514,
+            "valid_mask":2,"retained_valid_mask":1,
+            "strobe":{"mask":512,"set_through_ticks":2,"clear_from_ticks":5},
+            "initial_control":0,"initial_seconds":0,"ticks_per_second":10,
+            "retained_commit_group":[31,32,33,34],"stage_readback":true,
+            "idempotent_retained_commit":true});
+        let catalog_rtc: fujimod_catalog_configuration::hardware_inputs::Rtc =
+            serde_json::from_value(rtc.clone()).unwrap();
+        let catalog_rtc = serde_json::to_value(catalog_rtc).unwrap();
+        assert_eq!(catalog_rtc, rtc);
+        pin["rtc"] = catalog_rtc;
+        let fields = catalog.body_fields().unwrap();
+        assert_eq!(fields["checksum_power_spi"][7], rtc);
+        let config: StagedConfig =
+            serde_json::from_value(fields["checksum_power_spi"][7].clone()).unwrap();
+        let retained = vec![2, 17, 18, 31, 32, 33, 34];
+        let pins = Pins::new([0; 16]);
+        let make = |cfg| {
+            ChecksumPowerSerial::new(
+                pins.clone(),
+                12,
+                5,
+                true,
+                false,
+                BTreeMap::new(),
+                vec![],
+                Some(cfg),
+                retained.clone(),
+                None,
+            )
+        };
+        assert!(make(config.clone()).is_ok());
+        let mut invalid = config;
+        invalid.retained_commit_group = Some(vec![31, 32, 33, 99]);
+        assert!(make(invalid).is_err());
+    }
 }
