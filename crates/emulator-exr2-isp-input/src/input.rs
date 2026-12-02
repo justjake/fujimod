@@ -703,7 +703,6 @@ impl ImageInput {
         // writes as 0x1 at 1976.71 ms raised no irq 39 in the 2.45 ms before
         // its next write).
         if opened.is_empty()
-            || before.contains(&true)
             || self.state.r[0x38c / 4] & 0x10000 == 0
             || !self.uses_sensor_clock()
             || !self.gate_start_edges()
@@ -711,6 +710,13 @@ impl ImageInput {
             return Ok(());
         }
         let now = cx.now();
+        // The joining selection still arms the comparators (card 63, 1/15:
+        // comparator 1 at line 218 fired 3.3-10.1 ms after the 117.34 ms
+        // selection that joined the frame begun at 116.23 ms; the RAW was
+        // read at that frame's end, 141.19 ms).
+        if before.contains(&true) {
+            return self.arm_comparators(now);
+        }
         if self.wiring.sensor.as_ref().is_none_or(|s| s.syncing()) {
             return self.arm_comparators(now);
         }

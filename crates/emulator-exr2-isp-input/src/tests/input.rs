@@ -706,6 +706,17 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     assert_eq!(h.irqs, [(1, 41)]);
     advance(&mut d, &mut h, 13);
     assert_eq!(h.irqs.iter().filter(|&&irq| irq == (1, 41)).count(), 2);
+    // X-E2S card 63: a comparator started before the joining selection fires
+    // at its point after it, within the running frame.
+    let (mut d, mut h, _, _) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    write(&mut d, &mut h, 0xfff100c8, 0);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
+    advance(&mut d, &mut h, 5);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    advance(&mut d, &mut h, 7);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
     // X-E2S card 64: a selection without bit 16 (0x1) starts no frame.
     let (mut d, mut h, _, _) = input(vec![0x2c]);
     write(&mut d, &mut h, 0xfff10388, 0);
