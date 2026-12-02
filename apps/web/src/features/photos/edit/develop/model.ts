@@ -1,6 +1,7 @@
 import type { CameraKey } from '../../../../design/screen';
 import { pickerStep } from '../../../../design/picker';
 import { padStep, padType, padValue, type PadKey } from '../../../../design/numberpad';
+import { CUSTOM_SLOTS, type CustomSlot } from '../../playback/types';
 
 /* ---- Constants & layout metrics -------------------------------------------------- */
 
@@ -1251,7 +1252,15 @@ export type RecipeItem =
   | 'saveas'
   | 'reset'
   | 'open'
-  | 'share';
+  | 'share'
+  | FrameRecipeItem;
+/** CUSTOM SETTINGS for a shot opened from playback: a row for each custom
+ * setting, which shows it on the picture while focused and asks before
+ * applying it, then SAVE TO C…, COPY FROM FRAME… and COPY FROM the frame
+ * copied last. */
+export type FrameRecipeItem = CustomSlot | 'saveto' | 'copyframe' | 'copylast';
+export const isCustomSlot = (item: unknown): item is CustomSlot =>
+  (CUSTOM_SLOTS as readonly unknown[]).includes(item);
 /** A film's file rows. */
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
 /** CROP's rows, for a shot opened from playback: the shape, the framing
@@ -1292,6 +1301,15 @@ export const RECIPE_GRID: RecipeItem[][] = [
   ['reset', 'open'],
   ['share'],
 ];
+const frameRecipeGrid = (s: UnifiedState): RecipeItem[][] => [
+  ...CUSTOM_SLOTS.map((slot) => [slot]),
+  ['saveto'],
+  ['copyframe'],
+  ...(s.frame?.copied ? [['copylast' as const]] : []),
+];
+/** CUSTOM SETTINGS' rows: a frame's, or a custom setting's file. */
+const recipeGridOf = (s: UnifiedState): RecipeItem[][] =>
+  s.frame ? frameRecipeGrid(s) : RECIPE_GRID;
 export const FILM_GRID: FilmFileItem[][] = [
   ['name'],
   ['author', 'auto'],
@@ -1374,6 +1392,8 @@ export interface OpenedFrame {
   /** The save row: SAVE AS the version being edited, or SAVED AS the one
    * the picture is. */
   save?: string;
+  /** The frame COPY FROM FRAME copied last, which COPY FROM copies again. */
+  copied?: string;
 }
 
 export interface UnifiedState {
@@ -2014,7 +2034,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
   }
   stops.push({ kind: 'header', section: 'recipe' });
   if (!s.collapsed.recipe) {
-    for (const item of RECIPE_GRID.flat()) stops.push({ kind: 'recipe', item });
+    for (const item of recipeGridOf(s).flat()) stops.push({ kind: 'recipe', item });
   }
   stops.push({ kind: 'header', section: 'film' });
   stops.push({ kind: 'film-tiles' });
@@ -2067,7 +2087,7 @@ function gridAt(
   if (focus.kind === 'raw')
     return locate(rawGridOf(s, focus.item), focus.item, (item) => ({ kind: 'raw', item }));
   if (focus.kind === 'recipe')
-    return locate(RECIPE_GRID, focus.item, (item) => ({ kind: 'recipe', item }));
+    return locate(recipeGridOf(s), focus.item, (item) => ({ kind: 'recipe', item }));
   if (focus.kind === 'film-action')
     return locate(FILM_GRID, focus.action, (action) => ({ kind: 'film-action', action }));
   return undefined;
@@ -2104,7 +2124,7 @@ export function enterSection(s: UnifiedState, id: RailId): UnifiedState {
     return {
       ...s,
       collapsed: { ...s.collapsed, recipe: false },
-      focus: { kind: 'recipe', item: 'name' },
+      focus: { kind: 'recipe', item: recipeGridOf(s)[0][0] },
       scrollTo: undefined,
     };
   if (id === 'film') return { ...s, focus: { kind: 'film-tiles' }, scrollTo: undefined };
@@ -2516,6 +2536,9 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
         return { ...s, picker: { kind: 'open-recipe', at: 0 } };
       case 'share':
         return { ...s, qr: 'recipe' };
+      default:
+        /* A frame's rows act through its editor. */
+        return s;
     }
   }
 

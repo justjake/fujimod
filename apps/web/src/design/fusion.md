@@ -129,8 +129,8 @@ editor on it.
   one. Saving again never replaces an earlier saved version.
 - **JPEG-only frames** can be edited with what needs no RAW (crop and simple
   tone); the result is a new JPEG.
-- **Crop** is part of the edit: aspect ORIGINAL, 1:1, 4:5, 5:4, 3:2, 16:9,
-  65:24 or FREE, rotate 90°, flip and straighten. On the picture it is a
+- **Crop** is part of the edit: a shape (AS SHOT, FREE or a ratio), rotate
+  90°, mirror and straighten. On the picture it is a
   frame with handles over a dimmed outside: touch drags corners, edges and
   the frame; the pad moves it, the rear dial scales it and the front dial
   straightens. Every thumbnail shows its version's crop and shape.
@@ -151,14 +151,23 @@ focus is.
 - **THIS FRAME** heads the column, where RAW CONVERSION heads stock's: the
   frame's row (its file number and the version being edited; OK opens UNDO,
   REDO, BACK TO AS SHOT, COPY EDIT TO GROUP and EDIT FROM a saved version),
-  SAVE AS, REVERT TO ORIGINAL, then how saved JPEGs are written (file type,
+  SAVE AS, REVERT TO AS SHOT, then how saved JPEGs are written (file type,
   size, quality, color space, LMO).
 - **The version being edited is named.** A change to AS SHOT or to a saved
   version starts the next version: the frame's row reads V2 and the save
   row SAVE AS V2. SAVE AS keeps it and reads SAVED AS V2; the next change
   starts V3. The numbers say what a change does without further copy.
-- **REVERT TO ORIGINAL** returns the edit to the shot as taken, as stock's
-  REFLECT SHOOTING COND. does; it can be undone.
+- **REVERT TO AS SHOT** returns the edit to the shot as taken, as stock's
+  REFLECT SHOOTING COND. does; it can be undone. A shot's first version is
+  AS SHOT everywhere.
+- **CUSTOM SETTINGS** lists the camera's custom settings, C1 to C7, by name;
+  an empty slot is dim. Focusing one shows it on the picture, at the frame's
+  own EXPOSURE; OK asks APPLY C3? and applies its film and recipe, leaving
+  EXPOSURE and the crop. Nothing here changes a custom setting except
+  **SAVE TO C…**, which chooses a slot and asks before saving the frame's
+  film and recipe in it (red when it replaces one). **COPY FROM FRAME…**
+  lists the other frames with their films and copies one's film and recipe;
+  **COPY FROM 100-0412** then repeats it with one press.
 - **CROP** is the second section: a strip of shapes under the aspect ratio
   icon (AS SHOT, FREE, then the aspect ratio mod's ratios in its order,
   widest first: 17:6, 65:24, 2.35:1, 16:9, 3:2, 4:3, 5:4, 7:6, 1:1; a tall

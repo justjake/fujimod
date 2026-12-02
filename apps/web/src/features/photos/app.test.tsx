@@ -154,7 +154,7 @@ test('an edit is kept as it changes; SAVE AS keeps a version and stays; leaving 
     expect(editor()?.textContent).toContain('THIS FRAME');
     expect(editor()?.textContent).not.toContain('RAW CONVERSION');
     expect(editor()?.querySelector('[data-anchor="raw-0"]')).toBeNull();
-    expect(editor()?.textContent).toContain('REVERT TO ORIGINAL');
+    expect(editor()?.textContent).toContain('REVERT TO AS SHOT');
     const light = [...(editor()?.querySelectorAll('[data-anchor^="setting-"]') ?? [])].map((el) =>
       el.getAttribute('data-anchor'),
     );
@@ -194,6 +194,57 @@ test('an edit is kept as it changes; SAVE AS keeps a version and stays; leaving 
     expect(visible()[0].querySelector('.pb-screen')).toBeTruthy();
     openEditor();
     expect(frame()).toContain('V2');
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+test('CUSTOM SETTINGS: C1–C7 ask before applying; SAVE TO asks; COPY FROM a frame repeats', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PhotosApp />, host);
+  flush();
+  try {
+    press('q');
+    const editor = () => host.querySelector('[data-testid="editor"]');
+    const tile = (id: string) =>
+      editor()?.querySelector<HTMLElement>(`[data-anchor="custom-${id}"]`) ?? null;
+    const question = () => host.querySelector('.k-dialog .k-question-title')?.textContent;
+    const answer = () => host.querySelector('.k-dialog .k-answer[data-focus]')?.textContent;
+    [...(editor()?.querySelectorAll<HTMLElement>('section > button') ?? [])]
+      .find((b) => b.textContent?.includes('CUSTOM SETTINGS'))
+      ?.click();
+    flush();
+
+    /* Every slot has a row; the filled ones are named. */
+    expect(tile('C2')?.textContent).toContain('LEICA STREET');
+    expect(tile('C7')).toBeTruthy();
+
+    /* A slot asks first, with CANCEL in focus. */
+    tile('C2')?.click();
+    flush();
+    expect(question()).toBe('APPLY C2?');
+    expect(answer()).toBe('CANCEL');
+    press('Escape');
+    expect(host.querySelector('.k-dialog')).toBeNull();
+
+    /* SAVE TO C4: choose the slot, then confirm. */
+    tile('saveto')?.click();
+    flush();
+    for (let i = 0; i < 3; i++) press('ArrowDown');
+    press('Enter');
+    expect(question()).toBe('SAVE TO C4?');
+    press('ArrowUp');
+    press('Enter');
+    expect(tile('C4')?.textContent).toContain('100-0378');
+
+    /* COPY FROM FRAME… copies another frame's look; COPY FROM repeats it. */
+    expect(tile('copylast')).toBeNull();
+    tile('copyframe')?.click();
+    flush();
+    press('Enter');
+    expect(tile('copylast')?.textContent).toContain('COPY FROM');
   } finally {
     dispose();
     host.remove();

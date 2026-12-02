@@ -13,6 +13,7 @@ import type { PhysicalControls } from 'fujimod';
 import type { ControlNode } from '@fujimod/emulator-ui/ui/layout';
 import { DEFAULT_ACCENTS, SWATCHES, THEMES, THEME_ORDER, type ThemeId } from '../../design/themes';
 import { editorScreen } from './edit/editor';
+import { createCustomSettings } from './edit/customs';
 import { createLibrary } from './edit/library';
 import { shownVersions } from './edit/shown';
 import { versionSheet, versionsScreen } from './edit/versions';
@@ -125,9 +126,17 @@ export function PhotosApp() {
   const [display, setDisplay] = createSignal<Display>('camera');
   const large = () => display() === 'large';
   const library = createLibrary();
+  const customs = createCustomSettings();
   const playback = createPlayback();
   const editor = (screens: Screens, photo: Photo) =>
-    editorScreen({ screens, photo, library, group: photo.group?.frames });
+    editorScreen({
+      screens,
+      photo,
+      library,
+      customs,
+      frames: () => playback.engine.live(),
+      group: photo.group?.frames,
+    });
   const live = createScreens((screens) =>
     playbackScreen({
       screens,

@@ -1,7 +1,7 @@
 /* EDIT: a shot's edit in the custom settings editor. Its column of sections
    runs down the left beside the picture: THIS FRAME (the frame, REVERT TO
-   ORIGINAL, SAVE AS and how saved JPEGs are written), CROP, CUSTOM
-   SETTINGS, the film with its tools in place, and the recipe's settings,
+   AS SHOT, SAVE AS and how saved JPEGs are written), CROP, CUSTOM
+   SETTINGS (C1 to C7, SAVE TO and COPY FROM), the film with its tools in place, and the recipe's settings,
    LIGHT led by EXPOSURE. Every change is kept on the shot as it is made, in
    the version being edited, and can be undone; BACK leaves at any time and
    loses nothing. SAVE AS keeps that version as a new JPEG and stays. The
@@ -19,7 +19,9 @@ import {
   ANGLE_STEP,
   UnifiedEditor,
   type CropControls,
+  type CustomControls,
 } from '../../../docs/design/custom-settings-editor/unified-editor';
+import { CUSTOM_SLOTS } from '../playback/types';
 import {
   ASPECTS,
   PICTURE_LEFT,
@@ -27,10 +29,12 @@ import {
   createInitialState,
   enterSection,
   isCropItem,
+  isCustomSlot,
   isFilmDirty,
   press,
   same,
   type RawItem,
+  type SavedRecipe,
   type UnifiedState,
 } from './develop/model';
 import { fno } from '../playback/sample-card';
@@ -51,6 +55,7 @@ import {
   type Crop,
   type Edit,
 } from './edit';
+import type { CustomSettings } from './customs';
 import type { Library } from './library';
 import { GUIDES } from './guides';
 import { EditPicture, FILM_CATALOG } from './picture';
@@ -75,6 +80,10 @@ export interface EditorOptions {
   screens: Screens;
   photo: Photo;
   library: Library;
+  /** The camera's custom settings, for CUSTOM SETTINGS' rows. */
+  customs: CustomSettings;
+  /** Every frame on the SD card, for COPY FROM FRAME…. */
+  frames: () => readonly Photo[];
   /** The other frames of the shot's group, for COPY EDIT TO GROUP. */
   group?: readonly Photo[];
 }
@@ -87,11 +96,12 @@ function withEdit(
   saved: boolean,
   name: string,
   save: string,
+  copied: string | undefined,
 ): UnifiedState {
   const entry = ui.films.find((f) => f.id === edit.film) ?? ui.films[0];
   return {
     ...ui,
-    frame: ui.frame && { ...ui.frame, name, save },
+    frame: ui.frame && { ...ui.frame, name, save, copied },
     filmId: entry.id,
     film: cloneFilm(edit.look ?? entry.film),
     /* LIGHT's EXPOSURE is the shot's push/pull processing, changed from
@@ -146,11 +156,15 @@ export function editorScreen(o: EditorOptions): Screen {
           photo: photoUrl(photo),
         },
         scrollTo: 'raw',
+        /* A shot's look is its own until a custom setting is applied. */
+        slot: '',
       }),
       'raw',
     ),
   );
   const [adjusting, setAdjusting] = createSignal(false);
+  /** The frame COPY FROM FRAME copied last. */
+  const [copied, setCopied] = createSignal<Photo | undefined>();
   /** The pad resizes instead of moving: SIZE, or OK in POSITION. */
   const [resizing, setResizing] = createSignal(false);
 
@@ -182,6 +196,7 @@ export function editorScreen(o: EditorOptions): Screen {
       !library.unsaved(photo) && stateName() !== 'AS SHOT',
       `${fno(photo)} · ${stateName()}`,
       saveName(),
+      copied() ? fno(copied()!) : undefined,
     ),
   );
 
@@ -232,6 +247,136 @@ export function editorScreen(o: EditorOptions): Screen {
         safe: 0,
       }),
     );
+  };
+
+  /* ---- CUSTOM SETTINGS: the camera's custom settings and other frames' looks ---- */
+
+  /** A film and recipe on the frame; its EXPOSURE and crop stay. */
+  const look = (film: string, filmLook: Edit['look'], recipe: Edit['recipe']) =>
+    change({ ...edit(), film, look: filmLook, recipe: { ...recipe } });
+  const recipeOf = (r: SavedRecipe): Edit['recipe'] => {
+    const { exposure, ...recipe } = r.recipe;
+    void exposure;
+    return recipe as Edit['recipe'];
+  };
+  const filmName = (id: string) => FILM_CATALOG.find((f) => f.id === id)?.name ?? id;
+  const cancel = { label: 'CANCEL', run: () => {} };
+
+  const custom: CustomControls = {
+    get saved() {
+      return o.customs.saved();
+    },
+    apply: (slot) => {
+      const r = o.customs.find(slot);
+      if (!r) return;
+      screens.push(
+        questionScreen(screens, {
+          title: `APPLY ${slot}?`,
+          message: `${r.name}\nTO ${fno(photo)}`,
+          answers: [
+            {
+              label: 'APPLY',
+              run: () => {
+                look(r.filmId, undefined, recipeOf(r));
+                setUi({
+                  ...ui(),
+                  slot,
+                  recipeName: r.name,
+                  recipeAuthor: r.author,
+                  savedRecipe: { ...r.recipe },
+                  savedFilmId: r.filmId,
+                });
+              },
+            },
+            cancel,
+          ],
+          safe: 1,
+        }),
+      );
+    },
+    saveTo: () =>
+      screens.push(
+        menuScreen({
+          screens,
+          presentation: 'sheet',
+          declare: () => ({
+            title: 'SAVE TO',
+            sections: [
+              {
+                items: CUSTOM_SLOTS.map((slot): Item => ({
+                  term: 'action',
+                  id: `save:${slot}`,
+                  label: slot,
+                  detail: o.customs.find(slot)?.name,
+                  follows: 'done',
+                  run: () => {
+                    screens.pop();
+                    const old = o.customs.find(slot);
+                    const save = () => {
+                      const s = state();
+                      o.customs.save({
+                        slot,
+                        name: s.slot ? s.recipeName : fno(photo),
+                        author: s.recipeAuthor,
+                        filmId: s.filmId,
+                        recipe: { ...s.recipe },
+                      });
+                      setUi({ ...ui(), slot });
+                      screens.notify(`SAVED TO ${slot}`);
+                    };
+                    screens.push(
+                      questionScreen(screens, {
+                        title: `SAVE TO ${slot}?`,
+                        message: old ? `REPLACES ${old.name}` : fno(photo),
+                        answers: [{ label: 'SAVE', destroys: Boolean(old), run: save }, cancel],
+                        safe: 1,
+                      }),
+                    );
+                  },
+                })),
+              },
+            ],
+          }),
+        }),
+      ),
+    copyFrame: () =>
+      screens.push(
+        menuScreen({
+          screens,
+          presentation: 'sheet',
+          declare: () => ({
+            title: 'COPY FROM FRAME',
+            sections: [
+              {
+                items: o
+                  .frames()
+                  .filter((p) => p.no !== photo.no)
+                  .map((p): Item => ({
+                    term: 'action',
+                    id: `copy:${p.no}`,
+                    label: fno(p),
+                    detail: filmName(library.edit(p).film),
+                    follows: 'done',
+                    run: () => {
+                      screens.pop();
+                      copyFrom(p);
+                    },
+                  })),
+              },
+            ],
+          }),
+        }),
+      ),
+    copyLast: () => {
+      const p = copied();
+      if (p) copyFrom(p);
+    },
+  };
+  const copyFrom = (p: Photo) => {
+    const from = library.edit(p);
+    look(from.film, from.look, from.recipe);
+    setUi({ ...ui(), slot: '' });
+    setCopied(p);
   };
 
   const actions = (): Screen =>
@@ -430,6 +575,18 @@ export function editorScreen(o: EditorOptions): Screen {
     return true;
   };
 
+  /** OK on one of CUSTOM SETTINGS' rows. */
+  const customKey = (): boolean => {
+    const f = state().focus;
+    if (f.kind !== 'recipe' || state().picker) return false;
+    if (isCustomSlot(f.item)) custom.apply(f.item);
+    else if (f.item === 'saveto') custom.saveTo();
+    else if (f.item === 'copyframe') custom.copyFrame();
+    else if (f.item === 'copylast') custom.copyLast();
+    else return false;
+    return true;
+  };
+
   return {
     presentation: 'page',
     legend,
@@ -444,6 +601,7 @@ export function editorScreen(o: EditorOptions): Screen {
         return true;
       }
       if (!state().picker && cropKey(key)) return true;
+      if (key === 'ok' && customKey()) return true;
       if (key === 'ok' && focusIs('reflect')) {
         revert();
         return true;
@@ -465,6 +623,7 @@ export function editorScreen(o: EditorOptions): Screen {
           leave={screens.pop}
           openFrame={() => screens.push(actions())}
           crop={crop}
+          custom={custom}
           revert={revert}
           over={
             /* While CROP has the focus, the picture beside the column is the

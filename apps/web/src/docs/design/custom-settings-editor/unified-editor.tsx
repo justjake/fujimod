@@ -24,6 +24,7 @@ import { NumberPad } from '../../../design/numberpad';
 import { AnchoredFlyOut, FlyOut, PickerList, flyOutListHeight } from '../../../design/picker';
 import { Card, KeyHint } from '../../../design/screen';
 import { GUIDES, GuideArt } from '../../../features/photos/edit/guides';
+import { CUSTOM_SLOTS, type CustomSlot } from '../../../features/photos/playback/types';
 import { RailIcon, RowIconView } from '../../../features/photos/edit/icons';
 import '../../../design/design.css';
 
@@ -73,6 +74,8 @@ import {
   CROP_GRID,
   EXPOSURE_STEPS,
   isCropItem,
+  isCustomSlot,
+  type SavedRecipe,
   type CropItem,
   type RawItem,
   FRAME_GRID,
@@ -862,6 +865,21 @@ export interface CropControls {
   setGuide: (index: number) => void;
 }
 
+/** CUSTOM SETTINGS' rows act for a shot opened from playback through its
+ * editor, which asks before anything changes. */
+export interface CustomControls {
+  /** Each custom setting saved on the camera, by its slot. */
+  saved: readonly SavedRecipe[];
+  /** Asks, then applies the slot's film and recipe to the frame. */
+  apply: (slot: CustomSlot) => void;
+  /** SAVE TO C…: chooses a slot, asks, then saves the frame's settings in it. */
+  saveTo: () => void;
+  /** COPY FROM FRAME…: chooses a frame and copies its film and recipe. */
+  copyFrame: () => void;
+  /** COPY FROM the frame copied last. */
+  copyLast: () => void;
+}
+
 export const ANGLE_MAX = 45;
 export const ANGLE_STEP = 0.5;
 /** ANGLE's value beside its scale: room for "−44.5°". */
@@ -879,12 +897,16 @@ export function UnifiedEditor(props: {
   openFrame?: () => void;
   /** CROP's rows, for a shot opened from playback. */
   crop?: CropControls;
-  /** REVERT TO ORIGINAL on the opened frame: back to the shot as taken. */
+  /** REVERT TO AS SHOT on the opened frame: back to the shot as taken. */
   revert?: () => void;
   /** Drawn over the picture, under its caption. */
   over?: JSX.Element;
+  /** CUSTOM SETTINGS' rows, for a shot opened from playback. */
+  custom?: CustomControls;
 }) {
   const s = () => props.s;
+  /** The custom setting saved in a slot. */
+  const customOf = (slot: CustomSlot) => props.custom?.saved.find((r) => r.slot === slot);
   const update = (next: UnifiedState) => props.set(next);
   const histogram = useHistogram(() => shotOf(s()));
 
@@ -972,6 +994,15 @@ export function UnifiedEditor(props: {
       const chosen = CARD_RECIPES[p.at];
       const entry = chosen && s().films.find((f) => f.id === chosen.filmId);
       if (chosen && entry) return { film: entry.film, recipe: chosen.recipe };
+    }
+    /* A frame's custom setting row shows that setting on the picture, at the
+       frame's own EXPOSURE. */
+    const f = s().focus;
+    if (!p && f.kind === 'recipe' && isCustomSlot(f.item)) {
+      const chosen = customOf(f.item);
+      const entry = chosen && s().films.find((e) => e.id === chosen.filmId);
+      if (chosen && entry)
+        return { film: entry.film, recipe: { ...chosen.recipe, exposure: s().recipe.exposure } };
     }
     return { film: s().film, recipe: s().recipe };
   };
@@ -1064,7 +1095,8 @@ export function UnifiedEditor(props: {
         return settingValueName(setting, shown().recipe);
       }
       case 'recipe':
-        return s().recipeName;
+        if (isCustomSlot(f.item)) return customOf(f.item)?.name;
+        return s().frame ? undefined : s().recipeName;
       case 'raw':
         return f.item === 'guide' && props.crop ? GUIDES[props.crop.guide].name : undefined;
       case 'film-tiles':
@@ -1088,7 +1120,7 @@ export function UnifiedEditor(props: {
   };
   const hudEdited = () => {
     const f = s().focus;
-    if (f.kind === 'recipe') return dirtyRecipe();
+    if (f.kind === 'recipe') return !s().frame && dirtyRecipe();
     return (f.kind === 'film-tiles' || f.kind === 'film-action') && dirtyFilm();
   };
 
@@ -1119,6 +1151,9 @@ export function UnifiedEditor(props: {
       case 'film-tiles':
         return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
       case 'recipe':
+        if (isCustomSlot(f.item)) return customOf(f.item) ? 'APPLY' : undefined;
+        if (f.item === 'saveto' || f.item === 'copyframe') return 'LIST';
+        if (f.item === 'copylast') return 'COPY';
         return {
           name: s().recipeProtected ? undefined : 'RENAME',
           author: 'EDIT',
@@ -1362,7 +1397,7 @@ export function UnifiedEditor(props: {
     if (item === 'reflect')
       return (
         <MenuTile
-          value={s().frame ? 'REVERT TO ORIGINAL' : 'REFLECT COND.'}
+          value={s().frame ? 'REVERT TO AS SHOT' : 'REFLECT COND.'}
           wide={!!s().frame}
           focused={isRawFocused('reflect')}
           anchor="raw-reflect"
@@ -1764,93 +1799,157 @@ export function UnifiedEditor(props: {
                 }
               />
               <Reveal open={!s().collapsed.recipe}>
-                <MenuGrid>
-                  <MenuTile
-                    wide
-                    label="NAME"
-                    typed
-                    value={
-                      <>
-                        <SlotBadge slot={s().slot} />
-                        {s().recipeName}
-                      </>
-                    }
-                    edited={dirtyRecipe()}
-                    idle={s().recipeProtected}
-                    focused={isRecipeFocused('name')}
-                    opens={!s().recipeProtected}
-                    run={() => runRecipe('name')}
-                  />
-                  <MenuTile
-                    label="AUTHOR"
-                    typed
-                    value={s().recipeAuthor || '—'}
-                    focused={isRecipeFocused('author')}
-                    opens
-                    run={() => runRecipe('author')}
-                  />
-                  <MenuTile
-                    label="AUTO UPDATE"
-                    value={AUTO_UPDATE[s().recipeAutoUpdate ? 1 : 0]}
-                    focused={isRecipeFocused('auto')}
-                    anchor="recipe-auto"
-                    opens
-                    run={() => runRecipe('auto')}
-                  />
-                  <MenuTile
-                    label="MOVE TO"
-                    value={s().slot || 'LIBRARY'}
-                    focused={isRecipeFocused('move')}
-                    anchor="recipe-move"
-                    opens
-                    run={() => runRecipe('move')}
-                  />
-                  <MenuTile
-                    label="PROTECT"
-                    value={PROTECT[s().recipeProtected ? 1 : 0]}
-                    focused={isRecipeFocused('protect')}
-                    anchor="recipe-protect"
-                    opens
-                    run={() => runRecipe('protect')}
-                  />
-                  <MenuTile
-                    wide
-                    value="SETTING CONTROL"
-                    focused={isRecipeFocused('control')}
-                    opens
-                    run={() => runRecipe('control')}
-                  />
-                  <MenuTile
-                    value="SAVE"
-                    idle={!dirtyRecipe() || s().recipeProtected}
-                    focused={isRecipeFocused('save')}
-                    run={() => runRecipe('save')}
-                  />
-                  <MenuTile
-                    value="SAVE AS NEW"
-                    focused={isRecipeFocused('saveas')}
-                    run={() => runRecipe('saveas')}
-                  />
-                  <MenuTile
-                    value="RESET"
-                    idle={!dirtyRecipe()}
-                    focused={isRecipeFocused('reset')}
-                    run={() => runRecipe('reset')}
-                  />
-                  <MenuTile
-                    value="OPEN"
-                    focused={isRecipeFocused('open')}
-                    anchor="open-recipe"
-                    opens
-                    run={() => runRecipe('open')}
-                  />
-                  <MenuTile
-                    wide
-                    value="SHOW QR CODE"
-                    focused={isRecipeFocused('share')}
-                    run={() => runRecipe('share')}
-                  />
-                </MenuGrid>
+                <Show when={props.custom}>
+                  {(custom) => (
+                    <MenuGrid>
+                      <For each={CUSTOM_SLOTS}>
+                        {(slot) => (
+                          <MenuTile
+                            wide
+                            value={
+                              <>
+                                <SlotBadge slot={slot} />
+                                {customOf(slot)?.name ?? ''}
+                              </>
+                            }
+                            idle={!customOf(slot)}
+                            focused={isRecipeFocused(slot)}
+                            anchor={`custom-${slot}`}
+                            run={() => {
+                              update({ ...s(), focus: { kind: 'recipe', item: slot } });
+                              if (customOf(slot)) custom().apply(slot);
+                            }}
+                          />
+                        )}
+                      </For>
+                      <MenuTile
+                        wide
+                        value="SAVE TO C…"
+                        focused={isRecipeFocused('saveto')}
+                        anchor="custom-saveto"
+                        opens
+                        run={() => {
+                          update({ ...s(), focus: { kind: 'recipe', item: 'saveto' } });
+                          custom().saveTo();
+                        }}
+                      />
+                      <MenuTile
+                        wide
+                        value="COPY FROM FRAME…"
+                        focused={isRecipeFocused('copyframe')}
+                        anchor="custom-copyframe"
+                        opens
+                        run={() => {
+                          update({ ...s(), focus: { kind: 'recipe', item: 'copyframe' } });
+                          custom().copyFrame();
+                        }}
+                      />
+                      <Show when={s().frame?.copied}>
+                        {(copied) => (
+                          <MenuTile
+                            wide
+                            value={`COPY FROM ${copied()}`}
+                            focused={isRecipeFocused('copylast')}
+                            anchor="custom-copylast"
+                            run={() => {
+                              update({ ...s(), focus: { kind: 'recipe', item: 'copylast' } });
+                              custom().copyLast();
+                            }}
+                          />
+                        )}
+                      </Show>
+                    </MenuGrid>
+                  )}
+                </Show>
+                <Show when={!props.custom}>
+                  <MenuGrid>
+                    <MenuTile
+                      wide
+                      label="NAME"
+                      typed
+                      value={
+                        <>
+                          <SlotBadge slot={s().slot} />
+                          {s().recipeName}
+                        </>
+                      }
+                      edited={dirtyRecipe()}
+                      idle={s().recipeProtected}
+                      focused={isRecipeFocused('name')}
+                      opens={!s().recipeProtected}
+                      run={() => runRecipe('name')}
+                    />
+                    <MenuTile
+                      label="AUTHOR"
+                      typed
+                      value={s().recipeAuthor || '—'}
+                      focused={isRecipeFocused('author')}
+                      opens
+                      run={() => runRecipe('author')}
+                    />
+                    <MenuTile
+                      label="AUTO UPDATE"
+                      value={AUTO_UPDATE[s().recipeAutoUpdate ? 1 : 0]}
+                      focused={isRecipeFocused('auto')}
+                      anchor="recipe-auto"
+                      opens
+                      run={() => runRecipe('auto')}
+                    />
+                    <MenuTile
+                      label="MOVE TO"
+                      value={s().slot || 'LIBRARY'}
+                      focused={isRecipeFocused('move')}
+                      anchor="recipe-move"
+                      opens
+                      run={() => runRecipe('move')}
+                    />
+                    <MenuTile
+                      label="PROTECT"
+                      value={PROTECT[s().recipeProtected ? 1 : 0]}
+                      focused={isRecipeFocused('protect')}
+                      anchor="recipe-protect"
+                      opens
+                      run={() => runRecipe('protect')}
+                    />
+                    <MenuTile
+                      wide
+                      value="SETTING CONTROL"
+                      focused={isRecipeFocused('control')}
+                      opens
+                      run={() => runRecipe('control')}
+                    />
+                    <MenuTile
+                      value="SAVE"
+                      idle={!dirtyRecipe() || s().recipeProtected}
+                      focused={isRecipeFocused('save')}
+                      run={() => runRecipe('save')}
+                    />
+                    <MenuTile
+                      value="SAVE AS NEW"
+                      focused={isRecipeFocused('saveas')}
+                      run={() => runRecipe('saveas')}
+                    />
+                    <MenuTile
+                      value="RESET"
+                      idle={!dirtyRecipe()}
+                      focused={isRecipeFocused('reset')}
+                      run={() => runRecipe('reset')}
+                    />
+                    <MenuTile
+                      value="OPEN"
+                      focused={isRecipeFocused('open')}
+                      anchor="open-recipe"
+                      opens
+                      run={() => runRecipe('open')}
+                    />
+                    <MenuTile
+                      wide
+                      value="SHOW QR CODE"
+                      focused={isRecipeFocused('share')}
+                      run={() => runRecipe('share')}
+                    />
+                  </MenuGrid>
+                </Show>
               </Reveal>
             </section>
 
