@@ -547,10 +547,12 @@ fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
 }
 #[test]
 fn a_global_reset_frame_ends_without_a_phase_0_edge() {
-    // X-E2S card 64 (camera, 1/250, CL): each still's exposure frame ended in
-    // irq 41 with phase status 0 and no irq 39 (174.15 ms and four more, and
-    // 1775.08 ms without a release), while its start (91.33 ms) and every
-    // live-view frame raised both.
+    // X-E2S card 64 (camera, 1/250, CL): each still's exposure frame, begun
+    // with 3373 receiver lines, ended in irq 41 with phase status 0 and no
+    // irq 39 (174.15 ms and four more, and 1775.08 ms without a release),
+    // while its start (91.33 ms), whose frame changed raster, and every
+    // live-view frame raised both. Card 63 (1/15 single): the 151.5 ms frame
+    // likewise, after an irq 39 at its start (141.41 ms).
     use std::sync::{Arc, Mutex};
     let (mut sensor, _) = curtain_sensor(
         vec![0x2c],
@@ -599,10 +601,21 @@ fn a_global_reset_frame_ends_without_a_phase_0_edge() {
         }
         advance(d, h, tick);
     };
+    let both = [(0, 39), (1, 41), (0, 40)];
+    let no_phase_0 = [(1, 41), (0, 40)];
+    // Global reset set during a frame: that frame still ends with both.
     frame(&mut d, &mut h, 20, 4);
-    assert_eq!(h.irqs, [(1, 41), (0, 40)]);
-    frame(&mut d, &mut h, 30, 0);
-    assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
+    assert_eq!(h.irqs, both);
+    frame(&mut d, &mut h, 30, 4);
+    assert_eq!(h.irqs, no_phase_0);
+    // A raster change during the frame keeps phase 0 at its end.
+    write(&mut d, &mut h, 0xfff10058, 7);
+    frame(&mut d, &mut h, 40, 4);
+    assert_eq!(h.irqs, both);
+    frame(&mut d, &mut h, 50, 0);
+    assert_eq!(h.irqs, no_phase_0);
+    frame(&mut d, &mut h, 60, 0);
+    assert_eq!(h.irqs, both);
     // The frame a source selection starts ends with both phases even under
     // global reset (card 64: irq 39 0.15 ms after the exposure frame's
     // starting irq 41); the free-running frame after it ends without phase 0.

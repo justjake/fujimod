@@ -57,6 +57,10 @@ struct State {
     sensor_due: Option<u64>,
     /// `sensor_due` ends a frame that a phase gate started.
     gated_frame: bool,
+    /// Whether the sensor was in global reset when the running frame began,
+    /// and the receiver raster (0x58) it began with.
+    #[serde(default)]
+    frame_start: Option<(bool, u32)>,
     capture_ack: bool,
     capture_irq_sent: bool,
     raw3_ack: bool,
@@ -149,6 +153,7 @@ impl ImageInput {
                 phase_period: 0,
                 sensor_due,
                 gated_frame: false,
+                frame_start: None,
                 capture_ack: false,
                 capture_irq_sent: false,
                 raw3_ack: false,
@@ -327,10 +332,13 @@ impl ImageInput {
         Ok(())
     }
     /// Publish one sensor-clock frame edge to every enabled phase gate. A
-    /// free-running frame integrated under global reset ends without a phase-0
-    /// edge (X-E2S card 64: every still's exposure frame ended in irq 41 with
-    /// phase status 0 and no irq 39, with or without a release, while the
-    /// gate-started frame before it and live-view frames raised both).
+    /// free-running frame that began under global reset and kept its receiver
+    /// raster ends without a phase-0 edge: the still's exposure frame (X-E2S
+    /// card 64, CL at 1/250: every 82.8 ms frame begun with 3373 lines ended
+    /// in irq 41 with phase status 0 and no irq 39, with or without a release;
+    /// card 63, single at 1/15: the 151.5 ms frame ended likewise). The frame
+    /// before it, whose raster changed to 3373 lines, and live-view frames
+    /// raised both.
     fn publish_frame_edge(
         &mut self,
         edge: FrameEdge,
@@ -1020,8 +1028,10 @@ impl ImageInput {
                     .ok_or("sensor clock overflow")?,
             )?);
             let idle = self.state.dma.deadline().is_none();
-            let exposure_frame =
-                !gated && self.wiring.sensor.as_ref().is_some_and(|s| s.global_reset());
+            let raster = self.state.r[0x58 / 4] & 0x3fff;
+            let global_reset = self.wiring.sensor.as_ref().is_some_and(|s| s.global_reset());
+            let exposure_frame = !gated && self.state.frame_start == Some((true, raster));
+            self.state.frame_start = Some((global_reset, raster));
             let latched = self.frame(cx)?;
             // X-E2S cards 49, 62 and 63: with 0xfff1038c reading 0x10200, a
             // restarted comparator fired at its point after the next source
@@ -1177,6 +1187,7 @@ impl Device for ImageInput {
             phase_period,
             sensor_due,
             gated_frame,
+            frame_start,
             capture_ack,
             capture_irq_sent,
             raw3_ack,
@@ -1191,7 +1202,7 @@ impl Device for ImageInput {
         } = &self.state;
         let state = serde_json::json!({"r":r,"reset":reset,"command_due":command_due,"command_armed":command_armed,
             "raw_exposure":raw_exposure,"command_done":command_done,"command_bytes":fujimod_emulator_devices::state::bytes(command_bytes),"phases":phases,
-            "phase_due":phase_due,"phase_pending":phase_pending,"phase_period":phase_period,"sensor_due":sensor_due,"gated_frame":gated_frame,"capture_ack":capture_ack,
+            "phase_due":phase_due,"phase_pending":phase_pending,"phase_period":phase_period,"sensor_due":sensor_due,"gated_frame":gated_frame,"frame_start":frame_start,"capture_ack":capture_ack,
             "capture_irq_sent":capture_irq_sent,"raw3_ack":raw3_ack,"raw3_irq_sent":raw3_irq_sent,
             "readback_due":readback_due,"stop_due":stop_due,"dma":dma.fingerprint(),"raw3_dma":raw3_dma.fingerprint(),"raw_origins":raw_origins,"readout_edge":readout_edge,"comparator_due":comparator_due});
         let sensor = self.wiring.sensor.as_ref().map(|s| s.fingerprint());
