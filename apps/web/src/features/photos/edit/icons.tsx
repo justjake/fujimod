@@ -25,17 +25,20 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
         <rect x="4" y="8" width="26" height="18" rx="2" {...stroke()} />
         <path d="M14 12.5v9l7.5-4.5z" fill={props.color} />
       </Show>
+      {/* CUSTOM SETTINGS: the C-slot badge, a C and a placeholder X in a box. */}
       <Show when={props.id === 'recipe'}>
-        <rect x="6" y="5" width="22" height="24" rx="3" {...stroke()} />
-        <path d="M11 12h12M11 17h12M11 22h7" {...stroke()} stroke-width="2.1" />
+        <rect x="3.5" y="7.5" width="27" height="19" rx="3" {...stroke()} />
+        <path d="M15.4 13.2a4.6 4.6 0 1 0 0 7.6" {...stroke()} />
+        <path d="M19.5 12.5l6 9M25.5 12.5l-6 9" {...stroke()} />
       </Show>
+      {/* FILM SIMULATION: a frame of 35 mm film, its sprocket holes above
+          and below. */}
       <Show when={props.id === 'film'}>
-        <rect x="5" y="5" width="24" height="24" rx="2" {...stroke()} />
-        <path d="M5 10h24M5 24h24" {...stroke()} stroke-opacity="0.6" />
+        <rect x="3.5" y="6.5" width="27" height="21" rx="2.5" {...stroke()} />
+        <rect x="8.5" y="13.8" width="17" height="6.4" rx="1" {...stroke()} stroke-width="2" />
         <path
-          d="M9 7.5h2M15 7.5h2M21 7.5h2M9 26.5h2M15 26.5h2M21 26.5h2"
-          {...stroke()}
-          stroke-width="2"
+          d="M7.5 9h2.5v2.2h-2.5zM13 9h2.5v2.2h-2.5zM18.5 9h2.5v2.2h-2.5zM24 9h2.5v2.2h-2.5zM7.5 22.8h2.5v2.2h-2.5zM13 22.8h2.5v2.2h-2.5zM18.5 22.8h2.5v2.2h-2.5zM24 22.8h2.5v2.2h-2.5z"
+          fill={props.color}
         />
       </Show>
       <Show when={props.id === 'curve'}>
@@ -55,23 +58,34 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
         <path d="M7 24v-4M12 24v-9M17 24v-13M22 24v-7M27 24v-3" {...stroke()} />
         <path d="M5 28h24" {...stroke()} stroke-opacity="0.5" />
       </Show>
+      {/* LIGHT: the sun, eight even rays clear of its disc. */}
       <Show when={props.id === 'light'}>
-        <circle cx="17" cy="17" r="6" {...stroke()} />
+        <circle cx="17" cy="17" r="5.5" {...stroke()} />
         <path
-          d="M17 4v4M17 26v4M4 17h4M26 17h4M7.8 7.8l2.8 2.8M23.4 23.4l2.8 2.8M26.2 7.8l-2.8 2.8M10.6 23.4l-2.8 2.8"
+          d="M17 4.5v3M17 26.5v3M4.5 17h3M26.5 17h3M8.2 8.2l2.1 2.1M23.7 23.7l2.1 2.1M25.8 8.2l-2.1 2.1M10.3 23.7l-2.1 2.1"
           {...stroke()}
-          stroke-width="2"
         />
       </Show>
+      {/* COLOR: a drop with a highlight. */}
       <Show when={props.id === 'color'}>
-        <path d="M17 5c5.5 7 9 11 9 15a9 9 0 0 1-18 0c0-4 3.5-8 9-15z" {...stroke()} />
+        <path
+          d="M17 4.5C13 9.5 8.5 15 8.5 20a8.5 8.5 0 0 0 17 0c0-5-4.5-10.5-8.5-15.5z"
+          {...stroke()}
+        />
+        <path d="M12.8 20.5a4.3 4.3 0 0 0 3.2 4" {...stroke()} stroke-width="2" />
       </Show>
       <Show when={props.id === 'detail'}>
         <path d="M17 5 29 27H5z" {...stroke()} />
         <path d="M17 13v8" {...stroke()} stroke-width="2" />
       </Show>
+      {/* EFFECTS: two sparkles, their sides drawn in. */}
       <Show when={props.id === 'effects'}>
-        <path d="M17 4l2.8 8.2L28 15l-8.2 2.8L17 26l-2.8-8.2L6 15l8.2-2.8z" {...stroke()} />
+        <path d="M14 8.5Q15 17 23.5 18Q15 19 14 27.5Q13 19 4.5 18Q13 17 14 8.5z" {...stroke()} />
+        <path
+          d="M25 4.5Q25.4 7.6 28.5 8Q25.4 8.4 25 11.5Q24.6 8.4 21.5 8Q24.6 7.6 25 4.5z"
+          {...stroke()}
+          stroke-width="2"
+        />
       </Show>
       <Show when={props.id === 'crop'}>
         <path d="M10 4v20h20M4 10h20v20" {...stroke()} />
