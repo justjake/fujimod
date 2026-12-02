@@ -23,18 +23,31 @@ class InputPresentationTests(unittest.TestCase):
         catalog = Path(__file__).resolve().parents[3] / "catalog"
         presentation = json.loads((catalog / "input-presentation.json").read_bytes())
         for body in ("xe5", "xh2"):
-            document = json.loads((catalog / "bodies" / body / "controls.json").read_bytes())
+            document = json.loads(
+                (catalog / "bodies" / body / "controls.json").read_bytes()
+            )
             for identifier, item in document["controls"].items():
                 behavior = item.get("behavior") or {}
                 members = [identifier]
                 if behavior.get("kind") == "pad":
-                    members.extend(identifier + "." + direction for direction in behavior["directions"])
+                    members.extend(
+                        identifier + "." + direction
+                        for direction in behavior["directions"]
+                    )
                 if behavior.get("kind") == "rocker" or (
                     behavior.get("kind") in ("dial", "ring")
                     and behavior.get("motion", {}).get("kind") == "steps"
                 ):
-                    members.extend(identifier + "." + direction for direction in ("increase", "decrease"))
-                if behavior.get("kind") in ("dial", "ring", "rocker", "pad") and behavior.get("press"):
+                    members.extend(
+                        identifier + "." + direction
+                        for direction in ("increase", "decrease")
+                    )
+                if behavior.get("kind") in (
+                    "dial",
+                    "ring",
+                    "rocker",
+                    "pad",
+                ) and behavior.get("press"):
                     members.append(identifier + ".press")
                 for member in members:
                     with self.subTest(body=body, control=member):
