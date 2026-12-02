@@ -877,6 +877,41 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
 }
 #[test]
+fn a_selection_joining_the_first_sensor_frame_counts_from_its_start() {
+    use std::sync::{Arc, Mutex};
+    let (mut sensor, _) = drive_mode_sensor(vec![0x2c]);
+    for mode in [0xec, 0xed, 0xec, 0x2d, 0x2c] {
+        sensor.command(&[0x81, 0, mode, 0, 0, 0, 0, 0]).unwrap();
+    }
+    let mut w = input_wiring();
+    w.frame_period = Some(Arc::new(Mutex::new(10)));
+    w.sensor = Some(sensor);
+    let mut o = input_options();
+    o.sensor_period_ticks = Some(100);
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+        secondary: true,
+        companion_secondary: true,
+        gate_start_edges: true,
+    });
+    let mut d = ImageInput::new(o, w).unwrap();
+    let mut h = TestHost::new();
+    // The sensor clock starts at tick 2. The selection 0x1 starts no frame.
+    advance(&mut d, &mut h, 2);
+    write(&mut d, &mut h, 0xfff10048, 1);
+    write(&mut d, &mut h, 0xfff1038c, 1);
+    // Clock 17 is 6 ticks: tick 8 in the frame begun at tick 2.
+    write(&mut d, &mut h, 0xfff100c8, 17 << 16);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
+    advance(&mut d, &mut h, 5);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    advance(&mut d, &mut h, 7);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    advance(&mut d, &mut h, 8);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
+}
+#[test]
 fn register_sources_can_explicitly_follow_a_synthetic_sensor_without_input_enable() {
     use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
     use std::sync::{Arc, Mutex};
