@@ -480,6 +480,10 @@
       "location": "front",
       "manual_page": 84,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-adc-8",
+        "controls-adc-9"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [

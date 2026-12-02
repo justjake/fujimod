@@ -5,6 +5,19 @@
   "soc_id": "xp5",
   "hardware": {
     "board": {
+      "block_overrides": [
+        {
+          "block_id": "sensor",
+          "device": {
+            "model": "sensor_command",
+            "command_ticks": 1000,
+            "unit_reset_ticks": 1000,
+            "unit_sequence_ticks": 1000000,
+            "unit_irq": 168,
+            "basis": "X-T50 1.32: 0x3235528 resets +0x400 and polls ready. Dust-reduction start 0x33a261c installs logical IRQ 0x81 (INTID 168), acknowledges +0x424 and starts +0x404; completion masks +0x428 and acknowledges +0x424. 1 us reset and 1 ms finite-operation latencies are virtual assumptions; electrical waveform and dust-removal mechanics are not modeled."
+          }
+        }
+      ],
       "dram_basis": "Installed capacity is unmeasured; the update's memory map and Linux device tree bound the address space only.",
       "limits": []
     },
@@ -33,7 +46,7 @@
             4095,
             4095,
             4095,
-            4095,
+            0,
             4095,
             4095,
             4095,
@@ -185,6 +198,16 @@
       "ready_low_line": 131,
       "ready_high_line": 115,
       "lens_part_id": "xf18-55-lens"
+    },
+    "stabilizer": {
+      "part_id": "xt5-stabilizer-stage",
+      "capture_block_id": "capture0",
+      "capture_channel": 2,
+      "drive_channels": [
+        2,
+        4,
+        0
+      ]
     },
     "bus_drain": [
       {
@@ -519,6 +542,26 @@
           "active_level": true
         }
       ]
+    },
+    {
+      "id": "controls-adc-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 8
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
+        }
+      ]
     }
   ],
   "parts": [
@@ -531,7 +574,8 @@
     "serial-command-16-read",
     "serial-command-8-read",
     "serial-command-8-mode2",
-    "xf18-55-lens"
+    "xf18-55-lens",
+    "xt5-stabilizer-stage"
   ],
   "wiring": [
     {
