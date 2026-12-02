@@ -3743,7 +3743,6 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-plan",
  "fujimod-emulator-exr2-resources",
- "fujimod-emulator-exr2-serial",
  "fujimod-emulator-ip",
  "fujimod-emulator-preparation",
  "fujimod-emulator-session",
