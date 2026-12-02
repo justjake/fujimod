@@ -988,8 +988,9 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.check_cycle_budget = true;
     conf.guard_native_writes = true;
     if (!thumb_only) {
-        const char* fastmem_env = std::getenv("FUJIMOD_DYNARMIC_FASTMEM");
-        const bool fastmem_enabled = fastmem_env && std::strcmp(fastmem_env, "1") == 0;
+        // Fastmem stays off: turning it on needs an explicit creation option,
+        // not an environment variable (AGENTS.md, "Configuration").
+        constexpr bool fastmem_enabled = false;
         constexpr size_t fastmem_bytes = size_t{1} << 32;
         if (fastmem_enabled) {
 #if defined(_WIN32)
