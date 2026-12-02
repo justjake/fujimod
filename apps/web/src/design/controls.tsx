@@ -622,10 +622,15 @@ export function Slider(props: {
   changed: boolean;
   /** The row this slider sits in draws the surface and the focus. */
   bare?: boolean;
+  /** A labeled stop every this many steps, counted from zero; the steps
+   * between are small detents (EXPOSURE's whole stops over its thirds). */
+  every?: number;
   set: (value: number) => void;
   onFocus?: () => void;
 }) {
-  const VALUE_WIDTH = 56;
+  /* Room at the right end for the value: a third of a stop is written
+     "+2 2/3". */
+  const VALUE_WIDTH = props.every ? 78 : 56;
   const LEFT = 12;
   const count = () => Math.round((props.max - props.min) / props.step) + 1;
   const indexOf = (v: number) => (v - props.min) / props.step;
@@ -693,8 +698,14 @@ export function Slider(props: {
       }}
     >
       <div
-        class="absolute top-1/2"
-        style={{ left: `${LEFT}px`, width: `${length()}px`, height: '0' }}
+        class="absolute"
+        style={{
+          /* Labeled stops sit under the track, which rises to make room. */
+          top: props.every ? '12px' : '50%',
+          left: `${LEFT}px`,
+          width: `${length()}px`,
+          height: '0',
+        }}
       >
         <span
           class="absolute inset-x-0 -top-[3px] h-[5px] rounded-[3px]"
@@ -704,16 +715,34 @@ export function Slider(props: {
           }}
         />
         <For each={Array.from({ length: count() }, (_, i) => i)}>
-          {(i) => (
-            <span
-              class="absolute top-[7px] w-[2px] -translate-x-1/2"
-              style={{
-                left: `${i * pitch()}px`,
-                height: i === Math.round(zero()) ? '8px' : '5px',
-                background: `rgb(255 255 255 / ${i === Math.round(zero()) ? 0.5 : 0.24})`,
-              }}
-            />
-          )}
+          {(i) => {
+            const stop = () =>
+              props.every !== undefined && (i - Math.round(zero())) % props.every === 0;
+            const mark = () => i === Math.round(zero()) || stop();
+            return (
+              <>
+                <span
+                  class="absolute top-[7px] w-[2px] -translate-x-1/2"
+                  style={{
+                    left: `${i * pitch()}px`,
+                    height: mark() ? '8px' : props.every ? '4px' : '5px',
+                    background: `rgb(255 255 255 / ${mark() ? 0.5 : 0.24})`,
+                  }}
+                />
+                <Show when={stop()}>
+                  <span
+                    class={`absolute top-[15px] -translate-x-1/2 tabular-nums ${FINE}`}
+                    style={{
+                      left: `${i * pitch()}px`,
+                      color: `rgb(255 255 255 / ${lit() ? 0.7 : 0.5})`,
+                    }}
+                  >
+                    {label(props.min + i * props.step)}
+                  </span>
+                </Show>
+              </>
+            );
+          }}
         </For>
         <span
           class="absolute -top-[3px] h-[5px] rounded-[3px]"

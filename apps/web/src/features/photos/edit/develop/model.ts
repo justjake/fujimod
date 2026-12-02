@@ -757,12 +757,9 @@ export interface SliderSetting {
   /** Only for a shot opened from playback: a setting of its development,
    * not of a custom setting. */
   frameOnly?: boolean;
-  /** Always a dial's scale, as the camera's exposure dial, whatever the
-   * look's other stepped rows are. */
-  dial?: boolean;
-  /** On a dial's scale, a label every this many steps; the rest are plain
-   * ticks. */
-  dialEvery?: number;
+  /** A labeled stop every this many steps, on a slider or a dial; the
+   * steps between are small detents. */
+  labelEvery?: number;
   steps: Step[];
 }
 
@@ -836,9 +833,8 @@ export const RECIPE_SETTINGS: RecipeSetting[] = [
     name: 'EXPOSURE',
     icon: { word: 'EV' },
     frameOnly: true,
-    dial: true,
     /* Whole stops labeled, thirds between, as the camera's scale. */
-    dialEvery: 3,
+    labelEvery: 3,
     steps: EXPOSURE_STEPS,
   },
   {

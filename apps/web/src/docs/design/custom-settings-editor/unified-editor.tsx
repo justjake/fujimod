@@ -753,7 +753,7 @@ function SettingRow(props: {
       >
         {(slider) => (
           <Show
-            when={designLook().stepped === 'slider' && !slider().dial}
+            when={designLook().stepped === 'slider'}
             fallback={
               <Dial
                 value={props.s.recipe[slider().id] ?? 0}
@@ -762,7 +762,7 @@ function SettingRow(props: {
                 step={1}
                 zero={Math.max(0, slider().steps.indexOf(0))}
                 format={(i) => fmtStep(slider().steps[i])}
-                every={slider().dialEvery}
+                every={slider().labelEvery}
                 width={width()}
                 height={controlHeight}
                 focused={focused()}
@@ -780,6 +780,7 @@ function SettingRow(props: {
               step={1}
               zero={Math.max(0, slider().steps.indexOf(0))}
               format={(i) => fmtStep(slider().steps[i])}
+              every={slider().labelEvery}
               width={width()}
               height={controlHeight}
               focused={focused()}
