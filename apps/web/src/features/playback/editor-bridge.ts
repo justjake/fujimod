@@ -1,0 +1,610 @@
+import {
+  BASES,
+  BASE_RECIPE,
+  CLARITY_STEPS,
+  LEVELS,
+  NEUTRAL_RECIPE,
+  NR_LEVELS,
+  RECIPE_SETTINGS,
+  SPLIT,
+  activeFilmEntry,
+  activeRawFrame,
+  cloneFilm,
+  createInitialState,
+  enterSection,
+  fmtStep,
+  initialFilmCatalog,
+  isInFilmArea,
+  press,
+  sectionOfFocus,
+  settingValueName,
+  stateRaws,
+  visibleRailIds,
+  type RawFrame,
+  type RecipeValues,
+  type SavedRecipe,
+  type UnifiedState,
+} from '../../docs/design/custom-settings-editor/model';
+import type { CameraKey } from '../../design/screen';
+import {
+  CUSTOM_SLOTS,
+  type CustomSlot,
+  type FilmSim,
+  type HintMap,
+  type KeyCode,
+  type OpenEditorRequest,
+  type Photo,
+} from './types';
+
+const lv = (n: number) => LEVELS.indexOf(n);
+const cl = (n: number) => CLARITY_STEPS.indexOf(n);
+const nr = (n: number | string) => NR_LEVELS.indexOf(n);
+
+interface RecipePreset {
+  filmId: string;
+  author: string;
+  recipe: RecipeValues;
+}
+
+const RECIPE_PRESETS: Record<string, RecipePreset> = {
+  'Kodachrome 64': {
+    filmId: 'classic-chrome',
+    author: 'FujiXWeekly',
+    recipe: {
+      ...BASE_RECIPE,
+      dr: 2,
+      highlight: lv(-1),
+      shadow: lv(1),
+      color: lv(1),
+      chrome: 2,
+      sharp: lv(1),
+      clarity: cl(1),
+      nr: nr(-2),
+      grain: 1,
+      shiftR: 2,
+      shiftB: -4,
+    },
+  },
+  'Velvia Sunset': {
+    filmId: 'velvia',
+    author: 'Fujimod',
+    recipe: {
+      ...NEUTRAL_RECIPE,
+      dr: 2,
+      highlight: lv(0),
+      shadow: lv(1),
+      color: lv(2),
+      chrome: 2,
+      fxblue: 1,
+      sharp: lv(1),
+      shiftR: 3,
+      shiftB: -2,
+    },
+  },
+  'Portra 400': {
+    filmId: 'pro-neg-std',
+    author: 'FujiXWeekly',
+    recipe: {
+      ...NEUTRAL_RECIPE,
+      dr: 3,
+      highlight: lv(-2),
+      shadow: lv(-1),
+      color: lv(1),
+      chrome: 1,
+      sharp: lv(-1),
+      grain: 1,
+      halation: 1,
+      shiftR: 2,
+      shiftB: -4,
+    },
+  },
+  'Nostalgic Neg.': {
+    filmId: 'leica-x',
+    author: 'Fujimod',
+    recipe: {
+      ...BASE_RECIPE,
+      dr: 2,
+      highlight: lv(-1),
+      shadow: lv(1),
+      color: lv(1),
+      chrome: 1,
+      grain: 1,
+      shiftR: 3,
+      shiftB: -3,
+    },
+  },
+  'Night Neutral': {
+    filmId: 'pro-neg-hi',
+    author: 'Fujimod',
+    recipe: {
+      ...NEUTRAL_RECIPE,
+      dr: 2,
+      highlight: lv(-1),
+      shadow: lv(-1),
+      color: lv(0),
+      nr: nr(-1),
+      halation: 1,
+      shiftR: 0,
+      shiftB: 1,
+    },
+  },
+  'Tri-X 400': {
+    filmId: 'acros',
+    author: 'FujiXWeekly',
+    recipe: {
+      ...NEUTRAL_RECIPE,
+      dr: 2,
+      highlight: lv(1),
+      shadow: lv(2),
+      sharp: lv(1),
+      clarity: cl(2),
+      grain: 2,
+      grainSize: 1,
+      shiftR: 0,
+      shiftB: 0,
+    },
+  },
+  'PROVIA/STANDARD': {
+    filmId: 'provia',
+    author: 'FUJIFILM',
+    recipe: { ...NEUTRAL_RECIPE },
+  },
+  'Velvia/VIVID': {
+    filmId: 'velvia',
+    author: 'FUJIFILM',
+    recipe: { ...NEUTRAL_RECIPE },
+  },
+  ACROS: {
+    filmId: 'acros',
+    author: 'FUJIFILM',
+    recipe: { ...NEUTRAL_RECIPE, grain: 1 },
+  },
+};
+
+function filmIdFromSim(sim: FilmSim): string {
+  switch (sim) {
+    case 'PROVIA':
+      return 'provia';
+    case 'VELVIA':
+      return 'velvia';
+    case 'ACROS':
+      return 'acros';
+    case 'CLASSIC CHROME':
+    default:
+      return 'classic-chrome';
+  }
+}
+
+export function presetForPhoto(p: Photo): RecipePreset {
+  const byName = RECIPE_PRESETS[p.recipe];
+  if (byName) return byName;
+  return {
+    filmId: filmIdFromSim(p.film),
+    author: 'Fujimod',
+    recipe: { ...NEUTRAL_RECIPE },
+  };
+}
+
+export function buildSavedRecipesFromSlots(
+  liveSlots: Record<CustomSlot, string>,
+): SavedRecipe[] {
+  const out: SavedRecipe[] = [];
+  for (const slot of CUSTOM_SLOTS) {
+    const name = liveSlots[slot];
+    if (!name) continue;
+    const preset = RECIPE_PRESETS[name] ?? {
+      filmId: 'classic-chrome',
+      author: 'Fujimod',
+      recipe: { ...BASE_RECIPE },
+    };
+    out.push({
+      slot,
+      name: name.toUpperCase(),
+      author: preset.author,
+      filmId: preset.filmId,
+      recipe: { ...preset.recipe },
+    });
+  }
+  return out;
+}
+
+export function photoToRawFrame(p: Photo): RawFrame {
+  const preset = presetForPhoto(p);
+  const src = p.developedUrl ?? (p.img !== undefined ? `/features/playback/img/${p.img}.webp` : undefined);
+  return {
+    name: `DSCF${String(p.no).padStart(4, '0')}.RAF`,
+    info: `${p.f} · ${p.ss} · ${p.iso}`,
+    src,
+    photoNo: p.no,
+    filmId: preset.filmId,
+    recipeName: p.recipe.toUpperCase(),
+    slot: p.c,
+    recipe: { ...preset.recipe },
+  };
+}
+
+export function buildEditorStateFromPlayback(
+  req: OpenEditorRequest,
+  liveSlots: Record<CustomSlot, string>,
+): UnifiedState {
+  const rawFrames = req.photos.map(photoToRawFrame);
+  const activePhoto = req.photos[req.activeIndex] ?? req.photos[0];
+  const preset = presetForPhoto(activePhoto);
+  const films = initialFilmCatalog();
+  const entry = films.find((f) => f.id === preset.filmId) ?? films[3];
+  const savedRecipes = buildSavedRecipesFromSlots(liveSlots);
+  const slotMatch = CUSTOM_SLOTS.find((s) => liveSlots[s] === activePhoto.recipe) ?? activePhoto.c;
+
+  return createInitialState({
+    mode: 'raw',
+    crop: req.activeIndex + 1,
+    rawFrames,
+    savedRecipes,
+    slot: slotMatch,
+    recipeName: activePhoto.recipe.toUpperCase(),
+    recipeAuthor: preset.author,
+    recipe: { ...preset.recipe },
+    savedRecipe: { ...preset.recipe },
+    savedFilmId: entry.id,
+    films,
+    filmId: entry.id,
+    film: cloneFilm(entry.film),
+    collapsed: {
+      raw: false,
+      recipe: true,
+      film: true,
+      light: false,
+      color: false,
+      detail: false,
+      effects: false,
+    },
+    focus: { kind: 'film-tiles' },
+    scrollTo: 'film',
+  });
+}
+
+export function buildLiveEditorState(
+  liveSlots: Record<CustomSlot, string>,
+  fallbackPhoto: Photo | null,
+): UnifiedState {
+  const savedRecipes = buildSavedRecipesFromSlots(liveSlots);
+  const firstSlot = savedRecipes[0];
+  const films = initialFilmCatalog();
+  const filmId = firstSlot?.filmId ?? 'classic-chrome';
+  const entry = films.find((f) => f.id === filmId) ?? films[3];
+  const recipe = firstSlot ? { ...firstSlot.recipe } : { ...BASE_RECIPE };
+  const rawFrames = fallbackPhoto ? [photoToRawFrame(fallbackPhoto)] : undefined;
+
+  return createInitialState({
+    mode: 'live',
+    crop: 1,
+    rawFrames,
+    savedRecipes,
+    slot: firstSlot?.slot ?? 'C1',
+    recipeName: firstSlot?.name ?? 'KODAK GOLD 200',
+    recipeAuthor: firstSlot?.author ?? 'FujiXWeekly',
+    recipe,
+    savedRecipe: { ...recipe },
+    savedFilmId: entry.id,
+    films,
+    filmId: entry.id,
+    film: cloneFilm(entry.film),
+    focus: { kind: 'film-tiles' },
+  });
+}
+
+export interface EditorAuxState {
+  panelHidden: boolean;
+  previewZoom: 1 | 2 | 4;
+}
+
+export interface EditorDispatchResult {
+  state: UnifiedState;
+  aux: EditorAuxState;
+  exit?: boolean;
+  createJpegFrame?: RawFrame;
+  syncedSlot?: { slot: CustomSlot; recipeName: string };
+}
+
+function hasBlockingOverlay(s: UnifiedState): boolean {
+  return Boolean(
+    s.keyboard ||
+      s.pad ||
+      s.switchModal ||
+      s.reflectModal ||
+      s.picker ||
+      s.qr ||
+      s.control ||
+      s.numbers ||
+      s.wbShift.open ||
+      s.fullCurve ||
+      s.inside,
+  );
+}
+
+function toCameraKey(k: KeyCode): CameraKey | null {
+  switch (k) {
+    case 'up':
+    case 'down':
+    case 'left':
+    case 'right':
+    case 'ok':
+    case 'back':
+    case 'q':
+    case 'fn':
+    case 'play':
+      return k;
+    case 'rl':
+      return 'dial-';
+    case 'rr':
+      return 'dial+';
+    default:
+      return null;
+  }
+}
+
+export function dispatchEditorKey(
+  s: UnifiedState,
+  k: KeyCode,
+  aux: EditorAuxState,
+): EditorDispatchResult {
+  // Full-screen photo peek: AE-L toggles; BACK reveals panel
+  if (k === 'ael' && !hasBlockingOverlay(s)) {
+    return { state: s, aux: { ...aux, panelHidden: !aux.panelHidden } };
+  }
+  if (aux.panelHidden && k === 'back') {
+    return { state: s, aux: { ...aux, panelHidden: false } };
+  }
+
+  // Rear push: cycle preview zoom 1x -> 2x -> 4x -> 1x (outside typing/modals)
+  if (k === 'rp' && !s.keyboard && !s.pad && !s.qr && !s.control) {
+    const nextZoom: 1 | 2 | 4 = aux.previewZoom === 1 ? 2 : aux.previewZoom === 2 ? 4 : 1;
+    return { state: s, aux: { ...aux, previewZoom: nextZoom } };
+  }
+
+  // AF-L: toggle A|B Split Compare (matching Playback's Compare button!)
+  if (k === 'afl' && !hasBlockingOverlay(s)) {
+    return {
+      state: { ...s, compare: s.compare ? null : { b: 'opened', split: SPLIT } },
+      aux,
+    };
+  }
+
+  // Front dial: context-smart secondary dial!
+  if ((k === 'fl' || k === 'fr') && !hasBlockingOverlay(s)) {
+    const step = k === 'fr' ? 1 : -1;
+    // 1) In A|B compare -> cycle Compare B source (SAVED + base films)
+    if (s.compare) {
+      const total = BASES.length + 1;
+      const curIdx = s.compare.b === 'opened' ? 0 : s.compare.b + 1;
+      const nextIdx = (curIdx + step + total) % total;
+      return {
+        state: {
+          ...s,
+          compare: { ...s.compare, b: nextIdx === 0 ? 'opened' : nextIdx - 1 },
+        },
+        aux,
+      };
+    }
+    // 2) In RAW mode with multiple frames -> switch RAW frame cleanly
+    const raws = stateRaws(s);
+    if (s.mode === 'raw' && raws.length > 1) {
+      const nextCrop = ((s.crop - 1 + step + raws.length) % raws.length) + 1;
+      return { state: { ...s, crop: nextCrop, created: 0 }, aux };
+    }
+    // 3) Otherwise -> jump between sections
+    const ids = visibleRailIds(s);
+    const curSec = sectionOfFocus(s.focus);
+    const at = Math.max(0, ids.indexOf(curSec));
+    const nextId = ids[(at + step + ids.length) % ids.length];
+    const entered = enterSection(s, nextId);
+    return { state: { ...entered, scrollTo: nextId }, aux };
+  }
+
+  // BACK from rail (when no overlay is open) exits back to Playback!
+  if (k === 'back' && !hasBlockingOverlay(s) && s.focus.kind === 'rail') {
+    return { state: s, aux: { panelHidden: false, previewZoom: 1 }, exit: true };
+  }
+
+  // Detect CREATE JPEG triggered via OK
+  const triggeringCreate =
+    k === 'ok' &&
+    !hasBlockingOverlay(s) &&
+    s.focus.kind === 'raw' &&
+    s.focus.item === 'create';
+
+  const ck = toCameraKey(k);
+  if (!ck) return { state: s, aux };
+
+  const next = press(s, ck);
+
+  // Detect slot sync (MOVE TO or SAVE on a C1-C7 slot)
+  let syncedSlot: { slot: CustomSlot; recipeName: string } | undefined;
+  const isCustomSlot = (val: string): val is CustomSlot =>
+    (CUSTOM_SLOTS as readonly string[]).includes(val);
+  if (
+    (next.slot !== s.slot || next.savedRecipe !== s.savedRecipe || next.recipeName !== s.recipeName) &&
+    isCustomSlot(next.slot)
+  ) {
+    syncedSlot = { slot: next.slot, recipeName: titleCaseRecipe(next.recipeName) };
+  }
+
+  return {
+    state: next,
+    aux,
+    createJpegFrame: triggeringCreate ? activeRawFrame(next) : undefined,
+    syncedSlot,
+  };
+}
+
+export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
+  if (s.keyboard) {
+    return {
+      lr: 'Key',
+      ud: 'Row',
+      ok: 'Type',
+      disp: 'Cancel',
+      rd: 'Cursor',
+    };
+  }
+  if (s.pad) {
+    return { lr: 'Key', ud: 'Row', ok: 'Enter', disp: 'Cancel' };
+  }
+  if (s.qr) {
+    return { ok: 'Close', disp: 'Close' };
+  }
+  if (s.switchModal || s.reflectModal) {
+    return { ud: 'Choice', ok: 'Confirm', disp: 'Cancel' };
+  }
+  if (s.picker) {
+    return { ud: 'Choice', ok: 'Select', disp: 'Cancel', rd: 'Choice' };
+  }
+  if (s.wbShift.open) {
+    return { lr: 'Red / Cyan', ud: 'Blue / Amber', ok: 'Done', disp: 'Cancel' };
+  }
+  if (s.control) {
+    return { ud: 'Setting', ok: 'Change', disp: 'Close' };
+  }
+  if (s.numbers) {
+    return { lr: 'Cell', ud: 'Row', ok: 'Edit value', disp: 'Close', rd: 'Adjust' };
+  }
+  if (s.inside) {
+    if (s.focus.kind === 'film-curve') {
+      return {
+        lr: 'Select knot',
+        ud: 'Raise / lower',
+        ok: s.fullCurve ? 'Sidebar' : 'Full screen',
+        disp: s.fullCurve ? 'Sidebar' : 'Done',
+        rd: 'Curve tilt',
+        q: 'A|B compare',
+        afl: 'A|B compare',
+      };
+    }
+    return {
+      lr: 'Select band',
+      ud: 'Saturation',
+      ok: 'Done',
+      disp: 'Done',
+      q: 'A|B compare',
+      afl: 'A|B compare',
+    };
+  }
+  if (aux.panelHidden) {
+    return {
+      disp: 'Show panel',
+      ael: 'Show panel',
+      rp: aux.previewZoom > 1 ? `Zoom ${aux.previewZoom}×` : 'Zoom 2×',
+      q: 'A|B compare',
+      afl: 'A|B compare',
+    };
+  }
+
+  const raws = stateRaws(s);
+  const f = s.focus;
+  const frontLabel = s.compare
+    ? 'Swap B look'
+    : s.mode === 'raw' && raws.length > 1
+      ? 'RAW frame'
+      : 'Jump section';
+  const fnLabel =
+    f.kind === 'setting' && f.id === 'wb'
+      ? 'WB shift'
+      : isInFilmArea(f) || s.filmOnly
+        ? s.filmOnly
+          ? 'Show recipe'
+          : 'Film only'
+        : '';
+
+  if (f.kind === 'rail') {
+    return {
+      lr: '▶ Enter section',
+      ud: 'Section',
+      ok: 'Enter section',
+      disp: 'Back to Playback',
+      rd: 'Section',
+      rp: aux.previewZoom > 1 ? `Zoom ${aux.previewZoom}×` : 'Zoom 2×',
+      fd: frontLabel,
+      q: s.compare ? 'Exit A|B' : 'A|B compare',
+      fn: fnLabel,
+      ael: 'Peek photo',
+      afl: s.compare ? 'Exit A|B' : 'A|B compare',
+    };
+  }
+
+  const okAction =
+    f.kind === 'header'
+      ? s.collapsed[f.section]
+        ? 'Expand'
+        : 'Collapse'
+      : f.kind === 'film-tiles'
+        ? s.collapsed.film
+          ? 'Film tools'
+          : 'Close tools'
+        : f.kind === 'raw' && f.item === 'create'
+          ? 'Create JPEG'
+          : f.kind === 'film-curve' || f.kind === 'film-luma'
+            ? 'Edit graph'
+            : f.kind === 'setting'
+              ? RECIPE_SETTINGS.find((r) => r.id === f.id)?.kind === 'choice'
+                ? 'Open list'
+                : ''
+              : 'Select';
+
+  return {
+    lr: f.kind === 'recipe' || f.kind === 'film-action' || f.kind === 'raw' ? 'Column' : 'Adjust',
+    ud: 'Row',
+    ok: okAction,
+    disp: 'Rail / Exit',
+    rd: 'Dial value',
+    rp: aux.previewZoom > 1 ? `Zoom ${aux.previewZoom}×` : 'Zoom 2×',
+    fd: frontLabel,
+    q: s.compare ? 'Exit A|B' : 'A|B compare',
+    fn: fnLabel,
+    ael: 'Peek photo',
+    afl: s.compare ? 'Exit A|B' : 'A|B compare',
+  };
+}
+
+export function editorFilmSim(s: UnifiedState): FilmSim {
+  const id = activeFilmEntry(s).id;
+  if (id === 'provia') return 'PROVIA';
+  if (id === 'velvia') return 'VELVIA';
+  if (id === 'acros' || id === 'mono') return 'ACROS';
+  return 'CLASSIC CHROME';
+}
+
+export function titleCaseRecipe(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return 'Custom Look';
+  if (trimmed !== trimmed.toUpperCase()) return trimmed;
+  return trimmed
+    .toLowerCase()
+    .replace(/\b([a-z])/g, (m) => m.toUpperCase());
+}
+
+export function summarizeDevelopedRecipe(s: UnifiedState): Record<string, string> {
+  const val = (id: string) => {
+    const spec = RECIPE_SETTINGS.find((r) => r.id === id);
+    return spec ? settingValueName(spec, s.recipe) : '0';
+  };
+  const shiftR = s.recipe.shiftR;
+  const shiftB = s.recipe.shiftB;
+  const wbShift =
+    shiftR === 0 && shiftB === 0
+      ? '0'
+      : `R${fmtStep(shiftR)} B${fmtStep(shiftB)}`;
+  return {
+    FILM: activeFilmEntry(s).short.toUpperCase(),
+    GRAIN: val('grain'),
+    DR: val('dr'),
+    WB: val('wb').split(' ')[0] ?? 'AUTO',
+    'WB SHIFT': wbShift,
+    COLOR: val('color'),
+    HIGHLIGHT: val('highlight'),
+    SHADOW: val('shadow'),
+    SHARP: val('sharp'),
+    NR: val('nr'),
+    'CHROME FX': val('chrome'),
+    CLARITY: val('clarity'),
+  };
+}

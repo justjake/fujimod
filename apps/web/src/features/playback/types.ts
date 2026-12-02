@@ -96,11 +96,19 @@ export const HINT_SLOTS: readonly (readonly [HintSlotId, string])[] = [
 export const CUSTOM_SLOTS = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'] as const;
 export type CustomSlot = (typeof CUSTOM_SLOTS)[number];
 
+export interface OpenEditorRequest {
+  photos: Photo[];
+  activeIndex: number;
+  group: PhotoGroup | null;
+}
+
 export interface Photo {
   no: number;
   abs: number;
   scene: SceneKind;
   img?: string | number;
+  developedUrl?: string;
+  developedSummary?: Record<string, string>;
   dx?: number;
   dy?: number;
   x: number;
@@ -307,4 +315,9 @@ export interface UiSnapshot {
   libTab: number;
   rejectCount: number;
   compareZoom: number;
+  editorOpen?: boolean;
+  editorMode?: 'raw' | 'live' | null;
+  editorCompare?: boolean;
+  editorFilmExpanded?: boolean;
+  editorCreated?: boolean;
 }

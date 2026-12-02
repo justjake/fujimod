@@ -89,6 +89,9 @@ function photoFilter(p: Photo): string {
 }
 
 export function sceneHtml(p: Photo, style: string): string {
+  if (p.developedUrl) {
+    return `<div class="scene" style="${style}"><img src="${p.developedUrl}" alt="" draggable="false" decoding="sync" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block"></div>`;
+  }
   if (p.img !== undefined) {
     const dx = p.dx ?? 0;
     const dy = p.dy ?? 0;
