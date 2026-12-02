@@ -347,6 +347,8 @@ export function Picture(props: {
   const previewSrc = () => props.rawFrame?.src ?? PHOTO;
   const zoom = () => props.previewZoom ?? 1;
 
+  const paneTop = () => (props.paneShiftUp ? 98 : 112);
+
   // Compute GPU transform so opaque sidebars never crop off the photo's subject:
   // - paneFit at 1x fits the entire 720x480 frame cleanly in the 360px right pane (360x240)
   // - paneFit at 2x / 4x zooms into the right 360x480 viewport centered on the photo
@@ -355,11 +357,12 @@ export function Picture(props: {
     const z = zoom();
     if (props.paneFit) {
       if (z <= 1) {
-        const top = props.paneShiftUp ? 98 : 112;
         return {
+          '--stage-tx': `${PICTURE_LEFT}px`,
+          '--stage-ty': `${paneTop()}px`,
           'transform-origin': '0 0',
-          transform: `translate(${PICTURE_LEFT}px, ${top}px) scale(0.5)`,
-          transition: 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+          transform: `translate(${PICTURE_LEFT}px, ${paneTop()}px) scale(0.5)`,
+          transition: 'transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1)',
         };
       }
       // Zoomed inside the right 360px pane: center photo's midpoint (360, 240) at right pane center (540, 240)
@@ -369,14 +372,14 @@ export function Picture(props: {
       return {
         'transform-origin': '0 0',
         transform: `translate(${tx}px, ${ty}px) scale(${scale})`,
-        transition: 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+        transition: 'transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1)',
       };
     }
     if (z <= 1) {
       return {
         'transform-origin': '0 0',
         transform: 'translate(0px, 0px) scale(1)',
-        transition: 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+        transition: 'transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1)',
       };
     }
     const cx = (PICTURE_LEFT + W) / 2;
@@ -384,7 +387,7 @@ export function Picture(props: {
     return {
       'transform-origin': `${cx}px ${cy}px`,
       transform: `scale(${z})`,
-      transition: 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+      transition: 'transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1)',
     };
   };
 
@@ -402,25 +405,13 @@ export function Picture(props: {
   };
 
   return (
-    <div
-      class="absolute inset-0 overflow-hidden"
-      style={props.paneFit ? { left: `${PICTURE_LEFT}px`, width: `${W - PICTURE_LEFT}px` } : undefined}
-    >
+    <div class="absolute inset-0 overflow-hidden bg-black">
       <div
-        class="absolute top-0 left-0"
+        class={`absolute top-0 left-0${props.paneFit ? ' pb-ed-stage-fit' : ''}`}
         style={{
           width: `${W}px`,
           height: `${H}px`,
-          ...(props.paneFit
-            ? {
-                ...stageStyle(),
-                // Offset by -PICTURE_LEFT because parent container starts at PICTURE_LEFT
-                transform: stageStyle().transform?.replace(
-                  /translate\(([^,]+)px,/,
-                  (_, x) => `translate(${Number(x) - PICTURE_LEFT}px,`,
-                ),
-              }
-            : stageStyle()),
+          ...stageStyle(),
         }}
       >
         <img

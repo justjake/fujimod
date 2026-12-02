@@ -242,7 +242,11 @@ export function hintSlotKey(id: HintSlotId, snap: UiSnapshot): KeyCode {
     case 'lr':
       return 'right';
     case 'ud':
-      if (snap.view === 'single') return snap.inGroup ? 'up' : 'up';
+      if (snap.view === 'single') {
+        const label = snap.hints.ud ?? '';
+        if (label.startsWith('▼')) return 'down';
+        return 'up';
+      }
       return 'down';
     case 'ok':
       return 'ok';

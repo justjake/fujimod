@@ -405,6 +405,9 @@ export function PlaybackDemo() {
         const match = engine.photos.find((p) => !p.erased && String(p.img ?? '').startsWith(qScene));
         if (match) engine.st.photo = match;
       }
+      if (params.get('hist') === '1') {
+        engine.st.histOverlay = true;
+      }
       const qEditor = params.get('editor');
       if (qEditor === '1' || qEditor === 'raw' || qEditor === 'live') {
         const p = engine.st.photo;

@@ -2220,6 +2220,59 @@
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
 }
 
+/* Overlaid RGB / Luma histogram toggled with ▼ on a normal still */
+.pb-screen .hist-ov {
+  z-index: 6;
+  padding: 6px 8px 8px;
+  background: rgba(10, 10, 12, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52);
+  pointer-events: none;
+  animation: pb-hist-in 150ms cubic-bezier(0.2, 0.85, 0.25, 1) both;
+}
+.pb-screen .hist-ov-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.7px;
+  color: rgba(255, 255, 255, 0.78);
+}
+.pb-screen .hist-ov .histbox {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.45);
+}
+.pb-screen .hist-ov .histbox svg rect {
+  fill: transparent;
+}
+.pb-screen.theme-fuji .hist-ov {
+  background: rgba(6, 6, 6, 0.9);
+  border-color: #2c2c2c;
+  border-radius: 2px;
+}
+.pb-screen.theme-glass .hist-ov {
+  background: rgba(20, 20, 22, 0.72);
+  border: 0;
+  border-radius: 8px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.43),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 8px 22px rgba(0, 0, 0, 0.48);
+}
+@keyframes pb-hist-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .playback-page *,
   .pb-screen * {

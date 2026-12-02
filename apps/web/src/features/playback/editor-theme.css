@@ -18,15 +18,62 @@
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
-  animation: pb-ed-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-@keyframes pb-ed-in {
+/* Choreographed entry transition when opening Custom Settings from Playback:
+   - Left column slides smoothly in from the left edge
+   - In opaque themes (Fuji / Focal), the photo glides continuously from full-screen
+     720x480 into the 360x240 right preview pane (fill-mode: backwards so subsequent
+     zoom/peek inline transforms animate freely)
+   - Right-pane HUD & action pills settle in right behind */
+.pb-editor-host .pb-ed-col {
+  animation: pb-ed-col-in 260ms cubic-bezier(0.18, 0.88, 0.24, 1) backwards;
+}
+
+.pb-editor-host .pb-ed-stage-fit {
+  animation: pb-ed-photo-fit 260ms cubic-bezier(0.18, 0.88, 0.24, 1) backwards;
+}
+
+.pb-editor-host .pb-ed-fade-in {
+  animation: pb-ed-fade-in 210ms cubic-bezier(0.2, 0.8, 0.2, 1) 80ms backwards;
+}
+
+@keyframes pb-ed-col-in {
+  from {
+    transform: translateX(-360px);
+    opacity: 0.35;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes pb-ed-photo-fit {
+  from {
+    transform: translate(0px, 0px) scale(1);
+  }
+  to {
+    transform: translate(var(--stage-tx, 360px), var(--stage-ty, 112px)) scale(0.5);
+  }
+}
+
+@keyframes pb-ed-fade-in {
   from {
     opacity: 0;
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-editor-host .pb-ed-col,
+  .pb-editor-host .pb-ed-stage-fit,
+  .pb-editor-host .pb-ed-fade-in {
+    animation: none !important;
   }
 }
 

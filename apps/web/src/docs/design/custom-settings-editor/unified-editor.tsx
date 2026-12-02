@@ -1450,9 +1450,9 @@ export function UnifiedEditor(props: {
           <RawStrip s={s()} update={update} position={props.embedded ? 'bottom' : 'top'} />
         </Show>
 
-        {/* Left 60px quick-scroll rail + 392px glass scroller */}
+        {/* Left 52px quick-scroll rail + 308px scroller */}
         <div
-          class="absolute inset-y-0 left-0"
+          class={`absolute inset-y-0 left-0${props.embedded ? ' pb-ed-col' : ''}`}
           style={{
             width: `${RAIL + SCROLLER}px`,
             ...(hideColumn() ? { opacity: 0, 'pointer-events': 'none' } : {}),
@@ -2324,7 +2324,7 @@ export function UnifiedEditor(props: {
           }
         >
           <Card
-            class="pb-ed-hud absolute flex flex-col items-start gap-[5px] px-[10px] py-[7px]"
+            class={`pb-ed-hud absolute flex flex-col items-start gap-[5px] px-[10px] py-[7px]${props.embedded ? ' pb-ed-fade-in' : ''}`}
             style={{
               left: `${PICTURE_LEFT + 10}px`,
               top: `${topHudY()}px`,
@@ -2366,7 +2366,7 @@ export function UnifiedEditor(props: {
           }
         >
           <div
-            class="absolute right-[10px] flex items-center gap-[6px]"
+            class="pb-ed-fade-in absolute right-[10px] flex items-center gap-[6px]"
             style={{ top: `${topHudY()}px` }}
           >
             <Show when={(props.previewZoom ?? 1) > 1}>
@@ -2394,7 +2394,7 @@ export function UnifiedEditor(props: {
               </button>
             </Show>
           </div>
-          <div class="absolute right-[10px] bottom-[10px] flex items-center gap-[6px]">
+          <div class="pb-ed-fade-in absolute right-[10px] bottom-[10px] flex items-center gap-[6px]">
             <Show when={s().compare}>
               <button
                 type="button"
