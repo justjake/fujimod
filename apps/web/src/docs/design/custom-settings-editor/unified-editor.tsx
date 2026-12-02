@@ -206,10 +206,11 @@ function SectionHeading(props: {
       }}
       onClick={() => props.onToggle()}
     >
-      {/* Midway between the two headings: each section pads 4px. */}
+      {/* Midway between the two headings: each section pads 4px. Two pixels tall,
+          for the themes whose divider is a groove of two lines. */}
       <Show when={props.divided}>
         <span
-          class="pointer-events-none absolute inset-x-0 top-[-5px] h-[1px]"
+          class="pointer-events-none absolute inset-x-0 top-[-5px] h-[2px]"
           style={{ 'box-shadow': 'var(--m-divider)' }}
         />
       </Show>
@@ -946,6 +947,12 @@ export function UnifiedEditor(props: {
     'film',
     ...SETTING_GROUPS,
   ];
+  /** An open section's rows end with space before the next heading. */
+  const OPEN_GAP = 16;
+  const sectionEnd = (sec: TopSection) => ({
+    'padding-bottom': s().collapsed[sec] ? undefined : `${OPEN_GAP}px`,
+    transition: 'padding-bottom 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+  });
   /** A closed section right after another closed one: a line between their headings. */
   const divided = (sec: TopSection) => {
     const list = sections();
@@ -1636,7 +1643,11 @@ export function UnifiedEditor(props: {
           >
             {/* 1. [if mode === 'raw'] RAW CONVERSION (flush Focal Group in Fujimod, spaced single-stroke tiles in High Contrast / Glass) */}
             <Show when={s().mode === 'raw'}>
-              <section ref={(el) => (sectionRefs.raw = el)} class="pt-[5px] pb-[6px]">
+              <section
+                ref={(el) => (sectionRefs.raw = el)}
+                class="pt-[5px] pb-[6px]"
+                style={sectionEnd('raw')}
+              >
                 <SectionHeading
                   icon="raw"
                   title={s().frame ? 'THIS FRAME' : 'RAW CONVERSION'}
@@ -1690,7 +1701,11 @@ export function UnifiedEditor(props: {
 
             {/* 1b. [a shot opened from playback] CROP */}
             <Show when={s().mode === 'raw' && s().frame}>
-              <section ref={(el) => (sectionRefs.crop = el)} class="pt-[4px] pb-[4px]">
+              <section
+                ref={(el) => (sectionRefs.crop = el)}
+                class="pt-[4px] pb-[4px]"
+                style={sectionEnd('crop')}
+              >
                 <SectionHeading
                   icon="crop"
                   title="CROP"
@@ -1725,7 +1740,11 @@ export function UnifiedEditor(props: {
             </Show>
 
             {/* 2. CUSTOM SETTINGS: one heading until opened; then the file's menu rows */}
-            <section ref={(el) => (sectionRefs.recipe = el)} class="pt-[4px] pb-[4px]">
+            <section
+              ref={(el) => (sectionRefs.recipe = el)}
+              class="pt-[4px] pb-[4px]"
+              style={sectionEnd('recipe')}
+            >
               <SectionHeading
                 icon="recipe"
                 title="CUSTOM SETTINGS"
@@ -1836,7 +1855,11 @@ export function UnifiedEditor(props: {
             </section>
 
             {/* 3. FILM SIMULATION: its strip always; opened, the film's file and its tools */}
-            <section ref={(el) => (sectionRefs.film = el)} class="pt-[4px] pb-[4px]">
+            <section
+              ref={(el) => (sectionRefs.film = el)}
+              class="pt-[4px] pb-[4px]"
+              style={sectionEnd('film')}
+            >
               <SectionHeading
                 icon="film"
                 title="FILM SIMULATION"
@@ -2267,7 +2290,7 @@ export function UnifiedEditor(props: {
                 <section
                   ref={(el) => (sectionRefs[group] = el)}
                   class="pt-[4px] pb-[4px] transition-opacity duration-150"
-                  style={{ opacity: s().filmOnly ? 0.42 : 1 }}
+                  style={{ opacity: s().filmOnly ? 0.42 : 1, ...sectionEnd(group) }}
                 >
                   <SectionHeading
                     icon={group}
