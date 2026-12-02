@@ -1031,7 +1031,11 @@ impl ImageInput {
             )?);
             let idle = self.state.dma.deadline().is_none();
             let raster = self.state.r[0x58 / 4] & 0x3fff;
-            let global_reset = self.wiring.sensor.as_ref().is_some_and(|s| s.global_reset());
+            let global_reset = self
+                .wiring
+                .sensor
+                .as_ref()
+                .is_some_and(|s| s.global_reset());
             let exposure_frame = !gated && self.state.frame_start == Some((true, raster));
             self.state.frame_start = Some((global_reset, raster));
             let latched = self.frame(cx)?;
