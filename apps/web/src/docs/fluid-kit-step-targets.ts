@@ -12,7 +12,6 @@ export const tapStepTargets = {
   'blur-clipped': steps(['Move', 171, 278], ['Back', 269, 278]),
   'indicator-tabs': steps(['Releases', 220, 88], ['Audience', 330, 88], ['Overview', 110, 88]),
   'indicator-grow': steps(['New mail', 167, 149], ['Read all', 273, 149]),
-  'layout-list': steps(['Add', 110, 40], ['Remove', 224, 40], ['Shuffle', 338, 40]),
   'layout-interrupt': steps(['Add twice', 160, 40], ['Shuffle twice', 280, 40]),
   'layout-scroll': steps(
     ['Scroll', 110, 384],

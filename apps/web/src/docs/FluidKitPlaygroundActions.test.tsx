@@ -393,6 +393,11 @@ test('runs allowlisted semantic playground steps in upstream order', async () =>
       targetIds: ['drag-sheet:full', 'drag-sheet:half', 'drag-sheet:down'],
     },
     {
+      caseId: 'layout-list',
+      labels: ['Add', 'Remove', 'Shuffle'],
+      targetIds: ['layout-list:add', 'layout-list:remove', 'layout-list:shuffle'],
+    },
+    {
       caseId: 'layout-grid',
       labels: ['Warm', 'Cool', 'All'],
       targetIds: ['layout-grid:warm', 'layout-grid:cool', 'layout-grid:all'],

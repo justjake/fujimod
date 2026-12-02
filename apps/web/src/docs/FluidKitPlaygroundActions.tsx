@@ -48,6 +48,14 @@ export const fluidKitPlaygroundDrivers: Readonly<Record<string, ActionDriver>> =
       { targetId: 'layout-accordion:close-all' },
     ],
   },
+  'layout-list': {
+    labels: ['Add', 'Remove', 'Shuffle'],
+    actions: [
+      { targetId: 'layout-list:add' },
+      { targetId: 'layout-list:remove' },
+      { targetId: 'layout-list:shuffle' },
+    ],
+  },
   'layout-grid': {
     labels: ['Warm', 'Cool', 'All'],
     actions: [
