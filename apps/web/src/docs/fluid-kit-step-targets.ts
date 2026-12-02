@@ -14,7 +14,6 @@ export const tapStepTargets = {
   'indicator-grow': steps(['New mail', 167, 149], ['Read all', 273, 149]),
   'layout-list': steps(['Add', 110, 40], ['Remove', 224, 40], ['Shuffle', 338, 40]),
   'layout-interrupt': steps(['Add twice', 160, 40], ['Shuffle twice', 280, 40]),
-  'layout-grid': steps(['Warm', 220, 48], ['Cool', 304, 48], ['All', 136, 48]),
   'layout-scroll': steps(
     ['Scroll', 110, 384],
     ['Add at top', 212, 384],
