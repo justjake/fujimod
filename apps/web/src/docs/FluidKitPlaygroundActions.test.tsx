@@ -378,6 +378,11 @@ test('runs allowlisted semantic playground steps in upstream order', async () =>
       targetIds: ['blur-lens:lens', 'blur-lens:glass'],
     },
     {
+      caseId: 'blur-clipped',
+      labels: ['Move', 'Back'],
+      targetIds: ['blur-clipped:move', 'blur-clipped:back'],
+    },
+    {
       caseId: 'drag-switch',
       labels: ['On', 'Off'],
       targetIds: ['drag-switch:on', 'drag-switch:off'],

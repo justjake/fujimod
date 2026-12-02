@@ -119,6 +119,10 @@ export const fluidKitPlaygroundDrivers: Readonly<Record<string, ActionDriver>> =
     labels: ['Lens', 'Glass'],
     actions: [{ targetId: 'blur-lens:lens' }, { targetId: 'blur-lens:glass' }],
   },
+  'blur-clipped': {
+    labels: ['Move', 'Back'],
+    actions: [{ targetId: 'blur-clipped:move' }, { targetId: 'blur-clipped:back' }],
+  },
   'drag-switch': {
     labels: ['On', 'Off'],
     actions: [{ targetId: 'drag-switch:on' }, { targetId: 'drag-switch:off' }],
