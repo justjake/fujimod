@@ -222,14 +222,16 @@ impl ImageInput {
         let gates = self.clock_gates();
         let period = self.phase_period()?;
         if period != self.state.phase_period {
+            let clocked = self.state.phase_period > 0;
             self.state.phase_due = [None; 2];
             self.state.phase_period = period;
-            // A frame started by a phase gate ends on its own schedule and the
-            // new period starts with the next one (X-E2S
-            // card 49: the still's raster changed from 18.95 ms to 82.8 ms
-            // frames 0.3 ms after the selection, and the next edge still came
-            // 18.95 ms after it).
-            let running = self.state.gated_frame && self.state.sensor_due.is_some_and(|t| t > now);
+            // A running frame ends on its own schedule and the new period
+            // starts with the next one (X-E2S card 49: the still's raster
+            // changed from 18.95 ms to 82.8 ms frames 0.3 ms after the
+            // selection, and the next edge still came 18.95 ms after it;
+            // 1/15 CL, kit 65: a raster change 1.0 ms into a free-running
+            // 25 ms frame left its edge 25.0 ms after the previous one).
+            let running = clocked && self.state.sensor_due.is_some_and(|t| t > now);
             if self.wiring.frame_period.is_some()
                 && self.options.sensor_period_ticks.is_some()
                 && period > 0
