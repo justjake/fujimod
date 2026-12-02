@@ -14,7 +14,9 @@ import {
   enterSection,
   fmtStep,
   initialFilmCatalog,
+  isFilmDirty,
   isInFilmArea,
+  isRecipeDirty,
   press,
   sectionOfFocus,
   settingValueName,
@@ -301,17 +303,61 @@ export function buildLiveEditorState(
   });
 }
 
+export type ExitPromptAction = 'create' | 'save' | 'discard' | 'cancel';
+
+export interface ExitPromptOption {
+  id: ExitPromptAction;
+  label: string;
+}
+
 export interface EditorAuxState {
   panelHidden: boolean;
   previewZoom: 1 | 2 | 4;
+  exitPrompt: { focus: number } | null;
 }
+
+export const DEFAULT_EDITOR_AUX: EditorAuxState = {
+  panelHidden: false,
+  previewZoom: 1,
+  exitPrompt: null,
+};
 
 export interface EditorDispatchResult {
   state: UnifiedState;
   aux: EditorAuxState;
   exit?: boolean;
+  exitAction?: ExitPromptAction;
   createJpegFrame?: RawFrame;
   syncedSlot?: { slot: CustomSlot; recipeName: string };
+}
+
+export function isEditorUnsaved(s: UnifiedState): boolean {
+  const dirty = isRecipeDirty(s) || isFilmDirty(s);
+  if (!dirty) return false;
+  if (s.mode === 'raw' && s.created === s.crop && s.created > 0) return false;
+  return true;
+}
+
+export function exitPromptOptions(s: UnifiedState): ExitPromptOption[] {
+  const opts: ExitPromptOption[] = [];
+  if (s.mode === 'raw') {
+    opts.push({ id: 'create', label: 'CREATE JPEG & EXIT' });
+  }
+  const isCustomSlot = (val: string): val is CustomSlot =>
+    (CUSTOM_SLOTS as readonly string[]).includes(val);
+  if (isCustomSlot(s.slot) && !s.recipeProtected) {
+    opts.push({ id: 'save', label: `SAVE TO ${s.slot} & EXIT` });
+  }
+  opts.push({ id: 'discard', label: 'DISCARD & EXIT' });
+  opts.push({ id: 'cancel', label: 'KEEP EDITING' });
+  return opts;
+}
+
+export function requestEditorExit(s: UnifiedState, aux: EditorAuxState): EditorDispatchResult {
+  if (isEditorUnsaved(s)) {
+    return { state: s, aux: { ...aux, panelHidden: false, exitPrompt: { focus: 0 } } };
+  }
+  return { state: s, aux: { ...DEFAULT_EDITOR_AUX }, exit: true };
 }
 
 function hasBlockingOverlay(s: UnifiedState): boolean {
@@ -356,12 +402,41 @@ export function dispatchEditorKey(
   k: KeyCode,
   aux: EditorAuxState,
 ): EditorDispatchResult {
+  // Unsaved-changes confirmation modal on exit
+  if (aux.exitPrompt) {
+    const opts = exitPromptOptions(s);
+    const cur = aux.exitPrompt.focus;
+    if (k === 'up' || k === 'rl') {
+      return { state: s, aux: { ...aux, exitPrompt: { focus: Math.max(0, cur - 1) } } };
+    }
+    if (k === 'down' || k === 'rr') {
+      return {
+        state: s,
+        aux: { ...aux, exitPrompt: { focus: Math.min(opts.length - 1, cur + 1) } },
+      };
+    }
+    if (k === 'back') {
+      return { state: s, aux: { ...aux, exitPrompt: null } };
+    }
+    if (k === 'ok') {
+      const chosen = opts[cur]?.id ?? 'cancel';
+      if (chosen === 'cancel') return { state: s, aux: { ...aux, exitPrompt: null } };
+      return { state: s, aux: { ...aux, exitPrompt: null }, exitAction: chosen };
+    }
+    return { state: s, aux };
+  }
+
   // Full-screen photo peek: AE-L toggles; BACK reveals panel
   if (k === 'ael' && !hasBlockingOverlay(s)) {
     return { state: s, aux: { ...aux, panelHidden: !aux.panelHidden } };
   }
   if (aux.panelHidden && k === 'back') {
     return { state: s, aux: { ...aux, panelHidden: false } };
+  }
+
+  // PLAY and Q both return cleanly to Playback in embedded mode (symmetric with Q opening the editor)
+  if ((k === 'play' || k === 'q') && !hasBlockingOverlay(s)) {
+    return requestEditorExit(s, aux);
   }
 
   // Rear push: cycle preview zoom 1x -> 2x -> 4x -> 1x (outside typing/modals)
@@ -372,8 +447,15 @@ export function dispatchEditorKey(
 
   // AF-L: toggle A|B Split Compare (matching Playback's Compare button!)
   if (k === 'afl' && !hasBlockingOverlay(s)) {
+    if (s.compare) {
+      return { state: { ...s, compare: null }, aux };
+    }
+    // When nothing is edited yet, compare against a contrasting base film (PROVIA or VELVIA)
+    // so the split immediately shows a live difference; once edited, compare against SAVED.
+    const dirty = isRecipeDirty(s) || isFilmDirty(s);
+    const defaultB: 'opened' | number = dirty ? 'opened' : s.filmId === 'provia' ? 1 : 0;
     return {
-      state: { ...s, compare: s.compare ? null : { b: 'opened', split: SPLIT } },
+      state: { ...s, compare: { b: defaultB, split: SPLIT } },
       aux,
     };
   }
@@ -409,9 +491,9 @@ export function dispatchEditorKey(
     return { state: { ...entered, scrollTo: nextId }, aux };
   }
 
-  // BACK from rail (when no overlay is open) exits back to Playback!
+  // BACK from rail (when no overlay is open) exits back to Playback (with unsaved check)
   if (k === 'back' && !hasBlockingOverlay(s) && s.focus.kind === 'rail') {
-    return { state: s, aux: { panelHidden: false, previewZoom: 1 }, exit: true };
+    return requestEditorExit(s, aux);
   }
 
   // Detect CREATE JPEG triggered via OK
@@ -424,7 +506,10 @@ export function dispatchEditorKey(
   const ck = toCameraKey(k);
   if (!ck) return { state: s, aux };
 
-  const next = press(s, ck);
+  let next = press(s, ck);
+  if (next.recipe !== s.recipe || next.film !== s.film || next.filmId !== s.filmId) {
+    next = { ...next, created: 0 };
+  }
 
   // Detect slot sync (MOVE TO or SAVE on a C1-C7 slot)
   let syncedSlot: { slot: CustomSlot; recipeName: string } | undefined;
@@ -446,6 +531,9 @@ export function dispatchEditorKey(
 }
 
 export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
+  if (aux.exitPrompt) {
+    return { ud: 'Choice', ok: 'Confirm', disp: 'Cancel', rd: 'Choice' };
+  }
   if (s.keyboard) {
     return {
       lr: 'Key',
@@ -484,8 +572,7 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
         ok: s.fullCurve ? 'Sidebar' : 'Full screen',
         disp: s.fullCurve ? 'Sidebar' : 'Done',
         rd: 'Curve tilt',
-        q: 'A|B compare',
-        afl: 'A|B compare',
+        afl: s.compare ? 'Exit A|B' : 'A|B compare',
       };
     }
     return {
@@ -493,17 +580,17 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
       ud: 'Saturation',
       ok: 'Done',
       disp: 'Done',
-      q: 'A|B compare',
-      afl: 'A|B compare',
+      afl: s.compare ? 'Exit A|B' : 'A|B compare',
     };
   }
+  const qExitLabel = isEditorUnsaved(s) ? 'Save / Exit' : 'Playback';
   if (aux.panelHidden) {
     return {
       disp: 'Show panel',
       ael: 'Show panel',
       rp: aux.previewZoom > 1 ? `Zoom ${aux.previewZoom}×` : 'Zoom 2×',
-      q: 'A|B compare',
-      afl: 'A|B compare',
+      q: qExitLabel,
+      afl: s.compare ? 'Exit A|B' : 'A|B compare',
     };
   }
 
@@ -528,11 +615,11 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
       lr: '▶ Enter section',
       ud: 'Section',
       ok: 'Enter section',
-      disp: 'Back to Playback',
+      disp: isEditorUnsaved(s) ? 'Save / Exit' : 'Back to Playback',
       rd: 'Section',
       rp: aux.previewZoom > 1 ? `Zoom ${aux.previewZoom}×` : 'Zoom 2×',
       fd: frontLabel,
-      q: s.compare ? 'Exit A|B' : 'A|B compare',
+      q: qExitLabel,
       fn: fnLabel,
       ael: 'Peek photo',
       afl: s.compare ? 'Exit A|B' : 'A|B compare',
@@ -566,7 +653,7 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
     rd: 'Dial value',
     rp: aux.previewZoom > 1 ? `Zoom ${aux.previewZoom}×` : 'Zoom 2×',
     fd: frontLabel,
-    q: s.compare ? 'Exit A|B' : 'A|B compare',
+    q: qExitLabel,
     fn: fnLabel,
     ael: 'Peek photo',
     afl: s.compare ? 'Exit A|B' : 'A|B compare',

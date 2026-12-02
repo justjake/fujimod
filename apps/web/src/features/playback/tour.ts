@@ -89,12 +89,12 @@ export const TOUR_STEPS: readonly TourStep[] = [
         return 'Press Q on any RAW photo (just like stock Fuji) to open the Custom Settings & Film Editor.';
       }
       if (s.editorCompare) {
-        return 'A|B split active — turn FRONT to swap the B look, drag the divider, or press DISP twice to return.';
+        return 'A|B split active — turn FRONT to swap the B look, drag the divider, or press Q / PLAY to return.';
       }
       if (s.editorFilmExpanded) {
-        return 'Film tools expanded — tweak Tone Curve, Chroma, Color Mix, or press AF-L / Q for A|B compare.';
+        return 'Film tools expanded — tweak Tone Curve, Chroma, Color Mix, or press AF-L for A|B compare.';
       }
-      return 'Live editor open — dial Film Sim with ◀ ▶, press OK for Film tools, AF-L for A|B, or AE-L to peek.';
+      return 'Live editor open — dial Film Sim with ◀ ▶, press OK for Film tools, AF-L for A|B, or Q to return.';
     },
     targets: (s) => {
       if (!s.editorOpen) return ['q'];

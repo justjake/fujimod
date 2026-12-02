@@ -93,34 +93,43 @@ export function ShiftGrid(props: {
 /* ---- RAW frame strip over top of right picture ----------------------------------- */
 
 export const RAW_STRIP_BAND = 96;
+export const RAW_STRIP_BOTTOM_BAND = 66;
 
-export function RawStrip(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
+export function RawStrip(props: {
+  s: UnifiedState;
+  update: (s: UnifiedState) => void;
+  position?: 'top' | 'bottom';
+}) {
   const s = () => props.s;
+  const bottom = () => props.position === 'bottom';
   const focused = () => {
     const f = s().focus;
     return f.kind === 'raw' && f.item === 'strip';
   };
-  const w = 104;
-  const h = 68;
-  const gap = 8;
+  const w = () => (bottom() ? 78 : 104);
+  const h = () => (bottom() ? 52 : 68);
+  const gap = () => (bottom() ? 6 : 8);
   const offset = () => {
-    const end = (s().crop - 1) * (w + gap) + w;
-    return 8 - Math.max(0, end - (PICTURE_WIDTH - 16));
+    const pad = bottom() ? 10 : 8;
+    const end = (s().crop - 1) * (w() + gap()) + w();
+    return pad - Math.max(0, end - (PICTURE_WIDTH - pad * 2));
   };
   return (
     <div
-      class="absolute top-0 overflow-hidden"
+      class={`absolute overflow-hidden ${bottom() ? 'bottom-[44px]' : 'top-0'}`}
       style={{
         left: `${PICTURE_LEFT}px`,
         width: `${PICTURE_WIDTH}px`,
-        height: `${RAW_STRIP_BAND}px`,
-        background: 'linear-gradient(rgb(0 0 0 / 0.72), rgb(0 0 0 / 0))',
+        height: `${bottom() ? RAW_STRIP_BOTTOM_BAND : RAW_STRIP_BAND}px`,
+        background: bottom()
+          ? 'linear-gradient(rgb(0 0 0 / 0), rgb(0 0 0 / 0.58) 38%, rgb(0 0 0 / 0.72))'
+          : 'linear-gradient(rgb(0 0 0 / 0.72), rgb(0 0 0 / 0))',
       }}
     >
       <div
-        class="absolute top-[8px] flex"
+        class={`absolute flex ${bottom() ? 'bottom-[7px]' : 'top-[8px]'}`}
         style={{
-          gap: `${gap}px`,
+          gap: `${gap()}px`,
           transform: `translateX(${offset()}px)`,
           transition: 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
@@ -143,10 +152,11 @@ export function RawStrip(props: { s: UnifiedState; update: (s: UnifiedState) => 
                 }
               >
                 <span
-                  class="block shrink-0 rounded-[3px] bg-cover"
+                  class="block shrink-0 bg-cover"
                   style={{
-                    width: `${w}px`,
-                    height: `${h}px`,
+                    width: `${w()}px`,
+                    height: `${h()}px`,
+                    'border-radius': 'var(--m-radius-thumb, 3px)',
                     'background-image': `url(${imgUrl()})`,
                     'background-size': raw.zoom ? `${raw.zoom * 100}% auto` : 'cover',
                     'background-position':
@@ -155,7 +165,7 @@ export function RawStrip(props: { s: UnifiedState; update: (s: UnifiedState) => 
                         : 'center',
                     opacity: chosen() ? 1 : 0.55,
                     'box-shadow': chosen()
-                      ? `0 0 0 2px #000, 0 0 0 ${focused() ? 4 : 3}px ${focused() ? '#fff' : 'rgb(255 255 255 / 0.65)'}`
+                      ? `0 0 0 2px #000, 0 0 0 ${focused() ? 3.5 : 2.5}px ${focused() ? '#fff' : 'rgb(255 255 255 / 0.75)'}`
                       : undefined,
                   }}
                 />

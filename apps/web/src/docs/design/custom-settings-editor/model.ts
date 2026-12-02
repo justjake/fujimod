@@ -1203,6 +1203,13 @@ export const FILM_GRID: FilmFileItem[][] = [
   ['update', 'saveas'],
   ['reset', 'share'],
 ];
+export const STOCK_FILM_GRID: FilmFileItem[][] = [
+  ['saveas', 'share'],
+  ['auto', 'reset'],
+];
+export function filmGridFor(s: UnifiedState): FilmFileItem[][] {
+  return activeFilmEntry(s).isCard ? FILM_GRID : STOCK_FILM_GRID;
+}
 export const RAW_GRID: RawItem[][] = [['strip'], [0, 1], [2, 3], [4, 5], ['reflect', 'create']];
 
 export type FocusTarget =
@@ -1948,7 +1955,6 @@ function linearStops(s: UnifiedState): FocusTarget[] {
   stops.push({ kind: 'header', section: 'film' });
   stops.push({ kind: 'film-tiles' });
   if (!s.collapsed.film) {
-    for (const action of FILM_GRID.flat()) stops.push({ kind: 'film-action', action });
     stops.push({ kind: 'film-tool-header', tool: 'curve' }, { kind: 'film-curve' });
     stops.push(
       { kind: 'film-tool-header', tool: 'chroma' },
@@ -1965,6 +1971,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
       { kind: 'film-mix', row: 'numbers' },
     );
     stops.push({ kind: 'film-tool-header', tool: 'luma' }, { kind: 'film-luma' });
+    for (const action of filmGridFor(s).flat()) stops.push({ kind: 'film-action', action });
   }
   for (const group of SETTING_GROUPS) {
     stops.push({ kind: 'header', section: group });
@@ -1979,6 +1986,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
 
 /** The grid of menu rows the focus is in, and where in it. */
 function gridAt(
+  s: UnifiedState,
   focus: FocusTarget,
 ):
   | { rows: unknown[][]; row: number; column: number; focus: (cell: unknown) => FocusTarget }
@@ -1997,13 +2005,13 @@ function gridAt(
   if (focus.kind === 'recipe')
     return locate(RECIPE_GRID, focus.item, (item) => ({ kind: 'recipe', item }));
   if (focus.kind === 'film-action')
-    return locate(FILM_GRID, focus.action, (action) => ({ kind: 'film-action', action }));
+    return locate(filmGridFor(s), focus.action, (action) => ({ kind: 'film-action', action }));
   return undefined;
 }
 
 /** LEFT or RIGHT inside a grid of menu rows: the cell beside, in the same row. */
-function gridSide(focus: FocusTarget, step: number): FocusTarget {
-  const grid = gridAt(focus);
+function gridSide(s: UnifiedState, focus: FocusTarget, step: number): FocusTarget {
+  const grid = gridAt(s, focus);
   if (!grid) return focus;
   const row = grid.rows[grid.row];
   return grid.focus(row[Math.max(0, Math.min(row.length - 1, grid.column + step))]);
@@ -2361,7 +2369,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   /* UP / DOWN moves between vertical focus stops. */
   if (key === 'up' || key === 'down') {
     const stops = linearStops(s);
-    const grid = gridAt(s.focus);
+    const grid = gridAt(s, s.focus);
     if (grid) {
       const row = grid.rows[grid.row + (key === 'up' ? -1 : 1)];
       if (row) {
@@ -2390,7 +2398,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
       if (key === 'ok') return { ...s, focus: { kind: 'raw', item: 'create' } };
       return { ...s, crop: Math.max(1, Math.min(stateRaws(s).length, s.crop + step)), created: 0 };
     }
-    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(f, step) };
+    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(s, f, step) };
     if (key !== 'ok') return s;
     if (f.item === 'reflect') return requestReflectShootingCond(s);
     if (f.item === 'create') return { ...s, created: s.crop };
@@ -2401,7 +2409,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   }
 
   if (f.kind === 'recipe') {
-    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(f, step) };
+    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(s, f, step) };
     if (key !== 'ok') return s;
     switch (f.item) {
       case 'name':
@@ -2457,7 +2465,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   }
 
   if (f.kind === 'film-action') {
-    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(f, step) };
+    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(s, f, step) };
     if (key !== 'ok') return s;
     const entry = activeFilmEntry(s);
     switch (f.action) {

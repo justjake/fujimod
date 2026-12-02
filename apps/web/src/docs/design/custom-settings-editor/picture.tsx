@@ -320,25 +320,13 @@ function Canvas(props: {
     },
   );
 
-  const zoomStyle = (): JSX.CSSProperties => {
-    const z = props.previewZoom ?? 1;
-    if (z <= 1) return {};
-    const cx = (PICTURE_LEFT + W) / 2;
-    const cy = H / 2;
-    return {
-      'transform-origin': `${cx}px ${cy}px`,
-      transform: `scale(${z})`,
-      transition: 'transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)',
-    };
-  };
-
   return (
     <canvas
       ref={(element) => (canvas = element)}
       width={W}
       height={H}
       class="absolute inset-0"
-      style={{ ...zoomStyle(), ...props.style }}
+      style={props.style}
     />
   );
 }
@@ -350,39 +338,118 @@ export function Picture(props: {
   crop: number;
   rawFrame?: RawFrame;
   previewZoom?: number;
+  /** Fit the full 3:2 frame inside the visible right preview pane (for opaque sidebars). */
+  paneFit?: boolean;
+  /** Slight upward shift in paneFit when a bottom RAW strip is visible. */
+  paneShiftUp?: boolean;
   compare?: { film: Film; recipe: RecipeValues; split: number };
 }) {
   const previewSrc = () => props.rawFrame?.src ?? PHOTO;
+  const zoom = () => props.previewZoom ?? 1;
+
+  // Compute GPU transform so opaque sidebars never crop off the photo's subject:
+  // - paneFit at 1x fits the entire 720x480 frame cleanly in the 360px right pane (360x240)
+  // - paneFit at 2x / 4x zooms into the right 360x480 viewport centered on the photo
+  // - full-screen (Glass or AE-L peek) uses full 720x480 canvas with center zoom
+  const stageStyle = (): JSX.CSSProperties => {
+    const z = zoom();
+    if (props.paneFit) {
+      if (z <= 1) {
+        const top = props.paneShiftUp ? 98 : 112;
+        return {
+          'transform-origin': '0 0',
+          transform: `translate(${PICTURE_LEFT}px, ${top}px) scale(0.5)`,
+          transition: 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+        };
+      }
+      // Zoomed inside the right 360px pane: center photo's midpoint (360, 240) at right pane center (540, 240)
+      const scale = z * 0.5;
+      const tx = PICTURE_LEFT + (W - PICTURE_LEFT) / 2 - (W / 2) * scale;
+      const ty = H / 2 - (H / 2) * scale;
+      return {
+        'transform-origin': '0 0',
+        transform: `translate(${tx}px, ${ty}px) scale(${scale})`,
+        transition: 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+      };
+    }
+    if (z <= 1) {
+      return {
+        'transform-origin': '0 0',
+        transform: 'translate(0px, 0px) scale(1)',
+        transition: 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+      };
+    }
+    const cx = (PICTURE_LEFT + W) / 2;
+    const cy = H / 2;
+    return {
+      'transform-origin': `${cx}px ${cy}px`,
+      transform: `scale(${z})`,
+      transition: 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+    };
+  };
+
+  // Map screen-space compare split X into the stage's 720px coordinate space
+  const compareClipX = (screenSplit: number): number => {
+    const z = zoom();
+    if (props.paneFit) {
+      const scale = z <= 1 ? 0.5 : z * 0.5;
+      const tx = z <= 1 ? PICTURE_LEFT : PICTURE_LEFT + (W - PICTURE_LEFT) / 2 - (W / 2) * scale;
+      return Math.max(0, Math.min(W, (screenSplit - tx) / scale));
+    }
+    if (z <= 1) return screenSplit;
+    const cx = (PICTURE_LEFT + W) / 2;
+    return Math.max(0, Math.min(W, cx + (screenSplit - cx) / z));
+  };
+
   return (
-    <>
-      <img
-        src={previewSrc()}
-        alt=""
-        draggable={false}
-        class="pointer-events-none absolute inset-0 h-full w-full object-cover"
-      />
-      <Canvas
-        film={props.film}
-        recipe={props.recipe}
-        filmOnly={props.filmOnly}
-        crop={props.crop}
-        rawFrame={props.rawFrame}
-        previewZoom={props.previewZoom}
-      />
-      <Show when={props.compare}>
-        {(c) => (
-          <Canvas
-            film={c().film}
-            recipe={c().recipe}
-            filmOnly={props.filmOnly}
-            crop={props.crop}
-            rawFrame={props.rawFrame}
-            previewZoom={props.previewZoom}
-            style={{ 'clip-path': `inset(0 0 0 ${c().split}px)` }}
-          />
-        )}
-      </Show>
-    </>
+    <div
+      class="absolute inset-0 overflow-hidden"
+      style={props.paneFit ? { left: `${PICTURE_LEFT}px`, width: `${W - PICTURE_LEFT}px` } : undefined}
+    >
+      <div
+        class="absolute top-0 left-0"
+        style={{
+          width: `${W}px`,
+          height: `${H}px`,
+          ...(props.paneFit
+            ? {
+                ...stageStyle(),
+                // Offset by -PICTURE_LEFT because parent container starts at PICTURE_LEFT
+                transform: stageStyle().transform?.replace(
+                  /translate\(([^,]+)px,/,
+                  (_, x) => `translate(${Number(x) - PICTURE_LEFT}px,`,
+                ),
+              }
+            : stageStyle()),
+        }}
+      >
+        <img
+          src={previewSrc()}
+          alt=""
+          draggable={false}
+          class="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        />
+        <Canvas
+          film={props.film}
+          recipe={props.recipe}
+          filmOnly={props.filmOnly}
+          crop={props.crop}
+          rawFrame={props.rawFrame}
+        />
+        <Show when={props.compare}>
+          {(c) => (
+            <Canvas
+              film={c().film}
+              recipe={c().recipe}
+              filmOnly={props.filmOnly}
+              crop={props.crop}
+              rawFrame={props.rawFrame}
+              style={{ 'clip-path': `inset(0 0 0 ${compareClipX(c().split)}px)` }}
+            />
+          )}
+        </Show>
+      </div>
+    </div>
   );
 }
 
