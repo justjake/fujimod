@@ -116,7 +116,7 @@ export function RawStrip(props: {
   };
   return (
     <div
-      class={`absolute overflow-hidden ${bottom() ? 'bottom-[44px]' : 'top-0'}`}
+      class={`absolute overflow-hidden ${bottom() ? 'pb-ed-fade-in bottom-[44px]' : 'top-0'}`}
       style={{
         left: `${PICTURE_LEFT}px`,
         width: `${PICTURE_WIDTH}px`,

@@ -69,6 +69,38 @@ test('PlaybackEngine burst boundaries, zoom ladder, and consistent MENU/OK actio
   expect(engine.st.view).toBe('lib');
 });
 
+test('PlaybackEngine down toggles overlaid histogram on stills, up starts and down stops movies', () => {
+  const engine = new PlaybackEngine(96);
+  // Starts on normal still photo 100-0378
+  expect(engine.st.photo?.type).toBe('still');
+  expect(engine.st.histOverlay).toBe(false);
+  expect(engine.currentHints().ud).toBe('▼ Histogram');
+
+  // Down toggles overlaid histogram on, down again toggles off
+  engine.press('down');
+  expect(engine.st.histOverlay).toBe(true);
+  expect(engine.currentHints().ud).toBe('▼ Hide hist');
+  engine.press('down');
+  expect(engine.st.histOverlay).toBe(false);
+
+  // Navigate to the movie clip
+  const movie = engine.photos.find((p) => p.type === 'movie');
+  expect(movie).toBeTruthy();
+  engine.st.photo = movie ?? null;
+  engine.st.movie.t = 10;
+  expect(engine.st.movie.playing).toBe(false);
+  expect(engine.currentHints().ud).toBe('▲ Play');
+
+  // Up starts movie; Down stops movie and resets time to 0
+  engine.press('up');
+  expect(engine.st.movie.playing).toBe(true);
+  expect(engine.currentHints().ud).toBe('▼ Stop');
+  engine.press('down');
+  expect(engine.st.movie.playing).toBe(false);
+  expect(engine.st.movie.t).toBe(0);
+  expect(engine.currentHints().ud).toBe('▲ Play');
+});
+
 test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and disposes cleanly', () => {
   const host = document.createElement('div');
   document.body.append(host);

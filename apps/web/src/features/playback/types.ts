@@ -282,6 +282,7 @@ export interface MovieState {
 export interface PlaybackState {
   view: ViewName;
   disp: 0 | 1 | 2;
+  histOverlay: boolean;
   infoPage: number;
   photo: Photo | null;
   inGroup: PhotoGroup | null;
