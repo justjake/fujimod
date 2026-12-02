@@ -5,7 +5,7 @@ use super::memory::DmaView;
 use super::mprofile::{ProfileSlot, window::Inputs};
 use super::run_report::{AccessCost, AccessSample};
 use fujimod_emulator_cpu::{
-    Cpu, SharedMmio,
+    Cpu, ProjectedDeviceRead, ProjectedDeviceWindow, SharedMmio,
     timeline::{Event, Target},
 };
 use fujimod_emulator_cpu_unicorn::memory::{ExclusiveWindow, SharedMemory};
@@ -14,10 +14,13 @@ use fujimod_emulator_devices::{
     graphics::scanout::Frame,
 };
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::sync::{
     Arc, Mutex, OnceLock, RwLock,
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
 };
+
+unsafe fn noop_projected_account(_: usize, _: u64, _: *mut c_void) {}
 
 type Model = Option<Box<dyn Device>>;
 pub(super) type DmaWrite = (u64, u64, Vec<u8>);
@@ -89,6 +92,7 @@ pub(super) struct WindowServices {
     gic: OnceLock<SharedGic>,
     processor_memory: OnceLock<SharedMemory>,
     clocked_poll_core: AtomicUsize,
+    device_epochs: OnceLock<Arc<[AtomicU32]>>,
 }
 
 struct Window {
@@ -98,6 +102,7 @@ struct Window {
     previous_writes: usize,
     earliest: Vec<AtomicU64>,
     dma_pending: Vec<AtomicBool>,
+    device_epochs: Arc<[AtomicU32]>,
     gic: Option<SharedGic>,
     mprofile: Vec<Option<Arc<Inputs>>>,
 }
@@ -215,6 +220,18 @@ impl WindowServices {
         for (tick, address, bytes) in previous_writes {
             pending.push(tick, Effect::Write(address, bytes));
         }
+        let device_epochs = self
+            .device_epochs
+            .get_or_init(|| {
+                (0..devices)
+                    .map(|_| AtomicU32::new(1))
+                    .collect::<Vec<_>>()
+                    .into()
+            })
+            .clone();
+        for epoch in device_epochs.iter() {
+            epoch.fetch_add(1, Ordering::Release);
+        }
         let next = Window {
             dma,
             workers,
@@ -222,6 +239,7 @@ impl WindowServices {
             previous_writes: count,
             earliest: (0..devices).map(|_| AtomicU64::new(u64::MAX)).collect(),
             dma_pending: (0..devices).map(|_| AtomicBool::new(false)).collect(),
+            device_epochs,
             gic: self.gic.get().cloned(),
             mprofile: processors
                 .iter()
@@ -318,6 +336,9 @@ impl Window {
             }
             if let Some((device, at, _)) = effect.scheduled() {
                 self.earliest[device].fetch_min(at, Ordering::Release);
+                if let Some(epoch) = self.device_epochs.get(device) {
+                    epoch.fetch_add(1, Ordering::Release);
+                }
             }
             pending.push(tick, effect);
         }
@@ -441,6 +462,9 @@ impl SharedMmio for Port {
         let mask = u64::MAX >> (64 - size * 8);
         *touched = true;
         while let Some((at, token)) = window.take_due(route.id, tick) {
+            if let Some(epoch) = window.device_epochs.get(route.id) {
+                epoch.fetch_add(1, Ordering::Release);
+            }
             let mut host = AccessHost {
                 tick: at,
                 window,
@@ -466,6 +490,9 @@ impl SharedMmio for Port {
             && let Some(word) = model.read_without_advance(address, size as u8, tick)
         {
             return Some(Ok(word & mask));
+        }
+        if let Some(epoch) = window.device_epochs.get(route.id) {
+            epoch.fetch_add(1, Ordering::Release);
         }
         let mut host = AccessHost {
             tick,
@@ -501,6 +528,49 @@ impl SharedMmio for Port {
             )));
         }
         Some(Ok(result))
+    }
+
+    fn project_read(&self, tick: u64, offset: u64, size: u32) -> Option<ProjectedDeviceRead> {
+        if size != 4 || self.interrupts {
+            return None;
+        }
+        let address = self.base.checked_add(offset)?;
+        let end = address.checked_add(4)?;
+        let route = self
+            .routes
+            .iter()
+            .find(|r| r.mapping.base <= address && end <= r.mapping.base + r.mapping.size)?;
+        let window = self.services.current.read().unwrap();
+        let window = window.as_ref()?;
+        let due = window.earliest[route.id].load(Ordering::Acquire);
+        if tick >= due {
+            return None;
+        }
+        let mut slot = route.target.lock().unwrap();
+        let model = slot.model.as_deref()?;
+        let value = model.read_without_advance(address, 4, tick)?;
+        let validity = model.projected_value_until(address, 4)?;
+        let before = validity
+            .before
+            .min(validity.countdown_expiry.unwrap_or(u64::MAX))
+            .min(due);
+        if before <= tick {
+            return None;
+        }
+        slot.touched = true;
+        let epoch_slot = window.device_epochs.get(route.id)?;
+        let expected = epoch_slot.load(Ordering::Acquire);
+        let gen_ptr: *const AtomicU32 = epoch_slot;
+        Some(ProjectedDeviceRead {
+            value: value & 0xffff_ffff,
+            window: Some(ProjectedDeviceWindow {
+                before,
+                countdown_expiry: validity.countdown_expiry,
+                source: route.id,
+                account: noop_projected_account,
+                generation: Some((gen_ptr, expected)),
+            }),
+        })
     }
 }
 

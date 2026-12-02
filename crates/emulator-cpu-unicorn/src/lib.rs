@@ -229,8 +229,15 @@ impl Library {
                 (core.api.uc_ctl)(raw, ffi::ctl(12, 1, 1), 0i32)
             })?;
         }
+        // Unicorn's Windows VEH commits 4 MiB (COMMIT_COUNT * 4096) per fault
+        // and miscomputes the tail clamp when the reserved TCG buffer is smaller.
+        let tcg_bytes = if cfg!(target_os = "windows") {
+            translation_cache_size_bytes.max(4 * 1024 * 1024)
+        } else {
+            translation_cache_size_bytes
+        };
         check(&core.api, unsafe {
-            (core.api.uc_ctl)(raw, ffi::ctl(13, 1, 1), translation_cache_size_bytes)
+            (core.api.uc_ctl)(raw, ffi::ctl(13, 1, 1), tcg_bytes)
         })?;
         // Page-hook code invalidation requires translation-installed watches.
         // A plain AArch64 core has none; the A-profile execution installs a

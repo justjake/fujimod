@@ -222,6 +222,92 @@ pub fn capture_into(
         pixels,
     })
 }
+#[inline(always)]
+fn div255(n: u32) -> u8 {
+    // Bit-exact for every n in 0..=65534 (max blended numerator here is 255*255+127 = 65152).
+    ((n + 1 + (n >> 8)) >> 8) as u8
+}
+
+#[inline(always)]
+fn unpack_rgba<const ORDER: u8>(b: [u8; 4]) -> [u8; 4] {
+    match ORDER {
+        0 => [b[0], b[1], b[2], b[3]], // Rgba
+        1 => [b[2], b[1], b[0], b[3]], // Bgra
+        2 => [b[1], b[2], b[3], b[0]], // Argb
+        _ => [b[3], b[2], b[1], b[0]], // Abgr
+    }
+}
+
+#[inline(always)]
+fn blend_pixel<const ORDER: u8, const PREMUL: bool>(src: [u8; 4], out: &mut [u8; 4]) {
+    let color = unpack_rgba::<ORDER>(src);
+    let alpha = color[3];
+    if !PREMUL {
+        if alpha == 0 {
+            out[3] = 255;
+        } else if alpha == 255 {
+            *out = color;
+        } else {
+            let a = u32::from(alpha);
+            let inv = 255 - a;
+            out[0] = div255(u32::from(color[0]) * a + u32::from(out[0]) * inv + 127);
+            out[1] = div255(u32::from(color[1]) * a + u32::from(out[1]) * inv + 127);
+            out[2] = div255(u32::from(color[2]) * a + u32::from(out[2]) * inv + 127);
+            out[3] = 255;
+        }
+    } else if alpha != 0 {
+        if alpha == 255 {
+            *out = [color[0], color[1], color[2], 255];
+        } else {
+            let inv = 255 - u32::from(alpha);
+            out[0] = color[0].saturating_add(div255(u32::from(out[0]) * inv));
+            out[1] = color[1].saturating_add(div255(u32::from(out[1]) * inv));
+            out[2] = color[2].saturating_add(div255(u32::from(out[2]) * inv));
+            out[3] = 255;
+        }
+    }
+}
+
+const OPAQUE_ALPHA_4PX: u128 =
+    u128::from_ne_bytes([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
+
+fn composite_unscaled_rgb<const ORDER: u8, const PREMUL: bool>(
+    s: &Snapshot,
+    width: usize,
+    work_x: usize,
+    work_y: usize,
+    shown: usize,
+    rgba: &mut [u8],
+) {
+    let output_rows = rgba.chunks_exact_mut(width * 4).skip(work_y);
+    let output_span = work_x * 4..(work_x + shown) * 4;
+    let src_bytes = shown * 4;
+    for (row, output) in s.rows().zip(output_rows) {
+        let (src_blocks, src_rem) = row[..src_bytes].as_chunks::<16>();
+        let (dst_blocks, dst_rem) = output[output_span.clone()].as_chunks_mut::<16>();
+        for (src16, dst16) in src_blocks.iter().zip(dst_blocks) {
+            if u128::from_ne_bytes(*src16) == 0 {
+                if !PREMUL {
+                    let v = u128::from_ne_bytes(*dst16) | OPAQUE_ALPHA_4PX;
+                    *dst16 = v.to_ne_bytes();
+                }
+                continue;
+            }
+            let (s4, _) = src16.as_chunks::<4>();
+            let (d4, _) = dst16.as_chunks_mut::<4>();
+            blend_pixel::<ORDER, PREMUL>(s4[0], &mut d4[0]);
+            blend_pixel::<ORDER, PREMUL>(s4[1], &mut d4[1]);
+            blend_pixel::<ORDER, PREMUL>(s4[2], &mut d4[2]);
+            blend_pixel::<ORDER, PREMUL>(s4[3], &mut d4[3]);
+        }
+        let (src_tail, _) = src_rem.as_chunks::<4>();
+        let (dst_tail, _) = dst_rem.as_chunks_mut::<4>();
+        for (&src, dst) in src_tail.iter().zip(dst_tail) {
+            blend_pixel::<ORDER, PREMUL>(src, dst);
+        }
+    }
+}
+
 /// Same nearest-neighbor pixels, alpha law and row order as live scanout.
 pub fn composite_snapshot(
     s: &Snapshot,
@@ -262,9 +348,24 @@ pub fn composite_snapshot(
                     .iter()
                     .zip(output.as_chunks_mut::<8>().0)
                 {
-                    let [left, right, cb, cr] = *pair;
-                    pixels[..4].copy_from_slice(&p.order.rgba(&[left, cb, cr, 0]));
-                    pixels[4..].copy_from_slice(&p.order.rgba(&[right, cb, cr, 0]));
+                    let [left, right, cb_u8, cr_u8] = *pair;
+                    let cb = i32::from(cb_u8) - 128;
+                    let cr = i32::from(cr_u8) - 128;
+                    let r_off = 409 * cr + 128;
+                    let g_off = -100 * cb - 208 * cr + 128;
+                    let b_off = 516 * cb + 128;
+                    let y0 = (i32::from(left) - 16).max(0) * 298;
+                    let y1 = (i32::from(right) - 16).max(0) * 298;
+                    *pixels = [
+                        ((y0 + r_off) >> 8).clamp(0, 255) as u8,
+                        ((y0 + g_off) >> 8).clamp(0, 255) as u8,
+                        ((y0 + b_off) >> 8).clamp(0, 255) as u8,
+                        255,
+                        ((y1 + r_off) >> 8).clamp(0, 255) as u8,
+                        ((y1 + g_off) >> 8).clamp(0, 255) as u8,
+                        ((y1 + b_off) >> 8).clamp(0, 255) as u8,
+                        255,
+                    ];
                 }
             }
             previous = Some((row, output));
@@ -273,6 +374,43 @@ pub fn composite_snapshot(
     }
     let end = p.work_x.saturating_add(p.work_width).min(width);
     if s.pixels.is_empty() || p.work_x >= end {
+        return Ok(());
+    }
+    if !yuv
+        && p.sampling.is_none_or(|q| q[0] == 4096)
+        && p.source_width == p.work_width
+    {
+        let shown = (end - p.work_x) as usize;
+        let wx = p.work_x as usize;
+        let wy = p.work_y as usize;
+        let w = width as usize;
+        match (p.order, p.alpha) {
+            (PixelOrder::Rgba, Alpha::Straight) => {
+                composite_unscaled_rgb::<0, false>(s, w, wx, wy, shown, rgba)
+            }
+            (PixelOrder::Rgba, Alpha::Premultiplied) => {
+                composite_unscaled_rgb::<0, true>(s, w, wx, wy, shown, rgba)
+            }
+            (PixelOrder::Bgra, Alpha::Straight) => {
+                composite_unscaled_rgb::<1, false>(s, w, wx, wy, shown, rgba)
+            }
+            (PixelOrder::Bgra, Alpha::Premultiplied) => {
+                composite_unscaled_rgb::<1, true>(s, w, wx, wy, shown, rgba)
+            }
+            (PixelOrder::Argb, Alpha::Straight) => {
+                composite_unscaled_rgb::<2, false>(s, w, wx, wy, shown, rgba)
+            }
+            (PixelOrder::Argb, Alpha::Premultiplied) => {
+                composite_unscaled_rgb::<2, true>(s, w, wx, wy, shown, rgba)
+            }
+            (PixelOrder::Abgr, Alpha::Straight) => {
+                composite_unscaled_rgb::<3, false>(s, w, wx, wy, shown, rgba)
+            }
+            (PixelOrder::Abgr, Alpha::Premultiplied) => {
+                composite_unscaled_rgb::<3, true>(s, w, wx, wy, shown, rgba)
+            }
+            _ => unreachable!(),
+        }
         return Ok(());
     }
     // Horizontal sampling is invariant across every captured row. Retain the
@@ -617,5 +755,12 @@ mod tests {
         let red = [128, 0, 0, 255];
         assert_eq!(blend(PixelOrder::Abgr, 255, red)[..4], [128, 0, 0, 255]);
         assert_eq!(blend(PixelOrder::Abgr, 128, red)[..4], [64, 0, 0, 255]);
+    }
+
+    #[test]
+    fn div255_is_bit_exact_for_all_blended_numerators() {
+        for n in 0u32..=65534 {
+            assert_eq!(div255(n), (n / 255) as u8, "mismatch at {n}");
+        }
     }
 }

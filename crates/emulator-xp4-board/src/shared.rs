@@ -75,6 +75,7 @@ pub fn build_with_spi_inputs(
         .cbar
         .ok_or("XP4 requires an explicit configuration base")?;
     let gic_initial = definition.gic_initial.take();
+    let parallel_windows = definition.parallel_windows;
     let memory = memory::allocate(
         std::mem::take(&mut definition.memory_regions),
         definition.ram_size,
@@ -283,8 +284,21 @@ pub fn build_with_spi_inputs(
             cpu_interface: u64::from(cbar) + 0x2000,
         },
     };
+    let mut factory_options = factory::Options::new(engine).with_coherent_ranges(coherence);
+    if let Some(ticks) = parallel_windows
+        && graph.supports_parallel_windows()
+    {
+        factory_options = factory_options.with_parallel_windows(ticks)?;
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            factory_options = factory_options.with_overlapping_settlement(
+                std::env::var_os("FUJIMOD_XP4_OVERLAP_SETTLEMENT").as_deref()
+                    != Some(std::ffi::OsStr::new("0")),
+            );
+        }
+    }
     let mut board = graph.build(
-        factory::Options::new(engine).with_coherent_ranges(coherence),
+        factory_options,
         Bus::from_graph(mode, devices)?.shared,
         Some(interrupts),
     )?;
@@ -597,6 +611,9 @@ impl<M: TimerModel> Timers<M> {
 impl<M: TimerModel> Device for Timers<M> {
     fn name(&self) -> &'static str {
         M::NAME
+    }
+    fn future_deadline_is_stable(&self) -> bool {
+        true
     }
     fn projected_value_until(
         &self,

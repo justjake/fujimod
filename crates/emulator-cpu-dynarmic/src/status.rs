@@ -36,6 +36,13 @@ pub(super) struct Banks {
     saved_psr: [u32; 7],
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct StatusOutcome {
+    pub next: u32,
+    pub context_changed: bool,
+    pub irq_check: bool,
+}
+
 impl Core {
     pub(super) fn set_cpsr(&self, value: u32) -> Result<(), String> {
         let old = self.cpsr();
@@ -102,19 +109,29 @@ impl Core {
 
     /// Handle status operations before the JIT translates them. A handled
     /// operation returns the next PC, including an exception return's target.
-    pub(super) fn status_instruction(&self, pc: u32, word: u32) -> Result<Option<u32>, String> {
+    pub(super) fn status_instruction(
+        &self,
+        pc: u32,
+        word: u32,
+    ) -> Result<Option<StatusOutcome>, String> {
         self.status_operation(word, pc.wrapping_add(4))
     }
 
     /// [`Self::status_instruction`] for the ARM encoding `word` of an
     /// operation whose next instruction is at `next`, as a Thumb one maps.
-    pub(super) fn status_operation(&self, word: u32, next: u32) -> Result<Option<u32>, String> {
+    pub(super) fn status_operation(
+        &self,
+        word: u32,
+        next: u32,
+    ) -> Result<Option<StatusOutcome>, String> {
         let cpsr = self.cpsr();
         let user = cpsr & MODE == USER;
         let condition = word >> 28;
         let body = word & 0x0fff_ffff;
         if condition == 15 {
             if word & 0xfff1_fe20 == 0xf100_0000 {
+                let mut context_changed = false;
+                let mut irq_check = false;
                 if !user {
                     let imod = (word >> 18) & 3;
                     let flags = word & 0x1c0;
@@ -133,9 +150,15 @@ impl Core {
                     if change_mode {
                         value = (value & !MODE) | (word & MODE);
                     }
+                    context_changed = (value & MODE) != (cpsr & MODE);
+                    irq_check = context_changed || ((cpsr & 0x80) != 0 && (value & 0x80) == 0);
                     self.set_cpsr(value)?;
                 }
-                return Ok(Some(next));
+                return Ok(Some(StatusOutcome {
+                    next,
+                    context_changed,
+                    irq_check,
+                }));
             }
             if word & 0xfe50_ffff == 0xf810_0a00 || word & 0xfe5f_ffe0 == 0xf84d_0500 {
                 return Err("Dynarmic does not implement ARM RFE or SRS".into());
@@ -146,11 +169,19 @@ impl Core {
             return Ok(None);
         }
         if self.rprofile_instruction(word, user)? {
-            return Ok(Some(next));
+            return Ok(Some(StatusOutcome {
+                next,
+                context_changed: true,
+                irq_check: true,
+            }));
         }
         if !user && armv7a::data_cache_set_way(word) {
             // This backend has a coherent RAM view and no private data cache.
-            return Ok(Some(next));
+            return Ok(Some(StatusOutcome {
+                next,
+                context_changed: false,
+                irq_check: false,
+            }));
         }
         let vfp_status = body & 0x0fff_0fff;
         if matches!(vfp_status, 0x0ee8_0a10 | 0x0ef8_0a10) {
@@ -158,12 +189,17 @@ impl Core {
             if rd == 15 || user || !self.vfp_permitted() {
                 return Err("Dynarmic FPEXC access requires privileged VFP access".into());
             }
-            if vfp_status == 0x0ee8_0a10 {
+            let write = vfp_status == 0x0ee8_0a10;
+            if write {
                 self.set_fpexc(self.reg(rd))?;
             } else {
                 self.set_reg(rd, self.fpexc.get());
             }
-            return Ok(Some(next));
+            return Ok(Some(StatusOutcome {
+                next,
+                context_changed: write,
+                irq_check: false,
+            }));
         }
         let saved = word & (1 << 22) != 0;
         if body & 0x0fbf_0fff == 0x010f_0000 {
@@ -177,7 +213,11 @@ impl Core {
                 cpsr & !0x0700_fc20
             };
             self.set_reg(rd, value);
-            return Ok(Some(next));
+            return Ok(Some(StatusOutcome {
+                next,
+                context_changed: false,
+                irq_check: false,
+            }));
         }
         let fields = (word >> 16) & 15;
         if fields != 0 && (body & 0x0fb0_fff0 == 0x0120_f000 || body & 0x0fb0_f000 == 0x0320_f000) {
@@ -196,15 +236,24 @@ impl Core {
                     mask |= 0xff << (8 * byte);
                 }
             }
-            if saved {
+            let (context_changed, irq_check) = if saved {
                 let old = self.spsr()?;
                 self.set_spsr((old & !mask) | (operand & mask))?;
+                (false, false)
             } else {
                 // Only ARMv7-A defined, non-execution-state CPSR bits are writable.
                 mask &= if user { 0xf80f_0000 } else { 0xf80f_03df };
-                self.set_cpsr((cpsr & !mask) | (operand & mask))?;
-            }
-            return Ok(Some(next));
+                let value = (cpsr & !mask) | (operand & mask);
+                let mode_changed = (value & MODE) != (cpsr & MODE);
+                let irq_unmasked = (cpsr & 0x80) != 0 && (value & 0x80) == 0;
+                self.set_cpsr(value)?;
+                (mode_changed, mode_changed || irq_unmasked)
+            };
+            return Ok(Some(StatusOutcome {
+                next,
+                context_changed,
+                irq_check,
+            }));
         }
         let restore_flags = word & 0x0c10_f000 == 0x0010_f000
             && (word & (1 << 25) != 0 || word & 0x90 != 0x90)
@@ -220,11 +269,21 @@ impl Core {
             };
             let status = self.spsr()?;
             self.set_cpsr(status)?;
-            return Ok(Some(target & if status & 0x20 == 0 { !3 } else { !1 }));
+            return Ok(Some(StatusOutcome {
+                next: target & if status & 0x20 == 0 { !3 } else { !1 },
+                context_changed: true,
+                irq_check: true,
+            }));
         }
         if word & 0x0e40_0000 == 0x0840_0000 {
             if word & 0x0010_8000 == 0x0010_8000 {
-                return self.load_exception_frame(word).map(Some);
+                return self.load_exception_frame(word).map(|next| {
+                    Some(StatusOutcome {
+                        next,
+                        context_changed: true,
+                        irq_check: true,
+                    })
+                });
             }
             return Err("Dynarmic does not implement ARM user-bank multiple transfers".into());
         }
@@ -290,7 +349,9 @@ mod tests {
         cpu.set_reg(13, 0x1000);
         cpu.set_reg(0, 0xd2);
         assert_eq!(
-            cpu.status_instruction(0x2000, 0xe121_f000).unwrap(),
+            cpu.status_instruction(0x2000, 0xe121_f000)
+                .unwrap()
+                .map(|o| o.next),
             Some(0x2004)
         );
         // MSR CPSR_c leaves the reset A bit (CPSR bits 8-15) alone.
@@ -301,12 +362,16 @@ mod tests {
         cpu.set_spsr(0xd3).unwrap();
         cpu.set_reg(14, 0x4004);
         assert_eq!(
-            cpu.status_instruction(0x2004, 0xe14f_1000).unwrap(),
+            cpu.status_instruction(0x2004, 0xe14f_1000)
+                .unwrap()
+                .map(|o| o.next),
             Some(0x2008)
         );
         assert_eq!(cpu.reg(1), 0xd3);
         assert_eq!(
-            cpu.status_instruction(0x2008, 0xe25e_f004).unwrap(),
+            cpu.status_instruction(0x2008, 0xe25e_f004)
+                .unwrap()
+                .map(|o| o.next),
             Some(0x4000)
         );
         assert_eq!(cpu.cpsr(), 0xd3);
@@ -329,7 +394,9 @@ mod tests {
 
         // ldmia sp!, {r0, pc}^
         assert_eq!(
-            cpu.status_instruction(0x2000, 0xe8fd_8001).unwrap(),
+            cpu.status_instruction(0x2000, 0xe8fd_8001)
+                .unwrap()
+                .map(|o| o.next),
             Some(0x4200)
         );
         assert_eq!(cpu.cpsr(), 0x6000_005f);

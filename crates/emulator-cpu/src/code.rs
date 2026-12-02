@@ -4,7 +4,7 @@ use crate::RunExitSignal;
 use std::ptr;
 use std::sync::{
     Arc, Weak,
-    atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering::*},
+    atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering::*},
 };
 
 const PAGE: usize = 4096;
@@ -199,6 +199,7 @@ struct WatchedPages {
     watch_revision: AtomicU64,
     native_writes: AtomicBool,
     subscribers: List<Weak<Queue>>,
+    watch_guards: List<Weak<AtomicU8>>,
 }
 
 impl Default for WatchedPages {
@@ -208,6 +209,7 @@ impl Default for WatchedPages {
             watch_revision: AtomicU64::new(0),
             native_writes: AtomicBool::new(false),
             subscribers: List::default(),
+            watch_guards: List::default(),
         }
     }
 }
@@ -276,6 +278,12 @@ impl CodeTracker {
             if !watched.native_watch_published.load(Acquire) {
                 revision = Some(self.0.watch_revision.fetch_add(1, Release).wrapping_add(1));
                 watched.native_watch_published.store(true, Release);
+                let head = self.0.watch_guards.0.load(Acquire);
+                for weak in self.0.watch_guards.iter(head) {
+                    if let Some(guard) = weak.upgrade() {
+                        guard.store(1, SeqCst);
+                    }
+                }
             }
         }
         revision
@@ -294,6 +302,18 @@ impl CodeTracker {
 
     pub fn enable_native_writes(&self) {
         self.0.native_writes.store(true, Release);
+    }
+
+    /// Register a per-core atomic guard that is raised (`1`) whenever a new
+    /// backing page becomes watched by any core.
+    pub fn add_watch_guard(&self, guard: &Arc<AtomicU8>) {
+        self.0
+            .watch_guards
+            .insert(Arc::downgrade(guard), |existing| {
+                existing
+                    .upgrade()
+                    .is_some_and(|other| Arc::ptr_eq(&other, guard))
+            });
     }
 
     /// Pair watch publication with a native writer's post-store check before

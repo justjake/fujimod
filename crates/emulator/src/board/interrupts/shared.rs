@@ -46,8 +46,10 @@ impl SharedGic {
 
     pub(in crate::board) fn maps(&self, core: usize, start: u64, bytes: usize) -> bool {
         let end = start.saturating_add(bytes as u64);
-        matches!(self.registers, InterruptRegisters::GicV3 { .. })
-            && core < self.pins.len()
+        matches!(
+            self.registers,
+            InterruptRegisters::GicV2 { .. } | InterruptRegisters::GicV3 { .. }
+        ) && core < self.pins.len()
             && self
                 .registers
                 .ranges(self.pins.len())

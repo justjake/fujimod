@@ -52,8 +52,15 @@ if (FUJIMOD_DYNARMIC_A64)
     target_sources(dynarmic_ffi PRIVATE csrc/a64_ffi.cpp)
 endif()
 target_compile_features(dynarmic_ffi PRIVATE cxx_std_20)
+if (MSVC)
+    target_compile_options(dynarmic PRIVATE /Zc:preprocessor /arch:AVX2)
+    target_compile_options(dynarmic_ffi PRIVATE /bigobj /Zc:preprocessor /arch:AVX2)
+endif()
 # The adapter includes Dynarmic IR headers, which include Boost. Dynarmic
 # keeps its Boost dependency private, so the adapter names it itself; on
 # Linux the headers sit on the default include path, on macOS under Homebrew.
-find_package(Boost 1.57 REQUIRED CONFIG)
+find_package(Boost 1.57 QUIET CONFIG)
+if (NOT Boost_FOUND)
+    find_package(Boost 1.57 REQUIRED)
+endif()
 target_link_libraries(dynarmic_ffi PRIVATE dynarmic merry::mcl Boost::headers)

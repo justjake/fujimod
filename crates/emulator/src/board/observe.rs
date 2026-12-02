@@ -92,6 +92,10 @@ pub(super) struct Watch {
     /// Set by each first entry, so the board drops the hooks that have
     /// nothing left to record (`Board::sync_watch_hooks`).
     recorded: Rc<Cell<bool>>,
+    /// Single-PC hook handles removed immediately on first entry in parallel
+    /// window mode so tight loops at a watched PC do not trigger thousands of
+    /// redundant worker callback RPCs before the window closes.
+    single_hooks: RefCell<BTreeMap<u64, Rc<Cell<Option<HookId>>>>>,
 }
 /// One CPU hook of a watch. Once every address it covers is recorded it is
 /// removed, so an engine no longer leaves translated code before them; a
@@ -109,7 +113,7 @@ pub(super) struct WatchHook {
     span: bool,
     /// The first and last address the hook covers while installed.
     range: (u64, u64),
-    pub(super) hook: Option<HookId>,
+    pub(super) hook: Rc<Cell<Option<HookId>>>,
 }
 impl WatchHook {
     pub(super) fn core(&self, watches: &[Box<Watch>]) -> usize {
@@ -117,7 +121,7 @@ impl WatchHook {
     }
     /// The addresses the installed hook covers.
     pub(super) fn watched(&self) -> Option<(u64, u64)> {
-        self.hook.map(|_| self.range)
+        self.hook.get().map(|_| self.range)
     }
 }
 /// Remove the entries of a board's `hooks` that `remove` picks, and lower
@@ -253,8 +257,16 @@ unsafe fn entered(pc: u64, _: u32, data: *mut c_void) {
         record["digests"] = Value::from(digests);
     }
     entries.0.insert(key, record);
+    drop(entries);
+    drop(state);
     // Every entry keeps being recorded with XT5_WATCH_ALL.
     if !watch.all {
+        if let Some(cell) = watch.single_hooks.borrow().get(&pc).cloned()
+            && let Some(hook) = cell.take()
+        {
+            let _ = cpus[watch.core].remove_hook(hook);
+            return;
+        }
         watch.recorded.set(true);
     }
 }
@@ -291,6 +303,7 @@ impl Board {
             );
         }
         let all = std::env::var_os("XT5_WATCH_ALL").is_some();
+        let immediate_remove = self.parallel_window_ticks.is_some() && !all;
         let position = self.hooks.len();
         for core in 0..self.cpus.len() {
             let watch = Box::new(Watch {
@@ -301,6 +314,7 @@ impl Board {
                 addresses: addresses.to_vec(),
                 all,
                 recorded: self.watch_recorded.clone(),
+                single_hooks: RefCell::new(BTreeMap::new()),
             });
             self.watches.push(watch);
             let watch = self.watches.len() - 1;
@@ -317,18 +331,25 @@ impl Board {
                     position,
                     span: true,
                     range,
-                    hook: Some(hook),
+                    hook: Rc::new(Cell::new(Some(hook))),
                 });
                 continue;
             }
             for &pc in addresses {
                 let hook = self.install_watch_hook(watch, false, (pc, pc))?;
+                let hook_cell = Rc::new(Cell::new(Some(hook)));
+                if immediate_remove {
+                    self.watches[watch]
+                        .single_hooks
+                        .borrow_mut()
+                        .insert(pc, hook_cell.clone());
+                }
                 self.watch_hooks.push(WatchHook {
                     watch,
                     position,
                     span: false,
                     range: (pc, pc),
-                    hook: Some(hook),
+                    hook: hook_cell,
                 });
             }
         }
@@ -385,7 +406,7 @@ impl Board {
             }
             if let Some(wanted) = wanted {
                 let hook = self.install_watch_hook(watch, span, wanted)?;
-                self.watch_hooks[index].hook = Some(hook);
+                self.watch_hooks[index].hook.set(Some(hook));
                 self.watch_hooks[index].range = wanted;
             }
         }
@@ -396,6 +417,9 @@ impl Board {
     /// code again, so removals that keep arriving wait for a doubling
     /// instruction interval.
     pub(super) fn prune_watch_hooks(&mut self) -> Result<(), String> {
+        if self.parallel_window_ticks.is_some() {
+            return self.sync_watch_hooks();
+        }
         const LONGEST: u64 = 1 << 26;
         let (at, interval) = self.watch_prune.get();
         let instructions = self.state.borrow().total_instructions()?;

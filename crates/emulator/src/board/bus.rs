@@ -2099,7 +2099,9 @@ impl Bus {
             }
             touched.truncate(marked);
         } else {
-            self.touched.sort_unstable();
+            if self.touched.len() > 1 {
+                self.touched.sort_unstable();
+            }
         }
         let pass = self
             .pass
