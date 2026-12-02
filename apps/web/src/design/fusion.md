@@ -162,14 +162,13 @@ focus is.
 - **CROP** is the second section: a strip of shapes under the aspect ratio
   icon (AS SHOT, FREE, then the aspect ratio mod's ratios in its order,
   widest first: 17:6, 65:24, 2.35:1, 16:9, 3:2, 4:3, 5:4, 7:6, 1:1; a tall
-  crop is a wide one turned), the angle (a compact row: the angle icon, the film
-  dials' labeled tape without its title line, the value; ±45° in half
-  degrees), one row
-  of icon buttons (rotate left, mirror, rotate right), EDIT CROP and RESET
-  CROP. While a CROP row has the
-  focus, the picture beside the column is the whole photo with the crop's
-  rectangle.
-- **EDIT CROP** fills the screen with the whole photo and the rectangle. The
+  crop is a wide one turned), POSITION & SIZE, the angle (a compact row:
+  the angle icon, the film dials' labeled tape without its title line, the
+  value; ±45° in half degrees), one row of icon buttons (rotate left,
+  mirror, rotate right), and last RESET CROP, which undoes all of them.
+  While a CROP row has the focus, the picture beside the column is the
+  whole photo with the crop's rectangle.
+- **POSITION & SIZE** fills the screen with the whole photo and the rectangle. The
   pad moves the crop. The rear dial sizes it, or sets its width when the
   shape is FREE; the front dial straightens it, or sets its height when the
   shape is FREE. OK switches to resizing, where ▲▼ set the height and ◀▶ the

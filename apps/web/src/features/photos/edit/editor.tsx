@@ -150,7 +150,7 @@ export function editorScreen(o: EditorOptions): Screen {
     ),
   );
   const [adjusting, setAdjusting] = createSignal(false);
-  /** In EDIT CROP, the pad resizes instead of moving. */
+  /** In POSITION & SIZE, the pad resizes instead of moving. */
   const [resizing, setResizing] = createSignal(false);
 
   const edit = () => library.edit(photo);
@@ -331,7 +331,7 @@ export function editorScreen(o: EditorOptions): Screen {
     reset: () => setCrop(FULL_CROP),
   };
 
-  /** EDIT CROP: the pad moves the crop; the rear dial sizes it, or sets its
+  /** POSITION & SIZE: the pad moves the crop; the rear dial sizes it, or sets its
    * width when its shape is FREE, and the front dial sets its height, or
    * straightens a fixed shape. OK turns the pad to resizing: ▲▼ the height,
    * ◀▶ the width. BACK is done. */

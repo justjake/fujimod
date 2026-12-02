@@ -200,7 +200,7 @@ test('an edit is kept as it changes; SAVE AS keeps a version and stays; leaving 
   }
 });
 
-test('CROP: ◀▶ choose a shape; EDIT CROP moves and resizes on the whole frame', () => {
+test('CROP: ◀▶ choose a shape; POSITION & SIZE moves and resizes on the whole frame', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
@@ -218,7 +218,7 @@ test('CROP: ◀▶ choose a shape; EDIT CROP moves and resizes on the whole fram
     press('ArrowRight');
     expect(frame()).toContain('V1');
 
-    /* EDIT CROP: the pad moves, OK switches to resizing, BACK returns. */
+    /* POSITION & SIZE: the pad moves, OK switches to resizing, BACK returns. */
     editor()?.querySelector<HTMLElement>('[data-anchor="crop-edit"]')?.click();
     flush();
     expect(legend()).toContain('MOVE');

@@ -842,7 +842,7 @@ export interface CropControls {
   setAngle: (degrees: number) => void;
   turn: (by: 1 | -1) => void;
   mirror: () => void;
-  /** EDIT CROP: the crop's rectangle over the whole frame. */
+  /** POSITION & SIZE: the crop's rectangle over the whole frame. */
   edit: () => void;
   reset: () => void;
 }
@@ -1229,7 +1229,7 @@ export function UnifiedEditor(props: {
       case 'crop':
         return (
           <MenuTile
-            value="EDIT CROP"
+            value="POSITION & SIZE"
             opens
             focused={focused()}
             anchor="crop-edit"
@@ -1633,7 +1633,7 @@ export function UnifiedEditor(props: {
                     <For each={CROP_GRID.flat()}>
                       {(item) =>
                         item === 'crop' || item === 'uncrop' ? (
-                          <div class="grid" style={{ 'grid-column': 'span 3' }}>
+                          <div class="grid" style={{ 'grid-column': 'span 6' }}>
                             {rawCell(item)}
                           </div>
                         ) : (
