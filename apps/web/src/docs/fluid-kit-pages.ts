@@ -11,6 +11,7 @@ type Example = {
   title: string;
   component: string;
   preview: string;
+  playgroundPreview?: string;
 };
 
 type Section = {
@@ -36,9 +37,11 @@ const example = (
   component: string,
   preview: string,
   sourceTabs?: readonly PreviewSourceTab[],
+  playgroundPreview?: string,
 ): Example => ({
   caseId,
   sourceTabs,
+  playgroundPreview,
   title,
   component,
   preview,
@@ -912,6 +915,7 @@ When state changes, pass the new keys in the next layout pass. Give an item a \`
             'fluid-layout',
             'sections-opening-in-place',
             fluidKitExampleSources.layout.settings,
+            'playground-accordion',
           ),
           example('layout-grid', 'Grid filtered', 'fluid-layout', 'grid-filtered'),
           example('layout-pill', 'A label that grows', 'fluid-layout', 'a-pill-that-changes-width'),

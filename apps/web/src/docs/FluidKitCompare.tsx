@@ -49,7 +49,16 @@ const previewsByCase = new Map(
     page.sections.flatMap((section) =>
       (section.examples ?? []).flatMap((example) =>
         example.caseId
-          ? [[example.caseId, { ...example, guide: fluidKitPagePath(page.slug) }] as const]
+          ? [
+              [
+                example.caseId,
+                {
+                  ...example,
+                  preview: example.playgroundPreview ?? example.preview,
+                  guide: fluidKitPagePath(page.slug),
+                },
+              ] as const,
+            ]
           : [],
       ),
     ),
