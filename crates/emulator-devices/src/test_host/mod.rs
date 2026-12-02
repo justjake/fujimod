@@ -41,12 +41,11 @@ impl Host for TestHost {
     }
     fn schedule(&mut self, _: usize, _: u64, _: u64) {}
     fn set_irq(&mut self, line: u32, high: bool) {
-        // A device drives a board line, not a core's private one; record it the
-        // same way so a test can see a level rise and fall.
-        let previous = self.levels.insert((0, line), high).unwrap_or(false);
-        if previous != high {
-            self.effects.push(if high { "irq" } else { "irq-low" });
-        }
+        // A device drives a board line, not a core's private one; carry the
+        // level so a test can see it rise and fall. The level is not an effect:
+        // a checkpoint restoring line levels in place does not re-drive them,
+        // and `assert_exact_restore` compares effects between passes.
+        self.levels.insert((0, line), high);
     }
     fn raise_irq(&mut self, c: usize, l: u32) -> Result<(), String> {
         self.effects.push("irq");
