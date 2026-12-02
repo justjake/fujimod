@@ -118,7 +118,7 @@ import {
   SHIFT_HEIGHT,
   ShiftGrid,
 } from './overlays';
-import { Picture, useHistogram } from './picture';
+import { Picture, clampPreviewPan, previewTransformMetrics, useHistogram } from './picture';
 
 /* ---- Constants ------------------------------------------------------------------- */
 
@@ -965,6 +965,8 @@ export function UnifiedEditor(props: {
   stepped?: 'slider' | 'tape';
   panelHidden?: boolean;
   previewZoom?: number;
+  previewPan?: readonly [number, number];
+  onPreviewViewport?: (zoom: number, pan: [number, number]) => void;
   onTogglePanel?: () => void;
   onExit?: () => void;
   onCreateJpeg?: (frame: RawFrame) => void;
@@ -1297,6 +1299,109 @@ export function UnifiedEditor(props: {
   const topHudY = () => (topStripActive() ? RAW_STRIP_BAND + 6 : 10);
   const paneTopY = () => (bottomStripActive() ? 98 : 112);
 
+  /* Touch pinch-to-zoom, double-tap zoom, wheel zoom, drag-to-pan, and A|B split drag on the preview pane */
+  const [previewInteracting, setPreviewInteracting] = createSignal(false);
+  const previewPtrs = new Map<number, { sx: number; sy: number }>();
+  let dragKind: 'none' | 'split' | 'pan' | 'pinch' = 'none';
+  let panStart: { sx: number; sy: number; pan: [number, number]; scale: number } | null = null;
+  let pinchStart: {
+    dist: number;
+    zoom: number;
+    photoX: number;
+    photoY: number;
+  } | null = null;
+  let lastPreviewTap: { t: number; sx: number; sy: number } | null = null;
+  let pointerMoved = false;
+
+  const previewAreaLeft = () => (hideColumn() ? 0 : PICTURE_LEFT);
+  const toPreviewScreenXY = (
+    e: { clientX: number; clientY: number },
+    el: HTMLElement,
+  ): { sx: number; sy: number } => {
+    const box = el.getBoundingClientRect();
+    const left = previewAreaLeft();
+    const areaW = W - left;
+    return {
+      sx: left + ((e.clientX - box.left) / Math.max(1, box.width)) * areaW,
+      sy: ((e.clientY - box.top) / Math.max(1, box.height)) * H,
+    };
+  };
+
+  const setViewport = (nextZoom: number, nextPan: readonly [number, number]) => {
+    const z = nextZoom <= 1.02 ? 1 : Math.min(6, Math.round(nextZoom * 100) / 100);
+    const clamped = clampPreviewPan(nextPan, z, paneFit(), Boolean(props.panelHidden));
+    props.onPreviewViewport?.(z, clamped);
+  };
+
+  const zoomAtPoint = (nextZoom: number, sx: number, sy: number) => {
+    if (!props.onPreviewViewport) return;
+    if (nextZoom <= 1.02) {
+      setViewport(1, [0.5, 0.5]);
+      return;
+    }
+    const z = Math.min(6, nextZoom);
+    const cur = previewTransformMetrics(
+      props.previewZoom ?? 1,
+      props.previewPan ?? [0.5, 0.5],
+      paneFit(),
+      bottomStripActive(),
+      Boolean(props.panelHidden),
+    );
+    const px = Math.max(0, Math.min(1, (sx - cur.tx) / (W * cur.scale)));
+    const py = Math.max(0, Math.min(1, (sy - cur.ty) / (H * cur.scale)));
+    const scale2 = paneFit() ? 0.5 * z : z;
+    const left = paneFit() ? PICTURE_LEFT : props.panelHidden ? 0 : PICTURE_LEFT;
+    const vcx = left + (W - left) / 2;
+    const tx2 = sx - px * W * scale2;
+    const ty2 = sy - py * H * scale2;
+    const cx2 = (vcx - tx2) / (W * scale2);
+    const cy2 = (H / 2 - ty2) / (H * scale2);
+    setViewport(z, [cx2, cy2]);
+  };
+
+  const beginPinch = () => {
+    const pts = [...previewPtrs.values()];
+    if (pts.length < 2) return;
+    const [a, b] = pts;
+    const dist = Math.max(12, Math.hypot(b.sx - a.sx, b.sy - a.sy));
+    const midX = (a.sx + b.sx) / 2;
+    const midY = (a.sy + b.sy) / 2;
+    const curZoom = props.previewZoom ?? 1;
+    const cur = previewTransformMetrics(
+      curZoom,
+      props.previewPan ?? [0.5, 0.5],
+      paneFit(),
+      bottomStripActive(),
+      Boolean(props.panelHidden),
+    );
+    pinchStart = {
+      dist,
+      zoom: curZoom,
+      photoX: Math.max(0, Math.min(1, (midX - cur.tx) / (W * cur.scale))),
+      photoY: Math.max(0, Math.min(1, (midY - cur.ty) / (H * cur.scale))),
+    };
+    dragKind = 'pinch';
+    pointerMoved = true;
+    setPreviewInteracting(true);
+  };
+
+  const previewGestureEnabled = () =>
+    Boolean(props.onPreviewViewport || s().compare) &&
+    !s().fullCurve &&
+    !s().keyboard &&
+    !s().pad &&
+    !s().picker &&
+    !s().wbShift.open &&
+    !s().qr &&
+    !s().control &&
+    !s().switchModal &&
+    !s().reflectModal;
+
+  const formatZoomPill = (z: number) => {
+    const r = Math.round(z * 10) / 10;
+    return Number.isInteger(r) ? String(r) : r.toFixed(1);
+  };
+
   return (
     <div
       class="absolute inset-0"
@@ -1327,10 +1432,157 @@ export function UnifiedEditor(props: {
           crop={s().mode === 'raw' ? s().crop : 0}
           rawFrame={currentRaw()}
           previewZoom={props.previewZoom}
+          previewPan={props.previewPan}
+          interacting={previewInteracting()}
           paneFit={paneFit()}
           paneShiftUp={bottomStripActive()}
+          panelHidden={props.panelHidden}
           compare={compareTarget()}
         />
+
+        {/* Interactive touch/mouse zoom, pan & A|B split surface over the photo preview */}
+        <Show when={previewGestureEnabled()}>
+          <div
+            data-preview-surface
+            class="absolute inset-y-0 touch-none"
+            style={{
+              left: `${previewAreaLeft()}px`,
+              right: '0',
+              cursor:
+                (props.previewZoom ?? 1) > 1
+                  ? previewInteracting()
+                    ? 'grabbing'
+                    : 'grab'
+                  : s().compare
+                    ? 'ew-resize'
+                    : 'zoom-in',
+            }}
+            onPointerDown={(e) => {
+              const pt = toPreviewScreenXY(e, e.currentTarget);
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              previewPtrs.set(e.pointerId, pt);
+              if (previewPtrs.size >= 2 && props.onPreviewViewport) {
+                beginPinch();
+                return;
+              }
+              pointerMoved = false;
+              const c = s().compare;
+              if (c && Math.abs(pt.sx - c.split) <= 26) {
+                dragKind = 'split';
+                setPreviewInteracting(true);
+                return;
+              }
+              if ((props.previewZoom ?? 1) > 1 && props.onPreviewViewport) {
+                const cur = previewTransformMetrics(
+                  props.previewZoom ?? 1,
+                  props.previewPan ?? [0.5, 0.5],
+                  paneFit(),
+                  bottomStripActive(),
+                  Boolean(props.panelHidden),
+                );
+                dragKind = 'pan';
+                panStart = { sx: pt.sx, sy: pt.sy, pan: [cur.cx, cur.cy], scale: cur.scale };
+                setPreviewInteracting(true);
+                return;
+              }
+              if (c) {
+                dragKind = 'split';
+                setPreviewInteracting(true);
+              } else {
+                dragKind = 'none';
+              }
+            }}
+            onPointerMove={(e) => {
+              if (!previewPtrs.has(e.pointerId)) return;
+              const pt = toPreviewScreenXY(e, e.currentTarget);
+              previewPtrs.set(e.pointerId, pt);
+              if (dragKind === 'pinch' && previewPtrs.size >= 2 && pinchStart) {
+                const [a, b] = [...previewPtrs.values()];
+                const curDist = Math.max(12, Math.hypot(b.sx - a.sx, b.sy - a.sy));
+                const midX = (a.sx + b.sx) / 2;
+                const midY = (a.sy + b.sy) / 2;
+                const nextZoom = Math.max(1, Math.min(6, pinchStart.zoom * (curDist / pinchStart.dist)));
+                if (nextZoom <= 1.02) {
+                  setViewport(1, [0.5, 0.5]);
+                } else {
+                  const scale2 = paneFit() ? 0.5 * nextZoom : nextZoom;
+                  const left = paneFit() ? PICTURE_LEFT : props.panelHidden ? 0 : PICTURE_LEFT;
+                  const vcx = left + (W - left) / 2;
+                  const tx2 = midX - pinchStart.photoX * W * scale2;
+                  const ty2 = midY - pinchStart.photoY * H * scale2;
+                  setViewport(nextZoom, [(vcx - tx2) / (W * scale2), (H / 2 - ty2) / (H * scale2)]);
+                }
+                return;
+              }
+              if (dragKind === 'split') {
+                const c = s().compare;
+                if (!c) return;
+                pointerMoved = true;
+                const minX = previewAreaLeft() + 20;
+                update({
+                  ...s(),
+                  compare: {
+                    ...c,
+                    split: Math.round(Math.max(minX, Math.min(W - 20, pt.sx))),
+                  },
+                });
+                return;
+              }
+              if (dragKind === 'pan' && panStart) {
+                const dx = pt.sx - panStart.sx;
+                const dy = pt.sy - panStart.sy;
+                if (Math.hypot(dx, dy) > 4) pointerMoved = true;
+                setViewport(props.previewZoom ?? 1, [
+                  panStart.pan[0] - dx / (W * panStart.scale),
+                  panStart.pan[1] - dy / (H * panStart.scale),
+                ]);
+              }
+            }}
+            onPointerUp={(e) => {
+              const pt = toPreviewScreenXY(e, e.currentTarget);
+              previewPtrs.delete(e.pointerId);
+              if (previewPtrs.size >= 2) {
+                beginPinch();
+                return;
+              }
+              const wasSimpleTap = !pointerMoved && dragKind !== 'pinch' && dragKind !== 'split';
+              dragKind = 'none';
+              panStart = null;
+              pinchStart = null;
+              setPreviewInteracting(false);
+              if (wasSimpleTap && props.onPreviewViewport) {
+                const now = performance.now();
+                if (
+                  lastPreviewTap &&
+                  now - lastPreviewTap.t < 320 &&
+                  Math.hypot(pt.sx - lastPreviewTap.sx, pt.sy - lastPreviewTap.sy) < 34
+                ) {
+                  lastPreviewTap = null;
+                  if ((props.previewZoom ?? 1) > 1.05) setViewport(1, [0.5, 0.5]);
+                  else zoomAtPoint(2.5, pt.sx, pt.sy);
+                } else {
+                  lastPreviewTap = { t: now, sx: pt.sx, sy: pt.sy };
+                }
+              }
+            }}
+            onPointerCancel={(e) => {
+              previewPtrs.delete(e.pointerId);
+              if (previewPtrs.size === 0) {
+                dragKind = 'none';
+                panStart = null;
+                pinchStart = null;
+                setPreviewInteracting(false);
+              }
+            }}
+            onWheel={(e) => {
+              if (!props.onPreviewViewport) return;
+              e.preventDefault();
+              const pt = toPreviewScreenXY(e, e.currentTarget);
+              const factor = Math.exp(-e.deltaY * 0.0025);
+              zoomAtPoint((props.previewZoom ?? 1) * factor, pt.sx, pt.sy);
+            }}
+          />
+        </Show>
 
         {/* Compare A | B split divider & pills */}
         <Show when={s().compare}>
@@ -1344,24 +1596,6 @@ export function UnifiedEditor(props: {
             const bSameAsA = () => c().b === 'opened' && !dirtyRecipe() && !dirtyFilm();
             return (
               <>
-                <div
-                  class="absolute inset-y-0 touch-none"
-                  style={{ left: `${PICTURE_LEFT}px`, right: '0' }}
-                  onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-                  onPointerMove={(e) => {
-                    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                    const box = e.currentTarget.getBoundingClientRect();
-                    const x =
-                      PICTURE_LEFT + ((e.clientX - box.left) / box.width) * (W - PICTURE_LEFT);
-                    update({
-                      ...s(),
-                      compare: {
-                        ...c(),
-                        split: Math.round(Math.max(PICTURE_LEFT + 20, Math.min(W - 20, x))),
-                      },
-                    });
-                  }}
-                />
                 <div
                   class="pointer-events-none absolute w-[2.5px] -translate-x-1/2 bg-white"
                   style={{
@@ -2369,13 +2603,20 @@ export function UnifiedEditor(props: {
             class="pb-ed-fade-in absolute right-[10px] flex items-center gap-[6px]"
             style={{ top: `${topHudY()}px` }}
           >
-            <Show when={(props.previewZoom ?? 1) > 1}>
-              <span class="pb-ed-pill">×{props.previewZoom}</span>
+            <Show when={!s().compare && (props.previewZoom ?? 1) > 1}>
+              <button
+                type="button"
+                class="pb-ed-pill pb-ed-pill-btn"
+                title="Reset zoom"
+                onClick={() => setViewport(1, [0.5, 0.5])}
+              >
+                ×{formatZoomPill(props.previewZoom ?? 1)} ↺
+              </button>
             </Show>
-            <Show when={s().filmOnly}>
+            <Show when={!s().compare && s().filmOnly}>
               <span class="pb-ed-pill pb-ed-pill-accent">FILM ONLY</span>
             </Show>
-            <Show when={props.panelHidden}>
+            <Show when={!s().compare && props.panelHidden}>
               <button
                 type="button"
                 class="pb-ed-pill pb-ed-pill-btn"
@@ -2395,6 +2636,16 @@ export function UnifiedEditor(props: {
             </Show>
           </div>
           <div class="pb-ed-fade-in absolute right-[10px] bottom-[10px] flex items-center gap-[6px]">
+            <Show when={s().compare && (props.previewZoom ?? 1) > 1}>
+              <button
+                type="button"
+                class="pb-ed-pill pb-ed-pill-btn"
+                title="Reset zoom"
+                onClick={() => setViewport(1, [0.5, 0.5])}
+              >
+                ×{formatZoomPill(props.previewZoom ?? 1)} ↺
+              </button>
+            </Show>
             <Show when={s().compare}>
               <button
                 type="button"

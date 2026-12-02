@@ -18,6 +18,7 @@ import {
   editorFilmSim,
   editorHints,
   exitPromptOptions,
+  formatPreviewZoom,
   requestEditorExit,
   summarizeDevelopedRecipe,
   titleCaseRecipe,
@@ -546,7 +547,10 @@ export function PlaybackDemo() {
         return;
       }
       if (res.aux.previewZoom !== latestAux.previewZoom) {
-        flashEditorToast(res.aux.previewZoom > 1 ? `PREVIEW ZOOM ×${res.aux.previewZoom}` : 'PREVIEW FIT', 1400);
+        flashEditorToast(
+          res.aux.previewZoom > 1 ? `PREVIEW ZOOM ×${formatPreviewZoom(res.aux.previewZoom)}` : 'PREVIEW FIT',
+          1400,
+        );
       }
       setEditorSync(res.state, res.aux);
       if (res.syncedSlot) {
@@ -1083,6 +1087,16 @@ export function PlaybackDemo() {
                       stepped={editorStepped()}
                       panelHidden={editorAux().panelHidden}
                       previewZoom={editorAux().previewZoom}
+                      previewPan={editorAux().previewPan}
+                      onPreviewViewport={(zoom, pan) => {
+                        const nextAux: EditorAuxState = {
+                          ...latestAux,
+                          previewZoom: zoom,
+                          previewPan: pan,
+                        };
+                        setEditorSync(latestEditor, nextAux);
+                        setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
+                      }}
                       onTogglePanel={() => {
                         const nextAux = { ...latestAux, panelHidden: !latestAux.panelHidden };
                         setEditorSync(latestEditor, nextAux);

@@ -312,15 +312,22 @@ export interface ExitPromptOption {
 
 export interface EditorAuxState {
   panelHidden: boolean;
-  previewZoom: 1 | 2 | 4;
+  previewZoom: number;
+  previewPan: [number, number];
   exitPrompt: { focus: number } | null;
 }
 
 export const DEFAULT_EDITOR_AUX: EditorAuxState = {
   panelHidden: false,
   previewZoom: 1,
+  previewPan: [0.5, 0.5],
   exitPrompt: null,
 };
+
+export function formatPreviewZoom(z: number): string {
+  const rounded = Math.round(z * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
 
 export interface EditorDispatchResult {
   state: UnifiedState;
@@ -441,8 +448,15 @@ export function dispatchEditorKey(
 
   // Rear push: cycle preview zoom 1x -> 2x -> 4x -> 1x (outside typing/modals)
   if (k === 'rp' && !s.keyboard && !s.pad && !s.qr && !s.control) {
-    const nextZoom: 1 | 2 | 4 = aux.previewZoom === 1 ? 2 : aux.previewZoom === 2 ? 4 : 1;
-    return { state: s, aux: { ...aux, previewZoom: nextZoom } };
+    const nextZoom = aux.previewZoom < 1.9 ? 2 : aux.previewZoom < 3.9 ? 4 : 1;
+    return {
+      state: s,
+      aux: {
+        ...aux,
+        previewZoom: nextZoom,
+        previewPan: nextZoom <= 1 ? [0.5, 0.5] : aux.previewPan,
+      },
+    };
   }
 
   // AF-L: toggle A|B Split Compare (matching Playback's Compare button!)
@@ -588,7 +602,7 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
     return {
       disp: 'Show panel',
       ael: 'Show panel',
-      rp: aux.previewZoom > 1 ? `Zoom ${aux.previewZoom}×` : 'Zoom 2×',
+      rp: aux.previewZoom > 1 ? `Zoom ${formatPreviewZoom(aux.previewZoom)}×` : 'Zoom 2×',
       q: qExitLabel,
       afl: s.compare ? 'Exit A|B' : 'A|B compare',
     };
@@ -617,7 +631,7 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
       ok: 'Enter section',
       disp: isEditorUnsaved(s) ? 'Save / Exit' : 'Back to Playback',
       rd: 'Section',
-      rp: aux.previewZoom > 1 ? `Zoom ${aux.previewZoom}×` : 'Zoom 2×',
+      rp: aux.previewZoom > 1 ? `Zoom ${formatPreviewZoom(aux.previewZoom)}×` : 'Zoom 2×',
       fd: frontLabel,
       q: qExitLabel,
       fn: fnLabel,
