@@ -1013,10 +1013,14 @@ impl ImageInput {
             let exposure_frame =
                 !gated && self.wiring.sensor.as_ref().is_some_and(|s| s.global_reset());
             let latched = self.frame(cx)?;
-            // X-E2S cards 49, 62 and 63: a restarted comparator fired at its
-            // point after the next source selection (0.2 ms after it at line
-            // 0), never in the free-running frames between.
-            if !self.gate_start_edges() {
+            // X-E2S cards 49, 62 and 63: with 0xfff1038c reading 0x10200, a
+            // restarted comparator fired at its point after the next source
+            // selection (0.2 ms after it at line 0), never in the free-running
+            // frames between. Card 64: with it reading 0x10201 (bit 0, phase
+            // 0's gate), comparators started during the still's exposure
+            // frame fired at their point in the next frame (1.58 ms after its
+            // irq 41, at line 49).
+            if !self.gate_start_edges() || self.clock_gates()[0] {
                 self.arm_comparators(old)?;
             }
             if latched && self.uses_sensor_clock() {
