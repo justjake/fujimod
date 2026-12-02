@@ -971,6 +971,8 @@ export function UnifiedEditor(props: {
   onExit?: () => void;
   onCreateJpeg?: (frame: RawFrame) => void;
   onCreateBatch?: (frames: RawFrame[], label: string) => void;
+  onSelectVersion?: (index: number) => void;
+  onNewVersion?: () => void;
 }) {
   const s = () => props.s;
   const update = (next: UnifiedState) => props.set(next);
@@ -1083,12 +1085,21 @@ export function UnifiedEditor(props: {
   const dirtyFilm = () => isFilmDirty(s());
   const dirtyRecipe = () => isRecipeDirty(s());
 
+  const activeVersionObj = () =>
+    s().versioned && s().versions?.length
+      ? s().versions![Math.max(0, Math.min(s().versions!.length - 1, s().activeVersion ?? 0))]
+      : undefined;
+
   const compareTarget = ():
     | { film: Film; recipe: UnifiedState['recipe']; split: number }
     | undefined => {
     const c = s().compare;
     if (!c) return undefined;
     if (c.b === 'opened') {
+      if (s().versioned && s().versions?.[0]) {
+        const asShot = s().versions![0];
+        return { film: asShot.film, recipe: asShot.recipe, split: c.split };
+      }
       const savedEntry = s().films.find((f) => f.id === s().savedFilmId) ?? activeFilm();
       return { film: savedEntry.film, recipe: s().savedRecipe, split: c.split };
     }
@@ -1205,11 +1216,13 @@ export function UnifiedEditor(props: {
             ? 'REFLECT'
             : f.item === 'create'
               ? 'CREATE'
-              : f.item === 'createAll'
-                ? 'CREATE ALL'
-                : f.item === 'createPicked'
-                  ? 'CREATE PICKED'
-                  : undefined;
+              : f.item === 'newVersion'
+                ? 'NEW VERSION'
+                : f.item === 'createAll'
+                  ? 'APPLY ALL'
+                  : f.item === 'createPicked'
+                    ? 'APPLY PICKED'
+                    : undefined;
       case 'film-tiles':
         return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
       case 'recipe':
@@ -1261,7 +1274,9 @@ export function UnifiedEditor(props: {
     const f = s().focus;
     return f.kind === 'rail' && f.id === id;
   };
-  const isRawFocused = (item: 'strip' | 'reflect' | 'create' | 'createAll' | 'createPicked' | number) => {
+  const isRawFocused = (
+    item: 'strip' | 'reflect' | 'create' | 'createAll' | 'createPicked' | 'newVersion' | number,
+  ) => {
     const f = s().focus;
     return f.kind === 'raw' && f.item === item;
   };
@@ -1599,8 +1614,16 @@ export function UnifiedEditor(props: {
             const dividerHeight = () => (fitBox() ? 240 : H);
             const handleTop = () => (fitBox() ? paneTopY() + 120 - 19 : 220);
             const bLabel = () =>
-              c().b === 'opened' ? 'SAVED' : BASES[c().b as number].name;
-            const bSameAsA = () => c().b === 'opened' && !dirtyRecipe() && !dirtyFilm();
+              c().b === 'opened'
+                ? s().versioned
+                  ? 'AS SHOT'
+                  : 'SAVED'
+                : BASES[c().b as number].name;
+            const bSameAsA = () =>
+              c().b === 'opened' &&
+              (s().versioned ? (s().activeVersion ?? 0) === 0 : !dirtyRecipe() && !dirtyFilm());
+            const aLabel = () =>
+              activeVersionObj() ? activeVersionObj()!.label : s().slot || s().recipeName;
             return (
               <>
                 <div
@@ -1635,7 +1658,7 @@ export function UnifiedEditor(props: {
                   >
                     <span class="pb-ed-pill">
                       <span class="pb-ed-badge">A</span>
-                      {s().slot || s().recipeName}
+                      {aLabel()}
                     </span>
                   </Show>
                 </div>
@@ -1676,7 +1699,7 @@ export function UnifiedEditor(props: {
                       }
                     >
                       <span class="pb-ed-badge">B</span>
-                      {bSameAsA() ? 'SAVED (SAME)' : bLabel()}
+                      {bSameAsA() ? `${bLabel()} (SAME)` : bLabel()}
                       <span class="opacity-65">↕</span>
                     </button>
                   </Show>
@@ -1813,18 +1836,19 @@ export function UnifiedEditor(props: {
               <section ref={(el) => (sectionRefs.raw = el)} class="pt-[5px] pb-[6px]">
                 <SectionHeading
                   icon="raw"
-                  title="RAW CONVERSION"
+                  title={s().versioned ? 'VERSIONS & RAW' : 'RAW CONVERSION'}
                   collapsed={s().collapsed.raw}
                   focused={isHeadingFocused('raw')}
                   onToggle={() => toggleSection('raw')}
                   accessory={
                     <Show when={s().collapsed.raw}>
                       <span
-                        class="text-[13px] leading-none font-medium tracking-[0.03em] tabular-nums"
+                        class="shrink-0 text-[13px] leading-none font-medium tracking-[0.03em] whitespace-nowrap tabular-nums"
                         style={{ color: 'rgb(255 255 255 / 0.65)' }}
                       >
-                        {activeRawFrame(s()).name.replace(/\.RAF$/i, '')}
-                        {rawList().length > 1 ? ` · ${s().crop}/${rawList().length}` : ''}
+                        {rawList().length > 1
+                          ? `${activeVersionObj() && (s().activeVersion ?? 0) > 0 ? `${activeVersionObj()!.label} · ` : ''}${s().crop}/${rawList().length}`
+                          : `${activeRawFrame(s()).name.replace(/\.RAF$/i, '')}${activeVersionObj() && (s().activeVersion ?? 0) > 0 ? ` · ${activeVersionObj()!.label}` : ''}`}
                       </span>
                     </Show>
                   }
@@ -1888,22 +1912,33 @@ export function UnifiedEditor(props: {
                           )
                         }
                       />
-                      <MenuTile
-                        value={s().created === s().crop ? 'CREATED' : 'CREATE JPEG'}
-                        focused={isRawFocused('create')}
-                        accent={s().created === s().crop && !isRawFocused('create')}
-                        run={() => {
-                          update({
-                            ...s(),
-                            created: s().crop,
-                            focus: { kind: 'raw', item: 'create' },
-                          });
-                          props.onCreateJpeg?.(activeRawFrame(s()));
-                        }}
-                      />
+                      <Show
+                        when={s().versioned}
+                        fallback={
+                          <MenuTile
+                            value={s().created === s().crop ? 'CREATED' : 'CREATE JPEG'}
+                            focused={isRawFocused('create')}
+                            accent={s().created === s().crop && !isRawFocused('create')}
+                            run={() => {
+                              update({
+                                ...s(),
+                                created: s().crop,
+                                focus: { kind: 'raw', item: 'create' },
+                              });
+                              props.onCreateJpeg?.(activeRawFrame(s()));
+                            }}
+                          />
+                        }
+                      >
+                        <MenuTile
+                          value="NEW VERSION"
+                          focused={isRawFocused('newVersion')}
+                          run={() => props.onNewVersion?.()}
+                        />
+                      </Show>
                       <Show when={rawList().length > 1 && showPickedBatch()}>
                         <MenuTile
-                          value={`PICKED (${pickedRaws().length})`}
+                          value={`${s().versioned ? 'APPLY ' : ''}PICKED (${pickedRaws().length})`}
                           focused={isRawFocused('createPicked')}
                           run={() => {
                             const frames = pickedRaws();
@@ -1922,8 +1957,12 @@ export function UnifiedEditor(props: {
                           wide={!showPickedBatch()}
                           value={
                             s().createdAll
-                              ? `CREATED ALL ${rawList().length}`
-                              : `CREATE ALL (${rawList().length})`
+                              ? s().versioned
+                                ? `APPLIED ALL ${rawList().length}`
+                                : `CREATED ALL ${rawList().length}`
+                              : s().versioned
+                                ? `APPLY ALL (${rawList().length})`
+                                : `CREATE ALL (${rawList().length})`
                           }
                           focused={isRawFocused('createAll')}
                           accent={Boolean(s().createdAll) && !isRawFocused('createAll')}
@@ -2680,6 +2719,47 @@ export function UnifiedEditor(props: {
               </button>
             </Show>
           </div>
+          {/* Non-destructive version bar (bottom-left of preview pane in versioned mode) */}
+          <Show when={s().versioned && s().versions?.length && !s().compare}>
+            <div
+              class="pb-ed-fade-in pb-ed-verbar absolute bottom-[10px] flex items-center gap-[4px]"
+              style={{ left: `${hideColumn() ? 10 : PICTURE_LEFT + 10}px` }}
+            >
+              <For
+                each={(s().versions ?? []).map((v, idx) => ({ v, idx })).filter(({ idx }, _, arr) => {
+                  if (arr.length <= 4) return true;
+                  const act = s().activeVersion ?? 0;
+                  return idx === 0 || idx === act || idx >= arr.length - 2;
+                })}
+              >
+                {({ v, idx }) => {
+                  const isAct = () => (s().activeVersion ?? 0) === idx;
+                  return (
+                    <button
+                      type="button"
+                      class={`pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip${isAct() ? ' pb-ed-pill-accent' : ''}`}
+                      onClick={() => props.onSelectVersion?.(idx)}
+                    >
+                      <Show when={isAct() && idx > 0}>
+                        <span class="pb-ed-saved-dot" />
+                      </Show>
+                      {v.label}
+                    </button>
+                  );
+                }}
+              </For>
+              <Show when={(s().activeVersion ?? 0) > 0 || (s().versions?.length ?? 0) > 1}>
+                <button
+                  type="button"
+                  class="pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip"
+                  title="Freeze current version and start a new version from these settings"
+                  onClick={() => props.onNewVersion?.()}
+                >
+                  + NEW
+                </button>
+              </Show>
+            </div>
+          </Show>
           <div class="pb-ed-fade-in absolute right-[10px] bottom-[10px] flex items-center gap-[6px]">
             <Show when={s().compare && (props.previewZoom ?? 1) > 1}>
               <button
@@ -2700,7 +2780,7 @@ export function UnifiedEditor(props: {
                 EXIT A|B
               </button>
             </Show>
-            <Show when={s().mode === 'raw' && props.onCreateJpeg}>
+            <Show when={s().mode === 'raw' && !s().versioned && props.onCreateJpeg}>
               <button
                 type="button"
                 class={`pb-ed-pill pb-ed-pill-btn${s().created === s().crop && !s().createdAll ? ' pb-ed-pill-accent' : ''}`}
@@ -2723,8 +2803,8 @@ export function UnifiedEditor(props: {
             >
               <button
                 type="button"
-                class="pb-ed-pill pb-ed-pill-btn"
-                title="Develop all picked frames in this group with the current look"
+                class="pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip"
+                title="Apply current look to all picked frames in this group"
                 onClick={() => {
                   const frames = pickedRaws();
                   update({ ...s(), created: s().crop, createdAll: true });
@@ -2737,15 +2817,15 @@ export function UnifiedEditor(props: {
             <Show when={s().mode === 'raw' && rawList().length > 1 && props.onCreateBatch}>
               <button
                 type="button"
-                class={`pb-ed-pill pb-ed-pill-btn${s().createdAll ? ' pb-ed-pill-accent' : ''}`}
-                title="Develop every frame in this group with the current look"
+                class={`pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip${s().createdAll ? ' pb-ed-pill-accent' : ''}`}
+                title="Apply current look to every frame in this group"
                 onClick={() => {
                   const frames = rawList();
                   update({ ...s(), created: s().crop, createdAll: true });
                   props.onCreateBatch?.(frames, 'ALL');
                 }}
               >
-                {s().createdAll ? `✓ ALL ${rawList().length} SAVED` : `ALL (${rawList().length})`}
+                {s().createdAll ? `✓ ALL ${rawList().length}` : `ALL (${rawList().length})`}
               </button>
             </Show>
           </div>

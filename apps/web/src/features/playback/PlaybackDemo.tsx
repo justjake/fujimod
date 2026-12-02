@@ -19,10 +19,14 @@ import {
   editorFilmSim,
   editorHints,
   exitPromptOptions,
+  forkNewVersion,
   formatPreviewZoom,
   requestEditorExit,
+  selectVersion,
   summarizeDevelopedRecipe,
+  syncVersionAfterEdit,
   titleCaseRecipe,
+  toPhotoEditVersions,
   type EditorAuxState,
   type ExitPromptAction,
 } from './editor-bridge';
@@ -34,6 +38,7 @@ import {
   type CustomSlot,
   type GridHeadsMode,
   type GridSpacing,
+  type GroupEditMode,
   type HintSlotId,
   type HistOverlayMode,
   type HudStyleMode,
@@ -97,6 +102,11 @@ const HUD_OPTIONS: readonly { readonly v: HudStyleMode; readonly label: string }
 const HIST_OVERLAY_OPTIONS: readonly { readonly v: HistOverlayMode; readonly label: string }[] = [
   { v: 'combined', label: 'Combined RGB' },
   { v: 'channels', label: 'Individual Y/R/G/B' },
+];
+
+const GROUP_EDIT_OPTIONS: readonly { readonly v: GroupEditMode; readonly label: string }[] = [
+  { v: 'inplace', label: 'In-place (versions in editor)' },
+  { v: 'promote', label: 'Promote to gallery' },
 ];
 
 const SIZE_OPTIONS: readonly { readonly v: ScreenSizeMode; readonly label: string }[] = [
@@ -269,8 +279,61 @@ export function PlaybackDemo() {
     syncTourProgress(prevCombined, combined);
   };
 
+  const flushVersionOnExit = (ed: UnifiedState) => {
+    if (!ed.versioned || !ed.versionDirty || !ed.versions?.length) return;
+    const frame = activeRawFrame(ed);
+    const sourcePhoto =
+      editorSourcePhotos.find((p) => p.no === frame.photoNo) ??
+      editorSourcePhotos[Math.max(0, ed.crop - 1)] ??
+      engine.st.photo;
+    if (!sourcePhoto) return;
+    const activeIdx = Math.max(0, Math.min(ed.versions.length - 1, ed.activeVersion ?? 0));
+    const versions = toPhotoEditVersions(ed.versions, sourcePhoto.versions);
+    const recipeName = titleCaseRecipe(ed.recipeName);
+    const film = editorFilmSim(ed);
+    const summary = summarizeDevelopedRecipe(ed);
+    const slot = ed.slot;
+
+    if (activeIdx === 0) {
+      engine.applyPhotoVersion(sourcePhoto, {
+        versions,
+        activeVersion: 0,
+        recipeName,
+        film,
+        slot,
+        summary,
+      });
+      return;
+    }
+
+    // Persist version metadata synchronously (instant badge, instant re-open, zero race),
+    // then drop in the rendered 720x480 JPEG silently as soon as the canvas pass completes.
+    const saved = engine.applyPhotoVersion(sourcePhoto, {
+      versions,
+      activeVersion: activeIdx,
+      recipeName,
+      film,
+      slot,
+      summary,
+    });
+    void developFrameToDataUrl(ed.film, ed.recipe, ed.filmOnly, ed.crop, frame).then((dataUrl) => {
+      engine.applyPhotoVersion(saved ?? sourcePhoto, {
+        versions,
+        activeVersion: activeIdx,
+        dataUrl,
+        recipeName,
+        film,
+        slot,
+        summary,
+        silent: true,
+      });
+    });
+  };
+
   const closeEditor = () => {
-    if (!latestEditor) return;
+    const ed = latestEditor;
+    if (!ed) return;
+    flushVersionOnExit(ed);
     const prevCombined = snap();
     setEditorToast(null);
     const nextAux: EditorAuxState = { ...DEFAULT_EDITOR_AUX };
@@ -370,7 +433,7 @@ export function PlaybackDemo() {
     const film = editorFilmSim(ed);
     const summary = summarizeDevelopedRecipe(ed);
     const slot = ed.slot;
-    flashEditorToast(`DEVELOPING ${frames.length} ${label === 'PICKED' ? 'PICKED ' : ''}FRAMES…`, 1800);
+    flashEditorToast(`APPLYING LOOK TO ${frames.length} ${label === 'PICKED' ? 'PICKED ' : ''}FRAMES…`, 1800);
     void (async () => {
       let count = 0;
       for (let i = 0; i < frames.length; i++) {
@@ -380,20 +443,62 @@ export function PlaybackDemo() {
           editorSourcePhotos[i] ??
           engine.st.photo;
         const dataUrl = await developFrameToDataUrl(ed.film, ed.recipe, ed.filmOnly, i + 1, frame);
-        engine.addDevelopedPhoto(sourcePhoto, {
-          dataUrl,
-          recipeName,
-          film,
-          slot,
-          summary,
-          select: i === 0,
-        });
+        if (ed.versioned && sourcePhoto) {
+          const baseVers = toPhotoEditVersions(
+            frame.versions ?? ed.versions ?? [],
+            sourcePhoto.versions,
+          );
+          const nextNum =
+            baseVers.reduce((m, v) => {
+              const hit = /^V(\d+)$/i.exec(v.label);
+              return hit ? Math.max(m, Number(hit[1])) : m;
+            }, 0) + 1;
+          const activeIdx =
+            (frame.activeVersion ?? 0) > 0 && (frame.activeVersion ?? 0) < baseVers.length
+              ? (frame.activeVersion as number)
+              : baseVers.length;
+          const nextVer = {
+            id: activeIdx < baseVers.length ? baseVers[activeIdx].id : `v${nextNum}`,
+            label: activeIdx < baseVers.length ? baseVers[activeIdx].label : `V${nextNum}`,
+            filmId: ed.filmId,
+            film: ed.film,
+            recipeName: ed.recipeName,
+            slot: ed.slot,
+            recipe: { ...ed.recipe },
+            filmOnly: ed.filmOnly,
+            developedUrl: dataUrl,
+            summary,
+          };
+          const updatedVers =
+            activeIdx < baseVers.length
+              ? baseVers.map((v, k) => (k === activeIdx ? nextVer : v))
+              : [...baseVers, nextVer];
+          engine.applyPhotoVersion(sourcePhoto, {
+            versions: updatedVers,
+            activeVersion: activeIdx,
+            dataUrl,
+            recipeName,
+            film,
+            slot,
+            summary,
+            silent: true,
+          });
+        } else {
+          engine.addDevelopedPhoto(sourcePhoto, {
+            dataUrl,
+            recipeName,
+            film,
+            slot,
+            summary,
+            select: i === 0,
+          });
+        }
         count++;
       }
       const tag = label === 'PICKED' ? 'PICKED ' : '';
       flashEditorToast(
-        `CREATED ${count} ${tag}JPEG${count === 1 ? '' : 'S'} · ADDED TO GROUP`,
-        2600,
+        `APPLIED TO ${count} ${tag}FRAME${count === 1 ? '' : 'S'}`,
+        2400,
       );
     })();
   };
@@ -402,14 +507,17 @@ export function PlaybackDemo() {
     const prevEd = latestEditor;
     const prevCombined = snap();
     let normalized = nextEd;
-    if (
-      prevEd &&
-      (nextEd.recipe !== prevEd.recipe ||
-        nextEd.film !== prevEd.film ||
-        nextEd.filmId !== prevEd.filmId) &&
-      nextEd.created === prevEd.created
-    ) {
-      normalized = { ...nextEd, created: 0, createdAll: false };
+    if (prevEd) {
+      if (normalized.versioned) {
+        normalized = syncVersionAfterEdit(prevEd, normalized);
+      } else if (
+        (nextEd.recipe !== prevEd.recipe ||
+          nextEd.film !== prevEd.film ||
+          nextEd.filmId !== prevEd.filmId) &&
+        nextEd.created === prevEd.created
+      ) {
+        normalized = { ...nextEd, created: 0, createdAll: false };
+      }
     }
     setEditorSync(normalized);
     const isCustomSlot = (val: string): val is CustomSlot =>
@@ -467,6 +575,9 @@ export function PlaybackDemo() {
       if (params.get('histmode') === 'channels') {
         engine.OPT.histOverlayMode = 'channels';
       }
+      if (params.get('editmode') === 'promote') {
+        engine.OPT.groupEditMode = 'promote';
+      }
       const qEditor = params.get('editor');
       if (qEditor === '1' || qEditor === 'raw' || qEditor === 'live') {
         const p = engine.st.photo;
@@ -494,6 +605,12 @@ export function PlaybackDemo() {
             focus: { kind: 'film-curve' },
             scrollTo: 'film',
           };
+        }
+        if (params.get('v1') === '1' && initEd.versioned) {
+          initEd = syncVersionAfterEdit(initEd, {
+            ...initEd,
+            recipe: { ...initEd.recipe, highlight: Math.max(0, (initEd.recipe.highlight ?? 4) - 2) },
+          });
         }
         latestEditor = initEd;
         setEditorState(initEd);
@@ -839,10 +956,7 @@ export function PlaybackDemo() {
         key(1500, 'afl', 'Press AF-L again to close A|B compare.');
         key(1200, 'ael', 'Press AE-L to hide the panel and inspect the full 720×480 photo…');
         key(1800, 'ael', '…and AE-L again to bring the panel back.');
-        key(1100, 'q', 'Press Q (or PLAY) to return — unsaved edits prompt to export, save, or discard.');
-        key(1500, 'down');
-        key(450, 'down');
-        key(700, 'ok', 'Discarding demo tweaks and returning cleanly to Playback.');
+        key(1100, 'q', 'Press Q (or PLAY) to return — edits auto-save seamlessly as V1 (no popup).');
         scrollBackHome(800);
         break;
       case 'recipe':
@@ -1157,6 +1271,23 @@ export function PlaybackDemo() {
                       onExit={requestExitEditor}
                       onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
                       onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
+                      onSelectVersion={(idx) => {
+                        const nextEd = selectVersion(ed(), idx);
+                        const lbl = nextEd.versions?.[idx]?.label ?? 'AS SHOT';
+                        setEditorSync(nextEd);
+                        setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
+                        flashEditorToast(`VERSION · ${lbl}`, 1400);
+                      }}
+                      onNewVersion={() => {
+                        const prevLbl =
+                          ed().versions?.[ed().activeVersion ?? 0]?.label ?? 'AS SHOT';
+                        const nextEd = forkNewVersion(ed());
+                        const nextLbl =
+                          nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'V2';
+                        setEditorSync(nextEd);
+                        setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
+                        flashEditorToast(`NEW ${nextLbl} · FROM ${prevLbl}`, 1800);
+                      }}
                     />
                     <Show when={editorAux().exitPrompt}>
                       {(prompt) => {
@@ -1520,6 +1651,23 @@ export function PlaybackDemo() {
                     type="button"
                     aria-pressed={snap().options.histOverlayMode === item.v ? 'true' : 'false'}
                     onClick={(e) => blurAnd(e, () => engine.setOption('histOverlayMode', item.v))}
+                  >
+                    {item.label}
+                  </button>
+                )}
+              </For>
+            </span>
+          </div>
+
+          <div class="opt-row">
+            <span class="lbl">Edited photos</span>
+            <span class="seg">
+              <For each={GROUP_EDIT_OPTIONS}>
+                {(item) => (
+                  <button
+                    type="button"
+                    aria-pressed={snap().options.groupEditMode === item.v ? 'true' : 'false'}
+                    onClick={(e) => blurAnd(e, () => engine.setOption('groupEditMode', item.v))}
                   >
                     {item.label}
                   </button>
