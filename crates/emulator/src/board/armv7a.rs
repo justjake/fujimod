@@ -307,10 +307,8 @@ impl Board {
             return Err("ARMv7-A reset wiring must be configured once before execution".into());
         }
         self.cpu(core)?.set_armv7a_affinity(config.mpidr)?;
-        self.cpu(core)?.set_armv7a_configuration_base(
-            config.configuration_base,
-            config.cycles_per_tick,
-        )?;
+        self.cpu(core)?
+            .set_armv7a_native_cbar(config.configuration_base, config.cycles_per_tick)?;
         self.cpu(core)?
             .set_armv7a_owner_exclusives(state.execution_policy == ExecutionPolicy::Exact)?;
         // Cortex-A7 exclusive reservation granule: 16 words.

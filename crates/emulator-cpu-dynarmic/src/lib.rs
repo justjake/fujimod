@@ -3501,7 +3501,7 @@ impl Core {
         word: u32,
         cpsr: u32,
         context: &BoardExclusive,
-    ) -> Result<(), String> {
+    ) -> Result<Option<armv7a::DataAbort>, String> {
         if word == armv7a::CLREX {
             let active = {
                 let mut monitors = context
@@ -3512,7 +3512,7 @@ impl Core {
                 monitors.active()
             };
             self.shared.apply_exclusive_stores(active);
-            return Ok(());
+            return Ok(None);
         }
         if cpsr & 0x200 != 0 {
             return Err("big-endian ARMv7-A exclusives are unsupported".into());
@@ -3568,7 +3568,7 @@ impl Core {
                     }
                 }
                 self.shared.apply_exclusive_stores(active);
-                return Ok(());
+                return Ok(None);
             } else {
                 let mut value = u64::from(unsafe { ffi::dynarmic_get_reg(self.inst, rt) });
                 if size == 8 {
@@ -3605,11 +3605,18 @@ impl Core {
                     ffi::dynarmic_set_reg(self.inst, rd, u32::from(!success));
                 }
                 self.shared.apply_exclusive_stores(active);
-                return Ok(());
+                return Ok(None);
             }
         }
-        armv7a::execute_exclusive(self, word, cpsr, context.owner, &context.monitors)?;
-        self.shared.refresh_exclusive_stores()
+        // Everything else (translation, permissions, device memory) goes
+        // through the shared path, which reports a data abort to the caller.
+        match armv7a::execute_exclusive(self, word, cpsr, context.owner, &context.monitors)? {
+            armv7a::ExclusiveExecution::Completed => {
+                self.shared.refresh_exclusive_stores()?;
+                Ok(None)
+            }
+            armv7a::ExclusiveExecution::DataAbort(fault) => Ok(Some(fault)),
+        }
     }
 }
 
@@ -3713,7 +3720,7 @@ impl Cpu for Core {
         Ok(())
     }
 
-    fn set_armv7a_configuration_base(&self, cbar: u32, cycles_per_tick: u64) -> Result<(), String> {
+    fn set_armv7a_native_cbar(&self, cbar: u32, cycles_per_tick: u64) -> Result<(), String> {
         unsafe { ffi::dynarmic_set_cp15(self.inst, 4, 15, 0, 0, cbar) };
         let mut pmu = self.local_pmu.get();
         pmu.cycles_per_tick = cycles_per_tick;
@@ -4628,7 +4635,10 @@ impl Cpu for Core {
                 && let Some(context) = self.shared.exclusive.borrow().clone()
             {
                 if word >> 28 == 15 || arm::condition_passes(word >> 28, cpsr) {
-                    self.execute_exclusive_fast(word, cpsr, &context)?;
+                    if let Some(fault) = self.execute_exclusive_fast(word, cpsr, &context)? {
+                        self.enter_exclusive_abort(pc, fault)?;
+                        return Ok(Exit::Stopped);
+                    }
                 }
                 unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
                 self.last_progress.set(self.last_progress.get() + 1);

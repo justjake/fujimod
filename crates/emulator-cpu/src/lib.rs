@@ -1208,7 +1208,10 @@ pub trait Cpu {
     fn set_armv7a_affinity(&self, _mpidr: u32) -> Result<(), String> {
         Ok(())
     }
-    fn set_armv7a_configuration_base(&self, _cbar: u32, _cycles_per_tick: u64) -> Result<(), String> {
+    /// Write the configuration base into the engine's own CP15 CBAR and set
+    /// the guest clock rate of its local PMU cycle counter, for windows that
+    /// run without the board owning those reads.
+    fn set_armv7a_native_cbar(&self, _cbar: u32, _cycles_per_tick: u64) -> Result<(), String> {
         Ok(())
     }
     /// Exit before every ARM-state LDREX/STREX (all widths) and CLREX, so the
