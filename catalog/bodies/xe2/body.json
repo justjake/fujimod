@@ -2171,7 +2171,7 @@
           "kind": "statistics",
           "clock": {
             "kind": "fixed",
-            "ticks": 400000
+            "ticks": 12000
           },
           "ack_ticks": 2,
           "stop_ticks": 2,
