@@ -289,7 +289,7 @@ export function MenuOverView(props: {
   };
   const tapScope = (index: number) => {
     const scope = props.over.menu.scope;
-    if (scope && index !== scope.index) props.send(index < scope.index ? 'front-' : 'front+');
+    if (scope && index !== scope.index) props.send('fn');
   };
   return (
     <Show

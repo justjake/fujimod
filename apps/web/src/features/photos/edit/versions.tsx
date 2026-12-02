@@ -208,8 +208,19 @@ export function versionSheet(
       ],
     }),
   });
-  /* As wide as THIS FRAME, which it scopes with. */
-  return { ...sheet, width: 440 };
+  /* As wide as THIS FRAME, which it scopes with; Fn, which turned the
+     frame's tools to the version, turns them back. */
+  return {
+    ...sheet,
+    width: 440,
+    key: (key) => {
+      if (key === 'fn' && scope) {
+        screens.pop();
+        return true;
+      }
+      return sheet.key(key);
+    },
+  };
 }
 
 export function versionsScreen(o: VersionsOptions): Screen {

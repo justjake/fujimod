@@ -92,6 +92,41 @@ test('MENU/OK enters a burst, then opens the playback menu; DISP/BACK leaves the
   expect(e.st.lib.tab).toBe(4);
 });
 
+test('DISP/BACK on the photo opens the drawer on its stars; OK lowers it', () => {
+  const e = make();
+  const p = e.live().find((x) => x.type !== 'movie' && !x.group);
+  if (!p) throw new Error('the sample shots hold no single photo');
+  e.st.photo = p;
+  p.rating = 0;
+  e.press('back');
+  expect(e.st.view).toBe('qpage');
+  expect(e.st.qRate).toBe(true);
+  e.press('up');
+  e.press('up');
+  e.press('right');
+  e.press('down');
+  expect(p.rating).toBe(2);
+  e.press('ok');
+  expect(e.st.view).toBe('single');
+  expect(e.st.photo).toBe(p);
+});
+
+test('the front dial changes the picture, also with the drawer up', () => {
+  const e = make();
+  const first = e.st.photo;
+  e.press('fr');
+  const second = e.st.photo;
+  expect(second).not.toBe(first);
+  e.press('fl');
+  expect(e.st.photo).toBe(first);
+  e.press('down');
+  e.press('down');
+  expect(e.st.view).toBe('qpage');
+  e.press('fr');
+  expect(e.st.view).toBe('qpage');
+  expect(e.st.photo).toBe(second);
+});
+
 test('Q opens the editor on the frame', () => {
   const e = make();
   const edited: string[] = [];

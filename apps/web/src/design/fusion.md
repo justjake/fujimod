@@ -156,18 +156,17 @@ version, and the unsaved one while there is an edit in progress.
 - **Rating and pick belong to the shot**, shared by its versions.
 - **The library shows a shot's newest saved version**, with a version count.
   Fn chooses another as the cover, as it chooses a group's key frame.
-- **Single view:** the front dial steps through the shot's versions in place;
-  the title names the version (100-0378 · V3 OF 8). The pad and rear dial
-  still move between frames.
+- **Single view** shows the cover; the title names the version
+  (100-0378 · V3 OF 8). VERSIONS in THIS FRAME shows the others.
 - **The versions view** is the stack view, titled with the shot. Q on a
   version: edit from this version, make it the cover, compare, show its
   recipe, erase it.
 - **In a burst** the levels never nest on screen: the library shows the
   burst as one stack, the burst's stack view shows its frames (each with its
-  cover version and version count), and single view on a frame steps its
-  versions with the front dial.
-- **Scope** is VERSION, FRAME or GROUP, and every action names it. Erasing a
-  frame asks about its saved versions, keeping them by default.
+  cover version and version count), and VERSIONS on a frame shows its
+  versions.
+- **Scope** is VERSION, FRAME or GROUP, and every action names it. Fn turns
+  the drawer between them. Erasing a frame asks about its saved versions, keeping them by default.
 - **RECENT EDITS**, a place beside ALL and PICKS, lists every saved version
   across all shots and bursts, by when it was edited, newest first.
 
@@ -214,11 +213,15 @@ them.
   RATING, PROTECT, REJECT, EDIT, VERSIONS, RESIZE, RECIPE, SEND). ◀▶ move
   along them and OK uses one; PICK, REJECT and PROTECT show when they are
   on, and RATING shows its stars. OK on RATING swaps the tools for five
-  stars set with ◀▶. ▲ or DISP/BACK lowers the drawer.
+  stars set with ◀▶ or ▲▼; OK or DISP/BACK puts them away. Otherwise ▲ or
+  DISP/BACK lowers the drawer. The drawer stays up while the front dial or
+  control ring changes the picture.
 - **MENU/OK pushes into what is focused:** on a burst it enters the burst's
   frames; on a movie it opens THIS CLIP; otherwise it opens the playback
   menu. **DISP/BACK pops out** one level: the info pages, a burst, the clean
-  photo, zoom and menus.
+  photo, zoom and menus. On the photo itself it opens the drawer on
+  RATING's stars, as stock DISP/BACK rates; OK or DISP/BACK lowers it again.
+- **The front dial and control ring change the picture**, as on stock.
 - **Q edits**, as stock Q opens RAW CONVERSION: it opens the editor on the
   frame. A movie's edits are in THIS CLIP.
 - **The zoom control is one axis of scale.** Zooming out steps the

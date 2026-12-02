@@ -167,7 +167,7 @@ test('an edit is kept as it changes; SAVE keeps a version and stays; BACK loses 
   }
 });
 
-test('single view steps versions with the front dial; VERSIONS shows them; erase asks about them', () => {
+test('single view shows the cover; VERSIONS shows them; erase asks about them', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
@@ -184,11 +184,6 @@ test('single view steps versions with the front dial; VERSIONS shows them; erase
 
     /* Single view shows the cover, the newest saved version. */
     expect(playback()).toContain('100-0378 · V1 OF 3');
-    press(',');
-    expect(playback()).toContain('100-0378 · AS SHOT OF 3');
-    press('.');
-    press('.');
-    expect(playback()).toContain('100-0378 · V2 OF 3');
 
     /* The actions below the photo: VERSIONS opens the shot's versions,
        the cover in focus. */
@@ -251,7 +246,7 @@ test('RECENT EDITS, beside ALL and PICKS, lists saved versions and opens one', (
   }
 });
 
-test('the frame actions scope VERSION, FRAME; the front dial turns between them', () => {
+test('the frame actions scope VERSION, FRAME; Fn turns between them', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
@@ -273,14 +268,14 @@ test('the frame actions scope VERSION, FRAME; the front dial turns between them'
     press('ArrowDown');
     expect(titles()).toEqual(['THIS FRAME']);
     expect(scope()).toContain('VERSION');
-    press(',');
+    press('f');
     expect(titles().at(-1)).toBe('THIS VERSION');
     expect(host.textContent).toContain('MAKE COVER');
-    press('.');
+    press('f');
     expect(titles()).toEqual(['THIS FRAME']);
 
     /* An action on the version closes both sheets. */
-    press(',');
+    press('f');
     [...host.querySelectorAll<HTMLElement>('.k-sheet .k-row')]
       .find((el) => el.querySelector('.k-row-label')?.textContent === 'EDIT FROM THIS VERSION')
       ?.click();

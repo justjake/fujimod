@@ -327,6 +327,9 @@ export interface PlaybackState {
   qGroup: PhotoGroup | null;
   /** The drawer's RATING is open: ◀▶ set the stars. */
   qRate: boolean;
+  /** DISP/BACK opened the drawer only to rate: putting the stars away
+   * lowers it. */
+  qRateOnly: boolean;
   pick: PickerState | null;
   slot: SlotPickState | null;
   menu: number;

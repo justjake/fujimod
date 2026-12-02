@@ -402,6 +402,7 @@ export class PlaybackEngine {
       qFrom: null,
       qGroup: null,
       qRate: false,
+      qRateOnly: false,
       pick: null,
       slot: null,
       menu: 0,
@@ -1795,6 +1796,36 @@ export class PlaybackEngine {
     this.st.qScroll = 0;
     this.st.qFrom = from;
     this.st.qRate = false;
+    this.st.qRateOnly = false;
+  }
+
+  /** DISP/BACK on the photo: the drawer, open on RATING's stars, as stock
+   * DISP/BACK rates. */
+  private openRating(): void {
+    const p = this.st.photo;
+    if (!p) return;
+    this.openFrameMenu('single');
+    this.st.q = Math.max(
+      0,
+      this.qRows(p).findIndex((r) => r.a === 'rate'),
+    );
+    this.st.qRate = true;
+    this.st.qRateOnly = true;
+  }
+
+  /** Shows the next (1) or previous (-1) picture: within the open burst's
+   * frames, otherwise in the library's order. */
+  private stepFrame(d: 1 | -1): void {
+    const p = this.st.photo;
+    if (!p) return;
+    if (this.st.inGroup) {
+      const fr = this.gFrames(this.st.inGroup);
+      this.st.photo = fr[(fr.indexOf(p) + d + fr.length) % fr.length];
+      return;
+    }
+    const list = this.navList();
+    const idx = this.itemIndexOf(p, list);
+    this.st.photo = this.itemPhoto(list[(idx + d + list.length) % list.length]);
   }
 
   /** A tap on one of the drawer's stars. */
@@ -2867,8 +2898,6 @@ export class PlaybackEngine {
       return;
     }
     const isMovie = p.type === 'movie';
-    const list = this.navList();
-    const idx = this.itemIndexOf(p, list);
     const g = p.group && this.gOn(p.group) ? p.group : null;
 
     const m = this.st.movie;
@@ -2921,35 +2950,13 @@ export class PlaybackEngine {
       return;
     }
 
-    if (k === 'left' || k === 'right') {
+    /* ◀▶ and, as on stock, the front dial or control ring show the next
+       picture: within a burst's frames while they are open. */
+    if (k === 'left' || k === 'right' || k === 'fl' || k === 'fr') {
       this.stopMovie();
       m.t = 0;
       m.speed = 0;
-      m.started = false;
-      const d = k === 'right' ? 1 : -1;
-      if (this.st.inGroup) {
-        const fr = this.gFrames(this.st.inGroup);
-        this.st.photo = fr[(fr.indexOf(p) + d + fr.length) % fr.length];
-      } else {
-        this.st.photo = this.itemPhoto(list[(idx + d + list.length) % list.length]);
-      }
-      return;
-    }
-    if ((k === 'fl' || k === 'fr') && this.versionList(p).length > 1) {
-      const n = this.versionList(p).length;
-      this.shownVersion.set(p, (this.shownVersionOf(p) + (k === 'fr' ? 1 : -1) + n) % n);
-      return;
-    }
-    if (k === 'fl' || k === 'fr') {
-      this.stopMovie();
-      this.st.inGroup = null;
-      const ms = this.S.order === 'TOP' ? [...this.M].reverse() : this.M;
-      const si = ms.findIndex((s) => s.photos.includes(p));
-      const ns = ms[(si + (k === 'fr' ? 1 : -1) + ms.length) % ms.length];
-      if (!ns || !ns.items.length) return;
-      const target = this.S.order === 'TOP' ? ns.items.at(-1) : ns.items[0];
-      if (target) this.st.photo = this.itemPhoto(target);
-      this.toast(sessionHead(ns));
+      this.stepFrame(k === 'right' || k === 'fr' ? 1 : -1);
       return;
     }
     /* ▲▼ walk one stack of levels, top to bottom: the info pages, a
@@ -2995,6 +3002,7 @@ export class PlaybackEngine {
       if (this.st.disp === 2) this.st.disp = 0;
       else if (this.st.inGroup) this.st.inGroup = null;
       else if (this.st.disp === 1) this.st.disp = 0;
+      else this.openRating();
       return;
     }
     if (k === 'rl') {
@@ -3453,7 +3461,8 @@ export class PlaybackEngine {
       return;
     }
     const frameTarget = a.frame ?? (a.from === 'single' && this.st.inGroup ? this.st.photo : null);
-    if (this.OPT.qStack === 'drawer' && frameTarget && (k === 'fl' || k === 'fr')) {
+    /* Fn turns the tools back to the frame. */
+    if (this.OPT.qStack === 'drawer' && frameTarget && k === 'fn') {
       this.st.photo = frameTarget;
       this.st.q = 0;
       this.st.qScroll = 0;
@@ -3624,13 +3633,24 @@ export class PlaybackEngine {
       this.st.qFrom = null;
       this.st.qGroup = null;
       this.st.qRate = false;
+      this.st.qRateOnly = false;
     };
-    /* RATING open in the drawer: ◀▶ set the stars; OK, ▲ or BACK put
-       them away. */
+    /* RATING open in the drawer: ◀▶ or ▲▼ set the stars, as stock's
+       rating does; OK or BACK put them away, and lower the drawer when
+       DISP/BACK opened it to rate. */
     if (this.st.qRate) {
-      if (k === 'left' || k === 'right')
-        p.rating = Math.max(0, Math.min(5, p.rating + (k === 'right' ? 1 : -1)));
-      else if (k === 'ok' || k === 'up' || k === 'back') this.st.qRate = false;
+      if (k === 'left' || k === 'right' || k === 'up' || k === 'down')
+        p.rating = Math.max(0, Math.min(5, p.rating + (k === 'right' || k === 'up' ? 1 : -1)));
+      else if (k === 'ok' || k === 'back') {
+        if (this.st.qRateOnly) close();
+        else this.st.qRate = false;
+      }
+      return;
+    }
+    /* The front dial or control ring shows the next picture with the
+       drawer still up, so a shoot is sorted by turning and pressing. */
+    if (k === 'fl' || k === 'fr') {
+      if (from === 'single') this.stepFrame(k === 'fr' ? 1 : -1);
       return;
     }
     /* The drawer at the bottom of single view's stack: ◀▶ move along its
@@ -3648,11 +3668,13 @@ export class PlaybackEngine {
       this.OPT.qStack === 'drawer'
         ? (this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
         : null;
-    if (this.hasVersionScope(p) && (k === 'fl' || (k === 'fr' && !grp))) {
+    /* Fn, the one alternate, turns what the tools act on: the shown
+       version or the whole burst instead of the frame. */
+    if (k === 'fn' && this.hasVersionScope(p)) {
       this.onVersionScope?.(p, this.shownVersionOf(p));
       return;
     }
-    if (grp && (k === 'fl' || k === 'fr')) {
+    if (k === 'fn' && grp) {
       this.openActions(grp, from, p);
       this.st.qFrom = null;
       this.st.qGroup = null;
@@ -3896,7 +3918,7 @@ export class PlaybackEngine {
             disp: 'Photo',
             rd: 'Library / zoom',
             rp: '100%',
-            fd: p && this.versionList(p).length > 1 ? 'Version' : 'Session',
+            fd: 'Next',
             q: 'Edit',
             fn: this.st.inGroup
               ? 'Key frame'
@@ -3914,10 +3936,10 @@ export class PlaybackEngine {
           lr: this.st.inGroup ? 'Group frame' : 'Next',
           ud,
           ok,
-          disp: this.st.inGroup ? 'Close burst' : this.st.disp === 1 ? 'Photo' : '',
+          disp: this.st.inGroup ? 'Close burst' : this.st.disp === 1 ? 'Photo' : 'Rating',
           rd: 'Library / zoom',
           rp: '100%',
-          fd: p && this.versionList(p).length > 1 ? 'Version' : 'Session',
+          fd: 'Next',
           q: 'Edit',
           fn: this.st.inGroup
             ? 'Key frame'
@@ -4081,12 +4103,13 @@ export class PlaybackEngine {
             ? (this.st.qGroup ??
               (this.st.qFrom !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
             : null;
-        if (this.st.qRate) return { lr: 'Stars', ok: 'Done', disp: 'Done' };
+        if (this.st.qRate) return { lr: 'Stars', ud: 'Stars', ok: 'Done', disp: 'Done' };
         return {
           lr: 'Choose',
           ud: 'Close',
           ok: 'Do',
-          fd: grp ? 'Frame / Group' : '',
+          fd: this.st.qFrom === 'single' ? 'Next' : '',
+          fn: this.st.photo && this.hasVersionScope(this.st.photo) ? 'Version' : grp ? 'Group' : '',
         };
       }
       case 'slotpick':
