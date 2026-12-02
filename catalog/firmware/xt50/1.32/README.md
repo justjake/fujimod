@@ -195,8 +195,19 @@ or completed shutdown. A later wait in `saclac` at `0x32e5850` needs event bit
 `0x1000`; its request goes through the `subjdc` task, which is waiting for bit
 `0x2` at `0x345536c`. The completion block at `0xffd28000` has finished one
 request, but its pulsed interrupt is not retained by the level-configured GIC
-INTID 220. This is the next hardware-handshake investigation. Exported flash
-still matches the earlier stalled setup image.
+INTID 220. Exported flash still matches the earlier stalled setup image.
+
+An isolated caller-manifest experiment holds that completion interrupt high
+until a write to the block's reset word (`+0`). The driver programs GIC 220
+as level-sensitive, unregisters it in its initialization callback
+(`0x14b022c`), and resets the block through `0x14b0514`. The experiment lets
+`subjdc` pass its initialization wait and produces 269 block completions in
+22 seconds. A later `aiproc` wait for bit `0x1` remains, with return addresses
+`0x31606f8` and `0x658130c`; shutdown and flash persistence still do not
+complete. The reset/acknowledgement law is an unverified hardware hypothesis,
+so this override is not part of the default profile. Next work is to establish
+that handshake and the neural-processing completion path, then repeat menu,
+capture, and shutdown/cold-restart checks.
 
 The earlier stalled runs also investigated persistence. Flash was exported
 through eight 16 MiB
