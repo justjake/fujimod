@@ -5287,7 +5287,7 @@ class PhysicalControlsVariant0(TypedDict, total=False):
 type PictureLayout = Literal["abgr8888-straight"]
 
 
-type PixelFormat = Literal["bgra8888"]
+type PixelFormat = Literal["abgr8888"]
 
 
 class PlacedImage(TypedDict, total=False):

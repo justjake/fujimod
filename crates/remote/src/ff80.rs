@@ -148,7 +148,7 @@ impl<S: BorrowMut<Session>> Backend for Ff80Backend<S> {
                 u64::from(memory.word(scanout.pointer_address).await?) & scanout.address_mask;
             let size = (scanout.height as usize - 1) * scanout.stride_bytes as usize
                 + scanout.width as usize * 4;
-            let raw = memory
+            let mut raw = memory
                 .bytes(before | facts.firmware.uncached_alias, size)
                 .await?;
             let after =
@@ -159,6 +159,14 @@ impl<S: BorrowMut<Session>> Backend for Ff80Backend<S> {
                 ));
             }
             reads.extend(memory.reads);
+            match scanout.pixel_format {
+                // Alpha, blue, green, red to blue, green, red, alpha.
+                fujimod_catalog_remote::PixelFormat::Abgr8888 => {
+                    for pixel in raw.as_chunks_mut::<4>().0 {
+                        pixel.rotate_left(1);
+                    }
+                }
+            }
             Ok(Capture {
                 frame: fujimod_recording::Frame::bgra(
                     scanout.width,
