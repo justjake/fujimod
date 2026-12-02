@@ -121,8 +121,8 @@ The verified update decodes into the declared mappings and all section hashes
 match. Catalog and catalog-resolution tests pass (83 tests), as do the Unicorn
 backend tests (374 tests). The macOS build fix was exercised with
 `hw.cachelinesize` denied by the host sandbox and a clean pinned Unicorn tree.
-The TypeScript policy check could not resolve its configurations because this
-checkout has no installed `node_modules/typescript`; no TypeScript source changed.
+The TypeScript source policy check passes with the locked workspace dependencies
+installed; no TypeScript source changed.
 
 Strict Hypervisor execution reaches the unmodified application, releases the
 M4, and executes the companion's peripheral initialization and idle loop.
