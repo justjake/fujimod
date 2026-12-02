@@ -706,6 +706,13 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     assert_eq!(h.irqs, [(1, 41)]);
     advance(&mut d, &mut h, 13);
     assert_eq!(h.irqs.iter().filter(|&&irq| irq == (1, 41)).count(), 2);
+    // X-E2S card 64: a selection without bit 16 (0x1) starts no frame.
+    let (mut d, mut h, _, _) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    write(&mut d, &mut h, 0xfff1038c, 0);
+    h.irqs.clear();
+    write(&mut d, &mut h, 0xfff1038c, 1);
+    assert!(h.irqs.is_empty());
     // A mode that acquires sync starts no frame when the gate turns on.
     let (_, h, _, _) = input(vec![]);
     assert!(h.irqs.is_empty());
