@@ -291,10 +291,7 @@ pub fn build_with_spi_inputs(
         factory_options = factory_options.with_parallel_windows(ticks)?;
         #[cfg(not(target_os = "emscripten"))]
         {
-            factory_options = factory_options.with_overlapping_settlement(
-                std::env::var_os("FUJIMOD_XP4_OVERLAP_SETTLEMENT").as_deref()
-                    != Some(std::ffi::OsStr::new("0")),
-            );
+            factory_options = factory_options.with_overlapping_settlement(true);
         }
     }
     let mut board = graph.build(
