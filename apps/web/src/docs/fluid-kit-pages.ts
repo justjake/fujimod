@@ -163,7 +163,7 @@ Assign \`FOCAL_GLASS_EFFECTS\` to disable all four effects, or zero to restore a
         id: 'colors',
         title: 'Colors',
         content: `
-Set \`.dark\` on the pane to choose the palette. For a tint, set \`.variants.tint = 1\` and supply a \`Clay_Color\` in \`.variants.tint_color\`. Set \`.label_color\` on \`FOCAL_FLUID_GLASS_LABEL\` when a custom fill needs a different text color.
+Set \`.dark\` on the pane to choose the palette. Tinted panes (\`.variants.tint = 1\`) use the blue from \`Focal_FluidGlassVariants_defaults()\` and white text in either palette. Set \`.variants.tint_color\` to choose another fill. Set \`.label_color\` on \`FOCAL_FLUID_GLASS_LABEL\` when a custom fill needs a different text color.
 
 For independent fill, shading, and rim colors, resolve a material and pass it to the pane. This warm-glass example keeps the fill opacity calculated for the selected palette.
 
@@ -185,7 +185,7 @@ FOCAL_FLUID_GLASS("warm", .width = 176, .height = 48,
         id: 'theming',
         title: 'Theming',
         content:
-          'Use `FOCAL_THEME(theme)` to scope the theme to a component tree. Set `dark` on its glass panes and groups to choose their palette. Glass label text uses the material contrast color unless `label_color` is supplied. Call `Focal_Material_setGlassQuality` on the theme’s material. The value ranges from 0 to 1 and defaults to 1. Lower quality uses fewer blur samples and shading bands. Motion, geometry, and the effect switches are independent of this setting.',
+          'Use `FOCAL_THEME(theme)` to scope the theme to a component tree. Set `dark` on its glass panes and groups to choose their palette. Untinted labels use black in the light palette and white in the dark palette. Call `Focal_Material_setGlassQuality` on the theme’s material. The value ranges from 0 to 1 and defaults to 1. Lower quality uses fewer blur samples and shading bands. Motion, geometry, and the effect switches are independent of this setting.',
       },
       {
         id: 'tailwind',
