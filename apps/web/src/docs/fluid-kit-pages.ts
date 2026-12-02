@@ -144,7 +144,16 @@ FOCAL_FLUID_GLASS("select", .width = 176, .height = 48, .radius = 16,
 }
 \`\`\`
 
-To disable an effect across a theme, set its bit in \`theme.material.disabled_glass_effects\`. The bits are \`FOCAL_GLASS_TRANSLUCENCY\`, \`FOCAL_GLASS_GLINT\`, \`FOCAL_GLASS_VOLUME\`, and \`FOCAL_GLASS_BACKDROP\`. Clear a bit to enable that effect again. Assign \`FOCAL_GLASS_EFFECTS\` to disable all four, or zero to restore the default with all four enabled.
+The theme mask controls translucency (\`FOCAL_GLASS_TRANSLUCENCY\`), glint (\`FOCAL_GLASS_GLINT\`), volume shading (\`FOCAL_GLASS_VOLUME\`), and backdrop blur (\`FOCAL_GLASS_BACKDROP\`). For example, a blur switch can update one bit while preserving the other effects.
+
+\`\`\`c
+if (blur_enabled)
+    theme.material.disabled_glass_effects &= ~FOCAL_GLASS_BACKDROP;
+else
+    theme.material.disabled_glass_effects |= FOCAL_GLASS_BACKDROP;
+\`\`\`
+
+Assign \`FOCAL_GLASS_EFFECTS\` to disable all four effects, or zero to restore all four. Apply the theme to the component tree with \`FOCAL_THEME(&theme)\`.
 `,
       },
       {
