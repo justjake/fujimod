@@ -31,19 +31,19 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
         <rect x="4.5" y="10" width="21" height="18.5" rx="3" {...stroke()} />
         <path d="M18.6 15.6a4.4 4.4 0 1 0 0 6.3" {...stroke()} />
       </Show>
-      {/* FILM SIMULATION: a frame of 35 mm film, its sprocket holes above
-          and below. */}
+      {/* FILM SIMULATION: a 35 mm cartridge, solid, its leader drawn out
+          with the sprocket holes cut through it. */}
       <Show when={props.id === 'film'}>
-        <rect x="3.5" y="6.5" width="27" height="21" rx="2.5" {...stroke()} />
-        <rect x="8.5" y="13.8" width="17" height="6.4" rx="1" {...stroke()} stroke-width="2" />
         <path
-          d="M7.5 9h2.5v2.2h-2.5zM13 9h2.5v2.2h-2.5zM18.5 9h2.5v2.2h-2.5zM24 9h2.5v2.2h-2.5zM7.5 22.8h2.5v2.2h-2.5zM13 22.8h2.5v2.2h-2.5zM18.5 22.8h2.5v2.2h-2.5zM24 22.8h2.5v2.2h-2.5z"
           fill={props.color}
+          fill-rule="evenodd"
+          d="M8.4 7.6h5.1v1.8H8.4zM4.4 9.4H17.1v1.9h-1.3v12.5h1.3v2.1H4.4v-2.1h1v-12.5h-1zM15.8 11.3H29.1L30.2 12.3V17.1Q30.2 17.9 29.2 18.4L27.7 19.5Q26.6 19.9 26.6 21.1V22.6Q26.6 23.3 25.6 23.8H15.8zM19.3 12.6h2.3v1.8h-2.3zM22.8 12.6h2.3v1.8h-2.3zM26.2 12.6h2.3v1.8h-2.3zM19.3 20.7h2.3v1.8h-2.3zM22.8 20.7h2.3v1.8h-2.3z"
         />
       </Show>
+      {/* TONE CURVE: an S-curve in its box. */}
       <Show when={props.id === 'curve'}>
         <rect x="5" y="5" width="24" height="24" rx="3" {...stroke()} stroke-opacity="0.5" />
-        <path d="M7 27C14 26 13 9 27 7" {...stroke()} />
+        <path d="M7.5 26.5C14.5 26.5 11.5 17 17 17S19.5 7.5 26.5 7.5" {...stroke()} />
       </Show>
       <Show when={props.id === 'chroma'}>
         <circle cx="17" cy="17" r="10.5" {...stroke()} />
