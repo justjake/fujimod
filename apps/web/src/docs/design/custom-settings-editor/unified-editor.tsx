@@ -184,6 +184,8 @@ function SectionHeading(props: {
   onToggle: () => void;
   /** Beside the arrow: a status. */
   accessory?: JSX.Element;
+  /** A line above, between this closed section and the closed one before it. */
+  divided?: boolean;
 }) {
   /* The whole heading is the control: a tap anywhere on it, or OK while it holds the focus,
      opens or closes its section, so the whole heading takes the highlight. An open section's
@@ -194,7 +196,7 @@ function SectionHeading(props: {
       type="button"
       aria-expanded={props.collapsed ? 'false' : 'true'}
       data-focused={props.focused ? '' : undefined}
-      class="flex h-[26px] items-center text-left"
+      class="relative flex h-[26px] items-center text-left"
       style={{
         width: BLEED_WIDTH,
         'margin-inline': BLEED,
@@ -204,6 +206,13 @@ function SectionHeading(props: {
       }}
       onClick={() => props.onToggle()}
     >
+      {/* Midway between the two headings: each section pads 4px. */}
+      <Show when={props.divided}>
+        <span
+          class="pointer-events-none absolute inset-x-0 top-[-5px] h-[1px]"
+          style={{ 'box-shadow': 'var(--m-divider)' }}
+        />
+      </Show>
       <span class="flex shrink-0 items-center justify-center" style={{ width: `${ICON_COL}px` }}>
         <RailIcon id={props.icon} color={`rgb(255 255 255 / ${ink() - 0.08})`} size={17} />
       </span>
@@ -928,6 +937,20 @@ export function UnifiedEditor(props: {
       ...s(),
       collapsed: { ...s().collapsed, [sec]: !s().collapsed[sec] },
     });
+  };
+  /** The sections shown, in order. */
+  const sections = (): TopSection[] => [
+    ...(s().mode === 'raw' ? (['raw'] as const) : []),
+    ...(s().mode === 'raw' && s().frame ? (['crop'] as const) : []),
+    'recipe',
+    'film',
+    ...SETTING_GROUPS,
+  ];
+  /** A closed section right after another closed one: a line between their headings. */
+  const divided = (sec: TopSection) => {
+    const list = sections();
+    const before = list[list.indexOf(sec) - 1];
+    return before !== undefined && s().collapsed[sec] && s().collapsed[before];
   };
 
   /* While a list is open the screen shows the choice under its cursor, applied: the
@@ -1672,6 +1695,7 @@ export function UnifiedEditor(props: {
                   icon="crop"
                   title="CROP"
                   collapsed={s().collapsed.crop}
+                  divided={divided('crop')}
                   focused={isHeadingFocused('crop')}
                   onToggle={() => toggleSection('crop')}
                 />
@@ -1706,6 +1730,7 @@ export function UnifiedEditor(props: {
                 icon="recipe"
                 title="CUSTOM SETTINGS"
                 collapsed={s().collapsed.recipe}
+                divided={divided('recipe')}
                 focused={isHeadingFocused('recipe')}
                 onToggle={() => toggleSection('recipe')}
                 accessory={
@@ -1816,6 +1841,7 @@ export function UnifiedEditor(props: {
                 icon="film"
                 title="FILM SIMULATION"
                 collapsed={s().collapsed.film}
+                divided={divided('film')}
                 focused={isHeadingFocused('film')}
                 onToggle={() => toggleSection('film')}
                 accessory={
@@ -2247,6 +2273,7 @@ export function UnifiedEditor(props: {
                     icon={group}
                     title={SETTING_GROUP_TITLES[group]}
                     collapsed={s().collapsed[group]}
+                    divided={divided(group)}
                     focused={isHeadingFocused(group)}
                     onToggle={() => toggleSection(group)}
                   />
