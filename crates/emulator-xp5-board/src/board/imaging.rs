@@ -469,7 +469,10 @@ pub fn register_all(
         if w.base != 0xff976000 || w.size != 0x1000 {
             return Err("invalid PAF window".into());
         }
-        let device = paf::Paf::default();
+        let device = match w.options.get("completion_us") {
+            None => paf::Paf::default(),
+            Some(_) => paf::Paf::default().with_completion(ticks(&w.options, "completion_us")?)?,
+        };
         let device = if retain_words(&w.options)? {
             device.with_retained_words()
         } else {
