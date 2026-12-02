@@ -171,8 +171,12 @@ pub struct CountingDial {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuadratureOutputs {
-    Gpio { pins: [Pin; 2] },
-    Adc { channels: [u8; 2] },
+    Gpio {
+        pins: [Pin; 2],
+    },
+    Adc {
+        channels: [u8; 2],
+    },
     /// One ADC channel read as an analog wheel: each detent moves its level by
     /// `detent` counts inside `low..high`, wrapping at the ends.
     Wheel {
@@ -569,7 +573,11 @@ impl Options {
                     if channel >= ADC_CHANNELS || !channels.insert(channel) {
                         return Err("wheel ADC channel is invalid or already driven".into());
                     }
-                    if detent == 0 || low >= high || (high - low) % detent != 0 || (high - low) / detent < 2 {
+                    if detent == 0
+                        || low >= high
+                        || (high - low) % detent != 0
+                        || (high - low) / detent < 2
+                    {
                         return Err("wheel needs a span of at least two whole detents".into());
                     }
                 }

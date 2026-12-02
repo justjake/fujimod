@@ -106,11 +106,12 @@ impl Encoder {
                     return Err("wheel encoder has no GPIO pads or counter".into());
                 }
                 samples.get(*channel)?;
-                if *detent == 0 || low >= high || (high - low) % detent != 0 || (high - low) / detent < 2
+                if *detent == 0
+                    || low >= high
+                    || (high - low) % detent != 0
+                    || (high - low) / detent < 2
                 {
-                    return Err(
-                        "wheel encoder needs a span of at least two whole detents".into(),
-                    );
+                    return Err("wheel encoder needs a span of at least two whole detents".into());
                 }
             }
             _ => return Err("encoder output configuration differs from its wiring".into()),
@@ -140,7 +141,7 @@ impl Encoder {
             } => (high - low) / detent / 2,
             _ => 0,
         };
-        let mut encoder = Self {
+        let encoder = Self {
             options,
             wiring,
             input,
