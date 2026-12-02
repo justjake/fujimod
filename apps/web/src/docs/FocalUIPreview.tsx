@@ -54,7 +54,6 @@ export function FocalPreviewFrame(props: {
   preview: FocalPreview;
   title: string;
   onFrame?: (element: HTMLIFrameElement) => void;
-  onLoad?: () => void;
 }) {
   let frame!: HTMLIFrameElement;
   onSettled(() => recoverPreviewContext(frame));
@@ -73,7 +72,6 @@ export function FocalPreviewFrame(props: {
         width={props.preview.width}
         height={props.preview.height}
         loading="lazy"
-        onLoad={() => props.onLoad?.()}
       />
     </div>
   );
@@ -97,44 +95,33 @@ export default function FocalUIPreview(props: {
   };
   const [showControls, setShowControls] = createSignal(false);
   let frame: HTMLIFrameElement | undefined;
-  const sendSpeed = (speed: 1 | 0.25 | 0.1) => {
-    frame?.contentWindow?.postMessage(
-      { type: 'focal-preview-speed', speed },
-      window.location.origin,
-    );
-  };
-  const sendCurrentSpeed = () => {
-    const speed = props.speed;
-    if (speed !== undefined) sendSpeed(speed);
-  };
-  const sendCurrentBackdrop = () => {
-    const backdrop = props.backdrop;
-    const theme = props.theme;
-    if (backdrop === undefined || theme === undefined) return;
-    frame?.contentWindow?.postMessage(
-      { type: 'focal-preview-backdrop', backdrop, theme },
-      window.location.origin,
-    );
-  };
-  const sendCurrentSettings = () => {
-    sendCurrentSpeed();
-    sendCurrentBackdrop();
-  };
   createEffect(
     () => [props.speed, props.backdrop, props.theme] as const,
-    () => sendCurrentSettings(),
+    ([speed, backdrop, theme]) => {
+      const element = frame;
+      if (!element || (speed === undefined && backdrop === undefined)) return;
+      const origin = window.location.origin;
+      const sendSettings = () => {
+        const target = element.contentWindow;
+        if (speed !== undefined) target?.postMessage({ type: 'focal-preview-speed', speed }, origin);
+        if (backdrop !== undefined && theme !== undefined)
+          target?.postMessage({ type: 'focal-preview-backdrop', backdrop, theme }, origin);
+      };
+      const onMessage = (event: MessageEvent<unknown>) => {
+        if (event.source !== element.contentWindow || event.origin !== origin ||
+            typeof event.data !== 'object' || event.data === null ||
+            !('type' in event.data) || event.data.type !== 'focal-preview-ready') return;
+        sendSettings();
+      };
+      element.addEventListener('load', sendSettings);
+      window.addEventListener('message', onMessage);
+      sendSettings();
+      return () => {
+        element.removeEventListener('load', sendSettings);
+        window.removeEventListener('message', onMessage);
+      };
+    },
   );
-  onSettled(() => {
-    if (props.speed === undefined && props.backdrop === undefined) return;
-    const onMessage = (event: MessageEvent<unknown>) => {
-      if (event.source !== frame?.contentWindow || event.origin !== window.location.origin ||
-          typeof event.data !== 'object' || event.data === null ||
-          !('type' in event.data) || event.data.type !== 'focal-preview-ready') return;
-      sendCurrentSettings();
-    };
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  });
   const sendKey = (key: string) => {
     frame?.contentWindow?.postMessage({ type: 'focal-preview-key', key }, window.location.origin);
   };
@@ -193,7 +180,6 @@ export default function FocalUIPreview(props: {
         <FocalPreviewFrame
           preview={props.preview}
           title={title()}
-          onLoad={sendCurrentSettings}
           onFrame={(element) => {
             frame = element;
             props.onFrame?.(element);

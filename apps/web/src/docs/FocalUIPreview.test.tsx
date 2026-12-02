@@ -52,7 +52,7 @@ test('sends the current rate after iframe load and child readiness without remou
   expect(messages.at(-1)).toEqual({ type: 'focal-preview-speed', speed: 0.1 });
 });
 
-test('resends the selected backdrop and theme after iframe readiness', async () => {
+test('replays a backdrop enabled after mount when the same frame becomes ready', async () => {
   const preview = {
     title: 'Preview',
     slug: 'preview',
@@ -66,8 +66,9 @@ test('resends the selected backdrop and theme after iframe readiness', async () 
   };
   const host = document.createElement('div');
   document.body.append(host);
+  const [backdrop, setBackdrop] = createSignal<'aurora'>();
   dispose = render(
-    () => <FocalUIPreview preview={preview} backdrop="aurora" theme="dark" />,
+    () => <FocalUIPreview preview={preview} backdrop={backdrop()} theme="dark" />,
     host,
   );
   const frame = host.querySelector('iframe')!;
@@ -76,6 +77,10 @@ test('resends the selected backdrop and theme after iframe readiness', async () 
     messages.push(message);
   });
 
+  setBackdrop('aurora');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(messages).toHaveLength(1);
+  messages.length = 0;
   window.dispatchEvent(
     new MessageEvent('message', {
       source: frame.contentWindow,
