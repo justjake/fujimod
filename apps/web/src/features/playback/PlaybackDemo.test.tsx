@@ -195,40 +195,52 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     flush();
     expect(host.querySelector('button[title="Reset zoom"]')).toBeNull();
 
-    // Unedited: Q toggles cleanly right back to Playback
+    // Unedited: opens on AS SHOT; Q exits cleanly back to Playback
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('AS SHOT');
     press('q');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
 
-    // Re-open, make an edit (step film sim right) -> PLAY / Q prompts UNSAVED EDITS
+    // Re-open, make an edit -> auto-creates V1, updates V1 in-place, + NEW forks V2, and Q exits with zero nag modal
     press('q');
-    press('right');
-    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('Save / Exit');
-    press('play');
-    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('UNSAVED EDITS');
-    // Cancel returns to editing; DISCARD & EXIT returns to Playback
-    press('back');
-    expect(host.querySelector('.pb-editor-host')?.textContent).not.toContain('UNSAVED EDITS');
+    press('right'); // auto-spawns V1
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('V1');
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('+ NEW');
+    // Fork V2 from V1
+    const newVerBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-ed-verbar button')].find(
+      (b) => b.textContent?.includes('+ NEW'),
+    );
+    expect(newVerBtn).toBeTruthy();
+    newVerBtn?.click();
+    flush();
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('V2');
+    // Q exits immediately without any "UNSAVED EDITS" confirmation modal and persists V2 badge
     press('q');
-    press('down'); // SAVE TO C3 & EXIT
-    press('down'); // DISCARD & EXIT
-    press('ok');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('V2');
 
-    // Step right to the 5-frame otter burst, pick 1 frame, -> Q opens with ALL (5) & PICKED (1)
+    // Re-opening Q reloads the full saved version history (AS SHOT, V1, V2)
+    press('q');
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('AS SHOT');
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('V1');
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('V2');
+    press('q');
+
+    // Step right to the 5-frame otter burst, pick 1 frame -> Q opens with ALL (5) & PICKED (1) batch controls
     press('right');
     press('up');
     press('ael');
     press('q');
     const burstEd = host.querySelector('.pb-editor-host');
+    expect(burstEd?.textContent).toContain('AS SHOT');
     expect(burstEd?.textContent).toContain('ALL (5)');
     expect(burstEd?.textContent).toContain('PICKED (1)');
-    // Make an edit -> Q exit prompt offers CREATE ALL 5 & EXIT and CREATE 1 PICKED & EXIT
+    // Editing auto-creates V1 and Q exits cleanly without modal
     press('right');
+    expect(burstEd?.textContent).toContain('V1');
     press('q');
-    expect(burstEd?.textContent).toContain('CREATE ALL 5 & EXIT');
-    expect(burstEd?.textContent).toContain('CREATE 1 PICKED & EXIT');
+    expect(host.querySelector('.pb-editor-host')).toBeNull();
   } finally {
     dispose();
     host.remove();

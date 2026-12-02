@@ -1,6 +1,8 @@
+import type { Film, RecipeValues } from '../../docs/design/custom-settings-editor/model';
+
 export type SceneKind = 'sunset' | 'sea' | 'street' | 'cafe' | 'forest' | 'night' | 'snow';
 
-export type GroupKind = 'burst' | 'bkt' | 'interval';
+export type GroupKind = 'burst' | 'bkt' | 'interval' | 'edit';
 
 export type GroupSettingKey = 'bursts' | 'brackets' | 'interval';
 
@@ -27,6 +29,8 @@ export type LayoutMode = 'tabs' | 'rail' | 'film';
 export type HudStyleMode = 'soft' | 'outline' | 'pills' | 'scrim';
 
 export type HistOverlayMode = 'combined' | 'channels';
+
+export type GroupEditMode = 'inplace' | 'promote';
 
 export type ScreenSizeMode = 'fit' | 'native' | 'actual';
 
@@ -104,6 +108,19 @@ export interface OpenEditorRequest {
   group: PhotoGroup | null;
 }
 
+export interface PhotoEditVersion {
+  id: string;
+  label: string;
+  filmId: string;
+  film: Film;
+  recipeName: string;
+  slot: string;
+  recipe: RecipeValues;
+  filmOnly: boolean;
+  developedUrl?: string;
+  summary?: Record<string, string>;
+}
+
 export interface Photo {
   no: number;
   abs: number;
@@ -111,6 +128,14 @@ export interface Photo {
   img?: string | number;
   developedUrl?: string;
   developedSummary?: Record<string, string>;
+  /** Non-destructive edit versions: index 0 is immutable AS SHOT, 1..n are V1, V2, ... */
+  versions?: PhotoEditVersion[];
+  /** Index of the active version currently shown for this photo (0 = AS SHOT). */
+  activeVersion?: number;
+  /** Short badge label shown in Playback when an edit version is active (e.g. 'V1', 'V2'). */
+  versionLabel?: string;
+  /** Links a promoted gallery version back to its source RAW photo number. */
+  sourcePhotoNo?: number;
   dx?: number;
   dy?: number;
   x: number;
@@ -189,6 +214,7 @@ export interface DemoOptions {
   vignette: boolean;
   hudStyle: HudStyleMode;
   histOverlayMode: HistOverlayMode;
+  groupEditMode: GroupEditMode;
   recipeStyle: 'neutral' | 'colored';
   screenSize: ScreenSizeMode;
   cssPpi: number;
