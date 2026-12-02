@@ -20,7 +20,7 @@ const { loadNodeModule } = (await import(`${packageName}/emulator/node`)) as {
   ) => Promise<{ Camera: unknown }>;
 };
 
-const packageRoot = new URL('../../', import.meta.resolve('fujimod'));
+const packageRoot = new URL('../', import.meta.resolve('fujimod'));
 const manifest = JSON.parse(await readFile(new URL('package.json', packageRoot), 'utf8')) as {
   gitHead: string;
   version: string;
