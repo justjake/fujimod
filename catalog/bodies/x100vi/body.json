@@ -225,6 +225,16 @@
       "right": 2068,
       "up": 1558
     },
+    "stabilizer": {
+      "part_id": "x100vi-stabilizer-stage",
+      "capture_block_id": "capture0",
+      "capture_channel": 2,
+      "drive_channels": [
+        2,
+        4,
+        0
+      ]
+    },
     "bus_drain": [
       {
         "address": 1744830464,
@@ -472,7 +482,8 @@
     "control-bus-device-66",
     "control-bus-device-68",
     "x100vi-display-panel",
-    "x-trans-5-hr-image-sensor"
+    "x-trans-5-hr-image-sensor",
+    "x100vi-stabilizer-stage"
   ],
   "wiring": [
     {
