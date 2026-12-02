@@ -164,6 +164,24 @@
     "thermal_connection_ids": [
       "thermal-0"
     ],
+    "lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "lens-detect",
+      "sense_connection_ids": [
+        "lens-sense-0",
+        "lens-sense-1",
+        "lens-sense-2"
+      ],
+      "supply_connection_ids": [
+        "lens-supply-0",
+        "lens-supply-1"
+      ],
+      "ready_connection_id": "lens-ready",
+      "ready_function": 3,
+      "ready_low_line": 131,
+      "ready_high_line": 115,
+      "lens_part_id": "xf18-55-lens"
+    },
     "stabilizer": {
       "part_id": "xt5-stabilizer-stage",
       "capture_block_id": "capture0",
@@ -185,25 +203,7 @@
         ],
         "basis": "The stock firmware drains the bus with a discarded read of the first address past its DRAM map: helper 0x14c9130 (slot 1) and classifier 0x14c8f4c read 0x60000000, and the app memory map 0x2e24fb8 ends there (Linux 0x40000000+0x10000000, shared 0x50000000+0xff00000, rpmsg 0x5ff00000+0x100000)."
       }
-    ],
-    "lens_mount": {
-      "controller_id": "spi0",
-      "detect_connection_id": "lens-detect",
-      "sense_connection_ids": [
-        "lens-sense-0",
-        "lens-sense-1",
-        "lens-sense-2"
-      ],
-      "supply_connection_ids": [
-        "lens-supply-0",
-        "lens-supply-1"
-      ],
-      "ready_connection_id": "lens-ready",
-      "ready_function": 3,
-      "ready_low_line": 131,
-      "ready_high_line": 115,
-      "lens_part_id": "xf18-55-lens"
-    }
+    ]
   },
   "storage_slots": [
     {

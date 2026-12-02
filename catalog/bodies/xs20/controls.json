@@ -37,6 +37,13 @@
     ]
   },
   "boot": {
+    "firmware_update": {
+      "hold": [
+        {
+          "id": "disp_back_button"
+        }
+      ]
+    },
     "service": {
       "hold": [
         {
@@ -141,7 +148,11 @@
       "default_function": "Change the display view or go back; press and hold to open function-button role selection.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
       }
     },
     "drive_delete_button": {
