@@ -197,6 +197,22 @@ export function scaled(crop: Crop, by: number): Crop {
   return fitted({ ...crop, w: crop.w * k, h: crop.h * k });
 }
 
+/** The crop's width and height as they show, after its quarter turns,
+ * scaled by `kw` and `kh` about its center. A fixed shape keeps its ratio:
+ * it scales by whichever of the two changes. */
+export function resized(crop: Crop, kw: number, kh: number): Crop {
+  if (ASPECTS.find((a) => a.id === crop.aspect)?.ratio) return scaled(crop, kw !== 1 ? kw : kh);
+  const [kx, ky] = crop.turns % 2 ? [kh, kw] : [kw, kh];
+  const size = (v: number, k: number) => Math.max(0.08, Math.min(1, v * k));
+  return fitted({ ...crop, w: size(crop.w, kx), h: size(crop.h, ky) });
+}
+
+/** The crop turned a quarter: 1 to the right, −1 to the left. */
+export const turned = (crop: Crop, by: 1 | -1): Crop => ({
+  ...crop,
+  turns: ((crop.turns + by + 4) % 4) as Crop['turns'],
+});
+
 export function moved(crop: Crop, dx: number, dy: number): Crop {
   const next = { ...crop, x: crop.x + dx, y: crop.y + dy };
   return inside(next) ? next : crop;

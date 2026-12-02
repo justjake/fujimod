@@ -200,6 +200,41 @@ test('an edit is kept as it changes; SAVE AS keeps a version and stays; leaving 
   }
 });
 
+test('CROP: ◀▶ choose a shape; EDIT CROP moves and resizes on the whole frame', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PhotosApp />, host);
+  flush();
+  try {
+    press('q');
+    const editor = () => host.querySelector('[data-testid="editor"]');
+    const frame = () => editor()?.querySelector('[data-anchor="raw-frame"]')?.textContent ?? '';
+    const legend = () => host.querySelector('.k-legend')?.textContent ?? '';
+    expect(frame()).toContain('AS SHOT');
+
+    /* A shape is a change of this frame's edit. */
+    editor()?.querySelector<HTMLElement>('[data-anchor="crop-aspect"]')?.click();
+    flush();
+    press('ArrowRight');
+    expect(frame()).toContain('V1');
+
+    /* EDIT CROP: the pad moves, OK switches to resizing, BACK returns. */
+    editor()?.querySelector<HTMLElement>('[data-anchor="crop-edit"]')?.click();
+    flush();
+    expect(legend()).toContain('MOVE');
+    expect(legend()).toContain('RESIZE');
+    press('Enter');
+    expect(legend()).toContain('HEIGHT');
+    expect(legend()).toContain('WIDTH');
+    press('Escape');
+    expect(host.querySelector('.k-legend')).toBeNull();
+    expect(editor()).toBeTruthy();
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
 test('single view shows the cover; VERSIONS shows them; erase asks about them', () => {
   const host = document.createElement('div');
   document.body.append(host);

@@ -68,8 +68,12 @@ import {
   activeFilmEntry,
   baseFilm,
   cloneFilm,
+  ASPECTS,
   CROP_GRID,
   EXPOSURE_STEPS,
+  isCropItem,
+  type CropItem,
+  type RawItem,
   FRAME_GRID,
   RAW_GRID,
   copyChoice,
@@ -826,6 +830,26 @@ const exposureFilter = (recipe: Record<string, number>) => {
   return thirds ? `brightness(${2 ** ((thirds / 3) * 0.6)})` : undefined;
 };
 
+/** CROP's rows act on the shot's crop, which its editor keeps. */
+export interface CropControls {
+  /** The shape, as an index of ASPECTS. */
+  aspect: number;
+  /** Straightening, in degrees. */
+  angle: number;
+  /** Anything is cropped, turned or straightened. */
+  cropped: boolean;
+  setAspect: (index: number) => void;
+  setAngle: (degrees: number) => void;
+  turn: (by: 1 | -1) => void;
+  /** EDIT CROP: the crop's rectangle over the whole frame. */
+  edit: () => void;
+  reset: () => void;
+}
+
+export const ANGLE_MAX = 45;
+export const ANGLE_STEP = 0.5;
+export const angleName = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}°`;
+
 /* ---- Main Unified Editor --------------------------------------------------------- */
 
 export function UnifiedEditor(props: {
@@ -835,8 +859,8 @@ export function UnifiedEditor(props: {
   leave?: () => void;
   /** OK on the opened frame's row: its edit's actions. */
   openFrame?: () => void;
-  /** ADJUST CROP: the crop's frame over the whole picture. */
-  adjustCrop?: () => void;
+  /** CROP's rows, for a shot opened from playback. */
+  crop?: CropControls;
   /** REVERT TO ORIGINAL on the opened frame: back to the shot as taken. */
   revert?: () => void;
 }) {
@@ -1033,13 +1057,18 @@ export function UnifiedEditor(props: {
       case 'header':
         return s().collapsed[f.section] ? 'EXPAND' : 'COLLAPSE';
       case 'raw':
-        return typeof f.item === 'number'
-          ? 'LIST'
-          : f.item === 'reflect'
-            ? 'REFLECT'
-            : f.item === 'create'
-              ? 'CREATE'
-              : undefined;
+        if (typeof f.item === 'number') return 'LIST';
+        return {
+          strip: undefined,
+          reflect: s().frame ? 'REVERT' : 'REFLECT',
+          create: s().frame ? 'SAVE' : 'CREATE',
+          aspect: undefined,
+          angle: undefined,
+          rotl: 'ROTATE',
+          rotr: 'ROTATE',
+          crop: 'EDIT',
+          uncrop: props.crop?.cropped ? 'RESET' : undefined,
+        }[f.item];
       case 'film-tiles':
         return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
       case 'recipe':
@@ -1091,13 +1120,119 @@ export function UnifiedEditor(props: {
     const f = s().focus;
     return f.kind === 'rail' && f.id === id;
   };
-  const isRawFocused = (item: 'strip' | 'reflect' | 'create' | 'crop' | number) => {
+  const isRawFocused = (item: RawItem) => {
     const f = s().focus;
     return f.kind === 'raw' && f.item === item;
   };
-  /** One of RAW CONVERSION's rows, or THIS FRAME's or CROP's. THIS FRAME's
-   * actions take a whole row. */
-  const rawCell = (item: 'strip' | 'reflect' | 'create' | 'crop' | number) => {
+  const focusRaw = (item: RawItem) => update({ ...s(), focus: { kind: 'raw', item } });
+  /** One of CROP's rows. */
+  const cropCell = (item: CropItem, crop: CropControls) => {
+    const focused = () => isRawFocused(item);
+    const rowStyle = () => ({ ...CELL(focused()), 'grid-column': 'span 2' });
+    switch (item) {
+      case 'aspect':
+        return (
+          <div
+            class="flex h-[46px] items-center px-[6px]"
+            data-anchor="crop-aspect"
+            data-focused={focused() ? '' : undefined}
+            style={rowStyle()}
+            onClick={() => focusRaw('aspect')}
+          >
+            <Choice
+              items={ASPECTS.map((a) => a.name)}
+              value={crop.aspect}
+              width={SCROLLER - 12}
+              height={40}
+              focused={focused()}
+              changed={false}
+              bare
+              pick={(i) => {
+                focusRaw('aspect');
+                crop.setAspect(i);
+              }}
+              onFocus={() => focusRaw('aspect')}
+            />
+          </div>
+        );
+      case 'angle':
+        return (
+          <div
+            class="flex h-[46px] items-center gap-[4px] pl-[12px]"
+            data-anchor="crop-angle"
+            data-focused={focused() ? '' : undefined}
+            style={rowStyle()}
+            onClick={() => focusRaw('angle')}
+          >
+            <span
+              class={`w-[64px] shrink-0 font-semibold tracking-[0.08em] ${HEAD}`}
+              style={{ color: 'rgb(255 255 255 / 0.5)' }}
+            >
+              ANGLE
+            </span>
+            <Slider
+              value={crop.angle}
+              min={-ANGLE_MAX}
+              max={ANGLE_MAX}
+              step={ANGLE_STEP}
+              zero={0}
+              format={angleName}
+              every={10 / ANGLE_STEP}
+              width={SCROLLER - 80}
+              height={44}
+              focused={focused()}
+              changed={crop.angle !== 0}
+              bare
+              set={crop.setAngle}
+              onFocus={() => focusRaw('angle')}
+            />
+          </div>
+        );
+      case 'rotl':
+      case 'rotr':
+        return (
+          <MenuTile
+            value={item === 'rotl' ? 'ROTATE LEFT' : 'ROTATE RIGHT'}
+            focused={focused()}
+            anchor={`crop-${item}`}
+            run={() => {
+              focusRaw(item);
+              crop.turn(item === 'rotl' ? -1 : 1);
+            }}
+          />
+        );
+      case 'crop':
+        return (
+          <MenuTile
+            value="EDIT CROP"
+            opens
+            focused={focused()}
+            anchor="crop-edit"
+            run={() => {
+              focusRaw('crop');
+              crop.edit();
+            }}
+          />
+        );
+      case 'uncrop':
+        return (
+          <MenuTile
+            value="RESET CROP"
+            idle={!crop.cropped}
+            focused={focused()}
+            anchor="crop-reset"
+            run={() => {
+              focusRaw('uncrop');
+              crop.reset();
+            }}
+          />
+        );
+    }
+  };
+  /** One of RAW CONVERSION's rows, or THIS FRAME's. THIS FRAME's actions
+   * take a whole row. */
+  const rawCell = (item: RawItem) => {
+    if (isCropItem(item)) return props.crop ? cropCell(item, props.crop) : null;
     if (typeof item === 'number') {
       const o = RAW_OPTIONS[item];
       return (
@@ -1118,18 +1253,6 @@ export function UnifiedEditor(props: {
         />
       );
     }
-    if (item === 'crop')
-      return (
-        <MenuTile
-          value="ADJUST CROP"
-          opens
-          focused={isRawFocused('crop')}
-          run={() => {
-            update({ ...s(), focus: { kind: 'raw', item: 'crop' } });
-            props.adjustCrop?.();
-          }}
-        />
-      );
     if (item === 'reflect')
       return (
         <MenuTile

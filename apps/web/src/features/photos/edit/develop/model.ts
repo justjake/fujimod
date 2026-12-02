@@ -1156,8 +1156,6 @@ export const RAW_OPTIONS = [
   },
   { key: 'quality', name: 'IMAGE QUALITY', short: 'QUALITY', values: ['FINE', 'NORMAL'], start: 0 },
   { key: 'lmo', name: 'LENS MODULATION OPTIMIZER', short: 'LMO', values: ['ON', 'OFF'], start: 0 },
-  /* Only for a shot opened from playback, whose picture shows the crop. */
-  { key: 'aspect', name: 'CROP', short: 'CROP', values: ASPECTS.map((a) => a.name), start: 0 },
 ] as const;
 
 export const RAW_DEFAULT: number[] = RAW_OPTIONS.map((o) => o.start);
@@ -1240,14 +1238,19 @@ export type RecipeItem =
   | 'share';
 /** A film's file rows. */
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
-type RawItem = 'strip' | 'reflect' | 'create' | 'crop' | number;
+/** CROP's rows, for a shot opened from playback: the shape, the angle,
+ * quarter turns either way, EDIT CROP and RESET CROP. */
+export type CropItem = 'aspect' | 'angle' | 'rotl' | 'rotr' | 'crop' | 'uncrop';
+export type RawItem = 'strip' | 'reflect' | 'create' | CropItem | number;
 
-/** CROP's rows, for a shot opened from playback: its shape, one of the
- * options, and ADJUST CROP. */
-export const CROP_OPTION = 6;
-/** PUSH/PULL, which a shot opened from playback has as LIGHT's EXPOSURE. */
-export const PUSH_OPTION = 0;
-export const isCropItem = (item: RawItem) => item === CROP_OPTION || item === 'crop';
+export const CROP_GRID: CropItem[][] = [
+  ['aspect'],
+  ['angle'],
+  ['rotl', 'rotr'],
+  ['crop', 'uncrop'],
+];
+export const isCropItem = (item: RawItem): item is CropItem =>
+  CROP_GRID.some((row) => (row as RawItem[]).includes(item));
 
 /* Grids of menu rows, as they are laid out: LEFT and RIGHT move along a row, UP and DOWN
    between rows, and only OK changes anything. */
@@ -1270,10 +1273,9 @@ export const RAW_GRID: RawItem[][] = [['strip'], [0, 1], [2, 3], [4, 5], ['refle
 /** THIS FRAME, for a shot opened from playback: the frame, its two
  * actions a row each, then how its JPEGs are written. */
 export const FRAME_GRID: RawItem[][] = [['strip'], ['create'], ['reflect'], [2, 3], [4, 1], [5]];
-export const CROP_GRID: RawItem[][] = [[CROP_OPTION, 'crop']];
 
 /** The grid a RAW row is in. */
-const rawGridOf = (s: UnifiedState, item: RawItem) =>
+const rawGridOf = (s: UnifiedState, item: RawItem): RawItem[][] =>
   isCropItem(item) ? CROP_GRID : s.frame ? FRAME_GRID : RAW_GRID;
 
 export type FocusTarget =
@@ -2066,7 +2068,7 @@ export function enterSection(s: UnifiedState, id: RailId): UnifiedState {
     return {
       ...s,
       collapsed: { ...s.collapsed, crop: false },
-      focus: { kind: 'raw', item: CROP_OPTION },
+      focus: { kind: 'raw', item: 'aspect' },
       scrollTo: undefined,
     };
   if (id === 'recipe')

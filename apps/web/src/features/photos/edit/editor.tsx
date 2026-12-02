@@ -9,39 +9,53 @@
 import { Show, createMemo, createSignal } from 'solid-js';
 
 import type { Key } from '../../../design/kit/keys';
+import { LegendBar } from '../../../design/kit/pieces';
 import { menuScreen } from '../../../design/kit/menu';
 import { questionScreen } from '../../../design/kit/question';
 import type { Screen, Screens } from '../../../design/kit/screens';
 import type { Item, Legend } from '../../../design/kit/terms';
 import type { CameraKey } from '../../../design/screen';
-import { UnifiedEditor } from '../../../docs/design/custom-settings-editor/unified-editor';
+import {
+  ANGLE_STEP,
+  UnifiedEditor,
+  type CropControls,
+} from '../../../docs/design/custom-settings-editor/unified-editor';
 import {
   ASPECTS,
-  CROP_OPTION,
+  PICTURE_LEFT,
   cloneFilm,
   createInitialState,
   enterSection,
+  isCropItem,
   isFilmDirty,
   press,
   same,
+  type RawItem,
   type UnifiedState,
 } from './develop/model';
 import { fno } from '../playback/sample-card';
 import type { Photo } from '../playback/types';
 import {
+  FULL_CROP,
   PUSH_ZERO,
   asShot,
+  isFullFrame,
   moved,
   photoUrl,
+  resized,
   sameEdit,
   scaled,
   straightened,
+  turned,
   withAspect,
   type Crop,
   type Edit,
 } from './edit';
 import type { Library } from './library';
 import { EditPicture, FILM_CATALOG } from './picture';
+
+/** The crop's preview, fitted beside the column. */
+const PREVIEW_SCALE = (720 - PICTURE_LEFT) / 720;
 
 const EDITOR_KEYS: Partial<Record<Key, CameraKey>> = {
   up: 'up',
@@ -90,10 +104,6 @@ function withEdit(
       edit.output.size,
       edit.output.quality,
       edit.output.lmo,
-      Math.max(
-        0,
-        ASPECTS.findIndex((a) => a.id === edit.crop.aspect),
-      ),
     ],
     /* CREATED while the picture is a saved version. */
     created: saved ? ui.crop : 0,
@@ -102,7 +112,6 @@ function withEdit(
 
 /** The shot's edit the editor's state makes. */
 function editOf(s: UnifiedState, prev: Edit): Edit {
-  const aspect = ASPECTS[s.raw[CROP_OPTION] ?? 0].id;
   const known = FILM_CATALOG.some((f) => f.id === s.filmId);
   const { exposure, ...recipe } = s.recipe;
   return {
@@ -119,7 +128,8 @@ function editOf(s: UnifiedState, prev: Edit): Edit {
       space: s.raw[1],
       lmo: s.raw[5],
     },
-    crop: aspect === prev.crop.aspect ? prev.crop : withAspect(prev.crop, aspect),
+    /* CROP's rows change the crop itself. */
+    crop: prev.crop,
   };
 }
 
@@ -140,6 +150,8 @@ export function editorScreen(o: EditorOptions): Screen {
     ),
   );
   const [adjusting, setAdjusting] = createSignal(false);
+  /** In EDIT CROP, the pad resizes instead of moving. */
+  const [resizing, setResizing] = createSignal(false);
 
   const edit = () => library.edit(photo);
   const change = (next: Edit) => library.change(photo, next);
@@ -288,35 +300,70 @@ export function editorScreen(o: EditorOptions): Screen {
 
   /* ---- ADJUST CROP: the frame over the whole picture ---- */
 
+  /* ---- CROP ---- */
+
   const setCrop = (crop: Crop) => change({ ...edit(), crop });
+  const aspectIndex = () =>
+    Math.max(
+      0,
+      ASPECTS.findIndex((a) => a.id === edit().crop.aspect),
+    );
+  const free = () => ASPECTS[aspectIndex()].ratio === null;
+  const crop: CropControls = {
+    get aspect() {
+      return aspectIndex();
+    },
+    get angle() {
+      return edit().crop.angle;
+    },
+    get cropped() {
+      return !isFullFrame(edit().crop);
+    },
+    setAspect: (i) =>
+      setCrop(withAspect(edit().crop, ASPECTS[Math.max(0, Math.min(ASPECTS.length - 1, i))].id)),
+    setAngle: (degrees) => setCrop(straightened(edit().crop, degrees)),
+    turn: (by) => setCrop(turned(edit().crop, by)),
+    edit: () => {
+      setResizing(false);
+      setAdjusting(true);
+    },
+    reset: () => setCrop(FULL_CROP),
+  };
+
+  /** EDIT CROP: the pad moves the crop; the rear dial sizes it, or sets its
+   * width when its shape is FREE, and the front dial sets its height, or
+   * straightens a fixed shape. OK turns the pad to resizing: ▲▼ the height,
+   * ◀▶ the width. BACK is done. */
+  const SIZE_STEP = 1.03;
   const adjustKey = (key: Key): boolean => {
-    const crop = edit().crop;
+    const c = edit().crop;
+    const grow = (k: number) => (key === 'up' || key === 'right' || key.endsWith('+') ? k : 1 / k);
     switch (key) {
       case 'up':
       case 'down':
-      case 'left':
-      case 'right': {
-        const step = 0.01;
-        const dx = key === 'left' ? -step : key === 'right' ? step : 0;
-        const dy = key === 'up' ? -step : key === 'down' ? step : 0;
-        setCrop(moved(crop, dx, dy));
+        if (resizing()) setCrop(resized(c, 1, grow(SIZE_STEP)));
+        else setCrop(moved(c, 0, key === 'up' ? -0.01 : 0.01));
         return true;
-      }
+      case 'left':
+      case 'right':
+        if (resizing()) setCrop(resized(c, grow(SIZE_STEP), 1));
+        else setCrop(moved(c, key === 'left' ? -0.01 : 0.01, 0));
+        return true;
       case 'rear-':
       case 'rear+':
-        setCrop(scaled(crop, key === 'rear+' ? 1.03 : 1 / 1.03));
+        setCrop(free() ? resized(c, grow(SIZE_STEP), 1) : scaled(c, grow(SIZE_STEP)));
         return true;
       case 'front-':
       case 'front+':
-        setCrop(straightened(crop, crop.angle + (key === 'front+' ? 0.5 : -0.5)));
-        return true;
-      case 'q':
-        setCrop({ ...crop, turns: ((crop.turns + 1) % 4) as Crop['turns'] });
-        return true;
-      case 'fn':
-        setCrop({ ...crop, flip: !crop.flip });
+        setCrop(
+          free()
+            ? resized(c, 1, grow(SIZE_STEP))
+            : straightened(c, c.angle + (key === 'front+' ? ANGLE_STEP : -ANGLE_STEP)),
+        );
         return true;
       case 'ok':
+        setResizing((r) => !r);
+        return true;
       case 'back':
         setAdjusting(false);
         return true;
@@ -325,24 +372,52 @@ export function editorScreen(o: EditorOptions): Screen {
     }
   };
 
-  const legend = (): Legend =>
-    adjusting()
-      ? [
-          { cap: 'up-down', label: 'MOVE' },
-          { cap: 'rear', label: 'SIZE' },
-          { cap: 'front', label: 'STRAIGHTEN' },
-          { cap: 'q', label: 'ROTATE' },
-          { cap: 'fn', label: 'FLIP' },
-          { cap: 'ok', label: 'DONE' },
-        ]
-      : /* The editor draws its own legend under its focus. */
-        [];
+  const legend = (): Legend => {
+    if (!adjusting()) return /* The editor draws its own legend under its focus. */ [];
+    if (resizing())
+      return [
+        { cap: 'up-down', label: 'HEIGHT' },
+        { cap: 'left-right', label: 'WIDTH' },
+        { cap: 'ok', label: 'MOVE' },
+        { cap: 'back', label: 'DONE' },
+      ];
+    return [
+      { cap: 'up-down', label: 'MOVE' },
+      { cap: 'rear', label: free() ? 'WIDTH' : 'SIZE' },
+      { cap: 'front', label: free() ? 'HEIGHT' : 'ANGLE' },
+      { cap: 'ok', label: 'RESIZE' },
+      { cap: 'back', label: 'DONE' },
+    ];
+  };
 
   const revert = () => change(asShot(photo));
 
-  const focusIs = (item: 'strip' | 'crop' | 'reflect') => {
+  const focusIs = (item: RawItem) => {
     const f = state().focus;
     return f.kind === 'raw' && f.item === item && !state().picker;
+  };
+  const cropFocused = () => {
+    const f = state().focus;
+    return (
+      ((f.kind === 'raw' && isCropItem(f.item)) || (f.kind === 'header' && f.section === 'crop')) &&
+      !state().picker
+    );
+  };
+
+  /** CROP's own keys: ◀▶ and the rear dial change the shape and the angle;
+   * OK acts on the rest. */
+  const cropKey = (key: Key): boolean => {
+    const f = state().focus;
+    if (f.kind !== 'raw' || !isCropItem(f.item)) return false;
+    const by = key === 'right' || key === 'rear+' ? 1 : key === 'left' || key === 'rear-' ? -1 : 0;
+    if (f.item === 'aspect' && by) crop.setAspect(crop.aspect + by);
+    else if (f.item === 'angle' && by) crop.setAngle(crop.angle + by * ANGLE_STEP);
+    else if (key !== 'ok') return false;
+    else if (f.item === 'rotl' || f.item === 'rotr') crop.turn(f.item === 'rotl' ? -1 : 1);
+    else if (f.item === 'crop') crop.edit();
+    else if (f.item === 'uncrop') crop.reset();
+    else return false;
+    return true;
   };
 
   return {
@@ -358,10 +433,7 @@ export function editorScreen(o: EditorOptions): Screen {
         screens.push(actions());
         return true;
       }
-      if (key === 'ok' && focusIs('crop')) {
-        setAdjusting(true);
-        return true;
-      }
+      if (!state().picker && cropKey(key)) return true;
       if (key === 'ok' && focusIs('reflect')) {
         revert();
         return true;
@@ -382,12 +454,35 @@ export function editorScreen(o: EditorOptions): Screen {
           set={set}
           leave={screens.pop}
           openFrame={() => screens.push(actions())}
-          adjustCrop={() => setAdjusting(true)}
+          crop={crop}
           revert={revert}
         />
+        {/* While CROP has the focus, the picture beside the column is the
+            whole frame with the crop's rectangle. */}
+        <Show when={cropFocused() && !adjusting()}>
+          <div
+            class="absolute top-0 overflow-hidden bg-black"
+            style={{ left: `${PICTURE_LEFT}px`, right: '0', height: '480px' }}
+          >
+            <div
+              class="absolute left-0 origin-top-left"
+              style={{
+                width: '720px',
+                height: '480px',
+                top: `${(480 - 480 * PREVIEW_SCALE) / 2}px`,
+                transform: `scale(${PREVIEW_SCALE})`,
+              }}
+            >
+              <EditPicture edit={edit()} photo={photoUrl(photo)} adjusting setCrop={setCrop} />
+            </div>
+          </div>
+        </Show>
         <Show when={adjusting()}>
           <div class="absolute inset-0 bg-black">
             <EditPicture edit={edit()} photo={photoUrl(photo)} adjusting setCrop={setCrop} />
+            <div class="absolute inset-x-0 bottom-0">
+              <LegendBar legend={legend()} send={screens.press} />
+            </div>
           </div>
         </Show>
       </div>

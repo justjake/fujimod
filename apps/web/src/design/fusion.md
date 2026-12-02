@@ -159,10 +159,17 @@ focus is.
   starts V3. The numbers say what a change does without further copy.
 - **REVERT TO ORIGINAL** returns the edit to the shot as taken, as stock's
   REFLECT SHOOTING COND. does; it can be undone.
-- **CROP** is the second section: the shape and ADJUST CROP, which shows the
-  whole photo with the crop's frame: the pad moves it, the rear dial sizes
-  it, the front dial straightens, Q turns it a quarter and Fn mirrors it;
-  OK or DISP/BACK returns to the column.
+- **CROP** is the second section: a strip of shapes (ORIGINAL, 1:1, 4:5,
+  5:4, 3:2, 16:9, …, FREE), ANGLE (a slider, ±45° in half degrees), ROTATE
+  LEFT and ROTATE RIGHT, EDIT CROP and RESET CROP. While a CROP row has the
+  focus, the picture beside the column is the whole photo with the crop's
+  rectangle.
+- **EDIT CROP** fills the screen with the whole photo and the rectangle. The
+  pad moves the crop. The rear dial sizes it, or sets its width when the
+  shape is FREE; the front dial straightens it, or sets its height when the
+  shape is FREE. OK switches to resizing, where ▲▼ set the height and ◀▶ the
+  width (a fixed shape scales with either); OK again moves. BACK returns to
+  the column. The legend names each key.
 - **EXPOSURE**, stock's PUSH/PULL PROCESSING, leads LIGHT. DYNAMIC RANGE and
   D RANGE PRIORITY stay: the X100VI's RAW CONVERSION lists both.
 - **CUSTOM SETTINGS, the film and the recipe's settings** are as in the

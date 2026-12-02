@@ -712,8 +712,10 @@ export function Slider(props: {
             const stop = () =>
               props.every !== undefined && (i - Math.round(zero())) % props.every === 0;
             const mark = () => i === Math.round(zero()) || stop();
+            /* Steps closer than a detent can be drawn show only the full
+               ones (ANGLE's half degrees). */
             return (
-              <>
+              <Show when={mark() || pitch() >= 3}>
                 <span
                   class="absolute top-[7px] w-[2px] -translate-x-1/2"
                   style={{
@@ -722,7 +724,7 @@ export function Slider(props: {
                     background: `rgb(255 255 255 / ${mark() ? 0.5 : 0.24})`,
                   }}
                 />
-              </>
+              </Show>
             );
           }}
         </For>
