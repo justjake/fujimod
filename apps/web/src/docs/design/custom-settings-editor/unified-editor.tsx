@@ -975,11 +975,11 @@ export function UnifiedEditor(props: {
     'padding-bottom': s().collapsed[sec] ? undefined : `${OPEN_GAP}px`,
     transition: 'padding-bottom 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
   });
-  /** A closed section right after another closed one: a line between their headings. */
+  /** A heading right after a closed section: a line between the two headings. */
   const divided = (sec: TopSection) => {
     const list = sections();
     const before = list[list.indexOf(sec) - 1];
-    return before !== undefined && s().collapsed[sec] && s().collapsed[before];
+    return before !== undefined && s().collapsed[before];
   };
 
   /* While a list is open the screen shows the choice under its cursor, applied: the
