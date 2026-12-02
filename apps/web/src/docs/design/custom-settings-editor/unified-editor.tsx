@@ -752,7 +752,7 @@ function SettingRow(props: {
       >
         {(slider) => (
           <Show
-            when={designLook().stepped === 'slider'}
+            when={designLook().stepped === 'slider' && !slider().dial}
             fallback={
               <Dial
                 value={props.s.recipe[slider().id] ?? 0}

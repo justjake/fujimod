@@ -757,6 +757,9 @@ export interface SliderSetting {
   /** Only for a shot opened from playback: a setting of its development,
    * not of a custom setting. */
   frameOnly?: boolean;
+  /** Always a dial's scale, as the camera's exposure dial, whatever the
+   * look's other stepped rows are. */
+  dial?: boolean;
   steps: Step[];
 }
 
@@ -830,6 +833,7 @@ export const RECIPE_SETTINGS: RecipeSetting[] = [
     name: 'EXPOSURE',
     icon: { word: 'EV' },
     frameOnly: true,
+    dial: true,
     steps: EXPOSURE_STEPS,
   },
   {
