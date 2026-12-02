@@ -435,6 +435,14 @@ pub trait Device: Send + std::any::Any {
     ) -> Option<&mut (dyn crate::capability::SerialStatus + 'static)> {
         None
     }
+    fn serial_backup_power(&self) -> Option<&(dyn crate::capability::SerialBackupPower + 'static)> {
+        None
+    }
+    fn serial_backup_power_mut(
+        &mut self,
+    ) -> Option<&mut (dyn crate::capability::SerialBackupPower + 'static)> {
+        None
+    }
     fn touch_panel(&self) -> Option<&(dyn crate::capability::TouchPanel + 'static)> {
         None
     }

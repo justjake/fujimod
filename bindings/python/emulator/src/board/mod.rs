@@ -1198,23 +1198,8 @@ impl Board {
     }
     /// Remove backup power from an EXR II MCU before either CPU executes.
     fn exr2_backup_power_lost(&mut self, node: &str, route: usize) -> PyResult<()> {
-        use fujimod_emulator_exr2_serial::spi::SpiController;
-
-        let device = self.session()?.node(node).map_err(error)?;
-        let board = self.board_mut()?;
-        if board
-            .instruction_counts()
-            .into_iter()
-            .any(|count| count != 0)
-        {
-            return Err(error(
-                "backup power loss requires a board before its first instruction".into(),
-            ));
-        }
-        board
-            .device_input::<SpiController, _>(device, |spi, cx| {
-                spi.backup_power_lost(route, cx.now())
-            })
+        self.session_mut()?
+            .serial_backup_power_lost(node, route)
             .map_err(error)
     }
     fn watch_pcs(&mut self, addresses: Vec<u64>) -> PyResult<()> {
