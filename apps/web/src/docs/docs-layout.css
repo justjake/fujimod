@@ -32,7 +32,7 @@
 }
 
 .docs-directory-toolbar {
-  min-height: 44px;
+  min-height: 32px;
   border-bottom: 1px solid var(--docs-line);
 }
 
@@ -52,7 +52,7 @@
   min-height: 0;
   max-height: none;
   margin: 0;
-  padding: 0 8px 20px 0;
+  padding: 0 8px 10px 0;
   overflow-y: auto;
   border: 0;
   background: transparent;
@@ -73,24 +73,24 @@
   top: 0;
   justify-content: start;
   gap: 16px;
-  padding-block: 10px;
+  padding-block: 5px;
   background: var(--bg, #000);
   border-bottom: 1px solid var(--docs-line);
   font-weight: 600;
 }
 .docs-directory-section {
-  scroll-margin-top: 46px;
+  scroll-margin-top: 32px;
 }
 .docs-directory-section h2 {
-  margin: 22px 0 0;
+  margin: 12px 0 0;
   font-size: 16px;
   line-height: 1.4;
 }
 .docs-contents-group {
-  margin-top: 14px;
+  margin-top: 8px;
 }
 .docs-contents-group p {
-  margin: 0 0 4px;
+  margin: 0 0 2px;
   font-size: 13px;
   font-weight: 600;
 }
@@ -103,16 +103,16 @@
 .docs-index {
   display: block;
   border-radius: 5px;
-  padding: 4px 10px;
+  padding: 2px 10px;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 18px;
 }
 .docs-contents-group a:hover,
 .docs-contents-group a[aria-current] {
   background: #222225;
 }
 .docs-index {
-  margin-top: 12px;
+  margin-top: 8px;
   font-weight: 600;
 }
 .docs-sheet-header,
@@ -204,8 +204,9 @@
   }
 
   .docs-directory .docs-contents-group a {
-    padding-block: 11px;
+    padding-block: 6px;
     font-size: 15px;
+    line-height: 20px;
   }
 
   .docs-library-jumps {
@@ -213,6 +214,6 @@
     background: #141416;
   }
   .docs-directory-section {
-    scroll-margin-top: calc(92px + env(safe-area-inset-top));
+    scroll-margin-top: calc(78px + env(safe-area-inset-top));
   }
 }
