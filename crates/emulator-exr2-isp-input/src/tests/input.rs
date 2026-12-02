@@ -444,6 +444,15 @@ fn drive_mode_sensor(
     fujimod_emulator_parts_sensor::sensor::Sensor,
     std::sync::Arc<std::sync::Mutex<fujimod_emulator_imaging::scene::SensorFrames>>,
 ) {
+    curtain_sensor(synced_modes, None)
+}
+fn curtain_sensor(
+    synced_modes: Vec<u8>,
+    curtains: Option<fujimod_emulator_parts_sensor::xtrans16::Curtains>,
+) -> (
+    fujimod_emulator_parts_sensor::sensor::Sensor,
+    std::sync::Arc<std::sync::Mutex<fujimod_emulator_imaging::scene::SensorFrames>>,
+) {
     use fujimod_emulator_imaging::exposure::{Calibration, Exposure};
     use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
     use std::sync::{Arc, Mutex};
@@ -476,7 +485,7 @@ fn drive_mode_sensor(
                         mode_change_frames: 2,
                         synced_modes,
                         preview_field: None,
-                        curtains: None,
+                        curtains,
                     },
                     wire.clone(),
                     iris.clone(),
@@ -535,6 +544,65 @@ fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
     let edge = frames.lock().unwrap().edge.unwrap();
     assert_eq!(edges.lock().unwrap()[0], Some(edge));
     assert_eq!(h.irqs, [(0, 39), (0, 40)]);
+}
+#[test]
+fn a_global_reset_frame_ends_without_a_phase_0_edge() {
+    // X-E2S card 64 (camera, 1/250, CL): each still's exposure frame ended in
+    // irq 41 with phase status 0 and no irq 39 (174.15 ms and four more, and
+    // 1775.08 ms without a release), while its start (91.33 ms) and every
+    // live-view frame raised both.
+    use std::sync::{Arc, Mutex};
+    let (mut sensor, _) = curtain_sensor(
+        vec![0x2c],
+        Some(fujimod_emulator_parts_sensor::xtrans16::Curtains {
+            first_output: 0,
+            second_output: 1,
+            light_offset_seconds: 0.,
+        }),
+    );
+    sensor.command(&[0x81, 0, 0x2c, 0, 0, 0, 0, 0]).unwrap();
+    let mut w = input_wiring();
+    w.frame_period = Some(Arc::new(Mutex::new(10)));
+    w.sensor = Some(sensor);
+    let mut o = input_options();
+    o.sensor_period_ticks = Some(100);
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+        secondary: true,
+        companion_secondary: true,
+        gate_start_edges: false,
+    });
+    let mut d = ImageInput::new(o, w).unwrap();
+    let mut h = TestHost::new();
+    for (o, v) in [(0x48, 1), (0x38c, 0x10003)] {
+        write(&mut d, &mut h, 0xfff10000 + o, v);
+    }
+    advance(&mut d, &mut h, 10);
+    assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
+    // Acknowledge both phases, then write sensor register 1 through the
+    // packed command transport before the next frame edge.
+    let frame = |d: &mut ImageInput, h: &mut TestHost, tick, register1: u8| {
+        h.irqs.clear();
+        write(d, h, 0xfff10388, 0);
+        write(d, h, 0xfff10388, 1);
+        h.ram[0x8a00..0x8a08].copy_from_slice(&[0x81, 1, register1, 0, 0, 0, 0, 0]);
+        for (o, v) in [
+            (0x170, 0x101000),
+            (0x174, 0x8a00),
+            (0x15c, 7),
+            (0x9c, 2),
+            (0x154, 0x10001),
+            (0x94, 1),
+        ] {
+            write(d, h, 0xfff10000 + o, v);
+        }
+        advance(d, h, tick);
+    };
+    frame(&mut d, &mut h, 20, 4);
+    assert_eq!(h.irqs, [(1, 41), (0, 40)]);
+    frame(&mut d, &mut h, 30, 0);
+    assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
 }
 #[test]
 fn a_gate_turning_on_starts_a_synced_sensor_frame() {
