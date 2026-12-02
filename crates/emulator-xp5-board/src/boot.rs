@@ -2303,8 +2303,24 @@ fn block_window(
         }
         BlockDevice::Decompressor { .. } => "lz",
         BlockDevice::Movdc { .. } => "movdc",
-        BlockDevice::SensorCommand { .. } => {
+        BlockDevice::SensorCommand {
+            unit_reset_ticks,
+            unit_sequence_ticks,
+            unit_irq,
+            ..
+        } => {
             options.insert("command_latency_us".into(), integer(1));
+            if let Some(ticks) = unit_reset_ticks {
+                options.insert("unit_reset_ticks".into(), integer(*ticks));
+            }
+            match (unit_sequence_ticks, unit_irq) {
+                (Some(ticks), Some(irq)) => {
+                    options.insert("unit_sequence_ticks".into(), integer(*ticks));
+                    options.insert("unit_irq".into(), integer(u64::from(*irq)));
+                }
+                (None, None) => {}
+                _ => return Err("sensor unit sequence needs both latency and IRQ".into()),
+            }
             // The sensor chip's facts are the body's one image-sensor part.
             let sensors: Vec<_> = selection
                 .parts
@@ -3363,6 +3379,9 @@ mod image_sensor_tests {
     fn the_sensor_window_carries_the_body_sensor_part() {
         for firmware in ["xt5-431", "xh2-530", "xe5-112", "x100vi-131"] {
             let options = sensor(&ResolvedConfiguration::bundled(firmware).unwrap()).unwrap();
+            for key in ["unit_reset_ticks", "unit_sequence_ticks", "unit_irq"] {
+                assert!(!options.contains_key(key), "{firmware} {key}");
+            }
             assert_eq!(options.get("read_gate"), Some(&gate(0x59, 4)), "{firmware}");
             assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)), "{firmware}");
             assert_eq!(
@@ -3390,6 +3409,10 @@ mod image_sensor_tests {
         assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
         assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
         assert!(!options.contains_key("frame_timing_readout"));
+        let options = sensor(&ResolvedConfiguration::bundled("xt50-132").unwrap()).unwrap();
+        assert_eq!(options["unit_reset_ticks"].as_integer(), Some(1000));
+        assert_eq!(options["unit_sequence_ticks"].as_integer(), Some(1_000_000));
+        assert_eq!(options["unit_irq"].as_integer(), Some(168));
     }
 
     #[test]

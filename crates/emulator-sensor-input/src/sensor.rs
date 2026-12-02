@@ -874,6 +874,11 @@ struct State {
     /// each channel whose start bit (+4) is set.
     #[serde(default)]
     channels: BTreeMap<u64, u64>,
+    /// Completion of the optional unit reset at +0x400.
+    #[serde(default)]
+    unit_reset_deadline: Option<u64>,
+    #[serde(default)]
+    unit_sequence_deadline: Option<u64>,
 }
 /// Trigger channel blocks: X-T5 4.31 programs 0x288 (0x100), 0x28c (a count),
 /// 0x290/0x294 (1) and starts the channel with 0x284 = 1, then its REC task
@@ -1117,6 +1122,8 @@ pub struct Command {
     state: State,
     pub sensor: Sensor,
     latency_ticks: u64,
+    unit_reset_ticks: Option<u64>,
+    unit_sequence: Option<(u64, u32)>,
     retain_unmodeled: bool,
     single_read_descriptor: bool,
     /// End (exclusive) of the window offsets that retain words when `retain_unmodeled` is set.
@@ -1134,6 +1141,8 @@ impl Command {
             state: State::default(),
             sensor,
             latency_ticks,
+            unit_reset_ticks: None,
+            unit_sequence: None,
             retain_unmodeled: false,
             single_read_descriptor: false,
             retain_limit: 0x244,
@@ -1211,6 +1220,34 @@ impl Command {
         self.retain_limit = 0x1000;
         self
     }
+    /// Model +0x400 as a reset handshake: writing zero clears ready, which
+    /// returns after `ticks`; writing one cancels a pending reset. X-T50 1.32
+    /// uses this during sensor shutdown. Timing is a board assumption; no
+    /// effects on the other configuration words or the sensor are established.
+    /// Other boards retain the existing plain register unless they opt in.
+    pub fn with_unit_reset(mut self, ticks: u64) -> Result<Self, String> {
+        if ticks == 0 {
+            return Err("sensor unit reset needs positive latency".into());
+        }
+        self.unit_reset_ticks = Some(ticks);
+        Ok(self)
+    }
+    /// Finite unit operation started at +0x404. The optional virtual actuator
+    /// completes after a declared latency, with status +0x42c, mask +0x428 and
+    /// W1C acknowledgement +0x424. This does not synthesize a sensor image or
+    /// claim to model the electrical waveform/mechanical dust removal.
+    pub fn with_unit_sequence(mut self, ticks: u64, irq: u32) -> Result<Self, String> {
+        if self.unit_reset_ticks.is_none() || ticks == 0 {
+            return Err("sensor unit sequence needs reset and positive latency".into());
+        }
+        self.unit_sequence = Some((ticks, irq));
+        Ok(self)
+    }
+    fn unit_irq(&self, cx: &mut Cx<'_>) {
+        if let Some((_, irq)) = self.unit_sequence {
+            cx.set_irq(irq, self.reg(0x42c) & !self.reg(0x428) & 1 != 0);
+        }
+    }
     fn reg(&self, o: u64) -> u32 {
         self.state.registers.get(&o).copied().unwrap_or(0)
     }
@@ -1220,10 +1257,18 @@ impl Command {
         self
     }
     fn checkpoint_kind(&self) -> &'static str {
-        if self.single_read_descriptor {
-            "imaging-sensor-single-read"
-        } else {
-            self.name()
+        if self.unit_sequence.is_some() {
+            return if self.single_read_descriptor {
+                "imaging-sensor-single-read-unit-sequence"
+            } else {
+                "imaging-sensor-unit-sequence"
+            };
+        }
+        match (self.single_read_descriptor, self.unit_reset_ticks.is_some()) {
+            (true, true) => "imaging-sensor-single-read-unit-reset",
+            (true, false) => "imaging-sensor-single-read",
+            (false, true) => "imaging-sensor-unit-reset",
+            (false, false) => self.name(),
         }
     }
     fn cancel(&mut self) {
@@ -1285,6 +1330,8 @@ impl Command {
             .deadline
             .into_iter()
             .chain(self.state.channels.values().copied())
+            .chain(self.state.unit_reset_deadline)
+            .chain(self.state.unit_sequence_deadline)
             .min()
     }
 }
@@ -1296,7 +1343,8 @@ impl Device for Command {
         "imaging-sensor"
     }
     fn projected_value_until(&self, address: u64, size: u8) -> Option<ReadValidity> {
-        if size != 4 || address.checked_sub(self.base) != Some(0x204) {
+        let offset = address.checked_sub(self.base)?;
+        if size != 4 || !(offset == 0x204 || offset == 0x400 && self.unit_reset_ticks.is_some()) {
             return None;
         }
         // An ordinary read would settle both command and channel completions.
@@ -1307,7 +1355,7 @@ impl Device for Command {
     }
     fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
         let validity = self.projected_value_until(address, size)?;
-        (now < validity.before).then(|| u64::from(self.reg(0x204)))
+        (now < validity.before).then(|| u64::from(self.reg(address - self.base)))
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         let o = address.wrapping_sub(self.base);
@@ -1435,6 +1483,80 @@ impl Device for Command {
                     self.state.registers.insert(o, value);
                 }
             }
+            0x400 if self.unit_reset_ticks.is_some() => {
+                if value > 1 {
+                    cx.fail("invalid sensor unit reset");
+                    return;
+                }
+                let deadline = if value == 0 {
+                    let Some(at) = cx.now().checked_add(self.unit_reset_ticks.unwrap()) else {
+                        cx.fail("sensor unit reset deadline overflow");
+                        return;
+                    };
+                    cx.schedule(at, CHANNEL_TOKEN | 0x400);
+                    Some(at)
+                } else {
+                    None
+                };
+                self.state.unit_reset_deadline = deadline;
+                if value == 0 && self.unit_sequence.is_some() {
+                    self.state.unit_sequence_deadline = None;
+                    self.state
+                        .registers
+                        .retain(|offset, _| !(0x400..=0x42c).contains(offset));
+                    self.unit_irq(cx);
+                }
+                self.state.registers.insert(o, value);
+            }
+            0x404 if self.unit_sequence.is_some() => {
+                if value > 1 {
+                    cx.fail("invalid sensor unit start");
+                    return;
+                }
+                if value == 1 {
+                    if self.reg(0x400) != 1 || self.state.unit_reset_deadline.is_some() {
+                        cx.fail("sensor unit start before reset ready");
+                        return;
+                    }
+                    if self.reg(0x40c) != 0 {
+                        cx.fail("sensor unit continuous operation is unmodeled");
+                        return;
+                    }
+                    let Some(at) = cx.now().checked_add(self.unit_sequence.unwrap().0) else {
+                        cx.fail("sensor unit sequence deadline overflow");
+                        return;
+                    };
+                    self.state.unit_sequence_deadline = Some(at);
+                    cx.schedule(at, CHANNEL_TOKEN | 0x404);
+                } else {
+                    self.state.unit_sequence_deadline = None;
+                }
+                self.state.registers.insert(o, value);
+            }
+            0x408 if self.unit_sequence.is_some() => {
+                if value > 1 {
+                    cx.fail("invalid sensor unit stop");
+                    return;
+                }
+                if value != 0 {
+                    self.state.unit_sequence_deadline = None;
+                    self.state.registers.insert(0x404, 0);
+                }
+                self.state.registers.insert(o, value);
+            }
+            0x424 | 0x428 if self.unit_sequence.is_some() => {
+                if value > 1 {
+                    cx.fail("invalid sensor unit interrupt control");
+                    return;
+                }
+                if o == 0x424 {
+                    self.state.registers.insert(0x42c, self.reg(0x42c) & !value);
+                } else {
+                    self.state.registers.insert(o, value);
+                }
+                self.unit_irq(cx);
+            }
+            0x42c if self.unit_sequence.is_some() => cx.fail("sensor unit status is read only"),
             _ if unit_latch(o) => {
                 self.state.registers.insert(o, value);
             }
@@ -1455,6 +1577,20 @@ impl Device for Command {
     fn advance(&mut self, cx: &mut Cx<'_>) {
         let now = cx.now();
         self.state.channels.retain(|_, at| *at > now);
+        if self.state.unit_reset_deadline.is_some_and(|at| at <= now) {
+            self.state.unit_reset_deadline = None;
+            self.state.registers.insert(0x400, 1);
+        }
+        if self
+            .state
+            .unit_sequence_deadline
+            .is_some_and(|at| at <= now)
+        {
+            self.state.unit_sequence_deadline = None;
+            self.state.registers.insert(0x404, 0);
+            self.state.registers.insert(0x42c, 1);
+            self.unit_irq(cx);
+        }
         if !self.state.deadline.is_some_and(|at| at <= cx.now()) {
             return;
         }
@@ -1525,9 +1661,26 @@ impl Device for Command {
         if self.single_read_descriptor {
             saved["single_read_descriptor"] = Value::Bool(true);
         }
+        if let Some(ticks) = self.unit_reset_ticks {
+            saved["unit_reset_ticks"] = Value::from(ticks);
+        }
+        if let Some(sequence) = self.unit_sequence {
+            saved["unit_sequence"] = serde_json::json!(sequence);
+        }
         saved
     }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
+        let sequence = value
+            .get("unit_sequence")
+            .map(|value| serde_json::from_value::<(u64, u32)>(value.clone()))
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        if self.unit_sequence != sequence {
+            return Err("sensor unit sequence option differs from checkpoint".into());
+        }
+        if self.unit_reset_ticks != value.get("unit_reset_ticks").and_then(Value::as_u64) {
+            return Err("sensor unit reset option differs from checkpoint".into());
+        }
         let mode = match value.get("single_read_descriptor") {
             None => false,
             Some(Value::Bool(mode)) => *mode,
@@ -2726,6 +2879,7 @@ mod tests {
         let mut command = Command::new(0xff948000, sensor, 17).unwrap();
         let mut host = RecordingHost::default();
         for (o, v) in [
+            (0x400, 0),
             (0x400, 0x11),
             (0x42c, 0x22),
             (0x440, 0x0033_0001),
@@ -2746,6 +2900,177 @@ mod tests {
             command.write(&mut cx, 0xff948000 + o, 4, 1);
             assert!(cx.is_unmodeled(), "{o:#x} write");
         }
+    }
+
+    #[test]
+    fn unit_reset_deadline_and_checkpoint_preserve_other_units() {
+        let sensor = Sensor::new(None, gates((0x51, 8)));
+        let mut command = Command::new(0xff948000, sensor.clone(), 17)
+            .unwrap()
+            .with_unit_reset(11)
+            .unwrap();
+        let mut host = RecordingHost {
+            now: 100,
+            ..Default::default()
+        };
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        command.write(&mut cx, 0xff948404, 4, 0x42);
+        command.write(&mut cx, 0xff948284, 4, 1);
+        command.write(&mut cx, 0xff948400, 4, 0);
+        assert_eq!(command.read(&mut cx, 0xff948400, 4), 0);
+        assert!(cx.refusal().is_none());
+        assert_eq!(command.next_deadline(100), Some(111));
+        assert_eq!(command.read_without_advance(0xff948400, 4, 110), Some(0));
+        assert_eq!(command.read_without_advance(0xff948400, 4, 111), None);
+        let checkpoint = command.checkpoint().unwrap();
+        let json = command.save();
+        let mut restored = Command::new(0xff948000, sensor, 17)
+            .unwrap()
+            .with_unit_reset(11)
+            .unwrap();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        host.now = 111;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        assert_eq!(restored.read(&mut cx, 0xff948400, 4), 1);
+        assert_eq!(restored.read(&mut cx, 0xff948404, 4), 0x42);
+        assert_eq!(restored.read(&mut cx, 0xff948284, 4), 1);
+        assert_eq!(restored.next_deadline(111), Some(117));
+        restored.restore(&json).unwrap();
+        restored.event(&mut cx, CHANNEL_TOKEN | 0x400);
+        assert_eq!(restored.read(&mut cx, 0xff948400, 4), 1);
+        let mut plain = Command::new(0xff948000, restored.sensor.clone(), 17).unwrap();
+        assert!(plain.restore_checkpoint(&checkpoint).is_err());
+        assert!(plain.restore(&json).is_err());
+    }
+
+    #[test]
+    fn unit_reset_restart_and_cancel_ignore_stale_events() {
+        let sensor = Sensor::new(None, gates((0x51, 8)));
+        let mut command = Command::new(0xff948000, sensor, 17)
+            .unwrap()
+            .with_unit_reset(11)
+            .unwrap();
+        let mut host = RecordingHost::default();
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948400, 4, 0);
+        host.now = 5;
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948400, 4, 0);
+        host.now = 11;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        command.event(&mut cx, CHANNEL_TOKEN | 0x400);
+        assert_eq!(command.read(&mut cx, 0xff948400, 4), 0);
+        assert_eq!(command.next_deadline(11), Some(16));
+        command.write(&mut cx, 0xff948400, 4, 1);
+        assert_eq!(command.next_deadline(11), None);
+        host.now = 16;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        command.event(&mut cx, CHANNEL_TOKEN | 0x400);
+        assert_eq!(command.read(&mut cx, 0xff948400, 4), 1);
+        command.write(&mut cx, 0xff948400, 4, 2);
+        assert!(cx.refusal().is_some());
+        assert_eq!(command.next_deadline(16), None);
+        host.now = u64::MAX;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        command.write(&mut cx, 0xff948400, 4, 0);
+        assert!(cx.refusal().is_some());
+        assert_eq!(command.next_deadline(u64::MAX), None);
+    }
+
+    #[test]
+    fn finite_unit_sequence_latches_completion_until_acknowledged() {
+        // X-T50 1.32: 0x33a261c installs IRQ 168, resets the unit,
+        // acknowledges +0x424 and starts +0x404; 0x33a2500 masks and
+        // acknowledges completion. All stimuli here are hardware accesses.
+        let mut command = Command::new(0xff948000, Sensor::new(None, gates((0x51, 8))), 17)
+            .unwrap()
+            .with_unit_reset(2)
+            .unwrap()
+            .with_unit_sequence(11, 168)
+            .unwrap();
+        let mut host = RecordingHost::default();
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948400, 4, 0);
+        host.now = 2;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        command.write(&mut cx, 0xff948424, 4, 1);
+        command.write(&mut cx, 0xff948404, 4, 1);
+        assert!(cx.refusal().is_none());
+        assert_eq!(command.next_deadline(2), Some(13));
+        command.write(&mut cx, 0xff948428, 4, 1);
+        let snapshot = command.checkpoint().unwrap();
+        host.now = 13;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        command.event(&mut cx, CHANNEL_TOKEN | 0x404);
+        assert_eq!(command.read(&mut cx, 0xff948404, 4), 0);
+        assert_eq!(command.read(&mut cx, 0xff94842c, 4), 1);
+        assert!(!host.irq);
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948428, 4, 0);
+        assert!(host.irq);
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948424, 4, 1);
+        assert!(!host.irq);
+        assert_eq!(command.reg(0x42c), 0);
+        command.restore_checkpoint(&snapshot).unwrap();
+        command.event(&mut Cx::new(&mut host, 0, 0, 0), CHANNEL_TOKEN | 0x404);
+        assert_eq!(command.reg(0x42c), 1);
+        assert!(!host.irq); // Mask survived restoration.
+        let json = command.save();
+        command.restore(&json).unwrap();
+        assert_eq!(command.next_deadline(13), None);
+    }
+
+    #[test]
+    fn unit_sequence_stop_and_reset_cancel_without_late_interrupts() {
+        let mut command = Command::new(0xff948000, Sensor::new(None, gates((0x51, 8))), 17)
+            .unwrap()
+            .with_unit_reset(2)
+            .unwrap()
+            .with_unit_sequence(11, 168)
+            .unwrap();
+        let mut host = RecordingHost::default();
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948400, 4, 1);
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948404, 4, 1);
+        host.now = 5;
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948408, 4, 1);
+        host.now = 11;
+        command.event(&mut Cx::new(&mut host, 0, 0, 0), CHANNEL_TOKEN | 0x404);
+        assert_eq!(command.reg(0x42c), 0);
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948404, 4, 1);
+        host.now = 12;
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948428, 4, 1);
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff948400, 4, 0);
+        assert_eq!(command.reg(0x428), 0);
+        host.now = 22;
+        command.event(&mut Cx::new(&mut host, 0, 0, 0), CHANNEL_TOKEN | 0x404);
+        assert_eq!(command.reg(0x400), 1);
+        assert_eq!(command.reg(0x404), 0);
+        assert_eq!(command.reg(0x42c), 0);
+        assert!(!host.irqs.iter().any(|(_, level)| *level));
+        assert_eq!(command.next_deadline(22), None);
+    }
+
+    #[test]
+    fn unit_sequence_refuses_unready_continuous_and_overflowing_starts() {
+        let mut command = Command::new(0xff948000, Sensor::new(None, gates((0x51, 8))), 17)
+            .unwrap()
+            .with_unit_reset(2)
+            .unwrap()
+            .with_unit_sequence(11, 168)
+            .unwrap();
+        let mut host = RecordingHost::default();
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        command.write(&mut cx, 0xff948404, 4, 1);
+        assert!(cx.refusal().is_some());
+        assert_eq!(command.next_deadline(0), None);
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        command.write(&mut cx, 0xff948400, 4, 1);
+        command.write(&mut cx, 0xff94840c, 4, 1);
+        command.write(&mut cx, 0xff948404, 4, 1);
+        assert!(cx.refusal().is_some());
+        assert_eq!(command.next_deadline(0), None);
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xff94840c, 4, 0);
+        host.now = u64::MAX;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        command.write(&mut cx, 0xff948404, 4, 1);
+        assert!(cx.refusal().is_some());
+        assert_eq!(command.next_deadline(u64::MAX), None);
     }
 }
 

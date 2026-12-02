@@ -96,6 +96,7 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
         dials: Vec::new(),
         switches: Vec::new(),
         gpio_switches: Vec::new(),
+        analog_selectors: Vec::new(),
         rear_dial: None,
         front_dial: None,
         gpio_keys: Vec::new(),
@@ -212,6 +213,28 @@ fn extension(
 ) -> Result<(), String> {
     match body {
         "xt50" => {
+            options.analog_selectors.push(ladders::AnalogSelector {
+                name: "focus".into(),
+                channels: vec![8, 9],
+                positions: [
+                    ("S", "AF-S", [4095, 0]),
+                    ("C", "AF-C", [0, 0]),
+                    ("M", "MF", [0, 4095]),
+                ]
+                .into_iter()
+                .map(|(label, alias, samples)| ladders::AnalogPosition {
+                    label: label.into(),
+                    aliases: vec![alias.into()],
+                    samples: samples.into(),
+                })
+                .collect(),
+                basis: "X-T50 1.32 decoder 0x14f7a04 compares ADC 8/9 with factory \
+                    values cfg3834/cfg3836 (2048) and hysteresis cfg38d0/cfg38d2 (1024). \
+                    Physical keys 0x52/0x53/0x54 select AF-S/AF-C/MF for high-low, \
+                    low-low and low-high respectively. Rail samples are outside the \
+                    1536..2560 hysteresis bands. MF is verified in the stock overlay."
+                    .into(),
+            });
             options.gpio_switches.push(ladders::GpioSwitch {
                 name: "auto".into(),
                 pin: Pin { port: 15, pin: 7 },
@@ -802,6 +825,7 @@ fn extension_ids(
             &[
                 ("power", "power_switch"),
                 ("auto", "auto_mode_selector_lever"),
+                ("focus", "focus_mode_selector"),
             ],
         ),
         "xs20" => (
@@ -1065,6 +1089,36 @@ fn adc_sample(inputs: &ApplicationRunInputs, channel: u8) -> Result<u16, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn analog_selectors_reject_ambiguous_contacts() {
+        let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let options = ladders(&resolved).unwrap().unwrap();
+        let mutations: [fn(&mut ladders::Options); 7] = [
+            |o| o.analog_selectors[0].channels[0] = 1, // Shared with PLAY's ladder.
+            |o| o.analog_selectors[0].channels[1] = 8, // The selector drives a channel twice.
+            |o| o.analog_selectors[0].positions[0].samples.truncate(1),
+            |o| o.analog_selectors[0].positions[0].samples[0] = 4096,
+            |o| o.analog_selectors[0].positions[1].samples = vec![4095, 0],
+            |o| o.analog_selectors[0].positions[0].aliases.push("s".into()),
+            |o| o.analog_selectors[0].name = "auto".into(),
+        ];
+        for mutate in mutations {
+            let mut invalid = options.clone();
+            mutate(&mut invalid);
+            assert!(invalid.validate().is_err());
+        }
+        for firmware in ["xt5-431", "x100vi-131"] {
+            let resolved = ResolvedConfiguration::bundled(firmware).unwrap();
+            assert!(
+                ladders(&resolved)
+                    .unwrap()
+                    .unwrap()
+                    .analog_selectors
+                    .is_empty()
+            );
+        }
+    }
 
     fn xt5() -> ResolvedConfiguration {
         ResolvedConfiguration::bundled("xt5-431").unwrap()

@@ -1,9 +1,11 @@
 # X-T50 1.32 experimental loader start
 
 This profile starts the unmodified update at the loader's reconstructed EL1
-handoff, completes the stock first-run setup screens, and reaches the shooting
-screen with a synthetic preview. It remains an experimental bring-up profile;
-capture and settings persistence are not validated, and it does not establish
+handoff, completes the stock first-run setup screens, and saves a full-size
+JPEG of the synthetic scene to an emulated SD card in P/S/A/M with manual
+focus. Stock shutdown writes settings that survive a fresh VM start when
+flash, the retained power-controller header and RTC are restored together.
+It remains an experimental bring-up profile and does not establish
 support for installing FujiMod on a camera. No camera flash or boot-ROM capture
 was used.
 
@@ -29,7 +31,7 @@ memory extents, and reset inputs before adding them to this body.
 | Sensor and receiver | All three select the shared X-Trans 5 HR part and XP5 receiver models | Keep shared register behavior; check differences at the actual failing interface |
 | Memory | Both reference manifests cover the still arena through `0x80000000`; X-T5 also declares higher capture/playback regions | X-T50 table `0x1a33010` confirms the same four channels; PLAY exercises channel 3 |
 | Preview source | The [shared scene input](../../../../crates/emulator-imaging/README.md) supports `XT5_SCENE=bars` | Verified below; the default gray source is not itself a display failure |
-| Battery and optics | Reference bodies declare a fuel gauge; X-T5 declares lens-mount and stabilizer wiring | Gauge and lens wiring now reused and exercised below; stabilizer wiring remains unverified |
+| Battery and optics | Reference bodies declare a fuel gauge; X-T5 declares lens-mount and stabilizer wiring | Gauge, lens and stabilizer interfaces now exercised below; physical calibration remains unmeasured |
 | Processing completion | Shared completion blocks and the DV720 register aperture already exist; [PR #1062](https://github.com/justjake/fujimod/pull/1062) fixes lost GIC pulses | Reuse its interrupt fix; DV720 job execution remains unmodeled |
 
 ## Startup evidence
@@ -144,8 +146,8 @@ cannot save the M4 device domain.
 
 The run report and stop reason determine the progress reached. In particular,
 `counts_as_boot: true` means the run is eligible as strict evidence, not that
-startup reached REC. Shooting-screen evidence is recorded below; capture is
-still unvalidated.
+startup reached REC. Shooting-screen, saved capture and cold-start persistence
+evidence are recorded below.
 
 ## Validation
 
@@ -252,19 +254,20 @@ then menu, capture and shutdown/cold-restart validation.
 Further isolated completion experiments identify the next interfaces. The
 neural job path at `0x6581234` registers selector `0xae`, which the interrupt
 table at `0x1a2b350` maps to GIC 224. Unit 0 submits a descriptor through the
-DV720 aperture at `0xffe00000`: `+0x810` supplies its memory pointer,
-`+0x804=1` starts work, and the completion path waits for `+0x808` to become
-nonzero. A temporary completion-only stand-in advances this wait, but does
+DV720 aperture at `0xffe00000`: `+0x804=1` starts work, and the completion
+path waits for `+0x808` to become nonzero. The later DMA inspection below
+corrects the initial interpretation of `+0x810`: it points to the embedded
+RISC-V program, not the neural command list. A temporary completion-only stand-in advances this wait, but does
 not execute neural commands or write their results. It is excluded from the
 profile and is not evidence of functional image processing.
 
 With that diagnostic intervention, a shutdown probe reaches the sensor-unit
 reset handshake: `0x3235528` writes zero to `0xff948400` through `0x144b7c8`,
 then polls bit 0 for **one** through `0x144b800`. The shared model currently
-retains the written zero indefinitely. The unit's reset effects and completion
-timing need to be established before changing that shared behavior. Neither
-this observation nor the completion stand-in establishes successful shutdown.
-The later P/S/A/M run below reaches the same handshake without that stand-in.
+retained the written zero indefinitely at that point. Neither this observation
+nor the completion stand-in established successful shutdown. The later P/S/A/M
+run below reaches the same handshake without that stand-in; the opt-in reset
+model described at the end of this document resolves this specific wait.
 
 The earlier stalled runs also investigated persistence. Flash was exported
 through eight 16 MiB
@@ -435,3 +438,166 @@ suite run and has not been changed.
 These earlier runs established stock startup through display initialization.
 The setup/control and shooting-screen observations above extend that result;
 physical installation remains outside this experiment.
+
+### Sensor-unit reset and DV720 DMA inspection
+
+The X-T50 body now opts into the sensor unit's reset/ready handshake at
+`0xff948400`: write zero, observe not-ready, then ready bit 0 returns after
+a declared 1 us. That latency is unmeasured. The reset-only probe initially
+left adjacent words unchanged; the finite-operation model below also clears
+the unit's own configuration/status on reset. Other bodies
+keep the previous plain register behavior. Device tests cover the deadline,
+restart/cancel and stale events, checkpoint restoration, and isolation from
+a concurrently active trigger channel.
+
+A 23-second P/S/A/M run passes the former `0x3235528` reset wait; `imgdc`
+returns to its normal queue at `0x3374834`. SENSOR CLEANING still remains
+on screen in this probe, power-off is false, and all eight flash ranges
+are identical to the earlier export. Clearing this one handshake does not
+by itself establish a complete shutdown or settings persistence.
+
+A separate 15-second AUTO run exposes the first DV720 workload. `+0x810`
+is `0x3fe00100`, where the DMA contents are RV32 instructions, beginning
+with register initialization. The program initializes its device window
+at `0xffe00000` and a software mailbox at `0x3fe05000`; the mailbox holds
+command address `0x3fe06590`, length `0x264` eight-byte units, and start=1.
+Those RAM locations are observations of this firmware, not hardware
+constants suitable for a device model.
+
+The 4,896-byte list contains 47 neural layers. Its register-write packets
+match the public [DMP kernel driver's command conversion and submission](https://github.com/DigitalMediaProfessionals/dv-kernel-driver/blob/master/src/command.c):
+47 writes each to registers `0x2000`, `0x20`, `0x21` (19 words), and `0x10`,
+followed by one write to `0x108`. The first layer takes a 416x416x3 input
+and produces 32 channels with a 3x3 convolution; subsequent layers include
+depthwise convolution, ReLU6, pooling, and elementwise addition, with FP16
+weights. The final layer operates on 13x13x120 data.
+
+Thus the missing implementation includes the embedded processor, its
+register protocol, and neural arithmetic/output DMA. A completion pulse
+alone cannot establish successful inference. The checked-in profile still
+uses the original register aperture, and the completion-only diagnostic
+remains excluded.
+
+### Focus selector and stabilizer feedback
+
+The focus selector drives ADC 8 and 9: S is high/low, C low/low, M low/high.
+Decoder `0x14f7a04` reads configuration halfwords `0x3834`/`0x3836` (2048)
+and hysteresis widths `0x38d0`/`0x38d2` (1024). Samples 0 and 4095 lie
+outside the 1536..2560 hysteresis region. A caller-manifest test reaches
+the stock MF overlay. The panel now exposes `focus=S`, `focus=C`, and
+`focus=M` (also AF-S/AF-C/MF); the initial body input is S instead of
+the previously undecoded high/high combination.
+
+The X-T50 companion sends a 41-word position-sensor stream from
+`0xfa23975c` to `0xff928044` through DMA request 32. Its send/read/end
+operations match the existing X-T5 capture sequencer, and it programs
+PWM channels 2, 4, and 0. The X-T50 body now connects that sequencer to
+the existing `xt5-stabilizer-stage` model. The stage center, gain, lag,
+and 20 us latency are borrowed virtual parameters, not measurements of
+the X-T50 mechanism. No other body's wiring or stage parameters change.
+
+### Saved still capture
+
+A 25-second strict Hypervisor A53 / Unicorn M4 run, with P/S/A/M, MF,
+`XT5_SCENE=bars`, the stabilizer connection above and a file-backed FAT32
+SD card, saves `DCIM/100_FUJI/DSCF0001.JPG`. Independent decoding verifies:
+
+- 1,697,541 bytes, 7728 x 5152 pixels; the picture contains the synthetic bars.
+- EXIF Make `FUJIFILM`, Model `X-T50`, DateTime `2026:01:01 00:00:17`.
+- SHA-256 `d23d8022533407eeba3aa2c7ca84a4799016c970e2c88fa86d0d6db23c0cf092`.
+
+The card also contains the stock `UPD/X-T50` directory and
+`FFDB/FFXFER.DAT`. The run has no strict failure or unmodeled frontier.
+This validates the stock capture/file-writing path using the emulator's
+existing synthetic imaging/codec models; it does not validate real sensor
+RAW development, autofocus or optical calibration. The run took about
+630 host seconds; the companion's stabilizer feedback is currently expensive.
+
+Use `camera.sd_card = {"present": true, "image": "PATH_TO_FAT32_IMAGE"}`
+with a caller-supplied, writable SDHC image (at least 2 GiB). The existing
+CLI writes modified sectors back to this image when the run ends. Preserve
+the original if it contains other evidence. After the first-run actions,
+hold half-press across the full-press and its release:
+
+```json
+[
+  {"at_ms": 0, "set": {"control": "AUTO", "position": "manual"}},
+  {"at_ms": 0, "set": {"control": "focus", "position": "MF"}},
+  {"at_ms": 13000, "press": {"control": "S1", "hold_ms": 2000}},
+  {"at_ms": 14000, "press": {"control": "S2", "hold_ms": 300}}
+]
+```
+
+These actions supplement the setup script; they are not a complete setup
+script themselves. Releasing S2 returns to half-press, so S1 must be released
+after S2. The original successful long run supplied the MF ADC samples
+through a caller manifest; the panel action now supplies the same samples.
+Several inputs changed together relative to earlier probes (MF, shutter
+release ordering, card backing and stabilizer connection), so this run does
+not isolate which of them was necessary for capture.
+
+Power OFF at 20 seconds still leaves SENSOR CLEANING on screen at 25 seconds
+in this run, with all eight flash ranges unchanged. Capture success therefore
+does not establish settings retention across a fresh boot.
+
+### Sensor cleaning completion and cold-start settings
+
+After reset, dust-reduction start `0x33a261c` configures the unit, clears
+`+0x424`, writes start at `+0x404` and returns to the task queue. It installs
+callback `0x33a25ec` through logical interrupt `0x81`; table `0x1a2b350`
+maps that to INTID 168. Completion `0x33a2500` writes `+0x428` and `+0x424`,
+unregisters the interrupt and finishes the cleaning operation. The output
+pins are GPIO 11.8/11.9, configured through logical pins `0x6b`/`0x6c`.
+
+The opt-in finite unit model now starts a declared 1 ms operation, latches
+completion at `+0x42c`, masks its interrupt through `+0x428`, and acknowledges
+it through W1C `+0x424`. Stop/reset cancels pending work. Reset also clears
+the unit's configuration, mask and status; other sensor channels are preserved.
+Timing and mask/status semantics are inferences from the driver, not physical
+measurements. The model represents the completion interface of a virtual
+actuator; it does not synthesize the electrical waveform or model dust removal.
+Continuous operation is refused. Tests cover completion, masking, acknowledgement,
+stop/reset cancellation, invalid starts, deadlines and checkpoint restoration.
+
+In the 23-second `unit-sequence` probe, power OFF at 17 seconds completes
+cleaning, disables the display, stops the M4 and reaches the A53's final
+power-cut loop at `0x3143f04`. Flash changes by 373,351 bytes in
+`0xf6000000..0xf7000000` and 69,206 bytes in `0xf7000000..0xf8000000`.
+This probe disconnects the stabilizer sequencer to shorten diagnosis;
+the normal profile keeps it connected. The PMIC model does not yet cut VM
+power, so the runner still ends at its guest-time limit rather than reporting
+`power_off`. That flag is not a reliable test of stock XP5 shutdown completion.
+
+A fresh eight-second VM, with no setup-button actions, restores that 128 MiB
+flash image through `camera.flash_image`, the observed power-controller
+registers `0x1f..0x22` and RTC, and their reconstructed reset-stage handoff.
+It goes directly to the shooting screen with English UI and MF. This is a
+fresh CPU boot, not checkpoint resume or a generated settings intervention.
+The `bLanguage` byte at `0x282a656` (setter `0x12d8570`, backup offset
+`0x49e`) is 1 after shutdown and remains 1 in the separate cold-start AF-S
+probe, matching the English selection made during setup.
+A controlled repeat with the normal stabilizer feedback connected and the
+same fresh virtual SD card also reaches the shooting screen in eight seconds
+and retains that language byte. No setup-button actions are replayed.
+The saved header is `[0, 0, 14, 48182]` as four little-endian halfwords;
+the earlier pre-shutdown header was `[0, 0, 15, 47926]`.
+
+For a caller-managed restart, export all eight flash ranges as described
+above, retain the power header and clock from the power-controller endpoint,
+and supply the header at handoff `0x18e28` with validity at `0x18e24`, following
+reset routine `0x3d30`. The profile begins after that routine, so this handoff
+must be reconstructed along with the device inputs. Restoring flash alone
+does not reproduce retained power state. Automatic XP5 power cycling and
+state-file management are not implemented by these changes.
+
+A repeat with stabilizer feedback and the previously captured file-backed
+card retains that language byte but stops during flash loading at
+`0x15851e0`, polling a completion bitmap for `0xf`. Thus the saved-image-card
+cold-start combination is not yet validated; a strict run without a bus
+refusal alone does not establish a working restart.
+
+The public X100VI [PR #1066](https://github.com/justjake/fujimod/pull/1066)
+also supplies a PAF completion fix for MENU/Q/PLAY. A local opt-in trial on
+X-T50 did not resolve MENU: its PAF registers remained untouched in both
+MF and AF-S. That trial is excluded; its similar symptom does not establish
+the same cause. Shooting-menu navigation remains unverified.

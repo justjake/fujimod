@@ -161,6 +161,15 @@ pub enum BlockDevice {
         /// Ticks for the sensor command window reset.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reset_ticks: Option<u64>,
+        /// Optional reset/ready handshake latency for the unit at offset 0x400.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit_reset_ticks: Option<u64>,
+        /// Optional finite unit operation latency; requires unit_reset_ticks and unit_irq.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit_sequence_ticks: Option<u64>,
+        /// Interrupt for the optional finite unit operation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit_irq: Option<u32>,
         /// Declared basis.
         basis: String,
     },
