@@ -317,9 +317,8 @@ pub async fn request(
             // The header goes to the power controller before the power-off is
             // requested; the staged record is left as it was for this call.
             if let Some(publish) = power_off.boot_flag.and_then(|flag| flag.publish) {
-                let header = u32::try_from(publish.header).map_err(|_| {
-                    BulkError::Check("Wake header beyond 32-bit addressing".into())
-                })?;
+                let header = u32::try_from(publish.header)
+                    .map_err(|_| BulkError::Check("Wake header beyond 32-bit addressing".into()))?;
                 borrowed.call(
                     address(publish.function)?,
                     DiagnosticTag::Research(header),

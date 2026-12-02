@@ -281,6 +281,29 @@ fn a_message_power_off_may_set_the_flag_its_alarm_boot_needs() {
 }
 
 #[test]
+fn a_boot_flag_may_name_the_stock_call_that_stores_its_header() {
+    let mut value = document();
+    value["mechanism"]["power_off"] = power_off();
+    value["mechanism"]["power_off"]["boot_flag"] = json!({
+        "address": 0x00cb_d04bu32,
+        "mask": 0x10,
+        "publish": {"function": 0x008a_3724u32, "header": 0x00cb_d040u32}
+    });
+    let publish = parse(&value)
+        .mechanism
+        .power_off
+        .unwrap()
+        .boot_flag
+        .unwrap()
+        .publish
+        .unwrap();
+    assert_eq!(
+        (publish.function, publish.header),
+        (0x008a_3724, 0x00cb_d040)
+    );
+}
+
+#[test]
 fn a_message_power_off_arms_its_alarm_from_the_queued_deadline_alone() {
     let refused = |path: &[&str], replacement: Value, reason: &str| {
         let mut value = document();

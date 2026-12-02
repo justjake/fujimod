@@ -1208,6 +1208,7 @@ class BootCombination(TypedDict, total=False):
 class BootFlag(TypedDict, total=False):
     address: Required[int]
     mask: Required[int]
+    publish: NotRequired[HeaderPublish | None]
 
 
 class BootHold(TypedDict, total=False):
@@ -4177,6 +4178,11 @@ class HardwareWindowAnalysis(TypedDict, total=False):
     basis: Required[str]
     profile: Required[str]
     ticks_per_window: Required[int]
+
+
+class HeaderPublish(TypedDict, total=False):
+    function: Required[int]
+    header: Required[int]
 
 
 class HeapAllocation(TypedDict, total=False):
