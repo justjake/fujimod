@@ -447,6 +447,50 @@
     "touch_screen": {
       "label": "Screen",
       "text": "Screen"
+    },
+    "ael_afl_button": {
+      "label": "AE-L / AF-L",
+      "text": "AE-L/AF-L"
+    },
+    "bluetooth_button": {
+      "label": "Bluetooth",
+      "text": "Bluetooth"
+    },
+    "control_lever": {
+      "label": "Control lever",
+      "text": "Control lever"
+    },
+    "drive_delete_button": {
+      "label": "Drive / Delete",
+      "text": "DRIVE/DELETE"
+    },
+    "film_simulation_dial": {
+      "label": "Film simulation",
+      "text": "Film simulation"
+    },
+    "play_button": {
+      "label": "Playback",
+      "icon": "play"
+    },
+    "afon_button": {
+      "label": "AF-ON",
+      "text": "AF-ON"
+    },
+    "fn3_button": {
+      "label": "Fn3",
+      "text": "Fn3"
+    },
+    "iso_button": {
+      "label": "ISO",
+      "text": "ISO"
+    },
+    "secondary_monitor_backlight_button": {
+      "label": "Monitor backlight",
+      "text": "Monitor backlight"
+    },
+    "wb_button": {
+      "label": "White balance",
+      "text": "WB"
     }
   },
   "icons": {
