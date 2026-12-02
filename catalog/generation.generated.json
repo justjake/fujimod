@@ -5979,17 +5979,8 @@
           ]
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "flash_error",
-              "reason": "xpp: flash reader contract is not implemented"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "progress": {
           "status": "unavailable",
@@ -6019,10 +6010,6 @@
             {
               "locator": "boot_rom_error",
               "reason": "xpp: no established safely readable boot ROM extent"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
             }
           ]
         },
