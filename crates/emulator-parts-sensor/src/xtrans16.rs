@@ -265,6 +265,9 @@ impl Controls for Sensor {
     fn syncing(&self) -> bool {
         self.state.settling > 0
     }
+    fn global_reset(&self) -> bool {
+        self.state.registers[1] & 4 != 0
+    }
     fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         fujimod_emulator_devices::checkpoint::Checkpoint::encode(
             "xtrans16-controls",

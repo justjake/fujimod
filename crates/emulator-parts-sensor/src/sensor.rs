@@ -46,6 +46,10 @@ pub trait Controls: Send {
     fn syncing(&self) -> bool {
         false
     }
+    /// Whether the sensor reads out under global reset, as for a still.
+    fn global_reset(&self) -> bool {
+        false
+    }
     /// Guest ticks for a span of sensor pixel clocks, when the sensor drives
     /// a frame clock. Receiver comparators place their points with it.
     fn pixel_clock_ticks(&self, _clocks: u64) -> Option<u64> {
@@ -195,6 +199,9 @@ impl Sensor {
     }
     pub fn syncing(&self) -> bool {
         self.controls.as_ref().is_some_and(|c| c.syncing())
+    }
+    pub fn global_reset(&self) -> bool {
+        self.controls.as_ref().is_some_and(|c| c.global_reset())
     }
     pub fn edge_at_raw_readout_end(&self) -> bool {
         self.controls
