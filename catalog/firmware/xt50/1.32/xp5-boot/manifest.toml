@@ -14,6 +14,22 @@ base = 0x40000000
 size = 0x40000000
 dram = true
 
+# Channels 2/3 in the X-T50 1.32 memory table at 0x1a33010: four pairs
+# (0, 1 GiB), (0x40000000, 1 GiB), (0x80000000, 1 GiB), (0x1c0000000, 1 GiB).
+# This matches the X-T5 channel layout. In P/S/A/M mode, PLAY reaches the
+# SQLite heap initialization at 0x64e51f0 and writes 0x1d4001004 at 0x64e5234.
+[[ram]]
+base = 0x80000000
+size = 0x40000000
+dram = true
+
+# Preserve the first 16 KiB granule for the declared channel-3 bus drain,
+# as in the X-T5 profile. Installed physical capacity remains unmeasured.
+[[ram]]
+base = 0x1c0004000
+size = 0x3fffc000
+dram = true
+
 # XP5 DDR PHY register/firmware address spaces.
 [[ram]]
 base = 0xfb000000

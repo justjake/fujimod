@@ -38,7 +38,7 @@ pub struct Nodes {
 /// Catalog identities and labels of the body's controls.
 pub struct Names {
     pub keys: BTreeMap<Key, (String, String)>,
-    /// Latched dials and register switches by model name.
+    /// Latched dials and switches by model name.
     pub positions: BTreeMap<String, (String, String)>,
     /// The shutter button and its half- and full-press pads.
     pub shutter: Option<((String, String), [Pin; 2])>,
@@ -353,6 +353,35 @@ pub fn compile(
         pin,
         high,
     };
+    for switch in &options.gpio_switches {
+        let (id, label) = names
+            .positions
+            .get(&switch.name)
+            .ok_or_else(|| format!("switch {} has no catalog control", switch.name))?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "switch".into(),
+            positions: vec![switch.low.clone(), switch.high.clone()],
+            initial: if switch.initial_high {
+                &switch.high
+            } else {
+                &switch.low
+            }
+            .clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: [(&switch.low, false), (&switch.high, true)]
+                .into_iter()
+                .map(|(position, high)| Case {
+                    positions: vec![position.clone()],
+                    signals: vec![gpio(switch.pin, high)],
+                })
+                .collect(),
+        });
+    }
     for key in &options.gpio_keys {
         let (id, label) = named(&names.keys, key.key)?;
         controls.push(button(id, label));
@@ -792,6 +821,20 @@ mod tests {
             );
         }
         assert_eq!(switches.positions()["power_switch"], "ON");
+        // Scanner keys SR_AUTO / SR_MANUAL are opposite levels on GPIO 15.7.
+        let id = "auto_mode_selector_lever";
+        assert_eq!(switches.positions()[id], "AUTO");
+        let manual = switches.transition(id, "manual").unwrap();
+        assert!(manual.signals().unwrap().contains(&Signal::Gpio {
+            node: "gpio".into(),
+            pin: Pin { port: 15, pin: 7 },
+            high: false,
+        }));
+        assert_eq!(
+            manual.transition(id, "AUTO").unwrap().signals().unwrap(),
+            switches.signals().unwrap()
+        );
+        assert!(switches.transition(id, "P").is_err());
         assert!(
             switches
                 .transition("power_switch", "OFF")

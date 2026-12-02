@@ -27,10 +27,10 @@ memory extents, and reset inputs before adding them to this body.
 | --- | --- | --- |
 | Sensor power | Both reference bodies declare GPIO 4.4 output feedback | Now reused and verified through stock shooting startup |
 | Sensor and receiver | All three select the shared X-Trans 5 HR part and XP5 receiver models | Keep shared register behavior; check differences at the actual failing interface |
-| Memory | Both reference manifests cover the still arena through `0x80000000`; X-T5 also declares higher capture/playback regions | The low arena is confirmed; higher regions need X-T50 evidence |
+| Memory | Both reference manifests cover the still arena through `0x80000000`; X-T5 also declares higher capture/playback regions | X-T50 table `0x1a33010` confirms the same four channels; PLAY exercises channel 3 |
 | Preview source | The [shared scene input](../../../../crates/emulator-imaging/README.md) supports `XT5_SCENE=bars` | Verified below; the default gray source is not itself a display failure |
-| Battery and optics | Reference bodies declare a fuel gauge; X-T5 declares lens-mount and stabilizer wiring | Compare these omissions with X-T50 accesses before inventing new models or changing shared defaults |
-| Processing completion | Shared completion blocks and the DV720 register aperture already exist | Resolve the remaining handshake limitations; do not substitute task flags or older firmware patches |
+| Battery and optics | Reference bodies declare a fuel gauge; X-T5 declares lens-mount and stabilizer wiring | Gauge and lens wiring now reused and exercised below; stabilizer wiring remains unverified |
+| Processing completion | Shared completion blocks and the DV720 register aperture already exist; [PR #1062](https://github.com/justjake/fujimod/pull/1062) fixes lost GIC pulses | Reuse its interrupt fix; DV720 job execution remains unmodeled |
 
 ## Startup evidence
 
@@ -71,11 +71,17 @@ is the reset fallback at `0xa514`.
 The four reset stack tops are `0x202c0`, `0x272c0`, `0x2e2c0`, and `0x352c0`.
 Stock loader code immediately replaces them. Reset establishes CPACR_EL1 and
 the interrupt group enables. PSTATE's D/A masks and inherited SCTLR_EL1 remain
-assumptions. The DRAM mapping ends at `0x80000000`: buffer-layout routine
+assumptions. Initial shooting startup needs RAM through `0x80000000`: buffer-layout routine
 `0x30d26ac` declares a 20 MiB arena at `0x7ec00000`, which shooting
 initialization clears at `0x3160150`. The earlier `0x68000000` bound covered
 the Linux/shared arenas in `0x3172d7c` but omitted this buffer. Installed
-capacity is unmeasured.
+capacity is unmeasured. The memory table at `0x1a33010`, used by
+`0x14a1038`, `0x14a13ac` and `0x14a1638`, declares four 1 GiB channels at
+`0`, `0x40000000`, `0x80000000` and `0x1c0000000`. The profile now also maps
+channels 2/3 following the X-T5 reference. P/S/A/M playback initializes its
+SQLite heap at `0x1d4001000`; without channel 3 the first heap-header write
+at `0x64e5234` fails at `0x1d4001004`. Channel 3's first 16 KiB granule stays
+reserved for the declared bus drain, as in the reference profile.
 
 The barrier routine at `0x15b92d4` performs discarded reads through loader
 helper `0x9ed88`, bracketed by barriers. Flag bits 1, 2, and 3 select
@@ -138,7 +144,8 @@ cannot save the M4 device domain.
 
 The run report and stop reason determine the progress reached. In particular,
 `counts_as_boot: true` means the run is eligible as strict evidence, not that
-startup reached REC. No successful shooting-screen observation is declared.
+startup reached REC. Shooting-screen evidence is recorded below; capture is
+still unvalidated.
 
 ## Validation
 
@@ -228,9 +235,36 @@ as level-sensitive, unregisters it in its initialization callback
 22 seconds. A later `aiproc` wait for bit `0x1` remains, with return addresses
 `0x31606f8` and `0x658130c`; shutdown and flash persistence still do not
 complete. The reset/acknowledgement law is an unverified hardware hypothesis,
-so this override is not part of the default profile. Next work is to establish
-that handshake and the neural-processing completion path, then repeat menu,
-capture, and shutdown/cold-restart checks.
+so this override is not part of the default profile.
+
+The implementation now reuses the interrupt commit from
+[PR #1062](https://github.com/justjake/fujimod/pull/1062),
+`2f13bcaf103f40455cfe0950be1dc7f2c170aaaa`, without its unrelated X-M5 frame
+timing change. The existing host `pulse_irq` contract latches a completion
+until acknowledgement even on a level-configured line. The fix implements
+that contract in GICv3 and makes the completion device use it. Its GIC and
+device regression tests are included unchanged. A fresh 22-second X-T50
+input run now completes 196 jobs at `0xffd28000` without the level/reset
+override; the remaining `aiproc` wait still prevents the transition. There
+are no strict failures or unmodeled accesses. Next work is DV720 job execution,
+then menu, capture and shutdown/cold-restart validation.
+
+Further isolated completion experiments identify the next interfaces. The
+neural job path at `0x6581234` registers selector `0xae`, which the interrupt
+table at `0x1a2b350` maps to GIC 224. Unit 0 submits a descriptor through the
+DV720 aperture at `0xffe00000`: `+0x810` supplies its memory pointer,
+`+0x804=1` starts work, and the completion path waits for `+0x808` to become
+nonzero. A temporary completion-only stand-in advances this wait, but does
+not execute neural commands or write their results. It is excluded from the
+profile and is not evidence of functional image processing.
+
+With that diagnostic intervention, a shutdown probe reaches the sensor-unit
+reset handshake: `0x3235528` writes zero to `0xff948400` through `0x144b7c8`,
+then polls bit 0 for **one** through `0x144b800`. The shared model currently
+retains the written zero indefinitely. The unit's reset effects and completion
+timing need to be established before changing that shared behavior. Neither
+this observation nor the completion stand-in establishes successful shutdown.
+The later P/S/A/M run below reaches the same handshake without that stand-in.
 
 The earlier stalled runs also investigated persistence. Flash was exported
 through eight 16 MiB
@@ -254,6 +288,100 @@ The CLI now accepts XP5 switch-position and HDMI actions (its admission
 check previously refused them unconditionally), and XP5 `boot` accepts a
 complete 128 MiB `camera.flash_image`, resolved relative to the camera JSON.
 The flash image contains proprietary firmware and must stay outside Git.
+
+### Battery-gauge attachment and interrupted I2C transfers
+
+The stock I2C client table at `0x1a29c00` has 24 sixteen-byte rows;
+`0x147bdf8` indexes it. Row 8 (`0x1a29c80`) selects seven-bit address
+`0x36` on bus 1. Strict execution probes that address at `0xff925000`.
+The X-T50 now uses the same bounded fuel-gauge endpoint as the X-T5 and
+X100VI: a declared charge sample at registers 4/5 and retained configuration
+writes. This is a protocol match, not identification of the installed chip.
+
+Connecting the gauge exposed a real controller omission. At 610054404 guest
+ticks the driver wrote `BCR=0x40` to `0xff925004` (return address
+`0x147af00`) while a byte was pending. Clearing MSS requests STOP; the model
+previously refused every control write during a byte. STOP now cancels the
+pending byte, releases the target and lowers the interrupt. A canceled event
+cannot modify the target or consume a later transfer. Address, transmit and
+receive cancellation are covered by a shared-controller regression test.
+The existing X-T50 bus timing remains 1 ms per byte; no other body profile
+or timing changes.
+
+A fresh 13-second strict Hypervisor/Unicorn run with the setup actions, SD
+card and `XT5_SCENE=bars` reaches the shooting screen with no failure or
+unmodeled accesses. The gauge is acknowledged, its register pointer reaches
+6 after the two-byte charge read, and the stock driver writes its calibration
+registers. This fixes gauge attachment and timeout recovery; it does not
+resolve the separate processing-completion waits described above.
+
+### X-mount lens attachment
+
+The X-T50 reuses the X-T5's existing XF18-55 virtual lens and connector model.
+The stock lens state machine at `0x14e64a0..0x14e679c` accesses the same
+connector pins: detect GPIO 0.11, sense GPIO 10.0/10.1/10.2, supplies GPIO
+15.9/15.10, and ready GPIO 14.1 with function 3. The SPI0 transport and ready
+interrupt assignments (131/115) come from the reference profile; the X-T50's
+actual protocol exchange exercises this connection.
+
+A 13-second strict setup run completes one identification read, one catalog
+read and one extended read, transfers 112156 serial frames, and accepts
+stock focus and aperture commands. The virtual lens is powered, its focus
+target reaches 3082, and its aperture target reaches 18. The LCD displays
+the synthetic bars with the stock shooting overlay and battery indicator;
+there are no failures or unmodeled accesses. These observations validate
+attachment and protocol progress, not optical calibration, autofocus accuracy
+or still capture. The lens change is confined to the X-T50 body description.
+
+### AUTO/manual lever
+
+Scanner rows 67/68 at `0x1d4cbc0` read GPIO 15.7 high/low. The key-name
+decoder at `0x1252734` identifies their physical codes `0x12b`/`0x12c` as
+`KEY_CODE_SR_AUTO`/`KEY_CODE_SR_MANUAL`. The panel now exposes those two
+electrical positions through the existing catalog lever. Prepend this action
+to the setup script to select P/S/A/M before startup:
+
+```json
+{"at_ms": 0, "set": {"control": "AUTO", "position": "manual"}}
+```
+
+Position `AUTO` restores scene AUTO. Initial AUTO preserves the earlier
+pulled-high input. This switch does not set a firmware mode or event directly.
+With P/S/A/M selected, the input sequence advances beyond the earlier
+processing wait and reaches the playback heap initialization described above.
+After adding the high DRAM channels, a 22-second strict run passes that
+initialization, accepts power OFF and displays the stock **SENSOR CLEANING**
+screen. It has no failure or unmodeled-access frontier, but shutdown does not
+finish: `imgdc` polls `0xff948400` bit 0 at `0x144b81c`, called by
+`0x3235560`. The card still has only 11 dirty sectors, so the preceding shutter
+input does not establish a saved still. This run disables parallel windows
+and overlapping settlement through the existing diagnostic controls;
+intermittent native cache-barrier stalls can otherwise prevent setup.
+
+The barrier issue is also recorded in existing upstream work:
+[PR #825](https://github.com/justjake/fujimod/pull/825) bounds native multicast
+progress, and [PR #1066](https://github.com/justjake/fujimod/pull/1066) records
+an X100VI quantum-sensitive barrier. Those CPU changes are not included here.
+Reducing this X-T50 Hypervisor run's quantum to 100 instead stalled at the
+loader's first implementation-defined system-register access; keep 1000 for
+this reproduction. These limits are distinct from strict peripheral refusals.
+
+### Regression checks
+
+The final build also starts unmodified X-T5 4.31 and X100VI 1.31 updates to
+their language setup screens in strict Hypervisor/Unicorn runs of 3 and 5
+guest seconds respectively, with no failures or unmodeled accesses. These
+are startup smoke checks, not full capture regressions. Earlier X100VI
+attempts encountered the native barrier above, including before any I2C
+transaction; an unchanged-controller comparison also failed to reach the
+setup screen within 5 seconds.
+
+Affected catalog/resolution, device, I2C, GIC, XP5 IO/board, emulator and boot
+suites pass. These include 422 emulator tests (2 ignored), 140 boot tests,
+100 XP5-board tests, and the upstream pulse and new STOP-cancellation
+regressions. The GPIO-switch test exercises AUTO/manual levels and restores
+the initial pose; other bodies retain an empty GPIO-switch list. Catalog
+format, TypeScript source policy, Rust format and whitespace checks pass.
 
 ### Earlier startup validation
 

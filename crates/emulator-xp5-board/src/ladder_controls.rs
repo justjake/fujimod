@@ -95,6 +95,7 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
         ladders,
         dials: Vec::new(),
         switches: Vec::new(),
+        gpio_switches: Vec::new(),
         rear_dial: None,
         front_dial: None,
         gpio_keys: Vec::new(),
@@ -211,6 +212,18 @@ fn extension(
 ) -> Result<(), String> {
     match body {
         "xt50" => {
+            options.gpio_switches.push(ladders::GpioSwitch {
+                name: "auto".into(),
+                pin: Pin { port: 15, pin: 7 },
+                high: "AUTO".into(),
+                low: "manual".into(),
+                initial_high: true,
+                basis: "X-T50 1.32 scanner table 0x1d4cbc0 rows 67/68 read GPIO 15.7 \
+                        high/low for physical keys 0x12b/0x12c. Decoder 0x1252734 names \
+                        them KEY_CODE_SR_AUTO and KEY_CODE_SR_MANUAL. Initial AUTO \
+                        preserves the previous released-high input."
+                    .into(),
+            });
             options.switches.push(ladders::RegisterSwitch {
                 name: "power".into(),
                 register: 0,
@@ -784,7 +797,13 @@ fn extension_ids(
     &'static [(&'static str, &'static str)],
 ) {
     match body {
-        "xt50" => (&[], &[("power", "power_switch")]),
+        "xt50" => (
+            &[],
+            &[
+                ("power", "power_switch"),
+                ("auto", "auto_mode_selector_lever"),
+            ],
+        ),
         "xs20" => (
             &[
                 (
