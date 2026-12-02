@@ -2,6 +2,9 @@
 version = 1
 firmware = "x100vi-131"
 load_firmware = true
+# Host execution only: the M4 pair computes (the IBIS servo) far more than it waits in delay loops,
+# so it runs in block execution. The guest state is the same either way (as on the X-T5 and X-E5).
+mprofile_block_execution = true
 
 # Device windows: x100vi-131.d/*.toml, merged in filename order.
 
