@@ -125,6 +125,24 @@ export function stagePackage(source: string, destination: string, sha: string): 
 export function build(out: string, sha: string): string {
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
   if (head !== sha) throw new Error('--sha must match the checked-out source revision.');
+  // The license inventory reads Cargo metadata offline. A target-filtered
+  // cargo fetch omits some host dependencies that cargo metadata needs.
+  for (const target of ['wasm32-unknown-unknown', 'wasm32-unknown-emscripten']) {
+    execFileSync(
+      'cargo',
+      [
+        'metadata',
+        '--locked',
+        '--manifest-path',
+        'Cargo.toml',
+        '--format-version',
+        '1',
+        '--filter-platform',
+        target,
+      ],
+      { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] },
+    );
+  }
   // Never package a previously instrumented or partially staged build.
   rmSync(join(bindings, 'pkg'), { recursive: true, force: true });
   rmSync(join(bindings, 'dist'), { recursive: true, force: true });
@@ -139,16 +157,6 @@ export function build(out: string, sha: string): string {
   const links: EmulatorLinks = JSON.parse(
     readFileSync(join(root, 'target/emulator/linked-crates.json'), 'utf8'),
   );
-  // The offline SBOM lookup resolves workspace metadata beyond the crates
-  // linked into these binaries. Seed Cargo's cache for both Wasm targets.
-  run('cargo', [
-    'fetch',
-    '--locked',
-    '--target',
-    'wasm32-unknown-unknown',
-    '--target',
-    'wasm32-unknown-emscripten',
-  ]);
   const components = mergeComponents([
     ...cargoComponents(root, [
       {
