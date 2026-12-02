@@ -2,6 +2,8 @@ import { expect, test } from 'vite-plus/test';
 
 import {
   FULL_CROP,
+  asShot,
+  sameEdit,
   PHOTO_H,
   PHOTO_W,
   cropRatio,
@@ -12,6 +14,9 @@ import {
   straightened,
   withAspect,
 } from './edit';
+import { buildSampleCard } from '../playback/sample-card';
+
+const FULL_EDIT = asShot(buildSampleCard().photos[0]);
 
 test('an aspect takes the largest crop of its shape on the photo', () => {
   const square = withAspect(FULL_CROP, '1:1');
@@ -46,4 +51,17 @@ test('a crop never leaves the photo: moves stop at the edge, scaling and straigh
 test('a quarter turn turns the shape of the crop', () => {
   expect(cropRatio({ ...FULL_CROP, turns: 1 })).toBeCloseTo(2 / 3, 5);
   expect(cropRatio({ ...FULL_CROP, turns: 2 })).toBeCloseTo(3 / 2, 5);
+});
+
+test('equal edits are the same however their fields were ordered', () => {
+  const a = { ...FULL_EDIT, look: undefined };
+  const b = {
+    output: { lmo: 0, space: 0, quality: 0, size: 0, type: 0 },
+    crop: FULL_CROP,
+    push: FULL_EDIT.push,
+    recipe: FULL_EDIT.recipe,
+    film: FULL_EDIT.film,
+  };
+  expect(sameEdit(a, b)).toBe(true);
+  expect(sameEdit(a, { ...b, push: b.push + 1 })).toBe(false);
 });

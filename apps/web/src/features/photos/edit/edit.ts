@@ -2,10 +2,13 @@
    lasting property of the shot, kept as it changes; a saved version is a
    frozen copy of one. */
 import {
+  ASPECTS,
   BASE_RECIPE,
   CLARITY_STEPS,
   LEVELS,
   NR_LEVELS,
+  RAW_OPTIONS,
+  type AspectId,
   type Film,
   type RecipeValues,
 } from './develop/model';
@@ -25,20 +28,7 @@ export interface Crop {
   flip: boolean;
 }
 
-export type AspectId = 'original' | '1:1' | '4:5' | '5:4' | '3:2' | '16:9' | '65:24' | 'free';
-
-export const ASPECTS: { id: AspectId; name: string; ratio: number | null }[] = [
-  { id: 'original', name: 'ORIGINAL', ratio: 3 / 2 },
-  { id: '1:1', name: '1:1', ratio: 1 },
-  { id: '4:5', name: '4:5', ratio: 4 / 5 },
-  { id: '5:4', name: '5:4', ratio: 5 / 4 },
-  { id: '3:2', name: '3:2', ratio: 3 / 2 },
-  { id: '16:9', name: '16:9', ratio: 16 / 9 },
-  { id: '65:24', name: '65:24', ratio: 65 / 24 },
-  { id: 'free', name: 'FREE', ratio: null },
-];
-
-/** How saved JPEGs are written. */
+/** How saved JPEGs are written, each a choice of RAW CONVERSION's options. */
 export interface Output {
   type: number;
   size: number;
@@ -47,30 +37,8 @@ export interface Output {
   lmo: number;
 }
 
-export const OUTPUT_CHOICES: Record<keyof Output, { label: string; names: string[] }> = {
-  type: { label: 'FILE TYPE', names: ['JPEG', 'HEIF'] },
-  size: { label: 'IMAGE SIZE', names: ['L', 'M', 'S'] },
-  quality: { label: 'IMAGE QUALITY', names: ['FINE', 'NORMAL'] },
-  space: { label: 'COLOR SPACE', names: ['sRGB', 'Adobe RGB'] },
-  lmo: { label: 'LENS MOD. OPTIMIZER', names: ['ON', 'OFF'] },
-};
-
-export const PUSH_STEPS = [
-  '−1',
-  '−2/3',
-  '−1/3',
-  '0',
-  '+1/3',
-  '+2/3',
-  '+1',
-  '+1 1/3',
-  '+1 2/3',
-  '+2',
-  '+2 1/3',
-  '+2 2/3',
-  '+3',
-];
-export const PUSH_ZERO = 3;
+/** Push/pull processing's own setting: none. */
+export const PUSH_ZERO = RAW_OPTIONS[0].start;
 
 export interface Edit {
   /** The film simulation, by the film catalog's id. */
@@ -79,7 +47,7 @@ export interface Edit {
    * unset. */
   look?: Film;
   recipe: RecipeValues;
-  /** Push/pull processing, as a step of PUSH_STEPS. */
+  /** Push/pull processing, as a step of RAW CONVERSION's PUSH/PULL. */
   push: number;
   crop: Crop;
   output: Output;
@@ -144,7 +112,19 @@ export function asShot(photo: Photo): Edit {
 /** The picture of a shot. */
 export const photoUrl = (photo: Photo) => `/features/playback/img/${photo.img}.webp`;
 
-export const sameEdit = (a: Edit, b: Edit) => JSON.stringify(a) === JSON.stringify(b);
+/** A value with its objects' keys in order and unset keys left out, so
+ * equal edits compare equal however they were built. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value === null || typeof value !== 'object') return value;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return Object.fromEntries(entries.map(([k, v]) => [k, canonical(v)]));
+}
+
+export const sameEdit = (a: Edit, b: Edit) =>
+  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 /* ---- crop geometry ---- */
 

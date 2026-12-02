@@ -81,33 +81,3 @@
   border-left-width: 4px;
   border-bottom-width: 4px;
 }
-
-/* What is over the picture: the version, and the name of the setting in
-   focus when its row shows only artwork. */
-.edit-over {
-  position: absolute;
-  left: 14px;
-  top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-start;
-  pointer-events: none;
-}
-
-.edit-over-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 20px;
-  letter-spacing: 0.5px;
-}
-
-.edit-over-name {
-  font-size: 18px;
-  letter-spacing: 1.5px;
-  padding: 4px 10px;
-  background: var(--k-chip);
-  box-shadow: var(--k-chip-edge);
-  border-radius: var(--k-radius);
-}

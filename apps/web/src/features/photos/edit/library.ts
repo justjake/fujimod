@@ -7,19 +7,8 @@
    is the only file an edit rewrites. */
 import { createSignal } from 'solid-js';
 
-import { CARD_RECIPES } from './develop/model';
 import type { Photo } from '../playback/types';
 import { asShot, sameEdit, type Edit } from './edit';
-
-/** A custom settings slot on the SD card: a name and the look it holds. */
-export interface Slot {
-  name: string;
-  film: string;
-  recipe: Edit['recipe'];
-}
-
-export const SLOT_NAMES = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'] as const;
-export type SlotName = (typeof SLOT_NAMES)[number];
 
 export type VersionKind = 'as-shot' | 'saved' | 'unsaved';
 
@@ -60,8 +49,6 @@ export interface Library {
   unsaved: (photo: Photo) => boolean;
   /** What the edit is compared with: the last version saved, or AS SHOT. */
   baseline: (photo: Photo) => Edit;
-  slots: () => Readonly<Partial<Record<SlotName, Slot>>>;
-  setSlot: (name: SlotName, slot: Slot) => void;
   /** Keeps the unsaved version as a saved one; its number. */
   save: (photo: Photo) => number | null;
   versions: (photo: Photo) => Version[];
@@ -78,11 +65,6 @@ export interface Library {
 
 export function createLibrary(): Library {
   const [store, setStore] = createSignal<ReadonlyMap<number, Development>>(new Map());
-  const [slots, setSlots] = createSignal<Partial<Record<SlotName, Slot>>>(
-    Object.fromEntries(
-      CARD_RECIPES.map((r) => [r.slot, { name: r.name, film: r.filmId, recipe: r.recipe }]),
-    ),
-  );
   let clock = 0;
   const now = () => ++clock;
   const dev = (photo: Photo): Development =>
@@ -144,8 +126,6 @@ export function createLibrary(): Library {
     },
     unsaved,
     baseline,
-    slots,
-    setSlot: (name, slot) => setSlots((s) => ({ ...s, [name]: slot })),
     save: (photo) => {
       if (!unsaved(photo)) return null;
       const d = dev(photo);

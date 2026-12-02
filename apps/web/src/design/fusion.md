@@ -143,10 +143,24 @@ editor on it.
 - **Output** (file type, size, quality, color space) is how saved JPEGs are
   written.
 
-The editor is drawn with the kit like every other screen. Its sections are the
-kit's tab rail; its rows are kit rows, and each theme draws their sliders and
-strips. The accent stripe marks only a plain text row; a row with an icon,
-artwork or a control is focused with a ring.
+The editor is the custom settings editor, opened on the shot. Its column runs
+down the left of the picture, one scroll of sections that fold open and
+closed in place; the rail beside it jumps to a section and shows where the
+focus is.
+
+- **RAW CONVERSION** heads the column: the frame's row (its file number and
+  version; OK opens UNDO, REDO, BACK TO AS SHOT, COPY EDIT TO GROUP and EDIT
+  FROM a saved version), the conversion's options (PUSH/PULL, color space,
+  file type, size, quality, LMO), CROP's shape and ADJUST CROP, REFLECT COND.
+  and CREATE JPEG, which shows CREATED while the picture is a saved version.
+- **ADJUST CROP** shows the whole photo with the crop's frame: the pad moves
+  it, the rear dial sizes it, the front dial straightens, Q turns it a
+  quarter and Fn mirrors it; OK or DISP/BACK returns to the column.
+- **CUSTOM SETTINGS, the film and the recipe's settings** are as in the
+  custom settings editor: the film's tools open in place under the film
+  simulation, a list previews the choice under its cursor on the picture,
+  the caption over the picture names the setting in focus, and the legend at
+  the picture's corner says what OK does. Q compares A | B.
 
 ## Versions
 

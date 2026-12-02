@@ -6,6 +6,9 @@ import { expect, test } from 'vite-plus/test';
 import { KEYBOARD } from '../../design/kit/keys';
 import { BINDINGS, PhotosApp } from './app';
 
+/* The editor's column scrolls to its focus; jsdom does not scroll. */
+if (!('scrollTo' in Element.prototype)) Object.assign(Element.prototype, { scrollTo() {} });
+
 function press(key: string, shiftKey = false) {
   document.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }));
   flush();
@@ -120,47 +123,65 @@ test('every camera key has a control under the screen, and a tap on one presses 
   }
 });
 
-test('an edit is kept as it changes; SAVE keeps a version and stays; BACK loses nothing', () => {
+/** In the editor: a change to PUSH/PULL, from its list. */
+function changeEdit(host: HTMLElement) {
+  host.querySelector<HTMLElement>('[data-testid="editor"] [data-anchor="raw-0"]')?.click();
+  flush();
+  press('ArrowDown');
+  press('Enter');
+}
+
+/** In the editor: CREATE JPEG. */
+function createJpeg(host: HTMLElement) {
+  [...host.querySelectorAll<HTMLElement>('[data-testid="editor"] button')]
+    .find((b) => b.textContent === 'CREATE JPEG')
+    ?.click();
+  flush();
+}
+
+test('an edit is kept as it changes; CREATE JPEG keeps a version and stays; leaving loses nothing', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
   flush();
   try {
     const openEditor = () => press('q');
-    const over = () => host.querySelector('.edit-over-line')?.textContent ?? '';
+    const frame = () =>
+      host.querySelector('[data-testid="editor"] [data-anchor="raw-frame"]')?.textContent ?? '';
     openEditor();
-    expect(over()).toContain('AS SHOT');
+    expect(frame()).toContain('100-0378 · AS SHOT');
 
-    /* The film simulation changes at once and the edit is unsaved: V1. */
-    press('ArrowRight');
-    expect(over()).toContain('V1');
+    /* A change is kept at once and the edit is unsaved: V1. */
+    changeEdit(host);
+    expect(frame()).toContain('V1');
+    expect(host.textContent).toContain('CREATE JPEG');
 
-    /* Q: SAVE JPEG keeps V1 and the editor stays. */
-    press('q');
-    expect(host.querySelector('.k-sheet .k-title-text')?.textContent).toBe('THIS EDIT');
-    press('Enter');
-    expect(host.querySelector('.k-sheet')).toBeNull();
-    expect(over()).toContain('V1');
-    expect(host.querySelector('.edit-over .k-edited')).toBeNull();
+    /* CREATE JPEG keeps V1 and the editor stays. */
+    createJpeg(host);
+    expect(frame()).toContain('V1');
+    expect(host.textContent).toContain('CREATED');
     expect(host.querySelector('[data-testid="editor"]')).toBeTruthy();
 
-    /* A new change starts V2; Fn undoes it. */
-    press('ArrowRight');
-    expect(over()).toContain('V2');
-    press('f');
-    expect(over()).toContain('V1');
-    expect(host.querySelector('.edit-over .k-edited')).toBeNull();
-
-    /* BACK leaves; coming back finds the edit as it was. */
-    press('ArrowRight');
+    /* A new change starts V2; UNDO, from the frame's row, undoes it. */
+    changeEdit(host);
+    expect(frame()).toContain('V2');
+    host.querySelector<HTMLElement>('[data-anchor="raw-frame"]')?.click();
+    flush();
+    expect(host.querySelector('.k-sheet .k-title-text')?.textContent).toBe('100-0378 · V2');
+    press('Enter');
     press('Escape');
+    expect(frame()).toContain('V1');
+
+    /* PLAY leaves; coming back finds the edit as it was. */
+    changeEdit(host);
+    press('p');
     const visible = () =>
       [...host.querySelectorAll<HTMLElement>('.k-page')].filter(
         (page) => page.style.visibility !== 'hidden',
       );
     expect(visible()[0].querySelector('.pb-screen')).toBeTruthy();
     openEditor();
-    expect(over()).toContain('V2');
+    expect(frame()).toContain('V2');
   } finally {
     dispose();
     host.remove();
@@ -176,11 +197,10 @@ test('single view shows the cover; VERSIONS shows them; erase asks about them', 
     const playback = () => host.querySelector('.pb-screen')?.textContent ?? '';
     /* Save V1, then leave V2 unsaved. */
     press('q');
-    press('ArrowRight');
-    press('q');
-    press('Enter');
-    press('ArrowRight');
-    press('Escape');
+    changeEdit(host);
+    createJpeg(host);
+    changeEdit(host);
+    press('p');
 
     /* Single view shows the cover, the newest saved version. */
     expect(playback()).toContain('100-0378 · V1 OF 3');
@@ -225,9 +245,8 @@ test('RECENT EDITS, beside ALL and PICKS, lists saved versions and opens one', (
   try {
     const playback = () => host.querySelector('.pb-screen')?.textContent ?? '';
     press('q');
-    press('ArrowRight');
-    press('q');
-    press('Enter');
+    changeEdit(host);
+    createJpeg(host);
     press('p');
 
     /* The library's third place. */
@@ -253,9 +272,8 @@ test('the frame actions scope VERSION, FRAME; Fn turns between them', () => {
   flush();
   try {
     press('q');
-    press('ArrowRight');
-    press('q');
-    press('Enter');
+    changeEdit(host);
+    createJpeg(host);
     press('p');
 
     const titles = () =>
