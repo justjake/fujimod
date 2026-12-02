@@ -1,15 +1,37 @@
 import { createSignal, For, onSettled, Show } from 'solid-js';
+import { getRequestEvent } from '@solidjs/web';
+import {
+  SPLIT,
+  type RawFrame,
+  type UnifiedState,
+} from '../../docs/design/custom-settings-editor/model';
+import { developFrameToDataUrl } from '../../docs/design/custom-settings-editor/picture';
+import { UnifiedEditor } from '../../docs/design/custom-settings-editor/unified-editor';
+import {
+  buildEditorStateFromPlayback,
+  buildLiveEditorState,
+  dispatchEditorKey,
+  editorFilmSim,
+  editorHints,
+  summarizeDevelopedRecipe,
+  titleCaseRecipe,
+  type EditorAuxState,
+} from './editor-bridge';
 import { PlaybackEngine } from './engine';
 import { followTour, hintSlotKey, TOUR_STEPS, type TourStepId } from './tour';
 import {
+  CUSTOM_SLOTS,
   HINT_SLOTS,
+  type CustomSlot,
   type GridHeadsMode,
   type GridSpacing,
   type HintSlotId,
   type HudStyleMode,
   type KeyCode,
   type LayoutMode,
+  type OpenEditorRequest,
   type OrderMode,
+  type Photo,
   type ScreenSizeMode,
   type ThemeMode,
   type ThumbAspect,
@@ -17,6 +39,7 @@ import {
   type UiSnapshot,
 } from './types';
 import './playback.css';
+import './editor-theme.css';
 
 const LCD_W_IN = (3 * 3) / Math.sqrt(13); // 3.0" 3:2 LCD = 2.496" (63.4 mm) wide
 const PPI_STORAGE_KEY = 'fujimod-playback-ppi';
@@ -65,6 +88,11 @@ const SIZE_OPTIONS: readonly { readonly v: ScreenSizeMode; readonly label: strin
   { v: 'fit', label: 'Fit' },
   { v: 'native', label: '1:1 (720×480)' },
   { v: 'actual', label: 'Actual 3.0″' },
+];
+
+const STEPPED_OPTIONS: readonly { readonly v: 'slider' | 'tape'; readonly label: string }[] = [
+  { v: 'slider', label: 'Sliders' },
+  { v: 'tape', label: 'Tape dials' },
 ];
 
 const COLS_OPTIONS: readonly { readonly v: number; readonly label: string }[] = [
@@ -120,6 +148,25 @@ export function PlaybackDemo() {
   const [doneIds, setDoneIds] = createSignal<readonly TourStepId[]>([]);
   const [pulsedKey, setPulsedKey] = createSignal<KeyCode | null>(null);
 
+  const [editorState, setEditorState] = createSignal<UnifiedState | null>(null);
+  const [editorAux, setEditorAux] = createSignal<EditorAuxState>({
+    panelHidden: false,
+    previewZoom: 1,
+  });
+  const [editorStepped, setEditorStepped] = createSignal<'slider' | 'tape'>('slider');
+  let editorSourcePhotos: Photo[] = [];
+  let latestEditor: UnifiedState | null = null;
+  let latestAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
+
+  const setEditorSync = (ed: UnifiedState | null, aux?: EditorAuxState) => {
+    latestEditor = ed;
+    if (aux) {
+      latestAux = aux;
+      setEditorAux(aux);
+    }
+    setEditorState(ed);
+  };
+
   const stopTourPlayback = () => {
     for (const timer of tourSeqTimers) clearTimeout(timer);
     tourSeqTimers = [];
@@ -130,6 +177,32 @@ export function PlaybackDemo() {
     }
     setTourPlaying(false);
     setTourCaption(null);
+  };
+
+  const buildCombinedSnapshot = (
+    base: UiSnapshot,
+    ed: UnifiedState | null,
+    aux: EditorAuxState,
+  ): UiSnapshot => {
+    if (!ed) {
+      return {
+        ...base,
+        editorOpen: false,
+        editorMode: null,
+        editorCompare: false,
+        editorFilmExpanded: false,
+        editorCreated: false,
+      };
+    }
+    return {
+      ...base,
+      hints: editorHints(ed, aux),
+      editorOpen: true,
+      editorMode: ed.mode,
+      editorCompare: Boolean(ed.compare),
+      editorFilmExpanded: !ed.collapsed.film,
+      editorCreated: ed.created > 0,
+    };
   };
 
   const syncTourProgress = (prevSnap: UiSnapshot, next: UiSnapshot) => {
@@ -149,12 +222,153 @@ export function PlaybackDemo() {
     if (followed.idx !== tourIdx()) setTourIdx(followed.idx);
   };
 
-  const engine = new PlaybackEngine(96, (next) => {
-    const prevSnap = snap();
-    setSnap(next);
-    syncTourProgress(prevSnap, next);
-  });
-  const [snap, setSnap] = createSignal<UiSnapshot>(engine.snapshot());
+  const openEditorFromRequest = (req: OpenEditorRequest) => {
+    const prevCombined = snap();
+    editorSourcePhotos = req.photos;
+    const nextEd = buildEditorStateFromPlayback(req, engine.liveSlots);
+    const nextAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
+    setEditorSync(nextEd, nextAux);
+    const combined = buildCombinedSnapshot(engine.snapshot(), nextEd, nextAux);
+    setSnap(combined);
+    syncTourProgress(prevCombined, combined);
+  };
+
+  const openLiveEditor = () => {
+    const prevCombined = snap();
+    const curPhoto = engine.st.photo;
+    editorSourcePhotos = curPhoto ? [curPhoto] : [];
+    const nextEd = buildLiveEditorState(engine.liveSlots, curPhoto);
+    const nextAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
+    setEditorSync(nextEd, nextAux);
+    const combined = buildCombinedSnapshot(engine.snapshot(), nextEd, nextAux);
+    setSnap(combined);
+    syncTourProgress(prevCombined, combined);
+  };
+
+  const closeEditor = () => {
+    if (!latestEditor) return;
+    const prevCombined = snap();
+    const nextAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
+    setEditorSync(null, nextAux);
+    const combined = buildCombinedSnapshot(engine.snapshot(), null, nextAux);
+    setSnap(combined);
+    syncTourProgress(prevCombined, combined);
+  };
+
+  const handleCreateJpeg = (ed: UnifiedState, frame: RawFrame) => {
+    const sourcePhoto =
+      editorSourcePhotos.find((p) => p.no === frame.photoNo) ??
+      editorSourcePhotos[Math.max(0, ed.crop - 1)] ??
+      engine.st.photo;
+    const recipeName = titleCaseRecipe(ed.recipeName);
+    const film = editorFilmSim(ed);
+    const summary = summarizeDevelopedRecipe(ed);
+    const slot = ed.slot;
+    void developFrameToDataUrl(ed.film, ed.recipe, ed.filmOnly, ed.crop, frame).then((dataUrl) => {
+      engine.addDevelopedPhoto(sourcePhoto, {
+        dataUrl,
+        recipeName,
+        film,
+        slot,
+        summary,
+      });
+    });
+  };
+
+  const updateEditorState = (nextEd: UnifiedState) => {
+    const prevEd = latestEditor;
+    const prevCombined = snap();
+    setEditorSync(nextEd);
+    const isCustomSlot = (val: string): val is CustomSlot =>
+      (CUSTOM_SLOTS as readonly string[]).includes(val);
+    if (
+      prevEd &&
+      (nextEd.slot !== prevEd.slot ||
+        nextEd.savedRecipe !== prevEd.savedRecipe ||
+        nextEd.recipeName !== prevEd.recipeName) &&
+      isCustomSlot(nextEd.slot)
+    ) {
+      engine.syncSlot(nextEd.slot, titleCaseRecipe(nextEd.recipeName));
+    }
+    const combined = buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux);
+    setSnap(combined);
+    syncTourProgress(prevCombined, combined);
+  };
+
+  const engine = new PlaybackEngine(
+    96,
+    (next) => {
+      const prevSnap = snap();
+      const combined = buildCombinedSnapshot(next, latestEditor, latestAux);
+      setSnap(combined);
+      syncTourProgress(prevSnap, combined);
+    },
+    {
+      onOpenEditor: openEditorFromRequest,
+      onKeyIntercept: (k) => {
+        if (!latestEditor) return false;
+        pressKey(k, true);
+        return true;
+      },
+    },
+  );
+
+  // Apply optional URL deep-link params during setup so SSR and client initial state match cleanly
+  const initUrl =
+    getRequestEvent()?.request.url ??
+    (typeof window !== 'undefined' ? window.location.href : undefined);
+  if (initUrl) {
+    try {
+      const params = new URL(initUrl).searchParams;
+      const qTheme = params.get('theme');
+      if (qTheme === 'fuji' || qTheme === 'glass') engine.OPT.theme = qTheme;
+      else if (qTheme === 'focal' || qTheme === 'default') engine.OPT.theme = 'default';
+      const qScene = params.get('scene');
+      if (qScene) {
+        const match = engine.photos.find((p) => !p.erased && String(p.img ?? '').startsWith(qScene));
+        if (match) engine.st.photo = match;
+      }
+      const qEditor = params.get('editor');
+      if (qEditor === '1' || qEditor === 'raw' || qEditor === 'live') {
+        const p = engine.st.photo;
+        let initEd: UnifiedState;
+        if (qEditor === 'live' || !p || p.type === 'movie') {
+          editorSourcePhotos = p ? [p] : [];
+          initEd = buildLiveEditorState(engine.liveSlots, p);
+        } else {
+          const g = p.group && engine.S.grouped && !p.group.ungrouped ? p.group : null;
+          const raws = g ? g.frames.filter((f) => !f.erased && f.raw) : p.raw ? [p] : [];
+          editorSourcePhotos = raws.length ? raws : [p];
+          const activeIdx = Math.max(0, editorSourcePhotos.indexOf(p));
+          initEd = buildEditorStateFromPlayback(
+            { photos: editorSourcePhotos, activeIndex: activeIdx, group: g },
+            engine.liveSlots,
+          );
+        }
+        if (params.get('compare') === '1') {
+          initEd = { ...initEd, compare: { b: 'opened', split: SPLIT } };
+        }
+        if (params.get('film') === '1') {
+          initEd = {
+            ...initEd,
+            collapsed: { ...initEd.collapsed, film: false },
+            focus: { kind: 'film-curve' },
+            scrollTo: 'film',
+          };
+        }
+        latestEditor = initEd;
+        setEditorState(initEd);
+        const devIdx = TOUR_STEPS.findIndex((s) => s.id === 'develop');
+        if (devIdx >= 0) setTourIdx(devIdx);
+      }
+    } catch {
+      /* ignore malformed URLs */
+    }
+  }
+
+  const [snap, setSnap] = createSignal<UiSnapshot>(
+    buildCombinedSnapshot(engine.snapshot(), latestEditor, latestAux),
+  );
   const [scale, setScale] = createSignal(1);
 
   const updateScale = () => {
@@ -208,6 +422,12 @@ export function PlaybackDemo() {
     return classes.join(' ');
   };
 
+  const editorHostClass = () => {
+    const t = snap().options.theme;
+    const themeCls = t === 'fuji' ? 'theme-fuji' : t === 'glass' ? 'theme-glass' : 'theme-focal';
+    return `fm-screen pb-editor-host ${themeCls}`;
+  };
+
   const actualSize = () => {
     const w = Math.round(LCD_W_IN * snap().options.cssPpi);
     return { w, h: Math.round((w * 2) / 3) };
@@ -223,6 +443,26 @@ export function PlaybackDemo() {
   const pressKey = (k: KeyCode, withPulse = false, fromTour = false) => {
     if (!fromTour && tourPlaying()) stopTourPlayback();
     if (withPulse) pulseButton(k);
+    const ed = latestEditor;
+    if (ed) {
+      const prevCombined = snap();
+      const res = dispatchEditorKey(ed, k, latestAux);
+      if (res.exit) {
+        closeEditor();
+        return;
+      }
+      setEditorSync(res.state, res.aux);
+      if (res.syncedSlot) {
+        engine.syncSlot(res.syncedSlot.slot, res.syncedSlot.recipeName);
+      }
+      if (res.createJpegFrame) {
+        handleCreateJpeg(res.state, res.createJpegFrame);
+      }
+      const combined = buildCombinedSnapshot(engine.snapshot(), res.state, res.aux);
+      setSnap(combined);
+      syncTourProgress(prevCombined, combined);
+      return;
+    }
     engine.press(k);
   };
 
@@ -302,8 +542,12 @@ export function PlaybackDemo() {
     };
 
     const startPhoto = engine.st.photo;
-    const restoreStart = () => engine.focusPhoto(startPhoto);
+    const restoreStart = () => {
+      closeEditor();
+      engine.focusPhoto(startPhoto);
+    };
     const ensureSingle = () => {
+      closeEditor();
       if (engine.st.view !== 'single' || engine.st.disp !== 0 || engine.st.inGroup) {
         engine.focusPhoto(engine.st.photo);
       }
@@ -373,7 +617,7 @@ export function PlaybackDemo() {
         tourCleanup = restoreStart;
         scrollToScene('ot', 'Scrolling to the 5-frame river otter burst…');
         key(900, 'up', 'Press ▲ to open the bottom burst strip.');
-        key(1500, 'right', 'Step through burst frames with ◀ ▶.');
+        key(1500, 'right', 'Step through burst frames with ◀ ▶ (stops cleanly at the burst edge).');
         key(1100, 'right');
         key(1300, 'ael', 'Tap AE-L to pick a keeper (green dot).');
         key(1500, 'fn', 'Tap Fn to set the stack’s cover key frame.');
@@ -381,10 +625,10 @@ export function PlaybackDemo() {
         key(1100, 'left');
         key(900, 'left');
         key(900, 'fn');
-        key(1100, 'down', 'Press ▼ to close the strip.');
-        key(1100, 'ok', 'Press OK on a collapsed stack for the full burst grid.');
+        key(1100, 'up', 'Press ▲ again (or REAR left) to expand into the full Burst Grid.');
         key(1500, 'right', 'Browse all frames at once with the selector.');
-        key(1700, 'back', 'Press DISP/BACK to close the burst grid.');
+        key(1700, 'back', 'Press DISP/BACK to step back to the strip…');
+        key(1100, 'back', '…and DISP/BACK (or ▼) again to exit the burst cleanly.');
         scrollBackHome(1000);
         break;
       case 'compare':
@@ -406,12 +650,12 @@ export function PlaybackDemo() {
       case 'qgroup':
         tourCleanup = restoreStart;
         scrollToScene('iv', 'Scrolling to the 8-frame sunset interval stack…');
-        key(950, 'q', 'Press Q on a stack for Group Quick Actions.');
+        key(950, 'ok', 'Press MENU/OK on any stack or photo for Playback Actions.');
         key(1700, 'down', 'Step down through Protect, RAW Conversion, and Load Recipe…');
         key(550, 'down');
         key(550, 'down');
         key(1400, 'ok', 'Open LOAD RECIPE TO SHOOT to save Velvia Sunset to any C1–C7 slot.');
-        key(2100, 'back', 'Press DISP/BACK to cancel back to Q.');
+        key(2100, 'back', 'Press DISP/BACK to cancel back to Actions.');
         key(
           1100,
           'down',
@@ -419,13 +663,32 @@ export function PlaybackDemo() {
         );
         key(550, 'down');
         key(550, 'down');
-        key(1700, 'back', 'Close Q, then open the strip to see Frame vs. Group scope.');
+        key(1700, 'back', 'Close Actions, then open the strip to see Frame vs. Group scope.');
         key(1000, 'up');
-        key(1100, 'q', 'Opening Q inside a stack shows THIS FRAME…');
+        key(1100, 'ok', 'Opening MENU/OK inside a stack shows THIS FRAME…');
         key(1700, 'fr', '…turn FRONT dial to switch live between THIS FRAME and THIS GROUP.');
-        key(1900, 'back', 'Press DISP/BACK and ▼ to return cleanly.');
-        key(900, 'down');
+        key(1900, 'back', 'Press DISP/BACK twice to return cleanly.');
+        key(900, 'back');
         scrollBackHome(950);
+        break;
+      case 'develop':
+        tourCleanup = restoreStart;
+        scrollToScene('iv', 'Scrolling to the sunset interval stack for live RAW development…');
+        key(950, 'q', 'Press Q (just like stock Fuji) to open the Custom Settings Editor on this RAW.');
+        key(1800, 'right', 'Dial Film Simulations live on the actual photo…');
+        key(1200, 'right');
+        key(1400, 'down', 'Step down through Light, Color, Detail, and Effects…');
+        key(700, 'down');
+        key(700, 'down');
+        key(1100, 'right', 'Adjust Highlight & Shadow tone in real time.');
+        key(1200, 'afl', 'Press AF-L (or Q) for live A|B split compare against the original look.');
+        key(1800, 'fr', 'Turn FRONT dial to compare against any base Film Simulation.');
+        key(1500, 'afl', 'Press AF-L again to close A|B compare.');
+        key(1200, 'ael', 'Press AE-L to hide the panel and inspect the full 720×480 photo…');
+        key(1800, 'ael', '…and AE-L again to bring the panel back.');
+        key(1100, 'back', 'Press DISP/BACK to jump to the rail…');
+        key(1200, 'back', '…and DISP/BACK again to return cleanly to Playback.');
+        scrollBackHome(800);
         break;
       case 'recipe':
         tourCleanup = restoreStart;
@@ -535,20 +798,20 @@ export function PlaybackDemo() {
         });
         step(2100, () => {
           engine.setOption('hudStyle', prevHud);
-          setTourCaption('Q menu — Fuji dark theme.');
+          setTourCaption('Custom Settings Editor — Fuji dark theme.');
           engine.setOption('theme', 'fuji');
           pressKey('q', true, true);
         });
         step(2300, () => {
-          setTourCaption('Q menu — Focal theme.');
+          setTourCaption('Custom Settings Editor — Focal theme.');
           engine.setOption('theme', 'default');
         });
         step(2300, () => {
-          setTourCaption('Q menu — Glass theme (translucent frosted panels).');
+          setTourCaption('Custom Settings Editor — Glass theme (OpenVG alpha + hairlines).');
           engine.setOption('theme', 'glass');
         });
-        step(2500, () => {
-          pressKey('back', true, true);
+        step(2400, () => {
+          closeEditor();
         });
         step(1000, () => {
           setTourCaption('Library grid — Fuji dark theme.');
@@ -586,26 +849,58 @@ export function PlaybackDemo() {
     <>
       <header class="pb-header">
         <h1>Fujimod Playback Demo</h1>
-        <button
-          type="button"
-          class={`pb-tour-toggle${allTourDone() ? ' done' : ''}${tourOpen() ? ' active' : ''}`}
-          aria-expanded={tourOpen() ? 'true' : 'false'}
-          onClick={(e) =>
-            blurAnd(e, () => {
-              stopTourPlayback();
-              setTourOpen((v) => !v);
-            })
-          }
-        >
-          <span class="pb-tour-dot" aria-hidden="true">
-            {allTourDone() ? '✓' : ''}
-          </span>
-          <span>
-            {allTourDone()
-              ? `Tour complete · ${TOUR_STEPS.length}/${TOUR_STEPS.length}`
-              : `Guided tour · ${doneIds().length}/${TOUR_STEPS.length}`}
-          </span>
-        </button>
+        <div class="pb-header-right">
+          <div class="pb-mode-switch" role="tablist" aria-label="Camera mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!editorState() ? 'true' : 'false'}
+              onClick={(e) =>
+                blurAnd(e, () => {
+                  stopTourPlayback();
+                  closeEditor();
+                })
+              }
+            >
+              Playback
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={editorState() ? 'true' : 'false'}
+              onClick={(e) =>
+                blurAnd(e, () => {
+                  stopTourPlayback();
+                  if (!editorState()) {
+                    if (!engine.openEditorForCurrent()) openLiveEditor();
+                  }
+                })
+              }
+            >
+              Custom Settings
+            </button>
+          </div>
+          <button
+            type="button"
+            class={`pb-tour-toggle${allTourDone() ? ' done' : ''}${tourOpen() ? ' active' : ''}`}
+            aria-expanded={tourOpen() ? 'true' : 'false'}
+            onClick={(e) =>
+              blurAnd(e, () => {
+                stopTourPlayback();
+                setTourOpen((v) => !v);
+              })
+            }
+          >
+            <span class="pb-tour-dot" aria-hidden="true">
+              {allTourDone() ? '✓' : ''}
+            </span>
+            <span>
+              {allTourDone()
+                ? `Tour complete · ${TOUR_STEPS.length}/${TOUR_STEPS.length}`
+                : `Guided tour · ${doneIds().length}/${TOUR_STEPS.length}`}
+            </span>
+          </button>
+        </div>
       </header>
 
       <Show when={tourOpen()}>
@@ -667,8 +962,38 @@ export function PlaybackDemo() {
                 ref={(el) => (screenEl = el)}
                 role="img"
                 aria-label="Camera screen"
-                style={{ transform: `scale(${scale()})` }}
+                innerHTML={
+                  typeof window === 'undefined'
+                    ? `<div class="view">${engine.initialHtml()}</div>`
+                    : undefined
+                }
+                style={{
+                  transform: `scale(${scale()})`,
+                  visibility: editorState() ? 'hidden' : undefined,
+                }}
               />
+              <Show when={editorState()}>
+                {(ed) => (
+                  <div class={editorHostClass()} style={{ transform: `scale(${scale()})` }}>
+                    <UnifiedEditor
+                      s={ed()}
+                      set={updateEditorState}
+                      embedded
+                      flushRows={snap().options.theme !== 'glass'}
+                      stepped={editorStepped()}
+                      panelHidden={editorAux().panelHidden}
+                      previewZoom={editorAux().previewZoom}
+                      onTogglePanel={() => {
+                        const nextAux = { ...latestAux, panelHidden: !latestAux.panelHidden };
+                        setEditorSync(latestEditor, nextAux);
+                        setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
+                      }}
+                      onExit={closeEditor}
+                      onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
+                    />
+                  </div>
+                )}
+              </Show>
             </div>
           </div>
 
@@ -993,6 +1318,23 @@ export function PlaybackDemo() {
             </span>
           </div>
 
+          <div class="opt-row">
+            <span class="lbl">Editor controls</span>
+            <span class="seg">
+              <For each={STEPPED_OPTIONS}>
+                {(item) => (
+                  <button
+                    type="button"
+                    aria-pressed={editorStepped() === item.v ? 'true' : 'false'}
+                    onClick={(e) => blurAnd(e, () => setEditorStepped(item.v))}
+                  >
+                    {item.label}
+                  </button>
+                )}
+              </For>
+            </span>
+          </div>
+
           <div class="opt-row last">
             <span class="lbl">Screen size</span>
             <span class="seg">
@@ -1179,11 +1521,11 @@ export function PlaybackDemo() {
           <ol>
             <li>
               <strong>Grouped bursts:</strong> Press <kbd>▶</kbd> to step onto a burst, bracket, or
-              interval stack, then press <kbd>▲</kbd> to step through frames in the bottom strip (
-              <kbd>▼</kbd> closes it) or <kbd>OK</kbd> for the full group grid. <kbd>AE-L</kbd>{' '}
-              picks keepers; inside a group, <kbd>Fn</kbd> sets the current frame as the cover key
-              frame. Outside a group, <kbd>Fn</kbd> (or tapping <em>STACKED</em>) expands all 56
-              frames flat or collapses sequences back into stacks.
+              interval stack, then press <kbd>▲</kbd> to open the bottom strip (<kbd>◀ ▶</kbd> stops
+              cleanly at frame 1 / N) and <kbd>▲</kbd> again (or <kbd>REAR</kbd> left) for the full
+              Burst Grid. <kbd>▼</kbd> or <kbd>DISP/BACK</kbd> steps cleanly back out.{' '}
+              <kbd>AE-L</kbd> picks keepers; inside a group, <kbd>Fn</kbd> sets the cover key frame;
+              outside, <kbd>Fn</kbd> toggles flat vs. stacked.
             </li>
             <li>
               <strong>Side-by-side compare:</strong> Press <kbd>AF-L</kbd> to compare frames
@@ -1192,22 +1534,32 @@ export function PlaybackDemo() {
               <kbd>.</kbd>) to swap frames, or press <kbd>AF-L</kbd> again to unlink.
             </li>
             <li>
-              <strong>Q quick actions:</strong> Press <kbd>Q</kbd> for actions. Inside a burst, turn
-              the front dial (<kbd>,</kbd> / <kbd>.</kbd>) or tap <em>FRAME / GROUP</em> to switch
-              scopes — batch-rate, reject all unpicked frames in one step, or save a photo&apos;s
-              recipe straight into any <kbd>C1–C7</kbd> custom slot.
+              <strong>Playback actions (<kbd>MENU/OK</kbd>):</strong> Press <kbd>MENU/OK</kbd> on
+              any photo or stack for consistent actions — rate, pick, save a photo&apos;s recipe to{' '}
+              <kbd>C1–C7</kbd>, batch-reject unpicked frames, or open Playback Settings. Inside a
+              burst, turn the front dial (<kbd>,</kbd> / <kbd>.</kbd>) to switch between{' '}
+              <em>THIS FRAME</em> and <em>THIS GROUP</em>.
             </li>
             <li>
-              <strong>Histogram &amp; recipe:</strong> Press <kbd>DISP/BACK</kbd> to cycle Standard
-              → Clean → Histogram/Info. In Histogram view, press <kbd>OK</kbd> (or tap the tabs) to
-              inspect full <em>RECIPE</em>, <em>CAMERA</em>, and <em>FILE</em> details while{' '}
-              <kbd>▲</kbd> / <kbd>▼</kbd> still opens the group strip.
+              <strong>Custom Settings &amp; RAW (<kbd>Q</kbd>):</strong> Press <kbd>Q</kbd> on any
+              RAW photo or burst (matching stock Fuji) to open the live Custom Settings &amp; Film
+              Editor on that photo. Dial Film Simulations, Tone Curves, Color Mix, and Effects live,
+              press <kbd>AF-L</kbd> / <kbd>Q</kbd> for A|B split compare, <kbd>AE-L</kbd> to peek at
+              the full photo, <kbd>PUSH</kbd> to zoom 2×/4×, or <em>CREATE JPEG</em> to add the
+              developed image back onto the card.
+            </li>
+            <li>
+              <strong>Histogram &amp; recipe:</strong> Press <kbd>DISP/BACK</kbd> at top level to
+              cycle Standard → Clean → Histogram/Info. In Histogram view, press <kbd>OK</kbd> (or
+              tap the tabs) to inspect full <em>RECIPE</em>, <em>CAMERA</em>, and <em>FILE</em>{' '}
+              details while <kbd>▲</kbd> still opens the burst strip.
             </li>
             <li>
               <strong>Library &amp; Calendar:</strong> Turn the rear dial left (<kbd>[</kbd>) for
-              the Library across 4 grid sizes (3 · 4 · 6 · 9 per row), or turn the front dial in
-              single view to jump between sessions. In the Library, the front dial switches{' '}
-              <em>All</em>, <em>Picks</em>, <em>Calendar</em>, and <em>Playback Menu</em>.
+              the zoom ladder (Burst Frame → Burst Grid → Library across 3 · 4 · 6 · 9 per row), or
+              turn the front dial in single view to jump between sessions. In the Library, the front
+              dial switches <em>All</em>, <em>Picks</em>, <em>Calendar</em>, and{' '}
+              <em>Playback Menu</em>.
             </li>
             <li>
               <strong>Safe soft-rejects:</strong> Press <kbd>ERASE</kbd> to soft-reject a miss —
@@ -1218,9 +1570,9 @@ export function PlaybackDemo() {
               rescue any keepers before clearing them.
             </li>
             <li>
-              <strong>Themes &amp; HUD:</strong> Switch between the <em>Fuji dark</em>,{' '}
-              <em>Focal</em>, and <em>Glass</em> themes and try the <em>Photo HUD</em> styles under
-              Display.
+              <strong>Themes &amp; HUD:</strong> Switch between <em>Fuji dark</em>, <em>Focal</em>,
+              and <em>Glass</em> under Display — the chosen theme styles both Playback and the
+              Custom Settings Editor together.
             </li>
           </ol>
         </section>
@@ -1306,6 +1658,7 @@ export function PlaybackDemo() {
         onClick={(e) =>
           blurAnd(e, () => {
             stopTourPlayback();
+            closeEditor();
             setDoneIds([]);
             setTourIdx(0);
             engine.reset();

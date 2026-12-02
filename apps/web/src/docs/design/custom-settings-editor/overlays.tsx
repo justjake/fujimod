@@ -7,11 +7,11 @@ import { DETAIL } from '../../../design/materials';
 import {
   PICTURE_LEFT,
   PICTURE_WIDTH,
-  RAWS,
   activeFilmEntry,
   applyReflectModalChoice,
   applySwitchModalChoice,
   keyCaps,
+  stateRaws,
   switchModalOptions,
   typeKey,
   type KeyCap,
@@ -125,9 +125,10 @@ export function RawStrip(props: { s: UnifiedState; update: (s: UnifiedState) => 
           transition: 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
-        <For each={RAWS}>
+        <For each={stateRaws(s())}>
           {(raw, i) => {
             const chosen = () => s().crop === i() + 1;
+            const imgUrl = () => raw.src ?? PHOTO;
             return (
               <button
                 type="button"
@@ -146,9 +147,12 @@ export function RawStrip(props: { s: UnifiedState; update: (s: UnifiedState) => 
                   style={{
                     width: `${w}px`,
                     height: `${h}px`,
-                    'background-image': `url(${PHOTO})`,
-                    'background-size': `${raw.zoom * 100}% auto`,
-                    'background-position': `${raw.x * 100}% ${raw.y * 100}%`,
+                    'background-image': `url(${imgUrl()})`,
+                    'background-size': raw.zoom ? `${raw.zoom * 100}% auto` : 'cover',
+                    'background-position':
+                      raw.x !== undefined && raw.y !== undefined
+                        ? `${raw.x * 100}% ${raw.y * 100}%`
+                        : 'center',
                     opacity: chosen() ? 1 : 0.55,
                     'box-shadow': chosen()
                       ? `0 0 0 2px #000, 0 0 0 ${focused() ? 4 : 3}px ${focused() ? '#fff' : 'rgb(255 255 255 / 0.65)'}`
@@ -166,7 +170,11 @@ export function RawStrip(props: { s: UnifiedState; update: (s: UnifiedState) => 
 
 /* ---- Modal prompt on film switch when edited ------------------------------------- */
 
-export function FilmSwitchModal(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
+export function FilmSwitchModal(props: {
+  s: UnifiedState;
+  update: (s: UnifiedState) => void;
+  dark?: boolean;
+}) {
   const modal = () => props.s.switchModal!;
   const options = () => switchModalOptions(props.s);
   const active = () => activeFilmEntry(props.s);
@@ -177,6 +185,7 @@ export function FilmSwitchModal(props: { s: UnifiedState; update: (s: UnifiedSta
       message={`Switching to ${target()?.name ?? 'another film'} will replace edits to ${active().name}.`}
       actions={options().map((opt) => ({ label: opt.label }))}
       focused={modal().focus}
+      dark={props.dark}
       onSelect={(i) => {
         const opt = options()[i];
         if (opt) props.update(applySwitchModalChoice(props.s, opt.id));
@@ -186,7 +195,11 @@ export function FilmSwitchModal(props: { s: UnifiedState; update: (s: UnifiedSta
   );
 }
 
-export function ReflectConfirmModal(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
+export function ReflectConfirmModal(props: {
+  s: UnifiedState;
+  update: (s: UnifiedState) => void;
+  dark?: boolean;
+}) {
   const modal = () => props.s.reflectModal!;
   return (
     <Confirmation
@@ -194,6 +207,7 @@ export function ReflectConfirmModal(props: { s: UnifiedState; update: (s: Unifie
       message="Current recipe and RAW adjustments will be replaced by this photo's shooting settings."
       actions={[{ label: 'REPLACE SETTINGS' }, { label: 'CANCEL' }]}
       focused={modal().focus}
+      dark={props.dark}
       onSelect={(i) => props.update(applyReflectModalChoice(props.s, i === 0))}
       onCancel={() => props.update({ ...props.s, reflectModal: null })}
     />

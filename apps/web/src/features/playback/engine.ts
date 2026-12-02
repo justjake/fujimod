@@ -20,9 +20,11 @@ import {
   type CardSettings,
   type CustomSlot,
   type DemoOptions,
+  type FilmSim,
   type GridItem,
   type HintMap,
   type KeyCode,
+  type OpenEditorRequest,
   type Photo,
   type PhotoGroup,
   type PlaybackState,
@@ -191,6 +193,8 @@ export class PlaybackEngine {
   private viewEl: HTMLDivElement | null = null;
   private toastEl: HTMLDivElement | null = null;
   private onChange: ((snap: UiSnapshot) => void) | null = null;
+  private onOpenEditor: ((req: OpenEditorRequest) => void) | null = null;
+  private onKeyIntercept: ((k: KeyCode) => boolean) | null = null;
 
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private toastSeq = 0;
@@ -225,9 +229,18 @@ export class PlaybackEngine {
   private eraseHeld = false;
   private cleanups: (() => void)[] = [];
 
-  constructor(initialPpi = 96, onChange?: (snap: UiSnapshot) => void) {
+  constructor(
+    initialPpi = 96,
+    onChange?: (snap: UiSnapshot) => void,
+    hooks?: {
+      onOpenEditor?: (req: OpenEditorRequest) => void;
+      onKeyIntercept?: (k: KeyCode) => boolean;
+    },
+  ) {
     this.OPT = defaultOptions(initialPpi);
     this.onChange = onChange ?? null;
+    this.onOpenEditor = hooks?.onOpenEditor ?? null;
+    this.onKeyIntercept = hooks?.onKeyIntercept ?? null;
     this.build();
   }
 
@@ -498,10 +511,12 @@ export class PlaybackEngine {
         if (this.eraseHeld) return;
         this.eraseHeld = true;
         if (e.repeat) this.undoLastReject();
+        if (this.onKeyIntercept?.('eraseLong')) return;
         this.press('eraseLong');
         return;
       }
       if (!e.repeat) this.eraseHeld = false;
+      if (this.onKeyIntercept?.(k)) return;
       this.press(k);
     };
     document.addEventListener('keydown', onKeyDown);
@@ -1232,6 +1247,113 @@ export class PlaybackEngine {
     this.tipOnce('lib', 'REAR DIAL RESIZES GRID · Fn STACKED / FLAT');
   }
 
+  /** Sync a C1-C7 custom slot label from the Custom Settings Editor. */
+  syncSlot(slot: CustomSlot, recipeName: string): void {
+    this.liveSlots[slot] = recipeName;
+    if (this.st.view === 'single' && this.st.disp === 2) this.render('');
+    else this.emit();
+  }
+
+  /** Add a developed JPEG from the Custom Settings Editor back into the card (and group). */
+  addDevelopedPhoto(
+    sourcePhoto: Photo | null,
+    opts: {
+      dataUrl: string;
+      recipeName: string;
+      film: FilmSim;
+      slot: string;
+      summary: Record<string, string>;
+    },
+  ): Photo {
+    const base = sourcePhoto ?? this.st.photo ?? this.live().at(-1);
+    const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+    const created: Photo = {
+      no: maxNo + 1,
+      abs: base ? base.abs + 1 : 28 * 86400 + 19 * 3600,
+      scene: base?.scene ?? 'sunset',
+      img: base?.img,
+      developedUrl: opts.dataUrl,
+      developedSummary: opts.summary,
+      x: base?.x ?? 50,
+      exp: 1,
+      person: base?.person ?? false,
+      fp: base?.fp,
+      film: opts.film,
+      recipe: opts.recipeName,
+      c: opts.slot,
+      ss: base?.ss ?? '1/250',
+      f: base?.f ?? 'F5.6',
+      iso: base?.iso ?? 'ISO 200',
+      ev: base?.ev ?? '±0',
+      mode: base?.mode ?? 'A · MULTI',
+      lens: base?.lens ?? 'XF35mmF1.4 R',
+      fl: base?.fl ?? '35mm',
+      drive: 'RAW DEV',
+      type: 'still',
+      group: base?.group ?? null,
+      picked: true,
+      rejected: false,
+      rating: 0,
+      protect: false,
+      jpeg: true,
+      raw: false,
+      erased: false,
+      dur: 0,
+    };
+    const srcIdx = base ? this.photos.indexOf(base) : -1;
+    if (srcIdx >= 0) this.photos.splice(srcIdx + 1, 0, created);
+    else this.photos.push(created);
+    if (base?.group) {
+      const gi = base.group.frames.indexOf(base);
+      if (gi >= 0) base.group.frames.splice(gi + 1, 0, created);
+      else base.group.frames.push(created);
+    }
+    this.refresh();
+    this.st.photo = created;
+    if (created.group && this.gOn(created.group)) {
+      this.st.inGroup = created.group;
+    }
+    this.st.view = 'single';
+    this.st.disp = 0;
+    this.render('');
+    return created;
+  }
+
+  /** Open the Custom Settings / RAW Editor for a photo or group. */
+  private triggerEditor(p: Photo | null, g: PhotoGroup | null): void {
+    if (!p && !g) return;
+    if (p && p.type === 'movie') {
+      this.toast('RAW development is for still photos');
+      return;
+    }
+    const candidates = g ? this.gFrames(g).filter((f) => f.raw) : p && p.raw ? [p] : [];
+    if (!candidates.length) {
+      this.toast(g ? 'No RAW files in this group' : 'This frame has no RAW file');
+      return;
+    }
+    const target = p && candidates.includes(p) ? p : g ? this.keyOf(g) : candidates[0];
+    const activeIndex = Math.max(0, candidates.indexOf(target));
+    if (this.onOpenEditor) {
+      this.stopMovie();
+      this.onOpenEditor({ photos: candidates, activeIndex, group: g });
+    } else {
+      this.toast(
+        g
+          ? `Opens Custom Settings Editor with ${candidates.length} RAWs (${target.recipe})`
+          : `Opens Custom Settings Editor with ${target.recipe}`,
+      );
+    }
+  }
+
+  /** Build an OpenEditorRequest for the currently selected photo/group (used by external UI triggers). */
+  openEditorForCurrent(): boolean {
+    const p = this.st.photo;
+    if (!p || p.type === 'movie') return false;
+    const g = this.st.inGroup ?? (p.group && this.gOn(p.group) ? p.group : null);
+    this.triggerEditor(p, g);
+    return true;
+  }
+
   private openPicker(k: CardSettingKey): void {
     const sp = this.settingSpec(k);
     if (!sp) return;
@@ -1549,6 +1671,8 @@ export class PlaybackEngine {
         },
         { label: this.gOn(g) ? 'UNGROUP THIS' : 'STACK AGAIN', value: '', a: 'ungroup' },
         ...(this.OPT.groupToggle === 'qview' ? [{ label: '', sec: 'VIEW' }, gRow] : []),
+        { label: '', sec: 'SETTINGS' },
+        { label: 'PLAYBACK SETTINGS', value: '', a: 'menu' },
       ];
     }
     return [
@@ -1573,6 +1697,7 @@ export class PlaybackEngine {
         dim: !others.length,
         noChev: true,
       },
+      { label: 'PLAYBACK SETTINGS', value: '', a: 'menu' },
     ];
   }
 
@@ -1628,7 +1753,11 @@ export class PlaybackEngine {
           ];
     const viewSec: ListRow[] =
       this.OPT.groupToggle === 'qview' ? [{ label: '', sec: 'VIEW' }, gRow] : [];
-    return [...base, ...tail, ...viewSec];
+    const settingsSec: ListRow[] = [
+      { label: '', sec: 'SETTINGS' },
+      { label: 'PLAYBACK SETTINGS', value: '', a: 'menu' },
+    ];
+    return [...base, ...tail, ...viewSec, ...settingsSec];
   }
 
   private qRows(p: Photo): ListRow[] {
@@ -1751,7 +1880,9 @@ export class PlaybackEngine {
       const fr = this.gFrames(this.st.inGroup);
       chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}</span></span>`;
     } else if (g) {
-      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${g.short} · ${this.gFrames(g).length}</span></span><span class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f4f4f4">▲ STEP · OK OPEN</span>`;
+      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${g.short} · ${this.gFrames(g).length}</span></span><span class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f4f4f4">▲ OPEN</span>`;
+    } else if (p.developedUrl) {
+      chip = '<span class="chip">DEV</span>';
     } else if (p.type === 'movie') {
       chip = '<span class="chip">MOV</span>';
     }
@@ -1789,7 +1920,7 @@ export class PlaybackEngine {
     const i = fr.indexOf(p);
     const key = this.keyOf(g);
     const hdr = label
-      ? `<div class="abs strip" style="left:20px;top:314px;width:680px;display:flex;justify-content:space-between;align-items:center;font-size:16.5px;letter-spacing:.4px"><span class="stripcap">${g.label} · ${hms(fr[0].abs)}</span><span class="stripcap">${fr.filter((x) => x.picked).length} PICKED · AF-L COMPARE · Q · ▼ CLOSE</span></div>`
+      ? `<div class="abs strip" style="left:20px;top:314px;width:680px;display:flex;justify-content:space-between;align-items:center;font-size:16.5px;letter-spacing:.4px"><span class="stripcap">${g.label} · ${hms(fr[0].abs)}</span><span class="stripcap">${fr.filter((x) => x.picked).length} PICKED · ▲ GRID · AF-L COMPARE · ▼/BACK EXIT</span></div>`
       : '';
     return hdr + this.groupRoll(fr, i, key, 344, 60, 40, 66);
   }
@@ -1810,22 +1941,23 @@ export class PlaybackEngine {
     const hasOis = /55-200|100-400/.test(p.lens);
     const isLong = p.ss.includes('"');
     const gAll = p.group ? this.gFrames(p.group) : null;
+    const dev = p.developedSummary;
     const pages: readonly { name: string; rows: readonly (readonly [string, string])[] }[] = [
       {
         name: 'RECIPE',
         rows: [
-          ['FILM', p.film],
-          ['GRAIN', p.c ? 'WEAK' : 'OFF'],
-          ['DR', 'DR200'],
-          ['WB', 'AUTO'],
-          ['WB SHIFT', p.c ? 'R+2 B-5' : '0'],
-          ['COLOR', p.c ? '+2' : '0'],
-          ['HIGHLIGHT', p.c ? '+1' : '0'],
-          ['SHADOW', p.c ? '+1' : '0'],
-          ['SHARP', p.c ? '+1' : '0'],
-          ['NR', p.c ? '-4' : '0'],
-          ['CHROME FX', p.c ? 'STRONG' : 'OFF'],
-          ['CLARITY', p.c ? '+1' : '0'],
+          ['FILM', dev?.FILM ?? p.film],
+          ['GRAIN', dev?.GRAIN ?? (p.c ? 'WEAK' : 'OFF')],
+          ['DR', dev?.DR ?? 'DR200'],
+          ['WB', dev?.WB ?? 'AUTO'],
+          ['WB SHIFT', dev?.['WB SHIFT'] ?? (p.c ? 'R+2 B-5' : '0')],
+          ['COLOR', dev?.COLOR ?? (p.c ? '+2' : '0')],
+          ['HIGHLIGHT', dev?.HIGHLIGHT ?? (p.c ? '+1' : '0')],
+          ['SHADOW', dev?.SHADOW ?? (p.c ? '+1' : '0')],
+          ['SHARP', dev?.SHARP ?? (p.c ? '+1' : '0')],
+          ['NR', dev?.NR ?? (p.c ? '-4' : '0')],
+          ['CHROME FX', dev?.['CHROME FX'] ?? (p.c ? 'STRONG' : 'OFF')],
+          ['CLARITY', dev?.CLARITY ?? (p.c ? '+1' : '0')],
         ],
       },
       {
@@ -2504,7 +2636,7 @@ export class PlaybackEngine {
         ['OK', 'OPEN'],
         ['AE-L', 'PICK'],
         ['Fn', 'SET KEY'],
-        ['Q', 'GROUP'],
+        ['Q', 'EDIT LOOK'],
         ['AF-L', 'COMPARE'],
       ])
     );
@@ -2831,7 +2963,17 @@ export class PlaybackEngine {
       const d = k === 'right' ? 1 : -1;
       if (this.st.inGroup) {
         const fr = this.gFrames(this.st.inGroup);
-        this.st.photo = fr[(fr.indexOf(p) + d + fr.length) % fr.length];
+        const cur = fr.indexOf(p);
+        const next = cur + d;
+        if (next < 0) {
+          this.toast('FIRST FRAME IN BURST · ▼ OR BACK TO EXIT');
+          return;
+        }
+        if (next >= fr.length) {
+          this.toast('LAST FRAME IN BURST · ▼ OR BACK TO EXIT');
+          return;
+        }
+        this.st.photo = fr[next];
       } else {
         this.st.photo = this.itemPhoto(list[(idx + d + list.length) % list.length]);
       }
@@ -2854,7 +2996,11 @@ export class PlaybackEngine {
       return;
     }
     if (k === 'up') {
-      if (!this.st.inGroup && g) this.st.inGroup = g;
+      if (this.st.inGroup) {
+        this.openStack(this.st.inGroup, 'single', this.gFrames(this.st.inGroup).indexOf(p));
+      } else if (g) {
+        this.st.inGroup = g;
+      }
       return;
     }
     if (k === 'down') {
@@ -2871,19 +3017,34 @@ export class PlaybackEngine {
         return;
       }
       if (!this.st.inGroup && g) {
-        this.openStack(g, 'single', this.gFrames(g).indexOf(p));
+        this.openActions(g, 'single');
         return;
       }
-      this.openLib(3);
-      this.st.lib.scur = 0;
+      this.stopMovie();
+      this.st.view = 'qpage';
+      this.st.q = 0;
+      this.st.qScroll = 0;
+      this.st.qFrom = 'single';
+      this.st.qGroup = this.st.inGroup;
+      if (this.st.inGroup) {
+        this.tipOnce('q-scope', 'TURN FRONT DIAL TO SWITCH FRAME / GROUP');
+      }
       return;
     }
     if (k === 'back') {
+      if (this.st.inGroup) {
+        this.st.inGroup = null;
+        return;
+      }
       this.st.disp = ((this.st.disp + 1) % 3) as 0 | 1 | 2;
       return;
     }
     if (k === 'rl') {
       this.stopMovie();
+      if (this.st.inGroup) {
+        this.openStack(this.st.inGroup, 'single', this.gFrames(this.st.inGroup).indexOf(p));
+        return;
+      }
       this.openLib(0);
       return;
     }
@@ -2923,17 +3084,16 @@ export class PlaybackEngine {
       return;
     }
     if (k === 'q') {
-      if (!isMovie && !this.st.inGroup && g) {
-        this.openActions(g, 'single');
+      if (isMovie) {
+        this.stopMovie();
+        this.st.view = 'qpage';
+        this.st.q = 0;
+        this.st.qScroll = 0;
+        this.st.qFrom = 'single';
+        this.st.qGroup = null;
         return;
       }
-      this.stopMovie();
-      this.st.view = 'qpage';
-      this.st.q = 0;
-      this.st.qScroll = 0;
-      if (this.st.inGroup) {
-        this.tipOnce('q-scope', 'TURN FRONT DIAL TO SWITCH FRAME / GROUP');
-      }
+      this.triggerEditor(p, this.st.inGroup ?? g);
       return;
     }
     if (k === 'erase') {
@@ -3097,14 +3257,7 @@ export class PlaybackEngine {
         return;
       }
       if (k === 'q') {
-        if (it.stack) this.openActions(it.stack, 'lib');
-        else {
-          this.st.photo = p;
-          this.st.view = 'qpage';
-          this.st.q = 0;
-          this.st.qScroll = 0;
-          this.st.qFrom = 'lib';
-        }
+        this.triggerEditor(p, it.stack ?? null);
         return;
       }
       if (k === 'ael') {
@@ -3323,7 +3476,7 @@ export class PlaybackEngine {
       if (k === 'rp') this.openZoom(8);
     } else if (k === 'ael') this.togglePick(f);
     else if (k === 'fn') s.g.key = f;
-    else if (k === 'q') this.openActions(s.g, 'stack', f);
+    else if (k === 'q') this.triggerEditor(f, s.g);
     else if (k === 'afl') {
       const key = this.keyOf(s.g);
       this.openCompare(s.g, key, f === key ? fr[(s.cur + 1) % fr.length] : f, 'stack');
@@ -3387,12 +3540,11 @@ export class PlaybackEngine {
       });
       this.toast(on ? 'GROUP PROTECTED' : 'PROTECTION OFF');
     } else if (r.a === 'raw') {
-      const raws = fr.filter((f) => f.raw);
-      this.toast(
-        raws.length
-          ? `Hands ${raws.length} RAW files to the custom settings editor with ${this.keyOf(g).recipe}`
-          : 'No RAW files in this group',
-      );
+      this.st.view = a.from;
+      this.triggerEditor(this.st.inGroup ? this.st.photo : this.keyOf(g), g);
+    } else if (r.a === 'menu') {
+      this.openLib(3);
+      this.st.lib.scur = 0;
     } else if (r.a === 'load') {
       const key = this.keyOf(g);
       if (!key.c) this.toast('No recipe stored with this group');
@@ -3564,9 +3716,12 @@ export class PlaybackEngine {
       if (p.rejected) p.picked = false;
       this.badgePopPhoto = p;
     } else if (r.a === 'raw') {
-      this.toast(
-        p.raw ? `Opens the custom settings editor with ${p.recipe}` : 'This frame has no RAW file',
-      );
+      close();
+      this.triggerEditor(p, grp);
+    } else if (r.a === 'menu') {
+      close();
+      this.openLib(3);
+      this.st.lib.scur = 0;
     } else if (r.a === 'stock') this.toast(`Stock ${r.label} screen for ${fno(p)}`);
     else if (r.a === 'load') {
       if (!p.c) this.toast('No recipe stored with this frame');
@@ -3738,14 +3893,14 @@ export class PlaybackEngine {
         const g = p?.group && this.gOn(p.group) ? p.group : null;
         if (this.st.disp === 2) {
           return {
-            lr: this.st.inGroup ? 'Group frame' : 'Next',
-            ud: this.st.inGroup ? '▼ Close strip' : g ? '▲ Group strip' : '',
+            lr: this.st.inGroup ? 'Burst frame' : 'Next',
+            ud: this.st.inGroup ? '▲ Grid / ▼ Exit' : g ? '▲ Open burst' : '',
             ok: 'Recipe / Cam / File',
-            disp: 'Photo',
-            rd: 'Library / zoom',
+            disp: this.st.inGroup ? 'Exit burst' : 'Photo',
+            rd: this.st.inGroup ? 'Grid / zoom' : 'Library / zoom',
             rp: '100%',
             fd: 'Session',
-            q: !this.st.inGroup && g ? 'Group Q' : 'Actions',
+            q: 'Edit look (RAW)',
             fn: this.st.inGroup
               ? 'Key frame'
               : this.OPT.groupToggle === 'fn'
@@ -3759,14 +3914,14 @@ export class PlaybackEngine {
           };
         }
         return {
-          lr: this.st.inGroup ? 'Group frame' : 'Next',
-          ud: this.st.inGroup ? '▼ Close strip' : g ? '▲ Group strip' : '',
-          ok: !this.st.inGroup && g ? 'Open group' : 'Menu',
-          disp: 'Display',
-          rd: 'Library / zoom',
+          lr: this.st.inGroup ? 'Burst frame' : 'Next',
+          ud: this.st.inGroup ? '▲ Grid / ▼ Exit' : g ? '▲ Open burst' : '',
+          ok: !this.st.inGroup && g ? 'Group actions' : 'Actions',
+          disp: this.st.inGroup ? 'Exit burst' : 'Display',
+          rd: this.st.inGroup ? 'Grid / zoom' : 'Library / zoom',
           rp: '100%',
           fd: 'Session',
-          q: !this.st.inGroup && g ? 'Group Q' : 'Actions',
+          q: 'Edit look (RAW)',
           fn: this.st.inGroup
             ? 'Key frame'
             : this.OPT.groupToggle === 'fn'
@@ -3798,7 +3953,7 @@ export class PlaybackEngine {
             ok: 'Open',
             disp: 'Photo',
             fd: 'Switch tab',
-            q: 'Actions',
+            q: 'Edit look (RAW)',
             fn:
               L.tab === 0 && this.OPT.groupToggle === 'fn'
                 ? this.S.grouped
@@ -3818,7 +3973,7 @@ export class PlaybackEngine {
             disp: 'Photo',
             rd: 'Grid size',
             fd: 'Switch tab',
-            q: 'Actions',
+            q: 'Edit look (RAW)',
             fn: this.OPT.groupToggle === 'fn' ? (this.S.grouped ? 'Flat view' : 'Grouped') : '',
             ael: 'Pick',
             afl: 'Compare',
@@ -3833,7 +3988,7 @@ export class PlaybackEngine {
             disp: 'Photo',
             rd: 'Grid size',
             fd: 'Switch tab',
-            q: 'Actions',
+            q: 'Edit look (RAW)',
             ael: 'Unpick',
             afl: 'Compare',
             erase: 'Reject / hold',
@@ -3875,7 +4030,7 @@ export class PlaybackEngine {
           rd: 'Library / open',
           rp: '100%',
           fd: 'Other group',
-          q: 'Group Q',
+          q: 'Edit look (RAW)',
           fn: 'Key frame',
           ael: 'Pick',
           afl: 'Compare',

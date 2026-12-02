@@ -47,7 +47,6 @@ import {
   moveTo,
   BAND_NAMES,
   BASES,
-  CARD_RECIPES,
   CHROMA_SCALES,
   CONTENT,
   FILM_TOOLS,
@@ -57,7 +56,6 @@ import {
   MIX,
   PICTURE_LEFT,
   RAIL,
-  RAWS,
   RAW_DEFAULT,
   RAW_OPTIONS,
   RECIPE_SETTINGS,
@@ -67,6 +65,7 @@ import {
   SPLIT,
   W,
   activeFilmEntry,
+  activeRawFrame,
   baseFilm,
   cloneFilm,
   copyChoice,
@@ -91,6 +90,8 @@ import {
   setAutoUpdate,
   sectionOfFocus,
   settingValueName,
+  stateRaws,
+  stateSavedRecipes,
   updateCardFilm,
   visibleTopSections,
   type ChoiceSetting,
@@ -98,6 +99,7 @@ import {
   type FilmFileItem,
   type FilmTool,
   type RailId,
+  type RawFrame,
   type RecipeItem,
   type RecipeSetting,
   type RowIcon,
@@ -125,17 +127,18 @@ const ROW_H = 48;
 const ICON_COL = 44;
 const ROW_INSET = { top: 4, bottom: 4, right: 4 };
 
-/** The Fujimod look draws each row as one plate the full width of the column,
- * which takes the focus; the other looks leave the focus to the control's card. */
-const fujimod = () => designLook().look === 'fujimod';
+/** The Fujimod look (or Playback Fuji/Focal themes) draws each row as one plate the full width
+ * of the column, which takes the focus; Glass / High Contrast leave the focus to the control's card. */
+const isFlush = (override?: boolean) =>
+  override !== undefined ? override : designLook().look === 'fujimod';
 /** The column's edge lines at its right; full-width rows stop short of them, so a focus ring
  * is never cut where the column ends. */
 const COLUMN_EDGE = 2;
-/** A row's width: the whole column in the Fujimod look, the column inside its margins otherwise. */
-const rowWidth = () => (fujimod() ? SCROLLER - COLUMN_EDGE : CONTENT);
+/** A row's width: the whole column in flush mode, the column inside its margins otherwise. */
+const rowWidthFor = (flush: boolean) => (flush ? SCROLLER - COLUMN_EDGE : CONTENT);
 /** A strip or slider's width in its row, the same distance from the row's right edge as from
  * its top and bottom. */
-const controlWidth = () => rowWidth() - ICON_COL - ROW_INSET.right;
+const controlWidthFor = (flush: boolean) => rowWidthFor(flush) - ICON_COL - ROW_INSET.right;
 const BLEED = 'var(--m-group-margin, 0px) var(--m-group-margin-end, var(--m-group-margin, 0px))';
 const BLEED_WIDTH =
   'calc(100% - var(--m-group-margin, 0px) - var(--m-group-margin-end, var(--m-group-margin, 0px)))';
@@ -572,7 +575,11 @@ const SHEET = {
   curve: 'cubic-bezier(0.32, 0.72, 0, 1)',
 };
 
-function SettingControlSheet(props: { s: UnifiedState; update: (s: UnifiedState) => void }) {
+function SettingControlSheet(props: {
+  s: UnifiedState;
+  update: (s: UnifiedState) => void;
+  flush: boolean;
+}) {
   const open = () => Boolean(props.s.control);
   /* Laid out from the frame before it moves in until it has moved out. */
   const [mounted, setMounted] = createSignal(false);
@@ -620,7 +627,7 @@ function SettingControlSheet(props: { s: UnifiedState; update: (s: UnifiedState)
         class="absolute inset-y-0 right-0 flex flex-col overflow-hidden rounded-l-[14px]"
         style={{
           left: `${SHEET.left}px`,
-          background: fujimod() ? 'var(--m-column)' : 'var(--m-popup)',
+          background: props.flush ? 'var(--m-column)' : 'var(--m-popup)',
           'box-shadow': '-10px 0 30px rgb(0 0 0 / 0.6)',
           transform: shown() ? 'none' : 'translateX(100%)',
           transition: `transform ${SHEET.ms}ms ${SHEET.curve}`,
@@ -774,11 +781,13 @@ function SettingRow(props: {
   setting: RecipeSetting;
   /** The first row under an icon shows it; the rows after it share it. */
   first: boolean;
+  flush: boolean;
+  stepped: 'slider' | 'tape';
   s: UnifiedState;
   update: (s: UnifiedState) => void;
 }) {
   const isWb = props.setting.id === 'wb';
-  const width = () => controlWidth() - (isWb ? SHIFT_READOUT : 0);
+  const width = () => controlWidthFor(props.flush) - (isWb ? SHIFT_READOUT : 0);
   const controlHeight = ROW_H - ROW_INSET.top - ROW_INSET.bottom;
   const focused = () => props.s.focus.kind === 'setting' && props.s.focus.id === props.setting.id;
   const changed = () => props.s.recipe[props.setting.id] !== props.s.savedRecipe[props.setting.id];
@@ -826,7 +835,7 @@ function SettingRow(props: {
       style={{
         height: `${ROW_H}px`,
         'padding-right': `${ROW_INSET.right}px`,
-        ...(fujimod() ? CELL(focused()) : {}),
+        ...(props.flush ? CELL(focused()) : {}),
       }}
     >
       <div
@@ -846,7 +855,7 @@ function SettingRow(props: {
           } else focus();
         }}
       >
-        <Show when={fujimod() && props.setting.kind === 'choice' && changed()}>
+        <Show when={props.flush && props.setting.kind === 'choice' && changed()}>
           <span class="absolute top-[7px] left-[36px]">
             <EditedDot />
           </span>
@@ -867,8 +876,8 @@ function SettingRow(props: {
             width={width()}
             height={controlHeight}
             focused={focused()}
-            changed={!fujimod() && changed()}
-            bare={fujimod()}
+            changed={!props.flush && changed()}
+            bare={props.flush}
             pick={pick}
             onFocus={focus}
           />
@@ -876,7 +885,7 @@ function SettingRow(props: {
       >
         {(slider) => (
           <Show
-            when={designLook().stepped === 'slider'}
+            when={props.stepped === 'slider'}
             fallback={
               <Dial
                 value={props.s.recipe[slider().id] ?? 0}
@@ -889,7 +898,7 @@ function SettingRow(props: {
                 height={controlHeight}
                 focused={focused()}
                 changed={changed()}
-                bare={fujimod()}
+                bare={props.flush}
                 set={pick}
                 onFocus={focus}
               />
@@ -906,7 +915,7 @@ function SettingRow(props: {
               height={controlHeight}
               focused={focused()}
               changed={changed()}
-              bare={fujimod()}
+              bare={props.flush}
               set={pick}
               onFocus={focus}
             />
@@ -941,17 +950,36 @@ function SettingRow(props: {
 
 /* ---- Main Unified Editor --------------------------------------------------------- */
 
-export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) => void }) {
+export function UnifiedEditor(props: {
+  s: UnifiedState;
+  set: (s: UnifiedState) => void;
+  embedded?: boolean;
+  flushRows?: boolean;
+  stepped?: 'slider' | 'tape';
+  panelHidden?: boolean;
+  previewZoom?: number;
+  onTogglePanel?: () => void;
+  onExit?: () => void;
+  onCreateJpeg?: (frame: RawFrame) => void;
+}) {
   const s = () => props.s;
   const update = (next: UnifiedState) => props.set(next);
-  const histogram = useHistogram();
+  const flush = () => isFlush(props.flushRows);
+  const stepped = () => props.stepped ?? designLook().stepped;
+  const rowWidth = () => rowWidthFor(flush());
+  const controlWidth = () => controlWidthFor(flush());
+  const rawList = () => stateRaws(s());
+  const currentRaw = () => (s().mode === 'raw' ? activeRawFrame(s()) : undefined);
+  const showRawStrip = () =>
+    s().mode === 'raw' && rawList().length > 1 && !s().picker && !s().wbShift.open;
+  const histogram = useHistogram(() => currentRaw());
 
   let scroller: HTMLDivElement | undefined;
   const sectionRefs: Partial<Record<RailId, HTMLElement>> = {};
 
   const scrollToSection = (id: RailId, smooth: boolean) => {
     const el = sectionRefs[id];
-    if (scroller && el)
+    if (scroller && el && typeof scroller.scrollTo === 'function')
       scroller.scrollTo({
         top: Math.max(0, el.offsetTop - 6),
         behavior: smooth ? 'smooth' : 'auto',
@@ -1007,7 +1035,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
     if (p?.kind === 'setting-list')
       return { film: s().film, recipe: { ...s().recipe, [p.settingId]: p.at } };
     if (p?.kind === 'open-recipe') {
-      const chosen = CARD_RECIPES[p.at];
+      const chosen = stateSavedRecipes(s())[p.at];
       const entry = chosen && s().films.find((f) => f.id === chosen.filmId);
       if (chosen && entry) return { film: entry.film, recipe: chosen.recipe };
     }
@@ -1096,7 +1124,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
       case 'setting': {
         const setting = focusedSetting();
         if (!setting) return undefined;
-        if (setting.kind === 'slider' && designLook().stepped === 'slider') return undefined;
+        if (setting.kind === 'slider' && stepped() === 'slider') return undefined;
         return settingValueName(setting, shown().recipe);
       }
       case 'recipe':
@@ -1231,12 +1259,18 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
     return f.kind === 'rail' ? f.id : sectionOfFocus(f);
   };
 
-  const hideColumn = () => s().fullCurve || Boolean(s().keyboard);
+  const hideColumn = () => s().fullCurve || Boolean(s().keyboard) || Boolean(props.panelHidden);
 
   return (
     <div
       class="absolute inset-0"
-      style={{ '--m-accent': s().mode === 'raw' ? 'var(--color-play)' : undefined }}
+      style={{
+        '--m-accent': props.embedded
+          ? undefined
+          : s().mode === 'raw'
+            ? 'var(--color-play)'
+            : undefined,
+      }}
     >
       {/* The editor itself; a sheet pushes it back as the camera's menu does: smaller, a
           little lower and under a scrim. */}
@@ -1255,6 +1289,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           recipe={shown().recipe}
           filmOnly={s().filmOnly}
           crop={s().mode === 'raw' ? s().crop : 0}
+          rawFrame={currentRaw()}
+          previewZoom={props.previewZoom}
           compare={compareTarget()}
         />
 
@@ -1293,16 +1329,16 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
               <div
                 class="absolute"
                 style={{
-                  left: `${PICTURE_LEFT + 8}px`,
-                  top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px`,
+                  left: `${props.panelHidden ? 14 : PICTURE_LEFT + 8}px`,
+                  top: `${showRawStrip() ? RAW_STRIP_BAND + 6 : 10}px`,
                 }}
               >
-                <KeyHint glyph="A" label={s().slot} />
+                <KeyHint glyph="A" label={s().slot || s().recipeName} />
               </div>
               <div
                 class="absolute right-[10px]"
                 data-anchor="compare"
-                style={{ top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px` }}
+                style={{ top: `${showRawStrip() ? RAW_STRIP_BAND + 6 : 10}px` }}
               >
                 <KeyHint
                   glyph="B"
@@ -1322,8 +1358,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           )}
         </Show>
 
-        {/* RAW frame strip over top of right picture */}
-        <Show when={s().mode === 'raw' && !s().picker && !s().wbShift.open}>
+        {/* RAW frame strip over top of right picture (only when multiple RAW frames) */}
+        <Show when={showRawStrip()}>
           <RawStrip s={s()} update={update} />
         </Show>
 
@@ -1464,14 +1500,14 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     >
                       <div class="flex min-w-0 grow flex-col gap-[2px]">
                         <span class="truncate text-[18px] leading-none font-semibold text-white">
-                          {RAWS[s().crop - 1].name}
+                          {activeRawFrame(s()).name}
                         </span>
                         <span class="truncate text-[13px] leading-none text-white/60 tabular-nums">
-                          {RAWS[s().crop - 1].info}
+                          {activeRawFrame(s()).info}
                         </span>
                       </div>
                       <span class="shrink-0 text-[16px] leading-none text-white/70 tabular-nums">
-                        {s().crop}/{RAWS.length}
+                        {s().crop}/{rawList().length}
                       </span>
                     </div>
                     {/* The conversion's settings and actions, as a grid of menu rows: the arrows
@@ -1512,13 +1548,14 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                         value={s().created === s().crop ? 'CREATED' : 'CREATE JPEG'}
                         focused={isRawFocused('create')}
                         accent={s().created === s().crop && !isRawFocused('create')}
-                        run={() =>
+                        run={() => {
                           update({
                             ...s(),
                             created: s().crop,
                             focus: { kind: 'raw', item: 'create' },
-                          })
-                        }
+                          });
+                          props.onCreateJpeg?.(activeRawFrame(s()));
+                        }}
                       />
                     </div>
                   </div>
@@ -1658,7 +1695,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                   style={{
                     height: `${ROW_H}px`,
                     'padding-right': `${ROW_INSET.right}px`,
-                    ...(fujimod() ? CELL(s().focus.kind === 'film-tiles') : {}),
+                    ...(flush() ? CELL(s().focus.kind === 'film-tiles') : {}),
                   }}
                 >
                   <div
@@ -1666,7 +1703,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     style={{ width: `${ICON_COL}px` }}
                     onClick={() => update({ ...s(), focus: { kind: 'film-tiles' } })}
                   >
-                    <Show when={fujimod() && s().filmId !== s().savedFilmId}>
+                    <Show when={flush() && s().filmId !== s().savedFilmId}>
                       <span class="absolute top-[7px] left-[36px]">
                         <EditedDot />
                       </span>
@@ -1685,8 +1722,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     width={controlWidth()}
                     height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
                     focused={s().focus.kind === 'film-tiles'}
-                    changed={!fujimod() && s().filmId !== s().savedFilmId}
-                    bare={fujimod()}
+                    changed={!flush() && s().filmId !== s().savedFilmId}
+                    bare={flush()}
                     pick={(idx) => {
                       const target = s().films[idx];
                       if (target)
@@ -1927,6 +1964,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     <Scope
                       film={shown().film}
                       crop={s().mode === 'raw' ? s().crop : 0}
+                      rawFrame={currentRaw()}
                       chosen={s().primary}
                       choose={(primary) =>
                         update({ ...s(), primary, focus: { kind: 'film-mix', row: 0 } })
@@ -2085,6 +2123,8 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                               <SettingRow
                                 setting={setting}
                                 first={i() === 0}
+                                flush={flush()}
+                                stepped={stepped()}
                                 s={s()}
                                 update={update}
                               />
@@ -2106,6 +2146,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           shows artwork instead of words */}
         <Show
           when={
+            !props.panelHidden &&
             !s().compare &&
             !s().wbShift.open &&
             !s().fullCurve &&
@@ -2120,11 +2161,11 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           }
         >
           <Card
-            class="absolute flex flex-col items-start gap-[6px] px-[10px] py-[8px]"
+            class="pb-ed-hud absolute flex flex-col items-start gap-[5px] px-[10px] py-[7px]"
             style={{
               left: `${PICTURE_LEFT + 10}px`,
-              top: `${s().mode === 'raw' ? RAW_STRIP_BAND + 6 : 10}px`,
-              'max-width': `${W - PICTURE_LEFT - 20}px`,
+              top: `${showRawStrip() ? RAW_STRIP_BAND + 6 : 10}px`,
+              'max-width': `${W - PICTURE_LEFT - 110}px`,
             }}
           >
             <span class={`font-medium tracking-[0.07em] whitespace-nowrap ${NOTE}`}>
@@ -2146,9 +2187,56 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
           </Card>
         </Show>
 
-        {/* Key hints: every one in the same place, at the picture's bottom right */}
+        {/* Embedded Playback top-right status & touch-exit badge */}
         <Show
           when={
+            props.embedded &&
+            !s().fullCurve &&
+            !s().keyboard &&
+            !s().pad &&
+            !s().picker &&
+            !s().wbShift.open &&
+            !s().qr &&
+            !s().control &&
+            !s().switchModal &&
+            !s().reflectModal
+          }
+        >
+          <div
+            class="absolute right-[10px] flex items-center gap-[6px]"
+            style={{ top: `${showRawStrip() ? RAW_STRIP_BAND + 6 : 10}px` }}
+          >
+            <Show when={(props.previewZoom ?? 1) > 1}>
+              <span class="pb-ed-pill">×{props.previewZoom}</span>
+            </Show>
+            <Show when={s().filmOnly}>
+              <span class="pb-ed-pill pb-ed-pill-accent">FILM ONLY</span>
+            </Show>
+            <Show when={props.panelHidden}>
+              <button
+                type="button"
+                class="pb-ed-pill pb-ed-pill-btn"
+                onClick={() => props.onTogglePanel?.()}
+              >
+                SHOW PANEL
+              </button>
+            </Show>
+            <Show when={!s().compare && props.onExit}>
+              <button
+                type="button"
+                class="pb-ed-pill pb-ed-pill-btn"
+                onClick={() => props.onExit?.()}
+              >
+                ◀ PLAYBACK
+              </button>
+            </Show>
+          </div>
+        </Show>
+
+        {/* Key hints: shown in standalone mode; hidden when hosted in Playback (which has the 12-slot hint bar) */}
+        <Show
+          when={
+            !props.embedded &&
             !s().wbShift.open &&
             !s().picker &&
             !s().keyboard &&
@@ -2286,7 +2374,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
       </Show>
 
       {/* SETTING CONTROL: the camera's menu as a sheet over the editor */}
-      <SettingControlSheet s={s()} update={update} />
+      <SettingControlSheet s={s()} update={update} flush={flush()} />
 
       {/* Pickers (copy-source, open recipe, compare B, RAW option, setting list) */}
       <Show when={s().picker}>
@@ -2328,7 +2416,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                 q.tool,
               ).map((label) => ({ label }));
             if (q.kind === 'open-recipe')
-              return CARD_RECIPES.map((r) => ({ label: `${r.slot} ${r.name}` }));
+              return stateSavedRecipes(untrack(s)).map((r) => ({ label: `${r.slot} ${r.name}` }));
             if (q.kind === 'compare')
               return [{ label: 'SAVED' }, ...BASES.map((b) => ({ label: b.name }))];
             if (q.kind === 'raw-option')
@@ -2400,7 +2488,7 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
                     if (q.kind === 'copy')
                       update({ ...s(), picker: null, film: copyChoice(s().film, q.tool, idx) });
                     else if (q.kind === 'open-recipe') {
-                      const chosen = CARD_RECIPES[idx];
+                      const chosen = stateSavedRecipes(s())[idx];
                       if (!chosen) return update({ ...s(), picker: null });
                       const entry = s().films.find((f) => f.id === chosen.filmId) ?? s().films[0];
                       update({
@@ -2464,12 +2552,12 @@ export function UnifiedEditor(props: { s: UnifiedState; set: (s: UnifiedState) =
 
       {/* Save Film Changes? confirmation on film switch */}
       <Show when={s().switchModal}>
-        <FilmSwitchModal s={s()} update={update} />
+        <FilmSwitchModal s={s()} update={update} dark={props.embedded} />
       </Show>
 
       {/* Reflect Shooting Conditions? confirmation when edits would be lost */}
       <Show when={s().reflectModal}>
-        <ReflectConfirmModal s={s()} update={update} />
+        <ReflectConfirmModal s={s()} update={update} dark={props.embedded} />
       </Show>
 
       {/* Focal UI Text Keyboard */}
