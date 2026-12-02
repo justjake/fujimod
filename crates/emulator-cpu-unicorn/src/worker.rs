@@ -1551,6 +1551,16 @@ unsafe fn callback_context(data: *mut std::ffi::c_void) -> &'static CallbackCont
 unsafe fn callback_loop(data: *mut std::ffi::c_void) -> &'static WorkerLoop {
     unsafe { &*callback_context(data).loop_state }
 }
+unsafe fn project_shared_read(
+    offset: u64,
+    size: u32,
+    at: u64,
+    data: *mut std::ffi::c_void,
+) -> Option<fujimod_emulator_cpu::ProjectedDeviceRead> {
+    let context = unsafe { callback_context(data) };
+    let shared = context.shared_mmio.as_ref()?;
+    shared.project_read(at, offset, size)
+}
 unsafe fn mmio_read(offset: u64, size: u32, data: *mut std::ffi::c_void) -> u64 {
     let context = unsafe { callback_context(data) };
     let worker = unsafe { callback_loop(data) };
@@ -2115,8 +2125,29 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
                         {
                             cpu.map_mmio_shared(address, bytes, callbacks, fast_reads, shared)?;
                         }
+                        (Engine::External(cpu), Some(_))
+                            if cpu.supports_projected_device_reads() =>
+                        {
+                            cpu.map_mmio_projected(
+                                address,
+                                bytes,
+                                callbacks,
+                                fast_reads,
+                                project_shared_read,
+                            )?;
+                        }
                         _ => cpu.map_mmio_fast(address, bytes, callbacks, fast_reads)?,
                     }
+                } else if matches!(engine, Engine::External(cpu) if cpu.supports_projected_device_reads())
+                    && shared_mmio.is_some()
+                {
+                    cpu.map_mmio_projected(
+                        address,
+                        bytes,
+                        callbacks,
+                        Vec::new(),
+                        project_shared_read,
+                    )?;
                 } else {
                     cpu.map_mmio(address, bytes, callbacks)?;
                 }

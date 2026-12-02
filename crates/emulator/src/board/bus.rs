@@ -1198,14 +1198,26 @@ impl Bus {
                 .min(validity.countdown_expiry.unwrap_or(u64::MAX))
         });
         for &dependent in &self.dependents[device] {
-            let deadline = self.deadline(dependent, at);
-            if deadline != deadlines[dependent] || deadline.is_some_and(|due| due <= at) {
+            let known = deadlines[dependent];
+            if known.is_some_and(|due| due <= at) {
                 return None;
             }
-            if !self.windows[dependent].device.future_deadline_is_stable() {
-                valid_before = at;
-            } else if let Some(deadline) = deadline {
-                valid_before = valid_before.min(deadline);
+            if !self.skipped_deadlines.contains_key(&dependent)
+                && self.windows[dependent].device.future_deadline_is_stable()
+            {
+                if let Some(deadline) = known {
+                    valid_before = valid_before.min(deadline);
+                }
+            } else {
+                let deadline = self.deadline(dependent, at);
+                if deadline != known || deadline.is_some_and(|due| due <= at) {
+                    return None;
+                }
+                if !self.windows[dependent].device.future_deadline_is_stable() {
+                    valid_before = at;
+                } else if let Some(deadline) = deadline {
+                    valid_before = valid_before.min(deadline);
+                }
             }
         }
         self.remember_quiet_reads(device, 1);

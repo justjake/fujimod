@@ -427,6 +427,8 @@ pub struct ProjectedDeviceWindow {
     pub countdown_expiry: Option<u64>,
     pub source: usize,
     pub account: unsafe fn(usize, u64, *mut c_void),
+    /// Optional live device epoch word validated on every repeated/inline read.
+    pub generation: Option<(*const std::sync::atomic::AtomicU32, u32)>,
 }
 
 /// A side-effect-free device read at an exact guest tick. An optional window
@@ -623,6 +625,16 @@ pub trait SharedMmio: Send + Sync {
         value: Option<u64>,
     ) -> Option<Result<u64, String>> {
         self.access(tick, offset, size, value)
+    }
+
+    /// Optional side-effect-free read projection for worker-owned devices.
+    fn project_read(
+        &self,
+        _tick: u64,
+        _offset: u64,
+        _size: u32,
+    ) -> Option<ProjectedDeviceRead> {
+        None
     }
 }
 

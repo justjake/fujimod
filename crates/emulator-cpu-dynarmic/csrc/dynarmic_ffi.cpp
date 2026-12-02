@@ -9,6 +9,7 @@
 #include "dynarmic/ir/cond.h"
 #include <memory>
 #include <algorithm>
+#include <iterator>
 #include <vector>
 #include <array>
 #include <cstring>
@@ -166,10 +167,7 @@ public:
         : callbacks(cb), instance(inst) {}
 
     static void WritePrimask(std::uint64_t, std::uint64_t, std::uint64_t);
-    static void GuardTransfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
-        const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
-        self->callbacks.guard_transfer(self->callbacks.user_data, word, base);
-    }
+    static void GuardTransfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base);
 
     static void GuardThumbTransfer(std::uint64_t ctx, std::uint64_t instruction, std::uint64_t base) {
         const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
@@ -178,43 +176,73 @@ public:
 
     bool PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) override;
 
+    std::uint8_t* ram_read_ptr(VAddr vaddr, size_t size) const;
+    std::uint8_t* ram_write_ptr(VAddr vaddr, size_t size) const;
+
     std::optional<std::uint32_t> MemoryReadCode(VAddr vaddr) override;
 
     std::uint8_t MemoryRead8(VAddr address) override {
+        if (auto* p = ram_read_ptr(address, 1)) {
+            std::uint8_t v; std::memcpy(&v, p, sizeof(v)); return v;
+        }
         return static_cast<std::uint8_t>(callbacks.read(callbacks.user_data, address, 1));
     }
 
     void MemoryWrite8(VAddr address, std::uint8_t value) override {
+        if (auto* p = ram_write_ptr(address, 1)) {
+            std::memcpy(p, &value, sizeof(value)); return;
+        }
         callbacks.write(callbacks.user_data, address, 1, value);
     }
 
     std::uint16_t MemoryRead16(VAddr address) override {
+        if (auto* p = ram_read_ptr(address, 2)) {
+            std::uint16_t v; std::memcpy(&v, p, sizeof(v)); return v;
+        }
         return static_cast<std::uint16_t>(callbacks.read(callbacks.user_data, address, 2));
     }
 
     void MemoryWrite16(VAddr address, std::uint16_t value) override {
+        if (auto* p = ram_write_ptr(address, 2)) {
+            std::memcpy(p, &value, sizeof(value)); return;
+        }
         callbacks.write(callbacks.user_data, address, 2, value);
     }
 
     std::uint32_t MemoryRead32(VAddr address) override {
+        if (auto* p = ram_read_ptr(address, 4)) {
+            std::uint32_t v; std::memcpy(&v, p, sizeof(v)); return v;
+        }
         return static_cast<std::uint32_t>(callbacks.read(callbacks.user_data, address, 4));
     }
 
     std::uint32_t MemoryRead32Timed(VAddr address, std::uint64_t ticks_remaining) override {
+        if (auto* p = ram_read_ptr(address, 4)) {
+            std::uint32_t v; std::memcpy(&v, p, sizeof(v)); return v;
+        }
         if (ticks_remaining > remaining_ticks)
             return MemoryRead32(address);
         return callbacks.timed_read32(callbacks.user_data, address, remaining_ticks - ticks_remaining);
     }
 
     void MemoryWrite32(VAddr address, std::uint32_t value) override {
+        if (auto* p = ram_write_ptr(address, 4)) {
+            std::memcpy(p, &value, sizeof(value)); return;
+        }
         callbacks.write(callbacks.user_data, address, 4, value);
     }
 
     std::uint64_t MemoryRead64(VAddr address) override {
+        if (auto* p = ram_read_ptr(address, 8)) {
+            std::uint64_t v; std::memcpy(&v, p, sizeof(v)); return v;
+        }
         return static_cast<std::uint64_t>(callbacks.read(callbacks.user_data, address, 8));
     }
 
     void MemoryWrite64(VAddr address, std::uint64_t value) override {
+        if (auto* p = ram_write_ptr(address, 8)) {
+            std::memcpy(p, &value, sizeof(value)); return;
+        }
         callbacks.write(callbacks.user_data, address, 8, value);
     }
 
@@ -289,6 +317,7 @@ struct DynarmicInstance {
     UserConfig conf;
     const volatile uint8_t* store_guard = nullptr;
     bool observe_stores = false;
+    bool guard_transfer_pending = false;
     uint32_t translation_context = 0;
 
     ~DynarmicInstance() {
@@ -360,6 +389,31 @@ std::uint64_t CP15Impl::ReadCPACR(void* user_arg, std::uint32_t, std::uint32_t) 
 std::uint64_t CP15Impl::WriteCPACR(void* user_arg, std::uint32_t val, std::uint32_t) {
     static_cast<CP15Impl*>(user_arg)->WriteGuestCPACR(val);
     return 0;
+}
+
+void UserCallbacksImpl::GuardTransfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
+    const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
+    self->instance->guard_transfer_pending = true;
+    self->callbacks.guard_transfer(self->callbacks.user_data, word, base);
+}
+
+inline std::uint8_t* UserCallbacksImpl::ram_read_ptr(VAddr vaddr, size_t size) const {
+    if (instance->thumb_only || instance->guard_transfer_pending) return nullptr;
+    const size_t off = vaddr & ((size_t{1} << UserConfig::PAGE_BITS) - 1);
+    if (off + size > (size_t{1} << UserConfig::PAGE_BITS)) return nullptr;
+    const uintptr_t entry = reinterpret_cast<uintptr_t>(instance->page_table[vaddr >> UserConfig::PAGE_BITS]);
+    if (!entry) return nullptr;
+    return reinterpret_cast<std::uint8_t*>(entry & ~uintptr_t(1)) + vaddr;
+}
+
+inline std::uint8_t* UserCallbacksImpl::ram_write_ptr(VAddr vaddr, size_t size) const {
+    if (instance->thumb_only || instance->guard_transfer_pending || instance->observe_stores) return nullptr;
+    if (instance->store_guard && *instance->store_guard != 0) return nullptr;
+    const size_t off = vaddr & ((size_t{1} << UserConfig::PAGE_BITS) - 1);
+    if (off + size > (size_t{1} << UserConfig::PAGE_BITS)) return nullptr;
+    const uintptr_t entry = reinterpret_cast<uintptr_t>(instance->page_table[vaddr >> UserConfig::PAGE_BITS]);
+    if (!entry || (entry & 1)) return nullptr;
+    return reinterpret_cast<std::uint8_t*>(entry) + vaddr;
 }
 
 extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
@@ -598,7 +652,7 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     if (!entry) {
         if (pc - start.PC() < max_arm_block_instructions * 4) {
             if (kind == 1) return consume_word();
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
             if (kind == 2 && !compiled_multiple_transfer
                 && (*word & (1 << 21)) == 0
                 && ((*word >> 12) & 15) != 15) {
@@ -766,11 +820,7 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.guard_native_writes = true;
     if (!thumb_only) {
         const char* fastmem_env = std::getenv("FUJIMOD_DYNARMIC_FASTMEM");
-#if defined(__APPLE__)
         const bool fastmem_enabled = fastmem_env && std::strcmp(fastmem_env, "1") == 0;
-#else
-        const bool fastmem_enabled = !fastmem_env || std::strcmp(fastmem_env, "0") != 0;
-#endif
         constexpr size_t fastmem_bytes = size_t{1} << 32;
         if (fastmem_enabled) {
 #if defined(_WIN32)
@@ -819,7 +869,7 @@ void dynarmic_set_check_cycle_budget(DynarmicInstance* inst, bool enabled) {
     inst->jit->ExtRegs() = ext_regs;
     inst->jit->SetCpsr(cpsr);
     inst->jit->SetFpscr(fpscr);
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     inst->jit->SetTranslationContext(inst->translation_context);
     inst->jit->ObserveStores(inst->observe_stores);
     inst->jit->SetStoreGuard(inst->store_guard);
@@ -835,7 +885,7 @@ void dynarmic_destroy(DynarmicInstance* inst) {
 void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value, bool vfp_enabled) {
     inst->vfp_enabled = vfp_enabled;
     inst->translation_context = value;
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     inst->jit->SetTranslationContext(value);
 #endif
 }
@@ -860,13 +910,13 @@ void dynarmic_enable_thumb_access_fusion(DynarmicInstance* inst) {
 
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled) {
     inst->observe_stores = enabled;
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     inst->jit->ObserveStores(enabled);
 #endif
 }
 
 uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     return inst->jit->AccessTicksRemaining();
 #else
     (void)inst;
@@ -876,7 +926,7 @@ uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst) {
 
 void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard) {
     inst->store_guard = guard;
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     inst->jit->SetStoreGuard(guard);
 #else
     (void)inst;
@@ -1014,6 +1064,7 @@ void dynarmic_fastmem_unmap(DynarmicInstance* inst, uint32_t guest_vaddr, size_t
 
 DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_t* executed) {
     inst->exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
+    inst->guard_transfer_pending = false;
     inst->callbacks_impl->ResetTicks(budget);
     inst->stop_requested.store(false, std::memory_order_relaxed);
     inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::UserDefined2 | Dynarmic::HaltReason::MemoryAbort);
@@ -1028,6 +1079,7 @@ DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_
 DynarmicExitReason dynarmic_step(DynarmicInstance* inst, uint64_t* executed) {
     if (!inst) return DYNARMIC_EXIT_REASON_ERROR;
     inst->exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
+    inst->guard_transfer_pending = false;
     inst->callbacks_impl->ResetTicks(1);
     inst->stop_requested.store(false, std::memory_order_relaxed);
     inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::UserDefined2 | Dynarmic::HaltReason::MemoryAbort);
@@ -1069,8 +1121,17 @@ void dynarmic_stop(DynarmicInstance* inst) {
 void dynarmic_set_watched_pcs(DynarmicInstance* inst, const uint32_t* pcs, size_t count) {
     std::vector<std::uint32_t> next(pcs, pcs + count);
     if (next == inst->watched_pcs) return;
+    std::vector<std::uint32_t> changed;
+    std::set_symmetric_difference(
+        inst->watched_pcs.begin(), inst->watched_pcs.end(),
+        next.begin(), next.end(),
+        std::back_inserter(changed));
     inst->watched_pcs = std::move(next);
-    if (inst->jit) inst->jit->ClearCache();
+    if (inst->jit) {
+        for (const std::uint32_t pc : changed) {
+            inst->jit->InvalidateCacheRange(pc, 4);
+        }
+    }
 }
 
 void dynarmic_clear_cache(DynarmicInstance* inst) {

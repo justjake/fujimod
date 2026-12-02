@@ -426,7 +426,7 @@ impl Engines {
             #[cfg(all(
                 feature = "dynarmic",
                 any(target_arch = "aarch64", target_arch = "x86_64"),
-                any(target_os = "linux", target_os = "macos")
+                any(target_os = "linux", target_os = "macos", target_os = "windows")
             ))]
             {
                 use fujimod_emulator_cpu_dynarmic::{Core, RProfileConfig};
@@ -529,7 +529,7 @@ impl Engines {
             #[cfg(not(all(
                 feature = "dynarmic",
                 any(target_arch = "aarch64", target_arch = "x86_64"),
-                any(target_os = "linux", target_os = "macos")
+                any(target_os = "linux", target_os = "macos", target_os = "windows")
             )))]
             {
                 let _ = core_index;
@@ -932,7 +932,10 @@ impl Graph {
         };
         let shared_memory = fujimod_emulator_cpu_unicorn::memory::SharedMemory::default();
         let engines = Engines::new(&self, &options, &ram, &shared_memory)?;
-        ram.checkpoint_all_pages = options.dynarmic_a64;
+        ram.checkpoint_all_pages = options.dynarmic_a64
+            || self.processors.iter().any(|p| {
+                p.cpu_backend == RunCpuBackend::Dynarmic && p.model == Model::CortexA7
+            });
         ram.all_code_writers_report = true;
         ram.window_dma_tracking =
             options.parallel_window_ticks.is_some() && options.engine == RunEngine::Unicorn;

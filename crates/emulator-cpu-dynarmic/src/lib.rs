@@ -138,6 +138,9 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
         0x0000_0090 | 0x0020_0090 | 0x0080_0090 | 0x00a0_0090 | 0x00c0_0090 | 0x00e0_0090
     ) || body & 0x0ff0_00f0 == 0x0060_0090
         || matches!(body & 0x0fe0_0070, 0x07e0_0050 | 0x07a0_0050 | 0x07c0_0010)
+        || (body & 0x0fd0_f0f0 == 0x0710_f010 && (body >> 16) & 15 != 15)
+        || (matches!(body & 0x0fff_0ff0, 0x06bf_0f30 | 0x06bf_0fb0 | 0x06ff_0f30)
+            && (body >> 12) & 15 != 15)
     {
         return 1;
     }
@@ -161,7 +164,7 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
             } else if body & 0x0180_0000 == 0x0080_0000 {
                 7
             } else {
-                0
+                1
             }
         }
         2 | 3 => {
@@ -183,11 +186,14 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
         }
         4 => {
             let registers = body & 0xffff;
+            let is_load = body & (1 << 20) != 0;
             if unconditional
                 && body & (1 << 22) == 0
                 && rn != 15
                 && registers != 0
-                && (!writeback || registers & (1 << rn) == 0)
+                && (!writeback
+                    || registers & (1 << rn) == 0
+                    || (!is_load && registers.trailing_zeros() == rn))
             {
                 3
             } else {
@@ -196,8 +202,12 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
         }
         0 | 1 => {
             let extra_transfer = body & 0x0e00_0090 == 0x0000_0090 && body & 0x60 != 0;
-            if extra_transfer && rn != 15 && rd < 14 && (pre || !writeback) {
-                let single = body & 0x0e10_00d0 != 0x0000_00d0;
+            let single = body & 0x0e10_00d0 != 0x0000_00d0;
+            if extra_transfer
+                && rn != 15
+                && (if single { rd != 15 } else { rd < 14 })
+                && (pre || !writeback)
+            {
                 if single && !writeback && (pre || (unconditional && rn != rd)) {
                     // For post-indexing, the transfer address is the old base.
                     // A fault can recover it without a preflight callback.
@@ -242,8 +252,8 @@ enum GuardedTransfer {
     },
 }
 
-const NATIVE_PAGES_PER_ACCESS: usize = 16;
-const NATIVE_SECTIONS_PER_ACCESS: usize = 8;
+const NATIVE_PAGES_PER_ACCESS: usize = 64;
+const NATIVE_SECTIONS_PER_ACCESS: usize = 32;
 const NATIVE_SECTION_SHIFT: u32 = 20;
 
 type TableDescriptors = [Option<(*const [u8; 4], u32)>; 2];
@@ -398,6 +408,10 @@ struct CoreShared {
     /// The JIT's shared store guard: raised by `store_gate`'s monitors while a
     /// reservation is live, so native stores reach the store hooks again.
     store_guard: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    /// Raised by `CodeTracker` only when a brand-new backing page becomes watched.
+    /// Used as the JIT store guard on Cortex-A7 during `window_write_pages`, where
+    /// exclusive reservations are already protected per-page via `direct_pages`.
+    code_watch_guard: std::sync::Arc<std::sync::atomic::AtomicU8>,
     store_gate: RefCell<Option<exclusive::Shared>>,
     thumb_transfer_rejected: Cell<bool>,
     #[cfg(test)]
@@ -426,6 +440,7 @@ struct CoreShared {
     #[cfg(test)]
     inlined_exclusives: Cell<u64>,
     mappings: RefCell<BTreeMap<u64, Mapping>>,
+    last_mapping: Cell<Option<(u64, Mapping)>>,
     code_tracker: CodeTracker,
     invalidations: RefCell<Invalidations>,
     seen_watch_revision: Cell<u64>,
@@ -457,6 +472,7 @@ struct CoreShared {
     #[cfg(test)]
     inline_device_reads: Cell<u64>,
     native_read_windows: RefCell<[Option<NativeReadWindow>; 32]>,
+    native_read_windows_active: Cell<bool>,
     direct_read_slot: Cell<usize>,
     replay_memory: Cell<Option<u32>>,
     /// The core's entry count while a Thumb device access is served inside
@@ -480,6 +496,7 @@ struct CoreShared {
     fastmem_regions: RefCell<Vec<FastmemRegion>>,
     fastmem_ro_pages: RefCell<BTreeSet<u32>>,
     observed_backings: RefCell<Vec<BackingObserver>>,
+    has_observed_backings: Cell<bool>,
 
     native_pages: [[Cell<Option<NativePage>>; NATIVE_PAGES_PER_ACCESS]; 3],
     native_sections: [[Cell<Option<NativeSection>>; NATIVE_SECTIONS_PER_ACCESS]; 3],
@@ -550,6 +567,9 @@ impl CoreShared {
     }
 
     fn mark_backing_write(&self, pointer: *mut u8, bytes: usize) {
+        if !self.has_observed_backings.get() {
+            return;
+        }
         let start = pointer.addr();
         let end = start + bytes;
         for range in self.observed_backings.borrow().iter() {
@@ -576,7 +596,29 @@ impl CoreShared {
         }
     }
 
+    fn apply_exclusive_stores(&self, observing: bool) {
+        if self.parallel_ram.get() && !self.thumb_only && self.store_gate.borrow().is_some() {
+            if self.observe_exclusive_stores.replace(false) {
+                unsafe { ffi::dynarmic_observe_stores(self.inst.get(), false) };
+            }
+            return;
+        }
+        if self.observe_exclusive_stores.replace(observing) != observing {
+            unsafe { ffi::dynarmic_observe_stores(self.inst.get(), observing) };
+            if !cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
+                // Without a native store guard, revoke writable inline pages.
+                self.clear_inline_pages();
+            }
+        }
+    }
+
     fn refresh_exclusive_stores(&self) -> Result<(), String> {
+        if self.parallel_ram.get() && !self.thumb_only && self.store_gate.borrow().is_some() {
+            if self.observe_exclusive_stores.replace(false) {
+                unsafe { ffi::dynarmic_observe_stores(self.inst.get(), false) };
+            }
+            return Ok(());
+        }
         let context = self.exclusive.borrow();
         let observing = match &*context {
             Some(context) => context
@@ -586,13 +628,7 @@ impl CoreShared {
                 .active(),
             None => false,
         };
-        if self.observe_exclusive_stores.replace(observing) != observing {
-            unsafe { ffi::dynarmic_observe_stores(self.inst.get(), observing) };
-            if !cfg!(target_arch = "aarch64") {
-                // Without a native store guard, revoke writable inline pages.
-                self.clear_inline_pages();
-            }
-        }
+        self.apply_exclusive_stores(observing);
         Ok(())
     }
 
@@ -605,6 +641,15 @@ impl CoreShared {
     }
 
     fn load_ram_word(&self, pointer: *const [u8; 4]) -> [u8; 4] {
+        if (pointer as usize) & 3 == 0 {
+            if self.parallel_ram.get() {
+                // SAFETY: `pointer` is a 4-byte aligned RAM word in shared backing memory.
+                return unsafe { std::sync::atomic::AtomicU32::from_ptr(pointer.cast_mut().cast()) }
+                    .load(Ordering::Relaxed)
+                    .to_ne_bytes();
+            }
+            return unsafe { pointer.read() };
+        }
         let mut bytes = [0; 4];
         unsafe { self.load_ram(pointer.cast_mut().cast(), &mut bytes) };
         bytes
@@ -625,7 +670,12 @@ impl CoreShared {
 
     fn note_guest_store(&self, canonical: u64, size: usize) {
         if let Some(domain) = self.parallel_domain.borrow().as_ref() {
-            if self.outside_write_watches(canonical, size) {
+            if self.outside_write_watches(canonical, size)
+                || (!self.thumb_only
+                    && self.window_write_pages.borrow().is_none()
+                    && self.store_gate.borrow().is_some()
+                    && self.store_guard.load(Ordering::Acquire) == 0)
+            {
                 return;
             }
             let result = domain
@@ -736,6 +786,14 @@ impl CoreShared {
     }
 
     fn observe_instruction(&self, pc: u32, bytes: u32) {
+        if let Some(Some(pcs)) = &*self.watched.borrow()
+            && pcs.binary_search(&pc).is_err()
+        {
+            return;
+        }
+        if self.observers.borrow().is_empty() {
+            return;
+        }
         type Observer = (unsafe fn(u64, u32, *mut c_void), *mut c_void);
         // A callback may install or remove hooks, so collect the observers of
         // this entry before calling any. Every single step takes this path,
@@ -805,11 +863,27 @@ impl CoreShared {
         {
             return profile.tcm_region(address, bytes);
         }
+        if let Some((base, mapping)) = self.last_mapping.get()
+            && address >= base
+        {
+            let offset = usize::try_from(address - base).ok();
+            if let Some(offset) = offset
+                && offset.checked_add(bytes).is_some_and(|end| end <= mapping.bytes())
+            {
+                return Some((mapping, offset));
+            }
+        }
         let mappings = self.mappings.borrow();
         let (&base, &mapping) = mappings.range(..=address).next_back()?;
         let size = mapping.bytes();
         let offset = usize::try_from(address - base).ok()?;
-        (offset.checked_add(bytes)? <= size).then_some((mapping, offset))
+        let ok = offset.checked_add(bytes)? <= size;
+        if ok {
+            self.last_mapping.set(Some((base, mapping)));
+            Some((mapping, offset))
+        } else {
+            None
+        }
     }
 
     fn has_mmio(&self, address: u64, bytes: usize) -> bool {
@@ -936,6 +1010,20 @@ impl CoreShared {
         self.protect_fastmem_backing(page);
     }
 
+    fn sync_code_watch_guard(&self) {
+        if self.code_watch_guard.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let revision = self.code_tracker.watch_revision();
+        if self.seen_watch_revision.replace(revision) != revision {
+            self.revoke_inline_stores(|page| self.code_tracker.watched(page as *const u8));
+        }
+        self.code_watch_guard.store(0, Ordering::SeqCst);
+        if self.code_tracker.watch_revision() != revision {
+            self.code_watch_guard.store(1, Ordering::SeqCst);
+        }
+    }
+
     fn before_run(&self, inline_allowed: bool, fastmem_allowed: bool) {
         self.fastmem_allowed.set(fastmem_allowed);
         let revision = self.code_tracker.watch_revision();
@@ -944,6 +1032,12 @@ impl CoreShared {
             self.clear_inline_table_only();
         } else if changed {
             self.revoke_inline_stores(|page| self.code_tracker.watched(page as *const u8));
+        }
+        if !self.thumb_only && self.parallel_ram.get() {
+            self.code_watch_guard.store(0, Ordering::SeqCst);
+            if self.code_tracker.watch_revision() != revision {
+                self.code_watch_guard.store(1, Ordering::SeqCst);
+            }
         }
         if !fastmem_allowed {
             self.clear_fastmem();
@@ -968,16 +1062,33 @@ impl CoreShared {
             _ => false,
         };
         if !same {
-            self.clear_inline_pages();
+            if self.thumb_only {
+                self.clear_inline_pages();
+            } else {
+                self.clear_fastmem();
+                self.revoke_inline_stores(|_| true);
+            }
             *cached = next;
+        }
+        let has_watches = cached.is_some();
+        drop(cached);
+        if !self.thumb_only {
+            let guard_ptr = if has_watches {
+                self.sync_code_watch_guard();
+                self.code_watch_guard.as_ptr()
+            } else {
+                self.store_guard.as_ptr()
+            };
+            unsafe { ffi::dynarmic_set_store_guard(self.inst.get(), guard_ptr) };
         }
         // With peers running, the native guard keeps stores on the tracked
         // path. The watch set still lets that path avoid the reservation lock.
-        Ok(cached.is_some()
+        Ok(has_watches
             && (self.sole_code_translator.get() || self.sole_window_processor.get()))
     }
 
     fn mapping_changed(&self) {
+        self.last_mapping.set(None);
         self.clear_inline_pages();
         self.compiled_words.borrow_mut().clear();
         self.compiled_descriptors.borrow_mut().clear();
@@ -1037,7 +1148,7 @@ impl CoreShared {
                     self.clear_inline_pages();
                 }
                 self.control_flushes.set(self.control_flushes.get() + 1);
-                let position = if cfg!(target_arch = "aarch64") {
+                let position = if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
                     let mut contexts = self.contexts.borrow_mut();
                     let position =
                         contexts
@@ -1062,41 +1173,45 @@ impl CoreShared {
                 };
             }
         }
-        let mut words = BTreeSet::new();
-        let mut pages = BTreeSet::new();
-        let invalidated = {
-            let mut compiled = self.compiled_words.borrow_mut();
-            let mut descriptors = self.compiled_descriptors.borrow_mut();
-            self.invalidations.borrow_mut().drain(|word| {
-                if let Some(targets) = compiled.remove(&word) {
-                    words.extend(targets.addresses().iter().copied());
+        if self.invalidations.borrow().pending() {
+            let mut words = BTreeSet::new();
+            let mut pages = BTreeSet::new();
+            let invalidated = {
+                let mut compiled = self.compiled_words.borrow_mut();
+                let mut descriptors = self.compiled_descriptors.borrow_mut();
+                self.invalidations.borrow_mut().drain(|word| {
+                    if let Some(targets) = compiled.remove(&word) {
+                        words.extend(targets.addresses().iter().copied());
+                    }
+                    if let Some(targets) = descriptors.remove(&word) {
+                        pages.extend(targets);
+                    }
+                })
+            };
+            if invalidated.is_some() {
+                self.memory_flushes.set(self.memory_flushes.get() + 1);
+                if invalidated == Some(false) || !pages.is_empty() {
+                    self.clear_inline_pages();
+                } else {
+                    self.clear_inline_table_only();
                 }
-                if let Some(targets) = descriptors.remove(&word) {
-                    pages.extend(targets);
-                }
-            })
-        };
-        if invalidated.is_some() {
-            self.memory_flushes.set(self.memory_flushes.get() + 1);
-            if invalidated == Some(false) || !pages.is_empty() {
-                self.clear_inline_pages();
-            } else {
-                self.clear_inline_table_only();
             }
-        }
-        if recycle_contexts || invalidated == Some(false) {
+            if recycle_contexts || invalidated == Some(false) {
+                self.mapping_changed();
+            } else if invalidated == Some(true) {
+                self.selective_pages
+                    .set(self.selective_pages.get() + pages.len() as u64);
+                for word in words {
+                    if !pages.contains(&(word & !4095)) {
+                        unsafe { ffi::dynarmic_invalidate_cache(self.inst.get(), word, 4) };
+                    }
+                }
+                for page in pages {
+                    unsafe { ffi::dynarmic_invalidate_cache(self.inst.get(), page, 4096) };
+                }
+            }
+        } else if recycle_contexts {
             self.mapping_changed();
-        } else if invalidated == Some(true) {
-            self.selective_pages
-                .set(self.selective_pages.get() + pages.len() as u64);
-            for word in words {
-                if !pages.contains(&(word & !4095)) {
-                    unsafe { ffi::dynarmic_invalidate_cache(self.inst.get(), word, 4) };
-                }
-            }
-            for page in pages {
-                unsafe { ffi::dynarmic_invalidate_cache(self.inst.get(), page, 4096) };
-            }
         }
         if self.fastmem_allowed.get() && !self.fastmem_populated.get() {
             self.populate_fastmem();
@@ -1296,7 +1411,7 @@ impl CoreShared {
             if pointer.addr() & 1 != 0 || !watched(pointer.addr() & !4095) {
                 return true;
             }
-            if cfg!(target_arch = "aarch64") {
+            if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
                 // A new code watch changes store handling only. Reuse the
                 // read translation while keeping stores on the checked path.
                 let entry = unsafe { self.direct_pages.get().add(page as usize) };
@@ -1625,7 +1740,7 @@ impl CoreShared {
         // A watched backing can never gain inline write access. Preserve its
         // existing read entry when the checked store uses the same bytes.
         if access == Access::Write
-            && (!cfg!(target_arch = "aarch64")
+            && (!cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
                 || (!previous.is_null()
                     && previous.map_addr(|p| p & !1).wrapping_add(within) == pointer))
             && self.code_tracker.watched(pointer)
@@ -1658,7 +1773,7 @@ impl CoreShared {
                             && page.physical_page == checked.physical_page
                     }));
         let watched = self.code_tracker.watched(pointer);
-        if !cfg!(target_arch = "aarch64")
+        if !cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
             && (!write_allowed || watched || self.observe_exclusive_stores.get())
         {
             return;
@@ -1694,9 +1809,11 @@ impl CoreShared {
 
     fn inline_writes_allowed(&self, backing_page: *mut u8, canonical: u64) -> bool {
         !self.parallel_ram.get()
-            || (!self.thumb_only && self.store_gate.borrow().is_some())
             || (backing_page.addr().is_multiple_of(4096)
                 && self.outside_write_watches(canonical, 4096))
+            || (!self.thumb_only
+                && self.window_write_pages.borrow().is_none()
+                && self.store_gate.borrow().is_some())
     }
 
     fn outside_write_watches(&self, canonical: u64, size: usize) -> bool {
@@ -1963,6 +2080,10 @@ impl CoreShared {
         if cached.address != address
             || cached.generation != self.native_generation.get()
             || self.transfer.get().is_some()
+            || cached
+                .window
+                .generation
+                .is_some_and(|(ptr, expected)| unsafe { (*ptr).load(Ordering::Acquire) != expected })
             || !cached
                 .descriptors
                 .iter()
@@ -1996,6 +2117,7 @@ impl CoreShared {
         page: NativePage,
         value: u64,
         countdown_expiry: Option<u64>,
+        generation: Option<(*const std::sync::atomic::AtomicU32, u32)>,
         entry_limit: u64,
     ) -> Option<ffi::DynarmicDirectRead> {
         // The JIT reads at `origin - remaining`, the same entry count as
@@ -2018,12 +2140,16 @@ impl CoreShared {
         };
         static UNCHANGED_DESCRIPTOR: u32 = 0;
         let inactive = (&raw const UNCHANGED_DESCRIPTOR).cast();
-        let [
-            (first_descriptor, first_value),
-            (second_descriptor, second_value),
-        ] = page
+        let [(first_descriptor, first_value), (mut second_descriptor, mut second_value)] = page
             .descriptors
             .map(|descriptor| descriptor.unwrap_or((inactive, 0)));
+        if let Some((gen_ptr, gen_expected)) = generation {
+            if page.descriptors[1].is_some() {
+                return None;
+            }
+            second_descriptor = gen_ptr.cast();
+            second_value = gen_expected;
+        }
         Some(ffi::DynarmicDirectRead {
             remaining_floor: origin.saturating_sub(entry_limit),
             value: u64::from(value as u32),
@@ -2093,6 +2219,7 @@ impl CoreShared {
             && relative < entry_limit
         {
             let slot = (address as usize >> 2) & 31;
+            self.native_read_windows_active.set(true);
             let evicted = self.native_read_windows.borrow_mut()[slot].replace(NativeReadWindow {
                 address,
                 generation: page.generation,
@@ -2115,6 +2242,7 @@ impl CoreShared {
                     page,
                     read.value,
                     window.countdown_expiry,
+                    window.generation,
                     entry_limit,
                 )
             {
@@ -2127,6 +2255,9 @@ impl CoreShared {
     }
 
     fn account_read_window(&self) {
+        if !self.native_read_windows_active.replace(false) {
+            return;
+        }
         self.flush_direct_read();
         let mut windows = self.native_read_windows.borrow_mut();
         for slot in windows.iter_mut() {
@@ -2330,6 +2461,9 @@ impl CoreShared {
                     _ => None,
                 },
             };
+            if output.is_some() && self.parallel_ram.get() && !self.thumb_only {
+                self.sync_code_watch_guard();
+            }
             if let Some((pointer, canonical, room)) = memory
                 && (output.is_none() || !self.code_tracker.overlaps(pointer, room))
             {
@@ -2348,7 +2482,7 @@ impl CoreShared {
                     self.mark_backing_write(pointer, size);
                     self.note_guest_store(canonical, size);
                 }
-                if room == size {
+                if room >= size {
                     self.install_inline_page(address, pointer, access);
                 }
                 if output.is_some() {
@@ -2455,7 +2589,11 @@ impl CoreShared {
                 value,
             ) => {
                 let offset = bias as usize + offset;
-                self.read_anchor.set(None);
+                if self.parallel_ram.get() {
+                    self.account_read_window();
+                } else {
+                    self.read_anchor.set(None);
+                }
                 // A device operation can create a new deadline inside this slice.
                 self.device_accessed.set(true);
                 if let Some(value) = value {
@@ -2537,7 +2675,14 @@ impl Core {
         self.shared.parallel_domain.replace(Some(domain.clone()));
         self.shared.sole_code_translator.set(sole_code_translator);
         if self.model == Model::CortexA7 {
-            let _ = self.gate_store_hooks(Some(domain));
+            self.shared.code_tracker.enable_native_writes();
+            self.shared
+                .code_tracker
+                .add_watch_guard(&self.shared.code_watch_guard);
+            let _ = self.gate_store_hooks(Some(domain.clone()));
+            if let Ok(monitors) = domain.lock() {
+                monitors.settle_store_guard(&self.shared.store_guard);
+            }
         }
         if cfg!(all(target_arch = "aarch64", target_os = "linux")) {
             unsafe { ffi::dynarmic_enable_thumb_access_fusion(self.inst) };
@@ -2581,6 +2726,7 @@ impl Core {
             thumb_observe_stores: Cell::new(false),
             thumb_native_store_guard: Cell::new(false),
             store_guard: Default::default(),
+            code_watch_guard: Default::default(),
             store_gate: RefCell::new(None),
             thumb_transfer_rejected: Cell::new(false),
             #[cfg(test)]
@@ -2605,6 +2751,7 @@ impl Core {
             #[cfg(test)]
             inlined_exclusives: Cell::new(0),
             mappings: RefCell::new(BTreeMap::new()),
+            last_mapping: Cell::new(None),
             invalidations: RefCell::new(code_tracker.subscribe()),
             code_tracker,
             seen_watch_revision: Cell::new(0),
@@ -2634,6 +2781,7 @@ impl Core {
             #[cfg(test)]
             inline_device_reads: Cell::new(0),
             native_read_windows: RefCell::new([const { None }; 32]),
+            native_read_windows_active: Cell::new(false),
             direct_read_slot: Cell::new(0),
             replay_memory: Cell::new(None),
             access_progress: Cell::new(None),
@@ -2656,9 +2804,10 @@ impl Core {
             fastmem_regions: RefCell::new(Vec::new()),
             fastmem_ro_pages: RefCell::new(BTreeSet::new()),
             observed_backings: RefCell::new(Vec::new()),
+            has_observed_backings: Cell::new(false),
 
-            native_pages: Default::default(),
-            native_sections: Default::default(),
+            native_pages: std::array::from_fn(|_| std::array::from_fn(|_| Cell::new(None))),
+            native_sections: std::array::from_fn(|_| std::array::from_fn(|_| Cell::new(None))),
             fault: RefCell::new(None),
             abort: Cell::new(None),
             inst: Cell::new(std::ptr::null_mut()),
@@ -2890,7 +3039,11 @@ impl Core {
             };
             prepared
         };
-        self.shared.read_anchor.set(None);
+        if self.shared.parallel_ram.get() {
+            self.shared.account_read_window();
+        } else {
+            self.shared.read_anchor.set(None);
+        }
         self.shared.device_accessed.set(true);
         self.tightened.set(false);
         if read {
@@ -2966,6 +3119,126 @@ impl Core {
     unsafe extern "C" fn write(user_data: *mut c_void, address: u32, size: u32, value: u64) {
         let shared = unsafe { &*user_data.cast::<CoreShared>() };
         shared.access(address, size as usize, Some(value));
+    }
+
+    fn execute_exclusive_fast(
+        &self,
+        word: u32,
+        cpsr: u32,
+        context: &BoardExclusive,
+    ) -> Result<(), String> {
+        if word == armv7a::CLREX {
+            let active = {
+                let mut monitors = context
+                    .monitors
+                    .lock()
+                    .map_err(|_| "exclusive monitors poisoned")?;
+                monitors.clear(context.owner);
+                monitors.active()
+            };
+            self.shared.apply_exclusive_stores(active);
+            return Ok(());
+        }
+        if cpsr & 0x200 != 0 {
+            return Err("big-endian ARMv7-A exclusives are unsupported".into());
+        }
+        let load = word & (1 << 20) != 0;
+        let rn = (word >> 16) & 15;
+        let rd = (word >> 12) & 15;
+        let rt = word & 15;
+        let size = match (word >> 21) & 3 {
+            0 => 4,
+            1 => 8,
+            2 => 1,
+            _ => 2,
+        };
+        let pair = |r: u32| size == 8 && (r & 1 != 0 || r > 12);
+        if rn == 15
+            || rd == 15
+            || (load && pair(rd))
+            || (!load
+                && (rt == 15
+                    || rd == rn
+                    || rd == rt
+                    || pair(rt)
+                    || (size == 8 && rd == rt + 1)))
+        {
+            return Err(format!("unpredictable ARMv7-A exclusive {word:#010x}"));
+        }
+        let address = unsafe { ffi::dynarmic_get_reg(self.inst, rn) };
+        if !u64::from(address).is_multiple_of(size as u64) {
+            return Err(format!("unaligned ARMv7-A exclusive at {address:#x}"));
+        }
+        let access = if load { Access::Read } else { Access::Write };
+        // Resolve the virtual address and read source registers outside the
+        // cluster monitor mutex so the lock covers only the atomic access and
+        // reservation state update.
+        if self.model != Model::CortexM4
+            && let Some((_, NativeAccess::Ram(pointer, canonical))) =
+                self.shared.native_page(address, size, access)
+        {
+            let parallel = self.shared.parallel_ram.get();
+            if load {
+                let mut bytes = [0u8; 8];
+                let active = {
+                    let mut monitors = context
+                        .monitors
+                        .lock()
+                        .map_err(|_| "exclusive monitors poisoned")?;
+                    unsafe { self.shared.load_ram(pointer, &mut bytes[..size]) };
+                    monitors.load(context.owner, canonical, size);
+                    monitors.active()
+                };
+                let value = u64::from_le_bytes(bytes);
+                unsafe {
+                    ffi::dynarmic_set_reg(self.inst, rd, value as u32);
+                    if size == 8 {
+                        ffi::dynarmic_set_reg(self.inst, rd + 1, (value >> 32) as u32);
+                    }
+                }
+                self.shared.apply_exclusive_stores(active);
+                return Ok(());
+            } else {
+                let mut value = u64::from(unsafe { ffi::dynarmic_get_reg(self.inst, rt) });
+                if size == 8 {
+                    value |= u64::from(unsafe { ffi::dynarmic_get_reg(self.inst, rt + 1) }) << 32;
+                }
+                let bytes = value.to_le_bytes();
+                let (success, active) = {
+                    let mut monitors = context
+                        .monitors
+                        .lock()
+                        .map_err(|_| "exclusive monitors poisoned")?;
+                    let success = monitors.store(context.owner, canonical, size);
+                    if success {
+                        if parallel {
+                            unsafe { memory::write_shared(pointer, &bytes[..size]) };
+                        } else {
+                            unsafe {
+                                std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, size);
+                            }
+                        }
+                        monitors.written(Some((canonical, size)))?;
+                    }
+                    (success, monitors.active())
+                };
+                if success {
+                    if parallel {
+                        self.shared.code_tracker.note_possible_write(pointer, size);
+                    } else {
+                        unsafe { self.shared.code_tracker.note_write(pointer, size) };
+                    }
+                    self.shared.mark_backing_write(pointer, size);
+                }
+                unsafe {
+                    ffi::dynarmic_set_reg(self.inst, rd, u32::from(!success));
+                }
+                self.shared.apply_exclusive_stores(active);
+                return Ok(());
+            }
+        }
+        armv7a::execute_exclusive(self, word, cpsr, context.owner, &context.monitors)?;
+        self.shared.refresh_exclusive_stores()
     }
 }
 
@@ -3096,6 +3369,14 @@ impl Cpu for Core {
         if !matches!(self.model, Model::CortexM4 | Model::CortexA7) {
             return Ok(false);
         }
+        let domain = if domain.is_none()
+            && self.model == Model::CortexA7
+            && self.shared.parallel_ram.get()
+        {
+            self.shared.parallel_domain.borrow().clone()
+        } else {
+            domain
+        };
         let mut gate = self.shared.store_gate.borrow_mut();
         let same = match (&*gate, &domain) {
             (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
@@ -3709,7 +3990,15 @@ impl Cpu for Core {
         unsafe { ffi::dynarmic_set_reg(self.inst, 15, begin & !1) };
         self.run_limit
             .set(Some(request.instructions.unwrap_or(usize::MAX) as u64));
-        self.shared.read_anchor.set(self.pending_anchor.take());
+        let anchor = self.pending_anchor.take().or_else(|| {
+            self.shared
+                .parallel_ram
+                .get()
+                .then(|| self.shared.guest_clock.get())
+                .flatten()
+                .map(|clock| DeviceReadAnchor { entries: 0, clock })
+        });
+        self.shared.read_anchor.set(anchor);
         let _reset_run_limit = ResetRunLimit(&self.run_limit, &self.shared.read_anchor);
         let remaining = || {
             self.run_limit
@@ -3740,6 +4029,9 @@ impl Cpu for Core {
             || self.execution_policy.get() == fujimod_emulator_cpu::ExecutionPolicy::Interactive)
             && fastmem_allowed;
         self.shared.before_run(allow_batch, fastmem_allowed);
+        if self.shared.parallel_ram.get() {
+            self.shared.refresh_write_watches()?;
+        }
         self.shared.refresh_exclusive_stores()?;
         let mut check_irq = true;
         let mut check_context = true;
@@ -3887,8 +4179,7 @@ impl Cpu for Core {
                 && let Some(context) = self.shared.exclusive.borrow().clone()
             {
                 if word >> 28 == 15 || arm::condition_passes(word >> 28, cpsr) {
-                    armv7a::execute_exclusive(self, word, cpsr, context.owner, &context.monitors)?;
-                    self.shared.refresh_exclusive_stores()?;
+                    self.execute_exclusive_fast(word, cpsr, &context)?;
                 }
                 unsafe { ffi::dynarmic_set_reg(self.inst, 15, pc.wrapping_add(4)) };
                 self.last_progress.set(self.last_progress.get() + 1);
@@ -3999,13 +4290,17 @@ impl Cpu for Core {
             {
                 return Ok(Exit::BeforeInstruction(word));
             }
-            if let Some(next) = self
+            if let Some(outcome) = self
                 .status_instruction(pc, word)
                 .map_err(|error| format!("{error} (instruction {word:#010x} at {pc:#010x})"))?
             {
-                check_irq = true;
-                check_context = true;
-                unsafe { ffi::dynarmic_set_reg(self.inst, 15, next) };
+                if outcome.irq_check {
+                    check_irq = true;
+                }
+                if outcome.context_changed {
+                    check_context = true;
+                }
+                unsafe { ffi::dynarmic_set_reg(self.inst, 15, outcome.next) };
                 self.last_progress.set(self.last_progress.get() + 1);
                 continue;
             }
@@ -4326,6 +4621,8 @@ impl Cpu for Core {
         let mut observers = self.shared.observed_backings.borrow_mut();
         observers.clear();
         observers.extend_from_slice(ranges);
+        self.shared.has_observed_backings.set(!observers.is_empty());
+        drop(observers);
         self.shared.clear_inline_pages();
         Ok(())
     }
@@ -5403,6 +5700,7 @@ mod tests {
                     countdown_expiry: None,
                     source: 0,
                     account,
+                    generation: None,
                 }),
             })
         }

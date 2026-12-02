@@ -1916,8 +1916,10 @@ impl Board {
                 let local = is_m4
                     && physical < mprofile::window::END
                     && physical.saturating_add(bytes as u64) > mprofile::window::BASE;
-                let interrupts = cpu.model() == fujimod_emulator_cpu::Model::ArmV8A
-                    && self.window_services.maps_gic(core, physical, bytes);
+                let interrupts = matches!(
+                    cpu.model(),
+                    fujimod_emulator_cpu::Model::ArmV8A | fujimod_emulator_cpu::Model::CortexA7
+                ) && self.window_services.maps_gic(core, physical, bytes);
                 (local || interrupts || !routes.is_empty()).then(|| {
                     std::sync::Arc::new(parallel_bus::Port {
                         routes,
@@ -3276,7 +3278,7 @@ impl Drop for Board {
         // The board exclusively owns processors; bindings hold only Weak
         // handles. CPUs drop before their still-valid callback contexts.
         for witness in std::mem::take(&mut self.watch_hooks) {
-            if let Some(hook) = witness.hook {
+            if let Some(hook) = witness.hook.take() {
                 let _ = self.cpus[witness.core(&self.watches)].remove_hook(hook);
             }
         }
@@ -6385,6 +6387,7 @@ unsafe fn project_device_read(
                 .and_then(|validity| validity.countdown_expiry),
             source: read.device | if domain { DOMAIN_SOURCE } else { 0 },
             account: account_projected_reads,
+            generation: None,
         }),
     })
 }

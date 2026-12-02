@@ -1,13 +1,14 @@
 //! Run-limit bounded fast-forward of ARM loops.
 use super::{Core, NativeAccess, ffi};
 use fujimod_emulator_cpu::{
-    Access, Cpu, Hook, arm, armv7a,
+    Access, Cpu, Hook, HookRange, arm, armv7a,
     loop_proof::{
         self, DoublewordCopyLoop, Isa, Proof, RegisterLoop, ShiftCountLoop, State, WordFillLoop,
     },
     loops::LoopMode,
 };
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::Ordering;
 
 const PROOF_CACHE_SLOTS: usize = 16;
 
@@ -84,10 +85,14 @@ impl Core {
         let observer = self.scheduler_hook.get().map(|hook| hook.key);
         if self.shared.observers.borrow().iter().any(|&(id, hook)| {
             Some(id) != observer
-                && matches!(
-                    hook,
-                    Hook::Instruction { .. } | Hook::Memory { read: true, .. }
-                )
+                && match hook {
+                    Hook::Instruction { range, .. } => match range {
+                        HookRange::All => true,
+                        HookRange::Inclusive { begin, end } => begin <= address && end >= start,
+                    },
+                    Hook::Memory { read: true, .. } => true,
+                    _ => false,
+                }
         }) {
             return Ok(false);
         }
@@ -240,6 +245,15 @@ impl Core {
         {
             return None;
         }
+        if self.shared.parallel_ram.get() {
+            if self.shared.window_write_pages.borrow().is_none() {
+                return None;
+            }
+            self.shared.sync_code_watch_guard();
+            if self.shared.code_watch_guard.load(Ordering::Acquire) != 0 {
+                return None;
+            }
+        }
         let source_page = self.shared.inline_page(source);
         let destination_page = self.shared.inline_page(destination);
         if source_page.is_null() || destination_page.is_null() || destination_page.addr() & 1 != 0 {
@@ -280,6 +294,15 @@ impl Core {
         let address = proof.address(&before);
         if address & 3 != 0 || self.shared.observe_exclusive_stores.get() {
             return None;
+        }
+        if self.shared.parallel_ram.get() {
+            if self.shared.window_write_pages.borrow().is_none() {
+                return None;
+            }
+            self.shared.sync_code_watch_guard();
+            if self.shared.code_watch_guard.load(Ordering::Acquire) != 0 {
+                return None;
+            }
         }
         let page = self.shared.inline_page(address);
         if page.is_null() || page.addr() & 1 != 0 {

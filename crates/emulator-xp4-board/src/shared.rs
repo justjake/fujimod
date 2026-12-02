@@ -249,6 +249,13 @@ pub fn build_with_spi_inputs(
         && graph.supports_parallel_windows()
     {
         factory_options = factory_options.with_parallel_windows(ticks)?;
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            factory_options = factory_options.with_overlapping_settlement(
+                std::env::var_os("FUJIMOD_XP4_OVERLAP_SETTLEMENT").as_deref()
+                    != Some(std::ffi::OsStr::new("0")),
+            );
+        }
     }
     let mut board = graph.build(
         factory_options,
@@ -535,6 +542,9 @@ impl<M: TimerModel> Timers<M> {
 impl<M: TimerModel> Device for Timers<M> {
     fn name(&self) -> &'static str {
         M::NAME
+    }
+    fn future_deadline_is_stable(&self) -> bool {
+        true
     }
     fn projected_value_until(
         &self,
