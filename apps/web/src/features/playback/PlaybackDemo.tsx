@@ -4,6 +4,7 @@ import { Confirmation } from '../../design/confirmation';
 import {
   SPLIT,
   activeRawFrame,
+  stateRaws,
   type RawFrame,
   type SavedRecipe,
   type UnifiedState,
@@ -291,6 +292,20 @@ export function PlaybackDemo() {
       closeEditor();
       return;
     }
+    if (action === 'createAll') {
+      handleCreateBatch(ed, stateRaws(ed), 'ALL');
+      closeEditor();
+      return;
+    }
+    if (action === 'createPicked') {
+      handleCreateBatch(
+        ed,
+        stateRaws(ed).filter((r) => r.picked),
+        'PICKED',
+      );
+      closeEditor();
+      return;
+    }
     if (action === 'save') {
       const isCustomSlot = (val: string): val is CustomSlot =>
         (CUSTOM_SLOTS as readonly string[]).includes(val);
@@ -349,6 +364,40 @@ export function PlaybackDemo() {
     });
   };
 
+  const handleCreateBatch = (ed: UnifiedState, frames: RawFrame[], label: string) => {
+    if (!frames.length) return;
+    const recipeName = titleCaseRecipe(ed.recipeName);
+    const film = editorFilmSim(ed);
+    const summary = summarizeDevelopedRecipe(ed);
+    const slot = ed.slot;
+    flashEditorToast(`DEVELOPING ${frames.length} ${label === 'PICKED' ? 'PICKED ' : ''}FRAMES…`, 1800);
+    void (async () => {
+      let count = 0;
+      for (let i = 0; i < frames.length; i++) {
+        const frame = frames[i];
+        const sourcePhoto =
+          editorSourcePhotos.find((p) => p.no === frame.photoNo) ??
+          editorSourcePhotos[i] ??
+          engine.st.photo;
+        const dataUrl = await developFrameToDataUrl(ed.film, ed.recipe, ed.filmOnly, i + 1, frame);
+        engine.addDevelopedPhoto(sourcePhoto, {
+          dataUrl,
+          recipeName,
+          film,
+          slot,
+          summary,
+          select: i === 0,
+        });
+        count++;
+      }
+      const tag = label === 'PICKED' ? 'PICKED ' : '';
+      flashEditorToast(
+        `CREATED ${count} ${tag}JPEG${count === 1 ? '' : 'S'} · ADDED TO GROUP`,
+        2600,
+      );
+    })();
+  };
+
   const updateEditorState = (nextEd: UnifiedState) => {
     const prevEd = latestEditor;
     const prevCombined = snap();
@@ -360,7 +409,7 @@ export function PlaybackDemo() {
         nextEd.filmId !== prevEd.filmId) &&
       nextEd.created === prevEd.created
     ) {
-      normalized = { ...nextEd, created: 0 };
+      normalized = { ...nextEd, created: 0, createdAll: false };
     }
     setEditorSync(normalized);
     const isCustomSlot = (val: string): val is CustomSlot =>
@@ -558,6 +607,9 @@ export function PlaybackDemo() {
       }
       if (res.createJpegFrame) {
         handleCreateJpeg(res.state, res.createJpegFrame);
+      }
+      if (res.createBatch) {
+        handleCreateBatch(res.state, res.createBatch.frames, res.createBatch.label);
       }
       const combined = buildCombinedSnapshot(engine.snapshot(), res.state, res.aux);
       setSnap(combined);
@@ -1104,6 +1156,7 @@ export function PlaybackDemo() {
                       }}
                       onExit={requestExitEditor}
                       onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
+                      onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
                     />
                     <Show when={editorAux().exitPrompt}>
                       {(prompt) => {

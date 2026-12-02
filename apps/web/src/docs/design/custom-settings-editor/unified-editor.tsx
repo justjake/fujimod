@@ -970,6 +970,7 @@ export function UnifiedEditor(props: {
   onTogglePanel?: () => void;
   onExit?: () => void;
   onCreateJpeg?: (frame: RawFrame) => void;
+  onCreateBatch?: (frames: RawFrame[], label: string) => void;
 }) {
   const s = () => props.s;
   const update = (next: UnifiedState) => props.set(next);
@@ -978,6 +979,8 @@ export function UnifiedEditor(props: {
   const rowWidth = () => rowWidthFor(flush());
   const controlWidth = () => controlWidthFor(flush());
   const rawList = () => stateRaws(s());
+  const pickedRaws = () => rawList().filter((r) => r.picked);
+  const showPickedBatch = () => pickedRaws().length > 0 && pickedRaws().length < rawList().length;
   const currentRaw = () => (s().mode === 'raw' ? activeRawFrame(s()) : undefined);
   const showRawStrip = () =>
     s().mode === 'raw' && rawList().length > 1 && !s().picker && !s().wbShift.open;
@@ -1202,7 +1205,11 @@ export function UnifiedEditor(props: {
             ? 'REFLECT'
             : f.item === 'create'
               ? 'CREATE'
-              : undefined;
+              : f.item === 'createAll'
+                ? 'CREATE ALL'
+                : f.item === 'createPicked'
+                  ? 'CREATE PICKED'
+                  : undefined;
       case 'film-tiles':
         return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
       case 'recipe':
@@ -1254,7 +1261,7 @@ export function UnifiedEditor(props: {
     const f = s().focus;
     return f.kind === 'rail' && f.id === id;
   };
-  const isRawFocused = (item: 'strip' | 'reflect' | 'create' | number) => {
+  const isRawFocused = (item: 'strip' | 'reflect' | 'create' | 'createAll' | 'createPicked' | number) => {
     const f = s().focus;
     return f.kind === 'raw' && f.item === item;
   };
@@ -1894,6 +1901,44 @@ export function UnifiedEditor(props: {
                           props.onCreateJpeg?.(activeRawFrame(s()));
                         }}
                       />
+                      <Show when={rawList().length > 1 && showPickedBatch()}>
+                        <MenuTile
+                          value={`PICKED (${pickedRaws().length})`}
+                          focused={isRawFocused('createPicked')}
+                          run={() => {
+                            const frames = pickedRaws();
+                            update({
+                              ...s(),
+                              created: s().crop,
+                              createdAll: true,
+                              focus: { kind: 'raw', item: 'createPicked' },
+                            });
+                            props.onCreateBatch?.(frames, 'PICKED');
+                          }}
+                        />
+                      </Show>
+                      <Show when={rawList().length > 1}>
+                        <MenuTile
+                          wide={!showPickedBatch()}
+                          value={
+                            s().createdAll
+                              ? `CREATED ALL ${rawList().length}`
+                              : `CREATE ALL (${rawList().length})`
+                          }
+                          focused={isRawFocused('createAll')}
+                          accent={Boolean(s().createdAll) && !isRawFocused('createAll')}
+                          run={() => {
+                            const frames = rawList();
+                            update({
+                              ...s(),
+                              created: s().crop,
+                              createdAll: true,
+                              focus: { kind: 'raw', item: 'createAll' },
+                            });
+                            props.onCreateBatch?.(frames, 'ALL');
+                          }}
+                        />
+                      </Show>
                     </div>
                   </div>
                 </Reveal>
@@ -2658,13 +2703,49 @@ export function UnifiedEditor(props: {
             <Show when={s().mode === 'raw' && props.onCreateJpeg}>
               <button
                 type="button"
-                class={`pb-ed-pill pb-ed-pill-btn${s().created === s().crop ? ' pb-ed-pill-accent' : ''}`}
+                class={`pb-ed-pill pb-ed-pill-btn${s().created === s().crop && !s().createdAll ? ' pb-ed-pill-accent' : ''}`}
                 onClick={() => {
                   update({ ...s(), created: s().crop });
                   props.onCreateJpeg?.(activeRawFrame(s()));
                 }}
               >
-                {s().created === s().crop ? '✓ JPEG SAVED' : 'CREATE JPEG'}
+                {s().created === s().crop && !s().createdAll ? '✓ JPEG SAVED' : 'CREATE JPEG'}
+              </button>
+            </Show>
+            <Show
+              when={
+                s().mode === 'raw' &&
+                !s().compare &&
+                rawList().length > 1 &&
+                showPickedBatch() &&
+                props.onCreateBatch
+              }
+            >
+              <button
+                type="button"
+                class="pb-ed-pill pb-ed-pill-btn"
+                title="Develop all picked frames in this group with the current look"
+                onClick={() => {
+                  const frames = pickedRaws();
+                  update({ ...s(), created: s().crop, createdAll: true });
+                  props.onCreateBatch?.(frames, 'PICKED');
+                }}
+              >
+                PICKED ({pickedRaws().length})
+              </button>
+            </Show>
+            <Show when={s().mode === 'raw' && rawList().length > 1 && props.onCreateBatch}>
+              <button
+                type="button"
+                class={`pb-ed-pill pb-ed-pill-btn${s().createdAll ? ' pb-ed-pill-accent' : ''}`}
+                title="Develop every frame in this group with the current look"
+                onClick={() => {
+                  const frames = rawList();
+                  update({ ...s(), created: s().crop, createdAll: true });
+                  props.onCreateBatch?.(frames, 'ALL');
+                }}
+              >
+                {s().createdAll ? `✓ ALL ${rawList().length} SAVED` : `ALL (${rawList().length})`}
               </button>
             </Show>
           </div>

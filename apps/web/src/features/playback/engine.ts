@@ -1265,6 +1265,7 @@ export class PlaybackEngine {
       film: FilmSim;
       slot: string;
       summary: Record<string, string>;
+      select?: boolean;
     },
   ): Photo {
     const base = sourcePhoto ?? this.st.photo ?? this.live().at(-1);
@@ -1311,12 +1312,14 @@ export class PlaybackEngine {
       else base.group.frames.push(created);
     }
     this.refresh();
-    this.st.photo = created;
-    if (created.group && this.gOn(created.group)) {
-      this.st.inGroup = created.group;
+    if (opts.select !== false) {
+      this.st.photo = created;
+      if (created.group && this.gOn(created.group)) {
+        this.st.inGroup = created.group;
+      }
+      this.st.view = 'single';
+      this.st.disp = 0;
     }
-    this.st.view = 'single';
-    this.st.disp = 0;
     this.render('');
     return created;
   }

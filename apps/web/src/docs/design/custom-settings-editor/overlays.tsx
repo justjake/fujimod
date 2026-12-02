@@ -152,7 +152,7 @@ export function RawStrip(props: {
                 }
               >
                 <span
-                  class="block shrink-0 bg-cover"
+                  class="relative block shrink-0 bg-cover"
                   style={{
                     width: `${w()}px`,
                     height: `${h()}px`,
@@ -168,7 +168,17 @@ export function RawStrip(props: {
                       ? `0 0 0 2px #000, 0 0 0 ${focused() ? 3.5 : 2.5}px ${focused() ? '#fff' : 'rgb(255 255 255 / 0.75)'}`
                       : undefined,
                   }}
-                />
+                >
+                  {raw.picked ? (
+                    <span
+                      class="absolute top-[4px] right-[4px] size-[8px] rounded-full"
+                      style={{
+                        background: '#41c764',
+                        'box-shadow': '0 0 0 1.5px rgba(0,0,0,0.85)',
+                      }}
+                    />
+                  ) : null}
+                </span>
               </button>
             );
           }}
