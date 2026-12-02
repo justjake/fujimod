@@ -464,6 +464,15 @@ command address `0x3fe06590`, length `0x264` eight-byte units, and start=1.
 Those RAM locations are observations of this firmware, not hardware
 constants suitable for a device model.
 
+An isolated Unicorn 2.1.4 RV32 probe executes 1,282 instructions from that
+upload and reaches its initial WFI at program offset `0x3cc`. After an
+explicit diagnostic resume, it reaches undocumented instruction `0x00004023`
+at offset `0x7d8`, before consuming the job. The adjacent helper at `0x7cc`
+contains `0x00005023`; both are followed by FENCE. Their semantics have not
+been established. The probe uses zero-filled MMIO and does not model the
+interrupt or accelerator, so it is ISA investigation, not boot evidence.
+Neither instruction is silently treated as a no-op in the emulator.
+
 The 4,896-byte list contains 47 neural layers. Its register-write packets
 match the public [DMP kernel driver's command conversion and submission](https://github.com/DigitalMediaProfessionals/dv-kernel-driver/blob/master/src/command.c):
 47 writes each to registers `0x2000`, `0x20`, `0x21` (19 words), and `0x10`,
@@ -592,9 +601,13 @@ state-file management are not implemented by these changes.
 
 A repeat with stabilizer feedback and the previously captured file-backed
 card retains that language byte but stops during flash loading at
-`0x15851e0`, polling a completion bitmap for `0xf`. Thus the saved-image-card
-cold-start combination is not yet validated; a strict run without a bus
-refusal alone does not establish a working restart.
+`0x15851e0`, polling a completion bitmap for `0xf`, with parallel windows and
+overlapping settlement disabled. Repeating with the default scheduler and
+a copy of the same card completes an eight-second strict cold boot to the
+shooting screen: the bitmap is `0xf`, the language byte remains 1, and the
+saved JPEG's size and SHA-256 are unchanged. Thus the retained flash/header
+and saved-card combination does work; the diagnostic scheduling overrides
+are not a generally reliable workaround for native startup stalls.
 
 The public X100VI [PR #1066](https://github.com/justjake/fujimod/pull/1066)
 also supplies a PAF completion fix for MENU/Q/PLAY. A local opt-in trial on
