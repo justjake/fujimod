@@ -1785,6 +1785,16 @@ export class PlaybackEngine {
     return [...base, ...tail, ...viewSec];
   }
 
+  /** The frame's actions: the bottom of single view's stack, a movie's
+   * MENU/OK, a library frame's Q. */
+  private openFrameMenu(from: ViewName): void {
+    this.stopMovie();
+    this.st.view = 'qpage';
+    this.st.q = 0;
+    this.st.qScroll = 0;
+    this.st.qFrom = from;
+  }
+
   qRows(p: Photo): ListRow[] {
     return this.qItems(p).filter((x) => !x.sec);
   }
@@ -2930,27 +2940,37 @@ export class PlaybackEngine {
       this.toast(sessionHead(ns));
       return;
     }
+    /* ▲▼ walk one stack of levels, top to bottom: the info pages, a
+       burst's frames, the photo, the clean photo, then the frame's
+       actions. */
     if (k === 'up') {
-      /* Stock ▲ steps the photo information: overlay, clean, then each
-         info page. */
-      if (this.st.disp === 2 && this.st.infoPage < 2) this.st.infoPage++;
+      if (this.st.disp === 1) this.st.disp = 0;
+      else if (this.st.disp === 2) this.st.infoPage = Math.min(2, this.st.infoPage + 1);
+      else if (!this.st.inGroup && g) this.st.inGroup = g;
       else {
-        this.st.disp = ((this.st.disp + 1) % 3) as 0 | 1 | 2;
+        this.st.disp = 2;
         this.st.infoPage = 0;
       }
       return;
     }
     if (k === 'down') {
-      /* Stock ▼ plays what the shot holds: a burst opens its frames. */
-      if (this.st.inGroup) this.st.inGroup = null;
-      else if (g) this.st.inGroup = g;
+      if (this.st.disp === 2) {
+        if (this.st.infoPage > 0) this.st.infoPage--;
+        else this.st.disp = 0;
+      } else if (this.st.inGroup) this.st.inGroup = null;
+      else if (this.st.disp === 0) this.st.disp = 1;
+      else this.openFrameMenu('single');
       return;
     }
     if (k === 'ok') {
-      /* MENU/OK pushes into what is focused: a burst's frames, then the
-         menu. */
+      /* MENU/OK pushes into what is focused: a burst's frames, a movie's
+         actions, otherwise the playback menu. */
       if (!this.st.inGroup && g) {
         this.st.inGroup = g;
+        return;
+      }
+      if (isMovie) {
+        this.openFrameMenu('single');
         return;
       }
       this.stopMovie();
@@ -2959,12 +2979,10 @@ export class PlaybackEngine {
       return;
     }
     if (k === 'back') {
-      /* DISP/BACK pops out of a burst's frames. */
-      if (this.st.inGroup) {
-        this.st.inGroup = null;
-        return;
-      }
-      this.st.disp = ((this.st.disp + 1) % 3) as 0 | 1 | 2;
+      /* DISP/BACK pops one level toward the photo. */
+      if (this.st.disp === 2) this.st.disp = 0;
+      else if (this.st.inGroup) this.st.inGroup = null;
+      else if (this.st.disp === 1) this.st.disp = 0;
       return;
     }
     if (k === 'rl') {
@@ -3008,17 +3026,10 @@ export class PlaybackEngine {
       return;
     }
     if (k === 'q') {
-      if (!isMovie && !this.st.inGroup && g) {
-        this.openActions(g, 'single');
-        return;
-      }
-      this.stopMovie();
-      this.st.view = 'qpage';
-      this.st.q = 0;
-      this.st.qScroll = 0;
-      if (this.st.inGroup) {
-        this.tipOnce('q-scope', 'TURN FRONT DIAL TO SWITCH FRAME / GROUP');
-      }
+      /* Q edits, as stock Q opens RAW CONVERSION; a movie's edits are in
+         its actions. */
+      if (isMovie) this.openFrameMenu('single');
+      else this.onEdit?.(p);
       return;
     }
     if (k === 'erase') {
@@ -3180,13 +3191,10 @@ export class PlaybackEngine {
       }
       if (k === 'q') {
         if (it.stack) this.openActions(it.stack, 'lib');
-        else {
+        else if (p.type === 'movie') {
           this.st.photo = p;
-          this.st.view = 'qpage';
-          this.st.q = 0;
-          this.st.qScroll = 0;
-          this.st.qFrom = 'lib';
-        }
+          this.openFrameMenu('lib');
+        } else this.onEdit?.(p);
         return;
       }
       if (k === 'ael') {
@@ -3604,6 +3612,12 @@ export class PlaybackEngine {
       this.st.qFrom = null;
       this.st.qGroup = null;
     };
+    /* At the bottom of single view's stack, ▲ on the first row climbs back
+       to the photo. */
+    if (k === 'up' && this.st.q === 0 && from === 'single' && p.type !== 'movie') {
+      close();
+      return;
+    }
     if (k === 'up' || k === 'down') {
       this.st.q = Math.max(0, Math.min(rs.length - 1, this.st.q + (k === 'down' ? 1 : -1)));
       return;
@@ -3647,16 +3661,15 @@ export class PlaybackEngine {
       p.rejected = !p.rejected;
       if (p.rejected) p.picked = false;
       this.badgePopPhoto = p;
-    } else if (r.a === 'edit') {
+    } else if (r.a === 'edit' || r.a === 'versions') {
+      /* Leaving for another screen comes back to the photo, not the
+         actions' level of the stack. */
       this.st.view = this.st.qFrom ?? 'single';
       this.st.qFrom = null;
       this.st.qGroup = null;
-      this.onEdit?.(p);
-    } else if (r.a === 'versions') {
-      this.st.view = this.st.qFrom ?? 'single';
-      this.st.qFrom = null;
-      this.st.qGroup = null;
-      this.onVersions?.(p);
+      this.st.disp = 0;
+      if (r.a === 'edit') this.onEdit?.(p);
+      else this.onVersions?.(p);
     } else if (r.a === 'stock') this.toast(`Stock ${r.label} screen for ${fno(p)}`);
     else if (r.a === 'load') {
       if (!p.c) this.toast('No recipe stored with this frame');
@@ -3852,18 +3865,27 @@ export class PlaybackEngine {
           };
         }
         const g = p?.group && this.gOn(p.group) ? p.group : null;
-        const ud = this.st.inGroup ? '▲ Info · ▼ Close burst' : g ? '▲ Info · ▼ Burst' : '▲ Info';
+        const ud =
+          this.st.disp === 2
+            ? '▲ More info · ▼ Less'
+            : this.st.disp === 1
+              ? '▲ Photo · ▼ Actions'
+              : this.st.inGroup
+                ? '▲ Info · ▼ Close burst'
+                : g
+                  ? '▲ Burst · ▼ Clean'
+                  : '▲ Info · ▼ Clean';
         const ok = !this.st.inGroup && g ? 'Open burst' : 'Menu';
         if (this.st.disp === 2) {
           return {
             lr: this.st.inGroup ? 'Group frame' : 'Next',
             ud,
             ok,
-            disp: this.st.inGroup ? 'Close burst' : 'Photo',
+            disp: 'Photo',
             rd: 'Library / zoom',
             rp: '100%',
             fd: p && this.versionList(p).length > 1 ? 'Version' : 'Session',
-            q: !this.st.inGroup && g ? 'Group Q' : 'Actions',
+            q: 'Edit',
             fn: this.st.inGroup
               ? 'Key frame'
               : this.OPT.groupToggle === 'fn'
@@ -3880,11 +3902,11 @@ export class PlaybackEngine {
           lr: this.st.inGroup ? 'Group frame' : 'Next',
           ud,
           ok,
-          disp: this.st.inGroup ? 'Close burst' : 'Display',
+          disp: this.st.inGroup ? 'Close burst' : this.st.disp === 1 ? 'Photo' : '',
           rd: 'Library / zoom',
           rp: '100%',
           fd: p && this.versionList(p).length > 1 ? 'Version' : 'Session',
-          q: !this.st.inGroup && g ? 'Group Q' : 'Actions',
+          q: 'Edit',
           fn: this.st.inGroup
             ? 'Key frame'
             : this.OPT.groupToggle === 'fn'

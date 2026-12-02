@@ -37,22 +37,51 @@ test('a movie takes the stock keys: ▼ plays, ◀▶ set speed, MENU/OK shows v
   expect(e.st.view).toBe('single');
 });
 
-test('▲ steps the photo information; ▼ opens and closes a burst; MENU/OK is always the menu', () => {
-  const e = make();
-  const steps: string[] = [];
-  for (let i = 0; i < 5; i++) {
-    e.press('up');
-    steps.push(`${e.st.disp}${e.st.disp === 2 ? `:${e.st.infoPage}` : ''}`);
-  }
-  expect(steps).toEqual(['1', '2:0', '2:1', '2:2', '0']);
+/** Where single view stands in the ▲▼ stack. */
+const level = (e: PlaybackEngine) =>
+  e.st.view === 'qpage'
+    ? 'actions'
+    : e.st.disp === 2
+      ? `info ${e.st.infoPage + 1}`
+      : e.st.disp === 1
+        ? 'clean'
+        : e.st.inGroup
+          ? 'burst'
+          : 'photo';
 
+test('▲▼ walk the stack: info pages, burst, photo, clean photo, actions', () => {
+  const e = make();
   const cover = e.live().find((p) => p.type !== 'movie' && p.group && e.gOn(p.group));
   if (!cover?.group) throw new Error('the sample shots hold no burst');
   e.st.photo = cover;
-  e.press('down');
-  expect(e.st.inGroup).toBe(cover.group);
-  e.press('down');
-  expect(e.st.inGroup).toBeNull();
+  const walk = (k: 'up' | 'down', n: number) => {
+    const seen: string[] = [];
+    for (let i = 0; i < n; i++) {
+      e.press(k);
+      seen.push(level(e));
+    }
+    return seen;
+  };
+  expect(walk('up', 5)).toEqual(['burst', 'info 1', 'info 2', 'info 3', 'info 3']);
+  expect(walk('down', 6)).toEqual(['info 2', 'info 1', 'burst', 'photo', 'clean', 'actions']);
+  expect(walk('up', 2)).toEqual(['clean', 'photo']);
+
+  /* A photo outside a burst goes straight from the photo to its info. */
+  const single = e.live().find((p) => p.type !== 'movie' && !p.group);
+  if (!single) throw new Error('the sample shots hold no single photo');
+  e.st.photo = single;
+  expect(walk('up', 1)).toEqual(['info 1']);
+
+  /* DISP/BACK pops one level toward the photo. */
+  e.press('back');
+  expect(level(e)).toBe('photo');
+});
+
+test('MENU/OK enters a burst, then opens the playback menu; DISP/BACK leaves the burst', () => {
+  const e = make();
+  const cover = e.live().find((p) => p.type !== 'movie' && p.group && e.gOn(p.group));
+  if (!cover?.group) throw new Error('the sample shots hold no burst');
+  e.st.photo = cover;
   e.press('ok');
   expect(e.st.inGroup).toBe(cover.group);
   e.press('back');
@@ -61,6 +90,14 @@ test('▲ steps the photo information; ▼ opens and closes a burst; MENU/OK is 
   e.press('ok');
   expect(e.st.view).toBe('lib');
   expect(e.st.lib.tab).toBe(4);
+});
+
+test('Q opens the editor on the frame', () => {
+  const e = make();
+  const edited: string[] = [];
+  e.onEdit = (p) => edited.push(String(p.no));
+  e.press('q');
+  expect(edited).toEqual([String(e.st.photo?.no)]);
 });
 
 test('zooming out steps down the magnification before it reaches the grid', () => {

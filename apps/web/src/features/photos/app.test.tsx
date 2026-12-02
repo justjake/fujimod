@@ -11,7 +11,7 @@ function press(key: string, shiftKey = false) {
   flush();
 }
 
-test('playback is home; Q is a kit menu; EDIT opens the editor and BACK returns', () => {
+test('playback is home; the frame actions are a kit menu below the photo; EDIT opens the editor', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
@@ -21,7 +21,10 @@ test('playback is home; Q is a kit menu; EDIT opens the editor and BACK returns'
     expect(screen()?.querySelector('.pb-screen')).toBeTruthy();
     expect(screen()?.querySelector('.k-menu')).toBeNull();
 
-    press('q');
+    /* ▼ to the clean photo, ▼ again to the actions. */
+    press('ArrowDown');
+    expect(screen()?.querySelector('.k-sheet')).toBeNull();
+    press('ArrowDown');
     const title = () => screen()?.querySelector('.k-sheet .k-title-text')?.textContent;
     expect(title()).toBe('THIS FRAME');
     const focused = () =>
@@ -62,7 +65,8 @@ test('held ERASE asks with CANCEL in focus; a tapped row is chosen', () => {
     expect(host.querySelector('.k-dialog')).toBeNull();
 
     /* Touch: a tap on a sheet's row chooses it, a tap beside it goes back. */
-    press('q');
+    press('ArrowDown');
+    press('ArrowDown');
     const row = [...host.querySelectorAll<HTMLElement>('.k-sheet .k-row')].find(
       (el) => el.querySelector('.k-row-label')?.textContent === 'EDIT',
     );
@@ -97,7 +101,11 @@ test('every camera key has a control under the screen, and a tap on one presses 
       .querySelector<HTMLElement>('.camera-back button[aria-label="Q (quick menu) button"]')
       ?.click();
     flush();
-    expect(host.querySelector('.k-sheet .k-title-text')?.textContent).toBe('THIS FRAME');
+    /* Q opens the editor on the frame, as stock Q opens RAW CONVERSION. */
+    const top = [...host.querySelectorAll<HTMLElement>('.k-page')].filter(
+      (page) => page.style.visibility !== 'hidden',
+    );
+    expect(top[0]?.querySelector('[data-testid="editor"]')).toBeTruthy();
   } finally {
     dispose();
     host.remove();
@@ -110,11 +118,7 @@ test('an edit is kept as it changes; SAVE keeps a version and stays; BACK loses 
   const dispose = render(() => <PhotosApp />, host);
   flush();
   try {
-    const openEditor = () => {
-      press('q');
-      for (let i = 0; i < 4; i++) press('ArrowDown');
-      press('Enter');
-    };
+    const openEditor = () => press('q');
     const over = () => host.querySelector('.edit-over-line')?.textContent ?? '';
     openEditor();
     expect(over()).toContain('AS SHOT');
@@ -164,8 +168,6 @@ test('single view steps versions with the front dial; VERSIONS shows them; erase
     const playback = () => host.querySelector('.pb-screen')?.textContent ?? '';
     /* Save V1, then leave V2 unsaved. */
     press('q');
-    for (let i = 0; i < 4; i++) press('ArrowDown');
-    press('Enter');
     press('ArrowRight');
     press('q');
     press('Enter');
@@ -180,8 +182,10 @@ test('single view steps versions with the front dial; VERSIONS shows them; erase
     press('.');
     expect(playback()).toContain('100-0378 · V2 OF 3');
 
-    /* Q: VERSIONS opens the shot's versions, the cover in focus. */
-    press('q');
+    /* The actions below the photo: VERSIONS opens the shot's versions,
+       the cover in focus. */
+    press('ArrowDown');
+    press('ArrowDown');
     [...host.querySelectorAll<HTMLElement>('.k-sheet .k-row')]
       .find((el) => el.querySelector('.k-row-label')?.textContent === 'VERSIONS')
       ?.click();
@@ -220,8 +224,6 @@ test('RECENT EDITS, beside ALL and PICKS, lists saved versions and opens one', (
   try {
     const playback = () => host.querySelector('.pb-screen')?.textContent ?? '';
     press('q');
-    for (let i = 0; i < 4; i++) press('ArrowDown');
-    press('Enter');
     press('ArrowRight');
     press('q');
     press('Enter');
@@ -243,15 +245,13 @@ test('RECENT EDITS, beside ALL and PICKS, lists saved versions and opens one', (
   }
 });
 
-test('Q in single view scopes VERSION, FRAME; the front dial turns between them', () => {
+test('the frame actions scope VERSION, FRAME; the front dial turns between them', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
   flush();
   try {
     press('q');
-    for (let i = 0; i < 4; i++) press('ArrowDown');
-    press('Enter');
     press('ArrowRight');
     press('q');
     press('Enter');
@@ -260,7 +260,8 @@ test('Q in single view scopes VERSION, FRAME; the front dial turns between them'
     const titles = () =>
       [...host.querySelectorAll('.k-sheet .k-title-text')].map((t) => t.textContent);
     const scope = () => [...host.querySelectorAll('.k-sheet .k-scope')].at(-1)?.textContent ?? '';
-    press('q');
+    press('ArrowDown');
+    press('ArrowDown');
     expect(titles()).toEqual(['THIS FRAME']);
     expect(scope()).toContain('VERSION');
     press(',');

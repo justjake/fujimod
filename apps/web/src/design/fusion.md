@@ -207,9 +207,17 @@ a ring or zoom buttons). Q, a trash button, AE-L/AF-L, Fn and a front dial are
 shortcuts for things also in a menu, since many bodies lack one or more of
 them.
 
+- **▲▼ walk one stack** in single view, top to bottom: the info pages, a
+  burst's frames (on a burst), the photo, the clean photo, then THIS FRAME,
+  the frame's actions (pick, rating, protect, reject, edit, versions,
+  resize, load recipe, send to phone). ▲ on THIS FRAME's first row climbs
+  back to the clean photo.
 - **MENU/OK pushes into what is focused:** on a burst it enters the burst's
-  frames; otherwise it opens the playback menu. **DISP/BACK pops out** of a
-  burst, the info pages, zoom and menus.
+  frames; on a movie it opens THIS CLIP; otherwise it opens the playback
+  menu. **DISP/BACK pops out** one level: the info pages, a burst, the clean
+  photo, zoom and menus.
+- **Q edits**, as stock Q opens RAW CONVERSION: it opens the editor on the
+  frame. A movie's edits are in THIS CLIP.
 - **The zoom control is one axis of scale.** Zooming out steps the
   magnification down to the whole photo, then the grid, its larger grids, and
   the calendar; zooming in returns the same way. Its press zooms to the focus
