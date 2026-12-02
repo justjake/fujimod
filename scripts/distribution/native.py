@@ -299,9 +299,10 @@ def smoke(wheel: Path, archive: Path, work: Path) -> None:
             "-c",
             "import hashlib,pathlib,sys,fujimod; from fujimod import _native,scenes; "
             "from fujimod.emulator import Board; "
-            "assert pathlib.Path(fujimod.__file__).is_relative_to(sys.prefix); "
+            "prefix=pathlib.Path(sys.prefix).resolve(); "
+            "assert pathlib.Path(fujimod.__file__).resolve().is_relative_to(prefix); "
             "asset=scenes.default_scene_raf(); "
-            "assert asset.is_relative_to(sys.prefix); "
+            "assert asset.resolve().is_relative_to(prefix); "
             "assert asset.stat().st_size==scenes._DEFAULT_RAF_SIZE; "
             "assert scenes.default_scene_raf()==asset; "
             "assert hashlib.file_digest(asset.open('rb'),'sha256').hexdigest()==sys.argv[1]; "
