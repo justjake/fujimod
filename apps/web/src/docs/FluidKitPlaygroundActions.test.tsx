@@ -133,6 +133,7 @@ test('updates labels and targets when reactive case props change', async () => {
   const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {});
   const [caseId, setCaseId] = createSignal('drag-snap');
   const [steps, setSteps] = createSignal<readonly string[]>(['Middle', 'Right', 'Left']);
+  const [allowedActionIds, setAllowedActionIds] = createSignal<readonly string[]>([]);
   dispose = render(
     () => (
       <FluidKitPlaygroundActions
@@ -140,7 +141,7 @@ test('updates labels and targets when reactive case props change', async () => {
         steps={steps()}
         speed={1}
         frame={() => frame}
-        allowedActionIds={[]}
+        allowedActionIds={allowedActionIds()}
       />
     ),
     host,
@@ -152,12 +153,12 @@ test('updates labels and targets when reactive case props change', async () => {
   expect(host.querySelector('button[aria-label="Step: Right"]')).not.toBeNull();
   setCaseId('blur-scroll');
   setSteps(['Scroll down', 'Scroll up']);
+  setAllowedActionIds(['blur-scroll:down', 'blur-scroll:up']);
   flush();
   expect(host.querySelector('button[aria-label="Step: Scroll down"]')).not.toBeNull();
   host.querySelector<HTMLButtonElement>('button[aria-label="Step: Scroll down"]')!.click();
   expect(postMessage.mock.calls.slice(2).map(([message]) => message)).toEqual([
-    { type: 'focal-preview-touch', phase: 1, x: 155, y: 303 },
-    { type: 'focal-preview-touch', phase: 3, x: 155, y: 303 },
+    { type: 'focal-preview-action', targetId: 'blur-scroll:down' },
   ]);
 });
 
@@ -371,6 +372,11 @@ test('runs allowlisted semantic playground steps in upstream order', async () =>
       caseId: 'blur-dock',
       labels: ['Split', 'Dock'],
       targetIds: ['blur-dock:split', 'blur-dock:dock'],
+    },
+    {
+      caseId: 'blur-edge',
+      labels: ['To the end', 'To the start'],
+      targetIds: ['blur-edge:end', 'blur-edge:start'],
     },
     {
       caseId: 'blur-lens',

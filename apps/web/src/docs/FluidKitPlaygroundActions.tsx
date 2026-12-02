@@ -127,6 +127,10 @@ export const fluidKitPlaygroundDrivers: Readonly<Record<string, ActionDriver>> =
     labels: ['Scroll down', 'Scroll up'],
     actions: [{ targetId: 'blur-scroll:down' }, { targetId: 'blur-scroll:up' }],
   },
+  'blur-edge': {
+    labels: ['To the end', 'To the start'],
+    actions: [{ targetId: 'blur-edge:end' }, { targetId: 'blur-edge:start' }],
+  },
   'blur-lens': {
     labels: ['Lens', 'Glass'],
     actions: [{ targetId: 'blur-lens:lens' }, { targetId: 'blur-lens:glass' }],
