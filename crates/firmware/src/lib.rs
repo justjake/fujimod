@@ -94,11 +94,21 @@ pub struct Compression {
     pub matches: usize,
 }
 pub fn decompress(source: &[u8]) -> Result<(Vec<u8>, Compression)> {
-    let unpacked = word(source, 0)?;
-    let packed = word(source, 4)?;
-    let pages = word(source, 8)?;
-    header_value(12, "page size", u64::from(word(source, 12)?), 0x4000)?;
-    header_value(16, "compression method", u64::from(word(source, 16)?), 4)?;
+    decode_method4::<0>(source)
+}
+
+fn decode_method4<const BYTE_MASK: u8>(source: &[u8]) -> Result<(Vec<u8>, Compression)> {
+    let mask = u32::from_le_bytes([BYTE_MASK; 4]);
+    let unpacked = word(source, 0)? ^ mask;
+    let packed = word(source, 4)? ^ mask;
+    let pages = word(source, 8)? ^ mask;
+    header_value(12, "page size", u64::from(word(source, 12)? ^ mask), 0x4000)?;
+    header_value(
+        16,
+        "compression method",
+        u64::from(word(source, 16)? ^ mask),
+        4,
+    )?;
     require(
         packed >= 20 && packed as usize <= source.len(),
         Error::Extent {
@@ -132,7 +142,7 @@ pub fn decompress(source: &[u8]) -> Result<(Vec<u8>, Compression)> {
         })?;
     let (mut pos, mut literals, mut matches) = (0, 0, 0);
     while pos < body.len() {
-        let command = body[pos];
+        let command = body[pos] ^ BYTE_MASK;
         pos += 1;
         if command < 0x80 {
             let count = command as usize;
@@ -152,7 +162,12 @@ pub fn decompress(source: &[u8]) -> Result<(Vec<u8>, Compression)> {
                     declared: unpacked.into(),
                 },
             )?;
-            output.extend_from_slice(&body[pos..pos + count]);
+            let literal = &body[pos..pos + count];
+            if BYTE_MASK == 0 {
+                output.extend_from_slice(literal);
+            } else {
+                output.extend(literal.iter().map(|byte| byte ^ BYTE_MASK));
+            }
             pos += count;
             literals += 1;
         } else {
@@ -165,7 +180,7 @@ pub fn decompress(source: &[u8]) -> Result<(Vec<u8>, Compression)> {
                     output_size: output.len(),
                 },
             )?;
-            let second = body[pos];
+            let second = body[pos] ^ BYTE_MASK;
             pos += 1;
             let distance = ((command as usize & 0x7f) << 4) | (second as usize >> 4);
             let length = second as usize & 15;
@@ -186,8 +201,17 @@ pub fn decompress(source: &[u8]) -> Result<(Vec<u8>, Compression)> {
                     declared: unpacked.into(),
                 },
             )?;
-            for _ in 0..length {
-                output.push(output[output.len() - distance]);
+            let start = output.len() - distance;
+            if distance == 1 {
+                output.resize(output.len() + length, output[start]);
+            } else {
+                // Overlapping back-references repeat the bytes copied so
+                // far. Copy the initial pattern, then grow it as needed.
+                let end = output.len() + length;
+                while output.len() < end {
+                    let count = (output.len() - start).min(end - output.len());
+                    output.extend_from_within(start..start + count);
+                }
             }
             matches += 1;
         }
@@ -274,15 +298,14 @@ pub struct Mapping {
 /// Decode explicit mappings. Inner headers remain separately inspectable, since
 /// their initialized extent can differ from the actual decoded stream length.
 pub fn decode(source: &[u8], mappings: &[Mapping]) -> Result<Image> {
-    let data = invert(source);
     let mut units = Vec::new();
     for m in mappings {
         let bytes = match m.encoding {
-            Encoding::Raw => extent(&data, m.offset, m.size)?.to_vec(),
+            Encoding::Raw => invert(extent(source, m.offset, m.size)?),
             Encoding::Method4 => {
                 // Validate the DAT offset before converting on Wasm32.
-                extent(&data, m.offset, 0)?;
-                let (mut bytes, _) = decompress(&data[m.offset as usize..])?;
+                extent(source, m.offset, 0)?;
+                let (mut bytes, _) = decode_method4::<0xff>(&source[m.offset as usize..])?;
                 if m.size < bytes.len() as u64 {
                     bytes.truncate(m.size as usize);
                 }

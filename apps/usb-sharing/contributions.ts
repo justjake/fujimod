@@ -5,6 +5,7 @@ import { publishUpload } from './publications.ts';
 import { MAX_REPORT_ARCHIVE_BYTES } from '../web/src/bug/general-report.ts';
 
 const MiB = 1024 * 1024;
+const MAX_PART_BYTES = 64 * MiB;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const json = (value: object, status = 200) =>
   Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -39,8 +40,10 @@ export async function contributions(request: Request, env: Env) {
       .split(',')
       .map((s) => s.trim())
       .includes(origin)
-  )
+  ) {
+    await discardBody(request).catch(() => undefined);
     return json({ error: 'Origin not allowed' }, 403);
+  }
   let response: Response;
   if (request.method === 'OPTIONS') response = new Response(null, { status: 204 });
   else if (
@@ -59,12 +62,26 @@ export async function contributions(request: Request, env: Env) {
       response = json({ error: 'Upload rate exceeded' }, 429);
     else response = await env.CONTRIBUTIONS.getByName('contributions').fetch(request);
   }
+  await discardBody(request).catch(() => undefined);
   const headers = new Headers(response.headers);
   headers.set('Access-Control-Allow-Origin', origin);
   headers.set('Vary', 'Origin');
   headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT');
   headers.set('Access-Control-Allow-Headers', 'Content-Type');
   return new Response(response.body, { status: response.status, headers });
+}
+
+/** Reads what a handler left of the request body. A response sent while the
+ * client is still uploading (a repeated part, a refusal) makes workerd drop the
+ * keep-alive connection, and the client's next request on it fails with
+ * ECONNRESET instead of getting its answer. A body larger than any accepted
+ * part is cancelled rather than read through. */
+async function discardBody(request: Request) {
+  if (!request.body || request.bodyUsed) return;
+  const declared = request.headers.get('Content-Length');
+  if (declared !== null && /^\d+$/.test(declared) && Number(declared) <= MAX_PART_BYTES)
+    await request.body.pipeTo(new WritableStream());
+  else await request.body.cancel();
 }
 
 class Invalid extends Error {
@@ -130,13 +147,18 @@ export class Contributions extends DurableObject<Env> {
   }
   async fetch(request: Request) {
     return this.ctx.blockConcurrencyWhile(async () => {
+      let response: Response;
       try {
-        return await this.intake(request);
+        response = await this.intake(request);
       } catch (error) {
-        if (error instanceof Invalid) return json({ error: error.message }, error.status);
-        console.error('Contribution storage failed', error);
-        return json({ error: 'Upload failed' }, 503);
+        if (error instanceof Invalid) response = json({ error: error.message }, error.status);
+        else {
+          console.error('Contribution storage failed', error);
+          response = json({ error: 'Upload failed' }, 503);
+        }
       }
+      await discardBody(request).catch(() => undefined);
+      return response;
     });
   }
   private async intake(request: Request): Promise<Response> {
@@ -292,7 +314,7 @@ export class Contributions extends DurableObject<Env> {
         throw new Invalid('Invalid part number');
       const previous = file.parts.find((p) => p.partNumber === partNumber);
       if (previous) return json(previous);
-      const body = await bounded(request, 64 * MiB);
+      const body = await bounded(request, MAX_PART_BYTES);
       if (!body.byteLength) throw new Invalid('Empty part');
       if (
         contribution.reportArchive &&

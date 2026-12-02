@@ -17,10 +17,10 @@
 //! Electrical meanings and timings are inferred, not measured.
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::parts::pins::Pin;
-use fujimod_emulator_devices::xp5::pins::SharedPins;
+use fujimod_emulator_devices::xp5::pins::{Pins, SharedPins};
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_parts_lens::x_mount_link::FixedReply;
-use fujimod_emulator_parts_lens::x_mount_model::{Port, Spec, Timing};
+use fujimod_emulator_parts_lens::x_mount_model::{PinLevels, Port, Spec, Timing};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -186,43 +186,42 @@ impl Connector {
             asserted: [false; 2],
         };
         // Attached pads hold their levels from construction on, before any guest read.
-        if let Some(outputs) = connector.outputs() {
-            connector.apply_pads(&outputs);
+        if let Some(lens) = &connector.lens {
+            let mut pins = connector.pins.lock().unwrap();
+            let (levels, _) = lens.pin_levels_and_deadline(0, connector.supplies_on(&pins));
+            let outputs = connector.outputs(&pins, levels);
+            connector.apply_pads(&mut pins, &outputs);
         }
         Ok(connector)
     }
     pub fn lens(&self) -> Option<&Port> {
         self.lens.as_ref()
     }
-    fn supplies_on(&self) -> bool {
-        let pins = self.pins.lock().unwrap();
+    fn supplies_on(&self, pins: &Pins) -> bool {
         self.options
             .supplies
             .iter()
             .all(|pad| pins.output_level(pad.port.into(), pad.pin.into()) == 1)
     }
-    fn ready_routed(&self) -> bool {
+    fn ready_routed(&self, pins: &Pins) -> bool {
         let Some(function) = self.options.ready_mux else {
             return true;
         };
-        let pins = self.pins.lock().unwrap();
         let pad = self.options.ready;
         let register = pins.ports[usize::from(pad.port)].registers[3 + usize::from(pad.pin / 8)];
         (register >> ((pad.pin % 8) * 2)) & 3 == function
     }
-    fn outputs(&self) -> Option<Outputs> {
-        let lens = self.lens.as_ref()?;
-        let ready = lens.ready_high();
-        let routed = self.ready_routed();
-        Some(Outputs {
+    fn outputs(&self, pins: &Pins, levels: PinLevels) -> Outputs {
+        let ready = levels.ready_high;
+        let routed = self.ready_routed(pins);
+        Outputs {
             detect: false,
-            sense: (!lens.powered()).then_some(self.options.sense_unpowered),
+            sense: (!levels.powered).then_some(self.options.sense_unpowered),
             ready,
             lines: [routed && !ready, routed && ready],
-        })
+        }
     }
-    fn pads_differ(&self, outputs: &Outputs) -> bool {
-        let pins = self.pins.lock().unwrap();
+    fn pads_differ(&self, pins: &Pins, outputs: &Outputs) -> bool {
         let input = |pad: Pin| pins.ports[usize::from(pad.port)].input & (1 << pad.pin) != 0;
         input(self.options.detect) != outputs.detect
             || input(self.options.ready) != outputs.ready
@@ -234,8 +233,7 @@ impl Connector {
                     .any(|(pad, level)| input(*pad) != level)
             })
     }
-    fn apply_pads(&self, outputs: &Outputs) {
-        let mut pins = self.pins.lock().unwrap();
+    fn apply_pads(&self, pins: &mut Pins, outputs: &Outputs) {
         let mut set = |pad: Pin, high: bool| pins.set_input(pad.port.into(), pad.pin.into(), high);
         set(self.options.detect, outputs.detect);
         set(self.options.ready, outputs.ready);
@@ -247,23 +245,27 @@ impl Connector {
     }
     fn connector_deadline(&self, now: u64) -> Option<u64> {
         let lens = self.lens.as_ref()?;
-        let outputs = self.outputs()?;
-        if self.pads_differ(&outputs) || outputs.lines != self.asserted {
+        let pins = self.pins.lock().unwrap();
+        let (levels, deadline) = lens.pin_levels_and_deadline(now, self.supplies_on(&pins));
+        let outputs = self.outputs(&pins, levels);
+        if self.pads_differ(&pins, &outputs) || outputs.lines != self.asserted {
             return Some(now);
         }
-        lens.next_event_tick(now, self.supplies_on())
+        deadline
     }
     fn update(&mut self, cx: &mut Cx<'_>) {
-        let Some(lens) = self.lens.clone() else {
+        let Some(lens) = self.lens.as_ref() else {
             return;
         };
-        lens.tick(cx.now(), self.supplies_on());
-        let Some(outputs) = self.outputs() else {
-            return;
+        let outputs = {
+            let mut pins = self.pins.lock().unwrap();
+            let levels = lens.advance_pin_levels(cx.now(), self.supplies_on(&pins));
+            let outputs = self.outputs(&pins, levels);
+            if self.pads_differ(&pins, &outputs) {
+                self.apply_pads(&mut pins, &outputs);
+            }
+            outputs
         };
-        if self.pads_differ(&outputs) {
-            self.apply_pads(&outputs);
-        }
         let lines = [self.options.ready_low_line, self.options.ready_high_line];
         for (i, line) in lines.into_iter().enumerate() {
             if outputs.lines[i] != self.asserted[i] {

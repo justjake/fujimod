@@ -6,7 +6,15 @@ const MODE: u32 = 0x1f;
 const USER: u32 = 0x10;
 const SYSTEM: u32 = 0x1f;
 
-fn bank(cpsr: u32) -> Result<usize, String> {
+pub(super) fn vfp_permitted(cpacr: u32, cpsr: u32) -> bool {
+    let privileged = cpsr & MODE != USER;
+    [20, 22].into_iter().all(|shift| {
+        let access = (cpacr >> shift) & 3;
+        access == 3 || (access == 1 && privileged)
+    })
+}
+
+pub(super) fn bank(cpsr: u32) -> Result<usize, String> {
     match cpsr & MODE {
         USER | SYSTEM => Ok(0),
         0x11 => Ok(1), // FIQ
@@ -19,7 +27,7 @@ fn bank(cpsr: u32) -> Result<usize, String> {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Banks {
     /// R13/R14 are banked by mode. User and System share a bank.
     sp_lr: [[u32; 2]; 7],
@@ -62,12 +70,12 @@ impl Core {
     }
 
     fn vfp_permitted(&self) -> bool {
-        let cpacr = unsafe { ffi::dynarmic_get_cp15(self.inst, 0, 1, 0, 2) };
-        let privileged = self.cpsr() & MODE != USER;
-        [20, 22].into_iter().all(|shift| {
-            let access = (cpacr >> shift) & 3;
-            access == 3 || (access == 1 && privileged)
-        })
+        let cpacr = if self.model == super::Model::CortexA7 {
+            unsafe { ffi::dynarmic_get_cpacr_guest_view(self.inst) }
+        } else {
+            unsafe { ffi::dynarmic_get_cp15(self.inst, 0, 1, 0, 2) }
+        };
+        vfp_permitted(cpacr, self.cpsr())
     }
 
     pub(super) fn vfp_accessible(&self) -> bool {
@@ -95,11 +103,16 @@ impl Core {
     /// Handle status operations before the JIT translates them. A handled
     /// operation returns the next PC, including an exception return's target.
     pub(super) fn status_instruction(&self, pc: u32, word: u32) -> Result<Option<u32>, String> {
+        self.status_operation(word, pc.wrapping_add(4))
+    }
+
+    /// [`Self::status_instruction`] for the ARM encoding `word` of an
+    /// operation whose next instruction is at `next`, as a Thumb one maps.
+    pub(super) fn status_operation(&self, word: u32, next: u32) -> Result<Option<u32>, String> {
         let cpsr = self.cpsr();
         let user = cpsr & MODE == USER;
         let condition = word >> 28;
         let body = word & 0x0fff_ffff;
-        let next = pc.wrapping_add(4);
         if condition == 15 {
             if word & 0xfff1_fe20 == 0xf100_0000 {
                 if !user {
@@ -131,6 +144,9 @@ impl Core {
         }
         if !arm::condition_passes(condition, cpsr) {
             return Ok(None);
+        }
+        if self.rprofile_instruction(word, user)? {
+            return Ok(Some(next));
         }
         if !user && armv7a::data_cache_set_way(word) {
             // This backend has a coherent RAM view and no private data cache.
@@ -277,7 +293,8 @@ mod tests {
             cpu.status_instruction(0x2000, 0xe121_f000).unwrap(),
             Some(0x2004)
         );
-        assert_eq!(cpu.cpsr(), 0xd2);
+        // MSR CPSR_c leaves the reset A bit (CPSR bits 8-15) alone.
+        assert_eq!(cpu.cpsr(), 0x1d2);
         assert_eq!(cpu.reg(13), 0);
 
         cpu.set_reg(13, 0x3000);

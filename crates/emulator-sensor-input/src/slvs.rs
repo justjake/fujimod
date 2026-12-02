@@ -16,6 +16,10 @@ struct State {
     frame_deadline: Option<u64>,
     end_deadline: Option<u64>,
     reset_deadline: Option<u64>,
+    /// The frame in progress began with a link enabled, so it carries data; otherwise it is a
+    /// timing-only frame ([`Wiring::timing_without_link`]).
+    #[serde(default)]
+    link_frame: bool,
 }
 /// Per-link control field positions and levels, selected by the processor map.
 #[derive(Clone, Copy)]
@@ -31,6 +35,15 @@ pub struct Wiring {
     pub error_irqs: Vec<u32>,
     pub output_channels: Vec<usize>,
     pub timing_output: bool,
+    /// The sensor's frame timing keeps running while every link is stopped: frames that begin
+    /// with no link enabled still raise the timing output (no data, no receiver causes).
+    ///
+    /// X-T4 2.12: a still of a long exposure counts timing frames to time it. 0x2402900 runs at
+    /// each one: +0x1fc of 0x293f2cc counts up to +0x1f8 (6). At +0x1e8 (2) the firmware stops
+    /// the link (0xfff69000 bit 0) and sets +0x457; it waits for the count to reach +0x1f8 less
+    /// +0x1ea before it restarts the link (0x2413c58) and reads the still out. With the
+    /// timing tied to the link the count stops at 2 and the capture never finishes.
+    pub timing_without_link: bool,
     pub control: Control,
 }
 pub struct Receiver {
@@ -102,14 +115,22 @@ impl Receiver {
             cx.set_irq(self.wiring.error_irqs[link], false);
         }
     }
+    fn link_enabled(&self) -> bool {
+        (0..self.links()).any(|i| self.enabled(i))
+    }
     fn active_source(&self) -> bool {
-        (0..self.links()).any(|i| self.enabled(i)) && self.sensor.streaming()
+        (self.link_enabled() || self.wiring.timing_without_link && self.wiring.timing_output)
+            && self.sensor.streaming()
     }
     fn arm(&mut self, cx: &mut Cx<'_>) {
         let now = cx.now();
         self.arm_at(cx, now);
     }
     fn arm_at(&mut self, cx: &mut Cx<'_>, anchor: u64) {
+        // A link stopped mid-frame delivers no data: the frame finishes as timing only.
+        if self.state.active && self.state.link_frame && !self.link_enabled() {
+            self.state.link_frame = false;
+        }
         let enabled = self.active_source();
         if enabled && !self.state.armed {
             self.state.armed = true;
@@ -236,8 +257,15 @@ impl Device for Receiver {
             if end {
                 self.state.end_deadline = None;
             }
-            if end && self.state.active {
+            if end && self.state.active && !self.state.link_frame {
                 self.state.active = false;
+                self.sensor.note_frame_end(at);
+                if self.wiring.timing_output {
+                    self.sensor.timing(cx, false);
+                }
+            } else if end && self.state.active {
+                self.state.active = false;
+                self.sensor.note_frame_end(at);
                 if let Some(input) = &self.input_buffer
                     && let Err(error) = input.frame(cx)
                 {
@@ -265,19 +293,22 @@ impl Device for Receiver {
                 self.irq(cx);
             } else if !end && self.sensor.streaming() {
                 self.state.active = true;
+                self.state.link_frame = self.link_enabled();
                 if self.wiring.timing_output {
                     self.sensor.timing(cx, true);
                 }
-                for &channel in &self.wiring.output_channels {
-                    self.sensor.frame_start(channel);
-                }
-                for link in 0..self.links() {
-                    if self.enabled(link) {
-                        let cause = 0x108 + link as u64 * 0x100;
-                        self.state.regs.insert(cause, self.reg(cause) | 1);
+                if self.state.link_frame {
+                    for &channel in &self.wiring.output_channels {
+                        self.sensor.frame_start(channel);
                     }
+                    for link in 0..self.links() {
+                        if self.enabled(link) {
+                            let cause = 0x108 + link as u64 * 0x100;
+                            self.state.regs.insert(cause, self.reg(cause) | 1);
+                        }
+                    }
+                    self.irq(cx);
                 }
-                self.irq(cx);
                 // A frame of a decoded readout may be shorter than the stand-in's active
                 // phase (see `Sensor::frame_ticks`): the frame ends within its own period.
                 let active = self
@@ -348,6 +379,7 @@ mod tests {
                     error_irqs: vec![297, 297],
                     output_channels: vec![],
                     timing_output: false,
+                    timing_without_link: false,
                     control: Control {
                         run_mask: 0x11,
                         run_value: 0,
@@ -442,6 +474,7 @@ mod tests {
                 error_irqs: vec![155, 157],
                 output_channels: vec![0, 1],
                 timing_output: true,
+                timing_without_link: false,
                 control: Control {
                     run_mask: 0x11,
                     run_value: 0x11,
@@ -527,6 +560,7 @@ mod tests {
             error_irqs: vec![159],
             output_channels: vec![],
             timing_output: false,
+            timing_without_link: false,
             control: Control {
                 run_mask: 0x11,
                 run_value: 0x11,
@@ -543,6 +577,8 @@ mod tests {
         host.now = PERIOD;
         receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(receiver.next_deadline(PERIOD), Some(PERIOD + ACTIVE));
+        // No frame has ended in the decoded readout: there is no frame end to follow.
+        assert_eq!(sensor.next_frame_end(PERIOD), None);
         // The AF readout with the 432-line frame (214 + 2 line pairs of 6 us): the next frame
         // starts 2592 us after this one, and each frame ends within its own period.
         sensor
@@ -566,6 +602,19 @@ mod tests {
             receiver.next_deadline(host.now),
             Some(2 * PERIOD + 2_592_000)
         );
+        // The sensor keeps that frame's end for the models that process its frames, and the
+        // frames after it end one frame length apart.
+        let end = 2 * PERIOD + 1_296_000;
+        assert_eq!(sensor.next_frame_end(end - 1), Some(end));
+        assert_eq!(sensor.next_frame_end(end), Some(end + 2_592_000));
+        assert_eq!(
+            sensor.next_frame_end(end + 2_592_000),
+            Some(end + 5_184_000)
+        );
+        // Back in the live-view readout there is none.
+        sensor.0.lock().unwrap().registers.insert(0x01, 0x23);
+        assert_eq!(sensor.next_frame_end(end), None);
+        sensor.0.lock().unwrap().registers.insert(0x01, 0x07);
         // Without the opt-in the same registers keep the stand-in period.
         let plain = Sensor::new(None, gates((0x59, 4)));
         plain
@@ -575,6 +624,8 @@ mod tests {
             .registers
             .extend([(0x01, 0x07), (0x18, 214)]);
         assert_eq!(plain.frame_ticks(PERIOD), PERIOD);
+        plain.note_frame_end(PERIOD);
+        assert_eq!(plain.next_frame_end(0), None);
     }
     #[test]
     fn standby_dma_high_address_irq_ack_and_cancel() {
@@ -623,6 +674,53 @@ mod tests {
         receiver.restore(&saved).unwrap();
         assert!(receiver.restore(&Value::Null).is_err());
         assert_eq!(receiver.save(), saved);
+    }
+    /// With `timing_without_link`, frames go on raising the timing output after the firmware
+    /// stops the link, without data or receiver causes; without it the frames stop.
+    #[test]
+    fn timing_frames_continue_while_the_link_is_stopped() {
+        for without_link in [true, false] {
+            let (sensor, mut receiver, mut host) = rig(true);
+            receiver.wiring.timing_without_link = without_link;
+            enable(&mut receiver, &mut host);
+            let timing = |sensor: &Sensor| sensor.image_reg(0x144);
+            host.now = PERIOD;
+            receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+            host.now = PERIOD + ACTIVE;
+            receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+            assert_eq!(timing(&sensor), 15);
+            assert_eq!(sensor.0.lock().unwrap().frames[0], 1);
+            // The firmware stops the link (run bits clear) and acknowledges everything.
+            receiver.write(&mut Cx::new(&mut host, 0, 0, 0), BASE, 4, 0);
+            receiver.write(&mut Cx::new(&mut host, 0, 0, 0), BASE + 0x108, 4, 3);
+            sensor.image_write(&mut Cx::new(&mut host, 0, 0, 0), 0x144, 15);
+            assert_eq!(receiver.next_deadline(host.now).is_some(), without_link);
+            for frame in 2..=3 {
+                host.now = frame * PERIOD;
+                receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+                assert_eq!(timing(&sensor) & 3, if without_link { 3 } else { 0 });
+                host.now = frame * PERIOD + ACTIVE;
+                receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+                assert_eq!(timing(&sensor), if without_link { 15 } else { 0 });
+                sensor.image_write(&mut Cx::new(&mut host, 0, 0, 0), 0x144, 15);
+            }
+            // No data and no receiver causes while the link is stopped.
+            assert_eq!(sensor.0.lock().unwrap().frames[0], 1);
+            assert_eq!(receiver.reg(0x108), 0);
+            assert!(!irq(&host, 154));
+            // Restarting the link brings data frames back.
+            enable(&mut receiver, &mut host);
+            for frame in 4..=5 {
+                host.now = frame * PERIOD;
+                receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+                host.now = frame * PERIOD + ACTIVE;
+                receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+            }
+            assert!(
+                sensor.0.lock().unwrap().frames[0] >= 2,
+                "without_link {without_link}"
+            );
+        }
     }
     #[test]
     fn delayed_frame_service_has_the_same_state_and_pixels_as_each_clock_edge() {

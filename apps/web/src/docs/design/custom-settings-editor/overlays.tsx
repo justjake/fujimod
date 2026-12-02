@@ -175,10 +175,7 @@ export function FilmSwitchModal(props: { s: UnifiedState; update: (s: UnifiedSta
     <Confirmation
       title="SAVE FILM CHANGES?"
       message={`Switching to ${target()?.name ?? 'another film'} will replace edits to ${active().name}.`}
-      actions={options().map((opt) => ({
-        label: opt.label,
-        destructive: opt.id === 'discard',
-      }))}
+      actions={options().map((opt) => ({ label: opt.label }))}
       focused={modal().focus}
       onSelect={(i) => {
         const opt = options()[i];
@@ -195,7 +192,7 @@ export function ReflectConfirmModal(props: { s: UnifiedState; update: (s: Unifie
     <Confirmation
       title="REFLECT SHOOTING COND.?"
       message="Current recipe and RAW adjustments will be replaced by this photo's shooting settings."
-      actions={[{ label: 'REPLACE SETTINGS', destructive: true }, { label: 'CANCEL' }]}
+      actions={[{ label: 'REPLACE SETTINGS' }, { label: 'CANCEL' }]}
       focused={modal().focus}
       onSelect={(i) => props.update(applyReflectModalChoice(props.s, i === 0))}
       onCancel={() => props.update({ ...props.s, reflectModal: null })}
@@ -277,9 +274,14 @@ export function Keyboard(props: { s: UnifiedState; t: Typing; update: (s: Unifie
   const title = () => {
     switch (t().target) {
       case 'recipe-name':
-        return 'RENAME RECIPE';
+        return 'EDIT CUSTOM NAME';
+      case 'recipe-author':
+      case 'film-author':
+        return 'ENTER AUTHOR INFO';
       case 'recipe-saveas':
-        return 'SAVE NEW RECIPE';
+        return 'SAVE NEW CUSTOM SETTINGS';
+      case 'film-name':
+        return 'RENAME FILM SIMULATION';
       case 'film-saveas':
         return 'SAVE NEW FILM SIMULATION';
     }
@@ -287,9 +289,14 @@ export function Keyboard(props: { s: UnifiedState; t: Typing; update: (s: Unifie
   const fieldLabel = () => {
     switch (t().target) {
       case 'recipe-name':
-        return 'RECIPE NAME';
+        return 'CUSTOM NAME';
+      case 'recipe-author':
+      case 'film-author':
+        return 'AUTHOR';
       case 'recipe-saveas':
-        return 'NEW RECIPE NAME';
+        return 'NEW CUSTOM NAME';
+      case 'film-name':
+        return 'FILM SIMULATION NAME';
       case 'film-saveas':
         return 'NEW FILM SIMULATION NAME';
     }

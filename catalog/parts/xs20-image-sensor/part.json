@@ -1,0 +1,20 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "xs20-image-sensor",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "image-sensor",
+      "read_gate": {
+        "register": 81,
+        "mask": 8
+      },
+      "standby_gate": {
+        "register": 0,
+        "mask": 1
+      },
+      "basis": "The 26 MP X-Trans CMOS 4 of the X-S20, the sensor family of the X-M5 and X-T3. UNVERIFIED on this body: the read gate (register 0x51 bit 3) and the standby gate (register 0 bit 0) are carried over from the X-M5 record, after the stock boot's first register read found register 0x59 closed. Its fast readout is not decoded."
+    }
+  }
+}

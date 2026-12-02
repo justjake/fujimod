@@ -4,6 +4,7 @@ use super::{Board, bus, memory};
 use fujimod_emulator_cpu::Model;
 use serde_json::Value;
 use std::fmt;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProcessorState {
@@ -19,7 +20,7 @@ pub struct FrameState {
     pub sequence: u64,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub rgba: Arc<[u8]>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -27,6 +28,7 @@ pub struct BoardState {
     pub(super) memory: memory::Checkpoint,
     pub processors: Vec<ProcessorState>,
     pub bus: bus::State,
+    pub domain: Option<bus::State>,
     pub runtime: Value,
     pub records: Vec<String>,
     pub console: Vec<String>,
@@ -82,6 +84,15 @@ impl BoardState {
         }
         if let Some(message) = diff_bus(&self.bus, &other.bus) {
             return Some(format!("bus/{message}"));
+        }
+        match (&self.domain, &other.domain) {
+            (None, None) => (),
+            (Some(left), Some(right)) => {
+                if let Some(message) = diff_bus(left, right) {
+                    return Some(format!("domain/{message}"));
+                }
+            }
+            _ => return Some("domain: presence differs".into()),
         }
         if let Some(message) = diff_value(&self.runtime, &other.runtime, "runtime") {
             return Some(message);
@@ -143,6 +154,20 @@ impl BoardState {
                 .with_children(vec![device.checkpoint.clone()]),
             );
         }
+        let mut domain_devices = Vec::new();
+        for device in self.domain.iter().flat_map(|domain| &domain.devices) {
+            domain_devices.push(
+                Checkpoint::encode(
+                    "device",
+                    &serde_json::json!({
+                        "kind":device.kind,
+                        "mappings":device.mappings,
+                        "native_dependencies":device.native_dependencies,
+                    }),
+                )?
+                .with_children(vec![device.checkpoint.clone()]),
+            );
+        }
         let mut frames = Vec::new();
         for frame in &self.frames {
             frames.push(
@@ -155,7 +180,7 @@ impl BoardState {
                         "height":frame.height,
                     }),
                 )?
-                .with_blobs(vec![frame.rgba.clone().into()]),
+                .with_blobs(vec![frame.rgba.clone()]),
             );
         }
         Ok(Checkpoint::encode(
@@ -182,6 +207,7 @@ impl BoardState {
             self.memory.export()?,
             Checkpoint::encode("processors", &())?.with_children(processors),
             Checkpoint::encode("devices", &())?.with_children(devices),
+            Checkpoint::encode("domain-devices", &())?.with_children(domain_devices),
             Checkpoint::encode("frames", &())?.with_children(frames),
         ]))
     }
@@ -216,6 +242,25 @@ impl BoardState {
                     "state":device.checkpoint.state(),
                 })).collect::<Vec<_>>(),
             },
+            "domain":self.domain.as_ref().map(|domain| serde_json::json!({
+                "mode":domain.mode.name(),
+                "unmodeled":domain.unmodeled,
+                "discovery_shadow":domain.discovery_shadow,
+                "continue_refusals":domain.continue_refusals,
+                "frontier":domain.frontier,
+                "skipped_deadlines":domain.skipped_deadlines,
+                "wakeups":{
+                    "touched":domain.touched,
+                    "dirty":domain.dirty,
+                    "queue":domain.wake_queue,
+                },
+                "devices":domain.devices.iter().map(|device| serde_json::json!({
+                    "kind":device.kind,
+                    "windows":device.mappings,
+                    "native_dependencies":device.native_dependencies,
+                    "state":device.checkpoint.state(),
+                })).collect::<Vec<_>>(),
+            })),
             "runtime":self.runtime,
             "records":self.records,
             "console":self.console,
@@ -274,6 +319,9 @@ impl Board {
             "isolated_core":self.isolated_core.get(),
             "host_pause":self.host_pause.get(),
         });
+        if let Some(domain) = &s.domain {
+            runtime["domain"] = domain.runtime_state();
+        }
         let records = s
             .records
             .iter()
@@ -295,6 +343,11 @@ impl Board {
             memory: s.memory.checkpoint_full(),
             processors,
             bus: s.bus.state_capture()?,
+            domain: s
+                .domain
+                .as_ref()
+                .map(|domain| domain.state_capture())
+                .transpose()?,
             runtime,
             records,
             console,

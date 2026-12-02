@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread::ThreadId;
 
-const MAX_DEVICES: usize = 128;
+const MAX_DEVICES: usize = 512;
 const MAX_CORES: usize = 16;
 const PHASE_COUNT: usize = 5;
 const BYTE_COUNT: usize = 8;

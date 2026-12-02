@@ -44,6 +44,7 @@ fn model(peer: Peer) -> ByteI2c {
                 fsr: 0,
             },
             byte_ticks: 7,
+            stop_ticks: None,
         },
         peer,
     )
@@ -588,6 +589,7 @@ fn register_address_width_is_validated_and_one_byte_peers_keep_their_form() {
                     fsr: 0,
                 },
                 byte_ticks: 7,
+                stop_ticks: None,
             },
             peer,
         )
@@ -719,7 +721,8 @@ fn touch_chip_state_survives_a_checkpoint_and_binds_to_its_profile() {
                     csr: 0,
                     fsr: 0
                 },
-                byte_ticks: 7
+                byte_ticks: 7,
+                stop_ticks: None
             },
             Peer::Touch(bad)
         )

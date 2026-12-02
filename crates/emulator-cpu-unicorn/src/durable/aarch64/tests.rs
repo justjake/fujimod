@@ -1,5 +1,18 @@
-use super::*;
-use crate::{durable::Document, test_support::library};
+use crate::{
+    durable::{Document, decode, encode},
+    test_support::library,
+    *,
+};
+
+fn put32(cpu: &Core, register: Register, value: u32) -> Result<(), String> {
+    cpu.write_register(register, &value.to_le_bytes())
+}
+fn put64(cpu: &Core, register: Register, value: u64) -> Result<(), String> {
+    cpu.write_register(register, &value.to_le_bytes())
+}
+fn system(encoding: u16) -> Register {
+    Register::Arm64System(arm::SystemRegister::from_encoding(encoding))
+}
 
 fn processor(library: &Library) -> Core {
     let cpu = library.open(Model::ArmV8A, 1 << 20).unwrap();
@@ -79,14 +92,12 @@ fn invalid_architecture_fails_import_without_changing_the_receiver() {
     put32(&cpu, Register::Pstate, 0x3c5).unwrap();
     let original = state(&cpu);
     for corrupt in 0..3 {
-        let mut document: Document<Architecture> = decode(&original).unwrap();
-        let Architecture::ArmV8A(saved) = &mut document.architecture else {
-            unreachable!()
-        };
+        let mut document: Document<serde_json::Value> = decode(&original).unwrap();
+        let saved = &mut document.architecture["armv8a"];
         match corrupt {
             0 => document.schema = 2,
-            1 => saved.midr ^= 1,
-            _ => saved.pstate |= 0x2,
+            1 => saved["midr"] = (saved["midr"].as_u64().unwrap() ^ 1).into(),
+            _ => saved["pstate"] = (saved["pstate"].as_u64().unwrap() | 2).into(),
         }
         assert!(cpu.import_snapshot(&encode(&document).unwrap()).is_err());
         assert_eq!(state(&cpu), original);
@@ -109,14 +120,9 @@ fn exception_levels_above_el1_refuse_capture_and_import() {
     let cpu = processor(&library);
     put32(&cpu, Register::Pstate, 0x3c5).unwrap();
     let original = state(&cpu);
-    let mut document: Document<Architecture> = decode(&original).unwrap();
+    let mut document: Document<serde_json::Value> = decode(&original).unwrap();
     for pstate in [0x3c8, 0x3cc, 0x3cd] {
-        {
-            let Architecture::ArmV8A(saved) = &mut document.architecture else {
-                unreachable!()
-            };
-            saved.pstate = pstate;
-        }
+        document.architecture["armv8a"]["pstate"] = pstate.into();
         let bytes = encode(&document).unwrap();
         assert!(cpu.import_snapshot(&bytes).is_err());
     }

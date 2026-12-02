@@ -48,8 +48,49 @@ pub fn framework_instruction(word: u32) -> bool {
         || matches!(body, 0x0320_f002..=0x0320_f004)
 }
 
+/// MRC p15,4,Rt,c15,c0,0 (CBAR) into a core register, any condition.
+pub fn cbar_read(word: u32) -> bool {
+    word & 0x0fff_0fff == 0x0e9f_0f10 && (word >> 12) & 15 != 15
+}
+
 /// ARM-state CLREX instruction.
 pub const CLREX: u32 = 0xf57f_f01f;
+
+/// ARM-state SEV, condition always.
+pub const SEV: u32 = 0xe320_f004;
+
+/// What one processor's SEVs did during a board run. While the board says no
+/// processor waits for an event, an SEV only latches every processor's event
+/// register, which nothing reads before the run returns: a backend may then
+/// complete it as an ordinary instruction and note it here instead of
+/// stopping before it. The board latches the registers when the run returns.
+#[derive(Debug, Default)]
+pub struct SendEvents {
+    quiet: std::sync::atomic::AtomicBool,
+    sent: std::sync::atomic::AtomicBool,
+}
+impl SendEvents {
+    /// Before a run: whether its SEVs may complete without the board.
+    pub fn allow(&self, quiet: bool) {
+        self.quiet
+            .store(quiet, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// A backend completes an SEV here; false: it must stop before it.
+    pub fn complete(&self) -> bool {
+        let quiet = self.quiet.load(std::sync::atomic::Ordering::Relaxed);
+        if quiet {
+            self.sent.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        quiet
+    }
+    /// After a run: whether it completed an SEV. No SEV completes until the
+    /// board allows it again.
+    pub fn take(&self) -> bool {
+        self.quiet
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.sent.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+}
 
 /// ARM-state LDREX/STREX (any width) and CLREX.
 pub fn exclusive_instruction(word: u32) -> bool {
@@ -65,7 +106,20 @@ pub fn execute_exclusive(
     cpsr: u32,
     owner: exclusive::Owner,
     monitors: &exclusive::Shared,
-) -> Result<(), String> {
+) -> Result<ExclusiveExecution, String> {
+    execute_exclusive_at(cpu, word, 0, cpsr, owner, monitors)
+}
+
+/// [`execute_exclusive`] with an immediate offset added to the base
+/// register, as the Thumb LDREX/STREX word forms encode one.
+pub fn execute_exclusive_at(
+    cpu: &dyn Cpu,
+    word: u32,
+    offset: u32,
+    cpsr: u32,
+    owner: exclusive::Owner,
+    monitors: &exclusive::Shared,
+) -> Result<ExclusiveExecution, String> {
     let scalar = |register| {
         let mut bytes = [0; 8];
         cpu.read_register(register, &mut bytes)?;
@@ -75,7 +129,7 @@ pub fn execute_exclusive(
     let mut monitors = monitors.lock().map_err(|_| "exclusive monitors poisoned")?;
     if word == CLREX {
         monitors.clear(owner);
-        return Ok(());
+        return Ok(ExclusiveExecution::Completed);
     }
     if cpsr & 0x200 != 0 {
         return Err("big-endian ARMv7-A exclusives are unsupported".into());
@@ -98,12 +152,43 @@ pub fn execute_exclusive(
     {
         return Err(format!("unpredictable ARMv7-A exclusive {word:#010x}"));
     }
-    let address = scalar(arm::CORE[rn])? as u32 as u64;
+    let address = (scalar(arm::CORE[rn])? as u32).wrapping_add(offset) as u64;
     if !address.is_multiple_of(size as u64) {
         return Err(format!("unaligned ARMv7-A exclusive at {address:#x}"));
     }
     let access = if load { Access::Read } else { Access::Write };
-    let physical = cpu.translate(address, access)?;
+    if let Some(fault) = exclusive_data_abort(
+        address as u32,
+        access,
+        cpsr,
+        |crn, crm, opc2| {
+            cpu.coprocessor(
+                arm::Coprocessor {
+                    cp: 15,
+                    wide: false,
+                    secure: 0,
+                    crn,
+                    crm,
+                    opc1: 0,
+                    opc2,
+                },
+                None,
+            )
+            .map(|value| value as u32)
+        },
+        |address| {
+            let mut bytes = [0; 4];
+            cpu.read_memory(u64::from(address), &mut bytes)?;
+            Ok(u32::from_le_bytes(bytes))
+        },
+    )? {
+        // Exception entry clears the local reservation, even when this was
+        // the failed STREX that would otherwise have consumed it.
+        monitors.clear(owner);
+        return Ok(ExclusiveExecution::DataAbort(fault));
+    }
+    let mapped = cpu.translate(address, access)?;
+    let physical = cpu.exclusive_address(mapped, size, access)?;
     if load {
         let mut bytes = [0; 8];
         // This checks permissions and refuses MMIO without driving a device.
@@ -121,12 +206,49 @@ pub fn execute_exclusive(
             if size == 8 {
                 value |= (scalar(arm::CORE[rt + 1])? & 0xffff_ffff) << 32;
             }
-            cpu.write_memory(physical, &value.to_le_bytes()[..size])?;
+            cpu.write_memory(mapped, &value.to_le_bytes()[..size])?;
             monitors.written(Some((physical, size)))?;
         }
         set(arm::CORE[rd], u64::from(!success))?;
     }
-    Ok(())
+    Ok(ExclusiveExecution::Completed)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataAbort {
+    pub address: u32,
+    pub status: u32,
+    pub access: Access,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExclusiveExecution {
+    Completed,
+    DataAbort(DataAbort),
+}
+
+/// Diagnose an exclusive's architectural stage-1 fault before asking the
+/// backend to translate the access. Unsupported MMU modes remain refusals;
+/// with translation disabled, the backend retains its existing behavior.
+fn exclusive_data_abort(
+    address: u32,
+    access: Access,
+    cpsr: u32,
+    mut cp15: impl FnMut(u32, u32, u32) -> Result<u32, String>,
+    table_word: impl FnMut(u32) -> Result<u32, String>,
+) -> Result<Option<DataAbort>, String> {
+    if cp15(1, 0, 0)? & 1 == 0 {
+        return Ok(None);
+    }
+    let mmu = mmu::Mmu::read(cp15, cpsr)?;
+    Ok(mmu
+        .translate(address, access, mmu.user, table_word)?
+        .err()
+        .map(|status| DataAbort {
+            address,
+            status,
+            access,
+        }))
 }
 
 /// Data cache invalidate, clean, or clean-and-invalidate by set/way.
@@ -167,8 +289,9 @@ pub fn block_boundary(word: u32) -> bool {
 }
 
 /// Take an asserted IRQ at an instruction boundary, as the ARMv7-A board
-/// profile does: LR_irq = PC + 4, vectors from SCTLR.V or VBAR. Returns false
-/// when CPSR.I masks it. Thumb and big-endian exception entry are refused.
+/// profile does: LR_irq = PC + 4 in either instruction set, vectors from
+/// SCTLR.V or VBAR, the handler's instruction set from SCTLR.TE. Returns false
+/// when CPSR.I masks it. Big-endian exception entry is refused.
 pub fn enter_irq(cpu: &dyn Cpu) -> Result<bool, String> {
     let read = |r| {
         let mut b = [0; 8];
@@ -190,8 +313,8 @@ pub fn enter_irq(cpu: &dyn Cpu) -> Result<bool, String> {
         wide: false,
     };
     let sctlr = cpu.coprocessor(cp(1), None)? as u32;
-    if sctlr & ((1 << 30) | (1 << 25)) != 0 {
-        return Err("Thumb/big-endian IRQ entry is unsupported".into());
+    if sctlr & (1 << 25) != 0 {
+        return Err("big-endian IRQ entry is unsupported".into());
     }
     let base = if sctlr & (1 << 13) != 0 {
         0xffff0000
@@ -199,12 +322,21 @@ pub fn enter_irq(cpu: &dyn Cpu) -> Result<bool, String> {
         cpu.coprocessor(cp(12), None)? as u32 & !31
     };
     let pc = read(Register::Pc)?;
-    let next = (cpsr & !(0x1f | 0x20 | 0x0600fc00 | 0x01000000 | 0x200)) | 0x12 | 0x80 | 0x100;
+    let next = (cpsr & !(0x1f | 0x20 | 0x0600fc00 | 0x01000000 | 0x200))
+        | 0x12
+        | 0x80
+        | 0x100
+        | handler_thumb(sctlr);
     write(arm::CPSR, next)?;
     write(arm::SPSR, cpsr)?;
     write(arm::CORE[14], pc.wrapping_add(4))?;
     write(Register::Pc, base.wrapping_add(0x18))?;
     Ok(true)
+}
+
+/// CPSR.T of an exception handler: SCTLR.TE selects Thumb.
+pub fn handler_thumb(sctlr: u32) -> u32 {
+    (sctlr >> 30 & 1) << 5
 }
 
 /// ARM-state encodings targeting the VFP or Advanced SIMD unit.
@@ -277,6 +409,51 @@ pub fn enter_disabled_vfp(cpu: &dyn Cpu) -> Result<bool, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn exclusive_translation_fault_is_typed_with_original_address_and_access() {
+        let fault = exclusive_data_abort(
+            0x2000,
+            Access::Read,
+            0x13,
+            |crn, crm, opc2| {
+                Ok(match (crn, crm, opc2) {
+                    (1, 0, 0) => (1 << 23) | 1,
+                    (2, 0, 0) => 0x4000,
+                    (2, 0, 2) => 0,
+                    (3, 0, 0) => 1,
+                    _ => 0,
+                })
+            },
+            |address| {
+                assert_eq!(address, 0x4000);
+                Ok(0)
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            fault,
+            Some(DataAbort {
+                address: 0x2000,
+                status: 5,
+                access: Access::Read,
+            })
+        );
+    }
+
+    #[test]
+    fn send_events_complete_only_while_the_board_allows_them() {
+        let events = SendEvents::default();
+        assert!(!events.complete());
+        assert!(!events.take());
+        events.allow(true);
+        assert!(events.complete() && events.complete());
+        assert!(events.take());
+        // Taking ends the allowance until the next run.
+        assert!(!events.complete());
+        assert!(!events.take());
+        assert!(framework_instruction(SEV));
+    }
     #[test]
     fn framework_instructions_match_the_board_profile() {
         for word in [

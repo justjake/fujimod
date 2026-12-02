@@ -108,6 +108,9 @@ impl SerialChannel {
     pub(super) fn status_input(&mut self, register: u8, value: u8) -> Result<(), String> {
         self.wiring.endpoint.status_input(register, value)
     }
+    pub(super) fn backup_power_lost(&mut self, at: u64) -> Result<(), String> {
+        self.wiring.endpoint.backup_power_lost(0x50..0x60, at)
+    }
     pub(super) fn status_value(&self, register: u8) -> Result<u8, String> {
         self.wiring.endpoint.status_value(register)
     }

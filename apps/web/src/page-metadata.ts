@@ -118,6 +118,13 @@ export function pageMetadata(path: string) {
       description: 'The on-camera film editor, running live.',
       canonical: siteOrigin + normalized,
     };
+  if (normalized === '/features/playback/')
+    return {
+      title: 'Fujimod Playback Demo',
+      description:
+        'An interactive prototype of a modernized playback UI for Fujifilm cameras with grouped bursts, culling, compare, and calendar views.',
+      canonical: siteOrigin + normalized,
+    };
   if (normalized === '/docs/sdk/focal/')
     return {
       title: 'FocalUI SDK · Fujimod',

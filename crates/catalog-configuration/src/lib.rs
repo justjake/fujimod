@@ -88,7 +88,7 @@ pub struct RunConfiguration {
 }
 
 impl RunConfiguration {
-    /// Backend selected for Cortex-A7 and Cortex-M4 processors in this run.
+    /// Backend selected for Cortex-A7, Cortex-R5F, and Cortex-M4 processors in this run.
     pub fn cpu_backend(&self) -> RunCpuBackend {
         self.preset
             .as_ref()
@@ -464,7 +464,7 @@ pub enum RunOverlayChange {
 }
 
 /// Startup policy and synthetic external inputs selected together.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
@@ -1077,16 +1077,18 @@ mod tests {
     }
 
     #[test]
-    fn xe5_bundles_an_sd_card_start() {
-        let config = RunConfiguration::bundled("xe5-112").unwrap();
-        let overlay = RunOverlay::bundled("xe5-112-sd-card-start").unwrap();
-        overlay.validate(&overlay.id, &config.id).unwrap();
-        assert_eq!(
-            overlay.change,
-            RunOverlayChange::Start {
-                start: RunStart::SdCard
-            }
-        );
+    fn xp5_bodies_bundle_sd_card_starts() {
+        for id in ["xe5-112", "xh2s-730"] {
+            let config = RunConfiguration::bundled(id).unwrap();
+            let overlay = RunOverlay::bundled(&format!("{id}-sd-card-start")).unwrap();
+            overlay.validate(&overlay.id, &config.id).unwrap();
+            assert_eq!(
+                overlay.change,
+                RunOverlayChange::Start {
+                    start: RunStart::SdCard
+                }
+            );
+        }
     }
 
     #[test]

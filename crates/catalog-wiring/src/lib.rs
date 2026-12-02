@@ -1212,6 +1212,145 @@ mod tests {
     }
 
     #[test]
+    fn xt4_buttons_press_their_active_low_gpio_contacts() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt4-212")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        for (control, key, port, pin) in [
+            ("menu_ok_button", "EXE_M", 7, 12),
+            ("selector_up_button", "UP", 7, 11),
+            ("selector_down_button", "DOWN", 7, 10),
+            ("selector_left_button", "LEFT", 7, 9),
+            ("selector_right_button", "RIGHT", 7, 8),
+            ("disp_back_button", "DISP_B", 9, 5),
+            ("q_button", "K_Q", 7, 14),
+            ("playback_button", "K_PLAY", 8, 6),
+            ("delete_button", "DELETE", 8, 5),
+            ("view_mode_button", "VIEW", 9, 3),
+            ("fn1_button", "FUNCTION", 0, 14),
+            ("fn2_button", "FUNCTION2", 6, 1),
+        ] {
+            let row = located
+                .controls
+                .iter()
+                .find(|row| row.id == control)
+                .unwrap_or_else(|| panic!("{control} is not located"));
+            assert_eq!(
+                row.action("press"),
+                Some(&[key.to_owned()][..]),
+                "{control}"
+            );
+            assert_eq!(
+                super::digital_key(&selection, key).unwrap(),
+                Some(super::DigitalKey {
+                    port,
+                    pin,
+                    active: false
+                }),
+                "{key}"
+            );
+        }
+    }
+
+    /// The X-T4's dial keys come from its encoder records, not from scanner
+    /// rows; the body's ADC dial input turns them.
+    #[test]
+    fn xt4_command_dials_name_their_rotation_keys() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt4-212")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        for (id, decrease, increase) in [
+            ("rear_command_dial", "CMD_LEFT", "CMD_RIGHT"),
+            ("front_command_dial", "CMD2_L", "CMD2_R"),
+        ] {
+            let dial = located.controls.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(dial.unavailable, None, "{id}");
+            assert_eq!(dial.action("decrease"), Some(&[decrease.to_owned()][..]));
+            assert_eq!(dial.action("increase"), Some(&[increase.to_owned()][..]));
+            assert!(dial.input.is_empty(), "{id}");
+        }
+    }
+
+    #[test]
+    fn xt3_front_dial_press_is_an_active_low_key_beside_the_dial_count() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt3-511")
+            .unwrap();
+        assert_eq!(
+            super::digital_key(&selection, "xt3-front-dial-press").unwrap(),
+            Some(super::DigitalKey {
+                port: 2,
+                pin: 2,
+                active: false
+            })
+        );
+        // The contact leaves the dial's located keys as they were.
+        let located = super::locate(&selection).unwrap();
+        let dial = located
+            .controls
+            .iter()
+            .find(|control| control.id == "front_command_dial")
+            .unwrap();
+        assert_eq!(dial.unavailable, None);
+        assert_eq!(dial.keys, ["CMD2_L", "CMD2_R", "CMD2_PUSH"]);
+    }
+
+    #[test]
+    fn xt4_shutter_stages_are_keys_and_the_focus_selector_and_stick_are_located() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt4-212")
+            .unwrap();
+        // Scanner rows 4 and 5 claim the shutter contacts; their interrupt
+        // lines are routes of the body's reset inputs, not connection signals.
+        for (key, pin) in [("S1", 0), ("S2", 1)] {
+            assert_eq!(
+                super::digital_key(&selection, key).unwrap(),
+                Some(super::DigitalKey {
+                    port: 0,
+                    pin,
+                    active: false
+                }),
+                "{key}"
+            );
+        }
+        // Rows 101 to 103 read the two selector contacts (pads 4.7 and 4.8).
+        let located = super::locate(&selection).unwrap();
+        assert!(
+            located
+                .controls
+                .iter()
+                .any(|row| row.id == "focus_mode_selector")
+        );
+        // Rows 9 to 12 read the four focus stick contacts (pads 7.3 to 7.6)
+        // through one callback; row 17 is its press.
+        let stick = located
+            .controls
+            .iter()
+            .find(|row| row.id == "focus_stick")
+            .unwrap();
+        for (action, key) in [
+            ("up", "8DIR_U"),
+            ("down", "8DIR_D"),
+            ("left", "8DIR_L"),
+            ("right", "8DIR_R"),
+            ("press", "8DIR_PUSH"),
+        ] {
+            assert_eq!(
+                stick.action(action),
+                Some(&[key.to_owned()][..]),
+                "{action}"
+            );
+            assert_eq!(stick.input[key].len(), 1, "{key}");
+        }
+    }
+
+    #[test]
     fn x70_menu_ok_is_one_calibrated_adc_band_reported_by_one_scanner_record() {
         let selection = ReferenceCatalog::bundled()
             .unwrap()

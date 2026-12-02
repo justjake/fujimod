@@ -19,6 +19,45 @@ def picture(
 
 
 class InputPresentationTests(unittest.TestCase):
+    def test_xe5_and_xh2_declared_controls_have_shared_presentations(self) -> None:
+        catalog = Path(__file__).resolve().parents[3] / "catalog"
+        presentation = json.loads((catalog / "input-presentation.json").read_bytes())
+        for body in ("xe5", "xh2"):
+            document = json.loads(
+                (catalog / "bodies" / body / "controls.json").read_bytes()
+            )
+            for identifier, item in document["controls"].items():
+                behavior = item.get("behavior") or {}
+                members = [identifier]
+                if behavior.get("kind") == "pad":
+                    members.extend(
+                        identifier + "." + direction
+                        for direction in behavior["directions"]
+                    )
+                if behavior.get("kind") == "rocker" or (
+                    behavior.get("kind") in ("dial", "ring")
+                    and behavior.get("motion", {}).get("kind") == "steps"
+                ):
+                    members.extend(
+                        identifier + "." + direction
+                        for direction in ("increase", "decrease")
+                    )
+                if behavior.get("kind") in (
+                    "dial",
+                    "ring",
+                    "rocker",
+                    "pad",
+                ) and behavior.get("press"):
+                    members.append(identifier + ".press")
+                for member in members:
+                    with self.subTest(body=body, control=member):
+                        badge = presentation["controls"][member]
+                        self.assertTrue(badge["label"])
+                        if "icon" in badge:
+                            self.assertIn(badge["icon"], presentation["icons"])
+                        else:
+                            self.assertTrue(badge["text"])
+
     def test_native_recorder_embeds_the_shared_catalog_presentation(self) -> None:
         source = Path(__file__).resolve().parents[3] / "catalog/input-presentation.json"
         self.assertEqual(SPEC, json.loads(source.read_bytes()))

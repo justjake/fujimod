@@ -337,6 +337,15 @@
       "temperature_input": {
         "basis": "Declared virtual startup inputs for a bounded application-boot scenario.",
         "millicelsius": 25000
+      },
+      "xp4_storage_dma_audio": {
+        "basis": "Strict X-T30 2.01 links a 5760-byte channel 4 receive from 0xfff4f000 and a channel 8 transmit to 0xfff78004. The 384000 bytes/s pacing and end-of-list interrupt are emulated stand-ins, not measured on an X-T30.",
+        "channels": [
+          4,
+          8
+        ],
+        "bytes_per_second": 384000,
+        "irq_at_end": true
       }
     },
     "serial_attachments": [

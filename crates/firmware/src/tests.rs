@@ -53,6 +53,47 @@ fn tokens_and_scan() {
     );
 }
 #[test]
+fn method4_back_references_repeat_overlapping_periods() {
+    for distance in 1..=16 {
+        let pattern: Vec<u8> = (1..=distance).collect();
+        for length in 1..=15 {
+            let mut body = vec![distance];
+            body.extend(&pattern);
+            body.extend([0x80 | (distance >> 4), (distance << 4) | length]);
+            let size = u32::from(distance + length);
+            let expected: Vec<u8> = pattern
+                .iter()
+                .copied()
+                .cycle()
+                .take(size as usize)
+                .collect();
+            let (bytes, compression) = decompress(&stream(&body, size)).unwrap();
+            assert_eq!(bytes, expected, "distance {distance}, length {length}");
+            assert_eq!((compression.literals, compression.matches), (1, 1));
+        }
+    }
+}
+
+#[test]
+fn complemented_method4_preserves_decoded_bytes_and_errors() {
+    let encoded = stream(&[2, b'A', b'B', 0x80, 0x27], 9);
+    for len in 0..=encoded.len() {
+        assert_eq!(
+            decode_method4::<0xff>(&invert(&encoded[..len])),
+            decompress(&encoded[..len])
+        );
+    }
+    for offset in 0..encoded.len() {
+        let mut damaged = encoded.clone();
+        damaged[offset] ^= 0x55;
+        assert_eq!(
+            decode_method4::<0xff>(&invert(&damaged)),
+            decompress(&damaged)
+        );
+    }
+}
+
+#[test]
 fn malformed_tokens() {
     for (body, size) in [
         (vec![0], 0),

@@ -48,6 +48,14 @@ definitions USB uses through `fujimod::catalog_service`.
 Enable the `emulator` feature for `fujimod::emulator`; execution, device models
 and processor backends live in separate crates under `crates/emulator*`.
 The Python package exposes the same execution core through `fujimod.emulator`.
+On ARM64 and x86-64 Linux and macOS, `fujimod-emulator boot` and `open` use
+Dynarmic by default for exact EXR II, XP4, and X-Processor Pro runs and for
+the XP5 Cortex-M4. The XP5 Cortex-A53s use the selected board engine. Pass
+`--cpu-backend unicorn` to select Unicorn for the cores that would use Dynarmic.
+The native JIT build needs the recursive Git submodules,
+CMake, Ninja, and Boost headers. `--no-default-features` builds the CLI with Unicorn.
+A named snapshot keeps its saved CPU backend when the launch leaves backend
+selection to the emulator.
 Every emulator change follows [program-independent emulation](crates/emulator/PROGRAM_INDEPENDENCE.md):
 devices, scheduling and the CPU backend never infer what the emulated program
 is doing from its code, addresses or state.
@@ -74,11 +82,16 @@ CI fails when the crate is out of date. `fujimod-unicorn-sys` compiles the
 Unicorn C archive with no features, so every feature set, test and binary of
 the CPU backend shares one archive per profile.
 
-Development uses two profiles: `cargo nextest run` and `cargo test` build the default debug profile,
-and every optimized local build (`--release`, `scripts/python_extension.py`,
-the emulator worker) shares `release`, which rebuilds in seconds: FujiMod
+`cargo nextest run` and `cargo test` build the default debug profile.
+Fast optimized development builds (`--release`, `scripts/python_extension.py`,
+the emulator worker) share `release`, which rebuilds in seconds: FujiMod
 crates at opt-level 2 without LTO, incremental, with dependencies fully
 optimized. `--profile release-web` adds ThinLTO for the web emulator and web wheels; it runs about 5% faster and links for about 40 seconds longer. CI builds its tests with `ci`, which differs from the debug profile only in debug info and incremental state.
+
+`mise run emulator-build` uses the incremental release profile on Linux and
+macOS. Pass `-- --pgo` for a ThinLTO build with the checked-in host profile.
+See [the native emulator build](crates/emulator/README.md#build-on-linux-or-macos)
+for profile availability and training.
 
 The core also builds for WebUSB. See the USB crate's
 [Wasm checks](crates/usb/README.md#wasm-core-checks) for the JS-runtime tests;

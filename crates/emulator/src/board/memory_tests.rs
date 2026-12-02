@@ -189,7 +189,13 @@ impl Device for Dma {
     }
 }
 fn board(released: Vec<bool>) -> (Board, Readings) {
+    board_with_clock_gate(released, None)
+}
+
+fn board_with_clock_gate(released: Vec<bool>, stall: Option<bool>) -> (Board, Readings) {
     use factory::*;
+    use fujimod_emulator_devices::graph::{ClockGate, DeviceGraph, Mapping};
+
     let graph = Graph {
         decoders: vec![],
         processors: released
@@ -202,8 +208,8 @@ fn board(released: Vec<bool>) -> (Board, Readings) {
                 mprofile: None,
                 rprofile: Some(rprofile::core::Options {
                     cp14_identity: 0,
-                    tcm: rprofile::tcm::Options {
-                        atcm: rprofile::tcm::BankOptions {
+                    tcm: fujimod_emulator_cpu::armv7r::tcm::Options {
+                        atcm: fujimod_emulator_cpu::armv7r::tcm::BankOptions {
                             bytes: 0x1000,
                             reset: 0x10001,
                         },
@@ -277,15 +283,32 @@ fn board(released: Vec<bool>) -> (Board, Readings) {
         instructions_per_tick: Ratio::new(1, 1).unwrap(),
     };
     let reads = Arc::new(Mutex::new(Vec::with_capacity(4)));
-    let mut bus = Bus::new(bus::Mode::Strict);
-    bus.register(
-        0x8000000,
-        4,
-        Box::new(Dma {
-            reads: reads.clone(),
-        }),
-    )
-    .unwrap();
+    let mut devices = DeviceGraph::new();
+    let device = devices
+        .register(
+            0x8000000,
+            4,
+            Box::new(Dma {
+                reads: reads.clone(),
+            }),
+        )
+        .unwrap();
+    if let Some(stall) = stall {
+        devices
+            .gate_mmio(
+                device,
+                ClockGate {
+                    block: "synthetic-peripheral".into(),
+                    mapping: Mapping {
+                        base: 0x8000000,
+                        size: 4,
+                    },
+                    stall,
+                },
+            )
+            .unwrap();
+    }
+    let bus = Bus::from_graph_one_bus(bus::Mode::Strict, devices).unwrap();
     let board = graph
         .build(
             Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1024 * 1024),
@@ -311,6 +334,42 @@ fn word(board: &Board, core: usize, address: u64) -> u32 {
     let mut bytes = [0; 4];
     board.read_memory(core, address, &mut bytes).unwrap();
     u32::from_le_bytes(bytes)
+}
+
+#[test]
+fn unclocked_mmio_records_the_guest_access_and_can_stop_the_core() {
+    // Exercise a synthetic guest access through the generic clock gate.
+    for stall in [false, true] {
+        let (mut board, reads) = board_with_clock_gate(vec![true, false], Some(stall));
+        // ldr r2,[r1]; str r0,[r1]; mov r3,#1; b .
+        words(
+            &board,
+            0,
+            0x30000,
+            &[0xe5912000, 0xe5810000, 0xe3a03001, 0xeafffffe],
+        );
+        board.write_register(0, arm::CORE[1], 0x8000000).unwrap();
+        let run = board.run_until(5, 50);
+        let faults = board.clock_faults().unwrap();
+        assert_eq!(faults.len(), if stall { 1 } else { 2 });
+        assert_eq!(faults[0]["kind"], "unclocked-mmio");
+        assert_eq!(faults[0]["cpu"], 0);
+        assert_eq!(faults[0]["pc"], 0x30000);
+        assert_eq!(faults[0]["address"], 0x8000000);
+        assert_eq!(faults[0]["write"], false);
+        assert!(reads.lock().unwrap().is_empty());
+        if stall {
+            assert!(run.unwrap_err().contains("CPU0 stalled at PC=0x30000"));
+        } else {
+            run.unwrap();
+            assert_eq!(faults[1]["write"], true);
+            assert_eq!(board.read_register(0, arm::CORE[2]).unwrap(), 0);
+        }
+        assert_eq!(
+            board.read_register(0, arm::CORE[3]).unwrap(),
+            u64::from(!stall)
+        );
+    }
 }
 
 #[test]

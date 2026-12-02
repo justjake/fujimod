@@ -75,6 +75,22 @@ fn xt30_boot_inputs_declare_the_sd_host_slot() {
 }
 
 #[test]
+fn xt3_boot_inputs_declare_both_sd_hosts_with_the_second_slot_empty() {
+    let inputs = resting("xt3");
+    let slots: Vec<(u64, bool)> = inputs
+        .sd_cards
+        .iter()
+        .map(|slot| (slot.host_base, slot.present))
+        .collect();
+    // sd-host-0 holds the card; sd-host-1 waits for a run's slot 2 card.
+    assert_eq!(slots, [(0xFFFC_4000, true), (0xFFFC_8000, false)]);
+    for slot in &inputs.sd_cards {
+        assert_eq!(slot.card.sectors, 16_777_216);
+        assert_eq!(slot.card.format.filesystem, "fat32");
+    }
+}
+
+#[test]
 fn xt3_boot_wires_the_touch_bus_to_a_declared_byte_i2c_controller() {
     let soc = fujimod_catalog::ReferenceCatalog::bundled()
         .unwrap()
@@ -114,6 +130,7 @@ fn xt3_discovery_inputs_release_the_x_t3_buttons() {
         "xt3-rear-dial-press",
         "xt3-fn1-button",
         "xt3-fn2-button",
+        "xt3-front-dial-press",
     ] {
         let connection = body
             .connections
@@ -135,4 +152,13 @@ fn xt3_discovery_inputs_release_the_x_t3_buttons() {
         let level = levels.get(usize::from(port)).copied().unwrap_or(0);
         assert_ne!(level >> pin & 1, 0, "{id} reads pressed at reset");
     }
+}
+
+#[test]
+fn xt3_raw_conversion_declares_storage_channel_one_as_linked() {
+    let linked = resting("xt3")
+        .xp4_storage_dma_linked
+        .expect("declared linked storage DMA channels");
+    assert_eq!(linked.channels, vec![1]);
+    assert!(linked.validate().is_ok());
 }

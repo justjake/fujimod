@@ -4,10 +4,74 @@ mod batches;
 mod cache_tests;
 #[cfg(test)]
 mod exclusive_tests;
+#[cfg(not(target_os = "emscripten"))]
+pub(super) mod window;
 use crate::architecture::mprofile;
 use crate::architecture::mprofile::nvic::Nvic;
 use fujimod_emulator_cpu::{Access, Cpu, Register, arm, exclusive};
 use serde_json::{Value, json};
+use std::cell::{RefCell, RefMut};
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// The architectural controller moves between the board and a window worker.
+/// A threaded device domain can keep a shared handle outside fixed windows.
+pub(super) enum ProfileSlot {
+    Local(Box<RefCell<Profile>>),
+    Shared(Arc<Mutex<Profile>>),
+}
+
+impl ProfileSlot {
+    pub(super) fn new(profile: Profile, local: bool) -> Self {
+        if local {
+            Self::Local(Box::new(RefCell::new(profile)))
+        } else {
+            Self::Shared(Arc::new(Mutex::new(profile)))
+        }
+    }
+
+    pub(super) fn share(self) -> (Self, Self) {
+        let profile = match self {
+            Self::Local(profile) => Arc::new(Mutex::new(profile.into_inner())),
+            Self::Shared(profile) => profile,
+        };
+        (Self::Shared(profile.clone()), Self::Shared(profile))
+    }
+
+    pub(super) fn lock(&self) -> ProfileGuard<'_> {
+        match self {
+            Self::Local(profile) => ProfileGuard::Local(profile.borrow_mut()),
+            Self::Shared(profile) => {
+                ProfileGuard::Shared(profile.lock().unwrap_or_else(|error| error.into_inner()))
+            }
+        }
+    }
+}
+
+pub(super) enum ProfileGuard<'a> {
+    Local(RefMut<'a, Profile>),
+    Shared(MutexGuard<'a, Profile>),
+}
+
+impl Deref for ProfileGuard<'_> {
+    type Target = Profile;
+
+    fn deref(&self) -> &Profile {
+        match self {
+            Self::Local(profile) => profile,
+            Self::Shared(profile) => profile,
+        }
+    }
+}
+
+impl DerefMut for ProfileGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Profile {
+        match self {
+            Self::Local(profile) => profile,
+            Self::Shared(profile) => profile,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +80,31 @@ pub struct Config {
     pub board_ticks_per_second: u64,
     pub vector_base: u32,
 }
+/// Retire event hints that need the fixed-window scheduler's event register.
+pub(super) fn window_hint(
+    cpu: &dyn Cpu,
+    pc: u64,
+    first: u16,
+) -> Result<Option<fujimod_emulator_cpu::Hint>, String> {
+    use fujimod_emulator_cpu::Hint;
+    let hint = match first {
+        0xbf20 => Hint::WaitForEvent,
+        0xbf40 => Hint::SendEvent,
+        _ => return Ok(None),
+    };
+    let cpsr = get(cpu, special(arm::Register::Cpsr))?;
+    if !arm::thumb::condition_passed(cpsr) {
+        return Ok(None);
+    }
+    set(
+        cpu,
+        special(arm::Register::Cpsr),
+        arm::thumb::advance_it(cpsr),
+    )?;
+    set(cpu, Register::Pc, (pc as u32).wrapping_add(2) | 1)?;
+    Ok(Some(hint))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryView {
@@ -90,6 +179,25 @@ fn set(cpu: &dyn Cpu, r: Register, v: u32) -> Result<(), String> {
     super::set(cpu, r, v as u64)
 }
 impl Profile {
+    pub(super) fn window_clock(
+        &self,
+        now: u64,
+        time_scale: std::num::NonZeroU64,
+    ) -> Result<fujimod_emulator_cpu::Clock, String> {
+        let ticks_per_second = self
+            .config
+            .board_ticks_per_second
+            .checked_mul(time_scale.get())
+            .ok_or("M-profile window clock scale overflow")?;
+        Ok(fujimod_emulator_cpu::Clock {
+            now,
+            phase: 0,
+            ratio: fujimod_emulator_cpu::timeline::Ratio::new(
+                self.config.clock_hz,
+                ticks_per_second,
+            )?,
+        })
+    }
     pub(super) fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
         if saved.config != self.config
             || saved.views != self.views
@@ -234,7 +342,7 @@ impl Profile {
                 (address >= v.address && end <= v.address + v.size as u64)
                     .then(|| v.physical + address - v.address)
             })
-            .ok_or("M-profile exclusive/write is outside checked RAM views".into())
+            .ok_or_else(|| "M-profile exclusive/write is outside checked RAM views".into())
     }
     pub(super) fn clear_exclusive(&self) -> Result<(), String> {
         self.domain
@@ -534,7 +642,12 @@ impl Profile {
         self.before_instruction(cpu, pc, word)
     }
 
-    fn take_pending(&mut self, cpu: &dyn Cpu, pc: u64, idle: bool) -> Result<bool, String> {
+    pub(super) fn take_pending(
+        &mut self,
+        cpu: &dyn Cpu,
+        pc: u64,
+        idle: bool,
+    ) -> Result<bool, String> {
         self.ready = !idle && self.pending();
         // Without a ready exception the mask registers cannot select one.
         if self.ready
@@ -554,7 +667,12 @@ impl Profile {
         Ok(false)
     }
 
-    fn before_instruction(&mut self, cpu: &dyn Cpu, pc: u64, word: u16) -> Result<Entry, String> {
+    pub(super) fn before_instruction(
+        &mut self,
+        cpu: &dyn Cpu,
+        pc: u64,
+        word: u16,
+    ) -> Result<Entry, String> {
         // Only the encodings handled below need the condition state; every
         // other instruction executes natively whether or not it passes.
         if !super::mprofile_blocks::observed(word) {
@@ -631,6 +749,51 @@ impl Profile {
         } else {
             Entry::Execute
         })
+    }
+    /// Serve a System Control Space access (`offset` from `0xe000e000`) that
+    /// needs neither the processor's registers nor an exact guest time, so
+    /// translated code can make it in place. A batch ends before the next
+    /// SysTick deadline, so the controller's tick finds at any instruction
+    /// of it what it finds at `now`, the batch's start. None declines:
+    /// SysTick, the registers with processor or system effects, and a write
+    /// after which an exception can preempt now, which the ordinary access
+    /// then makes again; every write accepted here is idempotent. The flag
+    /// is whether an exception is pending afterwards, masked for now.
+    pub fn access_in_place(
+        &mut self,
+        cpu: &dyn Cpu,
+        offset: u64,
+        size: u8,
+        value: Option<u64>,
+        now: u64,
+    ) -> Option<(u64, bool)> {
+        if offset >= 0x1000
+            || (0x10..0x20).contains(&offset)
+            || matches!(offset, 0xd0c | 0xd88 | 0xdfc)
+        {
+            return None;
+        }
+        let ns = self.ns(now).ok()?;
+        let Some(v) = value else {
+            return Some((self.nvic.read(offset, u32::from(size), ns).ok()?, false));
+        };
+        self.nvic.write(offset, u32::from(size), v, ns).ok()?;
+        if !self.pending() {
+            return Some((0, false));
+        }
+        (!self.exception_ready(cpu).ok()?).then_some((0, true))
+    }
+    /// Whether a pending exception preempts before the next instruction.
+    pub fn exception_ready(&mut self, cpu: &dyn Cpu) -> Result<bool, String> {
+        Ok(self.pending()
+            && self
+                .nvic
+                .next(
+                    get(cpu, special(arm::Register::Primask))?,
+                    get(cpu, special(arm::Register::Basepri))?,
+                    get(cpu, special(arm::Register::Faultmask))?,
+                )
+                .is_some())
     }
     pub fn access(
         &mut self,

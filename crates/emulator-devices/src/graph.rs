@@ -9,6 +9,9 @@ pub struct DeviceWindow {
     pub base: u64,
     pub size: u64,
     pub kind: String,
+    /// Device domain serving this window, when the catalog assigns one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     #[serde(default)]
     pub options: toml::Table,
 }
@@ -18,10 +21,24 @@ pub struct Mapping {
     pub base: u64,
     pub size: u64,
 }
+/// A named MMIO window that needs a hardware clock before it will answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ClockGate {
+    pub block: String,
+    pub mapping: Mapping,
+    pub stall: bool,
+}
 pub struct Node {
     pub mappings: Vec<Mapping>,
     pub device: Box<dyn Device>,
     pub native_dependencies: Vec<usize>,
+    /// The other nodes whose changes alone, besides this node's own, can
+    /// change its `next_deadline`, when the board declares them (see
+    /// [`DeviceGraph::deadline_inputs`]).
+    pub deadline_inputs: Option<Vec<usize>>,
+    /// Device domain served by another bus, when the design assigns one.
+    pub domain: Option<String>,
+    pub clock_gates: Vec<ClockGate>,
 }
 #[derive(Default)]
 pub struct DeviceGraph {
@@ -56,8 +73,36 @@ impl DeviceGraph {
             mappings,
             device,
             native_dependencies: vec![],
+            deadline_inputs: None,
+            domain: None,
+            clock_gates: vec![],
         });
         id
+    }
+    /// Put every node whose mappings fall inside `base..base+size` in `domain`.
+    ///
+    /// A block may register several devices from one window, such as the DMA
+    /// channel pairs of its bank range; they all follow the window's domain.
+    pub fn assign_domain(&mut self, base: u64, size: u64, domain: &str) -> Result<(), String> {
+        let end = base
+            .checked_add(size)
+            .filter(|_| size != 0)
+            .ok_or("invalid device domain range")?;
+        let mut assigned = 0;
+        for node in &mut self.nodes {
+            if node
+                .mappings
+                .iter()
+                .any(|mapping| mapping.base >= base && mapping.base + mapping.size <= end)
+            {
+                node.domain = Some(domain.to_owned());
+                assigned += 1;
+            }
+        }
+        if assigned == 0 {
+            return Err(format!("no device in domain range {base:#x}..{end:#x}"));
+        }
+        Ok(())
     }
     pub fn at(&self, address: u64) -> Result<usize, String> {
         self.nodes
@@ -69,6 +114,20 @@ impl DeviceGraph {
             })
             .ok_or_else(|| format!("no device at {address:#x}"))
     }
+    pub fn gate_mmio(&mut self, device: usize, gate: ClockGate) -> Result<(), String> {
+        let node = self.nodes.get_mut(device).ok_or("no clock-gated device")?;
+        if !node.mappings.contains(&gate.mapping)
+            || node
+                .clock_gates
+                .iter()
+                .any(|other| other.mapping == gate.mapping)
+        {
+            return Err(format!("invalid clock-gated window for {}", gate.block));
+        }
+        node.clock_gates.push(gate);
+        Ok(())
+    }
+
     pub fn depend_on(&mut self, device: usize, sources: Vec<usize>) -> Result<(), String> {
         if device >= self.nodes.len()
             || sources
@@ -79,6 +138,24 @@ impl DeviceGraph {
             return Err("invalid native device dependencies".into());
         }
         self.nodes[device].native_dependencies = sources;
+        Ok(())
+    }
+    /// Declare that `device`'s `next_deadline` reads only state that its own
+    /// callbacks and those of `sources` change, and that an absent or future
+    /// deadline stays the same as the clock advances toward it. A bus may
+    /// then reuse the deadline it last asked for until one of them changes.
+    /// State another model, the host or the CPU can change in other ways
+    /// (shared memory, pins, inputs set outside the bus) rules this out.
+    pub fn deadline_inputs(&mut self, device: usize, sources: Vec<usize>) -> Result<(), String> {
+        if device >= self.nodes.len()
+            || sources
+                .iter()
+                .any(|&s| s >= self.nodes.len() || s == device)
+            || sources.iter().copied().collect::<BTreeSet<_>>().len() != sources.len()
+        {
+            return Err("invalid device deadline inputs".into());
+        }
+        self.nodes[device].deadline_inputs = Some(sources);
         Ok(())
     }
 }
@@ -130,6 +207,16 @@ mod tests {
         graph.depend_on(first, vec![source, second]).unwrap();
         assert!(graph.nodes[source].mappings.is_empty());
         assert_eq!(graph.nodes[first].native_dependencies, vec![source, second]);
+        assert!(graph.deadline_inputs(first, vec![first]).is_err());
+        assert!(graph.deadline_inputs(first, vec![second, second]).is_err());
+        assert!(graph.deadline_inputs(first, vec![3]).is_err());
+        assert_eq!(graph.nodes[first].deadline_inputs, None);
+        graph.deadline_inputs(first, vec![second]).unwrap();
+        assert_eq!(graph.nodes[first].deadline_inputs, Some(vec![second]));
+        graph.assign_domain(0x1100, 0x100, "m4").unwrap();
+        assert_eq!(graph.nodes[first].domain, None);
+        assert_eq!(graph.nodes[second].domain.as_deref(), Some("m4"));
+        assert!(graph.assign_domain(0x2000, 0x100, "m4").is_err());
     }
     #[test]
     fn multiple_windows_keep_one_owner_and_validate_atomically() {

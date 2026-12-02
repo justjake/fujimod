@@ -256,10 +256,11 @@ impl Session {
         if !saved.powered_on {
             for old in self.frames.values_mut() {
                 let mut frame = (**old).clone();
-                frame.rgba.fill(0);
-                for p in frame.rgba.as_chunks_mut::<4>().0 {
-                    p[3] = 255;
+                let mut rgba = vec![0; frame.rgba.len()];
+                for pixel in rgba.as_chunks_mut::<4>().0 {
+                    pixel[3] = 255;
                 }
+                frame.rgba = rgba.into();
                 frame.sequence = frame.sequence.saturating_add(1);
                 *old = Arc::new(frame);
             }

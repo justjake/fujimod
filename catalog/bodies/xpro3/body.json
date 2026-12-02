@@ -4,6 +4,11 @@
   "id": "xpro3",
   "soc_id": "xp4",
   "dram_bytes": 536870912,
+  "hardware": {
+    "board": {
+      "dram_basis": "Installed DRAM capacity is not independently qualified; the X-Pro3 2.00 firmware record declares the software address-space bound used for discovery."
+    }
+  },
   "storage_slots": [
     {
       "id": "sd_card",

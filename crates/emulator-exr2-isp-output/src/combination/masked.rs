@@ -1,5 +1,10 @@
-//! Declared packed-422 mask blend. Mask sampling and Q8 interpolation are
-//! approximations; an optional third source is added as a centered residual.
+//! Packed-422 mask blend, as the X-E2S computes it (camera, 2026-11-30):
+//! out = s0 + (s1 - s0) * w / 256 per byte, where w is the 8-bit mask
+//! upsampled by 2 or 4 (control bits 12-13) with bilinear interpolation and
+//! rounded to a multiple of 4 (halves up). Every raster starts at its address
+//! register; a pixel pair's chroma takes its first pixel's weight, and the
+//! right and bottom edges interpolate toward the bytes after the mask. A third
+//! source and a mask at full scale were not measured and refuse.
 use super::{Prepared, read_rows};
 use fujimod_emulator_devices::Cx;
 use fujimod_emulator_imaging::exr2_isp::dma::{MAX_BYTES, Raster};
@@ -8,7 +13,6 @@ pub(super) fn prepare(cx: &Cx<'_>, word: impl Fn(u16) -> u32) -> Result<Prepared
     let control = word(4);
     let source_count = match control & !0x3000 {
         0x23 => 2,
-        0x33 => 3,
         _ => 0,
     };
     let scale = 1usize << ((control >> 12) & 3);
@@ -20,7 +24,7 @@ pub(super) fn prepare(cx: &Cx<'_>, word: impl Fn(u16) -> u32) -> Result<Prepared
     let input_alignment = 1usize << (format >> 12 & 7);
     let output_alignment = 1usize << (format >> 28 & 7);
     if source_count == 0
-        || scale > 4
+        || !(scale == 2 || scale == 4)
         || width == 0
         || !width.is_multiple_of(2)
         || height == 0
@@ -33,8 +37,8 @@ pub(super) fn prepare(cx: &Cx<'_>, word: impl Fn(u16) -> u32) -> Result<Prepared
         || format & !0x70007000 != 0
         || input_alignment > 16
         || output_alignment > 16
-        || source_count == 2 && (word(0x20) != 0 || word(0x24) != 0)
-        || source_count == 3 && word(0x20) == 0
+        || word(0x20) != 0
+        || word(0x24) != 0
         || word(0x40) != 0
         || word(0x4c) != 0
     {
@@ -92,25 +96,39 @@ pub(super) fn prepare(cx: &Cx<'_>, word: impl Fn(u16) -> u32) -> Result<Prepared
     if bytes > MAX_BYTES {
         return Err("combination blend mask staging exceeds bound".into());
     }
-    let mask = read_rows(cx, mask, mask_width)?;
+    mask.validate(mask_width)?;
+    // The last pixels of each row and the last rows interpolate toward the
+    // bytes after the mask, as the camera does: read two rows past it.
+    let pitch = mask.pitch;
+    let span = read_rows(
+        cx,
+        Raster {
+            width: pitch,
+            height: mask.height + 2,
+            ..mask
+        },
+        pitch,
+    )?;
+    let sample = |u: usize, v: usize| -> usize { usize::from(span[v * pitch + u]) };
+    let weight = |x: usize, y: usize| -> u16 {
+        let (u, fu, v, fv) = (x / scale, x % scale, y / scale, y % scale);
+        let sum = sample(u, v) * (scale - fu) * (scale - fv)
+            + sample(u + 1, v) * fu * (scale - fv)
+            + sample(u, v + 1) * (scale - fu) * fv
+            + sample(u + 1, v + 1) * fu * fv;
+        let area = scale * scale;
+        ((sum + 2 * area) / (4 * area) * 4) as u16
+    };
     let mut pixels = vec![0; width * height * 2];
     for y in 0..height {
         for x in (0..width).step_by(2) {
             for component in 0..4 {
-                let x = x + usize::from(component == 1);
                 let offset = y * width * 2 + (x / 2) * 4 + component;
-                let weight = u16::from(mask[(y / scale) * mask_width + x / scale]);
-                let blended = ((u16::from(sources[0][offset]) * weight
-                    + u16::from(sources[1][offset]) * (256 - weight)
+                let w = weight(x + usize::from(component == 1), y);
+                pixels[offset] = ((u16::from(sources[0][offset]) * (256 - w)
+                    + u16::from(sources[1][offset]) * w
                     + 128)
-                    >> 8) as i32;
-                let residual = if source_count == 3 {
-                    let neutral = if component >= 2 { 128 } else { 0 };
-                    i32::from(sources[2][offset]) - neutral
-                } else {
-                    0
-                };
-                pixels[offset] = (blended + residual).clamp(0, 255) as u8;
+                    >> 8) as u8;
             }
         }
     }
@@ -155,43 +173,106 @@ pub(super) mod tests {
             ]),
         )
     }
-    #[test]
-    fn addressed_mask_changes_each_pixel_pair_and_latches_two_real_sources() {
-        let (mut host, words) = fixture();
-        let result = prepare(&host.cx(), |o| words.get(&o).copied().unwrap_or(0)).unwrap();
-        assert_eq!(
-            &result.pixels[..16],
-            &[
-                20, 40, 200, 0, 78, 155, 195, 18, 40, 50, 60, 70, 199, 100, 254, 1
-            ]
-        );
-        assert!(host.effects.is_empty());
+    /// The X-E2S job: source k's luma 64 k + 2 x, chroma 64 k + 2 y + 1 and
+    /// 64 k + 63 - 2 y, 16 pixels by 8 rows.
+    fn coded_sources(host: &mut TestHost) {
+        for k in 0..2 {
+            for y in 0..8 {
+                for x in (0..16).step_by(2) {
+                    let at = 0x10000 * (k + 1) + y * 32 + x * 2;
+                    host.ram[at..at + 4].copy_from_slice(&[
+                        (64 * k + 2 * x) as u8,
+                        (64 * k + 2 * x + 2) as u8,
+                        (64 * k + 2 * y + 1) as u8,
+                        (64 * k + 63 - 2 * y) as u8,
+                    ]);
+                }
+            }
+        }
+    }
+    fn camera_job(
+        host: &mut TestHost,
+        scale: usize,
+        mask: impl Fn(usize, usize) -> u8,
+    ) -> BTreeMap<u16, u32> {
+        coded_sources(host);
+        // The whole pitch and two rows past the mask, as in memory around a real mask.
+        for v in 0..8 / scale + 2 {
+            for u in 0..16 {
+                host.ram[0x40000 + v * 16 + u] = mask(u, v);
+            }
+        }
+        BTreeMap::from([
+            (4, if scale == 2 { 0x1023 } else { 0x2023 }),
+            (0x10, 0x10000),
+            (0x14, 16),
+            (0x18, 0x20000),
+            (0x1c, 16),
+            (0x28, 0x40000),
+            (0x2c, 16),
+            (0x30, 0x30000),
+            (0x34, 16),
+            (0x38, 0x00080010),
+            (0x3c, 0x00100020),
+            (0xd0, 0x30004000),
+        ])
+    }
+    /// Source 1 is source 0 plus 64 in every byte, so each output byte gives its weight: out = s0 + w / 4.
+    fn weights(pixels: &[u8], y: usize) -> Vec<u16> {
+        (0..32)
+            .map(|byte| {
+                let x = byte / 4 * 2 + usize::from(byte % 4 == 1);
+                let s0 = match byte % 4 {
+                    0 | 1 => 2 * x,
+                    2 => 2 * y + 1,
+                    _ => 63 - 2 * y,
+                };
+                (u16::from(pixels[y * 32 + byte]) - s0 as u16) * 4
+            })
+            .collect()
     }
     #[test]
-    fn third_source_is_added_as_a_centered_residual() {
-        let (mut host, mut words) = fixture();
-        for y in 0..4 {
-            host.ram[0x50000 + y * 16..0x50010 + y * 16].copy_from_slice(&[
-                1, 2, 128, 128, 3, 4, 128, 128, 5, 6, 128, 128, 7, 8, 128, 128,
-            ]);
+    fn column_masks_interpolate_as_the_camera_measured() {
+        // X-E2S, column mask 8 u: at scale 2 a pair's first pixel takes 8 g and its second
+        // 8 g + 4; at scale 4 the pairs step by 4 and the second pixel rounds up to the next step.
+        // The last pair interpolates toward the byte after the mask row.
+        for (scale, step) in [(2, 8), (4, 4)] {
+            let mut host = TestHost::new();
+            let words = camera_job(&mut host, scale, |u, _| (8 * u) as u8);
+            let pixels = prepare(&host.cx(), |o| words.get(&o).copied().unwrap_or(0))
+                .unwrap()
+                .pixels;
+            for y in 0..8 {
+                let expected: Vec<u16> = (0..8u16)
+                    .flat_map(|g| {
+                        let w = g * step;
+                        [w, w + 4, w, w]
+                    })
+                    .collect();
+                assert_eq!(weights(&pixels, y), expected, "scale {scale} row {y}");
+            }
+            assert!(host.effects.is_empty());
         }
-        words.insert(4, 0x1033);
-        words.insert(0x20, 0x50000);
-        words.insert(0x24, 8);
-        let result = prepare(&host.cx(), |o| words.get(&o).copied().unwrap_or(0)).unwrap();
-        assert_eq!(
-            &result.pixels[..16],
-            &[
-                21, 42, 200, 0, 81, 159, 195, 18, 45, 56, 60, 70, 206, 108, 254, 1
-            ]
-        );
-        assert_eq!(result.bytes, 264);
-        assert!(host.effects.is_empty());
+    }
+    #[test]
+    fn row_masks_interpolate_as_the_camera_measured() {
+        // X-E2S, row mask 4 v at scale 2: row y takes 4 * ceil(y / 2) (2 y rounded halves up to 4).
+        let mut host = TestHost::new();
+        let words = camera_job(&mut host, 2, |_, v| (4 * v) as u8);
+        let pixels = prepare(&host.cx(), |o| words.get(&o).copied().unwrap_or(0))
+            .unwrap()
+            .pixels;
+        for y in 0..8usize {
+            let w = (4 * y.div_ceil(2)) as u16;
+            assert_eq!(weights(&pixels, y), vec![w; 32], "row {y}");
+        }
     }
     #[test]
     fn unsupported_source_count_bad_scale_and_output_mask_alias_refuse() {
         for (offset, value) in [
             (0x20, 0x50000),
+            (4, 0x1033),
+            (4, 0x0023),
             (4, 0x3023),
             (4, 0x1043),
             (0x30, 0x40000),

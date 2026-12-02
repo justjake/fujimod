@@ -320,12 +320,14 @@ fn dynarmic_scheduler_window_matches_instruction_observation() {
     assert_eq!(window.0, [48]);
     assert_eq!(window.1, 48);
     assert_eq!(window.2, [42, 43, 0x8000_0003, 7, 0x10034]);
-    assert_eq!(window.3, [(3, 0x8000000), (9, 0), (10, 0x8000000)]);
+    // A device access counts the instruction making it as entered, as on
+    // Unicorn: the loads are the fourth and eleventh instructions.
+    assert_eq!(window.3, [(4, 0x8000000), (10, 0), (11, 0x8000000)]);
 }
 
 #[cfg(all(
     feature = "dynarmic",
-    target_arch = "aarch64",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
     any(target_os = "linux", target_os = "macos")
 ))]
 #[test]
@@ -438,12 +440,17 @@ fn projected_device_reads_preserve_fractional_clock_and_deadline() {
         projected >= 5,
         "expected native projected reads, got {projected}"
     );
-    assert_eq!(observed_projected, 0);
+    // The watched entry is outside the loop, so the observed run keeps its
+    // native batches and projects the same reads.
+    assert!(
+        observed_projected >= 5,
+        "expected native projected reads beside a watched entry, got {observed_projected}"
+    );
 }
 
 #[cfg(all(
     feature = "dynarmic",
-    target_arch = "aarch64",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
     any(target_os = "linux", target_os = "macos")
 ))]
 #[test]
@@ -558,8 +565,10 @@ fn repeated_read_window_expires_at_a_deadline_and_a_guest_write() {
         board.run_for_instructions(12, 32).unwrap();
         let cpu = board.cpu(0).unwrap();
         let values = [0, 1, 2, 3, 4, 7].map(|r| super::scalar(cpu, arm::CORE[r]).unwrap());
+        // The loads are the first three instructions and count themselves as
+        // entered, as on Unicorn: the countdown reads at ticks 1, 2 and 3.
         let expected = if countdown {
-            [3, 2, 1, 9, 11, 11]
+            [2, 1, 0, 9, 11, 11]
         } else {
             [7, 7, 7, 9, 11, 11]
         };

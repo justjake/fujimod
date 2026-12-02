@@ -15,11 +15,33 @@ Build and install the extension from the repository root:
 uv run --locked python scripts/python_extension.py
 ```
 
-It compiles `fujimod._native` with Cargo's release profile, checks that it
-loads, replaces `python/fujimod/_native.abi3.so` and puts `python/` on the
-environment's path. Rerun it after Rust changes.
+It compiles `fujimod._native`, checks that it loads, replaces
+`python/fujimod/_native.abi3.so` and puts `python/` on the environment's
+path. Rerun it after Rust changes.
+
+The extension defaults to Cargo's incremental release profile. Pass
+`--pgo` for ThinLTO and PGO with a compatible shared native profile.
+The [native build instructions](../../crates/emulator/README.md#refresh-a-profile)
+describe how to refresh the profile for both frontends.
+
+On ARM64 and x86-64 macOS and Linux, the native build includes Dynarmic.
+Initialize the recursive submodules and install CMake, Ninja, and Boost headers
+before building. `Board.open_camera` and `Board.from_inputs` use Dynarmic for
+exact EXR II, XP4, and X-Processor Pro runs and for the XP5 Cortex-M4.
+`Board.open_camera(snapshot=...)` uses the saved CPU backend. In
+`Board.from_inputs`, pass `cpu_backend="unicorn"` to select Unicorn or
+`cpu_backend="dynarmic"` to select Dynarmic for supported cores. Use `python_extension.py --no-dynarmic` to build with Unicorn.
+
+Strict XP4 and X-Processor Pro sessions built from `Xp4Definition` also choose
+Dynarmic when available. Discovery and definitions that declare Unicorn
+coherence ranges choose Unicorn. Set `cpu_backend` in the definition options
+to select a backend explicitly.
 
 ## Native execution
+
+Use `board.run_report()` to read the board's wall and guest
+timing, per-core instruction rates, observed boot milestones, and ranked
+device costs.
 
 The native extension also exposes `fujimod.emulator`. For a resolved graph, build a
 `Definition` from its execution graph, device plan and identified assets, then

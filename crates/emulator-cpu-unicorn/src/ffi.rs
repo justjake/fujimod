@@ -287,6 +287,7 @@ api! {
     uc_reg_write: unsafe extern "C" fn(_: Engine, _: c_int, _: *const c_void) -> Error,
     uc_reg_read2: unsafe extern "C" fn(_: Engine, _: c_int, _: *mut c_void, _: *mut usize) -> Error,
     uc_reg_write2: unsafe extern "C" fn(_: Engine, _: c_int, _: *const c_void, _: *mut usize) -> Error,
+    uc_reg_read_batch2: unsafe extern "C" fn(_: Engine, _: *const c_int, _: *const *mut c_void, _: *mut usize, _: c_int) -> Error,
     uc_mem_read: unsafe extern "C" fn(_: Engine, _: u64, _: *mut c_void, _: u64) -> Error,
     uc_mem_write: unsafe extern "C" fn(_: Engine, _: u64, _: *const c_void, _: u64) -> Error,
     uc_vmem_translate: unsafe extern "C" fn(_: Engine, _: u64, _: u32, _: *mut u64) -> Error,
@@ -328,6 +329,9 @@ mod linked {
             permissions: u32,
             backing: *mut c_void,
         ) -> Error;
+        pub(crate) fn uc_embedder_watch_all_stores(engine: Engine, enabled: bool) -> Error;
+        pub(crate) fn uc_embedder_retire_a64_replacement(engine: Engine, address: u64) -> Error;
+        pub(crate) fn uc_embedder_set_a64_coarse_guard(engine: Engine, enabled: bool) -> Error;
         fn uc_embedder_set_write_hook_pc_sync(engine: Engine, enabled: bool) -> Error;
         fn uc_embedder_set_page_hooks(engine: Engine, enabled: bool) -> Error;
         fn uc_embedder_observe_backings(
@@ -356,6 +360,11 @@ mod linked {
             hook: *mut usize,
             begin: u64,
             end: u64,
+        ) -> Error;
+        pub(crate) fn uc_embedder_set_a64_exclusive(
+            engine: Engine,
+            callback: Option<unsafe extern "C" fn(*mut c_void, u64, usize, u32) -> bool>,
+            data: *mut c_void,
         ) -> Error;
         pub(crate) fn uc_embedder_set_code_tracking(
             engine: Engine,
@@ -416,5 +425,7 @@ mod linked {
 }
 
 pub(super) use linked::{
-    uc_embedder_invalidate_backing, uc_embedder_set_code_tracking, uc_embedder_sync_code_tracking,
+    uc_embedder_invalidate_backing, uc_embedder_retire_a64_replacement,
+    uc_embedder_set_a64_coarse_guard, uc_embedder_set_a64_exclusive, uc_embedder_set_code_tracking,
+    uc_embedder_sync_code_tracking, uc_embedder_watch_all_stores,
 };

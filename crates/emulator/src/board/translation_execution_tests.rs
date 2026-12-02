@@ -164,9 +164,12 @@ fn the_walker_agrees_with_the_running_core() {
 fn a_read_only_page_refuses_the_store_without_a_side_effect() {
     let mut board = translated_execution(READ_ONLY);
     let failure = board.run_until(PROGRAM.len() as u64, 1).unwrap_err();
-    assert!(
-        failure.contains("exception") || failure.contains("permission"),
-        "{failure}"
+    // The store's permission fault enters the EL1 vectors, which this guest
+    // leaves unmapped at VBAR_EL1 0; the fault at the SP_EL1 entry is refused.
+    assert_eq!(
+        failure,
+        "CPU0 backend at PC 0x200, LR 0x0, instruction unavailable, X0 0x0: \
+         AArch64 prefetch abort at its own vector 0x200 (ESR 0x86000007)"
     );
     assert_eq!(
         word(&board, DATA_PA),

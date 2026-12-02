@@ -1,3 +1,4 @@
+import type { EmulatorLinks } from '../scripts/sbom/emulator.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +10,8 @@ import { writeLicenseIndex } from '../scripts/sbom/licenses.ts';
 import { emittedPackageDirectories, npmComponents } from '../scripts/sbom/npm.ts';
 import { vendoredComponents } from '../scripts/sbom/vendor.ts';
 import { linkedCrates } from '../../../bindings/javascript/scripts/linked-crates.ts';
-import { readRuntimeSbom, runtimeSbom, type EmulatorLinks } from '../scripts/sbom/runtime.ts';
+import { packagedRuntimeSbom, readRuntimeSbom, runtimeSbom } from '../scripts/sbom/runtime.ts';
+import { packageWebsiteComponents } from '../scripts/sbom/javascript.ts';
 
 test('emitted npm inputs select packages and the lockfile supplies their versions', () => {
   const root = resolve(import.meta.dirname, '../../..');
@@ -79,6 +81,44 @@ test('runtime SBOM requires linker evidence for the exact staged Wasm', () => {
     assert.throws(() => runtimeSbom(runtime, runtime, [], links), /No matching linker evidence/);
   } finally {
     rmSync(runtime, { recursive: true, force: true });
+  }
+});
+
+test('portable package evidence verifies staged Wasm and selects product components', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'fujimod-package-sbom-'));
+  const digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+  const website: Component = {
+    name: 'website',
+    version: '1',
+    source: 'https://example.com/source',
+    license: 'MIT',
+    texts: ['MIT license'],
+    products: ['website'],
+  };
+  const emulator: Component = { ...website, name: 'emulator', products: ['emulator'] };
+  try {
+    const evidence = {
+      schema: 1,
+      wasm: { 'fujimod_bg.wasm': digest, 'camera.wasm': digest },
+      components: [website, emulator],
+    };
+    writeFileSync(join(directory, 'distribution-sbom.json'), JSON.stringify(evidence));
+    writeFileSync(join(directory, 'fujimod_bg.wasm'), 'abc');
+    assert.deepEqual(packageWebsiteComponents(directory), [website]);
+    mkdirSync(join(directory, 'camera'));
+    writeFileSync(
+      join(directory, 'catalog.json'),
+      JSON.stringify({ firmwares: [{ emulate: { bundle: 'runtime/camera/' } }] }),
+    );
+    writeFileSync(join(directory, 'camera/wasm.json'), '{}');
+    writeFileSync(join(directory, 'camera/camera.wasm'), 'abc');
+    assert.deepEqual(packagedRuntimeSbom(directory, [], evidence).components, [emulator]);
+    writeFileSync(join(directory, 'fujimod_bg.wasm'), 'changed');
+    assert.throws(() => packageWebsiteComponents(directory), /does not match/);
+    writeFileSync(join(directory, 'camera/camera.wasm'), 'changed');
+    assert.throws(() => packagedRuntimeSbom(directory, [], evidence), /does not match/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 

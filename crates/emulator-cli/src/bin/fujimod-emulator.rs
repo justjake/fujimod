@@ -18,7 +18,7 @@ use std::{
 
 const HELP: &str = "Usage: fujimod-emulator boot --camera CAMERA [--actions ACTIONS] [--seconds N] [--wall-seconds N]\n\
   [--output DIR] [--screenshot PNG] [--gui] [run flags]\n\
-  fujimod-emulator open --camera CAMERA [--gui]\n\n\
+  fujimod-emulator open --camera CAMERA [--cpu-backend unicorn|dynarmic] [--gui]\n\n\
 CAMERA is the camera description the MCP server's camera_open and Python's Board.open_camera take\n\
 (catalog/schemas/emulator-camera.generated.schema.json): body (required, a catalog body such as\n\
 xh2s), firmware (a version such as 7.30, a firmware id, or none; the body's newest when omitted),\n\
@@ -38,7 +38,8 @@ JSON (an argument starting with { or [). Relative paths inside resolve from that
 or the current directory for inline or standard-input JSON.\n\n\
 Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction-limit COUNT,\n\
 --status-every N (guest time), --output DIR, --screenshot PNG, --trace FILE [--trace-limit N],\n\
---load-snapshot FILE, --save-snapshot FILE, --save-nor FILE (XP4), --quantum N, --mod MANIFEST...,\n\
+--load-snapshot FILE, --save-snapshot FILE, --save-nor FILE (XP4), --save-card FILE, --quantum N,\n\
+--mod MANIFEST...,\n\
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic, and for XP5\n\
 --manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...], --dump ADDR:LEN[;...],\n\
 --hash ADDR:LEN[;...].\n\
@@ -130,6 +131,7 @@ struct RunFlags {
     load_snapshot: Option<String>,
     save_snapshot: Option<String>,
     save_nor: Option<String>,
+    save_card: Option<String>,
     quantum: Option<usize>,
     mods: Vec<String>,
     patch: Option<String>,
@@ -158,7 +160,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 23] = [
+const VALUED: [&str; 24] = [
     "--camera",
     "--actions",
     "--seconds",
@@ -172,6 +174,7 @@ const VALUED: [&str; 23] = [
     "--load-snapshot",
     "--save-snapshot",
     "--save-nor",
+    "--save-card",
     "--quantum",
     "--mod",
     "--patch",
@@ -224,7 +227,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
                 "unknown option: {key}; the camera description and the action list carry the camera's inputs"
             ));
         }
-        if command == "open" && key != "--camera" {
+        if command == "open" && !matches!(key.as_str(), "--camera" | "--cpu-backend") {
             return Err(format!("{key} applies to boot, not open"));
         }
         let value = args
@@ -309,6 +312,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
     run.load_snapshot = take("--load-snapshot");
     run.save_snapshot = take("--save-snapshot");
     run.save_nor = take("--save-nor");
+    run.save_card = take("--save-card");
     run.patch = take("--patch");
     run.manifest = take("--manifest");
     run.watch_pcs = take("--watch-pcs");
@@ -349,6 +353,7 @@ struct Boot {
     base: PathBuf,
     actions: Actions,
     run: RunFlags,
+    snapshot: Option<boot::SnapshotFile>,
     gui: bool,
 }
 
@@ -564,6 +569,14 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         }
     }
     let mut request = emulator::description::request(camera, &base)?;
+    let explicit_backend = arguments
+        .run
+        .cpu_backend
+        .as_deref()
+        .map(str::parse)
+        .transpose()?;
+    request.cpu_backend =
+        explicit_backend.or(arguments.run.discovery.then_some(RunCpuBackend::Unicorn));
     // A boot run reads its internal flash image itself; the camera object names it as a path.
     request.nand_image = None;
     let library = match &request.files {
@@ -593,25 +606,26 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         ));
     }
     let mut resolved = plan.resolved;
-    if let Some(backend) = &arguments.run.cpu_backend {
-        let backend = match backend.as_str() {
-            "unicorn" => RunCpuBackend::Unicorn,
-            "dynarmic" => RunCpuBackend::Dynarmic,
-            _ => return Err("--cpu-backend must be unicorn or dynarmic".into()),
-        };
-        resolved
-            .configuration
-            .preset
-            .as_mut()
-            .ok_or("--cpu-backend requires a run configuration with factory options")?
-            .factory_options
-            .cpu_backend = Some(backend);
-        resolved.validate()?;
+    let snapshot = if plan.path == StartupPath::Xp5 {
+        None
+    } else {
+        arguments
+            .run
+            .load_snapshot
+            .as_deref()
+            .map(std::path::Path::new)
+            .map(boot::SnapshotFile::read)
+            .transpose()?
+    };
+    if let Some(snapshot) = &snapshot
+        && explicit_backend.is_none()
+    {
+        resolved.override_cpu_backend(snapshot.cpu_backend()?)?;
     }
     Ok(Boot {
         resolved,
         files: Files {
-            update: boot::FirmwareFile::Bytes(files.update),
+            update: boot::FirmwareFile::Measured(files.update),
             boot_rom: files.boot_rom.map(boot::FirmwareFile::Bytes),
         },
         actions: Actions::from_list(&actions.0)?,
@@ -624,6 +638,7 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         library,
         base,
         run: arguments.run.clone(),
+        snapshot,
         gui: arguments.gui,
     })
 }
@@ -658,7 +673,7 @@ fn prepare_mod(
     .map(Some)
 }
 
-fn run_exr2(boot_options: Boot) -> Result<Outcome, String> {
+fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     let run = boot_options.run.clone();
     boot_options.refuse_run(
         "EXR II",
@@ -669,6 +684,7 @@ fn run_exr2(boot_options: Boot) -> Result<Outcome, String> {
             ("dump", run.dump.is_some()),
             ("hash", run.hash.is_some()),
             ("save_nor", run.save_nor.is_some()),
+            ("save_card", run.save_card.is_some()),
         ],
     )?;
     boot_options.actions.refuse("EXR II", false, false)?;
@@ -737,7 +753,9 @@ fn run_exr2(boot_options: Boot) -> Result<Outcome, String> {
     let screenshot = boot_options.path(&run.screenshot);
     let limit = run.instruction_limit.unwrap_or(2_000_000_000);
     let pc_trace = boot_options.pc_trace();
-    let execution_policy = boot_options.execution_policy(pc_trace.is_some());
+    let cpu_backend = resolved.configuration.cpu_backend();
+    let execution_policy =
+        boot_options.execution_policy(pc_trace.is_some() || cpu_backend == RunCpuBackend::Dynarmic);
     let mode = boot::discovery_mode(run.discovery);
     let stubs = run
         .stubs
@@ -746,8 +764,8 @@ fn run_exr2(boot_options: Boot) -> Result<Outcome, String> {
         .collect::<Result<Vec<_>, _>>()?;
     let mut session = boot::open(resolved, boot::StartupInputs::Exr2 { options, mode })?.session;
     session.board.install_discovery_callee_stubs(&stubs)?;
-    if let Some(path) = boot_options.path(&run.load_snapshot) {
-        boot::load_snapshot(&mut session, &path)?;
+    if let Some(snapshot) = boot_options.snapshot.take() {
+        snapshot.restore(&mut session)?;
     }
     boot::media::insert(&mut session, &Boot::card(&first))?;
     for (_, port, pin, high) in &boot_options.actions.gpio {
@@ -839,6 +857,8 @@ fn run_exr2(boot_options: Boot) -> Result<Outcome, String> {
         boot::save_snapshot(&session, &path)?;
     }
     let mut receipt = serde_json::to_value(&report).map_err(|error| error.to_string())?;
+    receipt["cpu_backend"] = serde_json::json!(cpu_backend);
+    receipt["run_report"] = serde_json::json!(session.board.run_report()?);
     if let Some(loaded) = loaded_mod {
         receipt["mod"] = loaded.report(&boot::mod_loader::BoardMachine(&session.board));
     }
@@ -857,7 +877,13 @@ fn run_exr2(boot_options: Boot) -> Result<Outcome, String> {
 
 fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     let run_options = boot_options.run.clone();
-    boot_options.refuse_run("XP5", &[("save_nor", run_options.save_nor.is_some())])?;
+    boot_options.refuse_run(
+        "XP5",
+        &[
+            ("save_nor", run_options.save_nor.is_some()),
+            ("save_card", run_options.save_card.is_some()),
+        ],
+    )?;
     boot_options.actions.refuse("XP5", true, false)?;
     if boot_options.camera.nand_image.is_some() {
         return Err("camera.nand_image does not apply to XP5 runs".into());
@@ -885,8 +911,6 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         screenshot: boot_options.path(&run_options.screenshot),
         dump: run_options.dump.clone(),
         hash: run_options.hash.clone(),
-        update: boot_options.files.update.clone(),
-        boot_rom: boot_options.files.boot_rom.clone(),
         cards: boot_options.named_cards(),
         keys: boot_options.actions.keys(),
         gpio,
@@ -916,6 +940,8 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         output: boot_options
             .path(&run_options.output)
             .ok_or("an XP5 run needs --output")?,
+        update: boot_options.files.update,
+        boot_rom: boot_options.files.boot_rom,
     };
     if gui {
         let room = fujimod_emulator_gui::Room::loopback()?;
@@ -938,7 +964,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     Ok(Outcome { success: true })
 }
 
-fn run_application(options: Boot) -> Result<Outcome, String> {
+fn run_application(mut options: Boot) -> Result<Outcome, String> {
     let run = options.run.clone();
     options.refuse_run(
         "application-profile",
@@ -951,9 +977,6 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
         ],
     )?;
     options.actions.refuse("application-profile", false, true)?;
-    if options.cards.sd_card_2.is_some() {
-        return Err("an application-profile start has one SD card slot".into());
-    }
     let resolved = options.resolved.clone();
     let card = Boot::card(&options.cards.first());
     if !card.present || card.write_protected {
@@ -964,6 +987,7 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
         plan: options.application_plan.clone(),
         card_image: card.image,
         card_files: card.files,
+        second_card: options.cards.sd_card_2.as_ref().map(Boot::card),
         camera_settings: options.settings.clone(),
         discovery: run.discovery,
         quantum: run.quantum,
@@ -973,9 +997,9 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
     let output = options.path(&run.output);
     let screenshot = options.path(&run.screenshot);
     let status = Boot::duration(run.status_every, "status_every")?;
-    let load_snapshot = options.path(&run.load_snapshot);
     let save_snapshot = options.path(&run.save_snapshot);
     let save_nor = options.path(&run.save_nor);
+    let save_card = options.path(&run.save_card);
     let mut power_inputs = std::collections::VecDeque::from(if options.actions.power.is_empty() {
         Vec::new()
     } else {
@@ -1018,10 +1042,10 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
         .map(|specification| boot::host::parse_stub(specification))
         .collect::<Result<Vec<_>, _>>()?;
     let stubbed = stubs.iter().map(|stub| stub.address).collect::<Vec<_>>();
-    if let Some(path) = load_snapshot {
-        started.load_snapshot(&path)?;
-    }
     let boot::application::Board::Shared(session) = &mut started.board;
+    if let Some(snapshot) = options.snapshot.take() {
+        snapshot.restore(session)?;
+    }
     session.board.set_execution_policy(policy)?;
     session.board.install_discovery_callee_stubs(&stubs)?;
     let trace = trace_output
@@ -1124,6 +1148,13 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
         std::fs::write(&path, started.board.nor_medium()?)
             .map_err(|error| format!("{}: {error}", path.display()))?;
     }
+    if let Some(path) = save_card {
+        let written = boot::media::save(&path, &started.board.card_medium()?)?;
+        eprintln!(
+            "FUJIMOD card {}: {written} nonzero sectors saved",
+            path.display()
+        );
+    }
     if let Some(path) = screenshot {
         let shown = started.display_frames();
         let frame = shown.first().ok_or("no active scanout published a frame")?;
@@ -1152,7 +1183,7 @@ fn run_application(options: Boot) -> Result<Outcome, String> {
 }
 
 /// Open any camera from its files and run it live in the desktop window.
-fn run_window(options: Boot) -> Result<Outcome, String> {
+fn run_window(mut options: Boot) -> Result<Outcome, String> {
     let request = boot::Request {
         update: options.files.update.clone(),
         boot_rom: options.files.boot_rom.clone(),
@@ -1163,6 +1194,7 @@ fn run_window(options: Boot) -> Result<Outcome, String> {
         application_plan: options.application_plan.clone(),
         cards: options.named_cards(),
         discovery: options.run.discovery,
+        execution_policy: ExecutionPolicy::Exact,
         sd_card_transfer_ticks: None,
         card_layout: None,
         card_initialization_fault: None,
@@ -1175,7 +1207,16 @@ fn run_window(options: Boot) -> Result<Outcome, String> {
         scene: options.scene.clone(),
     };
     let selection = options.resolved.reference.clone();
-    let camera = boot::open_request(options.resolved.clone(), request)?;
+    let mut camera = boot::open_request(options.resolved.clone(), request)?;
+    if let Some(snapshot) = options.snapshot.take() {
+        snapshot.restore(&mut camera.session)?;
+    }
+    camera
+        .session
+        .board
+        .set_execution_policy(options.execution_policy(
+            options.resolved.configuration.cpu_backend() == RunCpuBackend::Dynarmic,
+        ))?;
     let room = fujimod_emulator_gui::Room::loopback()?;
     let mut window = fujimod_emulator_gui::launch::connect(&room.endpoint().url)?;
     let report = fujimod_emulator_gui::serve(
@@ -1199,8 +1240,14 @@ fn run_open(arguments: Arguments) -> Result<Outcome, String> {
     if description.snapshot.is_some() {
         return Err("open boots a camera; restore a snapshot with boot --load-snapshot".into());
     }
-    let request = camera::Request::from_description(&description, &base)
+    let mut request = camera::Request::from_description(&description, &base)
         .map_err(|error| error.to_string())?;
+    request.camera.cpu_backend = arguments
+        .run
+        .cpu_backend
+        .as_deref()
+        .map(str::parse)
+        .transpose()?;
     let library = match &request.camera.files {
         emulator::FirmwareInput::Files { .. } => Library::without_directory(),
         emulator::FirmwareInput::Library => Library::from_env(),
@@ -1216,10 +1263,12 @@ fn run_open(arguments: Arguments) -> Result<Outcome, String> {
         "release": opened.release,
         "execution_policy": opened.policy.name(),
         "engine": opened.engine,
+        "cpu_backend": boot::cpu_backend(&opened.resolved),
         "stage": opened.stage.name(),
         "rec_unobserved": opened.rec_unobserved,
         "cached": opened.cached,
         "wall_seconds": started.elapsed().as_secs_f64(),
+        "run_report": opened.session().board.run_report()?,
     });
     if arguments.gui {
         let selection = opened.resolved.reference.clone();
@@ -1391,6 +1440,32 @@ mod tests {
     }
 
     #[test]
+    fn save_card_takes_one_path_on_boot() {
+        let boot = arguments(
+            parse_command(args(&[
+                "boot",
+                "--camera",
+                "a.json",
+                "--save-card",
+                "card.img",
+            ]))
+            .unwrap(),
+        );
+        assert_eq!(boot.run.save_card.as_deref(), Some("card.img"));
+        assert!(parse_command(args(&["boot", "--camera", "a.json", "--save-card"])).is_err());
+        assert!(
+            parse_command(args(&[
+                "open",
+                "--camera",
+                "a.json",
+                "--save-card",
+                "card.img"
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
     fn a_camera_file_resolves_paths_from_its_directory() {
         let directory =
             std::env::temp_dir().join(format!("fujimod-cli-camera-{}", std::process::id()));
@@ -1457,5 +1532,58 @@ mod tests {
             .unwrap();
             assert!(error.starts_with(field), "{field}: {error}");
         }
+    }
+
+    #[test]
+    fn native_default_honors_explicit_cpu_and_policy_overrides() {
+        let library = Library::without_directory().unwrap();
+        let default = if cfg!(all(
+            feature = "dynarmic",
+            any(target_arch = "aarch64", target_arch = "x86_64"),
+            any(target_os = "linux", target_os = "macos")
+        )) {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::Unicorn
+        };
+        for (body, version, expected) in [
+            ("xt3", "5.11", default),
+            ("xt20", "2.11", default),
+            ("x70", "1.10", default),
+            ("xe2", "4.11", default),
+            ("xt5", "4.31", RunCpuBackend::Unicorn),
+        ] {
+            let mut request =
+                emulator::Request::new(body, emulator::FirmwareChoice::parse(Some(version)));
+            request.run_to_rec = false;
+            let backend = |request: &emulator::Request| {
+                emulator::plan(&library, request)
+                    .unwrap()
+                    .resolved
+                    .configuration
+                    .cpu_backend()
+            };
+            assert_eq!(backend(&request), expected, "{body}");
+            request.cpu_backend = Some(RunCpuBackend::Unicorn);
+            assert_eq!(backend(&request), RunCpuBackend::Unicorn, "{body}");
+            request.cpu_backend = None;
+            request.policy = ExecutionPolicy::Interactive;
+            assert_eq!(backend(&request), RunCpuBackend::Unicorn, "{body}");
+        }
+    }
+
+    #[test]
+    fn an_open_accepts_an_explicit_cpu_backend() {
+        let arguments = arguments(
+            parse_command(args(&[
+                "open",
+                "--camera",
+                r#"{"body":"x70"}"#,
+                "--cpu-backend",
+                "unicorn",
+            ]))
+            .unwrap(),
+        );
+        assert_eq!(arguments.run.cpu_backend.as_deref(), Some("unicorn"));
     }
 }

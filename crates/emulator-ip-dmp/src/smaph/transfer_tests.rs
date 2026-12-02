@@ -75,7 +75,7 @@ fn exact_checkpoint_restores_streams_and_counters_and_refuses_pending_host_work(
 fn equal_shape_copy_rotates_or_keeps_rgba8_words_as_the_processor_selects() {
     // The renderer stores RGBA8 as memory bytes A,B,G,R: 0x10,0xe0,0x80,0x20 is
     // red 0x20, green 0x80, blue 0xe0, alpha 0x10.
-    let copy = |readback| {
+    let copy = |format: u32, pixel: &[u8], readback| {
         let mut host = RecordingHost {
             ram_base: 0x1000,
             ram: vec![0; 0x2000],
@@ -83,8 +83,8 @@ fn equal_shape_copy_rotates_or_keeps_rgba8_words_as_the_processor_selects() {
         };
         for y in 0..8 {
             for x in 0..8 {
-                let i = pixel_index(x, y, 8, true) * 4;
-                host.ram[i..i + 4].copy_from_slice(&[0x10, 0xe0, 0x80, 0x20]);
+                let i = pixel_index(x, y, 8, true) * pixel.len();
+                host.ram[i..i + pixel.len()].copy_from_slice(pixel);
             }
         }
         let mut state = State::default();
@@ -93,19 +93,22 @@ fn equal_shape_copy_rotates_or_keeps_rgba8_words_as_the_processor_selects() {
             (0xc04, 0x2000),
             (0xc08, 0x00080008),
             (0xc0c, 0x00080008),
-            (0xc10, 1),
+            (0xc10, 1 | format << 8 | format << 12),
         ]);
         let job = state
             .copy_job(&Cx::new(&mut host, 0, 0, 0), 1, readback)
             .unwrap();
-        job.writes[0].1[..4].to_vec()
+        job.writes[0].1[..pixel.len()].to_vec()
     };
+    let rgba8 = [0x10, 0xe0, 0x80, 0x20];
     assert_eq!(
-        copy(PixmapReadback::RotatesChannels),
+        copy(0, &rgba8, PixmapReadback::RotatesChannels),
         [0xe0, 0x80, 0x20, 0x10]
     );
+    assert_eq!(copy(0, &rgba8, PixmapReadback::PreservesWords), rgba8);
+    assert_eq!(copy(0, &rgba8, PixmapReadback::PreservesRgba8Words), rgba8);
     assert_eq!(
-        copy(PixmapReadback::PreservesWords),
-        [0x10, 0xe0, 0x80, 0x20]
+        copy(4, &[0x34, 0x12], PixmapReadback::PreservesRgba8Words),
+        [0x23, 0x41]
     );
 }

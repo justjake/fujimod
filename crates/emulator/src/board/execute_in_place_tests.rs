@@ -160,3 +160,21 @@ fn a_device_that_offers_no_execution_keeps_the_fault() {
     assert!(error.to_lowercase().contains("fetch"), "{error}");
     assert_eq!(f.reads.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn a_slice_resumed_in_place_keeps_its_instruction_budget() {
+    let mut f = fixture(true);
+    let cpu = f.board.cpu(0).unwrap();
+    // Ten entries in RAM and a device read, which accounts them, then the
+    // call into the device page.
+    let mut code = vec![0xe287_7001u32; 10]; // add r7, r7, #1
+    code.extend([0xe595_8100, 0xe12f_ff35, 0xeaff_fffe]); // ldr r8, [r5, #0x100]; blx r5; b .
+    let bytes: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
+    cpu.write_memory(0x10000, &bytes).unwrap();
+    set(cpu, arm::CORE[7], 0);
+    call(&mut f.board).unwrap();
+    let cpu = f.board.cpu(0).unwrap();
+    assert_eq!(get(cpu, arm::CORE[7]), 10);
+    assert_eq!(get(cpu, arm::CORE[6]), 1);
+    assert_eq!(get(cpu, Register::Pc), 0x10030);
+}

@@ -1,6 +1,8 @@
 //! AArch64 architectural mechanisms, independent of a host execution backend.
 use super::{Access, Register};
 
+pub mod checkpoint;
+
 /// Resolve a register name used by AArch64 sessions or their ARM32 companions.
 pub fn register(name: &str) -> Result<Register, String> {
     match name {
@@ -105,24 +107,48 @@ impl TranslationState {
     /// MMU-disabled Device-memory regime, not an assumed Normal mapping.
     pub fn walk(
         self,
+        va: u64,
+        access: Access,
+        read: impl FnMut(u64) -> Result<u64, String>,
+    ) -> Result<(u64, Option<u8>), String> {
+        self.walk_faulting(va, access, read).map_err(|e| match e {
+            WalkError::Fault(_, why) | WalkError::Other(why) => why,
+        })
+    }
+    /// The architectural fault an access raises, or None if it translates.
+    /// Errors are inputs this walker refuses, not guest faults.
+    pub fn fault(
+        self,
+        va: u64,
+        access: Access,
+        read: impl FnMut(u64) -> Result<u64, String>,
+    ) -> Result<Option<Fault>, String> {
+        match self.walk_faulting(va, access, read) {
+            Ok(_) => Ok(None),
+            Err(WalkError::Fault(fault, _)) => Ok(Some(fault)),
+            Err(WalkError::Other(why)) => Err(why),
+        }
+    }
+    fn walk_faulting(
+        self,
         mut va: u64,
         access: Access,
         mut read: impl FnMut(u64) -> Result<u64, String>,
-    ) -> Result<(u64, Option<u8>), String> {
+    ) -> Result<(u64, Option<u8>), WalkError> {
         let err = |why: &str| format!("AArch64 {access:?} at {va:#x}: {why}");
         if self.pstate & 0x1c != 0 && self.pstate & 0x1c != 4 {
-            return Err(err("only AArch64 EL0/EL1 translation is supported"));
+            return Err(err("only AArch64 EL0/EL1 translation is supported").into());
         }
         if self.sctlr & 1 == 0 {
             return Ok((va, None));
         }
         if self.sctlr & (1 << 25) != 0 {
-            return Err(err("big-endian translation tables unsupported"));
+            return Err(err("big-endian translation tables unsupported").into());
         }
         // DS (LPA2), HA/HD (hardware descriptor mutation), TBI instruction
         // modifiers, E0PD and SVE MTE permission extensions are not modeled.
         if self.tcr & ((1 << 59) | (3 << 39) | (3 << 51) | (3 << 55)) != 0 {
-            return Err(err("unsupported TCR translation extension"));
+            return Err(err("unsupported TCR translation extension").into());
         }
         let upper = va & (1 << 55) != 0;
         let (sz, tg, disabled, tbi, hpd, ttbr) = if upper {
@@ -145,7 +171,10 @@ impl TranslationState {
             )
         };
         if disabled {
-            return Err(err("translation table walks disabled"));
+            return Err(WalkError::Fault(
+                Fault::Translation(0),
+                err("translation table walks disabled"),
+            ));
         }
         if tbi {
             va = if upper {
@@ -158,15 +187,18 @@ impl TranslationState {
             (false, 0) | (true, 2) => (12, 9),
             (false, 2) | (true, 1) => (14, 11),
             (false, 1) | (true, 3) => (16, 13),
-            _ => return Err("reserved AArch64 translation granule".into()),
+            _ => return Err("reserved AArch64 translation granule".to_string().into()),
         };
         let bits = 64 - sz;
         if bits < page + 1 || bits > 48 {
-            return Err(format!("unsupported AArch64 VA width {bits}"));
+            return Err(format!("unsupported AArch64 VA width {bits}").into());
         }
         let mask = (1u64 << bits) - 1;
         if (!upper && va & !mask != 0) || (upper && va & !mask != !mask) {
-            return Err(format!("AArch64 VA {va:#x} outside configured range"));
+            return Err(WalkError::Fault(
+                Fault::Translation(0),
+                format!("AArch64 VA {va:#x} outside configured range"),
+            ));
         }
         let pa_bits = match (self.tcr >> 32) & 7 {
             0 => 32,
@@ -175,28 +207,38 @@ impl TranslationState {
             3 => 42,
             4 => 44,
             5 => 48,
-            _ => return Err("AArch64 PA widths above 48 bits unsupported".into()),
+            _ => {
+                return Err("AArch64 PA widths above 48 bits unsupported"
+                    .to_string()
+                    .into());
+            }
         };
         let pa_mask = (1u64 << pa_bits) - 1;
         let levels = (bits - page).div_ceil(index);
         let first = 4 - levels;
         let first_bits = bits - page - index * (levels - 1);
         let mut table = ttbr & 0x0000_ffff_ffff_ffff & !((1u64 << (first_bits + 3)) - 1);
+        let fault = |f: Fault, why: &str| WalkError::Fault(f, why.into());
         let (mut no_user, mut read_only, mut pxn, mut uxn) = (false, false, false, false);
         for level in first..4 {
             if table & !pa_mask != 0 {
-                return Err("AArch64 table address exceeds IPS".into());
+                return Err(fault(
+                    Fault::AddressSize(level as u8),
+                    "AArch64 table address exceeds IPS",
+                ));
             }
             let shift = page + index * (3 - level);
             let nbits = if level == first { first_bits } else { index };
             let descriptor = read(table + ((va >> shift) & ((1u64 << nbits) - 1)) * 8)?;
             let kind = descriptor & 3;
             if kind & 1 != 0 && descriptor & (3 << 48) != 0 {
-                return Err("AArch64 descriptor uses unsupported PA extension bits".into());
+                return Err("AArch64 descriptor uses unsupported PA extension bits"
+                    .to_string()
+                    .into());
             }
             if kind == 3 && level < 3 {
                 if descriptor & (((1u64 << page) - 1) & !0xfff) != 0 {
-                    return Err("misaligned AArch64 table descriptor".into());
+                    return Err("misaligned AArch64 table descriptor".to_string().into());
                 }
                 if !hpd {
                     no_user |= descriptor & (1 << 61) != 0;
@@ -210,27 +252,42 @@ impl TranslationState {
             if !((kind == 3 && level == 3)
                 || (kind == 1 && level > 0 && level < 3 && !(page != 12 && level == 1)))
             {
-                return Err(format!(
-                    "invalid AArch64 L{level} descriptor {descriptor:#x} at {va:#x}"
+                return Err(WalkError::Fault(
+                    Fault::Translation(level as u8),
+                    format!("invalid AArch64 L{level} descriptor {descriptor:#x} at {va:#x}"),
                 ));
             }
             if descriptor & (1 << 10) == 0 {
-                return Err("AArch64 access flag fault".into());
+                return Err(fault(
+                    Fault::AccessFlag(level as u8),
+                    "AArch64 access flag fault",
+                ));
             }
             if descriptor & (((1u64 << shift) - 1) & !0xfff) != 0 {
-                return Err("misaligned AArch64 block/page descriptor".into());
+                return Err("misaligned AArch64 block/page descriptor"
+                    .to_string()
+                    .into());
             }
             let user = !no_user && descriptor & (1 << 6) != 0;
             let writable = !read_only && descriptor & (1 << 7) == 0;
             let el0 = self.pstate & 0xc == 0;
             if el0 && !user {
-                return Err("AArch64 EL0 access denied".into());
+                return Err(fault(
+                    Fault::Permission(level as u8),
+                    "AArch64 EL0 access denied",
+                ));
             }
             if access == Access::Write && !writable {
-                return Err("AArch64 write permission fault".into());
+                return Err(fault(
+                    Fault::Permission(level as u8),
+                    "AArch64 write permission fault",
+                ));
             }
             if !el0 && user && self.pstate & (1 << 22) != 0 && access != Access::Fetch {
-                return Err("AArch64 PAN permission fault".into());
+                return Err(fault(
+                    Fault::Permission(level as u8),
+                    "AArch64 PAN permission fault",
+                ));
             }
             if access == Access::Fetch
                 && (if el0 {
@@ -239,11 +296,17 @@ impl TranslationState {
                     pxn || descriptor & (1 << 53) != 0 || (user && writable)
                 } || (self.sctlr & (1 << 19) != 0 && writable))
             {
-                return Err("AArch64 execute permission fault".into());
+                return Err(fault(
+                    Fault::Permission(level as u8),
+                    "AArch64 execute permission fault",
+                ));
             }
             let base = descriptor & 0x0000_ffff_ffff_ffff & !((1 << shift) - 1);
             if base & !pa_mask != 0 {
-                return Err("AArch64 output address exceeds IPS".into());
+                return Err(fault(
+                    Fault::AddressSize(level as u8),
+                    "AArch64 output address exceeds IPS",
+                ));
             }
             return Ok((
                 base | (va & ((1 << shift) - 1)),
@@ -251,6 +314,35 @@ impl TranslationState {
             ));
         }
         unreachable!()
+    }
+}
+
+/// An EL1 stage-1 fault and the lookup level that raised it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    AddressSize(u8),
+    Translation(u8),
+    AccessFlag(u8),
+    Permission(u8),
+}
+impl Fault {
+    /// The ESR_ELx.{I,D}FSC fault status code.
+    pub fn status(self) -> u32 {
+        match self {
+            Fault::AddressSize(l) => l as u32,
+            Fault::Translation(l) => 4 + l as u32,
+            Fault::AccessFlag(l) => 8 + l as u32,
+            Fault::Permission(l) => 12 + l as u32,
+        }
+    }
+}
+enum WalkError {
+    Fault(Fault, String),
+    Other(String),
+}
+impl From<String> for WalkError {
+    fn from(why: String) -> Self {
+        WalkError::Other(why)
     }
 }
 
@@ -706,19 +798,42 @@ pub fn framework_instruction(word: u32) -> bool {
     if word & 0xffd00000 == 0xd5100000 {
         let encoding = ((word >> 5) & 0xffff) as u16;
         let r = super::arm::SystemRegister::from_encoding(encoding);
-        r.crn == 9
-            || r.crn == 14
-            || r.crn == 15
-            || encoding == 0xc230
-            // ICC_SRE_EL2 and ICC_SRE_EL3, ICC_IGRPEN1_EL3.
-            || encoding == 0xe64d
-            || encoding == 0xf665
-            || encoding == 0xf667
-            || (r.op0 == 3 && r.op1 == 0 && r.crn == 12 && (8..=15).contains(&r.crm))
+        r.crn == 9 || r.crn == 14 || r.crn == 15 || interrupt_controller_register(encoding)
     } else {
-        matches!(word, 0xd503205f | 0xd503207f | 0xd503209f | 0xd50320bf)
+        instruction_hint(word).is_some()
     }
 }
+
+pub fn interrupt_controller_register(encoding: u16) -> bool {
+    let r = super::arm::SystemRegister::from_encoding(encoding);
+    matches!(encoding, 0xc230 | 0xe64d | 0xf665 | 0xf667)
+        || (r.op0 == 3 && r.op1 == 0 && r.crn == 12 && (8..=15).contains(&r.crm))
+}
+
+pub fn validate_framework_register_access(encoding: u16, pstate: u64) -> Result<(), String> {
+    if matches!(encoding, 0xf665 | 0xf667) && pstate & 12 != 12 {
+        return Err("ICC_SRE_EL3 and ICC_IGRPEN1_EL3 require EL3".into());
+    }
+    if encoding == 0xe64d && pstate & 12 < 8 {
+        return Err("ICC_SRE_EL2 requires EL2 or EL3".into());
+    }
+    if pstate & 12 == 0 {
+        return Err("AArch64 EL0 framework register access is unsupported".into());
+    }
+    Ok(())
+}
+
+pub fn instruction_hint(word: u32) -> Option<super::Hint> {
+    use super::Hint;
+    Some(match word {
+        0xd503205f => Hint::WaitForEvent,
+        0xd503207f => Hint::WaitForInterrupt,
+        0xd503209f => Hint::SendEvent,
+        0xd50320bf => Hint::SendEventLocal,
+        _ => return None,
+    })
+}
+
 /// Route an asserted EL1 IRQ/FIQ at an instruction boundary. Entry consumes no
 /// instruction or virtual tick. Unsupported routing above EL1 refuses.
 pub fn enter_interrupt(cpu: &dyn super::Cpu, irq: bool, fiq: bool) -> Result<bool, String> {
@@ -756,4 +871,201 @@ pub fn enter_interrupt(cpu: &dyn super::Cpu, irq: bool, fiq: bool) -> Result<boo
     )?;
     cpu.write_register(Register::Pc, &vector.to_le_bytes())?;
     Ok(true)
+}
+/// Enter an EL1 synchronous abort that the engine raised for the current
+/// instruction, from EL0 or EL1. The fault status comes from this module's
+/// stage-1 walker; an abort the walker cannot explain is refused, since its
+/// syndrome would be invented.
+pub fn enter_abort(cpu: &dyn super::Cpu, fetch: bool) -> Result<(), String> {
+    use super::{Register, arm::SystemRegister};
+    let read = |r| {
+        let mut b = [0; 8];
+        cpu.read_register(r, &mut b)?;
+        Ok::<u64, String>(u64::from_le_bytes(b))
+    };
+    let sys = |r| Register::Arm64System(SystemRegister::from_encoding(r));
+    let pstate = read(Register::Pstate)?;
+    if pstate & 0x10 != 0 || (pstate >> 2) & 3 > 1 {
+        return Err("AArch64 abort entry above EL1 is unsupported".into());
+    }
+    // HCR_EL2.TGE would route EL0 aborts to EL2.
+    if read(sys(0xe088))? & (1 << 27) != 0 {
+        return Err("AArch64 abort routing to EL2 is unsupported".into());
+    }
+    let pc = read(Register::Pc)?;
+    let state = TranslationState {
+        sctlr: read(sys(0xc080))?,
+        tcr: read(sys(0xc102))?,
+        ttbr0: read(sys(0xc100))?,
+        ttbr1: read(sys(0xc101))?,
+        pstate,
+    };
+    let table = |address: u64| {
+        let mut b = [0; 8];
+        cpu.read_memory(address, &mut b)?;
+        Ok(u64::from_le_bytes(b))
+    };
+    let (address, write, fault) = if fetch {
+        let fault = state
+            .fault(pc, Access::Fetch, table)?
+            .ok_or_else(|| format!("prefetch abort at {pc:#x} that translates"))?;
+        (pc, false, fault)
+    } else {
+        let mut word = [0; 4];
+        cpu.read_virtual(pc, Access::Fetch, &mut word)?;
+        let word = u32::from_le_bytes(word);
+        let decoded = decode_load_store(word, pc, |r| {
+            read(if r == 31 {
+                Register::Sp
+            } else {
+                Register::X(r)
+            })
+        })
+        .map_err(|e| format!("data abort at {pc:#x} ({word:#010x}): {e}"))?;
+        let access = if decoded.load {
+            Access::Read
+        } else {
+            Access::Write
+        };
+        let mut found = None;
+        'transfers: for t in &decoded.transfers {
+            // Every byte: a transfer may cross into the faulting page.
+            for at in [t.address, t.address + t.size as u64 - 1] {
+                if let Some(fault) = state.fault(at, access, table)? {
+                    found = Some((at, fault));
+                    break 'transfers;
+                }
+            }
+        }
+        let (at, fault) =
+            found.ok_or_else(|| format!("data abort at {pc:#x} ({word:#010x}) that translates"))?;
+        (at, !decoded.load, fault)
+    };
+    let same_el = (pstate >> 2) & 3 == 1;
+    let class: u64 = match (fetch, same_el) {
+        (true, false) => 0x20,
+        (true, true) => 0x21,
+        (false, false) => 0x24,
+        (false, true) => 0x25,
+    };
+    let syndrome = class << 26 | 1 << 25 | (write as u64) << 6 | fault.status() as u64;
+    let offset = match pstate & 15 {
+        0 => 0x400,
+        4 => 0,
+        5 => 0x200,
+        _ => return Err("AArch64 abort entry mode is unsupported".into()),
+    };
+    let vector = read(sys(0xc600))? + offset;
+    if fetch && pc == vector {
+        // Entering would fault again at once without retiring anything: the
+        // guest has no vector there.
+        return Err(format!(
+            "AArch64 prefetch abort at its own vector {vector:#x} (ESR {syndrome:#x})"
+        ));
+    }
+    cpu.write_register(sys(0xc290), &syndrome.to_le_bytes())?;
+    cpu.write_register(sys(0xc300), &address.to_le_bytes())?;
+    cpu.write_register(sys(0xc201), &pc.to_le_bytes())?;
+    cpu.write_register(sys(0xc200), &pstate.to_le_bytes())?;
+    // PAN is set on entry unless SCTLR_EL1.SPAN keeps it.
+    let pan = if state.sctlr & (1 << 23) == 0 {
+        1 << 22
+    } else {
+        pstate & (1 << 22)
+    };
+    cpu.write_register(
+        Register::Pstate,
+        &((pstate & 0xf0000000) | pan | 0x3c5).to_le_bytes(),
+    )?;
+    cpu.write_register(Register::Pc, &vector.to_le_bytes())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod fault_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    /// 4 KiB granule, 32-bit VA: lookups start at level 1.
+    fn state() -> TranslationState {
+        TranslationState {
+            sctlr: 1,
+            tcr: 32,
+            ttbr0: 0x4000,
+            ttbr1: 0,
+            pstate: 5,
+        }
+    }
+    fn fault(
+        s: TranslationState,
+        va: u64,
+        access: Access,
+        table: &BTreeMap<u64, u64>,
+    ) -> Result<Option<Fault>, String> {
+        s.fault(va, access, |a| {
+            table
+                .get(&a)
+                .copied()
+                .ok_or_else(|| format!("not RAM: {a:#x}"))
+        })
+    }
+    #[test]
+    fn faults_carry_their_kind_and_lookup_level() {
+        let s = state();
+        let mut t = BTreeMap::from([(0x4000, 0x8003), (0x8000, 0xc003), (0xc008, 0xabc403)]);
+        assert_eq!(fault(s, 0x1234, Access::Read, &t), Ok(None));
+        // An invalid descriptor at each level.
+        assert_eq!(
+            fault(s, 0x4000_1234, Access::Read, &t),
+            Err("not RAM: 0x4008".into()),
+            "a missing table read is refused, not reported as a fault"
+        );
+        t.insert(0x4008, 0);
+        assert_eq!(
+            fault(s, 0x4000_1234, Access::Read, &t),
+            Ok(Some(Fault::Translation(1)))
+        );
+        t.insert(0x8008, 0);
+        assert_eq!(
+            fault(s, 0x20_1234, Access::Read, &t),
+            Ok(Some(Fault::Translation(2)))
+        );
+        t.insert(0xc010, 0);
+        assert_eq!(
+            fault(s, 0x2234, Access::Read, &t),
+            Ok(Some(Fault::Translation(3)))
+        );
+        // Access flag and permission faults at the leaf's level.
+        t.insert(0xc008, 0xabc003);
+        assert_eq!(
+            fault(s, 0x1234, Access::Read, &t),
+            Ok(Some(Fault::AccessFlag(3)))
+        );
+        t.insert(0xc008, 0xabc483);
+        assert_eq!(
+            fault(s, 0x1234, Access::Write, &t),
+            Ok(Some(Fault::Permission(3)))
+        );
+        t.insert(0x8000, 0x4000_0481);
+        assert_eq!(
+            fault(s, 0x1234, Access::Write, &t),
+            Ok(Some(Fault::Permission(2)))
+        );
+        // Outside the configured VA range: a level-0 translation fault.
+        assert_eq!(
+            fault(s, 1 << 32, Access::Read, &t),
+            Ok(Some(Fault::Translation(0)))
+        );
+        // Inputs the walker does not model stay refusals.
+        let mut s = state();
+        s.tcr |= 1 << 59;
+        assert!(fault(s, 0x1234, Access::Read, &t).is_err());
+    }
+    #[test]
+    fn fault_status_codes_match_the_architecture() {
+        assert_eq!(Fault::AddressSize(0).status(), 0x00);
+        assert_eq!(Fault::Translation(1).status(), 0x05);
+        assert_eq!(Fault::Translation(2).status(), 0x06);
+        assert_eq!(Fault::AccessFlag(3).status(), 0x0b);
+        assert_eq!(Fault::Permission(3).status(), 0x0f);
+    }
 }

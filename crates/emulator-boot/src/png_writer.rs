@@ -8,7 +8,7 @@ pub struct Frame {
     pub sequence: u64,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub rgba: Arc<[u8]>,
 }
 pub struct Writer {
     sender: Option<mpsc::Sender<Frame>>,

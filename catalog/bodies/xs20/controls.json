@@ -510,5 +510,114 @@
         "kind": "touch"
       }
     }
-  }
+  },
+  "ladders": [
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 5
+      },
+      "levels": 4096,
+      "basis": "The scanner readers at 0x0140838c, 0x014080e4, 0x01408238 and 0x01407ff4 compare the cached ADC halfword at 0x02069a12 against bands held in the configuration blob at the pointer 0x020a6e38, read at 1.5 billion instructions of a strict boot. The firmware's cache holds channel k at 0x02069a08 + 2 * k (observed in an emulator run with a distinct level on every channel), so 0x02069a12 is channel 5. The same read reproduces the declared channel 13 and 14 bands. The released level is the run's ADC sample, which is unmeasured on this body.",
+      "rungs": [
+        {
+          "control_id": "playback_button",
+          "band_low": 3095,
+          "band_high": 3734,
+          "sample": 3414,
+          "basis": "K_PLAY (physical 14) row, configuration tags 14439 and 14437: the first tag pair its reader 0x140838c tests, read as halfwords of the configuration blob after a strict boot. The other pairs it tests are combined presses. The sample is the band midpoint."
+        },
+        {
+          "control_id": "drive_delete_button",
+          "band_low": 2635,
+          "band_high": 3094,
+          "sample": 2864,
+          "basis": "DRIVE (physical 16) row, configuration tags 14443 and 14441: the first tag pair its reader 0x14080e4 tests, read as halfwords of the configuration blob after a strict boot. The other pairs it tests are combined presses. The sample is the band midpoint."
+        },
+        {
+          "control_id": "ael_button",
+          "band_low": 2117,
+          "band_high": 2343,
+          "sample": 2230,
+          "basis": "physical 19 (event 8229, AE-L) row, configuration tags 14451 and 14449: the first tag pair its reader 0x1408238 tests, read as halfwords of the configuration blob after a strict boot. The other pairs it tests are combined presses. The sample is the band midpoint."
+        },
+        {
+          "control_id": "afon_button",
+          "band_low": 0,
+          "band_high": 893,
+          "sample": 446,
+          "basis": "physical 18 (event 8232, AF-ON) row, configuration tags 14467 and 14465: the first tag pair its reader 0x01407ff4 tests, read as halfwords of the configuration blob after a strict boot. The other pairs it tests are combined presses. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 13
+      },
+      "levels": 4096,
+      "basis": "The firmware's scanner rows EXE_M and DISP_B read ADC channel 13 at 12-bit resolution. Bands come from the factory configuration window of the update (halfwords at the rows' configuration tags). The released level is the run's ADC sample, which is unmeasured on this body.",
+      "rungs": [
+        {
+          "control_id": "menu_ok_button",
+          "band_low": 0,
+          "band_high": 961,
+          "sample": 480,
+          "basis": "EXE_M row, configuration tags 14407 and 14405. The sample is the band midpoint."
+        },
+        {
+          "control_id": "disp_back_button",
+          "band_low": 962,
+          "band_high": 2393,
+          "sample": 1677,
+          "basis": "DISP_B row, configuration tags 14403 and 14401. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick",
+          "band_low": 2394,
+          "band_high": 3459,
+          "sample": 2926,
+          "basis": "8DIR_PUSH row, configuration tags 14399 and 14397: its reader 0x01407fa8 compares the cached halfword at 0x02069a22, which is channel 13, and the band follows the display rung's."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 14
+      },
+      "levels": 4096,
+      "basis": "The firmware's 8DIR scanner rows read ADC channel 14 at 12-bit resolution, with bands from the same factory configuration window. Diagonals and the stick push are not declared.",
+      "rungs": [
+        {
+          "control_id": "focus_stick.up",
+          "band_low": 1450,
+          "band_high": 1689,
+          "sample": 1569,
+          "basis": "8DIR_U, configuration tags 14495 and 14493. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.right",
+          "band_low": 1931,
+          "band_high": 2220,
+          "sample": 2075,
+          "basis": "8DIR_R, configuration tags 14487 and 14485. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.left",
+          "band_low": 2606,
+          "band_high": 3040,
+          "sample": 2823,
+          "basis": "8DIR_L, configuration tags 14479 and 14477. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.down",
+          "band_low": 3041,
+          "band_high": 3685,
+          "sample": 3363,
+          "basis": "8DIR_D, configuration tags 14475 and 14473. The sample is the band midpoint."
+        }
+      ]
+    }
+  ]
 }

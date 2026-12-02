@@ -239,6 +239,8 @@ fn register_with_resources(
                         | "hot_plug_size"
                         | "connected_level"
                         | "sink_connected"
+                        | "clock_block"
+                        | "clock_stall"
                 )
             }) {
                 return Err("unknown HDMI transmitter option".into());
@@ -263,13 +265,15 @@ fn register_with_resources(
                 .get("sink_connected")
                 .map(|value| value.as_bool().ok_or("sink_connected must be a boolean"))
                 .transpose()?;
-            bus.register_windows(
+            use fujimod_emulator_devices::graph::{ClockGate, Mapping};
+            let mapping = Mapping {
+                base: window.base,
+                size: window.size,
+            };
+            let id = bus.register_windows(
                 vec![
-                    fujimod_emulator_devices::graph::Mapping {
-                        base: window.base,
-                        size: window.size,
-                    },
-                    fujimod_emulator_devices::graph::Mapping {
+                    mapping,
+                    Mapping {
                         base: hot_plug.base,
                         size: 4,
                     },
@@ -282,6 +286,23 @@ fn register_with_resources(
                     plugged,
                 )?),
             )?;
+            match (
+                window.options.get("clock_block"),
+                window.options.get("clock_stall"),
+            ) {
+                (None, None) => {}
+                (Some(toml::Value::String(block)), Some(toml::Value::Boolean(stall))) => {
+                    bus.gate_mmio(
+                        id,
+                        ClockGate {
+                            block: block.clone(),
+                            mapping,
+                            stall: *stall,
+                        },
+                    )?;
+                }
+                _ => return Err("invalid HDMI transmitter clock gate".into()),
+            }
         }
         "hdmi-hot-plug-status" => {
             if window.options.keys().any(|key| key != "connected_level") {
@@ -544,7 +565,7 @@ fn register_with_resources(
                 Box::new(serial_sink::Sink::new(window.base)),
             )?;
         }
-        "renderer" => renderer::register(bus, window.base, window.size)?,
+        "renderer" => renderer::register(bus, window)?,
         "display" => {
             if window.size != 0x1000 || !window.options.is_empty() {
                 return Err("invalid display window or options".into());
@@ -1033,6 +1054,9 @@ pub fn register_all(
         resources.storage.as_ref().filter(|_| aperture),
     )?;
     audio::register_all(bus, windows)?;
+    for window in windows.iter().filter(|w| w.kind == "lz") {
+        lz::wire_clock(bus, window)?;
+    }
     // Sensor command completion changes the receiver's active source. No
     // periodic polling deadline is needed to observe that causal edge.
     let sensors: Vec<_> = windows

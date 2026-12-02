@@ -28,6 +28,28 @@ the build script uses `target/tooling/bin/wasm-bindgen` from the repository root
 `pkg/`, `dist/` and `node_modules/` are generated and ignored. The package is not
 yet published to npm; these commands do not publish it or change `apps/web`.
 
+To build the installable distribution, use a full Git commit SHA:
+
+```sh
+node scripts/distribution/javascript.ts --out target/distribution --sha FULL_COMMIT_SHA
+```
+
+Run this from the repository root after installing the pinned tools and packages
+above, with the Unicorn submodule initialized. It builds the production USB
+bindings, both simulation backends and the emulator, then installs the tarball
+in an isolated consumer directory and checks the installed exports and Wasm.
+The result is `target/distribution/fujimod-js.tgz`; its package version ends in
+`-dev.FULL_COMMIT_SHA`, and `gitHead` records the same source revision.
+
+Install it with `npm install /path/to/fujimod-js.tgz`. The package includes
+declarations, Wasm, generated JavaScript dependencies and license notices.
+The emulator includes performance counters, and `pkg/distribution-sbom.json`
+records portable license components and the shipped Wasm digests.
+`import.meta.resolve('fujimod/wasm')` locates the USB Wasm;
+`fujimod/emulator/runtime` and `fujimod/emulator/wasm` expose the emulator assets.
+Each simulation backend also exports its Wasm at
+`fujimod/simulation/webgl2/wasm` or `fujimod/simulation/webgpu/wasm`.
+
 Tests run compiled Wasm in Node. Instrumented tests exercise the real protocol
 core with scripted endpoints. Production tests exclude that instrumentation
 and exercise nusb's WebUSB backend against a fake `navigator.usb` device,

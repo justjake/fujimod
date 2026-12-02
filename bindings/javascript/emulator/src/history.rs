@@ -358,7 +358,7 @@ mod tests {
                 sequence,
                 width: 1,
                 height: 1,
-                rgba: vec![sequence as u8, 0, 0, 255],
+                rgba: [sequence as u8, 0, 0, 255].into(),
             }),
         );
     }

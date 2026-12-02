@@ -13,14 +13,33 @@ pub fn nearest_pairs(
     if source.len() != input.bytes()? || out.len() != output.bytes()? {
         return Err("packed image extent differs from its raster".into());
     }
-    out.fill(0);
-    for y in 0..output.height {
+    let input_row_bytes = input.width * 2;
+    let output_row_bytes = output.width * 2;
+    if input == output && input.stride == input_row_bytes {
+        out.copy_from_slice(source);
+        return Ok(());
+    }
+
+    // Every output row uses the same horizontal pair mapping. Compute it
+    // once, and copy the active bytes directly when the row width is unchanged.
+    let columns: Option<Vec<_>> = (input.width != output.width).then(|| {
+        (0..output.width / 2)
+            .map(|pair| pair * input.width / output.width)
+            .collect()
+    });
+    for (y, row) in out.chunks_exact_mut(output.stride).enumerate() {
         let sy = y * input.height / output.height;
-        for pair in 0..output.width / 2 {
-            let sx = (pair * (input.width / 2) / (output.width / 2)) * 4;
-            let from = sy * input.stride + sx;
-            let to = y * output.stride + pair * 4;
-            out[to..to + 4].copy_from_slice(&source[from..from + 4]);
+        let offset = sy * input.stride;
+        let source_row = &source[offset..offset + input_row_bytes];
+        let (pixels, padding) = row.split_at_mut(output_row_bytes);
+        padding.fill(0);
+        if let Some(columns) = &columns {
+            let source_pairs = source_row.as_chunks::<4>().0;
+            for (pair, &column) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(columns) {
+                *pair = source_pairs[column];
+            }
+        } else {
+            pixels.copy_from_slice(source_row);
         }
     }
     Ok(())

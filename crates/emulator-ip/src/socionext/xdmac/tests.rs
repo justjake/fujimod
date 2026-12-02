@@ -510,3 +510,17 @@ fn without_the_reset_enable_a_software_copy_never_starts() {
     advance(&mut d, &mut h);
     assert_eq!(&h.ram[72..104], &(72..104).collect::<Vec<u8>>());
 }
+#[test]
+fn a_paced_channel_moves_every_ready_beat_in_one_service_call() {
+    let mut dma = SerialDma::fresh();
+    dma.start();
+    advance(&mut dma.d, &mut dma.h);
+    let moved = read(&mut dma.d, &mut dma.h, BASE + 0x14);
+    assert!(moved > 1, "one call fills the transmit FIFO, not one word");
+    assert!(
+        moved < 13,
+        "the FIFO, not the whole transfer, bounds the call"
+    );
+    advance(&mut dma.d, &mut dma.h);
+    assert_eq!(read(&mut dma.d, &mut dma.h, BASE + 0x14), moved);
+}

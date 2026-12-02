@@ -46,6 +46,7 @@ fn main() -> Result<(), String> {
         use std::ptr::NonNull;
 
         let tracker = CodeTracker::default();
+        let mut invalidations = tracker.subscribe();
         let backing = Backing::aligned_zeros(0x8000, 0x4000)?;
         let vm = Vm::new_with_code_tracker(tracker.clone())?;
         let cpu = vm.cpu(Model::ArmV8A)?;
@@ -61,7 +62,7 @@ fn main() -> Result<(), String> {
         set(&cpu, Register::X(0), 1);
         let exit = run(&cpu, 0x10000, 1).map_err(|e| e.to_string())?;
         assert!(matches!(exit, Exit::Stopped), "{exit:?}");
-        assert_eq!(tracker.revision(), 0);
+        assert_eq!(invalidations.drain(|_| panic!("no write yet")), None);
         assert_eq!(get(&cpu, Register::X(1)), 0x23ff0);
 
         // Add an IPA alias after the first run armed the protections.
@@ -97,20 +98,20 @@ fn main() -> Result<(), String> {
         assert_eq!(faults, 1);
         assert_eq!(get(&cpu, Register::Pc), 0x10014);
         let mut words = Vec::new();
-        assert!(tracker.changed_since(0, |word| words.push(word)));
+        assert_eq!(invalidations.drain(|word| words.push(word)), Some(true));
         assert_eq!(words, [watched.addr(), watched.addr() + 8]);
         let mut bytes = [0; 16];
         cpu.read_memory(0x23ff8, &mut bytes)?;
         assert_eq!([bytes[0], bytes[8]], [1, 2]);
 
         // Replayed stores must leave the aliases armed for subsequent runs.
-        let revision = tracker.revision();
+        let mut replay_invalidations = tracker.subscribe();
         set(&cpu, Register::X(1), 0x43ff8);
         assert!(matches!(
             run(&cpu, 0x10000, 100_000_000).map_err(|e| e.to_string())?,
             Exit::Hint(Hint::WaitForInterrupt)
         ));
-        assert_eq!(tracker.revision(), revision);
+        assert_eq!(replay_invalidations.drain(|_| panic!("replay")), None);
         assert_eq!(get(&cpu, Register::X(1)), 0x44000);
         cpu.protect(0x40000, 0x4000, 5)?;
         set(&cpu, Register::X(1), 0x43ff8);
@@ -119,7 +120,7 @@ fn main() -> Result<(), String> {
             Exit::Trap(trap)
                 if trap.physical_address == 0x43ff8)
         );
-        assert_eq!(tracker.revision(), revision);
+        assert_eq!(replay_invalidations.drain(|_| panic!("trap")), None);
         println!("PASS: stage-2 code writes through a backing alias");
         Ok(())
     }
@@ -161,6 +162,7 @@ fn main() -> Result<(), String> {
                 .map(|core| Processor {
                     cpu_backend: Default::default(),
                     model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
                     released: true,
                     parked_until_sgi: false,
                     rprofile: None,
@@ -214,6 +216,7 @@ fn main() -> Result<(), String> {
                     let mut board = graph(vec![Processor {
                         cpu_backend: Default::default(),
                         model: Model::ArmV8A,
+                        cpu_backend: Default::default(),
                         released: true,
                         parked_until_sgi: false,
                         rprofile: None,
@@ -419,6 +422,7 @@ fn main() -> Result<(), String> {
                         .map(|core| Processor {
                             cpu_backend: Default::default(),
                             model: Model::ArmV8A,
+                            cpu_backend: Default::default(),
                             released: true,
                             parked_until_sgi: false,
                             rprofile: None,
@@ -1481,6 +1485,7 @@ fn main() -> Result<(), String> {
                 rprofile: None,
                 mprofile: None,
                 model: Model::ArmV8A,
+                cpu_backend: Default::default(),
                 released: true,
                 parked_until_sgi: false,
                 registers: vec![
@@ -1623,6 +1628,7 @@ fn main() -> Result<(), String> {
                 Processor {
                     cpu_backend: Default::default(),
                     model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: None,
                     released: true,
@@ -1638,6 +1644,7 @@ fn main() -> Result<(), String> {
                 Processor {
                     cpu_backend: Default::default(),
                     model: Model::CortexM4,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: Some(mprofile::Config {
                         clock_hz: 600_000_000,
@@ -1799,6 +1806,7 @@ fn main() -> Result<(), String> {
                 Processor {
                     cpu_backend: Default::default(),
                     model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: None,
                     released: true,
@@ -1816,6 +1824,7 @@ fn main() -> Result<(), String> {
                 Processor {
                     cpu_backend: Default::default(),
                     model: Model::CortexM4,
+                    cpu_backend: Default::default(),
                     rprofile: None,
                     mprofile: Some(mprofile::Config {
                         clock_hz: 600_000_000,

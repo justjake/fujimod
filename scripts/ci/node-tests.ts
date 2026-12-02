@@ -38,6 +38,7 @@ function test(name: string, files: string[], directory = '.') {
 
 // These tests were previously absent from the package test commands.
 test('tooling', ['scripts/ci/*.test.ts']);
+test('distribution', ['scripts/distribution/*.test.ts']);
 test('assets', ['scripts/assets/*.test.ts']);
 test('cloudflare', ['scripts/cloudflare/*.test.ts']);
 test('review-mount', ['scripts/local-review-files.test.ts'], 'apps/web');

@@ -1,3 +1,104 @@
+use std::path::{Path, PathBuf};
+
+const PROFILE_GENERATE: &str = "FUJIMOD_UNICORN_GCC_PROFILE_GENERATE";
+const PROFILE_USE: &str = "FUJIMOD_UNICORN_GCC_PROFILE_USE";
+
+fn path_flag(name: &str, path: &Path) -> String {
+    // CMake parses CMAKE_C_FLAGS as a command line.
+    let path = path
+        .display()
+        .to_string()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    format!("\"{name}={path}\"")
+}
+
+fn configure_gcc_profile(config: &mut cmake::Config) -> Option<PathBuf> {
+    println!("cargo:rerun-if-env-changed={PROFILE_GENERATE}");
+    println!("cargo:rerun-if-env-changed={PROFILE_USE}");
+    let generate = std::env::var_os(PROFILE_GENERATE);
+    let use_profile = std::env::var_os(PROFILE_USE);
+    if generate.is_none() && use_profile.is_none() {
+        return None;
+    }
+    let target = std::env::var("TARGET").unwrap();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
+        || std::env::var("HOST").as_deref() != Ok(target.as_str())
+    {
+        return None;
+    }
+    // A CMake toolchain can select a different compiler from the cc crate.
+    let toolchain_vars = [
+        format!("CMAKE_TOOLCHAIN_FILE_{target}"),
+        format!("CMAKE_TOOLCHAIN_FILE_{}", target.replace('-', "_")),
+        "HOST_CMAKE_TOOLCHAIN_FILE".to_owned(),
+        "CMAKE_TOOLCHAIN_FILE".to_owned(),
+    ];
+    if toolchain_vars
+        .iter()
+        .any(|key| std::env::var_os(key).is_some())
+    {
+        return None;
+    }
+    let cc = cc::Build::new();
+    let compiler = cc.get_compiler();
+    if !compiler.is_like_gnu()
+        || !cc
+            .is_flag_supported("-fprofile-prefix-path=.")
+            .unwrap_or(false)
+    {
+        return None;
+    }
+    let version = compiler.to_command().arg("-dumpversion").output().ok()?;
+    if !version.status.success() {
+        return None;
+    }
+    let version = std::str::from_utf8(&version.stdout).ok()?.trim();
+    let build = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("build");
+    if let Some(profile) = use_profile {
+        let profile = Path::new(&profile);
+        println!("cargo:rerun-if-changed={}", profile.display());
+        if std::fs::read_to_string(profile.join("gcc-version"))
+            .ok()
+            .as_deref()
+            .map(str::trim)
+            != Some(version)
+        {
+            return None;
+        }
+        config
+            .cflag(path_flag("-fprofile-prefix-path", &build))
+            .cflag(path_flag("-fprofile-use", profile))
+            .cflag("-fprofile-correction")
+            .cflag("-fprofile-partial-training")
+            .cflag("-Wno-error=coverage-mismatch")
+            .cflag("-Wno-error=missing-profile");
+        return None;
+    }
+
+    let archive = compiler
+        .to_command()
+        .arg("-print-file-name=libgcov.a")
+        .output()
+        .expect("find the GCC profile runtime");
+    assert!(
+        archive.status.success(),
+        "could not find the GCC profile runtime"
+    );
+    let archive = std::str::from_utf8(&archive.stdout).unwrap().trim();
+    let library = Path::new(archive);
+    assert!(library.is_file(), "the GCC profile runtime is missing");
+    config
+        .cflag(path_flag("-fprofile-prefix-path", &build))
+        .cflag("-fprofile-generate=%q{FUJIMOD_UNICORN_GCOV_DIR}")
+        .cflag("-fprofile-update=atomic");
+    // Tell the training driver that the selected compiler emits GCC profiles.
+    let generate = PathBuf::from(generate.unwrap());
+    std::fs::create_dir_all(&generate).expect("create the GCC profile directory");
+    std::fs::write(generate.join("gcc-version"), version).expect("write the GCC version");
+    Some(library.parent().unwrap().to_owned())
+}
+
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("emscripten") {
         let directory = std::env::var("CAMERA_UNICORN_STATIC_DIR")
@@ -29,6 +130,7 @@ fn main() {
         .define("UNICORN_INSTALL", "OFF")
         .define("UNICORN_FUZZ", "OFF")
         .build_target("unicorn_archive");
+    let gcov = configure_gcc_profile(&mut config);
     let output = config.build();
     let cache = std::fs::read_to_string(output.join("build/CMakeCache.txt"))
         .expect("read configured Unicorn architecture");
@@ -47,6 +149,10 @@ fn main() {
         output.join("build").display()
     );
     println!("cargo:rustc-link-lib=static=unicorn");
+    if let Some(directory) = gcov {
+        println!("cargo:rustc-link-search=native={}", directory.display());
+        println!("cargo:rustc-link-lib=static=gcov");
+    }
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_env != "msvc" {
         println!("cargo:rustc-link-lib=m");

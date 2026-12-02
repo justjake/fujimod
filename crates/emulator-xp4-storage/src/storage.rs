@@ -2010,7 +2010,14 @@ impl DmaController {
                     // modeled.
                     let next = c.regs[0x24 / 4];
                     if count > FLASH_SIZE || if links { next & 0xe != 0 } else { next != 0 } {
-                        return Err("Unsupported XP4 DMA extent/repeat".into());
+                        return Err(format!(
+                            "Unsupported XP4 DMA extent/repeat: channel {n}, {count} bytes, \
+                             next {next:#x}, from {:#x} to {:#x}, config {:#x}/{:#x}",
+                            c.regs[0x14 / 4],
+                            c.regs[0x18 / 4],
+                            c.regs[0x1c / 4],
+                            c.regs[0x20 / 4]
+                        ));
                     }
                     c.regs[0x30 / 4] = 0x10000;
                     c.submitted = true;
@@ -2060,7 +2067,15 @@ impl DmaController {
         if c.regs[0x20 / 4] & 4 != 0 && !program && !sink && self.receiver.is_none() {
             return Err("XP4 fixed-destination DMA is not modeled".into());
         }
-        let data = if (FLASH..FLASH + FLASH_SIZE).contains(&src) {
+        // A declared linked channel's head block narrower than its source
+        // width moves nothing and loads its list (X-T4 2.12 RAW CONVERSION
+        // starts with a one-byte, fixed-source, 8-byte-wide head whose next
+        // descriptor repeats its source).
+        let head =
+            listed && c.regs[0x24 / 4] & 1 != 0 && size < 1usize << ((c.regs[0x1c / 4] >> 16) & 3);
+        let data = if head {
+            Vec::new()
+        } else if (FLASH..FLASH + FLASH_SIZE).contains(&src) {
             let port = self
                 .port
                 .as_ref()
@@ -2630,6 +2645,45 @@ mod tests {
         write(&mut spi, &mut host, 0, DMA + 0x5024, 0x201, 0);
         let error = start_spi_channel(&mut spi, &mut host, 5).unwrap();
         assert!(error.contains("cannot link a next descriptor"), "{error}");
+    }
+
+    #[test]
+    fn a_declared_linked_channels_narrow_head_block_moves_nothing_and_loads_its_list() {
+        // X-T4 2.12 RAW CONVERSION: a one-byte head, fixed source, 8 bytes
+        // wide, then the list's lines.
+        let mut dma = audio_dma(None).unwrap().with_linked(vec![1]).unwrap();
+        let mut h = TestHost {
+            now: 100,
+            ram: (0..0x400).map(|i| i as u8).collect(),
+            irqs: vec![],
+            events: vec![],
+            records: vec![],
+        };
+        descriptor(&mut h, 0x300, [15, 0x100, 0x210, 0x30700, 0x30700, 0]);
+        let (before, expected) = (h.ram[0x200..0x210].to_vec(), h.ram[0x100..0x110].to_vec());
+        let ch = DMA + 0x1000;
+        for (o, v) in [
+            (0x10, 0),
+            (0x14, 0x100),
+            (0x18, 0x200),
+            (0x1c, 0x30f04),
+            (0x20, 0x30f00),
+            (0x24, 0x301),
+        ] {
+            write(&mut dma, &mut h, 0, ch + o, v, 0);
+        }
+        let mut cx = Cx::new(&mut h, 3, 0, 0);
+        dma.write(&mut cx, ch + 0x28, 4, 0x11100001);
+        assert_eq!(cx.refusal(), None);
+        for _ in 0..2 {
+            advance(&mut dma, &mut h);
+            h.now = dma.next_deadline(h.now).unwrap();
+            event(&mut dma, &mut h, 0, 1);
+        }
+        assert_eq!(dma.channels[1].completed, 2);
+        assert_eq!(h.ram[0x200..0x210], before[..]);
+        assert_eq!(h.ram[0x210..0x220], expected[..]);
+        assert_eq!(h.irqs, vec![(208, true)]);
     }
 
     #[test]

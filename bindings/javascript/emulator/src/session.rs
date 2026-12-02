@@ -104,6 +104,8 @@ struct Display {
     base: u64,
     period_ns: Option<u64>,
     raw_formats: [Option<String>; 4],
+    #[serde(default)]
+    converted_osd: display::ConvertedOsd,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,6 +194,7 @@ impl Session {
                             display::Config {
                                 period_ns: d.period_ns,
                                 raw_formats: formats,
+                                converted_osd: d.converted_osd,
                             },
                         )
                         .is_some()
@@ -306,7 +309,7 @@ impl Session {
         };
         let mut board = graph.build(
             factory::Options::new(RunEngine::Unicorn),
-            Bus::from_graph(Mode::Strict, devices)?,
+            Bus::from_graph(Mode::Strict, devices)?.shared,
             interrupts,
         )?;
         for image in images {
@@ -453,6 +456,23 @@ pub(super) fn decode(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn display_format_defaults_and_accepts_premultiplied_abgr() {
+        let mut value =
+            json!({"base": 0, "period_ns": null, "raw_formats": [null, null, null, null]});
+        let default: Display = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(
+            default.converted_osd,
+            display::ConvertedOsd::Bgra8888Straight
+        );
+        value["converted_osd"] = json!("abgr8888_premultiplied");
+        let selected: Display = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            selected.converted_osd,
+            display::ConvertedOsd::Abgr8888Premultiplied
+        );
+    }
 
     const RAM: u64 = 0x10000;
     const ADC: u64 = 0xff90_6000;

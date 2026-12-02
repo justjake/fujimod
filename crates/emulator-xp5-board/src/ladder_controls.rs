@@ -25,7 +25,11 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 25] = [
+const CONTROL_KEYS: [(&str, Key); 29] = [
+    ("afon_button", Key::AfOn),
+    ("fn_button", Key::Fn1),
+    ("iso_button", Key::Iso),
+    ("movie_recording_button", Key::MovieRecord),
     ("menu_ok_button", Key::Menu),
     ("disp_back_bluetooth_button", Key::Back),
     ("disp_back_button", Key::Back),
@@ -209,8 +213,107 @@ fn extension(
         "x100vi" => x100vi_extension(options),
         "xh2" => xh2_extension(options),
         "xh2s" => xh2s_extension(options, adc_sample(inputs, 3)?),
+        "xs20" => xs20_extension(options, adc_sample(inputs, 8)?),
         _ => Ok(()),
     }
+}
+
+const XS20_GPIO: &str = "X-S20 3.30 scanner row with a GPIO source (kind 2, source = port << 16 | pin, \
+pressed level 0 as for the X-T5's FUNC_REC row); control-ids.generated.json";
+
+/// The X-S20's push contacts on GPIO pads: the scanner rows whose source is a
+/// pin, not an ADC channel.
+fn xs20_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<(), String> {
+    let stick = options
+        .ladders
+        .iter_mut()
+        .find(|ladder| ladder.wire == ladders::Wire::Adc { channel: 14 })
+        .ok_or("the X-S20 catalog ladders lack ADC 14")?;
+    // Scanner rows 27, 29, 31 and 32 (physical 37, 35, 36 and 34), bands from
+    // the configuration halfwords at their tags, which tile the range with the
+    // catalog's four directions.
+    for (key, low, high) in [
+        (Key::StickUpRight, 0, 1232),
+        (Key::StickUpLeft, 1233, 1449),
+        (Key::StickDownRight, 1690, 1930),
+        (Key::StickDownLeft, 2221, 2605),
+    ] {
+        stick.rungs.push(ladders::Rung {
+            key,
+            band_low: low,
+            band_high: high,
+            sample: midpoint(low, high),
+            basis: "X-S20 3.30 8DIR diagonal rows of the scanner table; bands read from the \
+configuration blob after a strict boot."
+                .into(),
+        });
+    }
+    // Scanner rows 4 to 15 (physical 44 to 55) read ADC 8. Labels follow the
+    // rows' UI events: PROGRAM, SHUTTER, APERTURE, MANUAL, C1 to C3, then the
+    // C4, FILTER and MOVIE events. AUTO (event 12292) and Vlog (event 12305)
+    // are assigned by elimination.
+    let mut mode = positions(&[
+        ("AUTO", &[], 100, 460, false),
+        ("Vlog", &[], 461, 767, false),
+        ("F", &["MOVIE"], 768, 1071, false),
+        ("FILTER", &[], 1072, 1374, false),
+        ("C4", &[], 1375, 1677, false),
+        ("C3", &[], 1678, 1981, false),
+        ("C2", &[], 1982, 2289, false),
+        ("C1", &[], 2290, 2601, false),
+        ("M", &[], 2602, 2919, false),
+        ("A", &[], 2920, 3244, false),
+        ("S", &[], 3245, 3578, false),
+        ("P", &[], 3579, 4095, false),
+    ]);
+    if let Some(position) = mode
+        .iter_mut()
+        .find(|position| (position.band_low..=position.band_high).contains(&initial_mode))
+    {
+        position.sample = initial_mode;
+    }
+    options.dials.push(ladders::PositionDial {
+        name: "mode".into(),
+        aliases: vec!["mode_dial".into()],
+        channel: 8,
+        positions: mode,
+        basis: "X-S20 3.30 scanner rows 4 to 15 (physical 44 to 55) read ADC 8; bands from the \
+configuration blob after a strict boot."
+            .into(),
+    });
+    let gpio = |key, port, pin, row: &str| ladders::GpioKey {
+        key,
+        pin: Pin { port, pin },
+        active_high: false,
+        basis: format!("{row}: {XS20_GPIO}"),
+    };
+    options.gpio_keys = vec![
+        gpio(
+            Key::MovieRecord,
+            0,
+            13,
+            "row 21, physical 57, event 96 (KEY_FUNC_REC), GPIO 0.13",
+        ),
+        gpio(
+            Key::Iso,
+            0,
+            14,
+            "row 3, physical 56, event 97 (KEY_FUNC_ISO), GPIO 0.14",
+        ),
+        gpio(
+            Key::Fn1,
+            5,
+            7,
+            "row 20 (FUNCTION), physical 20, source 0x50007, GPIO 5.7",
+        ),
+        gpio(
+            Key::Quick,
+            5,
+            8,
+            "row 22 (K_Q), physical 17, source 0x50008, GPIO 5.8",
+        ),
+    ];
+    Ok(())
 }
 
 const XH2_BANDS: &str = "X-H2 5.30 factory key-band table: configuration halfwords read through 0x149b0e0, \
@@ -666,6 +769,39 @@ fn extension_ids(
     &'static [(&'static str, &'static str)],
 ) {
     match body {
+        "xs20" => (
+            &[
+                (
+                    Key::StickUpLeft,
+                    "focus_stick.up_left",
+                    "Focus stick up-left",
+                ),
+                (
+                    Key::StickUpRight,
+                    "focus_stick.up_right",
+                    "Focus stick up-right",
+                ),
+                (
+                    Key::StickDownLeft,
+                    "focus_stick.down_left",
+                    "Focus stick down-left",
+                ),
+                (
+                    Key::StickDownRight,
+                    "focus_stick.down_right",
+                    "Focus stick down-right",
+                ),
+                (
+                    Key::MovieRecord,
+                    "movie_recording_button",
+                    "Movie recording button",
+                ),
+                (Key::Iso, "iso_button", "ISO button"),
+                (Key::Fn1, "fn_button", "Fn button"),
+                (Key::Quick, "q_button", "Q button"),
+            ],
+            &[("mode", "mode_dial")],
+        ),
         "xt5" => (
             &[
                 (
@@ -806,7 +942,7 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         .map(|&(model, id)| Ok((model.to_owned(), (id.to_owned(), label(id)?))))
         .collect::<Result<_, String>>()?;
     let shutter = match controls.controls.get("shutter_button") {
-        Some(control) if matches!(body.as_str(), "xt5" | "x100vi" | "xh2") => Some((
+        Some(control) if matches!(body.as_str(), "xt5" | "x100vi" | "xh2" | "xs20") => Some((
             ("shutter_button".to_owned(), control.name.clone()),
             // S1 (half press) on GPIO 0.0 and S2 on 0.1, both active low.
             [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }],
@@ -984,6 +1120,7 @@ mod tests {
             ("xh2-533", "xh2"),
             ("xh2s-730", "xh2s"),
             ("xe5-112", "xe5"),
+            ("xs20-330", "xs20"),
         ]
         .map(|(configuration, body)| {
             let document = ResolvedConfiguration::bundled(configuration)
@@ -1015,6 +1152,63 @@ mod tests {
             })
             .collect();
         assert_eq!(channels, [1, 2, 8, 11, 14]);
+    }
+
+    #[test]
+    fn xs20_ladders_become_the_ladder_wiring() {
+        let options = ladders(&ResolvedConfiguration::bundled("xs20-330").unwrap())
+            .unwrap()
+            .unwrap();
+        let wires: Vec<_> = options.ladders.iter().map(|ladder| ladder.wire).collect();
+        assert_eq!(
+            wires,
+            [
+                ladders::Wire::Adc { channel: 5 },
+                ladders::Wire::Adc { channel: 13 },
+                ladders::Wire::Adc { channel: 14 }
+            ]
+        );
+        let rung = |key: Key| {
+            options
+                .ladders
+                .iter()
+                .flat_map(|ladder| &ladder.rungs)
+                .find(|rung| rung.key == key)
+                .map(|rung| (rung.band_low, rung.band_high, rung.sample))
+                .unwrap()
+        };
+        assert_eq!(rung(Key::Play), (3095, 3734, 3414));
+        assert_eq!(rung(Key::Delete), (2635, 3094, 2864));
+        assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
+        assert_eq!(rung(Key::AfOn), (0, 893, 446));
+        assert_eq!(rung(Key::StickPush), (2394, 3459, 2926));
+        let names = panel_names(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
+        assert!(names.shutter.is_some());
+        assert_eq!(names.positions["mode"].0, "mode_dial");
+        assert_eq!(names.keys[&Key::Iso].0, "iso_button");
+        assert_eq!(rung(Key::StickDownLeft), (2221, 2605, 2413));
+        let mode = options
+            .dials
+            .iter()
+            .find(|dial| dial.name == "mode")
+            .unwrap();
+        assert_eq!(mode.channel, 8);
+        assert_eq!(mode.positions.len(), 12);
+        assert_eq!(rung(Key::Menu), (0, 961, 480));
+        let pins: Vec<_> = options
+            .gpio_keys
+            .iter()
+            .map(|gpio| (gpio.key, gpio.pin.port, gpio.pin.pin, gpio.active_high))
+            .collect();
+        assert_eq!(
+            pins,
+            [
+                (Key::MovieRecord, 0, 13, false),
+                (Key::Iso, 0, 14, false),
+                (Key::Fn1, 5, 7, false),
+                (Key::Quick, 5, 8, false)
+            ]
+        );
     }
 
     #[test]

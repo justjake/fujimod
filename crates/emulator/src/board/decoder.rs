@@ -37,6 +37,10 @@ pub(super) struct Checkpoint {
     failure: Option<String>,
 }
 impl Decoders {
+    pub(super) fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
     pub(super) fn observed_mapping(&self, core: usize, address: u64) -> Option<&MemoryMap> {
         self.slots
             .iter()
@@ -57,6 +61,26 @@ impl Decoders {
                     && address.saturating_add(size) <= m.address + m.size as u64
             })
             .map(|m| m.physical + address - m.address)
+    }
+    /// The decoder and choice whose processor view maps `address` of `core`
+    /// to `physical`.
+    pub(super) fn choice_mapping(
+        &self,
+        core: usize,
+        address: u64,
+        physical: u64,
+    ) -> Option<(usize, usize)> {
+        self.slots.iter().enumerate().find_map(|(decoder, slot)| {
+            slot.choices
+                .iter()
+                .position(|choice| {
+                    choice
+                        .processors
+                        .iter()
+                        .any(|m| m.core == core && m.address == address && m.physical == physical)
+                })
+                .map(|choice| (decoder, choice))
+        })
     }
     pub(super) fn observation_maps(&self, core: usize) -> Vec<MemoryMap> {
         self.slots

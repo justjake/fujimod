@@ -1,0 +1,88 @@
+name: PR approved sweep
+
+# A fork branch made before PR review existed has no copy of it, so the
+# code owner's approval starts no run there. Every 15 minutes, main's copy
+# lands each ready pull request whose head commit passed CI and that an admin
+# approved at that exact commit, with no admin's latest review requesting
+# changes: the same rule PR CI result applies.
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  find:
+    name: Find approved pull requests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      statuses: read
+    outputs:
+      pulls: ${{ steps.find.outputs.pulls }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          admin() { [ "$(gh api "repos/$REPO/collaborators/$1/permission" --jq .permission)" = admin ]; }
+          ready='[]'
+          while IFS=$'\t' read -r number sha; do
+            [ -n "$number" ] || continue
+            state=$(gh api "repos/$REPO/commits/$sha/statuses" \
+              --jq '[.[] | select(.context == "CI required")][0].state // ""')
+            [ "$state" = success ] || continue
+            # A pull request that conflicts with main cannot be rebased; leave it
+            # for its author instead of failing every sweep.
+            [ "$(gh api "repos/$REPO/pulls/$number" --jq .mergeable_state)" = dirty ] && continue
+            decisions=$(gh api "repos/$REPO/pulls/$number/reviews" --paginate \
+              --jq '.[] | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED") | [.user.login, .state, .commit_id] | @tsv' |
+              awk -F'\t' '{last[$1]=$2"\t"$3} END {for (u in last) print u"\t"last[u]}')
+            approved=false
+            while IFS=$'\t' read -r user decision commit; do
+              [ -n "$user" ] && admin "$user" || continue
+              [ "$decision" = CHANGES_REQUESTED ] && { approved=false; break; }
+              [ "$commit" = "$sha" ] && approved=true
+            done <<< "$decisions"
+            [ "$approved" = true ] && ready=$(jq -c --arg n "$number" --arg s "$sha" '. + [{number: $n, sha: $s}]' <<< "$ready")
+          done < <(gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" --paginate \
+            --jq '.[] | select(.draft == false) | [.number, .head.sha] | @tsv')
+          echo "pulls=$ready" >> "$GITHUB_OUTPUT"
+          echo "Ready: $ready" >> "$GITHUB_STEP_SUMMARY"
+
+  merge:
+    name: Merge
+    needs: find
+    if: needs.find.outputs.pulls != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: pr-ci-merge
+    permissions: {}
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        pull: ${{ fromJSON(needs.find.outputs.pulls) }}
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.PR_CI_MERGE_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ matrix.pull.number }}
+          SHA: ${{ matrix.pull.sha }}
+        run: |
+          # GitHub refuses a merge that races another push to main with "Base
+          # branch was modified"; that one answer is retried, anything else fails.
+          for attempt in 1 2 3 4 5; do
+            if error=$(gh api -X PUT "repos/$REPO/pulls/$NUMBER/merge" -f merge_method=rebase -f sha="$SHA" 2>&1 > /dev/null); then
+              break
+            fi
+            echo "$error" >&2
+            case "$error" in
+              *"Base branch was modified"*) [ "$attempt" -lt 5 ] && sleep $((attempt * 10)) || exit 1 ;;
+              *) exit 1 ;;
+            esac
+          done
+          echo "Merged #$NUMBER into main by rebase." >> "$GITHUB_STEP_SUMMARY"

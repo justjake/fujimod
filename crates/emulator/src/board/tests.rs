@@ -61,6 +61,33 @@ impl Device for Timer {
 fn build(mode: bus::Mode) -> (Board, Arc<Mutex<Probe>>) {
     build_rprofile(mode, false)
 }
+#[test]
+fn status_observation_matches_report_fields_without_saving_devices() {
+    let (board, probe) = build(bus::Mode::Strict);
+    let saved = board.state();
+    let saves = probe.lock().unwrap().publication_saves;
+    board.read_set_begin().unwrap();
+    let status = board.status_observation().unwrap();
+    let reads = board.read_set_end().unwrap();
+    assert_eq!(reads.devices.into_iter().collect::<Vec<_>>(), vec![0]);
+    assert_eq!(probe.lock().unwrap().publication_saves, saves);
+    for key in [
+        "execution_mode",
+        "execution_policy",
+        "counts_as_boot",
+        "timeline",
+        "instructions",
+        "released",
+        "waiting",
+        "discovery_callee_stubs",
+    ] {
+        assert_eq!(status[key], saved[key], "{key}");
+    }
+    for key in ["unmodeled", "frontier"] {
+        assert_eq!(status["bus"][key], saved["bus"][key], "bus.{key}");
+    }
+}
+
 fn build_rprofile(mode: bus::Mode, counted: bool) -> (Board, Arc<Mutex<Probe>>) {
     build_rprofile_with_inputs(mode, counted, None)
 }
@@ -370,7 +397,7 @@ fn declared_peer_dependencies_wake_without_periodic_deadlines() {
         effects: effects.clone(),
     }));
     graph.depend_on(target, vec![source]).unwrap();
-    let mut bus = Bus::from_graph(bus::Mode::Strict, graph).unwrap();
+    let mut bus = Bus::from_graph(bus::Mode::Strict, graph).unwrap().shared;
     assert_eq!(
         bus.changed_deadlines(0).collect::<Vec<_>>(),
         vec![(source, None), (target, None)]

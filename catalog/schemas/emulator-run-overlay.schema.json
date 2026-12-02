@@ -4,6 +4,17 @@
       "additionalProperties": false,
       "description": "Declared hardware reset facts.",
       "properties": {
+        "adc_dials": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetAdcDials"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared command dials on pairs of ADC channels."
+        },
         "adc_input": {
           "anyOf": [
             {
@@ -367,6 +378,61 @@
           ],
           "description": "Declared USB PHY programming-port state."
         },
+        "xp4_sensor_frame_timing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4SensorFrameTiming"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared frame timing of one XP4 sensor readout."
+        },
+        "xp4_still_develop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4StillDevelop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 still develop from the sensor."
+        },
+        "xp4_storage_dma_audio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4StorageDmaAudio"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 storage DMA channels that carry sound."
+        },
+        "xp4_storage_dma_linked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4StorageDmaLinked"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 storage DMA channels that follow a linked descriptor list."
+        },
+        "xp4_video": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4Video"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 video unit."
+        },
         "zone_statistics": {
           "anyOf": [
             {
@@ -379,6 +445,85 @@
           "description": "Declared scene for the imaging statistics engine's zone sums."
         }
       },
+      "type": "object"
+    },
+    "ResetAdcDial": {
+      "additionalProperties": false,
+      "description": "One command dial whose two phase lines are ADC channels.",
+      "properties": {
+        "channels": {
+          "description": "ADC channels of the two phase lines (phase bit 1, then bit 0).",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "control": {
+          "description": "Physical control id the host turns.",
+          "type": "string"
+        },
+        "high": {
+          "description": "Sample of a phase line at its high level.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "low": {
+          "description": "Sample of a phase line at its low level.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "phase_ticks": {
+          "description": "Ticks between successive edges of one turn.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rest_phase": {
+          "description": "Gray-code phase at rest (first channel in bit 1, second in bit 0).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "control",
+        "channels",
+        "low",
+        "high",
+        "phase_ticks",
+        "rest_phase"
+      ],
+      "type": "object"
+    },
+    "ResetAdcDials": {
+      "additionalProperties": false,
+      "description": "Command dials whose quadrature phases are analog levels on pairs of ADC channels.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "dials": {
+          "description": "Each dial and the two channels that carry its phases.",
+          "items": {
+            "$ref": "#/$defs/ResetAdcDial"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "dials"
+      ],
       "type": "object"
     },
     "ResetAdcInput": {
@@ -2419,6 +2564,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "idempotent_retained_commit": {
+          "description": "Allow a repeated retained commit when no retained words were rewritten.",
+          "type": "boolean"
+        },
         "initial_control": {
           "description": "Declared initial control.",
           "format": "uint64",
@@ -2460,6 +2609,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "stage_readback": {
+          "description": "Allow reading the staged seconds halves.",
+          "type": "boolean"
         },
         "strobe": {
           "$ref": "#/$defs/ResetStrobe",
@@ -2578,6 +2731,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "present": {
+          "description": "Whether the card is in the slot at power-on. Omitted, true. An empty\nslot keeps its SD host, and a run's card for that slot fills it.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -3514,6 +3671,336 @@
       ],
       "type": "object"
     },
+    "ResetXp4SensorExposure": {
+      "additionalProperties": false,
+      "description": "How a still develop's sensor registers set its exposure: a frame of a\nknown readout exposes its length less the shutter line, at the analog gain\n4095 / (4095 - code); a frame whose shutter line is 0 or 1 is the still\nread-out, which the mechanical shutter times.",
+      "properties": {
+        "gain_register": {
+          "description": "Register of the 12-bit gain code's bits 7..0 (the next holds bits 11..8).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "programmed_register": {
+          "description": "Register the firmware writes when it programs the sensor; before it\nhas, a zero shutter line isn't a still read-out.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "readout_lines": {
+          "description": "Frame length in lines of each known readout: [readout value, lines].",
+          "items": {
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "readout_register": {
+          "description": "Register whose value selects the readout.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reference_lines": {
+          "description": "Exposed lines that integrate as long as the reference exposure.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shutter_register": {
+          "description": "Register of the shutter line's low byte (the next holds the high byte).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "still_permille": {
+          "description": "The still read-out's exposure in thousandths of the last live frame's.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "gain_register",
+        "shutter_register",
+        "readout_register",
+        "readout_lines",
+        "reference_lines",
+        "programmed_register",
+        "still_permille"
+      ],
+      "type": "object"
+    },
+    "ResetXp4SensorFrameTiming": {
+      "additionalProperties": false,
+      "description": "The frame length of one readout of an XP4 body's image sensor: while\nsensor register 0x01 holds `readout`, a frame lasts as long as the sensor\ncommand block's timing generator programs (lines at +0x194, line length\nin clocks of `clock_hz` at +0x198), except the still read-out, whose\nshutter line (the 16-bit word at `shutter_register`) is 0 or 1. Other\nframes keep the declared stand-in frame period. Read by the board option\n`imaging_frame_timing`, with the processor's `cpu-tick` clock as its tick\nrate.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "clock_hz": {
+          "description": "Clock of the timing generator's line length.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "readout": {
+          "description": "The value of sensor register 0x01 that selects the timed readout.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shutter_register": {
+          "description": "Sensor register of the shutter line's low byte (the next one holds the\nhigh byte).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "readout",
+        "shutter_register",
+        "clock_hz"
+      ],
+      "type": "object"
+    },
+    "ResetXp4StillDevelop": {
+      "additionalProperties": false,
+      "description": "The XP4 still develop from the sensor: a full-height sensor RAW DMA\nframe is the still picture, written from the host scene, and RECC\ndevelops its bands from the picture it recorded through the colour pages\nthe firmware programs (film simulations among them). Read by the board\noptions `imaging_still_scene` and the RECC and RESZ `still_engines` rows,\nonly when the host selects the modelled still data path\n(`XT5_STILL_PATH=real`).",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "file_site": {
+          "description": "X-Trans site (line, sample) of the first sample of a RAW the firmware\nreads back from a RAF file (RAW CONVERSION); absent, such bands refuse.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "min_lines": {
+          "description": "Fewest lines a sensor RAW DMA frame has to be a still picture;\nshorter frames (live-view strips) keep the plain read-out.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "optical_black": {
+          "description": "Optical black margin of the still read-out: samples on the left,\nlines at the top.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "optical_black_level": {
+          "description": "Level per sample of the optical-black statistics blocks the input\nbuffer writes at every frame (the firmware measures the still\nread-out's black from them); absent, none are written.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sensor_daylight": {
+          "description": "The sensor's daylight white balance (green, red, blue levels, as the\nbody's RAF WB_GRBLevelsStandard daylight entry); absent, the X-T5\nsensor model's colour response.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sensor_exposure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4SensorExposure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the sensor's registers set the exposure the read-out and the\nmetering statistics see; absent, the X-T5 gain-only law."
+        },
+        "statistics_cell_samples": {
+          "description": "Samples each colour statistics cell sums (split 2 : 5 : 2 over the\nred, green and blue X-Trans sites), as the firmware counts them when it\nsubtracts the pedestal; absent, the statistics model's own count.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "still_statistics_cell_samples": {
+          "description": "Samples each colour statistics cell sums while the sensor reads out\nthe still picture (the shutter line of `sensor_exposure` is 0 or 1);\nabsent, `statistics_cell_samples`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "basis",
+        "optical_black",
+        "min_lines"
+      ],
+      "type": "object"
+    },
+    "ResetXp4StorageDmaAudio": {
+      "additionalProperties": false,
+      "description": "Storage DMA channels of the XP4 that carry sound: a peripheral FIFO side\nthat moves at the far end's pace, linked descriptor lists, and the\nchannel interrupt at the end of a list only. Read by the board option\n`storage_dma_audio`, with the processor's `cpu-tick` clock as its tick\nrate.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "bytes_per_second": {
+          "description": "Bytes a second a FIFO side moves.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "description": "Storage DMA channels (0..15) that carry sound.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "irq_at_end": {
+          "description": "A linked block completes without raising the channel interrupt; only\nthe end of the list does.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "basis",
+        "channels",
+        "bytes_per_second",
+        "irq_at_end"
+      ],
+      "type": "object"
+    },
+    "ResetXp4StorageDmaLinked": {
+      "additionalProperties": false,
+      "description": "Storage DMA channels of the XP4 that follow a linked descriptor list\n(`+0x24` bit 0) the way an audio channel does, raising their interrupt at\nthe end of the list only. Read by the board option `storage_dma_linked`.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "channels": {
+          "description": "Storage DMA channels (0..15) that follow a linked descriptor list.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "channels"
+      ],
+      "type": "object"
+    },
+    "ResetXp4Video": {
+      "additionalProperties": false,
+      "description": "The XP4 video unit (an Arm Mali-V61 style host interface; the X-T4 drives\nit from both its H.264 and H.265 encoder paths). Read by the board option\n`mali_v61`.",
+      "properties": {
+        "base": {
+          "description": "Register window base.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "encoder": {
+          "$ref": "#/$defs/ResetXp4VideoEncoder",
+          "description": "The codec of the recording the unit stands in for. The firmware takes\na header buffer of any other codec as a fault and stops, so this must\nmatch the movie format the run selects (the stock default is H.264)."
+        },
+        "irq": {
+          "description": "Interrupt line of the unit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "queues": {
+          "description": "VPU address of the first queue page the driver maps.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ticks": {
+          "description": "Ticks from a doorbell to the pass that answers it (a stand-in).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "base",
+        "irq",
+        "ticks",
+        "queues",
+        "encoder"
+      ],
+      "type": "object"
+    },
+    "ResetXp4VideoEncoder": {
+      "description": "The codec whose NAL units the stand-in video unit returns.",
+      "oneOf": [
+        {
+          "const": "h264",
+          "description": "Flat grey H.264 pictures of a stand-in size.",
+          "type": "string"
+        },
+        {
+          "const": "h265",
+          "description": "Fixed stand-in H.265 NAL units (not a decodable stream).",
+          "type": "string"
+        }
+      ]
+    },
     "ResetZoneStatistics": {
       "additionalProperties": false,
       "description": "Declared uniform scene the imaging statistics engine sums.",
@@ -3725,7 +4212,7 @@
       "type": "string"
     },
     "RunCpuBackend": {
-      "description": "Execution backend for Cortex-A7 and Cortex-M4 processors.",
+      "description": "Execution backend for Cortex-A7, Cortex-R5F, and Cortex-M4 processors.",
       "enum": [
         "unicorn",
         "dynarmic"
@@ -3959,7 +4446,7 @@
               "type": "null"
             }
           ],
-          "description": "CPU backend for Cortex-A7 and Cortex-M4 processors. Absence selects Unicorn."
+          "description": "CPU backend override for Cortex-A7, Cortex-R5F, and Cortex-M4 processors."
         },
         "display_frame_ticks": {
           "description": "Selected display frame ticks. Absence preserves the base selection.",

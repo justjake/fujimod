@@ -15,6 +15,7 @@ pub enum DynarmicExitReason {
     Breakpoint = 8,
     Error = 9,
     Replay = 10,
+    MProfileRecheck = 11,
 }
 
 #[repr(C)]
@@ -22,7 +23,9 @@ pub enum ThumbBatchInstruction {
     Ordinary,
     Observe,
     SingleAccess,
-    StackAccess,
+    MultiAccess,
+    SystemRead,
+    PrimaskWrite,
 }
 
 // Layout shared with Dynarmic's ARM64 TimedRead32Cache.
@@ -56,13 +59,22 @@ impl DynarmicDirectRead {
 }
 
 #[repr(C)]
+pub struct DynarmicMProfileRegisters {
+    pub ipsr: *const u32,
+    pub control: *const u32,
+    pub primask: *mut u32,
+}
+
+#[repr(C)]
 pub struct DynarmicCallbacks {
     pub user_data: *mut c_void,
     pub inline_read32: *mut DynarmicDirectRead,
     pub batch_instruction: extern "C" fn(u32) -> u32,
-    pub thumb_batch_instruction: unsafe extern "C" fn(*mut c_void, u16) -> ThumbBatchInstruction,
+    pub thumb_batch_instruction: unsafe extern "C" fn(*mut c_void, u32) -> ThumbBatchInstruction,
+    pub is_counted_loop: extern "C" fn(u32, u32, u32, u32) -> bool,
     pub guard_transfer: unsafe extern "C" fn(*mut c_void, u32, u32),
-    pub guard_thumb_stack: unsafe extern "C" fn(*mut c_void, u32, u32),
+    pub guard_thumb_transfer: unsafe extern "C" fn(*mut c_void, u32, u32),
+    pub mprofile_registers: DynarmicMProfileRegisters,
     pub read_code: unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> bool,
     pub read: unsafe extern "C" fn(*mut c_void, u32, u32) -> u64,
     pub timed_read32: unsafe extern "C" fn(*mut c_void, u32, u64) -> u32,
@@ -79,6 +91,7 @@ pub struct DynarmicMemoryControl {
     pub dacr: u32,
     pub fcseidr: u32,
     pub cpsr: u32,
+    pub cpacr: u32,
 }
 
 pub enum DynarmicInstance {}
@@ -87,13 +100,37 @@ unsafe extern "C" {
     pub fn dynarmic_create(
         callbacks: *const DynarmicCallbacks,
         thumb_only: bool,
+        rprofile: bool,
     ) -> *mut DynarmicInstance;
     pub fn dynarmic_destroy(inst: *mut DynarmicInstance);
     pub fn dynarmic_set_translation_context(inst: *mut DynarmicInstance, value: u32);
+    pub fn dynarmic_set_native_loop_acceleration(inst: *mut DynarmicInstance, enabled: bool);
+    pub fn dynarmic_enable_thumb_access_fusion(inst: *mut DynarmicInstance);
     pub fn dynarmic_observe_stores(inst: *mut DynarmicInstance, enabled: bool);
+    pub fn dynarmic_access_ticks_remaining(inst: *mut DynarmicInstance) -> u64;
+    pub fn dynarmic_halt_after_access(inst: *mut DynarmicInstance);
     pub fn dynarmic_set_store_guard(inst: *mut DynarmicInstance, guard: *const u8);
     pub fn dynarmic_read_gprs(inst: *mut DynarmicInstance, values: *mut u32);
+    pub fn dynarmic_write_loop_state(
+        inst: *mut DynarmicInstance,
+        values: *const u32,
+        cpsr: u32,
+        flags_changed: bool,
+    );
+    pub fn dynarmic_read_snapshot(
+        inst: *mut DynarmicInstance,
+        ext_regs: *mut u32,
+        cp15: *mut u32,
+        cache_ids: *mut u32,
+    );
+    pub fn dynarmic_write_snapshot(
+        inst: *mut DynarmicInstance,
+        ext_regs: *const u32,
+        cp15: *const u32,
+        cache_ids: *const u32,
+    );
     pub fn dynarmic_data_pages(inst: *mut DynarmicInstance) -> *mut *mut u8;
+    pub fn dynarmic_code_watch_pages(inst: *mut DynarmicInstance) -> *mut *const u64;
     pub fn dynarmic_run(
         inst: *mut DynarmicInstance,
         budget: u64,
@@ -106,6 +143,7 @@ unsafe extern "C" {
         control: *mut DynarmicMemoryControl,
     );
     pub fn dynarmic_stop(inst: *mut DynarmicInstance);
+    pub fn dynarmic_set_watched_pcs(inst: *mut DynarmicInstance, pcs: *const u32, count: usize);
     pub fn dynarmic_clear_cache(inst: *mut DynarmicInstance);
     pub fn dynarmic_invalidate_cache(inst: *mut DynarmicInstance, vaddr: u32, length: usize);
     pub fn dynarmic_get_reg(inst: *mut DynarmicInstance, reg: u32) -> u32;
@@ -131,5 +169,6 @@ unsafe extern "C" {
         crm: u32,
         opc2: u32,
     ) -> u32;
+    pub fn dynarmic_get_cpacr_guest_view(inst: *mut DynarmicInstance) -> u32;
     pub fn dynarmic_set_cache_ids(inst: *mut DynarmicInstance, l1d: u32, l1i: u32, l2: u32);
 }

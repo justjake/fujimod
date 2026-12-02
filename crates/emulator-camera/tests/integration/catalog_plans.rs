@@ -61,7 +61,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("xq1-121", Started(Exr2)),
     ("xq2-101", Started(Exr2)),
     ("xs10-311", Started(Application)),
-    ("xs20-330", Gap(NO_XP5_INPUTS)),
+    ("xs20-330", Started(Xp5)),
     ("xt1-552", Started(Exr2)),
     ("xt10-131", Rec(Exr2)),
     ("xt2-441", Started(Application)),

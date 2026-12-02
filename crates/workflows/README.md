@@ -53,8 +53,9 @@ leave USB and return.
 
 The schema also carries X-Processor 4 message requests (schema 3). Those
 publish no power-off and state `runtime_qualified: false`, so `restart::request`
-refuses them before any write instead of sending a request whose return path
-never ran.
+refuses them before any write. The X-E4 2.01 power-off is located but withheld,
+because its only alarm boot resumes interval timer shooting and can press the
+shutter.
 
 Python exposes it as `AsyncSession.request_restart(profile_json, recover)` with
 profiles from `fujimod.catalog.restart_profiles()`; JavaScript as

@@ -223,6 +223,7 @@ impl Execution {
         Ok(())
     }
 
+    /// A banked CP15 register as the guest reaches it (`secure: 0`).
     fn cp15(&self, crn: u32, opc2: u32) -> Result<u32, String> {
         Ok(self.cpu.coprocessor(
             arm::Coprocessor {

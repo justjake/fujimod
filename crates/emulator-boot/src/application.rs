@@ -28,6 +28,9 @@ pub struct Startup {
     pub quantum: Option<usize>,
     pub card_image: Option<PathBuf>,
     pub card_files: Vec<(String, crate::media::CardFile)>,
+    /// The run's card for SD slot 2, which fills the body's second SD host
+    /// (XP4); `None` leaves that slot as the catalog declares it.
+    pub second_card: Option<crate::media::CardInsert>,
     /// Settings to place in the plan's NOR journal before boot (XP4); empty places nothing.
     pub camera_settings: BTreeMap<String, String>,
 }
@@ -399,6 +402,16 @@ impl Board {
             Self::Shared(session) => fujimod_emulator_xp4_board::shared::nor_medium(session),
         }
     }
+
+    /// The medium in the board's first SD card slot, as the run has left it.
+    pub fn card_medium(&self) -> Result<fujimod_emulator_devices::parts::sd_card::Card, String> {
+        match self {
+            Self::Shared(session) => match session.contacts.keys().next() {
+                Some(name) => session.card_medium(name),
+                None => fujimod_emulator_xp4_board::shared::card_medium(session, 0),
+            },
+        }
+    }
 }
 
 pub struct Started {
@@ -483,20 +496,15 @@ impl Started {
             |_, _| Ok(()),
         )?;
         let (instructions, now) = self.progress();
-        let state = match &self.board {
-            Board::Shared(session) => session.board.state(),
-        };
-        let stubs = match &self.board {
-            Board::Shared(session) => session.board.discovery_callee_stubs(),
-        };
-        let mut result = json!({
+        let Board::Shared(session) = &self.board;
+        Ok(json!({
             "engine": self.engine,
             "instructions": instructions,
             "now": now,
-            "discovery_callee_stubs": stubs,
-        });
-        result["state"] = state;
-        Ok(result)
+            "discovery_callee_stubs": session.board.discovery_callee_stubs(),
+            "run_report": session.board.run_report()?,
+            "state": session.board.state(),
+        }))
     }
 }
 
@@ -620,7 +628,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         Mode::Strict
     };
     let body = &resolved.reference;
-    let board = match (body.soc.id.as_str(), document.board) {
+    let mut board = match (body.soc.id.as_str(), document.board) {
         ("xp4", Plan::Xp4 { registers, labels }) => {
             fujimod_emulator::board::factory::validate_engine(
                 engine,
@@ -648,6 +656,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                     flash,
                     card_files,
                     media,
+                    second_card: startup.second_card.as_ref(),
                     mode,
                     engine,
                     quantum,
@@ -662,6 +671,12 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 ..
             },
         ) => {
+            if startup.second_card.is_some() {
+                return Err(format!(
+                    "body {} has one SD card slot, not slot 2",
+                    body.body.id
+                ));
+            }
             if registers.len() != body.soc.processors.len() {
                 return Err(
                     "X-Processor Pro startup plan core count differs from the selected SoC".into(),
@@ -744,6 +759,15 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         Some(RunInputs::Xp4(inputs)) => inputs.ticks_per_second,
         _ => 54_000_000,
     };
+    let Board::Shared(session) = &mut board;
+    session.board.set_report_tick_rate(ticks_per_second);
+    if mode == Mode::Strict
+        && let Some(readiness) = body.rec_readiness.clone()
+    {
+        session.board.observe_shooting_screen(move |board| {
+            crate::rec_observation::shooting_screen(board, &readiness)
+        });
+    }
     Ok(Started {
         board,
         card_image,
@@ -762,6 +786,7 @@ struct Xp4Inputs<'a> {
     flash: Option<Vec<u8>>,
     card_files: Vec<(String, Vec<u8>)>,
     media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
+    second_card: Option<&'a crate::media::CardInsert>,
     mode: Mode,
     engine: RunEngine,
     quantum: usize,
@@ -784,7 +809,10 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
             registers: registers.clone(),
         })
         .collect();
-    let definition = xp4::catalog::definition(resolved, inputs.registers, inputs.labels)?;
+    let mut definition = xp4::catalog::definition(resolved, inputs.registers, inputs.labels)?;
+    if let Some(card) = inputs.second_card {
+        second_slot(&mut definition, &resolved.reference.body.id, card)?;
+    }
     let rate: (u64, u64) = serde_json::from_value(definition["instructions_per_tick"].clone())
         .map_err(|error| format!("XP4 instruction rate: {error}"))?;
     let rate = fujimod_catalog_configuration::RunInstructionRate {
@@ -824,6 +852,26 @@ fn xp4_session(resolved: &ResolvedConfiguration, inputs: Xp4Inputs<'_>) -> Resul
     .map(|(session, _)| session)
 }
 
+/// The run's card for SD slot 2 fills the second SD host of an XP4 board
+/// definition, as on XP5; without one the slot stays as the catalog declares it.
+fn second_slot(
+    definition: &mut Value,
+    body: &str,
+    card: &crate::media::CardInsert,
+) -> Result<(), String> {
+    if card.image.is_some() || !card.files.is_empty() || card.write_protected {
+        return Err(
+            "a card in SD slot 2 is an empty writable card on XP4; images and files go in slot 1"
+                .into(),
+        );
+    }
+    let host = definition["sd_hosts"]
+        .get_mut(1)
+        .ok_or_else(|| format!("body {body} has one SD card slot, not slot 2"))?;
+    host["card_absent"] = json!(!card.present);
+    Ok(())
+}
+
 /// A `--card-image` file and the medium read from it, before the caller's files were merged.
 struct CardImage {
     path: PathBuf,
@@ -832,13 +880,7 @@ struct CardImage {
 
 impl CardImage {
     fn write_back(&self, board: &Board) -> Result<usize, String> {
-        let current = match board {
-            Board::Shared(session) => match session.contacts.keys().next() {
-                Some(name) => session.card_medium(name)?,
-                None => xp4::shared::card_medium(session, 0)?,
-            },
-        };
-        self.write_back_medium(&current)
+        self.write_back_medium(&board.card_medium()?)
     }
 
     fn write_back_medium(
@@ -889,6 +931,29 @@ mod tests {
         fs::File,
         io::{Read, Seek, SeekFrom, Write},
     };
+
+    #[test]
+    fn a_run_card_for_slot_two_fills_the_second_sd_host_only() {
+        let hosts = || json!({"sd_hosts": [{"card_absent": false}, {"card_absent": true}]});
+        let mut filled = hosts();
+        let card = crate::media::CardInsert::default();
+        second_slot(&mut filled, "xt3", &card).unwrap();
+        assert_eq!(filled["sd_hosts"][0], hosts()["sd_hosts"][0]);
+        assert_eq!(filled["sd_hosts"][1], json!({"card_absent": false}));
+        let mut one = json!({"sd_hosts": [{"card_absent": false}]});
+        let error = second_slot(&mut one, "xe3", &card).unwrap_err();
+        assert_eq!(error, "body xe3 has one SD card slot, not slot 2");
+        let image = crate::media::CardInsert {
+            image: Some("card.img".into()),
+            ..Default::default()
+        };
+        assert!(second_slot(&mut hosts(), "xt3", &image).is_err());
+        let protected = crate::media::CardInsert {
+            write_protected: true,
+            ..Default::default()
+        };
+        assert!(second_slot(&mut hosts(), "xt3", &protected).is_err());
+    }
 
     fn sector_of(file: &mut File, lba: u64) -> Vec<u8> {
         let mut sector = vec![0; SECTOR];
@@ -977,6 +1042,40 @@ mod tests {
             "CMD_NOWHERE has no declared GPIO contact, ADC band or dial step"
         );
     }
+
+    #[test]
+    fn command_dial_step_schedules_a_shared_xp4_countdown_edge() {
+        let definition = serde_json::from_value(json!({
+            "ram_size": 65536,
+            "cores": 1,
+            "discovery": false,
+            "cbar": 0x2000_0000,
+            "countdown_timers": [0xfffc_1000u32, []],
+            "countdown_dials": [{
+                "name": "rear_command_dial",
+                "channel": 2,
+                "phase_ticks": 10,
+                "rest_phase": 0
+            }]
+        }))
+        .unwrap();
+        let (session, _) = xp4::shared::from_definition(
+            definition,
+            None,
+            Vec::new(),
+            Vec::new(),
+            RunEngine::Unicorn,
+        )
+        .unwrap();
+        let mut board = Board::Shared(Box::new(session));
+        let wire = KeyWire::resolve(&selection("xt3-511"), "CMD_RIGHT").unwrap();
+        board.key_input(&wire, false).unwrap();
+        let Board::Shared(session) = &board;
+        assert_eq!(session.board.next_device_deadline(), None);
+        board.key_input(&wire, true).unwrap();
+        let Board::Shared(session) = &board;
+        assert_eq!(session.board.next_device_deadline(), Some(10));
+    }
 }
 
 #[cfg(test)]
@@ -1016,6 +1115,7 @@ mod shared_board_tests {
                 flash,
                 card_files: Vec::new(),
                 media: Vec::new(),
+                second_card: None,
                 mode: Mode::Strict,
                 engine: RunEngine::Unicorn,
                 quantum: 1000,

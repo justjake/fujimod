@@ -14,6 +14,7 @@ fn board() -> Result<Board, String> {
         processors: vec![Processor {
             cpu_backend: Default::default(),
             model: Model::ArmV8A,
+            cpu_backend: Default::default(),
             released: true,
             parked_until_sgi: false,
             registers: vec![

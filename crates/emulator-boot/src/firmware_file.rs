@@ -3,6 +3,7 @@
 //! A file may be stored plain or as one zstd frame. The frame's magic number
 //! decides, so a compressed file needs no particular name. Decoding happens in
 //! memory; no host writes a decoded copy to disk.
+use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::Read,
@@ -15,11 +16,44 @@ pub const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 /// Largest firmware file a caller may name.
 pub const MAX_BYTES: u64 = 512 << 20;
 
+/// Firmware bytes and their SHA-256. Consumers can inspect the bytes or
+/// consume the pair, keeping the digest tied to the bytes it was computed on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirmwareBytes {
+    bytes: Vec<u8>,
+    sha256: String,
+}
+
+impl FirmwareBytes {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        Self { bytes, sha256 }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    #[cfg(feature = "xp5-startup")]
+    pub(crate) fn into_parts(self) -> (Vec<u8>, String) {
+        (self.bytes, self.sha256)
+    }
+}
+
 /// An update or boot ROM as a path, or as bytes a host already holds.
 #[derive(Clone, Debug)]
 pub enum FirmwareFile {
     Path(PathBuf),
     Bytes(Vec<u8>),
+    Measured(FirmwareBytes),
 }
 
 impl Default for FirmwareFile {
@@ -46,6 +80,15 @@ impl FirmwareFile {
         match self {
             Self::Path(path) => read(&path, limit),
             Self::Bytes(bytes) => decode(bytes),
+            Self::Measured(input) => decode(input.into_bytes()),
+        }
+    }
+
+    #[cfg(feature = "xp5-startup")]
+    pub(crate) fn read_measured(self, limit: u64) -> Result<FirmwareBytes, String> {
+        match self {
+            Self::Measured(input) if !input.bytes().starts_with(&ZSTD_MAGIC) => Ok(input),
+            input => input.read(limit).map(FirmwareBytes::new),
         }
     }
 }
@@ -99,6 +142,18 @@ pub fn decode(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "xp5-startup")]
+    #[test]
+    fn measured_firmware_uses_the_digest_of_the_decoded_bytes() {
+        let plain = b"an update file".to_vec();
+        let original = FirmwareBytes::new(plain.clone());
+        let input = FirmwareFile::Measured(original.clone());
+        assert_eq!(input.read_measured(1024).unwrap(), original);
+        let encoded = zstd::stream::encode_all(plain.as_slice(), 1).unwrap();
+        let input = FirmwareFile::Measured(FirmwareBytes::new(encoded));
+        assert_eq!(input.read_measured(1024).unwrap(), original);
+    }
 
     #[test]
     fn zstd_is_found_by_magic_and_plain_bytes_pass_through() {

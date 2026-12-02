@@ -1,5 +1,6 @@
 //! Concurrent CPU windows with owner-only device and memory barriers.
 use super::*;
+use fujimod_emulator_cpu::domain::DomainWait;
 use fujimod_emulator_cpu::{Clock, ExecutionError, Fault, Model, RunStatus, RunToken};
 use std::time::Instant;
 
@@ -18,9 +19,14 @@ pub(super) struct Epoch {
     /// run on their own threads. Only the owner changes board state, so
     /// while it executes that core, pins and deadlines can be a fixed point.
     pub(super) inline: Option<usize>,
+    /// The domain worker may service local deadlines while its core waits.
+    pub(super) wait_domain: Option<usize>,
+    pub(super) fixed_end: Option<u64>,
+    fixed_clocks: Option<Vec<(Clock, u64)>>,
+    pub(super) dma: Vec<(u64, u64, Vec<u8>)>,
 }
 impl Epoch {
-    fn new(
+    pub(super) fn new(
         cores: usize,
         clock: Clock,
         limit: u64,
@@ -33,7 +39,29 @@ impl Epoch {
             progress: vec![0; cores],
             advanced: 0,
             inline: None,
+            wait_domain: None,
+            fixed_end: None,
+            fixed_clocks: None,
+            dma: Vec::new(),
         }
+    }
+    pub(super) fn set_fixed_clocks(
+        &mut self,
+        end: u64,
+        cap: u64,
+        clocks: impl IntoIterator<Item = Clock>,
+    ) -> Result<(), String> {
+        self.fixed_clocks = Some(
+            clocks
+                .into_iter()
+                .map(|clock| {
+                    let budget = clock.ratio.budget(clock.now, clock.phase, end)?;
+                    Ok((clock, budget.min(cap)))
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+        );
+        self.fixed_end = Some(end);
+        Ok(())
     }
     pub(super) fn constrain(
         &mut self,
@@ -61,7 +89,8 @@ impl Epoch {
             self.boundary = match event.map(|event| event.target) {
                 Some(
                     fujimod_emulator_cpu::timeline::Target::DeviceEvent(_)
-                    | fujimod_emulator_cpu::timeline::Target::DeviceDeadline(_),
+                    | fujimod_emulator_cpu::timeline::Target::DeviceDeadline(_)
+                    | fujimod_emulator_cpu::timeline::Target::DomainEvent,
                 ) => fujimod_perf::EngineEndReason::DeviceDeadline,
                 _ => fujimod_perf::EngineEndReason::OtherExit,
             };
@@ -72,7 +101,10 @@ impl Epoch {
         Ok(())
     }
     pub(super) fn room(&self, core: usize) -> u64 {
-        self.limit.saturating_sub(self.progress[core])
+        self.fixed_clocks
+            .as_ref()
+            .map_or(self.limit, |clocks| clocks[core].1.min(self.limit))
+            .saturating_sub(self.progress[core])
     }
     /// This segment's turn for `core`: at most `quantum` beyond the cohort's
     /// slowest core and within the epoch. A core already that far ahead sits
@@ -103,9 +135,23 @@ impl Epoch {
     pub(super) fn open(&self, cores: &[usize]) -> bool {
         cores.iter().all(|&core| self.room(core) > 0)
     }
-    fn clock(&self, core: usize) -> Result<Clock, String> {
-        self.clock.after(self.progress[core])
+    pub(super) fn clock(&self, core: usize) -> Result<Clock, String> {
+        self.fixed_clocks
+            .as_ref()
+            .map_or(self.clock, |clocks| clocks[core].0)
+            .after(self.progress[core])
     }
+    pub(super) fn frontier(&self) -> Result<u64, String> {
+        if self.fixed_clocks.is_some() {
+            let mut now = self.clock.now;
+            for core in 0..self.progress.len() {
+                now = now.max(self.clock(core)?.now);
+            }
+            return Ok(now);
+        }
+        Ok(self.clock.after(self.advanced)?.now)
+    }
+
     pub(super) fn advance(&mut self, core: usize, delta: u64) -> Result<u64, String> {
         self.progress[core] = self.progress[core]
             .checked_add(delta)
@@ -133,15 +179,37 @@ struct Entry {
     data_fault: bool,
     thumb_settled: bool,
     exit: Option<Exit>,
+    idle_accounted: u64,
 }
 
 impl State {
+    fn domain_can_wake(&self, core: usize, epoch: &Epoch, room: u64) -> Result<bool, String> {
+        if room == 0 {
+            return Ok(false);
+        }
+        let end = epoch.clock(core)?.after(room)?.now;
+        let mut profile = self.mprofile[core]
+            .as_ref()
+            .ok_or("missing M-profile controller")?
+            .lock();
+        Ok(profile.pending()
+            || profile.next_deadline()?.is_some_and(|at| at <= end)
+            || self
+                .domain
+                .as_ref()
+                .and_then(domain::Service::next_remote_deadline)
+                .is_some_and(|at| at <= end))
+    }
+
     pub(super) fn account_interactive(&mut self, core: usize, delta: u64) -> Result<(), String> {
         let epoch = self
             .parallel
             .as_mut()
             .ok_or("no concurrent execution epoch")?;
         let elapsed = epoch.advance(core, delta)?;
+        if epoch.fixed_end.is_some() {
+            return Ok(());
+        }
         let boundary = self.timeline.ratio().budget(
             self.timeline.now(),
             self.timeline.phase(),
@@ -162,7 +230,11 @@ impl Entry {
     /// the flags for its next round strands a peer that set its flag but has
     /// not yet read the others (XP5 cross-core cache maintenance).
     fn stops_peers(&self) -> bool {
-        self.pending || self.failed || (self.done && self.watch_or_observer_stop)
+        self.pending || self.ends_segment()
+    }
+    /// A failure, watch or host stop: every peer pauses and the segment ends.
+    fn ends_segment(&self) -> bool {
+        self.failed || (self.done && self.watch_or_observer_stop)
     }
 }
 
@@ -172,9 +244,9 @@ impl Board {
     pub(super) fn interactive_window(
         &mut self,
         cores: &[usize],
-        budget: usize,
+        instruction_limit: u64,
         quantum: usize,
-        boundary: fujimod_perf::EngineEndReason,
+        wait_domain: Option<usize>,
     ) -> Result<(), String> {
         let started = Instant::now();
         {
@@ -188,17 +260,36 @@ impl Board {
                     phase: state.timeline.phase(),
                     ratio: state.timeline.ratio(),
                 },
-                budget as u64,
-                boundary,
+                instruction_limit,
+                fujimod_perf::EngineEndReason::OtherExit,
             );
-            epoch.inline = cores
-                .iter()
-                .copied()
-                .find(|&core| !self.cpus[core].features().asynchronous_runs);
+            epoch.inline = cores.iter().copied().find(|&core| {
+                let cpu = &*self.cpus[core];
+                !cpu.features().asynchronous_runs
+                    || mprofile_batches(cpu) && !state.domain_thread(core)
+            });
+            epoch.wait_domain = wait_domain;
             state.parallel = Some(epoch);
             state.code_run = RunCode::Unknown;
         }
-        let result = self.interactive_cohort(cores, quantum);
+        let result = (|| {
+            let mut state = self.state.borrow_mut();
+            if wait_domain.is_some() {
+                state.refresh_processors()?;
+                state.refresh_domain_proxy()?;
+            }
+            let boundary =
+                engine_run_boundary(&state.timeline, instruction_limit, state.clock_limit, 0)?;
+            let budget = state.timeline.budget(instruction_limit)?;
+            if budget == 0 {
+                return Err("scheduler made no progress at a device deadline".into());
+            }
+            let epoch = state.parallel.as_mut().unwrap();
+            epoch.limit = budget;
+            epoch.boundary = boundary;
+            drop(state);
+            self.interactive_cohort(cores, quantum)
+        })();
         let mut state = self.state.borrow_mut();
         state.active_slice = None;
         state.parallel = None;
@@ -235,10 +326,15 @@ impl Board {
                     return Err(error);
                 }
                 if self.host_pause.get()
-                    || state.continuation.borrow().fired
-                    || cores
-                        .iter()
-                        .any(|&core| !state.released[core] || state.waiting[core])
+                    || super::continuation::lock(&state.continuation).fired
+                    || cores.iter().any(|&core| {
+                        !state.released[core]
+                            || (state.waiting[core] && !state.window_services_wait(core))
+                    })
+                    || (state.parallel.as_ref().unwrap().wait_domain.is_some()
+                        && (0..self.cpus.len()).any(|core| {
+                            state.released[core] && !state.waiting[core] && !cores.contains(&core)
+                        }))
                 {
                     return Ok(());
                 }
@@ -246,9 +342,10 @@ impl Board {
                     return Ok(());
                 }
             }
-            if let Some(core) = inline {
-                self.prepare_inline_mprofile(core)?;
-                let result = self.inline_segment(cores, core, quantum);
+            let threaded = mprofile.filter(|&core| self.state.borrow().domain_thread(core));
+            if let Some(core) = inline.or(threaded) {
+                self.prepare_batched_mprofile(core)?;
+                let result = self.paced_segment(cores, inline, threaded, quantum);
                 let mut state = self.state.borrow_mut();
                 state.end_code_slice(&*self.cpus[core], core);
                 state.code_run = RunCode::Unknown;
@@ -305,6 +402,20 @@ impl Board {
         if cpu.features().guest_clock {
             cpu.set_guest_clock(epoch.clock(core)?)?;
         }
+        if state.domain_thread(core) {
+            cpu.set_domain_anchor(Some(fujimod_emulator_cpu::domain::DomainAnchor {
+                clock: epoch.clock(core)?,
+                entries: 0,
+                published: board_loop_window(state),
+                wait: if epoch.wait_domain == Some(core) {
+                    DomainWait::Advance {
+                        asleep: state.waiting[core],
+                    }
+                } else {
+                    DomainWait::Yield
+                },
+            }));
+        }
         cpu.set_loop_window(false)?;
         let pc = scalar(&**cpu, Register::Pc)?;
         let begin = match cpu.model() {
@@ -330,11 +441,16 @@ impl Board {
     }
 
     /// Start one asynchronous core's turn.
-    fn start_turn(&self, state: &mut State, core: usize, room: u64) -> Result<Entry, String> {
+    fn start_turn(
+        &self,
+        state: &mut State,
+        core: usize,
+        room: u64,
+    ) -> Result<Option<Entry>, String> {
         let (pc, start_instructions, boundary, request) = self.prepare_turn(state, core, room)?;
         let engine_run = fujimod_perf::engine_run(u8::try_from(core).unwrap_or(u8::MAX), true);
-        match self.cpus[core].start_run(request) {
-            Ok(token) => Ok(Entry {
+        match self.cpus[core].try_start_run(request) {
+            Ok(Some(token)) => Ok(Some(Entry {
                 core,
                 pc,
                 token,
@@ -350,7 +466,12 @@ impl Board {
                 data_fault: false,
                 thumb_settled: false,
                 exit: None,
-            }),
+                idle_accounted: 0,
+            })),
+            Ok(None) => {
+                engine_run.cancel();
+                Ok(None)
+            }
             Err(e) => {
                 engine_run.cancel();
                 Err(e.to_string())
@@ -362,6 +483,9 @@ impl Board {
     fn close_turn(&self, state: &mut State, mut entry: Entry, error: &mut Option<String>) {
         if let Err(e) = self.settle_interactive_entry(state, &mut entry, None) {
             error.get_or_insert(e);
+        }
+        if entry.exit.is_some() && state.window_services_wait(entry.core) {
+            state.waiting[entry.core] = false;
         }
         if let Some(exit) = entry.exit
             && let Err(e) = state.finish_exit(&*self.cpus[entry.core], entry.core, entry.pc, exit)
@@ -392,8 +516,8 @@ impl Board {
             entry
                 .engine_run
                 .set_instructions(self.cpus[entry.core].instruction_progress().unwrap_or(0));
-            entry.watch_or_observer_stop =
-                self.host_pause.get() || self.state.borrow().continuation.borrow().fired;
+            entry.watch_or_observer_stop = self.host_pause.get()
+                || super::continuation::lock(&self.state.borrow().continuation).fired;
         };
         match self.cpus[entry.core].poll_run(entry.token) {
             Ok(RunStatus::Running) => {
@@ -430,43 +554,65 @@ impl Board {
         false
     }
 
-    /// One segment with an inline M-profile core. Its peers run turns of at
-    /// most one quantum past the slowest peer on their own threads; between
-    /// the owner's short batches of the inline core, the owner restarts
-    /// each peer whose turn ended. The inline core runs to the epoch limit,
-    /// as in an ordered slice. A peer callback pauses every peer and is
-    /// served between batches; a core that waits or stops ends the segment.
-    fn inline_segment(
+    /// Run bounded turns beside a batched M-profile processor. The peers
+    /// pace each other, and the processor with a local domain reports its
+    /// effects at turn boundaries. Shared state changes that need a barrier
+    /// park the other processors before the owner applies them.
+    fn paced_segment(
         &mut self,
         cores: &[usize],
-        inline: usize,
+        inline: Option<usize>,
+        threaded: Option<usize>,
         quantum: usize,
     ) -> Result<(), String> {
-        let peers: Vec<usize> = cores
+        let paced_peers: Vec<usize> = cores
             .iter()
             .copied()
-            .filter(|&core| core != inline)
+            .filter(|&core| Some(core) != inline && Some(core) != threaded)
             .collect();
+        let peers = paced_peers
+            .iter()
+            .copied()
+            .chain(threaded)
+            .collect::<Vec<_>>();
+        // Allow enough room to overlap several local M4 deadlines during a
+        // single native turn. A cohort with multiple peers still uses its
+        // usual bound to keep their clocks close.
+        let peer_quantum = if self
+            .state
+            .borrow()
+            .parallel
+            .as_ref()
+            .unwrap()
+            .wait_domain
+            .is_some()
+        {
+            (quantum as u64).saturating_mul(16)
+        } else {
+            quantum as u64
+        };
         let mut entries: Vec<Entry> = Vec::with_capacity(peers.len());
         let mut error = None;
-        let cpu = &*self.cpus[inline];
-        let (inline_pc, inline_start, inline_limit, inline_boundary) = {
-            let state = self.state.borrow();
-            let epoch = state.parallel.as_ref().unwrap();
-            (
-                scalar(cpu, Register::Pc)?,
-                state.instructions[inline],
-                epoch.room(inline),
-                epoch.boundary,
-            )
-        };
-        let mut inline_run =
-            fujimod_perf::engine_run(u8::try_from(inline).unwrap_or(u8::MAX), true);
+        let inline_turn = inline
+            .map(|core| -> Result<_, String> {
+                let state = self.state.borrow();
+                let epoch = state.parallel.as_ref().unwrap();
+                Ok((
+                    core,
+                    scalar(&*self.cpus[core], Register::Pc)?,
+                    state.instructions[core],
+                    epoch.room(core),
+                    epoch.boundary,
+                    fujimod_perf::engine_run(u8::try_from(core).unwrap_or(u8::MAX), true),
+                ))
+            })
+            .transpose()?;
         let mut inline_exit = None;
-        let mut inline_done = false;
+        let mut inline_done = inline.is_none();
         let mut inline_failed = false;
         // A peer callback, failure or host stop: pause and serve; no new turns.
         let mut barrier = false;
+        let mut retry_at_barrier = false;
         // A core waits or left its release: finish the running turns.
         let mut ending = false;
         loop {
@@ -475,7 +621,55 @@ impl Board {
             for entry in entries.iter_mut().filter(|entry| !entry.done) {
                 running |= self.poll_turn(entry, &mut error);
             }
-            if !barrier && (error.is_some() || entries.iter().any(Entry::stops_peers)) {
+            // A peer's device access is served in place, as the inline core's
+            // own accesses are, while the other peers keep running: on the
+            // camera an access stalls only the accessing core.
+            if !barrier && error.is_none() && !entries.iter().any(Entry::ends_segment) {
+                let mut served = false;
+                for entry in entries.iter_mut().filter(|entry| entry.pending) {
+                    if !self.cpus[entry.core].pending_callback_runs_beside_peers(entry.token) {
+                        continue;
+                    }
+                    entry.pending = false;
+                    served = true;
+                    let mut state = self.state.borrow_mut();
+                    if let Err(e) = self.settle_interactive_entry(&mut state, entry, None) {
+                        error.get_or_insert(e);
+                        break;
+                    }
+                    match schedule::Slice::new(
+                        entry.core,
+                        state.instructions[entry.core],
+                        quantum,
+                        quantum,
+                    ) {
+                        Ok(slice) => state.active_slice = Some(slice),
+                        Err(e) => {
+                            error.get_or_insert(e);
+                            break;
+                        }
+                    }
+                    drop(state);
+                    let result = self.cpus[entry.core].service_pending_callback(entry.token);
+                    self.state.borrow_mut().active_slice = None;
+                    if let Err(e) = result {
+                        error.get_or_insert_with(|| e.to_string());
+                        break;
+                    }
+                }
+                running |= served;
+            }
+            // A served access can leave state that a new run needs every
+            // peer parked to install.
+            let quiesce = entries
+                .iter()
+                .any(|entry| !self.cpus[entry.core].runs_beside_peers());
+            if !barrier
+                && (retry_at_barrier
+                    || quiesce
+                    || error.is_some()
+                    || entries.iter().any(Entry::stops_peers))
+            {
                 barrier = true;
                 for entry in entries.iter_mut().filter(|entry| !entry.done) {
                     entry.interrupted_by_scheduler = true;
@@ -536,31 +730,63 @@ impl Board {
                     }
                 }
                 state.active_slice = None;
+                if state.parallel.as_ref().unwrap().wait_domain.is_some() {
+                    let State {
+                        parallel,
+                        timeline,
+                        clock_limit,
+                        ..
+                    } = &mut *state;
+                    if let Err(e) = parallel.as_mut().unwrap().constrain(timeline, *clock_limit) {
+                        error.get_or_insert(e);
+                    }
+                    ending |= state.pins_dirty;
+                }
                 ending |= error.is_some()
                     || state.error.is_some()
                     || self.host_pause.get()
-                    || state.continuation.borrow().fired
-                    || cores
-                        .iter()
-                        .any(|&core| !state.released[core] || state.waiting[core]);
+                    || super::continuation::lock(&state.continuation).fired
+                    || cores.iter().any(|&core| {
+                        !state.released[core]
+                            || (state.waiting[core] && !state.window_services_wait(core))
+                    });
                 if !ending {
                     for &core in &peers {
                         if entries.iter().any(|entry| entry.core == core) {
                             continue;
                         }
-                        let room =
-                            state
-                                .parallel
-                                .as_ref()
-                                .unwrap()
-                                .turn(&peers, core, quantum as u64);
+                        let epoch = state.parallel.as_ref().unwrap();
+                        let room = if epoch.wait_domain == Some(core) {
+                            let room = epoch.turn(&paced_peers, core, peer_quantum);
+                            if state.waiting[core] {
+                                match state.domain_can_wake(core, epoch, room) {
+                                    Ok(true) => (),
+                                    Ok(false) => continue,
+                                    Err(e) => {
+                                        error.get_or_insert(e);
+                                        break;
+                                    }
+                                }
+                            }
+                            room
+                        } else if Some(core) == threaded {
+                            // Peer requests can be serviced inside this turn
+                            // at a native batch boundary.
+                            epoch.room(core).min((quantum as u64).saturating_mul(4))
+                        } else {
+                            epoch.turn(&paced_peers, core, peer_quantum)
+                        };
                         if room == 0 {
                             continue;
                         }
                         match self.start_turn(&mut state, core, room) {
-                            Ok(entry) => {
+                            Ok(Some(entry)) => {
                                 entries.push(entry);
                                 running = true;
+                            }
+                            Ok(None) => {
+                                retry_at_barrier = true;
+                                break;
                             }
                             Err(e) => {
                                 error.get_or_insert(e);
@@ -570,13 +796,29 @@ impl Board {
                     }
                 }
             }
-            if !inline_done && !ending && error.is_none() {
-                let room = self.state.borrow().parallel.as_ref().unwrap().room(inline);
+            if retry_at_barrier {
+                continue;
+            }
+            if let Some(inline) = inline
+                && !inline_done
+                && !ending
+                && error.is_none()
+            {
+                // Bound the inline core too. A peer may still need a
+                // callback barrier before reaching the guest-time limit.
+                let (room, turn) = {
+                    let state = self.state.borrow();
+                    let epoch = state.parallel.as_ref().unwrap();
+                    (
+                        epoch.room(inline),
+                        epoch.turn(cores, inline, quantum as u64),
+                    )
+                };
                 if room == 0 {
                     inline_done = true;
-                } else {
+                } else if turn != 0 {
                     let before = self.state.borrow().instructions[inline];
-                    match self.run_mprofile_batches(inline, room.min(quantum as u64)) {
+                    match self.run_mprofile_batches(inline, turn) {
                         Ok(Exit::Stopped) => {
                             let state = self.state.borrow();
                             inline_done = state.instructions[inline] == before
@@ -602,41 +844,52 @@ impl Board {
             if entries.is_empty() {
                 break;
             }
-            if !running || inline_done || ending {
+            if !running || inline.is_some() || ending {
                 self.run_wakeup.wait_for_change(generation);
             }
         }
-        inline_run.stop();
         let mut state = self.state.borrow_mut();
         for entry in std::mem::take(&mut entries) {
             self.close_turn(&mut state, entry, &mut error);
         }
         state.active_slice = None;
-        let settled = state
-            .settle_block(inline, None)
-            .and_then(|()| state.sync(cpu, inline));
-        if let Err(e) = settled {
-            inline_failed = true;
-            error.get_or_insert(e);
-        }
-        if let Some(exit) = inline_exit
-            && let Err(e) = state.finish_exit(cpu, inline, inline_pc, exit)
-        {
-            inline_failed = true;
-            error.get_or_insert(e);
-        }
-        let instructions = state.instructions[inline].saturating_sub(inline_start);
-        let reason = super::engine_end_reason(
-            inline_exit,
-            instructions,
+        if let Some((
+            inline,
+            inline_pc,
+            inline_start,
             inline_limit,
             inline_boundary,
-            self.host_pause.get() || state.continuation.borrow().fired,
-            inline_failed,
-            false,
-        );
-        inline_run.set_instructions(instructions);
-        inline_run.finish(reason);
+            mut inline_run,
+        )) = inline_turn
+        {
+            inline_run.stop();
+            let cpu = &*self.cpus[inline];
+            let settled = state
+                .settle_block(inline, None)
+                .and_then(|()| state.sync(cpu, inline));
+            if let Err(e) = settled {
+                inline_failed = true;
+                error.get_or_insert(e);
+            }
+            if let Some(exit) = inline_exit
+                && let Err(e) = state.finish_exit(cpu, inline, inline_pc, exit)
+            {
+                inline_failed = true;
+                error.get_or_insert(e);
+            }
+            let instructions = state.instructions[inline].saturating_sub(inline_start);
+            let reason = super::engine_end_reason(
+                inline_exit,
+                instructions,
+                inline_limit,
+                inline_boundary,
+                self.host_pause.get() || super::continuation::lock(&state.continuation).fired,
+                inline_failed,
+                false,
+            );
+            inline_run.set_instructions(instructions);
+            inline_run.finish(reason);
+        }
         if let Err(e) = state.apply_memory(&self.cpus) {
             error.get_or_insert(e);
         }
@@ -646,15 +899,15 @@ impl Board {
         error.map_or(Ok(()), Err)
     }
 
-    /// Prepare the inline M-profile core as an ordered slice would: the
-    /// owner executes it between serving its peers' callbacks.
-    fn prepare_inline_mprofile(&mut self, core: usize) -> Result<(), String> {
+    /// Prepare the architectural controller and translations before a window.
+    fn prepare_batched_mprofile(&mut self, core: usize) -> Result<(), String> {
         self.sync_store_hook(core)?;
         let mut state = self.state.borrow_mut();
         let cpu = &*self.cpus[core];
         if state.mprofile[core]
             .as_ref()
             .ok_or("M-profile processor requires its architectural controller")?
+            .lock()
             .needs_reset
         {
             if let Some(shadow) = state.code_shadow[core].as_mut() {
@@ -665,7 +918,7 @@ impl Board {
                     .as_deref()
                     .ok_or("M-profile reset context is missing")?,
             )?;
-            state.mprofile[core].as_mut().unwrap().reset(cpu)?;
+            state.mprofile[core].as_mut().unwrap().lock().reset(cpu)?;
         }
         let peer_ran = !state.code_run.is_running(core);
         if let Some(shadow) = state.code_shadow[core].as_mut() {
@@ -702,7 +955,7 @@ impl Board {
             let profile = state.mprofile[core]
                 .as_ref()
                 .ok_or("M-profile processor requires its architectural controller")?;
-            if profile.needs_reset {
+            if profile.lock().needs_reset {
                 let reset = state.reset_contexts[core]
                     .as_deref()
                     .ok_or("M-profile reset context is missing")?;
@@ -710,6 +963,7 @@ impl Board {
                 state.mprofile[core]
                     .as_mut()
                     .unwrap()
+                    .lock()
                     .reset(&*self.cpus[core])?;
                 if let Some(shadow) = state.code_shadow[core].as_mut() {
                     shadow.invalidate();
@@ -753,8 +1007,12 @@ impl Board {
         // All device/DMA and guest MMIO callbacks pause the cohort.
         state.settled.pass = true;
         state.arm_settled()?;
-        let in_thread_mode = state.mprofile[core].as_ref().unwrap().in_thread_mode();
-        let interrupt_ready = state.mprofile[core].as_mut().unwrap().pending();
+        let in_thread_mode = state.mprofile[core]
+            .as_ref()
+            .unwrap()
+            .lock()
+            .in_thread_mode();
+        let interrupt_ready = state.mprofile[core].as_mut().unwrap().lock().pending();
         if !interrupt_ready {
             state.settled.idle = Some(core);
             let pc = scalar(cpu, Register::Pc)? & !1;
@@ -800,6 +1058,7 @@ impl Board {
                     data_fault: false,
                     thumb_settled: false,
                     exit: None,
+                    idle_accounted: 0,
                 }),
                 Err(e) => {
                     engine_run.cancel();
@@ -827,7 +1086,7 @@ impl Board {
                             self.cpus[entry.core].instruction_progress().unwrap_or(0),
                         );
                         entry.watch_or_observer_stop = self.host_pause.get()
-                            || self.state.borrow().continuation.borrow().fired;
+                            || super::continuation::lock(&self.state.borrow().continuation).fired;
                         match result {
                             Ok(exit) => entry.exit = Some(exit),
                             Err(e) => {
@@ -854,7 +1113,7 @@ impl Board {
                             self.cpus[entry.core].instruction_progress().unwrap_or(0),
                         );
                         entry.watch_or_observer_stop = self.host_pause.get()
-                            || self.state.borrow().continuation.borrow().fired;
+                            || super::continuation::lock(&self.state.borrow().continuation).fired;
                         entry.failed = true;
                         error.get_or_insert_with(|| e.to_string());
                     }
@@ -865,14 +1124,15 @@ impl Board {
                 // The M-profile owner must finish admitting a shortened
                 // block when its own observer opened the barrier. Its
                 // budget and subsequent owner callbacks remain bounded by
-                // this epoch. A peer callback still preempts it.
+                // this epoch. A peer's callback, fault or host stop may
+                // preempt admission, but a peer finishing its turn cannot.
                 let mprofile_admitting = error.is_none()
                     && entries
                         .iter()
                         .any(|entry| mprofile == Some(entry.core) && entry.pending)
                     && !entries
                         .iter()
-                        .any(|entry| mprofile != Some(entry.core) && (entry.pending || entry.done));
+                        .any(|entry| mprofile != Some(entry.core) && entry.stops_peers());
                 for entry in entries.iter_mut().filter(|e| !e.done) {
                     if mprofile_admitting && mprofile == Some(entry.core) {
                         continue;
@@ -982,6 +1242,15 @@ impl Board {
                 state.settle_block(core, None)?;
             }
         }
-        state.sync(cpu, core)
+        let idle = cpu.idle_progress();
+        if idle != entry.idle_accounted {
+            let delta = idle
+                .checked_sub(entry.idle_accounted)
+                .ok_or("processor idle progress moved backward")?;
+            state.account_interactive(core, delta)?;
+            entry.idle_accounted = idle;
+        }
+        state.sync(cpu, core)?;
+        state.sync_threaded_domain(&self.cpus, core)
     }
 }

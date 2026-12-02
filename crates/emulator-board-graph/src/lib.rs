@@ -111,7 +111,10 @@ fn register(register: ProcessorRegister) -> Register {
 }
 
 fn supports_dynarmic(model: ProcessorModel) -> bool {
-    matches!(model, ProcessorModel::CortexA7 | ProcessorModel::CortexM4)
+    matches!(
+        model,
+        ProcessorModel::CortexA7 | ProcessorModel::CortexR5f | ProcessorModel::CortexM4
+    )
 }
 
 fn build_processor(
@@ -134,10 +137,8 @@ fn build_processor(
         .rprofile
         .as_ref()
         .map(|state| {
-            use fujimod_emulator_cpu_unicorn::rprofile::{
-                core::Options,
-                tcm::{BankOptions, Options as TcmOptions},
-            };
+            use fujimod_emulator_cpu::armv7r::tcm::{BankOptions, Options as TcmOptions};
+            use fujimod_emulator_cpu_unicorn::rprofile::core::Options;
             let bank = |state: fujimod_catalog::reference::TcmState| {
                 Ok::<_, String>(BankOptions {
                     bytes: usize::try_from(state.bytes)
@@ -274,7 +275,9 @@ pub fn assemble_with_starts(
     if cpu_backend == RunCpuBackend::Dynarmic
         && !soc.processors.iter().any(|p| supports_dynarmic(p.model))
     {
-        return Err("cpu_backend=dynarmic requires a Cortex-A7 or Cortex-M4 processor".into());
+        return Err(
+            "cpu_backend=dynarmic requires a Cortex-A7, Cortex-R5F, or Cortex-M4 processor".into(),
+        );
     }
     if dram_address_space_limit_bytes == 0 || !dram_address_space_limit_bytes.is_multiple_of(4096) {
         return Err("DRAM address-space limit must be positive and page-aligned".into());

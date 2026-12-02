@@ -77,6 +77,7 @@ fn words(board: &Board, address: u64, code: &[u32]) {
 }
 
 fn cp15(cpu: &dyn Cpu, crn: u32, crm: u32, opc2: u32, value: u64) {
+    // `secure: 0` reaches the copy the guest uses.
     cpu.coprocessor(
         arm::Coprocessor {
             cp: 15,

@@ -721,7 +721,7 @@
     },
     "ParameterStorage": {
       "additionalProperties": false,
-      "description": "Persistent storage for the parameter record a sender takes. No document\npublishes one yet: an X-Processor 4 image's query output is smaller than the\nrecord, and no locator has placed the copy.",
+      "description": "Host-borrowed RAM the request stages the sender's parameter record in.\nThe query passes its address to the sender, which copies the record into\nthe queued message during the call; the bytes are restored afterwards when\nthe camera is still answering.",
       "properties": {
         "address": {
           "description": "Where the record is kept.",
@@ -915,6 +915,29 @@
       "required": [
         "source",
         "target"
+      ],
+      "type": "object"
+    },
+    "RequestToken": {
+      "additionalProperties": false,
+      "description": "A word the stock caller writes into the sender's parameters besides the\nrequest and the deadline.",
+      "properties": {
+        "offset": {
+          "description": "Byte offset of the word in the parameters.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "The word.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "value"
       ],
       "type": "object"
     },
@@ -1179,7 +1202,7 @@
               "type": "null"
             }
           ],
-          "description": "Persistent storage for the sender's parameter record. An X-Processor 4\ndocument publishes none, and `validate` refuses one until a locator\nproves where the record is kept."
+          "description": "Where an X-Processor 4 request stages the sender's parameter record for\nits one query, when the query output is smaller than the record."
         },
         "power_off": {
           "anyOf": [
@@ -1231,6 +1254,17 @@
             "integer",
             "null"
           ]
+        },
+        "request_token": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestToken"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The request token the stock caller places in the sender's parameters,\nwhere a message request carries one."
         },
         "runtime_qualified": {
           "description": "Whether a camera run confirmed the mechanism's runtime behavior. False\nstates that the request was located but the path never ran.",

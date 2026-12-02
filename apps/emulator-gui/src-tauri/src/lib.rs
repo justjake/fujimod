@@ -1,7 +1,8 @@
 use fujimod_camera::{self as camera, Library, LibraryFirmware, StateDir};
-use fujimod_catalog_configuration::{RunInputs, RunStart};
+use fujimod_catalog_configuration::{RunCpuBackend, RunStart};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator_boot::xp5::RunHost;
+use fujimod_emulator_cpu::ExecutionPolicy;
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
@@ -173,6 +174,21 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
     if let Some(engine) = request.engine {
         resolved.override_engine(engine)?;
     }
+    let path = fujimod_emulator_boot::startup_path(&resolved)?;
+    let snapshot = if path == fujimod_emulator_boot::StartupPath::Xp5 {
+        None
+    } else {
+        request
+            .load_snapshot
+            .as_deref()
+            .map(fujimod_emulator_boot::SnapshotFile::read)
+            .transpose()?
+    };
+    if let Some(snapshot) = &snapshot {
+        resolved.override_cpu_backend(snapshot.cpu_backend()?)?;
+    } else if request.engine.is_none() {
+        fujimod_emulator_boot::prefer_dynarmic(&mut resolved)?;
+    }
     if !matches!(resolved.start, RunStart::Loader | RunStart::Rom) {
         return Err("This camera cannot start from the firmware file alone.".into());
     }
@@ -196,7 +212,7 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                     .execution
                     .map(|execution| execution.engine)
             ));
-            if !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
+            if path != fujimod_emulator_boot::StartupPath::Xp5 {
                 let selection = resolved.reference.clone();
                 let boot_request = fujimod_emulator_boot::Request {
                     update: fujimod_emulator_boot::FirmwareFile::Path(update),
@@ -209,6 +225,7 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                     application_plan: request.application_plan,
                     cards: Default::default(),
                     discovery: false,
+                    execution_policy: Default::default(),
                     sd_card_transfer_ticks: None,
                     card_layout: None,
                     card_initialization_fault: None,
@@ -218,8 +235,9 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                 };
                 let mut camera = fujimod_emulator_boot::open_request(resolved, boot_request)
                     .inspect_err(|error| log_session(format!("session: {error}")))?;
-                if let Some(path) = request.load_snapshot {
-                    fujimod_emulator_boot::load_snapshot(&mut camera.session, &path)
+                if let Some(snapshot) = snapshot {
+                    snapshot
+                        .restore(&mut camera.session)
                         .inspect_err(|error| log_session(format!("session: {error}")))?;
                 }
                 log_session("session: camera opened");
@@ -238,7 +256,7 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                 ..fujimod_emulator_boot::xp5::Run::new(
                     resolved.clone(),
                     update,
-                    fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+                    ExecutionPolicy::Interactive,
                     output,
                 )
             };
@@ -329,7 +347,9 @@ fn open_with_builder(request: OpenCameraRequest) -> Result<(LaunchedCamera, Runn
         .map(|execution| execution.engine);
     let selection = resolved.reference.clone();
     camera_request.cards.sd_card = sd_card;
-    camera_request.policy = fujimod_emulator_cpu::ExecutionPolicy::Interactive;
+    if resolved.configuration.cpu_backend() != RunCpuBackend::Dynarmic {
+        camera_request.policy = ExecutionPolicy::Interactive;
+    }
     camera_request.cache = if request.skip_boot_cache {
         camera::BootCache::Bypass
     } else {

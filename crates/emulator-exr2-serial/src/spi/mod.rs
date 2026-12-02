@@ -274,6 +274,16 @@ impl SpiController {
     }
 }
 impl Device for SpiController {
+    fn serial_backup_power(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::SerialBackupPower + 'static)> {
+        Some(self)
+    }
+    fn serial_backup_power_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::SerialBackupPower + 'static)> {
+        Some(self)
+    }
     fn serial_status(
         &self,
     ) -> Option<&(dyn fujimod_emulator_devices::capability::SerialStatus + 'static)> {
@@ -402,5 +412,14 @@ impl fujimod_emulator_devices::capability::SerialStatus for SpiController {
     ) -> std::result::Result<(), String> {
         let value = u8::try_from(value).map_err(|_| "serial status register holds 8 bits")?;
         SpiController::status_input(self, route, register, value)
+    }
+}
+
+impl fujimod_emulator_devices::capability::SerialBackupPower for SpiController {
+    fn backup_power_lost(&mut self, route: usize, at: u64) -> std::result::Result<(), String> {
+        self.channels
+            .get_mut(route)
+            .ok_or("backup power input route is not attached")?
+            .backup_power_lost(at)
     }
 }

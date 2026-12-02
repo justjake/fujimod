@@ -1,6 +1,6 @@
 //! Bounded Motorola-master PL022 transport (ARM DDI 0194H).
 //! FIFO/request state and serial clock edges are independent of executing code.
-use fujimod_emulator_devices::bus::InterruptLine;
+use fujimod_emulator_devices::bus::{FastReadValue, FastReadWord, InterruptLine};
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::dma::{Direction, Port, Request, SharedPort};
 use fujimod_emulator_devices::{Cx, Device};
@@ -8,13 +8,34 @@ use fujimod_emulator_parts_io::serial::{Frame, Wire};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering, fence};
 use std::sync::{Arc, Mutex};
 
 const DEPTH: usize = 8;
 /// Side-effect-free registers: CR0, CR1, SR, CPSR, IMSC, RIS, MIS, DMACR.
 /// DR (pops the receive FIFO) and ICR (write-only) are never published.
 const PUBLISHED: [u64; 8] = [0, 4, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x24];
+
+/// The FIFO status and interrupt registers can change at a serial deadline
+/// inside a processor window. Readers check the deadline and snapshot in
+/// one seqlock read, falling back to normal MMIO on contention or expiry.
+#[derive(Default)]
+struct PublicationDeadline {
+    sequence: AtomicU64,
+    before: AtomicU64,
+}
+
+impl PublicationDeadline {
+    fn read<T>(&self, tick: u64, value: impl FnOnce() -> T) -> Option<T> {
+        let sequence = self.sequence.load(Ordering::Acquire);
+        if sequence & 1 != 0 || tick >= self.before.load(Ordering::Relaxed) {
+            return None;
+        }
+        let value = value();
+        fence(Ordering::Acquire);
+        (self.sequence.load(Ordering::Relaxed) == sequence).then_some(value)
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Clock {
     pub source_hz: u64,
@@ -53,6 +74,7 @@ struct Engine {
     /// The same values for halfword reads; every register fits 16 bits
     /// and a read returns the same value at either width.
     published16: [Arc<AtomicU16>; PUBLISHED.len()],
+    publication_deadline: Arc<PublicationDeadline>,
 }
 impl Engine {
     fn frame(&self, word: u16) -> Result<Frame, String> {
@@ -235,14 +257,33 @@ impl Engine {
         })
     }
     fn publish_registers(&self) {
+        self.publication_deadline
+            .sequence
+            .fetch_add(1, Ordering::AcqRel);
         for (i, offset) in PUBLISHED.into_iter().enumerate() {
             let value = self.register(offset).unwrap();
             self.published[i].store(value as u32, Ordering::Release);
             self.published16[i].store(value as u16, Ordering::Release);
         }
+        let before = self
+            .state
+            .pending
+            .as_ref()
+            .map(|pending| pending.at)
+            .into_iter()
+            .chain(self.timeout_at())
+            .min()
+            .unwrap_or(u64::MAX);
+        self.publication_deadline
+            .before
+            .store(before, Ordering::Relaxed);
+        self.publication_deadline
+            .sequence
+            .fetch_add(1, Ordering::Release);
     }
     fn write(&mut self, offset: u64, value: u64, now: u64) -> Result<(), String> {
         match offset {
+            0 if value == u64::from(self.state.control) => return Ok(()),
             0 if value <= u16::MAX as u64 && value & 0x30 == 0 => {
                 if self.state.enable & 2 != 0
                     || !self.state.rx.is_empty()
@@ -268,13 +309,17 @@ impl Engine {
             }
             8 => self.transmit(now, value as u16)?,
             0x10 if value <= 255 => {
+                let divider = value as u8 & !1;
+                if divider == self.state.divider {
+                    return Ok(());
+                }
                 if self.state.enable & 2 != 0
                     || !self.state.rx.is_empty()
                     || !self.state.tx.is_empty()
                 {
                     return Err("PL022 divider change requires disabled SSP and empty FIFOs".into());
                 }
-                self.state.divider = value as u8 & !1;
+                self.state.divider = divider;
             }
             0x14 => self.state.mask = (value & 15) as u8,
             0x20 if value & !3 == 0 => {
@@ -395,6 +440,7 @@ impl Controller {
             wire,
             published: Default::default(),
             published16: Default::default(),
+            publication_deadline: Arc::default(),
         };
         engine.publish_registers();
         Ok(Self {
@@ -435,6 +481,53 @@ impl Controller {
                 cx.fail(error);
             }
         }
+    }
+
+    fn published_reads(
+        &self,
+        window_base: u64,
+        window_size: u64,
+        windowed: bool,
+    ) -> Vec<FastReadWord> {
+        let e = self.engine.lock().unwrap();
+        PUBLISHED
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, offset)| {
+                let word = e.published[i].clone();
+                let halfword = e.published16[i].clone();
+                let values = if windowed && matches!(offset, 0xc | 0x18 | 0x1c) {
+                    let word_deadline = e.publication_deadline.clone();
+                    let halfword_deadline = e.publication_deadline.clone();
+                    [
+                        FastReadValue::ClockedU32(Arc::new(move |tick| {
+                            word_deadline
+                                .read(tick, || word.load(Ordering::Relaxed))
+                                .map(|value| (value, tick.saturating_add(1)))
+                        })),
+                        FastReadValue::ClockedU16(Arc::new(move |tick| {
+                            halfword_deadline.read(tick, || halfword.load(Ordering::Relaxed))
+                        })),
+                    ]
+                } else {
+                    [
+                        FastReadValue::AtomicU32(word),
+                        FastReadValue::AtomicU16(halfword),
+                    ]
+                };
+                values.map(|value| (offset, value))
+            })
+            .filter_map(|(offset, value)| {
+                let address = self.base.checked_add(offset)?;
+                let end = address.checked_add(value.width())?;
+                (address >= window_base && end <= window_base.checked_add(window_size)?).then(
+                    || FastReadWord {
+                        offset: address - window_base,
+                        value,
+                    },
+                )
+            })
+            .collect()
     }
 }
 impl Device for Controller {
@@ -481,34 +574,11 @@ impl Device for Controller {
     fn next_deadline(&self, now: u64) -> Option<u64> {
         self.engine.lock().unwrap().next(now)
     }
-    fn fast_reads(
-        &self,
-        window_base: u64,
-        window_size: u64,
-    ) -> Vec<fujimod_emulator_devices::bus::FastReadWord> {
-        let e = self.engine.lock().unwrap();
-        use fujimod_emulator_devices::bus::{FastReadValue, FastReadWord};
-        PUBLISHED
-            .into_iter()
-            .enumerate()
-            .flat_map(|(i, offset)| {
-                [
-                    FastReadValue::AtomicU32(e.published[i].clone()),
-                    FastReadValue::AtomicU16(e.published16[i].clone()),
-                ]
-                .map(|value| (offset, value))
-            })
-            .filter_map(|(offset, value)| {
-                let address = self.base.checked_add(offset)?;
-                let end = address.checked_add(value.width())?;
-                (address >= window_base && end <= window_base.checked_add(window_size)?).then(
-                    || FastReadWord {
-                        offset: address - window_base,
-                        value,
-                    },
-                )
-            })
-            .collect()
+    fn fast_reads(&self, window_base: u64, window_size: u64) -> Vec<FastReadWord> {
+        self.published_reads(window_base, window_size, false)
+    }
+    fn windowed_fast_reads(&self, window_base: u64, window_size: u64) -> Vec<FastReadWord> {
+        self.published_reads(window_base, window_size, true)
     }
     fn pollable(&self, address: u64, size: u8) -> bool {
         self.offset(address, size)

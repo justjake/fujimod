@@ -15,11 +15,31 @@ runs:
   steps:
     # Every run restores and saves caches. GitHub keeps them within the
     # repository's 10 GB, evicting the least recently used.
+    # Tools come from GitHub release assets, which throttle busy runners and
+    # sometimes cut a download short (a ninja "checksum mismatch"). The cache
+    # restore itself can be rate limited (HTTP 429), which sends every tool back
+    # to GitHub, so it gets a retry budget, and a failed install runs once more
+    # without the partial downloads. Tools that installed are kept.
     - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      id: mise
+      continue-on-error: true
       with:
         # The version developers run; later releases refuse emsdk, whose plugin
         # downloads a moving branch that the lockfile cannot checksum.
         version: 2026.9.15
+        cache_restore_retry_budget: 60s
+        cache_save_retry_budget: 60s
+    - if: steps.mise.outcome == 'failure'
+      shell: bash
+      run: |
+        rm -rf ~/.local/share/mise/downloads ~/.cache/mise/invocation-downloads
+        sleep 30
+    - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      if: steps.mise.outcome == 'failure'
+      with:
+        version: 2026.9.15
+        cache_restore_retry_budget: 60s
+        cache_save_retry_budget: 60s
     # Every Rust build compiles protobuf schemas, links libjpeg and runs GPU
     # tests on the software Vulkan driver; only the desktop app needs GTK.
     - name: Install Linux build packages
@@ -32,8 +52,8 @@ runs:
         if [ "$DESKTOP" = true ]; then
           packages+=(libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev)
         fi
-        sudo apt-get update
-        sudo apt-get install -y "${packages[@]}"
+        sudo apt-get -o Acquire::Retries=3 update
+        sudo apt-get -o Acquire::Retries=3 install -y "${packages[@]}"
     # Rust compiles go through sccache's GitHub cache backend: each entry is
     # keyed by what that compile reads, so a change recompiles only the crates
     # it touches, in any job. rust-cache keeps the downloaded crates.
@@ -71,9 +91,26 @@ runs:
       if: inputs.build == 'true'
       shell: bash
       run: pnpm install --frozen-lockfile
-    - if: inputs.javascript == 'true'
+    # The wasm-bindgen CLI comes from GitHub release assets, which throttle
+    # busy runners with HTTP 618. Each version is downloaded once and cached.
+    - id: wasm-bindgen
+      if: inputs.javascript == 'true'
       shell: bash
       run: |
+        version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+        [ -n "$version" ] || { echo 'No wasm-bindgen version in Cargo.lock' >&2; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: wasm-bindgen-cache
+      if: inputs.javascript == 'true'
+      with:
+        path: target/tooling/bin
+        key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
+    - if: inputs.javascript == 'true'
+      shell: bash
+      env:
+        CACHED: ${{ steps.wasm-bindgen-cache.outputs.cache-hit }}
+      run: |
         pnpm install --frozen-lockfile
-        pnpm --filter fujimod run setup:tooling
+        if [ "$CACHED" != true ]; then pnpm --filter fujimod run setup:tooling; fi
         echo "$GITHUB_WORKSPACE/target/tooling/bin" >> "$GITHUB_PATH"

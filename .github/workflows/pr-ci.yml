@@ -34,40 +34,58 @@ jobs:
         github.event.action == 'opened' || github.event.action == 'ready_for_review' ||
         (github.event.action == 'labeled' && github.event.label.name == 'ci:run'))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: read
     outputs:
-      sha: ${{ steps.merge.outputs.sha }}
+      head: ${{ steps.merge.outputs.head }}
+      main: ${{ steps.merge.outputs.main }}
     steps:
-      # GitHub refreshes refs/pull/N/merge only when asked, so it can trail main
-      # by hours. Reading the pull request asks; wait for a merge onto main's head.
+      # GitHub rebuilds refs/pull/N/merge when the pull request's head changes,
+      # not when main moves, so it can trail main by hours. Merge here instead:
+      # the pull request's head onto main's head as of this run. Every check
+      # job repeats the same merge of these two commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
       - id: merge
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        # The merge fetches blobs lazily, and GitHub can refuse such a fetch
+        # ("upload-pack: not our ref", as for #807, every time). A merge that
+        # stops without conflicted files is retried after fetching main and
+        # the head with all their blobs, so nothing is fetched lazily; network
+        # failures are retried too. Only conflicted files mean a rebase.
         run: |
-          for _ in $(seq 60); do
-            main=$(gh api "repos/$REPO/commits/main" --jq .sha)
-            read -r mergeable sha < <(gh api "repos/$REPO/pulls/$NUMBER" --jq '"\(.mergeable) \(.merge_commit_sha)"')
-            if [ "$mergeable" = false ]; then
-              echo "::error::The pull request conflicts with main; rebase it"; exit 1
+          merged=; fetch=(--filter=blob:none origin main)
+          for attempt in 1 2 3 4; do
+            if git fetch --no-tags "${fetch[@]}"; then
+              main=$(git rev-parse FETCH_HEAD)
+              if git -c user.name='PR CI' -c user.email=pr-ci@invalid merge --no-commit --no-ff "$main" > /dev/null; then
+                merged=1; break
+              fi
+              if [ -n "$(git ls-files --unmerged)" ]; then
+                echo "::error::The pull request conflicts with main; rebase it"; exit 1
+              fi
+              git merge --abort 2> /dev/null || git reset -q --hard HEAD
+              fetch=(--refetch --no-filter origin main "$HEAD")
             fi
-            if [ "$mergeable" = true ] &&
-              [ "$(gh api "repos/$REPO/commits/$sha" --jq '.parents[0].sha')" = "$main" ]; then
-              echo "sha=$sha" >> "$GITHUB_OUTPUT"; exit 0
-            fi
-            sleep 5
+            echo "::warning::Fetching main's objects from GitHub failed (attempt $attempt); retrying"
+            sleep $((attempt * 15))
           done
-          echo "::error::GitHub did not merge the pull request onto main's head"; exit 1
+          [ -n "$merged" ] || { echo "::error::Could not fetch main's objects from GitHub; re-run this job"; exit 1; }
+          echo "head=$HEAD" >> "$GITHUB_OUTPUT"
+          echo "main=$main" >> "$GITHUB_OUTPUT"
 
   checks:
     name: Checks
     needs: merge
     permissions:
       contents: read
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/checks.yml
     with:
-      ref: ${{ needs.merge.outputs.sha }}
+      ref: ${{ needs.merge.outputs.head }}
+      merge: ${{ needs.merge.outputs.main }}

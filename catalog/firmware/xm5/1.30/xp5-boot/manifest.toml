@@ -2,11 +2,27 @@ version = 1
 firmware = "xm5-130"
 load_firmware = true
 
-# The body's DRAM catalog extent: Linux 256 MiB at 0x40000000 plus the shared arenas
-# (research/xm5-130/linux-boot.md). Installed capacity is unmeasured.
+# DRAM: four 1 GiB channels, as on the X-T5. The loader's region table at 0xa08a28 lists
+# 0+1G, 0x40000000+1G, 0x80000000+1G and 0x1c0000000+1G, and its walks (0x91fbf0, 0x91ff94,
+# 0x920220, in stream-001402bc) take all four under the populated mask 0xf at 0xa08a24. The
+# application maps the first 2 GiB for the CPU; channels 2 and 3 hold the sensor receiver's frame
+# buffers (descriptor +0x18 to 0x1460814: 0x8d907020, then 0x1c0081020).
 [[ram]]
 base = 0
-size = 0x68000000
+size = 0x80000000
+dram = true
+
+# DRAM channel 2.
+[[ram]]
+base = 0x80000000
+size = 0x40000000
+dram = true
+
+# DRAM channel 3. As on the X-T5, the first 16 KiB granule stays with the bus-drain read window
+# at 0x1c0000000.
+[[ram]]
+base = 0x1c0004000
+size = 0x3fffc000
 dram = true
 
 # M-core SRAM. The X-T5 stock code copies its M-core image here before reset release; the

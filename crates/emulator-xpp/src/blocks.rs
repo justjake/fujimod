@@ -62,8 +62,7 @@
 //!
 //! A block's base only has to be word-aligned, so a block can cover the rest
 //! of a page whose first words another model owns, as long as it stays inside
-//! that page: on the XP4 the sensor command window owns 0xfff6c000..0xfff6c244,
-//! and the block that holds 0xfff6c400 starts at 0xfff6c244.
+//! that page.
 //!
 //! A job may declare [`Work`]: when it finishes, before its interrupt rises,
 //! the block develops or scales a still from the registers the firmware
@@ -1128,7 +1127,7 @@ impl Block {
             sequence,
             width: width as u32,
             height: lines as u32,
-            rgba,
+            rgba: rgba.into(),
         })
     }
 }
@@ -2314,20 +2313,20 @@ mod tests {
         write(&mut block, &mut h, 0xfff7_801c, 3);
         assert_eq!(read(&mut block, &mut h, 0xfff7_801c), 3);
         let request = Command {
-            word: 0x1bc,
+            word: 0,
             value: 0,
-            status: 0x1bc,
+            status: 0,
             mask: 1,
             state: 1,
         };
-        let mut sensor = Block::new(0xfff6_c244, 0xdbc, vec![], None)
+        let mut sensor = Block::new(0xfff6_c400, 0xc00, vec![], None)
             .unwrap()
             .with_commands(vec![request])
             .unwrap();
         write(&mut sensor, &mut h, 0xfff6_c400, 0);
         assert_eq!(read(&mut sensor, &mut h, 0xfff6_c400), 1);
         let saved = sensor.save();
-        let mut other = Block::new(0xfff6_c244, 0xdbc, vec![], None)
+        let mut other = Block::new(0xfff6_c400, 0xc00, vec![], None)
             .unwrap()
             .with_commands(vec![request])
             .unwrap();
@@ -2350,7 +2349,7 @@ mod tests {
 
     #[test]
     fn a_word_aligned_block_covers_the_rest_of_its_page() {
-        // On the XP4 the sensor command window owns 0xfff6c000..0xfff6c244.
+        // Another model owns 0xfff6c000..0xfff6c244 of this page.
         let mut rest = Block::new(0xfff6_c244, 0xdbc, vec![(0x100, 1)], None).unwrap();
         assert_eq!(rest.window(), 0xdbc);
         let mut h = TestHost::new();

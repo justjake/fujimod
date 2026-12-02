@@ -104,8 +104,19 @@ function clarityLevel(recipe: RecipeValues): number {
   return typeof v === 'number' ? v : 0;
 }
 
+/* A film's tone tables, kept while the film object lives: a recipe change does not rebuild them. */
+const filmLuts = new WeakMap<Film, [Float32Array, Float32Array, Float32Array]>();
+function channelLuts(f: Film) {
+  let luts = filmLuts.get(f);
+  if (!luts) {
+    luts = buildChannelLuts(f);
+    filmLuts.set(f, luts);
+  }
+  return luts;
+}
+
 function develop(f: Film, recipe: RecipeValues, filmOnly: boolean, src: Source, out: ImageData) {
-  const [lutR, lutG, lutB] = buildChannelLuts(f);
+  const [lutR, lutG, lutB] = channelLuts(f);
   const m = mixMatrix(f);
   const [a00, a01, a10, a11] = chromaMatrix(f);
   const band = bandGains(f);
@@ -242,6 +253,10 @@ function Canvas(props: {
   let canvas: HTMLCanvasElement | undefined;
   const [src, setSrc] = createSignal<{ crop: number; source: Source }>();
   let frame = 0;
+  /* One output buffer for the canvas's life, and what was last developed into it: moving the
+     focus or opening a section changes neither, and develops nothing. */
+  let out: ImageData | undefined;
+  let last: readonly unknown[] = [];
 
   createEffect(
     () => props.crop,
@@ -254,11 +269,14 @@ function Canvas(props: {
     () => [props.film, props.recipe, props.filmOnly, src()] as const,
     ([film, recipe, filmOnly, s]) => {
       if (!s || !canvas) return;
+      const next = [film, recipe, filmOnly, s] as const;
+      if (next.every((value, i) => value === last[i])) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const context = canvas?.getContext('2d');
         if (!context) return;
-        const out = context.createImageData(W, H);
+        last = next;
+        out ??= context.createImageData(W, H);
         develop(film, recipe, filmOnly, s.source, out);
         context.putImageData(out, 0, 0);
         drawOverlays(context, recipe, filmOnly);

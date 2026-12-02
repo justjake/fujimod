@@ -10,13 +10,14 @@ use fujimod_catalog::{
     reference::{AProfileState, ConnectionSignal, ProcessorModel, ResolvedSelection, SocBlockKind},
     soc::BlockDevice,
 };
-use fujimod_catalog_configuration::RunEngine;
 use fujimod_catalog_configuration::application::ApplicationRunScene;
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::aprofile::generic_timer;
 use fujimod_emulator::board::{
     InterruptMap, aprofile,
-    bus::{Bus, Mode},
+    bus::{Bus, DeviceSlot, Mode},
+    domain::{DomainAttachment, DomainSeed},
     factory,
 };
 use fujimod_emulator_cpu::{Register, arm64};
@@ -29,6 +30,7 @@ use fujimod_emulator_ip_arm::gicv3::Gic;
 use serde_json::Value;
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 
 /// Generic CPU and interrupt-controller state declared by a caller-selected
 /// firmware startup profile. The profile is data; opening the board does not
@@ -629,9 +631,54 @@ pub fn windows_from_blocks(
             return Err(format!("XP5 processor emulation names unknown block {id}"));
         }
     }
+    let body_board = selection
+        .body
+        .hardware
+        .as_ref()
+        .and_then(|hardware| hardware.board.as_ref());
+    let clock_gates = body_board.map(|board| &board.peripheral_clock_gates);
+    for (id, gate) in clock_gates.into_iter().flatten() {
+        use fujimod_catalog::profiles::PeripheralClockStart;
+        if !matches!(
+            (gate.start, gate.register, gate.bit),
+            (PeripheralClockStart::HdmiSink, None, None)
+                | (PeripheralClockStart::LzClock, Some(_), Some(0..=31))
+        ) {
+            return Err(format!(
+                "XP5 clock gate {id} has invalid clock configuration"
+            ));
+        }
+        if !selection.soc.blocks.iter().any(|block| {
+            &block.id == id
+                && matches!(
+                    (gate.start, &block.device),
+                    (
+                        PeripheralClockStart::HdmiSink,
+                        Some(BlockDevice::HdmiTransmitter { .. })
+                    ) | (
+                        PeripheralClockStart::LzClock,
+                        Some(BlockDevice::Decompressor { .. })
+                    )
+                )
+        }) {
+            return Err(format!(
+                "XP5 clock gate {id} has no matching hardware input"
+            ));
+        }
+    }
     let mut devices = Vec::new();
     for block in &selection.soc.blocks {
-        let Some(device) = &block.device else {
+        let device = body_hardware(selection)
+            .and_then(|hardware| hardware.board.as_ref())
+            .and_then(|board| {
+                board
+                    .block_overrides
+                    .iter()
+                    .find(|row| row.block_id == block.id)
+            })
+            .map(|row| &row.device)
+            .or(block.device.as_ref());
+        let Some(device) = device else {
             continue;
         };
         if let Some((kind, options)) = block_window(
@@ -649,6 +696,21 @@ pub fn windows_from_blocks(
             memory,
         )? {
             let mut options = options;
+            if let Some(gate) = clock_gates.and_then(|gates| gates.get(&block.id)) {
+                options.insert("clock_block".into(), toml::Value::String(block.id.clone()));
+                options.insert("clock_stall".into(), toml::Value::Boolean(gate.stall));
+                if let (Some(register), Some(bit)) = (gate.register, gate.bit) {
+                    options.insert(
+                        "clock_register".into(),
+                        toml::Value::Integer(
+                            register
+                                .try_into()
+                                .map_err(|_| "clock register out of range")?,
+                        ),
+                    );
+                    options.insert("clock_bit".into(), toml::Value::Integer(bit.into()));
+                }
+            }
             if !options.contains_key("registers")
                 && block
                     .registers
@@ -706,6 +768,7 @@ pub fn windows_from_blocks(
                 base: block.base,
                 size: block.size,
                 kind: kind.to_owned(),
+                domain: block.domain.clone(),
                 options,
             });
         }
@@ -726,6 +789,7 @@ pub fn windows_from_blocks(
             base: address,
             size: 4,
             kind: "discarded-read".into(),
+            domain: None,
             options: Default::default(),
         });
     }
@@ -1821,7 +1885,18 @@ fn block_window(
             "sdhci-uhs2"
         }
         BlockDevice::DisplayOutputLink { .. } => "display-output-link",
-        BlockDevice::Renderer { .. } => "renderer",
+        BlockDevice::Renderer {
+            preserve_rgba8_pixmap_words,
+            ..
+        } => {
+            if let Some(preserve) = preserve_rgba8_pixmap_words {
+                options.insert(
+                    "preserve_rgba8_pixmap_words".into(),
+                    toml::Value::Boolean(*preserve),
+                );
+            }
+            "renderer"
+        }
         BlockDevice::ImagingPhy { .. } => "imaging-phy",
         BlockDevice::ImagingInput { .. } => {
             if body_hardware(selection)
@@ -2047,9 +2122,13 @@ fn block_window(
             completion,
             ack,
             irq_mask,
+            irq_pulse,
             delay_ticks,
             ..
         } => {
+            if *irq_pulse {
+                options.insert("irq_pulse".into(), toml::Value::Boolean(true));
+            }
             if !fixed_words.is_empty() {
                 options.insert(
                     "registers".into(),
@@ -2270,7 +2349,15 @@ fn block_window(
             "imaging-sensor"
         }
         BlockDevice::ImagingReceiver { .. } => "imaging-receiver",
-        BlockDevice::Display { .. } => "display",
+        BlockDevice::Display { converted_osd, .. } => {
+            if let Some(format) = converted_osd {
+                options.insert(
+                    "converted_osd".into(),
+                    toml::Value::try_from(format).map_err(|error| error.to_string())?,
+                );
+            }
+            "display"
+        }
         BlockDevice::IoGroups { .. } => "pin-control",
         BlockDevice::Usb { .. } => {
             options.insert(
@@ -2507,6 +2594,8 @@ fn gpio_feedback(
 pub struct DeviceAssembly {
     pub contacts: BTreeMap<String, fujimod_emulator_devices::parts::card_contacts::Contacts>,
     pub bus: Bus,
+    pub domain: Option<DomainSeed>,
+    pub slots: Vec<DeviceSlot>,
     pub inputs: crate::session::Inputs,
     pub nodes: BTreeMap<String, usize>,
 }
@@ -2552,8 +2641,18 @@ pub struct Dials {
 pub fn assemble_devices(
     windows: Vec<DeviceWindow>,
     dials: Dials,
+    resources: xp5_board::Resources,
+    mode: Mode,
+) -> Result<DeviceAssembly, String> {
+    assemble_devices_with_domains(windows, dials, resources, mode, true)
+}
+
+fn assemble_devices_with_domains(
+    windows: Vec<DeviceWindow>,
+    dials: Dials,
     mut resources: xp5_board::Resources,
     mode: Mode,
+    domains: bool,
 ) -> Result<DeviceAssembly, String> {
     let contacts = resources
         .sd
@@ -2568,6 +2667,9 @@ pub fn assemble_devices(
         ))
     };
     xp5_board::register_all(&mut graph, &windows, &mut resources, &mut unknown)?;
+    if domains {
+        assign_window_domains(&mut graph, &windows)?;
+    }
     xp5_board::sd::require_hosts(&resources.sd)?;
     if !resources.displays.is_empty() {
         return Err("XP5 profile has unused display configurations".into());
@@ -2667,13 +2769,31 @@ pub fn assemble_devices(
         .find(|window| window.kind == "hdmi-transmitter")
         .map(|window| graph.at(window.base))
         .transpose()?;
-    let bus = Bus::from_graph(mode, graph)?;
+    let buses = Bus::from_graph(mode, graph)?;
+    let (bus, domain, slots) = if buses.domains.contains_key("m4") {
+        let (bus, domain, slots) = fujimod_emulator::board::domain::seed("m4", buses)?;
+        (bus, domain, slots)
+    } else {
+        (buses.shared, None, Vec::new())
+    };
     Ok(DeviceAssembly {
         contacts,
         bus,
+        domain,
+        slots,
         inputs: crate::session::Inputs::new(resources.pins, gpio_devices, usb, hdmi),
         nodes,
     })
+}
+
+/// Apply the device domains the catalog assigns to the graph's windows.
+fn assign_window_domains(graph: &mut DeviceGraph, windows: &[DeviceWindow]) -> Result<(), String> {
+    for window in windows {
+        if let Some(domain) = &window.domain {
+            graph.assign_domain(window.base, window.size, domain)?;
+        }
+    }
+    Ok(())
 }
 
 /// One caller-supplied initial memory region for an XP5 run.
@@ -2696,6 +2816,7 @@ pub struct OpenOptions {
     pub dials: Dials,
     pub resources: xp5_board::Resources,
     pub engine: RunEngine,
+    pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
     pub interrupts: Option<InterruptMap>,
     pub aprofile: Vec<(usize, aprofile::Config)>,
     pub images: Vec<MemoryImage>,
@@ -2734,25 +2855,112 @@ fn validate_images(graph: &factory::Graph, images: &[MemoryImage]) -> Result<(),
     Ok(())
 }
 
+/// Select the XP5 companion backend before assembling its processor graph.
+pub fn companion_backend(configured: Option<RunCpuBackend>) -> RunCpuBackend {
+    configured.unwrap_or_else(|| {
+        if factory::dynarmic_available() {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::Unicorn
+        }
+    })
+}
+
 /// Open a caller-described XP5 board using FujiMod's standard bus, CPU factory
 /// and session, with the inputs that drive its keys and GPIO pins. Firmware
 /// selection and byte identity policy belong to caller.
 pub fn open(
     options: OpenOptions,
 ) -> Result<(fujimod_emulator_session::Session, crate::session::Inputs), String> {
+    let policy = options.execution_policy;
+    let mut factory_options = factory::Options::new(options.engine);
+    let hvf = options.engine == RunEngine::Hypervisor;
+    let a64_setting = std::env::var("FUJIMOD_XP5_DYNARMIC_A64");
+    let a64 = match a64_setting.as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => cfg!(target_os = "linux") && !hvf && factory::dynarmic_a64_available(),
+    };
+    let window_setting = std::env::var("FUJIMOD_XP5_PARALLEL_WINDOWS");
+    let parallel_windows = options.mode == Mode::Strict
+        && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive
+        && match window_setting.as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => (hvf || a64) && options.processors.supports_parallel_windows(),
+        };
+    if parallel_windows {
+        let ticks_per_second = options
+            .aprofile
+            .first()
+            .ok_or("fixed XP5 windows require an A-profile timer clock")?
+            .1
+            .clock
+            .ticks_per_second;
+        let standard = ticks_per_second / 10_000;
+        factory_options = if hvf {
+            factory_options.with_parallel_window_timing(
+                standard,
+                ticks_per_second / 2_000,
+                NonZeroU64::new(2).unwrap(),
+            )?
+        } else {
+            factory_options.with_parallel_windows(standard)?
+        };
+        #[cfg(not(target_os = "emscripten"))]
+        if hvf {
+            factory_options = factory_options.with_overlapping_settlement(
+                std::env::var_os("FUJIMOD_XP5_OVERLAP_SETTLEMENT").as_deref()
+                    != Some(std::ffi::OsStr::new("0")),
+            );
+        }
+    }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;
-    let assembly = assemble_devices(
+    let assembly = assemble_devices_with_domains(
         options.windows,
         options.dials,
         options.resources,
         options.mode,
+        !parallel_windows,
     )?;
-    let mut board = options.processors.build(
-        factory::Options::new(options.engine),
-        assembly.bus,
+    let DeviceAssembly {
+        contacts,
+        bus,
+        domain,
+        slots,
+        inputs,
+        nodes,
+    } = assembly;
+    let domain_core = options
+        .processors
+        .processors
+        .iter()
+        .position(|processor| processor.model == fujimod_emulator_cpu::Model::CortexM4);
+    if parallel_windows && a64 {
+        factory_options = factory_options.with_dynarmic_a64()?;
+    }
+    let attachment = match domain {
+        Some(seed) => Some(DomainAttachment {
+            seed,
+            slots,
+            core: domain_core.ok_or("XP5 domain has no M-profile processor")?,
+        }),
+        None => None,
+    };
+    let mut board = options.processors.build_with_domain(
+        factory_options.with_mprofile_domain_worker(
+            !parallel_windows
+                && options.mode == Mode::Strict
+                && policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+        ),
+        bus,
         options.interrupts,
+        attachment,
     )?;
+    if parallel_windows {
+        board.set_execution_policy(policy)?;
+    }
     for (core, profile) in options.aprofile {
         board.configure_aprofile(core, profile)?;
     }
@@ -2768,13 +2976,176 @@ pub fn open(
         controls: None,
         contact_driver: None,
         resources: Default::default(),
-        nodes: assembly.nodes,
-        contacts: assembly.contacts,
+        nodes,
+        contacts,
         power_cycle: None,
         window_action: None,
         recording_frames: Default::default(),
     };
-    Ok((session, assembly.inputs))
+    Ok((session, inputs))
+}
+
+#[cfg(test)]
+mod domain_selection_tests {
+    use super::{assign_window_domains, device_windows};
+    use fujimod_catalog_resolution::ResolvedConfiguration;
+    use fujimod_emulator::board::bus::{Bus, Mode};
+    use fujimod_emulator_devices::graph::{DeviceGraph, DeviceWindow};
+
+    fn xt5_windows() -> Vec<DeviceWindow> {
+        let resolved = ResolvedConfiguration::bundled("xt5-431").unwrap();
+        device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap()
+    }
+
+    fn resources() -> crate::board::Resources {
+        crate::board::Resources {
+            sd: Default::default(),
+            counting_dial: None,
+            adc_samples: None,
+            pins: fujimod_emulator_devices::xp5::pins::Pins::shared(),
+            clocks: fujimod_emulator_devices::xp5::panel_clocks::Clocks::new(),
+            companion: Some(crate::board::Companion {
+                pins: fujimod_emulator_xp5_io::mailbox::Pins {
+                    companion: 4,
+                    request: 0,
+                    control: 0,
+                    reply: 0,
+                    status: 0,
+                    fault: 0,
+                },
+                channel: Default::default(),
+            }),
+            storage: None,
+            displays: Default::default(),
+            pwm: Default::default(),
+        }
+    }
+
+    fn graph(windows: &[DeviceWindow]) -> DeviceGraph {
+        let mut resources = resources();
+        let mut graph = DeviceGraph::new();
+        let mut unknown =
+            |window: &DeviceWindow| Err(format!("unknown {} at {:#x}", window.kind, window.base));
+        crate::board::register_all(&mut graph, windows, &mut resources, &mut unknown).unwrap();
+        assign_window_domains(&mut graph, windows).unwrap();
+        graph
+    }
+
+    #[test]
+    fn xt5_431_puts_exactly_the_m4_group_in_the_domain_bus() {
+        let all = xt5_windows();
+        let mut tagged = all
+            .iter()
+            .filter_map(|window| {
+                window
+                    .domain
+                    .as_deref()
+                    .map(|domain| (window.base, window.kind.as_str(), domain))
+            })
+            .collect::<Vec<_>>();
+        tagged.sort_unstable();
+        assert_eq!(
+            tagged,
+            [
+                (0xff90_7000, "gpio", "m4"),
+                (0xff90_9000, "timer-extended", "m4"),
+                (0xff90_b000, "gpio-port3", "m4"),
+                (0xff90_e500, "dma-request-routing", "m4"),
+                (0xff90_e748, "dma-address-high", "m4"),
+                (0xff91_0000, "pl022", "m4"),
+                (0xff91_1000, "pl022", "m4"),
+                (0xff91_2000, "pl022", "m4"),
+                (0xff91_7000, "pl022", "m4"),
+                (0xff91_9000, "pl022", "m4"),
+                (0xff92_8000, "input-capture", "m4"),
+                (0xff92_9000, "input-capture", "m4"),
+                (0xff93_0000, "general-dma", "m4"),
+            ]
+        );
+        let windows = all
+            .into_iter()
+            .filter(|window| window.domain.as_deref() == Some("m4"))
+            .collect::<Vec<_>>();
+        let buses = Bus::from_graph(Mode::Strict, graph(&windows)).unwrap();
+        assert_eq!(buses.domains.keys().collect::<Vec<_>>(), ["m4"]);
+        let m4 = buses.domains.get("m4").unwrap().device_inventory();
+        let mut expected = vec![
+            (Some(0xff90_7000), "gpio-ports"),
+            (Some(0xff90_9000), "soc-extended-timers"),
+            (Some(0xff90_b000), "gpio-port3"),
+            (Some(0xff91_0000), "xp5-x-mount-lens"),
+            (Some(0xff91_1000), "pl022"),
+            (Some(0xff91_2000), "pl022"),
+            (Some(0xff91_7000), "pl022"),
+            (Some(0xff91_9000), "pl022"),
+            (Some(0xff92_8000), "input-capture"),
+            (Some(0xff92_9000), "input-capture"),
+        ];
+        for bank in 0..8 {
+            expected.push((Some(0xff93_0000 + bank * 0x1000), "xdmac-pair"));
+        }
+        expected.push((Some(0xff90_e500), "dma-request-routing"));
+        expected.push((Some(0xff90_e748), "dma-address-high"));
+        assert_eq!(m4, expected);
+        // The DMA controller's retained word sits outside the bank block and
+        // stays on the shared bus.
+        assert_eq!(
+            buses.shared.device_inventory(),
+            [(Some(0xff90_e560), "general-dma-global")]
+        );
+        let devices = buses.domains["m4"].len();
+        let shared = buses.shared.len();
+        let (shared_bus, seed, slots) = fujimod_emulator::board::domain::seed("m4", buses).unwrap();
+        let seed = seed.expect("the windows select the m4 domain");
+        assert_eq!(seed.device_count(), devices);
+        assert_eq!(slots.len(), shared + devices);
+        assert_eq!(
+            slots
+                .iter()
+                .filter(|slot| slot.domain.as_deref() == Some("m4"))
+                .count(),
+            devices
+        );
+        assert_eq!(
+            slots.iter().filter(|slot| slot.domain.is_none()).count(),
+            shared
+        );
+        assert_eq!(shared_bus.len(), shared);
+    }
+
+    #[test]
+    fn xt5_431_device_assembly_attaches_the_m4_domain() {
+        let windows = xt5_windows()
+            .into_iter()
+            .filter(|window| window.domain.as_deref() == Some("m4"))
+            .collect::<Vec<_>>();
+        let assembly =
+            super::assemble_devices(windows, super::Dials::default(), resources(), Mode::Strict)
+                .unwrap();
+        let domain = assembly.domain.expect("the assembled xt5 board splits m4");
+        assert_eq!(domain.device_count(), 20);
+        assert_eq!(
+            assembly
+                .slots
+                .iter()
+                .filter(|slot| slot.domain.as_deref() == Some("m4"))
+                .count(),
+            domain.device_count()
+        );
+        assert_eq!(
+            assembly.slots.len(),
+            assembly.bus.len() + domain.device_count()
+        );
+        // Domain windows leave the shared bus; the retained DMA word stays.
+        assert!(!assembly.bus.contains(0xff90_7000, 4));
+        assert!(
+            assembly
+                .bus
+                .device_inventory()
+                .iter()
+                .any(|(base, kind)| *base == Some(0xff90_e560) && *kind == "general-dma-global")
+        );
+    }
 }
 
 #[cfg(test)]
@@ -2816,6 +3187,35 @@ mod dram_tests {
                 ])
             })
             .collect()
+    }
+
+    #[test]
+    fn catalog_selects_premultiplied_osd_for_the_shared_panel_bank() {
+        for (id, panel_format) in [
+            ("xh2s-730", Some("abgr8888_premultiplied")),
+            ("xt5-431", None),
+        ] {
+            let resolved = ResolvedConfiguration::bundled(id).unwrap();
+            let windows = device_windows(&resolved, &catalog_dram(&resolved)).unwrap();
+            for (base, expected) in [(0xff99_0000, None), (0xff9a_0000, panel_format)] {
+                let window = windows.iter().find(|window| window.base == base).unwrap();
+                assert_eq!(window.kind, "display");
+                let format = window
+                    .options
+                    .get("converted_osd")
+                    .and_then(toml::Value::as_str);
+                assert_eq!(format, expected, "{id}, bank {base:#x}");
+            }
+            let renderer = windows
+                .iter()
+                .find(|window| window.kind == "renderer")
+                .unwrap();
+            let preserve = renderer
+                .options
+                .get("preserve_rgba8_pixmap_words")
+                .and_then(toml::Value::as_bool);
+            assert_eq!(preserve, panel_format.map(|_| true), "{id}");
+        }
     }
 
     #[test]
@@ -2984,8 +3384,10 @@ mod image_sensor_tests {
         ] {
             assert!(!options.contains_key(key), "xh2s {key}");
         }
+        // The X-M5's X-Trans CMOS 4 opens register 0x51 bit 3 before its first read, as the
+        // X-T3 record of the same sensor does.
         let options = sensor(&ResolvedConfiguration::bundled("xm5-130").unwrap()).unwrap();
-        assert_eq!(options.get("read_gate"), Some(&gate(0x59, 4)));
+        assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
         assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
         assert!(!options.contains_key("frame_timing_readout"));
     }
@@ -3046,6 +3448,21 @@ mod gpio_feedback_tests {
                 "{firmware}"
             );
         }
+    }
+
+    #[test]
+    fn xh2s_companion_ready_can_rise_again_after_power_off() {
+        let wires = feedback(&resolved("xh2s-730")).unwrap();
+        let wire = wires
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|wire| wire["port"] == 1 && wire["bit"] == 14)
+            .expect("companion supply drives its ready feedback");
+        assert_eq!(wire["input_port"], 0);
+        assert_eq!(wire["input_pin"], 4);
+        assert_eq!(wire["rise_delay"], 30_000_000);
+        assert_ne!(wire["latch_high"], true);
     }
 
     #[test]
@@ -3291,5 +3708,50 @@ mod firmware_entry_tests {
             .err()
             .expect("wrong-mode entry must refuse before Board construction");
         assert!(error.contains("does not match declared level"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::{catalog_dram, device_windows};
+    use fujimod_catalog_resolution::ResolvedConfiguration;
+
+    #[test]
+    fn a_completion_block_without_an_acknowledge_word_pulses_its_interrupt() {
+        let resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let windows = device_windows(&resolved, &catalog_dram(&resolved)).unwrap();
+        let stub = |base: u64| {
+            windows
+                .iter()
+                .find(|window| window.kind == "completion-stub" && window.base == base)
+                .unwrap_or_else(|| panic!("no completion stub at {base:#x}"))
+        };
+        let pulsed = stub(0xffd2_8000);
+        assert_eq!(
+            pulsed.options.get("irq_pulse"),
+            Some(&toml::Value::Boolean(true))
+        );
+        assert!(!pulsed.options.contains_key("ack"));
+        let acknowledged = stub(0xffd2_7000);
+        assert!(!acknowledged.options.contains_key("irq_pulse"));
+        assert!(acknowledged.options.contains_key("ack"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn companion_backend_uses_available_dynarmic_and_preserves_overrides() {
+        use super::{RunCpuBackend, companion_backend};
+
+        let expected = if super::factory::dynarmic_available() {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::Unicorn
+        };
+        assert_eq!(companion_backend(None), expected);
+        for backend in [RunCpuBackend::Unicorn, RunCpuBackend::Dynarmic] {
+            assert_eq!(companion_backend(Some(backend)), backend);
+        }
     }
 }

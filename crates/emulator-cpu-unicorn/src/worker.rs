@@ -8,20 +8,27 @@
 use crate::Library;
 use crate::memory::SharedMemory;
 use crate::{aprofile, rprofile::core};
+use fujimod_emulator_cpu::domain::{
+    DomainAnchor, DomainReport, DomainService, DomainWait, DomainWake, DomainWindow,
+};
 use fujimod_emulator_cpu::*;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::marker::PhantomData;
+use std::num::NonZeroU64;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 #[path = "rprofile/worker/durable.rs"]
 mod durable;
+
+const SCR_EL3: Register = Register::Arm64System(arm::SystemRegister::from_encoding(0xf088));
 
 /// Inputs needed to construct one native R-profile processor on its owner
 /// thread.
@@ -48,6 +55,22 @@ pub struct CpuWorker {
     owner_accounting: bool,
     mprofile_batch: Cell<Option<MProfileBatchCallback>>,
     external_mprofile: bool,
+    external_aprofile: bool,
+    external_store_gate: RefCell<Option<(Option<exclusive::Shared>, bool)>>,
+    /// A device domain adopted onto this worker's thread.
+    domain_adopted: Cell<bool>,
+    domain_response: Receiver<DomainResponse>,
+    /// Effects and position the adopted domain reported, until the owner takes
+    /// them.
+    domain_report: RefCell<Option<DomainReport>>,
+    /// Where the adopted domain should place its clock at the next callback.
+    domain_anchor: Cell<Option<DomainAnchor>>,
+    reports_worker_writes: bool,
+    external_instruction_grants: bool,
+    instruction_grant_hint: Option<NonZeroU64>,
+    run_exit: Option<Arc<RunExitSignal>>,
+    board_exclusives: bool,
+    pending_interrupts: Option<Arc<InterruptPins>>,
     execution_policy: Cell<ExecutionPolicy>,
     features: Features,
     thumb_accounting: Option<NonNull<ThumbBlockAccounting>>,
@@ -66,9 +89,12 @@ pub struct CpuWorker {
     retried_block: Cell<bool>,
     active_run: Cell<Option<RunToken>>,
     stopped_progress: Cell<Option<u64>>,
+    stopped_idle: Cell<u64>,
     stopped_pc: Cell<Option<u64>>,
     stopped_pstate: Cell<Option<u64>>,
+    stopped_scr_el3: Cell<Option<u64>>,
     loop_window: Cell<Option<bool>>,
+    next_clock: Cell<Option<Clock>>,
     pending_callback: RefCell<
         Option<(
             u64,
@@ -148,7 +174,43 @@ pub fn spawn_aprofile(
     translation_cache_size_bytes: u32,
     memory: SharedMemory,
 ) -> Result<CpuWorker, String> {
-    spawn_engine(EngineConfig::Aprofile, translation_cache_size_bytes, memory)
+    spawn_engine(
+        EngineConfig::Aprofile {
+            board_exclusives: false,
+            window: None,
+        },
+        translation_cache_size_bytes,
+        memory,
+    )
+}
+
+pub fn spawn_board_aprofile(
+    translation_cache_size_bytes: u32,
+    memory: SharedMemory,
+) -> Result<CpuWorker, String> {
+    spawn_engine(
+        EngineConfig::Aprofile {
+            board_exclusives: true,
+            window: None,
+        },
+        translation_cache_size_bytes,
+        memory,
+    )
+}
+
+pub fn spawn_window_aprofile(
+    cache_bytes: u32,
+    memory: SharedMemory,
+    tracker: fujimod_emulator_cpu::code::CodeTracker,
+) -> Result<CpuWorker, String> {
+    spawn_engine(
+        EngineConfig::Aprofile {
+            board_exclusives: true,
+            window: Some((tracker, Arc::default())),
+        },
+        cache_bytes,
+        memory,
+    )
 }
 
 /// A board that provides its own mixed-width instruction accounting can
@@ -176,21 +238,48 @@ pub fn spawn_mprofile_backend(
     )
 }
 
+/// Start a windowed A-profile backend on a dedicated worker thread.
+pub fn spawn_external_window_aprofile(
+    memory: SharedMemory,
+    create: impl FnOnce(Arc<InterruptPins>, Arc<AtomicU32>) -> Result<Box<dyn Cpu>, String>
+    + Send
+    + 'static,
+) -> Result<CpuWorker, String> {
+    spawn_engine(
+        EngineConfig::ExternalAprofile {
+            create: Box::new(create),
+            pins: Arc::default(),
+        },
+        0,
+        memory,
+    )
+}
+
+type AprofileBackend =
+    dyn FnOnce(Arc<InterruptPins>, Arc<AtomicU32>) -> Result<Box<dyn Cpu>, String> + Send;
+
 enum EngineConfig {
+    ExternalAprofile {
+        create: Box<AprofileBackend>,
+        pins: Arc<InterruptPins>,
+    },
     MprofileBackend(Box<dyn FnOnce() -> Result<Box<dyn Cpu>, String> + Send>),
     Rprofile(core::Options),
     /// An A32 core without block accounting, for tests that need a 32-bit
     /// worker with only the code-store observer installed.
     #[cfg(test)]
     Armv7a,
-    Aprofile,
+    Aprofile {
+        board_exclusives: bool,
+        window: Option<(fujimod_emulator_cpu::code::CodeTracker, Arc<InterruptPins>)>,
+    },
     Mprofile {
         owner_accounting: bool,
     },
 }
 
 enum Engine {
-    MprofileBackend(Box<dyn Cpu>),
+    External(Box<dyn Cpu>),
     #[cfg(test)]
     Raw(Box<crate::Core>),
     Rprofile(core::Core),
@@ -204,7 +293,7 @@ enum Engine {
 impl Engine {
     fn cpu(&self) -> &dyn Cpu {
         match self {
-            Self::MprofileBackend(cpu) => &**cpu,
+            Self::External(cpu) => &**cpu,
             #[cfg(test)]
             Self::Raw(cpu) => cpu.as_ref(),
             Self::Rprofile(cpu) => cpu,
@@ -219,7 +308,7 @@ impl Engine {
             Self::Raw(_) => Ok(()),
             Self::Rprofile(cpu) => cpu.owner_callback_parked(parked),
             Self::Aprofile(cpu) => cpu.owner_callback_parked(parked),
-            Self::Mprofile { .. } | Self::MprofileBackend(_) => Ok(()),
+            Self::Mprofile { .. } | Self::External(_) => Ok(()),
         }
     }
 
@@ -247,6 +336,11 @@ impl Engine {
 }
 
 struct Ready {
+    domain_response: Receiver<DomainResponse>,
+    reports_worker_writes: bool,
+    instruction_grants: bool,
+    instruction_grant_hint: Option<NonZeroU64>,
+    run_exit: Option<Arc<RunExitSignal>>,
     identity: Identity,
     features: Features,
     pause_requested: Arc<AtomicU32>,
@@ -263,7 +357,7 @@ fn spawn_engine(
         EngineConfig::Rprofile(_) => Model::CortexR5F,
         #[cfg(test)]
         EngineConfig::Armv7a => Model::CortexA7,
-        EngineConfig::Aprofile => Model::ArmV8A,
+        EngineConfig::Aprofile { .. } | EngineConfig::ExternalAprofile { .. } => Model::ArmV8A,
         EngineConfig::Mprofile { .. } | EngineConfig::MprofileBackend(_) => Model::CortexM4,
     };
     let owner_accounting = matches!(
@@ -272,7 +366,24 @@ fn spawn_engine(
             owner_accounting: true
         }
     );
+    let external_aprofile = matches!(config, EngineConfig::ExternalAprofile { .. });
+    let board_exclusives = external_aprofile
+        || matches!(
+            config,
+            EngineConfig::Aprofile {
+                board_exclusives: true,
+                ..
+            }
+        );
     let external_mprofile = matches!(config, EngineConfig::MprofileBackend(_));
+    let pending_interrupts = match &config {
+        EngineConfig::Aprofile {
+            window: Some((_, pins)),
+            ..
+        }
+        | EngineConfig::ExternalAprofile { pins, .. } => Some(pins.clone()),
+        _ => None,
+    };
     let worker_memory = memory.clone();
     let (commands, command_rx) = mpsc::channel();
     let (event_tx, events) = mpsc::channel();
@@ -319,6 +430,18 @@ fn spawn_engine(
                 owner_accounting,
                 mprofile_batch: Cell::new(None),
                 external_mprofile,
+                external_aprofile,
+                external_store_gate: RefCell::new(None),
+                domain_adopted: Cell::new(false),
+                domain_response: ready.domain_response,
+                domain_report: RefCell::new(None),
+                domain_anchor: Cell::new(None),
+                reports_worker_writes: ready.reports_worker_writes,
+                external_instruction_grants: ready.instruction_grants,
+                instruction_grant_hint: ready.instruction_grant_hint,
+                run_exit: ready.run_exit,
+                board_exclusives,
+                pending_interrupts,
                 execution_policy: Cell::new(ExecutionPolicy::Exact),
                 features,
                 memory,
@@ -337,9 +460,12 @@ fn spawn_engine(
                 retried_block: Cell::new(false),
                 active_run: Cell::new(None),
                 stopped_progress: Cell::new(None),
+                stopped_idle: Cell::new(0),
                 stopped_pc: Cell::new(None),
                 stopped_pstate: Cell::new(None),
+                stopped_scr_el3: Cell::new(None),
                 loop_window: Cell::new(Some(false)),
+                next_clock: Cell::new(None),
                 pending_callback: RefCell::new(None),
                 run_result: RefCell::new(None),
                 callback_depth: Cell::new(0),
@@ -354,6 +480,8 @@ fn spawn_engine(
     }
 }
 
+type DomainResponse = (Result<Box<dyn Any + Send>, String>, DomainReport);
+
 enum Message {
     Request {
         operation: Operation,
@@ -362,17 +490,37 @@ enum Message {
     Run {
         id: u64,
         request: Run,
-        mprofile_batch: bool,
+        mode: RunMode,
+        clock: Option<Clock>,
+        domain_anchor: Option<DomainAnchor>,
     },
     CallbackResponse {
         id: u64,
         result: CallbackResult,
         tighten: Option<u64>,
+        domain: Option<DomainAnchor>,
         applied: Option<Sender<Result<(), String>>>,
     },
+    AdoptDomain {
+        service: Box<dyn DomainService>,
+        windows: Vec<DomainWindow>,
+        core: usize,
+        anchor: Option<DomainAnchor>,
+        reply: Sender<Result<(), String>>,
+    },
+    Domain(Box<dyn Any + Send>),
+    DomainNotice(Box<dyn Any + Send>),
     ReleaseSnapshot(u64),
     SetRunWakeup(RunWakeup),
     Shutdown,
+}
+
+enum RunMode {
+    Plain,
+    Bounded(RunTurn),
+    Coordinated(Arc<RunStart>),
+    MProfileOwner,
+    MProfileLocal(Arc<dyn LocalMProfile>),
 }
 
 enum Event {
@@ -381,15 +529,20 @@ enum Event {
         callback: usize,
         call: CallbackCall,
         progress: Option<u64>,
+        idle: u64,
         pc: Option<u64>,
         pstate: Option<u64>,
+        domain: DomainReport,
     },
     RunComplete {
         id: u64,
         result: Result<Exit, ExecutionError>,
         progress: Option<u64>,
+        idle: u64,
         pc: Option<u64>,
         pstate: Option<u64>,
+        domain: DomainReport,
+        scr_el3: Option<u64>,
     },
 }
 
@@ -510,6 +663,9 @@ enum Operation {
     SetExecutionPolicy(ExecutionPolicy),
     CheckpointBackings,
     SetGuestClock(Clock),
+    SetFastCounters(Option<FastCounters>),
+    SetInterruptRegisterPort(Arc<dyn InterruptRegisterPort>),
+    SetWindowEvents(Arc<events::WindowEvents>, usize),
     ReadRegister(Register, usize),
     WriteRegister(Register, Vec<u8>),
     Coprocessor(arm::Coprocessor, Option<u64>),
@@ -524,7 +680,13 @@ enum Operation {
     MapPhysical(u64, u64, usize, u32, usize),
     ReplacePhysical(u64, u64, usize, u32, usize),
     MapZeroed(u64, usize, u32),
-    MapMmio(u64, usize, usize, Vec<FastMmioRead>),
+    MapMmio(
+        u64,
+        usize,
+        usize,
+        Vec<FastMmioRead>,
+        Option<Arc<dyn SharedMmio>>,
+    ),
     Unmap(u64, usize),
     Protect(u64, usize, u32),
     InvalidateCode(Option<(u64, u64)>),
@@ -566,6 +728,8 @@ enum WorkerRpcCounter {
     SetExecutionPolicy,
     CheckpointBackings,
     SetGuestClock,
+    SetFastCounters,
+    SetInterruptRegisterPort,
     ReadRegister,
     WriteRegister,
     Coprocessor,
@@ -608,6 +772,8 @@ impl WorkerRpcCounter {
         Self::SetExecutionPolicy,
         Self::CheckpointBackings,
         Self::SetGuestClock,
+        Self::SetFastCounters,
+        Self::SetInterruptRegisterPort,
         Self::ReadRegister,
         Self::WriteRegister,
         Self::Coprocessor,
@@ -649,6 +815,8 @@ impl WorkerRpcCounter {
             Self::SetExecutionPolicy => "worker_rpc_set_execution_policy",
             Self::CheckpointBackings => "worker_rpc_checkpoint_backings",
             Self::SetGuestClock => "worker_rpc_set_guest_clock",
+            Self::SetFastCounters => "worker_rpc_set_fast_counters",
+            Self::SetInterruptRegisterPort => "worker_rpc_set_interrupt_register_port",
             Self::ReadRegister => "worker_rpc_read_register",
             Self::WriteRegister => "worker_rpc_write_register",
             Self::Coprocessor => "worker_rpc_coprocessor",
@@ -693,6 +861,8 @@ impl Operation {
             Self::SetExecutionPolicy(_) => WorkerRpcCounter::SetExecutionPolicy,
             Self::CheckpointBackings => WorkerRpcCounter::CheckpointBackings,
             Self::SetGuestClock(_) => WorkerRpcCounter::SetGuestClock,
+            Self::SetFastCounters(_) => WorkerRpcCounter::SetFastCounters,
+            Self::SetInterruptRegisterPort(_) => WorkerRpcCounter::SetInterruptRegisterPort,
             Self::ReadRegister(_, _) => WorkerRpcCounter::ReadRegister,
             Self::WriteRegister(_, _) => WorkerRpcCounter::WriteRegister,
             Self::Coprocessor(_, _) => WorkerRpcCounter::Coprocessor,
@@ -707,7 +877,7 @@ impl Operation {
             Self::MapPhysical(_, _, _, _, _) => WorkerRpcCounter::MapPhysical,
             Self::ReplacePhysical(_, _, _, _, _) => WorkerRpcCounter::ReplacePhysical,
             Self::MapZeroed(_, _, _) => WorkerRpcCounter::MapZeroed,
-            Self::MapMmio(_, _, _, _) => WorkerRpcCounter::MapMmio,
+            Self::MapMmio(..) => WorkerRpcCounter::MapMmio,
             Self::Unmap(_, _) => WorkerRpcCounter::Unmap,
             Self::Protect(_, _, _) => WorkerRpcCounter::Protect,
             Self::InvalidateCode(_) => WorkerRpcCounter::InvalidateCode,
@@ -727,6 +897,7 @@ impl Operation {
             Self::HookWatched(_, _) => WorkerRpcCounter::HookWatched,
             Self::PreciseStorePc(_) => WorkerRpcCounter::PreciseStorePc,
             Self::BackingPointer(_, _)
+            | Self::SetWindowEvents(_, _)
             | Self::RevalidateCode
             | Self::MemoryRestartBoundary(_)
             | Self::TranslationHooks(_)
@@ -782,11 +953,13 @@ enum Value {
 struct CallbackContext {
     loop_state: *const WorkerLoop,
     callback: usize,
+    shared_mmio: Option<Arc<dyn SharedMmio>>,
 }
 struct WorkerLoop {
     commands: RefCell<Receiver<Message>>,
     events: Sender<Event>,
     core: Cell<*const Engine>,
+    clock: Cell<Option<Clock>>,
     pause_requested: Arc<AtomicU32>,
     translation_callback: Cell<Option<usize>>,
     /// Context of the installed code-store observer, kept while it is
@@ -800,6 +973,39 @@ struct WorkerLoop {
     callback_error: RefCell<Option<String>>,
     wakeup: RefCell<Option<RunWakeup>>,
     shutdown: Cell<bool>,
+    /// The device domain adopted onto this thread.
+    domain: RefCell<Option<Box<dyn DomainService>>>,
+    domain_responses: SyncSender<DomainResponse>,
+    /// Callback identity to the processor's mapping base and size.
+    callback_addresses: RefCell<BTreeMap<usize, (u64, u64)>>,
+    /// Callback identity to the physical base of a domain mapping.
+    domain_pages: RefCell<BTreeMap<usize, u64>>,
+    domain_core: Cell<usize>,
+    domain_anchor: Cell<Option<DomainAnchor>>,
+    domain_entries: Cell<u64>,
+    domain_idle: Cell<u64>,
+    local_store_observer: Cell<bool>,
+}
+
+fn receive_command(commands: &Receiver<Message>, after_window: bool) -> Option<Message> {
+    if after_window {
+        // The next dispatch can arrive shortly after this worker publishes
+        // its stop. Use a bounded poll before blocking on the channel.
+        let until = Instant::now() + Duration::from_micros(32);
+        loop {
+            for _ in 0..32 {
+                match commands.try_recv() {
+                    Ok(message) => return Some(message),
+                    Err(mpsc::TryRecvError::Disconnected) => return None,
+                    Err(mpsc::TryRecvError::Empty) => std::hint::spin_loop(),
+                }
+            }
+            if Instant::now() >= until {
+                break;
+            }
+        }
+    }
+    commands.recv().ok()
 }
 fn read_scalar(cpu: &dyn Cpu, register: Register) -> Option<u64> {
     let mut bytes = [0; 8];
@@ -809,9 +1015,281 @@ fn read_scalar(cpu: &dyn Cpu, register: Register) -> Option<u64> {
     }
 }
 impl WorkerLoop {
+    fn reply_domain(&self, request: Box<dyn Any + Send>) {
+        let result = match self.domain.borrow_mut().as_mut() {
+            Some(service) => service.request(request),
+            None => Err("this processor thread owns no device domain".into()),
+        };
+        let _ = self.domain_responses.send((result, self.domain_report()));
+    }
+
+    /// Take what the adopted device domain accumulated.
+    fn domain_report(&self) -> DomainReport {
+        match self.domain.borrow_mut().as_mut() {
+            Some(service) => service.report(),
+            None => DomainReport::default(),
+        }
+    }
+
+    /// Attach a domain and the mappings it serves from this thread.
+    fn adopt_domain(
+        &self,
+        service: Box<dyn DomainService>,
+        windows: Vec<DomainWindow>,
+        core: usize,
+        anchor: Option<DomainAnchor>,
+    ) -> Result<(), String> {
+        let mut pages = BTreeMap::new();
+        for (&callback, &(address, bytes)) in self.callback_addresses.borrow().iter() {
+            if let Some(window) = windows
+                .iter()
+                .find(|window| window.address == address && window.bytes == bytes)
+            {
+                pages.insert(callback, window.physical);
+            }
+        }
+        *self.domain.borrow_mut() = Some(service);
+        *self.domain_pages.borrow_mut() = pages;
+        self.domain_core.set(core);
+        self.domain_anchor.set(anchor);
+        Ok(())
+    }
+
+    /// The processor's guest clock at its current position.
+    fn domain_time(&self, entries: u64) -> Clock {
+        let Some(anchor) = self.domain_anchor.get() else {
+            return Clock {
+                now: 0,
+                phase: 0,
+                ratio: fujimod_emulator_cpu::timeline::Ratio::new(1, 1)
+                    .expect("one instruction per tick"),
+            };
+        };
+        anchor
+            .clock
+            .after(entries.saturating_sub(anchor.entries) + self.domain_idle.get())
+            .unwrap_or(anchor.clock)
+    }
+
+    fn progress(&self, engine: &Engine) -> Option<u64> {
+        engine
+            .progress()
+            .map(|entries| self.domain_entries.get() + entries)
+    }
+
+    /// Accept board requests at a boundary between native batches, including
+    /// while a longer processor turn is still active.
+    fn service_between_domain_batches(&self, engine: &Engine) -> Result<(), String> {
+        while let Ok(message) = self.commands.borrow().try_recv() {
+            match message {
+                Message::Request { operation, reply } => {
+                    let _ = reply.send(dispatch(self, engine, operation));
+                }
+                Message::Domain(request) => self.reply_domain(request),
+                Message::DomainNotice(notice) => {
+                    self.domain
+                        .borrow_mut()
+                        .as_mut()
+                        .ok_or("device domain is missing")?
+                        .notice(notice)?;
+                }
+                Message::SetRunWakeup(wakeup) => *self.wakeup.borrow_mut() = Some(wakeup),
+                Message::ReleaseSnapshot(token) => {
+                    self.snapshots.borrow_mut().remove(&token);
+                }
+                Message::Shutdown => {
+                    self.shutdown.set(true);
+                    self.pause_requested.store(1, Ordering::Release);
+                    break;
+                }
+                _ => return Err("unexpected command during a device-domain turn".into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn run_domain_batch(
+        &self,
+        engine: &Engine,
+        request: Run,
+    ) -> Result<(Exit, u64), ExecutionError> {
+        let cpu = engine.cpu();
+        let limit = request
+            .instructions
+            .ok_or("device-domain run requires an instruction limit")? as u64;
+        let mut entered = 0;
+        let mut redirects = 0;
+        let mut result = Exit::Stopped;
+        let wait = self
+            .domain_anchor
+            .get()
+            .map_or(DomainWait::Yield, |anchor| anchor.wait);
+        let mut asleep = matches!(wait, DomainWait::Advance { asleep: true });
+        while entered + self.domain_idle.get() < limit
+            && self.pause_requested.load(Ordering::Acquire) == 0
+        {
+            let remaining = limit - entered - self.domain_idle.get();
+            let at = self.domain_time(entered);
+            if asleep {
+                self.service_between_domain_batches(engine)?;
+                let wake = self.domain.borrow_mut().as_mut().unwrap().check_wait(at)?;
+                match wake {
+                    DomainWake::Ready => asleep = false,
+                    DomainWake::Deadline(Some(deadline)) => {
+                        let idle = at.ratio.budget(at.now, at.phase, deadline)?;
+                        if idle > remaining {
+                            break;
+                        }
+                        if idle == 0 {
+                            return Err(
+                                "waiting device domain reported a deadline that did not advance"
+                                    .into(),
+                            );
+                        }
+                        self.domain_idle.set(self.domain_idle.get() + idle);
+                        continue;
+                    }
+                    DomainWake::Deadline(None) | DomainWake::Publish => break,
+                }
+            }
+            let (begin, budget) = self
+                .domain
+                .borrow_mut()
+                .as_mut()
+                .unwrap()
+                .prepare_batch(cpu, at, remaining)?;
+            if budget == 0 {
+                break;
+            }
+            self.domain_entries.set(entered);
+            let exit = cpu.run_mprofile_batch(
+                Run {
+                    begin,
+                    instructions: Some(budget as usize),
+                    ..request
+                },
+                &mut |observation| {
+                    if self.pause_requested.load(Ordering::Acquire) != 0 {
+                        return Ok(MProfileAction::Stop);
+                    }
+                    let at = self.domain_time(self.progress(engine).unwrap_or(entered));
+                    self.domain
+                        .borrow_mut()
+                        .as_mut()
+                        .unwrap()
+                        .observe(cpu, at, observation)
+                        .map_err(Into::into)
+                },
+            )?;
+            let progress = engine
+                .progress()
+                .ok_or("device-domain run did not report entries")?;
+            entered += progress;
+            let exit = self
+                .domain
+                .borrow_mut()
+                .as_mut()
+                .unwrap()
+                .finish_batch(cpu, exit)?;
+            self.service_between_domain_batches(engine)?;
+            if self.callback_error.borrow().is_some() {
+                result = exit;
+                break;
+            }
+            if matches!(wait, DomainWait::Advance { .. })
+                && matches!(exit, Exit::Hint(Hint::WaitForInterrupt))
+            {
+                asleep = true;
+                redirects = 0;
+                continue;
+            }
+            if !matches!(exit, Exit::Stopped) {
+                result = exit;
+                break;
+            }
+            redirects = if progress == 0 { redirects + 1 } else { 0 };
+            if redirects == 16 {
+                break;
+            }
+        }
+        if entered + self.domain_idle.get() != 0 && self.callback_error.borrow().is_none() {
+            self.domain
+                .borrow_mut()
+                .as_mut()
+                .unwrap()
+                .advance(self.domain_time(entered))?;
+        }
+        if asleep {
+            result = Exit::Hint(Hint::WaitForInterrupt);
+        }
+        Ok((result, entered))
+    }
+
+    /// Serve one access that the domain owns on this thread.
+    ///
+    /// Returns None for every access another bus owns, which keeps crossing to
+    /// the owner.
+    fn serve_domain(&self, callback: usize, call: &CallbackCall) -> Option<CallbackResult> {
+        let (offset, size, value) = match *call {
+            CallbackCall::MmioRead { offset, size } => (offset, size, None),
+            CallbackCall::MmioWrite {
+                offset,
+                size,
+                value,
+            } => (offset, size, Some(value)),
+            _ => return None,
+        };
+        let physical = *self.domain_pages.borrow().get(&callback)?;
+        let size = u8::try_from(size).ok()?;
+        let address = physical.checked_add(offset)?;
+        let engine = unsafe { self.core.get().as_ref() }?;
+        let mut domain = self.domain.borrow_mut();
+        let service = domain.as_mut()?;
+        if !service.owns(address, size) {
+            return None;
+        }
+        let at = self.domain_time(self.progress(engine).unwrap_or(0));
+        let published = self.domain_anchor.get().is_some_and(|a| a.published);
+        let result = service.access(
+            engine.cpu(),
+            fujimod_emulator_cpu::domain::DomainAccess {
+                at,
+                core: self.domain_core.get(),
+                pc: read_scalar(engine.cpu(), Register::Pc).unwrap_or(0),
+                address,
+                size,
+                value,
+                published,
+            },
+        );
+        Some(match result {
+            Ok(word) => {
+                if value.is_some() {
+                    CallbackResult::Unit
+                } else {
+                    CallbackResult::U64(word)
+                }
+            }
+            Err(error) => {
+                *self.callback_error.borrow_mut() = Some(error);
+                engine.cpu().stop().ok();
+                CallbackResult::Error
+            }
+        })
+    }
+
     fn notify_wakeup(&self) {
         if let Some(wakeup) = self.wakeup.borrow().as_ref() {
             wakeup.notify();
+        }
+    }
+
+    fn receive_command(&self) -> Result<Message, mpsc::RecvError> {
+        let commands = self.commands.borrow();
+        if self.domain.borrow().is_some() {
+            handoff_recv(&commands)
+        } else {
+            commands.recv()
         }
     }
     fn callback_context(&self, callback: usize) -> *mut std::ffi::c_void {
@@ -822,11 +1300,62 @@ impl WorkerLoop {
                 Box::new(CallbackContext {
                     loop_state: self,
                     callback,
+                    shared_mmio: None,
                 })
             })
             .as_mut() as *mut CallbackContext as *mut std::ffi::c_void
     }
+    fn shared_mmio_access(
+        &self,
+        shared: &dyn SharedMmio,
+        offset: u64,
+        size: u32,
+        value: Option<u64>,
+    ) -> Option<u64> {
+        let engine = unsafe { self.core.get().as_ref()? };
+        let clock = self.clock.get()?;
+        let access = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let tick = clock.after(engine.progress().unwrap_or(0))?.now;
+            Ok::<_, String>(shared.access_on(engine.cpu(), tick, offset, size, value))
+        }));
+        let error = match access {
+            Ok(Ok(Some(Ok(result)))) => return Some(result),
+            Ok(Ok(None)) => return None,
+            Ok(Ok(Some(Err(error)))) | Ok(Err(error)) => error,
+            Err(_) => "worker-side MMIO panicked".into(),
+        };
+        *self.callback_error.borrow_mut() = Some(error);
+        engine.cpu().stop().ok();
+        Some(0)
+    }
+
     fn wait_callback(&self, callback: usize, call: CallbackCall) -> CallbackResult {
+        if self.local_store_observer.get()
+            && let CallbackCall::Memory {
+                access: Access::Write,
+                address,
+                size,
+                ..
+            } = call
+            && let Some(service) = self.domain.borrow_mut().as_mut()
+        {
+            if let Err(error) = usize::try_from(size)
+                .map_err(|_| "invalid memory-store width".into())
+                .and_then(|size| service.note_store(address, size))
+            {
+                *self.callback_error.borrow_mut() = Some(error);
+                if let Some(engine) = unsafe { self.core.get().as_ref() } {
+                    let _ = engine.cpu().stop();
+                }
+                return CallbackResult::Error;
+            }
+            return CallbackResult::Unit;
+        }
+        // A device domain on this thread owns its windows here; its accesses
+        // never cross to the owner.
+        if let Some(result) = self.serve_domain(callback, &call) {
+            return result;
+        }
         let Some(engine) = (unsafe { self.core.get().as_ref() }) else {
             return CallbackResult::Error;
         };
@@ -836,7 +1365,7 @@ impl WorkerLoop {
             cpu.stop().ok();
             return CallbackResult::Error;
         }
-        let progress = engine.progress();
+        let progress = self.progress(engine);
         let pc = read_scalar(cpu, Register::Pc);
         let pstate = read_scalar(cpu, Register::Pstate);
         let is_synchronization = matches!(call, CallbackCall::Synchronization);
@@ -874,8 +1403,10 @@ impl WorkerLoop {
                 callback,
                 call,
                 progress,
+                idle: self.domain_idle.get(),
                 pc,
                 pstate,
+                domain: self.domain_report(),
             })
             .is_err()
         {
@@ -883,7 +1414,7 @@ impl WorkerLoop {
         }
         self.notify_wakeup();
         loop {
-            let message = match self.commands.borrow_mut().recv() {
+            let message = match self.receive_command() {
                 Ok(message) => message,
                 Err(_) => return CallbackResult::Error,
             };
@@ -892,10 +1423,18 @@ impl WorkerLoop {
                     id: response_id,
                     result,
                     tighten,
+                    domain,
                     applied,
                 } if response_id == id => {
+                    if domain.is_some() {
+                        self.domain_anchor.set(domain);
+                    }
                     let apply = if !matches!(result, CallbackResult::Error) {
-                        tighten.map_or(Ok(()), |total| cpu.tighten_instruction_limit(total))
+                        tighten.map_or(Ok(()), |total| {
+                            cpu.tighten_instruction_limit(
+                                total.saturating_sub(self.domain_entries.get()),
+                            )
+                        })
                     } else {
                         Ok(())
                     };
@@ -918,6 +1457,22 @@ impl WorkerLoop {
                     let result = dispatch(self, engine, operation);
                     let _ = reply.send(result);
                 }
+                Message::Domain(request) => self.reply_domain(request),
+                Message::DomainNotice(notice) => {
+                    if let Some(service) = self.domain.borrow_mut().as_mut() {
+                        let _ = service.notice(notice);
+                    }
+                }
+                Message::AdoptDomain {
+                    service,
+                    windows,
+                    core,
+                    anchor,
+                    reply,
+                } => {
+                    let result = self.adopt_domain(service, windows, core, anchor);
+                    let _ = reply.send(result);
+                }
                 Message::ReleaseSnapshot(token) => {
                     self.snapshots.borrow_mut().remove(&token);
                 }
@@ -931,8 +1486,11 @@ impl WorkerLoop {
                             "nested Unicorn worker execution is refused".into(),
                         )),
                         progress: engine.progress(),
+                        idle: 0,
                         pc: read_scalar(cpu, Register::Pc),
                         pstate: read_scalar(cpu, Register::Pstate),
+                        domain: self.domain_report(),
+                        scr_el3: None,
                     });
                     self.notify_wakeup();
                 }
@@ -957,6 +1515,12 @@ unsafe fn callback_loop(data: *mut std::ffi::c_void) -> &'static WorkerLoop {
 }
 unsafe fn mmio_read(offset: u64, size: u32, data: *mut std::ffi::c_void) -> u64 {
     let context = unsafe { callback_context(data) };
+    let worker = unsafe { callback_loop(data) };
+    if let Some(shared) = &context.shared_mmio
+        && let Some(value) = worker.shared_mmio_access(&**shared, offset, size, None)
+    {
+        return value;
+    }
     match unsafe {
         callback_loop(data).wait_callback(context.callback, CallbackCall::MmioRead { offset, size })
     } {
@@ -966,6 +1530,14 @@ unsafe fn mmio_read(offset: u64, size: u32, data: *mut std::ffi::c_void) -> u64 
 }
 unsafe fn mmio_write(offset: u64, size: u32, value: u64, data: *mut std::ffi::c_void) {
     let context = unsafe { callback_context(data) };
+    let worker = unsafe { callback_loop(data) };
+    if let Some(shared) = &context.shared_mmio
+        && worker
+            .shared_mmio_access(&**shared, offset, size, Some(value))
+            .is_some()
+    {
+        return;
+    }
     unsafe {
         callback_loop(data).wait_callback(
             context.callback,
@@ -1081,10 +1653,19 @@ fn serve(
     events: Sender<Event>,
     ready: Sender<Result<Ready, String>>,
 ) {
+    let (domain_responses, domain_response) = mpsc::sync_channel(1);
+    let windowed_aprofile = matches!(
+        &config,
+        EngineConfig::Aprofile {
+            window: Some(_),
+            ..
+        } | EngineConfig::ExternalAprofile { .. }
+    );
     let mut context = Box::new(WorkerLoop {
         commands: RefCell::new(commands),
         events: events.clone(),
         core: Cell::new(std::ptr::null()),
+        clock: Cell::new(None),
         pause_requested: Arc::new(AtomicU32::new(0)),
         translation_callback: Cell::new(None),
         virtual_hooks: RefCell::default(),
@@ -1096,21 +1677,39 @@ fn serve(
         wakeup: RefCell::new(None),
         shutdown: Cell::new(false),
         code_store: RefCell::new(None),
+        domain: RefCell::new(None),
+        domain_responses,
+        callback_addresses: RefCell::new(BTreeMap::new()),
+        domain_pages: RefCell::new(BTreeMap::new()),
+        domain_core: Cell::new(usize::MAX),
+        domain_anchor: Cell::new(None),
+        domain_entries: Cell::new(0),
+        domain_idle: Cell::new(0),
+        local_store_observer: Cell::new(false),
     });
     let engine = (|| -> Result<Engine, String> {
         let config = match config {
+            EngineConfig::ExternalAprofile { create, pins } => {
+                let cpu = create(pins, context.pause_requested.clone())?;
+                if cpu.model() != Model::ArmV8A {
+                    return Err("A-profile worker requires an A64 backend".into());
+                }
+                return Ok(Engine::External(cpu));
+            }
             EngineConfig::MprofileBackend(create) => {
                 let cpu = create()?;
                 if cpu.model() != Model::CortexM4 {
                     return Err("M-profile worker requires a Cortex-M4 backend".into());
                 }
-                return Ok(Engine::MprofileBackend(cpu));
+                return Ok(Engine::External(cpu));
             }
             other => other,
         };
         let raw = Library::linked()?.open(model, cache_bytes)?;
         Ok(match config {
-            EngineConfig::MprofileBackend(_) => unreachable!(),
+            EngineConfig::MprofileBackend(_) | EngineConfig::ExternalAprofile { .. } => {
+                unreachable!()
+            }
             #[cfg(test)]
             EngineConfig::Armv7a => Engine::Raw(Box::new(raw)),
             EngineConfig::Rprofile(options) => Engine::Rprofile(core::Core::new_parallel_worker(
@@ -1120,11 +1719,28 @@ fn serve(
                     memory: memory.processor(),
                 },
             )?),
-            EngineConfig::Aprofile => Engine::Aprofile(aprofile::Core::new_parallel_worker(
-                raw,
-                memory.processor(),
-                context.pause_requested.clone(),
-            )?),
+            EngineConfig::Aprofile {
+                board_exclusives,
+                window,
+            } => {
+                let (raw, pins) = if let Some((tracker, pins)) = window {
+                    (raw.with_parallel_code_tracker(tracker)?, Some(pins))
+                } else {
+                    (raw, None)
+                };
+                let concurrent = pins.is_some();
+                let cpu = aprofile::Core::new_parallel_worker(
+                    raw,
+                    memory.processor(),
+                    context.pause_requested.clone(),
+                    pins,
+                )?;
+                Engine::Aprofile(if board_exclusives {
+                    cpu.with_board_exclusives(concurrent)?
+                } else {
+                    cpu
+                })
+            }
             EngineConfig::Mprofile { owner_accounting } => {
                 let mut record = raw
                     .accounting()
@@ -1161,6 +1777,11 @@ fn serve(
     let cpu = engine.cpu();
     if ready
         .send(Ok(Ready {
+            domain_response,
+            reports_worker_writes: cpu.reports_exclusive_writes(),
+            instruction_grants: cpu.supports_instruction_grants(),
+            instruction_grant_hint: cpu.instruction_grant_hint(),
+            run_exit: cpu.run_exit_signal(),
             identity: cpu.identity(),
             features: cpu.features(),
             pause_requested: context.pause_requested.clone(),
@@ -1171,10 +1792,17 @@ fn serve(
     {
         return;
     }
+    let mut after_window = false;
     loop {
-        let message = match context.commands.borrow_mut().recv() {
-            Ok(message) => message,
-            Err(_) => break,
+        let Some(message) = (if context.domain.borrow().is_some() {
+            context.receive_command().ok()
+        } else {
+            receive_command(
+                &context.commands.borrow(),
+                std::mem::take(&mut after_window),
+            )
+        }) else {
+            break;
         };
         match message {
             Message::Request { operation, reply } => {
@@ -1183,34 +1811,83 @@ fn serve(
             Message::Run {
                 id,
                 request,
-                mprofile_batch,
+                mode,
+                clock,
+                domain_anchor,
             } => {
+                after_window = clock.is_some()
+                    && (windowed_aprofile || matches!(mode, RunMode::MProfileLocal(_)));
+                context.domain_anchor.set(domain_anchor);
+                context.domain_entries.set(0);
+                context.domain_idle.set(0);
+                context.clock.set(None);
                 context.callback_error.borrow_mut().take();
-                let mut result = if mprofile_batch {
-                    cpu.run_mprofile_batch(request, &mut |observation| {
-                        if context.pause_requested.load(Ordering::Acquire) != 0 {
-                            return Ok(MProfileAction::Stop);
+                let mut local_progress = None;
+                let prepare_clock = clock.map_or(Ok(()), |clock| {
+                    cpu.set_guest_clock(clock)?;
+                    context.clock.set(Some(clock));
+                    Ok(())
+                });
+                let mut result = prepare_clock
+                    .map_err(ExecutionError::Backend)
+                    .and_then(|()| match mode {
+                        RunMode::MProfileOwner => {
+                            cpu.run_mprofile_batch(request, &mut |observation| {
+                                if context.pause_requested.load(Ordering::Acquire) != 0 {
+                                    return Ok(MProfileAction::Stop);
+                                }
+                                match context.wait_callback(0, CallbackCall::MProfile(observation))
+                                {
+                                    CallbackResult::MProfile(action) => action,
+                                    _ => Err("M-profile worker observer disconnected".into()),
+                                }
+                            })
                         }
-                        match context.wait_callback(0, CallbackCall::MProfile(observation)) {
-                            CallbackResult::MProfile(action) => action,
-                            _ => Err("M-profile worker observer disconnected".into()),
+                        RunMode::MProfileLocal(controller) => controller.run(cpu, request, &|| {
+                            context.pause_requested.load(Ordering::Acquire) != 0
+                        }),
+                        RunMode::Bounded(turn) => match &engine {
+                            Engine::Aprofile(cpu) => cpu.run_turn(request, turn),
+                            Engine::External(cpu) => cpu.run_with_turn(request, turn),
+                            _ => Err("bounded execution requires A-profile".into()),
+                        },
+                        RunMode::Plain if context.domain.borrow().is_some() => context
+                            .run_domain_batch(&engine, request)
+                            .map(|(exit, progress)| {
+                                local_progress = Some(progress);
+                                exit
+                            }),
+                        RunMode::Coordinated(start) => {
+                            start.arrive();
+                            if start.closed()
+                                || context.pause_requested.load(Ordering::Acquire) != 0
+                            {
+                                local_progress = Some(0);
+                                Ok(Exit::Stopped)
+                            } else {
+                                engine.run(request)
+                            }
                         }
-                    })
-                } else {
-                    engine.run(request)
-                };
+                        RunMode::Plain => engine.run(request),
+                    });
                 if let Some(error) = context.callback_error.borrow_mut().take() {
                     result = Err(ExecutionError::Backend(error));
                 }
-                let progress = engine.progress();
+                let progress = local_progress.or_else(|| context.progress(&engine));
                 let pc = read_scalar(cpu, Register::Pc);
                 let pstate = read_scalar(cpu, Register::Pstate);
+                let scr_el3 = windowed_aprofile
+                    .then(|| read_scalar(cpu, SCR_EL3))
+                    .flatten();
                 let _ = events.send(Event::RunComplete {
                     id,
                     result,
                     progress,
+                    idle: context.domain_idle.get(),
                     pc,
                     pstate,
+                    domain: context.domain_report(),
+                    scr_el3,
                 });
                 context.notify_wakeup();
                 if context.shutdown.get() {
@@ -1219,6 +1896,22 @@ fn serve(
             }
             Message::ReleaseSnapshot(token) => {
                 context.snapshots.borrow_mut().remove(&token);
+            }
+            Message::AdoptDomain {
+                service,
+                windows,
+                core,
+                anchor,
+                reply,
+            } => {
+                let result = context.adopt_domain(service, windows, core, anchor);
+                let _ = reply.send(result);
+            }
+            Message::Domain(request) => context.reply_domain(request),
+            Message::DomainNotice(notice) => {
+                if let Some(service) = context.domain.borrow_mut().as_mut() {
+                    let _ = service.notice(notice);
+                }
             }
             Message::SetRunWakeup(wakeup) => {
                 *context.wakeup.borrow_mut() = Some(wakeup);
@@ -1258,6 +1951,19 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
         ),
         Operation::SetGuestClock(clock) => {
             cpu.set_guest_clock(clock)?;
+            context.clock.set(Some(clock));
+            Value::Unit
+        }
+        Operation::SetFastCounters(counters) => {
+            cpu.set_fast_counters(counters)?;
+            Value::Unit
+        }
+        Operation::SetInterruptRegisterPort(port) => {
+            cpu.set_interrupt_register_port(port)?;
+            Value::Unit
+        }
+        Operation::SetWindowEvents(events, core) => {
+            cpu.set_window_events(events, core)?;
             Value::Unit
         }
         Operation::ReadRegister(register, bytes) => {
@@ -1340,8 +2046,14 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             cpu.map_zeroed(address, bytes, permissions)?;
             Value::Unit
         }
-        Operation::MapMmio(address, bytes, callback, fast_reads) => {
+        Operation::MapMmio(address, bytes, callback, fast_reads, shared_mmio) => {
+            context
+                .callback_addresses
+                .borrow_mut()
+                .insert(callback, (address, bytes as u64));
             let data = context.callback_context(callback);
+            // The mapping owns this distinct callback context until unmap.
+            unsafe { (*data.cast::<CallbackContext>()).shared_mmio = shared_mmio.clone() };
             let callbacks = Mmio {
                 read: mmio_read,
                 write: mmio_write,
@@ -1349,7 +2061,17 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             };
             unsafe {
                 if !fast_reads.is_empty() {
-                    cpu.map_mmio_fast(address, bytes, callbacks, fast_reads)?;
+                    match (engine, shared_mmio) {
+                        (Engine::Aprofile(cpu), Some(shared)) => {
+                            cpu.map_window_mmio(address, bytes, callbacks, fast_reads, shared)?;
+                        }
+                        (Engine::External(cpu), Some(shared))
+                            if cpu.supports_isolated_clocked_polls() =>
+                        {
+                            cpu.map_mmio_shared(address, bytes, callbacks, fast_reads, shared)?;
+                        }
+                        _ => cpu.map_mmio_fast(address, bytes, callbacks, fast_reads)?,
+                    }
                 } else {
                     cpu.map_mmio(address, bytes, callbacks)?;
                 }
@@ -1376,8 +2098,11 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             cpu.tighten_instruction_limit(total)?;
             Value::Unit
         }
-        Operation::Progress => Value::OptionalU64(engine.progress()),
+        Operation::Progress => Value::OptionalU64(context.progress(engine)),
         Operation::Stop => {
+            if context.domain.borrow().is_some() {
+                context.pause_requested.store(1, Ordering::Release);
+            }
             cpu.stop()?;
             Value::Unit
         }
@@ -1584,12 +2309,25 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             Value::Unit
         }
         Operation::ExitCounters => Value::Counters(cpu.exit_counters()?.into_iter().collect()),
-        Operation::GateStoreHooks(domain) => Value::U64(cpu.gate_store_hooks(domain)?.into()),
+        Operation::GateStoreHooks(domain) => {
+            let local = domain.is_some() && context.domain.borrow().is_some();
+            let gated = cpu.gate_store_hooks(domain)?;
+            context.local_store_observer.set(local && gated);
+            Value::U64(gated.into())
+        }
     };
     Ok(result)
 }
 
 impl CpuWorker {
+    fn receive_reply<T>(&self, response: &Receiver<T>) -> Result<T, mpsc::RecvError> {
+        if self.domain_adopted.get() {
+            handoff_recv(response)
+        } else {
+            response.recv()
+        }
+    }
+
     fn accounting_accessible(&self) -> bool {
         !self.running.get()
             || self.callback_depth.get() != 0
@@ -1607,8 +2345,7 @@ impl CpuWorker {
             let count = &self.rpc_counts[counter as usize];
             count.set(count.get().saturating_add(1));
         }
-        response
-            .recv()
+        self.receive_reply(&response)
             .map_err(|_| "Unicorn CPU worker reply disconnected")?
     }
     fn unit(&self, operation: Operation) -> Result<(), String> {
@@ -1622,6 +2359,24 @@ impl CpuWorker {
         self.next_callback
             .set(id.checked_add(1).ok_or("callback identity overflow")?);
         Ok(id)
+    }
+
+    /// Merge a domain report the worker sent with a run event.
+    fn record_domain(&self, report: DomainReport) {
+        if !self.domain_adopted.get() {
+            return;
+        }
+        let mut slot = self.domain_report.borrow_mut();
+        match slot.as_mut() {
+            Some(accumulated) => {
+                accumulated.effects.extend(report.effects);
+                accumulated.wakes.extend(report.wakes);
+                accumulated.written.extend(report.written);
+                accumulated.next_event = report.next_event;
+                accumulated.now = report.now;
+            }
+            None => *slot = Some(report),
+        }
     }
     fn service_callback(&self, callback: usize, call: CallbackCall) -> CallbackResult {
         if let CallbackCall::MProfile(observation) = call {
@@ -1757,9 +2512,17 @@ impl CpuWorker {
         result.unwrap_or(CallbackResult::Error)
     }
 
+    fn request_worker_pause(&self) {
+        self.pause_requested.store(1, Ordering::Release);
+        if let Some(exit) = &self.run_exit {
+            exit.request();
+        }
+    }
+
     fn start(
         &self,
         request: Run,
+        mode: RunMode,
         observer: Option<MProfileBatchCallback>,
     ) -> Result<RunToken, ExecutionError> {
         if self.running.get() {
@@ -1772,9 +2535,13 @@ impl CpuWorker {
         let run = RunToken::new(self.identity, id);
         self.pause_requested.store(0, Ordering::Release);
         self.stopped_progress.set(None);
+        self.stopped_idle.set(0);
         self.stopped_pc.set(None);
         self.stopped_pstate.set(None);
-        self.loop_window.set(None);
+        self.stopped_scr_el3.set(None);
+        if !self.external_mprofile {
+            self.loop_window.set(None);
+        }
         self.pending_callback.borrow_mut().take();
         self.run_result.borrow_mut().take();
         self.mprofile_batch.set(observer);
@@ -1783,7 +2550,12 @@ impl CpuWorker {
             .send(Message::Run {
                 id,
                 request,
-                mprofile_batch: observer.is_some(),
+                mode,
+                clock: self.next_clock.take(),
+                domain_anchor: self.domain_anchor.get().map(|anchor| DomainAnchor {
+                    entries: 0,
+                    ..anchor
+                }),
             })
             .is_err()
         {
@@ -1829,9 +2601,12 @@ impl CpuWorker {
                 callback,
                 call,
                 progress,
+                idle,
                 pc,
                 pstate,
+                domain,
             } => {
+                self.record_domain(domain);
                 if self.pending_callback.borrow().is_some() {
                     return Err(ExecutionError::Backend(
                         "Unicorn worker sent a second callback before the first was serviced"
@@ -1844,6 +2619,7 @@ impl CpuWorker {
                 let count = &self.callback_counts[callback_counter as usize];
                 count.set(count.get().saturating_add(1));
                 self.stopped_progress.set(progress);
+                self.stopped_idle.set(idle);
                 self.stopped_pc.set(pc);
                 self.stopped_pstate.set(pstate);
                 *self.pending_callback.borrow_mut() =
@@ -1854,15 +2630,23 @@ impl CpuWorker {
                 id,
                 result,
                 progress,
+                idle,
                 pc,
                 pstate,
+                domain,
+                scr_el3,
             } if id == run.sequence() => {
+                self.record_domain(domain);
                 self.running.set(false);
                 self.mprofile_batch.set(None);
                 self.stopped_progress.set(progress);
+                self.stopped_idle.set(idle);
                 self.stopped_pc.set(pc);
                 self.stopped_pstate.set(pstate);
-                self.loop_window.set(Some(false));
+                self.stopped_scr_el3.set(scr_el3);
+                if !self.external_mprofile {
+                    self.loop_window.set(Some(false));
+                }
                 *self.run_result.borrow_mut() = Some(result.clone());
                 Ok(RunStatus::Complete(result))
             }
@@ -1885,7 +2669,7 @@ impl CpuWorker {
         }
         loop {
             let event = if wait {
-                self.events.borrow_mut().recv().map_err(|_| {
+                self.receive_reply(&self.events.borrow()).map_err(|_| {
                     ExecutionError::Backend("Unicorn CPU worker disconnected".into())
                 })?
             } else {
@@ -1906,6 +2690,27 @@ impl CpuWorker {
                 status => return Ok(status),
             }
         }
+    }
+}
+
+impl CpuWorker {
+    fn map_worker_mmio(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        fast_reads: Vec<FastMmioRead>,
+        shared: Option<Arc<dyn SharedMmio>>,
+    ) -> Result<(), String> {
+        let id = self.next_callback()?;
+        self.callbacks
+            .borrow_mut()
+            .insert(id, CallbackEntry::Mmio(callbacks));
+        if let Err(error) = self.unit(Operation::MapMmio(address, bytes, id, fast_reads, shared)) {
+            self.callbacks.borrow_mut().remove(&id);
+            return Err(error);
+        }
+        Ok(())
     }
 }
 
@@ -1970,13 +2775,33 @@ impl Cpu for CpuWorker {
         }
     }
     fn exclusive_domain(&self) -> Option<exclusive::Shared> {
-        (self.model == Model::CortexR5F).then(|| self.memory.exclusive_domain())
+        (self.model == Model::CortexR5F || self.board_exclusives)
+            .then(|| self.memory.exclusive_domain())
+    }
+    fn reports_exclusive_writes(&self) -> bool {
+        self.model == Model::CortexR5F
+            || self.pending_interrupts.is_some()
+            || self.reports_worker_writes
     }
     fn gate_store_hooks(&self, domain: Option<exclusive::Shared>) -> Result<bool, String> {
-        match self.rpc(Operation::GateStoreHooks(domain))? {
-            Value::U64(gated) => Ok(gated != 0),
-            _ => Err("Unicorn CPU worker returned an unexpected store-hook gate".into()),
+        if let Some((known, active)) = self.external_store_gate.borrow().as_ref() {
+            let same = match (known, &domain) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                return Ok(*active);
+            }
         }
+        let Value::U64(gated) = self.rpc(Operation::GateStoreHooks(domain.clone()))? else {
+            return Err("Unicorn CPU worker returned an unexpected store-hook gate".into());
+        };
+        let active = gated != 0;
+        if self.external_mprofile {
+            *self.external_store_gate.borrow_mut() = Some((domain, active));
+        }
+        Ok(active)
     }
     fn model(&self) -> Model {
         self.model
@@ -1985,9 +2810,96 @@ impl Cpu for CpuWorker {
         self.features
     }
     fn set_guest_clock(&self, clock: Clock) -> Result<(), String> {
+        if (self.pending_interrupts.is_some()
+            || self.external_mprofile && self.features.guest_clock)
+            && !self.running.get()
+        {
+            clock.after(0)?;
+            self.next_clock.set(Some(clock));
+            return Ok(());
+        }
         self.unit(Operation::SetGuestClock(clock))
     }
+    fn set_domain_anchor(&self, anchor: Option<DomainAnchor>) {
+        self.domain_anchor.set(anchor);
+    }
+    fn owns_domain_thread(&self) -> bool {
+        self.external_mprofile
+    }
+    fn adopt_domain(
+        &self,
+        service: Box<dyn DomainService>,
+        windows: Vec<DomainWindow>,
+        core: usize,
+    ) -> Result<(), String> {
+        if self.running.get() {
+            return Err("device domain requires a stopped processor".into());
+        }
+        let (reply, response) = mpsc::channel();
+        self.commands
+            .send(Message::AdoptDomain {
+                service,
+                windows,
+                core,
+                anchor: self.domain_anchor.get(),
+                reply,
+            })
+            .map_err(|_| "Unicorn CPU worker disconnected")?;
+        response
+            .recv()
+            .map_err(|_| "Unicorn CPU worker reply disconnected")??;
+        self.domain_adopted.set(true);
+        Ok(())
+    }
+    fn take_domain_report(&self) -> Option<DomainReport> {
+        self.domain_report.borrow_mut().take()
+    }
+    fn domain_request(&self, request: Box<dyn Any + Send>) -> Result<Box<dyn Any + Send>, String> {
+        // The board owns the proxy and waits for this reply before issuing
+        // another request. Reuse the same slot for every domain exchange.
+        self.commands
+            .send(Message::Domain(request))
+            .map_err(|_| "Unicorn CPU worker disconnected")?;
+        let (result, report) = self
+            .receive_reply(&self.domain_response)
+            .map_err(|_| "Unicorn CPU worker reply disconnected")?;
+        self.record_domain(report);
+        result
+    }
+    fn domain_notice(&self, notice: Box<dyn Any + Send>) -> Result<(), String> {
+        self.commands
+            .send(Message::DomainNotice(notice))
+            .map_err(|_| "Unicorn CPU worker disconnected".into())
+    }
+    fn set_fast_counters(&self, counters: Option<FastCounters>) -> Result<(), String> {
+        if self.pending_interrupts.is_some() {
+            self.unit(Operation::SetFastCounters(counters))?;
+        }
+        Ok(())
+    }
+    fn set_interrupt_register_port(
+        &self,
+        port: Arc<dyn InterruptRegisterPort>,
+    ) -> Result<(), String> {
+        self.unit(Operation::SetInterruptRegisterPort(port))
+    }
+    fn set_window_events(
+        &self,
+        events: Arc<events::WindowEvents>,
+        core: usize,
+    ) -> Result<(), String> {
+        self.unit(Operation::SetWindowEvents(events, core))
+    }
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String> {
+        let cache_scr =
+            register == SCR_EL3 && self.pending_interrupts.is_some() && !self.running.get();
+        if cache_scr
+            && out.len() >= 8
+            && let Some(scr) = self.stopped_scr_el3.get()
+        {
+            out[..8].copy_from_slice(&scr.to_le_bytes());
+            return Ok(8);
+        }
         let pc_width = if self.model == Model::ArmV8A { 8 } else { 4 };
         if matches!(register, Register::Pc | arm::PC)
             && out.len() >= pc_width
@@ -2014,6 +2926,9 @@ impl Cpu for CpuWorker {
                 if bytes.len() > out.len() {
                     return Err("worker register width exceeds output buffer".into());
                 }
+                if cache_scr && let Ok(bytes) = bytes.as_slice().try_into() {
+                    self.stopped_scr_el3.set(Some(u64::from_le_bytes(bytes)));
+                }
                 out[..bytes.len()].copy_from_slice(&bytes);
                 Ok(bytes.len())
             }
@@ -2021,6 +2936,9 @@ impl Cpu for CpuWorker {
         }
     }
     fn write_register(&self, register: Register, bytes: &[u8]) -> Result<(), String> {
+        if register == SCR_EL3 {
+            self.stopped_scr_el3.set(None);
+        }
         if matches!(register, Register::Pc | arm::PC) {
             self.stopped_pc.set(None);
             self.stopped_pstate.set(None);
@@ -2136,15 +3054,7 @@ impl Cpu for CpuWorker {
         self.unit(Operation::MapZeroed(address, bytes, permissions))
     }
     unsafe fn map_mmio(&self, address: u64, bytes: usize, callbacks: Mmio) -> Result<(), String> {
-        let id = self.next_callback()?;
-        self.callbacks
-            .borrow_mut()
-            .insert(id, CallbackEntry::Mmio(callbacks));
-        if let Err(error) = self.unit(Operation::MapMmio(address, bytes, id, Vec::new())) {
-            self.callbacks.borrow_mut().remove(&id);
-            return Err(error);
-        }
-        Ok(())
+        self.map_worker_mmio(address, bytes, callbacks, Vec::new(), None)
     }
     unsafe fn map_mmio_fast(
         &self,
@@ -2153,15 +3063,17 @@ impl Cpu for CpuWorker {
         callbacks: Mmio,
         fast_reads: Vec<FastMmioRead>,
     ) -> Result<(), String> {
-        let id = self.next_callback()?;
-        self.callbacks
-            .borrow_mut()
-            .insert(id, CallbackEntry::Mmio(callbacks));
-        if let Err(error) = self.unit(Operation::MapMmio(address, bytes, id, fast_reads)) {
-            self.callbacks.borrow_mut().remove(&id);
-            return Err(error);
-        }
-        Ok(())
+        self.map_worker_mmio(address, bytes, callbacks, fast_reads, None)
+    }
+    unsafe fn map_mmio_shared(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        fast_reads: Vec<FastMmioRead>,
+        shared: Arc<dyn SharedMmio>,
+    ) -> Result<(), String> {
+        self.map_worker_mmio(address, bytes, callbacks, fast_reads, Some(shared))
     }
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String> {
         self.unit(Operation::Unmap(address, bytes))
@@ -2176,7 +3088,45 @@ impl Cpu for CpuWorker {
         self.unit(Operation::RevalidateCode)
     }
     fn start_run(&self, request: Run) -> Result<RunToken, ExecutionError> {
-        self.start(request, None)
+        self.start(request, RunMode::Plain, None)
+    }
+    fn try_start_window_run(
+        &self,
+        request: Run,
+        start: Option<Arc<RunStart>>,
+    ) -> Result<Option<RunToken>, ExecutionError> {
+        let mode = if self.external_aprofile {
+            start.map_or(RunMode::Plain, RunMode::Coordinated)
+        } else {
+            RunMode::Plain
+        };
+        self.start(request, mode, None).map(Some)
+    }
+    fn supports_instruction_grants(&self) -> bool {
+        if self.external_aprofile {
+            self.external_instruction_grants
+        } else {
+            self.pending_interrupts.is_some()
+        }
+    }
+    fn instruction_grant_hint(&self) -> Option<NonZeroU64> {
+        self.instruction_grant_hint
+    }
+    fn start_turn(&self, request: Run, turn: RunTurn) -> Result<RunToken, ExecutionError> {
+        if !self.supports_instruction_grants() {
+            return Err("instruction credit requires a counted AArch64 worker".into());
+        }
+        self.start(request, RunMode::Bounded(turn), None)
+    }
+    fn start_local_mprofile(
+        &self,
+        request: Run,
+        controller: Arc<dyn LocalMProfile>,
+    ) -> Result<RunToken, ExecutionError> {
+        if !self.external_mprofile {
+            return Err("worker does not support M-profile batches".into());
+        }
+        self.start(request, RunMode::MProfileLocal(controller), None)
     }
     unsafe fn start_mprofile_batch(
         &self,
@@ -2186,7 +3136,7 @@ impl Cpu for CpuWorker {
         if !self.external_mprofile {
             return Err("worker does not support M-profile batches".into());
         }
-        self.start(request, Some(callback))
+        self.start(request, RunMode::MProfileOwner, Some(callback))
     }
     fn run_mprofile_batch(
         &self,
@@ -2217,11 +3167,11 @@ impl Cpu for CpuWorker {
     fn request_pause(&self, run: RunToken) -> Result<(), ExecutionError> {
         self.validate_run(run)?;
         if self.running.get() {
-            self.pause_requested.store(1, Ordering::Release);
+            self.request_worker_pause();
             // The accounting flag is only sampled by the hook and at a block
             // entry. A core looping through translated blocks notices the
             // engine's own wakeup instead, which every block entry tests.
-            if !self.external_mprofile {
+            if !self.external_mprofile && !self.external_aprofile {
                 Library::request_pause(self.identity).map_err(ExecutionError::Backend)?;
             }
         }
@@ -2257,7 +3207,7 @@ impl Cpu for CpuWorker {
         // admitted entry. After that entry, return the processor to the
         // cohort before it runs ahead of a peer waiting at a callback.
         if yields_after_entry && !self.retried_block.get() {
-            self.pause_requested.store(1, Ordering::Release);
+            self.request_worker_pause();
         }
         let deferred = self.deferred_instruction_limit.take();
         let tighten = (!matches!(result, CallbackResult::Error))
@@ -2275,6 +3225,7 @@ impl Cpu for CpuWorker {
                 id,
                 result,
                 tighten,
+                domain: self.domain_anchor.get(),
                 applied,
             })
             .is_err()
@@ -2306,7 +3257,7 @@ impl Cpu for CpuWorker {
 
     fn cancel_pending_callback(&self, run: RunToken) -> Result<(), ExecutionError> {
         self.validate_run(run)?;
-        self.pause_requested.store(1, Ordering::Release);
+        self.request_worker_pause();
         let Some((id, _, _, _, _, _)) = self.pending_callback.borrow_mut().take() else {
             return Ok(());
         };
@@ -2316,6 +3267,7 @@ impl Cpu for CpuWorker {
                 id,
                 result: CallbackResult::Error,
                 tighten: None,
+                domain: None,
                 applied: None,
             })
             .is_err()
@@ -2376,6 +3328,9 @@ impl Cpu for CpuWorker {
             _ => None,
         }
     }
+    fn idle_progress(&self) -> u64 {
+        self.stopped_idle.get()
+    }
     fn stop(&self) -> Result<(), String> {
         self.unit(Operation::Stop)
     }
@@ -2388,8 +3343,16 @@ impl Cpu for CpuWorker {
             _ => Err("Unicorn CPU worker returned unexpected identity".into()),
         }
     }
+    fn interrupt_pins(&self) -> Option<Arc<InterruptPins>> {
+        self.pending_interrupts.clone()
+    }
     fn set_interrupt(&self, line: Interrupt, asserted: bool) -> Result<(), String> {
-        self.unit(Operation::SetInterrupt(line, asserted))
+        if let Some(pending) = &self.pending_interrupts {
+            pending.set(line, asserted);
+            Ok(())
+        } else {
+            self.unit(Operation::SetInterrupt(line, asserted))
+        }
     }
     fn snapshot(&self, previous: Option<&dyn Snapshot>) -> Result<Box<dyn Snapshot>, String> {
         let previous = previous
@@ -2426,6 +3389,7 @@ impl Cpu for CpuWorker {
         self.stopped_progress.set(None);
         self.stopped_pc.set(None);
         self.stopped_pstate.set(None);
+        self.stopped_scr_el3.set(None);
         self.loop_window.set(None);
         Ok(())
     }
@@ -2628,7 +3592,7 @@ impl Cpu for CpuWorker {
 
 impl Drop for CpuWorker {
     fn drop(&mut self) {
-        self.pause_requested.store(1, Ordering::Release);
+        self.request_worker_pause();
         let _ = self.commands.send(Message::Shutdown);
         if let Some(worker) = self.worker.get_mut().take() {
             let _ = worker.join();
@@ -2885,6 +3849,740 @@ mod tests {
             .flat_map(|word| word.to_le_bytes())
             .collect::<Vec<_>>();
         cpu.write_memory(address, &bytes).unwrap();
+    }
+
+    #[test]
+    fn mapped_device_runs_on_the_worker_at_its_guest_clock() {
+        struct Device {
+            board_thread: thread::ThreadId,
+            writes: std::sync::Mutex<Vec<(u64, u64)>>,
+        }
+        impl SharedMmio for Device {
+            fn access(
+                &self,
+                tick: u64,
+                offset: u64,
+                size: u32,
+                value: Option<u64>,
+            ) -> Option<Result<u64, String>> {
+                assert_ne!(thread::current().id(), self.board_thread);
+                assert_eq!(size, 4);
+                if offset == 8 {
+                    return None;
+                }
+                if let Some(value) = value {
+                    self.writes.lock().unwrap().push((tick, value));
+                }
+                Some(Ok(0x1234))
+            }
+        }
+        unsafe fn fallback(offset: u64, _: u32, _: *mut c_void) -> u64 {
+            if offset == 8 { 0x5678 } else { 0 }
+        }
+        unsafe fn ignore_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+
+        let cpu = spawn_window_aprofile(
+            1 << 20,
+            SharedMemory::default(),
+            code::CodeTracker::default(),
+        )
+        .unwrap();
+        let device = Arc::new(Device {
+            board_thread: thread::current().id(),
+            writes: std::sync::Mutex::new(Vec::new()),
+        });
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        unsafe {
+            cpu.map_mmio_shared(
+                0x8000,
+                4096,
+                Mmio {
+                    read: fallback,
+                    write: ignore_write,
+                    data: std::ptr::null_mut(),
+                },
+                vec![],
+                device.clone(),
+            )
+            .unwrap();
+        }
+        for (register, value) in [(Register::X(1), 0x8000u64), (Register::X(2), 0x42)] {
+            cpu.write_register(register, &value.to_le_bytes()).unwrap();
+        }
+        // str w2,[x1]; ldr w3,[x1,#4]; ldr w4,[x1,#8]
+        write_words(&cpu, 0x1000, &[0xb900_0022, 0xb940_0423, 0xb940_0824]);
+        cpu.set_guest_clock(Clock {
+            now: 120,
+            phase: 0,
+            ratio: timeline::Ratio::new(1, 1).unwrap(),
+        })
+        .unwrap();
+        let token = cpu
+            .start_run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(3),
+            })
+            .unwrap();
+        poll_to_completion(&cpu, token).unwrap();
+        let writes = device.writes.lock().unwrap();
+        assert_eq!(writes.len(), 1);
+        assert!((120..=123).contains(&writes[0].0));
+        assert_eq!(writes[0].1, 0x42);
+        assert_eq!(read_scalar(&cpu, Register::X(3)), Some(0x1234));
+        assert_eq!(read_scalar(&cpu, Register::X(4)), Some(0x5678));
+        assert_eq!(cpu.callback_events.get(), 1);
+    }
+
+    #[test]
+    fn window_counter_reads_use_the_retired_guest_clock_without_owner_exits() {
+        let cpu = spawn_window_aprofile(
+            1 << 20,
+            SharedMemory::default(),
+            code::CodeTracker::default(),
+        )
+        .unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.set_fast_counters(Some(FastCounters {
+            counter_hz: 10,
+            ticks_per_second: 10,
+            pmu_hz: 100,
+            pmu_control: 0,
+            pmu_enabled: false,
+            pmu_offset: 0,
+            pmu_anchor: 0,
+        }))
+        .unwrap();
+        cpu.set_guest_clock(Clock {
+            now: 120,
+            phase: 0,
+            ratio: timeline::Ratio::new(1, 1).unwrap(),
+        })
+        .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        cpu.write_register(Register::Pstate, &0x3c5u64.to_le_bytes())
+            .unwrap();
+        let mrs = |register: u32, target: u32| 0xd520_0000u32 | register << 5 | target;
+        write_words(
+            &cpu,
+            0x1000,
+            &[mrs(0xdf00, 0), mrs(0xdf01, 1), mrs(0xdf02, 2)],
+        );
+        let exit = cpu
+            .run(Run {
+                begin: 0x1000,
+                until: None,
+                instructions: Some(3),
+                watchdog_us: 0,
+            })
+            .unwrap();
+        assert!(matches!(exit, Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(3));
+        assert_eq!(read_scalar(&cpu, Register::Pc), Some(0x100c));
+        assert_eq!(read_scalar(&cpu, Register::X(0)), Some(10));
+        assert_eq!(read_scalar(&cpu, Register::X(1)), Some(121));
+        assert_eq!(read_scalar(&cpu, Register::X(2)), Some(122));
+    }
+
+    #[test]
+    fn window_worker_publishes_security_register_at_the_boundary() {
+        let cpu = spawn_window_aprofile(
+            1 << 20,
+            SharedMemory::default(),
+            code::CodeTracker::default(),
+        )
+        .unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        cpu.write_register(Register::Pstate, &0x3cdu64.to_le_bytes())
+            .unwrap();
+        let initial = read_scalar(&cpu, SCR_EL3).unwrap();
+        let snapshot = cpu.snapshot(None).unwrap();
+        cpu.write_register(Register::X(0), &(initial ^ 1).to_le_bytes())
+            .unwrap();
+        write_words(&cpu, 0x1000, &[0xd51e_1100]); // msr SCR_EL3, x0
+        one_step(&cpu, 0x1000).unwrap();
+        let calls = cpu.rpc_calls.get();
+        assert_eq!(read_scalar(&cpu, SCR_EL3).unwrap() & 1, (initial ^ 1) & 1);
+        assert_eq!(cpu.rpc_calls.get(), calls);
+
+        cpu.write_register(SCR_EL3, &initial.to_le_bytes()).unwrap();
+        assert_eq!(read_scalar(&cpu, SCR_EL3), Some(initial));
+        cpu.write_register(SCR_EL3, &(initial ^ 1).to_le_bytes())
+            .unwrap();
+        assert_ne!(read_scalar(&cpu, SCR_EL3), Some(initial));
+        cpu.restore(&*snapshot).unwrap();
+        assert_eq!(read_scalar(&cpu, SCR_EL3), Some(initial));
+    }
+
+    #[test]
+    fn window_worker_retires_a53_hints_before_reporting_them() {
+        let cpu = spawn_window_aprofile(
+            1 << 20,
+            SharedMemory::default(),
+            code::CodeTracker::default(),
+        )
+        .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        let hints = [
+            (0xd503205f, Hint::WaitForEvent),
+            (0xd503207f, Hint::WaitForInterrupt),
+            (0xd503209f, Hint::SendEvent),
+            (0xd50320bf, Hint::SendEventLocal),
+        ];
+        for (i, (word, _)) in hints.iter().enumerate() {
+            write_words(&cpu, 0x1000 + 8 * i as u64, &[0xd503201f, *word]);
+        }
+        let run = |begin| {
+            cpu.run(Run {
+                begin,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(8),
+            })
+            .unwrap()
+        };
+        cpu.set_execution_policy(ExecutionPolicy::Exact).unwrap();
+        assert!(matches!(run(0x1000), Exit::BeforeInstruction(0xd503205f)));
+        assert_eq!(cpu.instruction_progress(), Some(1));
+        assert_eq!(read_scalar(&cpu, Register::Pc), Some(0x1004));
+
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        for (i, (_, hint)) in hints.into_iter().enumerate() {
+            let begin = 0x1000 + 8 * i as u64;
+            assert!(matches!(run(begin), Exit::Hint(actual) if actual == hint));
+            assert_eq!(cpu.instruction_progress(), Some(2));
+            assert_eq!(read_scalar(&cpu, Register::Pc), Some(begin + 8));
+        }
+    }
+
+    #[test]
+    fn window_worker_commits_gic_register_accesses_before_yielding() {
+        struct Port(thread::ThreadId, std::sync::atomic::AtomicBool);
+        impl InterruptRegisterPort for Port {
+            fn access(
+                &self,
+                register: u16,
+                value: Option<u64>,
+                el3: bool,
+                non_secure: bool,
+            ) -> Result<Option<(u64, bool)>, String> {
+                assert_ne!(thread::current().id(), self.0);
+                assert!(!el3 && non_secure);
+                match register {
+                    0xc230 => {
+                        assert_eq!(value, None);
+                        Ok((!self.1.swap(false, Ordering::Relaxed)).then_some((0x1234, false)))
+                    }
+                    0xc661 => {
+                        assert_eq!(value, Some(0x1234));
+                        Ok(Some((0, true)))
+                    }
+                    0xc65d => {
+                        assert_eq!(value, Some(0x1234));
+                        self.1.store(true, Ordering::Relaxed);
+                        Ok(Some((0, true)))
+                    }
+                    _ => panic!("register unexpectedly reached the worker"),
+                }
+            }
+        }
+        let cpu = spawn_window_aprofile(
+            1 << 20,
+            SharedMemory::default(),
+            code::CodeTracker::default(),
+        )
+        .unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.set_interrupt_register_port(Arc::new(Port(thread::current().id(), Default::default())))
+            .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        cpu.write_register(Register::Pstate, &0x3c5u64.to_le_bytes())
+            .unwrap();
+        cpu.write_register(SCR_EL3, &1u64.to_le_bytes()).unwrap();
+        let sgi = 0xd500_0000 | 0xc65d << 5;
+        let pmr = 0xd520_0000 | 0xc230 << 5;
+        let eoi = 0xd500_0000 | 0xc661 << 5;
+        write_words(&cpu, 0x1000, &[pmr, eoi, sgi, pmr]);
+        let run = |begin| {
+            cpu.run(Run {
+                begin,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(8),
+            })
+            .unwrap()
+        };
+        assert!(matches!(run(0x1000), Exit::Stopped));
+        assert_eq!(read_scalar(&cpu, Register::X(0)), Some(0x1234));
+        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(read_scalar(&cpu, Register::Pc), Some(0x1008));
+        assert!(matches!(run(0x1008), Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(1));
+        assert_eq!(read_scalar(&cpu, Register::Pc), Some(0x100c));
+        assert!(matches!(run(0x100c), Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(0));
+        assert_eq!(read_scalar(&cpu, Register::Pc), Some(0x100c));
+    }
+
+    #[test]
+    fn window_fast_mmio_uses_clock_progress_in_native_blocks() {
+        unsafe fn unmodeled_read(_: u64, _: u32, _: *mut c_void) -> u64 {
+            u64::MAX
+        }
+        unsafe fn ignore_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+
+        let cpu = spawn_window_aprofile(
+            1 << 20,
+            SharedMemory::default(),
+            code::CodeTracker::default(),
+        )
+        .unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        unsafe {
+            cpu.map_mmio_fast(
+                0x8000,
+                4096,
+                Mmio {
+                    read: unmodeled_read,
+                    write: ignore_write,
+                    data: std::ptr::null_mut(),
+                },
+                vec![FastMmioRead::clocked_u32(
+                    0,
+                    Arc::new(|tick| Some((tick as u32, tick.saturating_add(1)))),
+                )],
+            )
+            .unwrap();
+        }
+        cpu.write_register(Register::X(1), &0x8000u64.to_le_bytes())
+            .unwrap();
+        // ldr w2,[x1]; b back
+        write_words(&cpu, 0x1000, &[0xb940_0022, 0x17ff_ffff]);
+        cpu.set_guest_clock(Clock {
+            now: 120,
+            phase: 0,
+            ratio: timeline::Ratio::new(1, 1).unwrap(),
+        })
+        .unwrap();
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(1000),
+        })
+        .unwrap();
+        let tick = read_scalar(&cpu, Register::X(2)).unwrap();
+        assert!((1118..=1120).contains(&tick), "last MMIO tick was {tick}");
+        assert_eq!(cpu.callback_events.get(), 0);
+    }
+
+    #[test]
+    fn window_clocked_poll_keeps_the_registers_store_and_guest_boundary() {
+        use std::sync::atomic::AtomicU64;
+
+        const DEADLINE: u64 = 811;
+        struct Ready {
+            isolated: bool,
+            first_ready: AtomicU64,
+        }
+        impl SharedMmio for Ready {
+            fn access(
+                &self,
+                tick: u64,
+                _: u64,
+                _: u32,
+                _: Option<u64>,
+            ) -> Option<Result<u64, String>> {
+                let ready = tick >= DEADLINE;
+                if ready {
+                    self.first_ready.fetch_min(tick, Ordering::Relaxed);
+                }
+                Some(Ok(u64::from(ready)))
+            }
+            fn clocked_polls_are_isolated(&self) -> bool {
+                self.isolated
+            }
+        }
+        unsafe fn unexpected_read(_: u64, _: u32, _: *mut c_void) -> u64 {
+            u64::MAX
+        }
+        unsafe fn unexpected_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+
+        let run = |isolated, ratio| {
+            let cpu = spawn_window_aprofile(
+                1 << 20,
+                SharedMemory::default(),
+                code::CodeTracker::default(),
+            )
+            .unwrap();
+            cpu.set_execution_policy(ExecutionPolicy::Interactive)
+                .unwrap();
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            let device = Arc::new(Ready {
+                isolated,
+                first_ready: AtomicU64::new(u64::MAX),
+            });
+            unsafe {
+                cpu.map_mmio_shared(
+                    0x8000,
+                    4096,
+                    Mmio {
+                        read: unexpected_read,
+                        write: unexpected_write,
+                        data: std::ptr::null_mut(),
+                    },
+                    vec![FastMmioRead::clocked_u32(
+                        0,
+                        Arc::new(|tick| (tick < DEADLINE).then_some((0, DEADLINE))),
+                    )],
+                    device.clone(),
+                )
+            }
+            .unwrap();
+            cpu.write_register(Register::X(19), &0x8000u64.to_le_bytes())
+                .unwrap();
+            cpu.write_register(Register::X(20), &0x1800u64.to_le_bytes())
+                .unwrap();
+            // mov x0,x19; bl read; tbz w0,#0,loop; nop; nop; str w0,[x20]; wfi
+            write_words(
+                &cpu,
+                0x1000,
+                &[
+                    0xaa13_03e0,
+                    0x9400_0007,
+                    0x3607_ffc0,
+                    0xd503_201f,
+                    0xd503_201f,
+                    0xb900_0280,
+                    0xd503_207f,
+                ],
+            );
+            // read: ldr w0,[x0]; ret
+            write_words(&cpu, 0x1020, &[0xb940_0000, 0xd65f_03c0]);
+            cpu.set_guest_clock(Clock {
+                now: 120,
+                phase: 0,
+                ratio,
+            })
+            .unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1000),
+            })
+            .unwrap();
+            let state = [
+                Register::Pc,
+                Register::X(0),
+                Register::X(30),
+                Register::Pstate,
+            ]
+            .map(|register| read_scalar(&cpu, register).unwrap());
+            let mut word = [0; 4];
+            cpu.read_memory(0x1800, &mut word).unwrap();
+            let skipped = cpu
+                .exit_counters()
+                .unwrap()
+                .get("window_clocked_poll_instructions")
+                .copied()
+                .unwrap_or(0);
+            let first_ready = device.first_ready.load(Ordering::Relaxed);
+            (
+                (state, word, cpu.instruction_progress(), first_ready),
+                skipped,
+            )
+        };
+
+        for (denominator, minimum_skipped) in [(1, 500), (3, 100)] {
+            let ratio = timeline::Ratio::new(1, denominator).unwrap();
+            let (ordinary, unproved) = run(false, ratio);
+            let (accelerated, proved) = run(true, ratio);
+            assert_eq!(ordinary, accelerated);
+            assert_eq!(ordinary.1, 1u32.to_le_bytes());
+            assert!((DEADLINE..DEADLINE + 5 * denominator).contains(&ordinary.3));
+            assert_eq!(unproved, 0);
+            assert!(proved > minimum_skipped, "skipped {proved} entries");
+        }
+    }
+
+    #[test]
+    fn four_a53_threads_keep_their_own_flags_in_shared_ram() {
+        flag_rendezvous(false);
+    }
+
+    #[test]
+    fn serialized_a53_grants_keep_all_plain_read_modify_write_updates() {
+        let memory = SharedMemory::default();
+        let tracker = code::CodeTracker::default();
+        let data = Backing::aligned_zeros(4096, 4096).unwrap();
+        let instructions = Backing::aligned_zeros(4096, 4096).unwrap();
+        let group = Arc::new(RunCohort::default());
+        let cpus = (0..4)
+            .map(|core| {
+                let cpu = spawn_window_aprofile(1 << 20, memory.clone(), tracker.clone()).unwrap();
+                cpu.set_execution_policy(ExecutionPolicy::Interactive)
+                    .unwrap();
+                let alias = 0x8000 + core * 4096;
+                unsafe {
+                    cpu.map_physical(alias, 0x8000, 4096, 3, NonNull::new(data.as_ptr()).unwrap())
+                        .unwrap();
+                    cpu.map_physical(
+                        0x1000,
+                        0x1000,
+                        4096,
+                        7,
+                        NonNull::new(instructions.as_ptr()).unwrap(),
+                    )
+                    .unwrap();
+                }
+                cpu.write_register(Register::X(1), &alias.to_le_bytes())
+                    .unwrap();
+                cpu.write_register(Register::X(3), &(1u64 << core).to_le_bytes())
+                    .unwrap();
+                // ldr w2,[x1]; orr w2,w2,w3; str w2,[x1]; b .
+                if core == 0 {
+                    write_words(
+                        &cpu,
+                        0x1000,
+                        &[0xb940_0022, 0x2a03_0042, 0xb900_0022, 0x1400_0000],
+                    );
+                }
+                cpu
+            })
+            .collect::<Vec<_>>();
+
+        let gate = group.turn(4, 1);
+        gate.join();
+        assert_eq!(gate.credit(0, 1), 1);
+        let tokens = cpus
+            .iter()
+            .enumerate()
+            .map(|(core, cpu)| {
+                cpu.start_turn(
+                    Run {
+                        begin: 0x1000,
+                        until: None,
+                        watchdog_us: 0,
+                        instructions: Some(4),
+                    },
+                    group.turn(core, 2),
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        drop(gate);
+        for (cpu, token) in cpus.iter().zip(tokens) {
+            poll_to_completion(cpu, token).unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(4));
+        }
+        let mut word = [0; 4];
+        cpus[0].read_memory(0x8000, &mut word).unwrap();
+        assert_eq!(u32::from_le_bytes(word), 15);
+    }
+
+    #[test]
+    fn four_a53_threads_can_store_exclusive_flags_on_watched_ram() {
+        flag_rendezvous(true);
+    }
+
+    #[test]
+    fn window_watches_arm_before_guest_execution_and_follow_ram_aliases() {
+        const CODE: u64 = 0x1000;
+        const PHYSICAL: u64 = 0x4000;
+        const ALIAS: u64 = 0x8000;
+        let memory = SharedMemory::default();
+        let tracker = code::CodeTracker::default();
+        let data = Backing::aligned_zeros(8192, 4096).unwrap();
+        let instructions = Backing::aligned_zeros(4096, 4096).unwrap();
+        let cpu = |address| {
+            let cpu = spawn_window_aprofile(1 << 20, memory.clone(), tracker.clone()).unwrap();
+            cpu.set_execution_policy(ExecutionPolicy::Interactive)
+                .unwrap();
+            unsafe {
+                cpu.map_physical(
+                    CODE,
+                    CODE,
+                    4096,
+                    7,
+                    NonNull::new(instructions.as_ptr()).unwrap(),
+                )
+                .unwrap();
+                cpu.map_physical(
+                    address,
+                    PHYSICAL,
+                    8192,
+                    3,
+                    NonNull::new(data.as_ptr()).unwrap(),
+                )
+                .unwrap();
+            }
+            cpu.write_register(Register::X(1), &address.to_le_bytes())
+                .unwrap();
+            cpu
+        };
+        let reader = cpu(PHYSICAL);
+        let writer = cpu(ALIAS);
+        // ldxr w0,[x1]; stxr w2,w3,[x1]; str w3,[x1]
+        write_words(&reader, CODE, &[0x885f_7c20, 0x8802_7c23, 0xb900_0023]);
+        let domain = memory.exclusive_domain();
+        let companion = domain.lock().unwrap().register(16).unwrap();
+
+        {
+            let _window = memory.begin_exclusive_window().unwrap();
+            one_step(&writer, CODE + 8).unwrap(); // Fill the unwatched TLB.
+            one_step(&reader, CODE).unwrap();
+            one_step(&reader, CODE + 4).unwrap();
+            assert_eq!(read_scalar(&reader, Register::X(2)), Some(1));
+            let mut monitors = domain.lock().unwrap();
+            monitors.load(companion, PHYSICAL + 4096, 4);
+            assert_eq!(monitors.reservation(companion), None);
+        }
+
+        let _window = memory.begin_exclusive_window().unwrap();
+        one_step(&reader, CODE).unwrap();
+        one_step(&writer, CODE + 8).unwrap(); // Same-valued write through an alias.
+        one_step(&reader, CODE + 4).unwrap();
+        assert_eq!(read_scalar(&reader, Register::X(2)), Some(1));
+        one_step(&reader, CODE).unwrap();
+        one_step(&reader, CODE + 4).unwrap();
+        assert_eq!(read_scalar(&reader, Register::X(2)), Some(0));
+
+        // A later alias of an armed page must install the same watch.
+        let remap = ALIAS + 8192;
+        unsafe {
+            writer
+                .map_physical(
+                    remap,
+                    PHYSICAL + 4096,
+                    4096,
+                    3,
+                    NonNull::new(data.as_ptr().add(4096)).unwrap(),
+                )
+                .unwrap();
+        }
+        writer
+            .write_register(Register::X(1), &remap.to_le_bytes())
+            .unwrap();
+        domain.lock().unwrap().load(companion, PHYSICAL + 4096, 4);
+        assert!(domain.lock().unwrap().reservation(companion).is_some());
+        one_step(&writer, CODE + 8).unwrap();
+        assert_eq!(domain.lock().unwrap().reservation(companion), None);
+    }
+
+    fn flag_rendezvous(exclusive: bool) {
+        const CODE: u64 = 0x1000;
+        const PHYSICAL: u64 = 0x8000;
+        const DONE: u64 = CODE + 0x50;
+        let mut instructions = [
+            0xb900_0022, // str w2, [x1] (this core's flag)
+            0xd50b_7e21, // dc civac, x1
+            0xd503_3b9f, // dsb ish
+            0xb940_0023,
+            0x6b02_007f,
+            0x54ff_ffc1, // wait for own flag to equal w2
+            0x2940_1404,
+            0x6b02_009f,
+            0x54ff_ffc3, // wait for peer flags >= w2
+            0x6b02_00bf,
+            0x54ff_ff83,
+            0x2941_1404,
+            0x6b02_009f,
+            0x54ff_ff23,
+            0x6b02_00bf,
+            0x54ff_fee3,
+            0x7103_205f,
+            0x5400_0060, // finish after 200 rounds
+            0x1100_0442,
+            0x17ff_ffed, // increment w2 and repeat
+            0x1400_0000,
+        ];
+        if exclusive {
+            // ldaxr w6, [x1]; stxr w7, w2, [x1]; cbnz w7, start.
+            instructions[..3].copy_from_slice(&[0x885f_fc26, 0x8807_7c22, 0x35ff_ffc7]);
+        }
+        let ram = Backing::aligned_zeros(4096, 4096).unwrap();
+        let code = Backing::aligned_zeros(4096, 4096).unwrap();
+        let tracker = fujimod_emulator_cpu::code::CodeTracker::default();
+        // Force stores on this backing through the native code-tracking path.
+        tracker.watch_bytes(unsafe { ram.as_ptr().add(64) }, &[0; 4]);
+        let memory = SharedMemory::default();
+        let cpus: Vec<_> = (0..4)
+            .map(|core| {
+                let cpu = spawn_window_aprofile(1 << 20, memory.clone(), tracker.clone()).unwrap();
+                let alias = PHYSICAL + core * 4096;
+                unsafe {
+                    cpu.map_physical(
+                        alias,
+                        PHYSICAL,
+                        4096,
+                        7,
+                        NonNull::new(ram.as_ptr()).unwrap(),
+                    )
+                    .unwrap();
+                }
+                unsafe {
+                    cpu.map_physical(CODE, CODE, 4096, 7, NonNull::new(code.as_ptr()).unwrap())
+                        .unwrap();
+                }
+                if core == 0 {
+                    write_words(&cpu, CODE, &instructions);
+                }
+                cpu.write_register(Register::X(0), &alias.to_le_bytes())
+                    .unwrap();
+                cpu.write_register(Register::X(1), &(alias + core * 4).to_le_bytes())
+                    .unwrap();
+                cpu.write_register(Register::X(2), &1u64.to_le_bytes())
+                    .unwrap();
+                cpu.set_execution_policy(ExecutionPolicy::Interactive)
+                    .unwrap();
+                cpu
+            })
+            .collect();
+        let mut pcs = [CODE; 4];
+        // Short runs keep a host thread that starts early from spending most
+        // of the test's instruction budget polling for peers. Give all 200
+        // rendezvous rounds time to finish even with little host concurrency.
+        for _ in 0..400 {
+            let runs: Vec<_> = cpus
+                .iter()
+                .zip(pcs)
+                .map(|(cpu, begin)| {
+                    (begin != DONE).then(|| {
+                        cpu.start_run(Run {
+                            begin,
+                            until: Some(DONE),
+                            watchdog_us: 0,
+                            instructions: Some(1_000),
+                        })
+                        .unwrap()
+                    })
+                })
+                .collect();
+            for ((cpu, token), pc) in cpus.iter().zip(runs).zip(&mut pcs) {
+                if let Some(token) = token {
+                    poll_to_completion(cpu, token).unwrap();
+                    *pc = read_scalar(cpu, Register::Pc).unwrap();
+                }
+            }
+            if pcs == [DONE; 4] {
+                break;
+            }
+        }
+        assert_eq!(pcs, [DONE; 4], "a core did not finish the rendezvous");
+        let mut flags = [0; 16];
+        cpus[0].read_memory(PHYSICAL, &mut flags).unwrap();
+        assert_eq!(flags, [200u32.to_le_bytes(); 4].concat().as_slice());
     }
 
     fn one_step(cpu: &CpuWorker, begin: u64) -> Result<Exit, ExecutionError> {

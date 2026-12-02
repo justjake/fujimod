@@ -93,10 +93,15 @@
 //! and raises INTID 169 while +0x68 enables it. It writes no pixels: the RAW destination is not
 //! read by anything the emulator models yet.
 use fujimod_emulator_devices::{Cx, Device};
+use fujimod_emulator_devices::{bus::FastReadWord, checkpoint::Checkpoint};
 use fujimod_emulator_imaging::frame::{self, YuvLayout};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 enum Kind {
@@ -109,7 +114,6 @@ struct State {
     regs: BTreeMap<u64, u32>,
     pending: u32,
     irq_enable: u32,
-    reset_generation: u64,
     frame_generation: u64,
     reset_deadline: Option<u64>,
     frame_deadline: Option<u64>,
@@ -125,10 +129,16 @@ impl State {
         self.regs.get(&o).copied().unwrap_or(0)
     }
 }
+#[derive(Serialize, Deserialize)]
+struct Snapshot<T> {
+    state: T,
+}
+
 pub struct Work {
     base: u64,
     kind: Kind,
     state: State,
+    reset_busy_until: Arc<AtomicU64>,
     interval_ns: u64,
     source_luma: Option<u8>,
     /// Bring-up option: unmodeled aligned words read back their last write (kept in `state.regs`).
@@ -145,6 +155,7 @@ impl Work {
             base,
             kind: Kind::Reset,
             state: State::default(),
+            reset_busy_until: Arc::new(AtomicU64::new(0)),
             interval_ns: 0,
             source_luma: None,
             retain_words: false,
@@ -172,6 +183,7 @@ impl Work {
             base,
             kind,
             state: State::default(),
+            reset_busy_until: Arc::new(AtomicU64::new(0)),
             interval_ns,
             source_luma: luma,
             retain_words: false,
@@ -208,6 +220,29 @@ impl Work {
     }
     fn ready(&self) -> bool {
         self.state.reset_deadline.is_none()
+    }
+    fn publish_reset(&self) {
+        let until = self
+            .state
+            .reset_deadline
+            .filter(|_| self.state.frame_deadline.is_none());
+        self.reset_busy_until
+            .store(until.unwrap_or(0), Ordering::Release);
+    }
+    fn set_reset_deadline(&mut self, deadline: Option<u64>) {
+        self.state.reset_deadline = deadline;
+        self.publish_reset();
+    }
+    fn restore_state(&mut self, state: State) {
+        self.state = state;
+        self.publish_reset();
+    }
+    fn decode_checkpoint(&self, saved: &Checkpoint) -> Result<State, String> {
+        let Snapshot { state } = saved.decode(self.name())?;
+        if !saved.blobs().is_empty() {
+            return Err("device snapshot blob lengths differ".into());
+        }
+        Ok(state)
     }
     /// MOVDC: latch the output addresses for the frame that starts now, if its output is
     /// two-plane (+08 bits 1..0 = 1, module notes).
@@ -294,11 +329,13 @@ impl Work {
                     chroma_stride: stride,
                 }
             };
-            // XT5_SCENE (a host input outside the checkpoint) replaces the flat source.
+            // XT5_SCENE (a host input outside the checkpoint) replaces the flat source, as
+            // bright as XT5_SCENE_EV declares it.
             let exposure = self
                 .exposure
                 .as_ref()
-                .map_or(1., |e| e.lock().map_or(1., |e| e.relative()));
+                .map_or(1., |e| e.lock().map_or(1., |e| e.relative()))
+                * frame::scene_luminance();
             if !frame::paint_scene_exposed(
                 cx,
                 address,
@@ -638,16 +675,15 @@ impl Device for Work {
                     self.cancel_frame();
                     self.state.pending = 0;
                     self.state.regs.insert(4, 0);
-                    self.state.reset_generation = self.state.reset_generation.wrapping_add(1);
                     let Some(at) = cx.now().checked_add(100_000) else {
                         cx.fail("imaging reset deadline overflow");
                         return;
                     };
-                    self.state.reset_deadline = Some(at);
-                    cx.schedule(at, self.state.reset_generation);
+                    // Reset completion only affects checks of readiness.
+                    self.set_reset_deadline(Some(at));
                     self.irq(cx);
                 } else {
-                    self.state.reset_deadline = None;
+                    self.set_reset_deadline(None);
                 }
             }
             (_, 4) => {
@@ -676,15 +712,13 @@ impl Device for Work {
         }
     }
     fn event(&mut self, cx: &mut Cx<'_>, token: u64) {
-        if (token & (1 << 63) == 0 && token == self.state.reset_generation)
-            || (token & (1 << 63) != 0 && token & !(1 << 63) == self.state.frame_generation)
-        {
+        if token == (self.state.frame_generation | (1 << 63)) {
             self.advance(cx);
         }
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         if self.state.reset_deadline.is_some_and(|at| at <= cx.now()) {
-            self.state.reset_deadline = None;
+            self.set_reset_deadline(None);
         }
         while let Some(at) = self.state.frame_deadline.filter(|at| *at <= cx.now()) {
             self.state.frame_deadline = None;
@@ -707,24 +741,44 @@ impl Device for Work {
         }
     }
     fn next_deadline(&self, _: u64) -> Option<u64> {
-        self.state
-            .reset_deadline
-            .into_iter()
-            .chain(self.state.frame_deadline)
-            .min()
+        self.state.frame_deadline
     }
     fn poll_stable(&self, address: u64, size: u8) -> bool {
-        // The ready word follows the reset deadline, and a retained word its
-        // last write: both change only at a write or at a deadline above.
-        size == 4 && address == self.base
+        // A reset in progress can change the ready word between accesses.
+        size == 4 && address == self.base && self.ready()
     }
-    fujimod_emulator_devices::checkpoint_fields!(state: State);
+    fn fast_reads(&self, window_base: u64, window_size: u64) -> Vec<FastReadWord> {
+        if self.base < window_base || self.base + 4 > window_base.saturating_add(window_size) {
+            return Vec::new();
+        }
+        // Reset cancels pending frame work. Until it expires, a busy read has
+        // no side effects. At the deadline the ordinary read settles the reset.
+        let busy_until = self.reset_busy_until.clone();
+        vec![FastReadWord::clocked_u32(
+            self.base - window_base,
+            Arc::new(move |tick| {
+                let at = busy_until.load(Ordering::Acquire);
+                (tick < at).then_some((0, at))
+            }),
+        )]
+    }
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Checkpoint::encode(self.name(), &Snapshot { state: &self.state })
+    }
+    fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
+        self.decode_checkpoint(saved).map(|_| ())
+    }
+    fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.restore_state(self.decode_checkpoint(saved)?);
+        Ok(())
+    }
     fn save(&self) -> Value {
         json!({"state":self.state})
     }
     fn restore(&mut self, v: &Value) -> Result<(), String> {
-        self.state = serde_json::from_value(v["state"].clone())
+        let state = serde_json::from_value(v["state"].clone())
             .map_err(|e| format!("imaging work checkpoint: {e}"))?;
+        self.restore_state(state);
         Ok(())
     }
 }
@@ -1038,10 +1092,20 @@ mod reset_tests {
         assert_eq!(work.read(&mut cx, BASE, 4), 1);
         work.write(&mut cx, BASE, 4, 0);
         assert_eq!(work.read(&mut cx, BASE, 4), 0);
+        assert_eq!(work.next_deadline(0), None);
+        assert!(!work.poll_stable(BASE, 4));
         assert!(cx.refusal().is_none());
+
+        let mut saved = work.save();
+        saved["state"]["reset_generation"] = 1.into();
+        work.restore(&saved).unwrap();
+        host.now = 99_999;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        assert_eq!(work.read(&mut cx, BASE, 4), 0);
         host.now = 100_000;
         let mut cx = Cx::new(&mut host, 0, 0, 0);
         assert_eq!(work.read(&mut cx, BASE, 4), 1);
+        assert!(work.poll_stable(BASE, 4));
         // Read-modify-write of +4 bit 0 in both directions.
         let word = work.read(&mut cx, BASE + 4, 4);
         work.write(&mut cx, BASE + 4, 4, word | 1);
@@ -1051,6 +1115,7 @@ mod reset_tests {
         assert_eq!(work.read(&mut cx, BASE + 4, 4), 0);
         assert!(cx.refusal().is_none());
         assert!(host.irqs.is_empty());
+        assert!(host.events.is_empty());
     }
     #[test]
     fn reset_gate_control_word_at_8_is_a_plain_read_modify_write_word() {
@@ -1120,8 +1185,49 @@ mod retain_tests {
 #[cfg(test)]
 mod resize_tests {
     use super::*;
+    use fujimod_emulator_devices::bus::FastReadValue;
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
     const BASE: u64 = 0xff982000;
+
+    #[test]
+    fn reset_busy_publication_expires_and_is_rebuilt_on_restore() {
+        let mut work = Work::resize(BASE, 1000).unwrap();
+        let mut host = RecordingHost::default();
+        assert!(work.fast_reads(BASE + 4, 0xffc).is_empty());
+        assert!(work.fast_reads(BASE, 3).is_empty());
+        let words = work.fast_reads(BASE, 0x1000);
+        let [
+            FastReadWord {
+                offset: 0,
+                value: FastReadValue::ClockedU32(read),
+            },
+        ] = words.as_slice()
+        else {
+            panic!("expected the clocked reset register");
+        };
+        assert_eq!(read(0), None);
+        work.write(&mut Cx::new(&mut host, 0, 0, 0), BASE, 4, 0);
+        let deadline = 100_000;
+        let busy = Some((0, deadline));
+        let saved = work.checkpoint().unwrap();
+        let json = work.save();
+        host.now = deadline - 1;
+        assert_eq!(read(host.now), busy);
+        assert_eq!(work.read(&mut Cx::new(&mut host, 0, 0, 0), BASE, 4), 0);
+        assert_eq!(work.checkpoint().unwrap(), saved);
+        work.write(&mut Cx::new(&mut host, 0, 0, 0), BASE, 4, 1);
+        assert_eq!(read(host.now), None);
+        work.restore_checkpoint(&saved).unwrap();
+        assert_eq!(read(host.now), busy);
+        host.now = deadline;
+        assert_eq!(read(host.now), None);
+        assert_eq!(work.read(&mut Cx::new(&mut host, 0, 0, 0), BASE, 4), 1);
+        assert_eq!(read(deadline - 1), None);
+        work.restore(&json).unwrap();
+        assert_eq!(read(deadline - 1), busy);
+        assert_eq!(work.checkpoint().unwrap(), saved);
+    }
+
     #[test]
     fn half_resize_reads_and_filters_actual_dma_and_refuses_unknown_modes() {
         let mut work = Work::resize(BASE, 1000).unwrap();

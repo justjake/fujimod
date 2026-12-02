@@ -11,18 +11,18 @@
     "reset_inputs": {
       "adc_input": {
         "ambient_celsius": 25,
-        "basis": "Declared catalog input.",
+        "basis": "Channels 0-9 from the X-T4 2.12 loader boot-information block (+0x188..+0x1ac) of a running X-T4, read on 2026-11-26; channels 10-11 declared.",
         "samples": [
-          2048,
-          0,
-          0,
+          2471,
+          3615,
+          3624,
+          3474,
           4095,
-          0,
-          0,
-          0,
-          0,
-          2048,
-          0,
+          927,
+          4095,
+          2144,
+          338,
+          317,
           2048,
           0
         ],
@@ -33,42 +33,59 @@
         ]
       },
       "gpio_input": {
-        "basis": "GPIO port levels the X-T4 2.12 loader sampled at a power-on of a running X-T4 (boot-information words 0x00..0x3c of its kernel copy in RAM), taken with the service-entry keys held. Port 0 bits 0 and 1 (shutter S1/S2, active low as on the X-T3) are declared released. The firmware selects the firmware-update start from these levels (DISP/BACK held at power-on); all-zero levels read every active-low key as held and start it. The service-entry UP key is not located and may still read held.",
+        "basis": "GPIO port levels of a running X-T4 2.12 with no key held, read on the camera on 2026-11-26: every active-low key and the shutter S1/S2 inputs (port 0 bits 0 and 1) read released. Port 10 bit 8 is the card-detect input of SD card slot 2 (scanner input 5, active low; slot 1 is bit 4) and is declared high: the board has one SD card, in slot 1. Read low, the firmware starts slot 2 and waits for an SD card no host answers, so its REC initialization never completes and the REC screen ignores MENU.",
         "levels": [
-          30035,
-          16440,
+          5459,
+          16420,
           8138,
           527,
           384,
           0,
           23,
-          30712,
-          1137,
+          32760,
+          1136,
           248,
-          24064,
+          24320,
           256,
           72,
           1440,
           0,
-          252
+          254
         ]
       },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, as on the X-T3 and X-E4. The camera's slot 1 held an SD card when the GPIO levels were read (card-detect 10.4 low); its identity, size and contents are not read.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
       "kernel_unit": "kernel",
       "loader_handoff": {
         "address": 68332,
-        "basis": "The X-T4 2.12 loader passes its 0x5d0-byte boot-information block in r1 from 0x10aec; the kernel copies it to 0x82adc. Words 0x00..0x3c are the sixteen GPIO port levels the loader samples at power-on and equal the declared GPIO input. The four flash setup words, ending with the NOR manufacturer byte 0x2c, match that copy in RAM read from a running X-T4 2.12. The cold boot reason and every other word stay synthetic.",
+        "basis": "The X-T4 2.12 loader passes its 0x5d0-byte boot-information block in r1 from 0x10aec; the kernel copies it to 0x82adc. Words 0x00..0x3c are the sixteen GPIO port levels the loader sampled at a power-on of a running X-T4 2.12 (2026-11-26), with port 10 bit 8 high for the empty SD card slot 2 as in the declared GPIO input. The four flash setup words, ending with the NOR manufacturer byte 0x2c, match that copy in RAM read from a running X-T4 2.12. The cold boot reason and every other word stay synthetic.",
         "fill": 0,
         "size": 1488,
         "words": [
           {
             "name": "GPIO port 0 levels at power-on",
             "offset": 0,
-            "value": 30035
+            "value": 5463
           },
           {
             "name": "GPIO port 1 levels at power-on",
             "offset": 4,
-            "value": 16440
+            "value": 16388
           },
           {
             "name": "GPIO port 2 levels at power-on",
@@ -93,12 +110,12 @@
           {
             "name": "GPIO port 7 levels at power-on",
             "offset": 28,
-            "value": 30712
+            "value": 32760
           },
           {
             "name": "GPIO port 8 levels at power-on",
             "offset": 32,
-            "value": 1137
+            "value": 1136
           },
           {
             "name": "GPIO port 9 levels at power-on",
@@ -108,7 +125,7 @@
           {
             "name": "GPIO port 10 levels at power-on",
             "offset": 40,
-            "value": 24064
+            "value": 24320
           },
           {
             "name": "GPIO port 11 levels at power-on",
@@ -124,6 +141,11 @@
             "name": "GPIO port 13 levels at power-on",
             "offset": 52,
             "value": 1440
+          },
+          {
+            "name": "GPIO port 14 levels at power-on",
+            "offset": 56,
+            "value": 8
           },
           {
             "name": "GPIO port 15 levels at power-on",
@@ -187,8 +209,76 @@
         },
         "jedec_id": 1727276
       },
+      "xp4_storage_dma_linked": {
+        "basis": "X-T4 2.12 RAW CONVERSION from playback (Q, then Q to create) starts storage DMA channel 1 with +0x24 bit 0 set: a linked list of descriptors at 0x02d8c340, each holding the six words an audio list holds (+0x10..+0x24), reading 8-byte words from a fixed source, as the X-T3's does. Without this declaration the channel refuses the start (Unsupported XP4 DMA extent/repeat). The list is the firmware's; no transfer time is measured.",
+        "channels": [
+          1
+        ]
+      },
+      "xp4_storage_dma_audio": {
+        "basis": "X-T4 2.12 in movie mode (STILL/MOVIE switch, pad 9.6 low) starts storage DMA channel 4 from the serial audio port 0 receive FIFO 0xfff4f000 into RAM in 0x1680-byte blocks (5760 bytes) on a linked descriptor list (+0x24 bit 0), and channel 8 sends a ring of the same block size to serial audio port 1 (0xfff78004): the X-T3 5.11 movie sound scheme (channel 7 is its playback send). Without this declaration channel 4 refuses its start (Unsupported XP4 DMA extent/repeat) about 120M instructions after the switch. With it the emulated camera stays in movie mode and both rings cycle. The byte rate is the X-T3's (48 kHz, two 32-bit slots, 384000 bytes/s) and the end-of-list interrupt is its driver's; neither is measured on the X-T4.",
+        "channels": [
+          4,
+          7,
+          8
+        ],
+        "bytes_per_second": 384000,
+        "irq_at_end": true
+      },
+      "xp4_video": {
+        "basis": "X-T4 2.12 video unit at 0xffe00000 (page base in 0x1ab212c, set by 0x11cfb94): the X-T3 5.11 Mali-V61 host interface, driven by the H.264 and H.265 encoder paths of one driver. The reset and map code (0x11cfe44, 0x11cfecc) writes +0x50, polls +0x10 for 0xffff, then maps the session; the driver tasks (0x11ccc80 and neighbours) run the queue pages at VPU address 0x10079000 (0x11d0004, the page-table fill near 0x10079 in 0x11cefe8) with the X-T3 message codes (JOB 0x3f1, SET_OPTION 0x3f2, GO 0x3e9, STOP 0x3ea, OUTPUT_FLUSH 0x3ec) and answers 0x7d1.. (0x11d0270). Its interrupt is row 0x61 of the table at 0x15836bc: line 138, the X-T3's. The 1 ms answer delay is a stand-in. The encoder is H.264, the stock default of the movie format: the header handler of the H.264 end callback (0x11cae60) loops forever on any NAL that is not an SPS or PPS, and the H.265 one (0x11cac8c) on any that is not a VPS, SPS or PPS.",
+        "base": 4292870144,
+        "irq": 138,
+        "ticks": 54000,
+        "queues": 268931072,
+        "encoder": "h264"
+      },
+      "xp4_still_develop": {
+        "basis": "X-T4 2.12 still capture: sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x47497fd0 with a pitch of 0x31e0, where live view writes 6240 x 86 strips on the same channel. The RECC still bands then read 2088 x 6256 regions from 0x47508380, line 36 and sample 24 of that frame, so the picture lies inside a margin of 24 samples and 36 lines; the colour filter sites follow the frame's DMA address. Any frame of 1024 lines or more is a still picture. RAW CONVERSION reads a RAF's samples back into a buffer from the RAF's sixth line (the buffer's first samples equal that line's), and RECC develops it from the buffer's start (mode 0x621000); the colour filter site there is line 0, sample 0 of the RECC tile, the site that develops the conversion with the camera's own colours. The sensor's daylight white balance is the X-T4 RAF WB_GRBLevelsStandard daylight entry, 302 617 486. The AWB subtracts the pedestal from each colour statistics cell as 1024 times 168 (red, blue) and 420 (green): 0x22a9fb8 splits those counts from a 63 x 96 cell at an eighth of its samples, 756. At S2 the firmware reprograms its statistics bank configuration (0x2d602a0 and 0x2d603bc, +0x10) to 129 x 96 cells for the still frame, so a still cell counts 756 x 129 / 63 = 1548. It measures the still read-out's black from three optical-black statistics blocks the input buffer writes (ids 0x10..0x12, read by 0x2282968; windows at 0x1ac / 0x1b0 + 8i, destinations at 0x274 + 8i): 512 a sample gives the black of 127 that live view uses, and with no blocks the still black is 0xffff and clears the capture's colour statistics. Sensor exposure: gain code in registers 0x30 / 0x31 at 4095 / (4095 - code) (0x24132a8), shutter line in 0x18 / 0x19 (0x24176cc), live frames of 1547 lines (readout register 0x48 = 7) and 1701 (0x48 = 3) as 0x2417958 holds them in sixteenths of a line; register 0x02 is written once the sensor is programmed. Fitted, not decoded: 500 exposed lines integrate as long as the reference exposure, and the still read-out (shutter line 0 or 1, timed by the mechanical shutter) exposes 0.15 of the last live frame.",
+        "optical_black": [
+          24,
+          36
+        ],
+        "min_lines": 1024,
+        "file_site": [
+          0,
+          0
+        ],
+        "sensor_daylight": [
+          302,
+          617,
+          486
+        ],
+        "statistics_cell_samples": 756,
+        "still_statistics_cell_samples": 1548,
+        "sensor_exposure": {
+          "gain_register": 48,
+          "shutter_register": 24,
+          "readout_register": 72,
+          "readout_lines": [
+            [
+              7,
+              1547
+            ],
+            [
+              3,
+              1701
+            ]
+          ],
+          "reference_lines": 500,
+          "programmed_register": 2,
+          "still_permille": 150
+        },
+        "optical_black_level": 512
+      },
+      "xp4_sensor_frame_timing": {
+        "basis": "X-T4 2.12 4K 23.98P recording. The sensor runs from the timing generator of the sensor command block: each time the firmware sets a sensor mode it writes the frame length in lines at +0x194 (bits 15..0) and the line length in sensor clocks at +0x198 (bits 15..0), and repeats both in a second bank at +0x1a0. At the record start it selects sensor readout 0 (register 0x01 = 0; 5 in movie live view, 11 in still live view) and writes 7176 lines of 418 clocks. Movie live view writes 5744 lines of 418 clocks, which at 72 MHz is the 29.988 frames a second of the firmware's sensor mode table at 0x266a680 (row 31). 7176 lines of 418 clocks at 72 MHz last 41.66 ms: 24.00 frames a second, 0.1 % from the recording's 24000/1001. The still read-out also selects readout 0, with a shutter line (registers 0x18 low, 0x19 high; 0x24176cc) of 1: the mechanical shutter times it, so it keeps the stand-in period, as do the other readouts. With the stand-in 59.94 Hz period the emulated record captured 59 frames in its first second, filled the 58-entry frame list before its first second of sound was complete and halted the camera. The generator words are the firmware's writes, read in emulation; the 72 MHz clock is the mode table's, not measured.",
+        "readout": 0,
+        "shutter_register": 24,
+        "clock_hz": 72000000
+      },
       "gpio_interrupts": {
-        "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link.",
+        "basis": "Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). The camera waits on each in turn while it opens the link. Shutter button: key scanner rows 4 and 5 of X-T4 2.12 (table 0x0172c034) are interrupt-kind inputs on GPIO 0.0 (S1) and 0.1 (S2). The running firmware enables GIC lines 167 and 168, the X-T3 shutter lines; in a strict run each row reads pressed while its pad is held low with the pad routed to that line, and released again after. Each line is asserted while its pad is low. Lens ready pad 15.1 on two level-sensitive interrupt inputs, as rows 0x6f to 0x72 of the X-T4 2.12 interrupt source table (0x015836bc) name them: GIC 182 is asserted while the pad is low (handler 0x011e2ae0) and GIC 166 while it is high (handler 0x011e2aac); both handlers read pad 15.1. After it powers the lens the camera starts a timeout and waits for line 166 (0x011ef898); when the line never comes it powers the lens off and starts over. The lens mount declares line 182; this route adds line 166.",
         "routes": [
           {
             "port": 0,
@@ -201,6 +291,51 @@
             "pin": 4,
             "line": 155,
             "active_high": true
+          },
+          {
+            "port": 0,
+            "pin": 0,
+            "line": 167,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 1,
+            "line": 168,
+            "active_high": false
+          },
+          {
+            "port": 15,
+            "pin": 1,
+            "line": 166,
+            "active_high": true
+          }
+        ]
+      },
+      "adc_dials": {
+        "basis": "Command dials. X-T4 2.12 keeps four encoder records at 0x0172d2e0 (count at 0x015fe788), two per dial: physical keys 0x73 and 0x74 (translated to CMD_RIGHT and CMD_LEFT) for the rear dial and 0x75 and 0x76 (CMD2_R and CMD2_L) for the front dial. The key scan (0x01205f10) reads each dial's phase through reader kind 1 (0x01206a30): two ADC channels, 8 and 9 for the rear dial and 1 and 2 for the front dial, each compared with the threshold 0x800 stored beside the channel numbers; the first channel is phase bit 1. The 4x4 table 00 02 01 00 / 01 00 00 02 / 02 00 00 01 / 00 01 02 00, indexed by the old phase then the new one, gives the direction, and each single phase step posts one key. In a strict run, stepping channels 8 and 9 through phases 0, 1, 3, 2 posts key 0x73 once per step and the reverse order posts 0x74; channels 1 and 2 post 0x75 and 0x76 the same way. The rest phases are the boot-information samples of the ADC input (rear 338 and 317, both low; front 3615 and 3624, both high). The low and high levels are rounded from those samples; that the other level of each line matches the other dial's is assumed. Edges per detent and the edge pacing are not measured: one firmware step is one edge here, 20 ms apart, several key scans.",
+        "dials": [
+          {
+            "control": "rear_command_dial",
+            "channels": [
+              8,
+              9
+            ],
+            "low": 330,
+            "high": 3620,
+            "phase_ticks": 1080000,
+            "rest_phase": 0
+          },
+          {
+            "control": "front_command_dial",
+            "channels": [
+              1,
+              2
+            ],
+            "low": 330,
+            "high": 3620,
+            "phase_ticks": 1080000,
+            "rest_phase": 3
           }
         ]
       },
@@ -209,7 +344,7 @@
           "basis": "Declared catalog input.",
           "level": "low",
           "power_checksum_registers": {
-            "basis": "Four-byte checksum frames: X-T4 2.12 clocks each power-controller frame as four bytes, most significant first (0x011d4388): a seven-bit register with a write flag, a data word and a checksum byte that brings the byte sum to 0xff (0x011d52fc builds a read). The loader reads the eight-byte settings profile header from registers 31..34 and stores it at boot-information offset 0x148; the board serves the requested profile header there. Startup writes 0x0100 to register 18 and the settings and power code write registers 2, 31..34 and 39 back, so these are stored words. The stock loader that runs from flash before the kernel writes 0x7f00 to register 17, the value the firmware's power-register cache holds, so register 17 is declared a stored word too. The firmware reads register 0 through XOR 0x3407 (0x0225bdb0, 0x0225ef70); 0x3007 leaves only bit 0x400 active, which startup (0x01291324) needs to continue a boot with reason 4. Registers 2, 3, 4, 5, 14, 17, 29, 30, 39, 47..50, 64, 65, 67, 71, 72, 111..114 and 118..121 are the last values in the firmware's power-register cache, and 37, 38, 69 and 70 the values in its power-register shadow, in RAM of a running X-T4 2.12 read in USB service mode. Registers 35 (low) and 36 (high) are a seconds-since-2000 clock, declared stopped at zero. Physical values at power-on are not measured.",
+            "basis": "Four-byte checksum frames: X-T4 2.12 clocks each power-controller frame as four bytes, most significant first (0x011d4388): a seven-bit register with a write flag, a data word and a checksum byte that brings the byte sum to 0xff (0x011d52fc builds a read). The loader reads the eight-byte settings profile header from registers 31..34 and stores it at boot-information offset 0x148; the board serves the requested profile header there. Startup writes 0x0100 to register 18 and the settings and power code write registers 2, 31..34 and 39 back, so these are stored words. The stock loader that runs from flash before the kernel writes 0x7f00 to register 17, the value the firmware's power-register cache holds, so register 17 is declared a stored word too. The firmware reads register 0 through XOR 0x3407 (0x0225bdb0, 0x0225ef70); 0x3007 leaves only bit 0x400 active, which startup (0x01291324) needs to continue a boot with reason 4. Registers 2, 3, 4, 5, 14, 17, 29, 30, 39, 47..50, 64, 65, 67, 71, 72, 111..114 and 118..121 are the last values in the firmware's power-register cache, and 37, 38, 69 and 70 the values in its power-register shadow, in RAM of a running X-T4 2.12 read in USB service mode. Registers 3 and 48..50 were reread on a running X-T4 2.12 in shooting mode (2026-11-26) and declare those values. Registers 35 (low) and 36 (high) are a seconds-since-2000 clock, declared stopped at zero. Physical values at power-on are not measured.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -230,7 +365,7 @@
               "17": 32512,
               "2": 9761,
               "29": 65535,
-              "3": 641,
+              "3": 684,
               "30": 65535,
               "31": 0,
               "32": 0,
@@ -243,10 +378,10 @@
               "39": 3,
               "4": 0,
               "47": 2200,
-              "48": 484,
-              "49": 25622,
+              "48": 1672,
+              "49": 25676,
               "5": 0,
-              "50": 2970,
+              "50": 65535,
               "64": 0,
               "65": 0,
               "67": 160,
@@ -324,16 +459,16 @@
           "kind": "adc",
           "block_id": "adc",
           "samples": [
-            2048,
-            0,
-            0,
+            2471,
+            3615,
+            3624,
+            3474,
             4095,
-            0,
-            0,
-            0,
-            0,
-            2048,
-            0,
+            927,
+            4095,
+            2144,
+            338,
+            317,
             2048,
             0
           ]
@@ -342,22 +477,22 @@
           "kind": "gpio",
           "block_id": "gpio",
           "levels": [
-            3,
+            5459,
+            16420,
+            8138,
+            527,
+            384,
             0,
+            23,
+            32760,
+            1136,
+            248,
+            24320,
+            256,
+            72,
+            1440,
             0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
+            254
           ],
           "outputs": []
         },
@@ -602,7 +737,26 @@
       "thermal-0",
       "thermal-8",
       "thermal-10"
-    ]
+    ],
+    "xp4_lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "xt4-lens-detect",
+      "sense_connection_ids": [
+        "xt4-lens-sense-0",
+        "xt4-lens-sense-1",
+        "xt4-lens-sense-2",
+        "xt4-lens-sense-3"
+      ],
+      "supply_connection_ids": [
+        "xt4-lens-supply-0",
+        "xt4-lens-supply-1"
+      ],
+      "ready_connection_id": "xt4-lens-ready",
+      "lens_part_id": "xf16-80-lens",
+      "mounted": true,
+      "miso_high": true,
+      "supply_data_only": true
+    }
   },
   "storage_slots": [
     {
@@ -830,6 +984,24 @@
       }
     },
     {
+      "id": "controls-gpio-7-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 13,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt4-212"
+        ]
+      }
+    },
+    {
       "id": "controls-gpio-7-14",
       "kind": "control",
       "signals": [
@@ -902,6 +1074,24 @@
       }
     },
     {
+      "id": "controls-gpio-9-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 9,
+          "pin": 4,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt4-212"
+        ]
+      }
+    },
+    {
       "id": "controls-gpio-9-5",
       "kind": "control",
       "signals": [
@@ -954,12 +1144,198 @@
           "xt4-212"
         ]
       }
+    },
+    {
+      "id": "controls-contacts-4-7-4-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 7,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 8,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt4-212"
+        ]
+      }
+    },
+    {
+      "id": "controls-contacts-7-3-7-4-7-5-7-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 3,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 4,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 5,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 6,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt4-212"
+        ]
+      }
+    },
+    {
+      "id": "xt4-shutter-s1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "xt4-shutter-s2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 12,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 13,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 0,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-sense-3",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 0,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "xt4-lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 182
+        }
+      ]
     }
   ],
   "parts": [
     "xt4-serial-nor",
     "xt3-power-registers",
-    "xt3-image-sensor"
+    "xt3-image-sensor",
+    "xf16-80-lens"
   ],
   "wiring": [
     {
@@ -976,6 +1352,11 @@
       "source_id": "xt3-image-sensor",
       "target_id": "imaging-receiver",
       "signal": "image_data"
+    },
+    {
+      "source_id": "spi0",
+      "target_id": "xf16-80-lens",
+      "signal": "serial_data"
     }
   ]
 }

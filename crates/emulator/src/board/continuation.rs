@@ -90,8 +90,15 @@ impl Stops {
         self.fired = true;
     }
 }
-pub(super) fn fired(stops: &RefCell<Stops>) -> bool {
-    stops.borrow().fired
+/// Lock a bus's shared watch. A panic while the lock was held leaves the
+/// observation usable instead of poisoning every later continuation.
+pub(super) fn lock(stops: &std::sync::Mutex<Stops>) -> std::sync::MutexGuard<'_, Stops> {
+    stops
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+pub(super) fn fired(stops: &std::sync::Mutex<Stops>) -> bool {
+    lock(stops).fired
 }
 pub(super) fn finish_instruction(cpu: &dyn Cpu) -> Result<(), String> {
     let progress = cpu
@@ -126,7 +133,7 @@ unsafe fn written(_: Access, address: u64, size: i32, _: i64, data: *mut c_void)
         let size = u64::try_from(size).map_err(|_| "Invalid continuation store width")?;
         let state = state.borrow();
         // Retained hooks outside a continuation observe nothing.
-        if state.continuation.borrow().stores.is_empty() {
+        if lock(&state.continuation).stores.is_empty() {
             return Ok(());
         }
         let physical = state
@@ -153,10 +160,7 @@ unsafe fn written(_: Access, address: u64, size: i32, _: i64, data: *mut c_void)
                 }
             };
             cpu.read_memory(address, written)?;
-            state
-                .continuation
-                .borrow_mut()
-                .store(Some(context.core), physical, written);
+            lock(&state.continuation).store(Some(context.core), physical, written);
             if fired(&state.continuation) {
                 finish_instruction(&*cpu)?;
             }
@@ -304,7 +308,7 @@ impl Board {
                 Ok(bytes)
             })
             .collect::<Result<Vec<_>, String>>()?;
-        *stops.borrow_mut() = Stops {
+        *lock(&stops) = Stops {
             stores: stores.clone(),
             values,
             devices,
@@ -337,7 +341,7 @@ impl Board {
             .collect::<Vec<_>>();
         self.physical_memory
             .continuation
-            .replace(Some(Rc::downgrade(&stops)));
+            .replace(Some(std::sync::Arc::downgrade(&stops)));
         self.state.borrow_mut().bus.continuation(Some(stops));
         if let Some(watch) = self.continuation.as_mut()
             && watch.cores == cores
@@ -401,14 +405,15 @@ impl Board {
         self.physical_memory.continuation.replace(None);
         let mut state = self.state.borrow_mut();
         state.bus.continuation(None);
-        let fired = state.continuation.borrow().fired;
-        *state.continuation.borrow_mut() = Stops::default();
+        let fired = lock(&state.continuation).fired;
+        *lock(&state.continuation) = Stops::default();
         Ok(fired)
     }
     /// Return the first event that ended the active continuation, if any.
     /// Read this before calling `continuation_end`, which clears the observation.
     pub fn continuation_stop(&self) -> Option<ContinuationStop> {
-        self.state.borrow().continuation.borrow().first_stop.clone()
+        let state = self.state.borrow();
+        lock(&state.continuation).first_stop.clone()
     }
     /// Remove the hooks retained from the last continuation.
     pub(super) fn release_store_watch(&mut self) -> Result<(), String> {

@@ -167,46 +167,6 @@ impl Scanout {
     }
 }
 impl Scanout {
-    fn publication_state(&self) -> Saved {
-        Saved {
-            pipes: self.compositor.pipes.clone(),
-            deadlines: self.deadlines.clone(),
-        }
-    }
-}
-impl Scanout {
-    fn write_published(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
-        if scanout::address(address, size.into()).is_err() {
-            cx.unmodeled();
-            return;
-        }
-        let Ok(value) = u32::try_from(value) else {
-            cx.fail("scanout value exceeds 32 bits");
-            return;
-        };
-        if self
-            .compositor
-            .pipes
-            .iter()
-            .any(|p| p.generation >= (u64::MAX >> 2) as i64)
-        {
-            cx.fail("scanout reset generation exhausted");
-            return;
-        }
-        let mut actions = Vec::new();
-        if let Err(e) = write_registers(
-            &mut self.compositor,
-            cx.cpu as i64,
-            address,
-            size.into(),
-            value,
-            &mut actions,
-        ) {
-            cx.fail(e.0);
-            return;
-        }
-        self.actions(cx, actions);
-    }
     fn advance_published(&mut self, cx: &mut Cx<'_>) {
         while let Some((token, due)) = self
             .deadlines
@@ -284,9 +244,32 @@ impl Device for Scanout {
         }
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
-        let before = self.publication_state();
-        self.write_published(cx, address, size, value);
-        if self.publication_state() != before {
+        let Ok(register) = scanout::address(address, size.into()) else {
+            cx.unmodeled();
+            return;
+        };
+        let Ok(value) = u32::try_from(value) else {
+            cx.fail("scanout value exceeds 32 bits");
+            return;
+        };
+        if self
+            .compositor
+            .pipes
+            .iter()
+            .any(|p| p.generation >= (u64::MAX >> 2) as i64)
+        {
+            cx.fail("scanout reset generation exhausted");
+            return;
+        }
+        let mut actions = Vec::new();
+        if write_registers(
+            &mut self.compositor,
+            cx.cpu as i64,
+            register,
+            value,
+            &mut actions,
+        ) {
+            self.actions(cx, actions);
             self.publication_generation = self.publication_generation.wrapping_add(1);
         }
     }
@@ -300,11 +283,8 @@ impl Device for Scanout {
         {
             return;
         }
-        let before = self.publication_state();
         self.advance_published(cx);
-        if self.publication_state() != before {
-            self.publication_generation = self.publication_generation.wrapping_add(1);
-        }
+        self.publication_generation = self.publication_generation.wrapping_add(1);
     }
     fn pollable(&self, address: u64, size: u8) -> bool {
         scanout::address(address, size.into()).is_ok()
@@ -379,21 +359,22 @@ pub fn reset_fields(token: u64) -> (usize, i64, i64) {
         ((token >> 1) & 1) as i64,
     )
 }
-/// Guest writes return their record and two-tick reset deadline in order.
+/// Report whether the register changes and append any resulting reset actions.
 fn write_registers(
     compositor: &mut Compositor,
     cpu: i64,
-    a: u64,
-    size: u32,
+    (i, o): (usize, u32),
     v: u32,
-    actions: &mut Vec<fujimod_emulator_devices::Action>,
-) -> fujimod_framebuffer::Result<()> {
-    let (i, o) = scanout::address(a, size)?;
+    actions: &mut Vec<Action>,
+) -> bool {
     let p = &mut compositor.pipes[i];
-    let old = p.regs.get_or_zero(o);
+    let old = p.regs.get(o);
+    let first_write = p.written.insert(o);
+    if old == Some(v) && !first_write {
+        return false;
+    }
     p.regs.insert(o, v);
-    p.written.insert(o);
-    if o == 0 && old & 0x10000 != 0 && v & 0x10000 == 0 {
+    if o == 0 && old.unwrap_or(0) & 0x10000 != 0 && v & 0x10000 == 0 {
         // Clearing bit 16 starts reset. No other bit is made ready;
         // existing configuration is retained (reset behavior is unmeasured).
         p.generation += 1;
@@ -409,7 +390,7 @@ fn write_registers(
             token: reset_token(i, p.generation, cpu),
         });
     }
-    Ok(())
+    true
 }
 fn complete(
     compositor: &mut Compositor,
@@ -503,7 +484,7 @@ mod tests {
     fn publication_generation_matches_register_reset_and_restore_changes() {
         let mut device = model();
         let mut host = TestHost::new();
-        for value in [0x10000, 0x10000, 0] {
+        for value in [0, 0, 0x10000, 0x10000, 0] {
             let before = device.save();
             let generation = device.publication_generation();
             write(&mut device, &mut host, scanout::BASES[0], value);

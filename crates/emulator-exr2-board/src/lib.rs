@@ -54,6 +54,9 @@ fn consolidate_dma(
     let mut controller_mappings = Vec::new();
     for &id in &selected {
         let node = &old_nodes[id];
+        if !node.clock_gates.is_empty() {
+            return Err("DMA consolidation does not support clock-gated channels".into());
+        }
         controller_mappings.extend_from_slice(&node.mappings);
     }
     controller_mappings.sort_by_key(|mapping| mapping.base);
@@ -75,6 +78,9 @@ fn consolidate_dma(
                 mappings: controller_mappings.clone(),
                 device: controller.take().unwrap(),
                 native_dependencies: vec![],
+                deadline_inputs: None,
+                domain: None,
+                clock_gates: vec![],
             });
         } else if selected.contains(&old_id) {
             remap[old_id] = remap[first];

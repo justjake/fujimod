@@ -315,6 +315,17 @@
               },
               "type": "array"
             },
+            "converted_osd": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConvertedOsd"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pixel order and alpha representation of converted OSD pixels."
+            },
             "frame_basis": {
               "description": "Frame-law basis, kept separately from the output basis.",
               "type": [
@@ -343,6 +354,17 @@
                 "integer",
                 "null"
               ]
+            },
+            "overlay_layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OverlayLayout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Overlay-plane packing, when specified."
             },
             "period_ticks": {
               "description": "Frame period in device ticks, when the block declares the frame law.",
@@ -2440,6 +2462,13 @@
             "model": {
               "const": "renderer",
               "type": "string"
+            },
+            "preserve_rgba8_pixmap_words": {
+              "description": "Keep the renderer's RGBA8 words when reading back a linear pixmap.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
@@ -2893,6 +2922,10 @@
                 }
               ],
               "description": "Interrupt-enable word, when declared."
+            },
+            "irq_pulse": {
+              "description": "Pulse the interrupt line at each unmasked completion instead of holding it until\nthe acknowledgement: an edge-configured line whose driver has no acknowledge word.",
+              "type": "boolean"
             },
             "model": {
               "const": "completion",
@@ -3519,6 +3552,21 @@
       ],
       "type": "object"
     },
+    "ConvertedOsd": {
+      "description": "Pixel formats for a display controller's converted OSD.",
+      "oneOf": [
+        {
+          "const": "bgra8888_straight",
+          "description": "Blue, green, red and straight alpha, in memory order.",
+          "type": "string"
+        },
+        {
+          "const": "abgr8888_premultiplied",
+          "description": "Alpha, premultiplied blue, green and red, in memory order.",
+          "type": "string"
+        }
+      ]
+    },
     "CoprocessorWrite": {
       "additionalProperties": false,
       "description": "A CP15 or CP14 coprocessor register write during reset.",
@@ -4142,6 +4190,16 @@
       ],
       "type": "object"
     },
+    "OverlayLayout": {
+      "description": "Overlay-plane pixel packing declared by a display controller.",
+      "oneOf": [
+        {
+          "const": "yycbcr422",
+          "description": "Two luma samples followed by shared chroma samples.",
+          "type": "string"
+        }
+      ]
+    },
     "PictureLayout": {
       "description": "Picture-plane pixel packing declared by a display controller.",
       "oneOf": [
@@ -4600,6 +4658,13 @@
             }
           ],
           "description": "Device model and its typed parameters, when declared."
+        },
+        "domain": {
+          "description": "Device domain that serves this block, when the design assigns one.\n\nA domain is a separate bus in the emulator; the shared board bus keeps\nevery block without this field.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "evidence": {
           "description": "How the block's facts were established.",

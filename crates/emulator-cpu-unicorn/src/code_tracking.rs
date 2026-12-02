@@ -1,22 +1,35 @@
 use super::{Core, ffi};
-use fujimod_emulator_cpu::code::CodeTracker;
-use std::cell::Cell;
+use fujimod_emulator_cpu::code::{CodeTracker, Invalidations};
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
 pub(super) struct CodeTracking {
     tracker: CodeTracker,
+    concurrent: bool,
     seen_watches: Cell<u64>,
-    seen_writes: Cell<u64>,
+    invalidations: RefCell<Invalidations>,
 }
 
 impl Core {
-    /// Add this engine to the board's code tracker. All engines sharing this
-    /// tracker must run on its owner thread.
-    pub fn with_code_tracker(mut self, tracker: CodeTracker) -> Result<Self, String> {
+    /// Add this engine to the board's code tracker.
+    pub fn with_code_tracker(self, tracker: CodeTracker) -> Result<Self, String> {
+        self.install_code_tracker(tracker, false)
+    }
+
+    pub(crate) fn with_parallel_code_tracker(self, tracker: CodeTracker) -> Result<Self, String> {
+        self.install_code_tracker(tracker, true)
+    }
+
+    fn install_code_tracker(
+        mut self,
+        tracker: CodeTracker,
+        concurrent: bool,
+    ) -> Result<Self, String> {
         let mut tracking = Box::new(CodeTracking {
             seen_watches: Cell::new(tracker.watch_revision()),
-            seen_writes: Cell::new(tracker.revision()),
+            invalidations: RefCell::new(tracker.subscribe()),
             tracker,
+            concurrent,
         });
         self.check(unsafe {
             ffi::uc_embedder_set_code_tracking(
@@ -33,30 +46,37 @@ impl Core {
 }
 
 impl CodeTracking {
+    pub(super) fn needs_service(&self) -> bool {
+        self.concurrent
+            && (self.seen_watches.get() != self.tracker.watch_revision()
+                || self.invalidations.borrow().pending())
+    }
+
     pub(super) fn before_run(&self, cpu: &Core) -> Result<(), String> {
         let watches = self.tracker.watch_revision();
         if self.seen_watches.get() != watches {
             cpu.check(unsafe { ffi::uc_embedder_sync_code_tracking(cpu.raw) })?;
             self.seen_watches.set(watches);
         }
-        let writes = self.tracker.revision();
-        if self.seen_writes.get() != writes {
-            let mut words = Vec::new();
-            if self
-                .tracker
-                .changed_since(self.seen_writes.get(), |word| words.push(word))
-            {
+        let mut words = Vec::new();
+        match self
+            .invalidations
+            .borrow_mut()
+            .drain(|word| words.push(word))
+        {
+            Some(true) => {
                 words.sort_unstable();
                 words.dedup();
                 for word in words {
                     cpu.invalidate_backing(word, 4)?;
                 }
-            } else {
-                // The bounded journal no longer covers this engine.
+            }
+            Some(false) => {
+                // A collision in the bounded inbox needs a full flush.
                 use fujimod_emulator_cpu::Cpu;
                 cpu.invalidate_code(None)?;
             }
-            self.seen_writes.set(writes);
+            None => {}
         }
         Ok(())
     }
@@ -69,19 +89,33 @@ unsafe extern "C" fn watched(data: *mut c_void, backing: *const u8, size: usize)
 
 unsafe extern "C" fn translated(data: *mut c_void, backing: *const u8, size: usize) -> bool {
     let tracking = unsafe { &*data.cast::<CodeTracking>() };
-    // The native engine provides the backing span used by the translation.
-    let bytes = unsafe { std::slice::from_raw_parts(backing, size) };
-    if let Some(revision) = tracking.tracker.watch_bytes(backing, bytes) {
-        // Unicorn rearms its own TLB when this callback adds a watch.
+    // During a hosted window a peer can write the backing. Take a live
+    // snapshot for the tracker without borrowing shared RAM as a slice.
+    let snapshot;
+    let bytes = if tracking.concurrent {
+        snapshot = {
+            let mut bytes = vec![0; size];
+            unsafe { fujimod_emulator_cpu::memory::read_shared(backing.cast_mut(), &mut bytes) };
+            bytes
+        };
+        &snapshot[..]
+    } else {
+        unsafe { std::slice::from_raw_parts(backing, size) }
+    };
+    let Some(revision) = tracking.tracker.watch_bytes(backing, bytes) else {
+        return false;
+    };
+    // Unicorn rearms the current translation's watches. Leave an unseen peer
+    // registration pending for the next entry even if ours followed it.
+    if tracking.seen_watches.get().wrapping_add(1) == revision {
         tracking.seen_watches.set(revision);
-        return true;
     }
-    false
+    true
 }
 
 unsafe extern "C" fn store(data: *mut c_void, backing: *const u8, size: usize, completed: bool) {
     let tracking = unsafe { &*data.cast::<CodeTracking>() };
-    if completed {
+    if completed && !tracking.concurrent {
         unsafe { tracking.tracker.note_write(backing, size) };
     } else {
         tracking.tracker.note_possible_write(backing, size);
@@ -154,14 +188,14 @@ mod tests {
         assert_eq!(execute(), 1);
         assert!(tracker.watched(shared.as_ptr()));
 
-        let original_revision = tracker.revision();
+        let mut invalidations = tracker.subscribe();
         write(0x4008, 0x1234);
         write(0x4000, original);
-        assert_eq!(tracker.revision(), original_revision);
+        assert_eq!(invalidations.drain(|_| panic!("unchanged code")), None);
 
         write(0x4000, 0xe3a0_0009); // mov r0, #9
         let mut changed = Vec::new();
-        assert!(tracker.changed_since(original_revision, |word| changed.push(word)));
+        assert_eq!(invalidations.drain(|word| changed.push(word)), Some(true));
         assert_eq!(changed, [shared.as_ptr().addr()]);
         assert_eq!(execute(), 9);
     }

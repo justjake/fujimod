@@ -1,8 +1,8 @@
 # Continuous integration
 
-[CI](.github/workflows/ci.yml) runs on every push to `main`, when started by
-hand, and for pull requests through [PR CI](.github/workflows/pr-ci.yml), without
-path filters. Its jobs check Python, JavaScript/TypeScript and Rust
+[CI](.github/workflows/ci.yml) runs on every push to `main` and can also be started by
+hand. It shares its [checks](.github/workflows/checks.yml) with
+[PR CI](.github/workflows/pr-ci.yml). Its jobs check Python, JavaScript/TypeScript and Rust
 independently and run the native and browser suites. The Rust tests build once
 with the `ci` profile (no incremental state, no debug info in dependencies)
 into a [nextest](https://nexte.st) archive, which three jobs download and run in
@@ -59,6 +59,25 @@ crates, mise tools, and uv and pnpm packages keyed on their lockfiles. GitHub
 evicts the least recently used entries beyond the repository's 10 GB.
 Runs share only the Rust test archive between their own jobs, kept for a day.
 
+## Main branch packages
+
+A passing main run publishes an exact-revision GitHub prerelease tagged
+`build-<full Git commit>`. One main run runs at a time, including its publish
+step. Linux ARM64, Linux x86-64 and macOS ARM64 build in parallel. A manual
+CI run on a topic branch rehearses the package builds with read-only access.
+
+Each release includes a native Python wheel and CLI archive for each host,
+one JavaScript package with its WebAssembly runtimes, and
+`fujimod-packages.json` with the commit, filenames, platforms and SHA-256
+digests. The Linux builds target glibc 2.39 and the macOS builds target macOS 15. Install the wheel with uv or pip, the tarball with pnpm or npm, and the
+CLI archive with mise's GitHub release backend. The archive's `bin/` contains
+`fujimod-mcp` and `fujimod-emulator`.
+
+The publisher verifies every uploaded digest before exposing the draft.
+Rerunning a published commit checks the existing release. GitHub Actions
+artifacts used to transfer files between jobs expire after three days.
+The public release assets remain addressable by their commit.
+
 ## Planned structure
 
 This is the agreed design for what comes next; each part replaces the
@@ -69,12 +88,6 @@ description above as it lands.
   and the test jobs download them instead of compiling their own. Rust compiles
   go through a compiler cache, and each output restores only on the exact key of
   the inputs it reads.
-- **`main` publishes its outputs.** Each passing `main` commit uploads those
-  outputs as artifacts named by commit, for builds that pin a FujiMod commit to
-  download instead of compiling; they build from source when no artifact exists.
-  Uploads expire after a few days, a cleanup step after each `main` run deletes
-  all but the newest five commits' outputs, and their total stays under a fixed
-  size cap below the account's artifact storage.
 - **The nightly web deploy ships the newest `main` commit that passed CI,**
   reusing its outputs, instead of running the checks itself. A broken check
   fails the pull request that broke it rather than blocking deploys.

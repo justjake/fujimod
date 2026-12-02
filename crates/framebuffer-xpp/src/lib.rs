@@ -1,6 +1,7 @@
 //! X-Processor Pro framebuffer composition from a read-only register snapshot.
 use fujimod_framebuffer::raster::{self, PixelOrder, Plane};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 pub const CONTROL: u64 = 0x000;
 /// +0x000 bit 0 enables the output and its video plane, bit 2 the OSD layer group.
 pub const VIDEO_ENABLE: u32 = 1 << 0;
@@ -33,7 +34,7 @@ pub struct Capture {
 #[derive(PartialEq)]
 struct Layer {
     width: usize,
-    pixels: Vec<u8>,
+    pixels: Arc<Vec<u8>>,
 }
 
 pub struct Decoder<'a> {
@@ -82,7 +83,9 @@ impl Decoder<'_> {
         &self,
         mut read: impl FnMut(u64, usize) -> Result<Vec<u8>, String>,
     ) -> Result<Option<(u32, u32, Vec<u8>, u64)>, ()> {
-        let Some((capture, top)) = self.capture(&mut read)? else {
+        let Some((capture, top)) =
+            self.capture(None, |address, len, _| read(address, len).map(Some))?
+        else {
             return Ok(None);
         };
         Ok(Some((
@@ -95,10 +98,12 @@ impl Decoder<'_> {
 
     /// Sample the planes once. The reported source address is separate from
     /// the pixel inputs so a buffer flip can reuse identical rendered pixels.
+    /// The reader can return `None` after matching a supplied previous span.
     #[allow(clippy::result_unit_err)]
     pub fn capture(
         &self,
-        mut read: impl FnMut(u64, usize) -> Result<Vec<u8>, String>,
+        previous: Option<&Capture>,
+        mut read: impl FnMut(u64, usize, Option<&[u8]>) -> Result<Option<Vec<u8>>, String>,
     ) -> Result<Option<(Capture, u64)>, ()> {
         if self.word(LAYER_ENABLE) & !0xf != 0 {
             return Err(());
@@ -144,10 +149,15 @@ impl Decoder<'_> {
                     work_width: w,
                     work_height: h,
                     order: PixelOrder::YyCbCr,
+                    alpha: Default::default(),
+                    plane_alpha: 255,
                 };
                 capture.video = Some(
                     raster::capture(
-                        |offset, count| read(buffer + offset, count),
+                        |offset, count| {
+                            read(buffer + offset, count, None)?
+                                .ok_or_else(|| "missing video plane bytes".into())
+                        },
                         plane,
                         width,
                         height,
@@ -165,7 +175,17 @@ impl Decoder<'_> {
                 return Err(());
             }
             let width = w as usize;
-            let pixels = read(buffer, width * h.min(height) as usize * 4).map_err(|_| ())?;
+            let len = width * h.min(height) as usize * 4;
+            let previous = previous
+                .and_then(|frame| frame.layers.get(capture.layers.len()))
+                .map(|layer| &layer.pixels)
+                .filter(|pixels| pixels.len() == len);
+            let pixels = match read(buffer, len, previous.map(|pixels| pixels.as_slice()))
+                .map_err(|_| ())?
+            {
+                Some(bytes) => Arc::new(bytes),
+                None => previous.cloned().ok_or(())?,
+            };
             capture.layers.push(Layer { width, pixels });
             top = buffer;
         }

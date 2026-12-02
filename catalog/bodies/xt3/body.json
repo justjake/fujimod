@@ -40,11 +40,11 @@
         ]
       },
       "gpio_input": {
-        "basis": "Every button the X-T3 body declares on an active-low GPIO pad reads released (pin high): shutter S1 and S2 (port 0 bits 0 and 1), the rear command dial push (port 0 bit 13), Fn1 (port 0 bit 14) and Fn2 (port 2 bit 13). The dial and button pads used to read 0, so in emulation the firmware saw the rear dial pushed from power-on and a rear-dial step opened the magnified view (focus check) instead of only changing the shutter speed. The other bits are 0 as before; they are not measured on an X-T3.",
+        "basis": "Every button the X-T3 body declares on an active-low GPIO pad reads released (pin high): shutter S1 and S2 (port 0 bits 0 and 1), the rear command dial push (port 0 bit 13), Fn1 (port 0 bit 14), the front command dial push (port 2 bit 2) and Fn2 (port 2 bit 13). The dial and button pads used to read 0, so in emulation the firmware saw the rear dial pushed from power-on and a rear-dial step opened the magnified view (focus check) instead of only changing the shutter speed. The other bits are 0 as before; they are not measured on an X-T3.",
         "levels": [
           24579,
           0,
-          8192,
+          8196,
           0,
           0,
           0,
@@ -75,6 +75,22 @@
             "sectors": 16777216
           },
           "host_base": 4294721536
+        },
+        {
+          "card": {
+            "basis": "Declared, not measured: the card a run puts in the second SD host (sd-host-1), an empty 8 GiB SDHC card with high speed in the same FAT32 layout as the slot 1 card. The slot is empty at power-on; a run's sd_card_2 card fills it. The X-T3 has two SD card slots (storage_slots); which physical slot this host serves is not measured, and the emulated host does not model UHS-I or UHS-II modes.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294737920,
+          "present": false
         }
       ],
       "kernel_unit": "kernel",
@@ -92,14 +108,14 @@
         ]
       },
       "processed_frame_input": {
-        "basis": "Declared catalog input.",
-        "frame_period_ticks": 900900,
+        "basis": "The MOVDC outputs keep the sensor's frame period, as the X-S10, X-T30 and X-T4 records do. The firmware does not program this period.",
+        "frame_period_ticks": 1801800,
         "luma": 128
       },
       "sensor_input": {
-        "basis": "Declared catalog input.",
+        "basis": "X-T3 5.11 movie recording (cadence 0x422) sets its V_TIMING delay for one 1001/30000 s frame, 29.97 fps: 0x20a234c takes X = 33367 us from 0x20cea80 (1 x 1001 x 10^6 / 30000) and arms its timer 1330 us short of X. 1801800 ticks is that frame at 54 MHz. Other movie and live-view rates are not measured. The active time is not measured.",
         "frame_active_ticks": 450450,
-        "frame_period_ticks": 900900,
+        "frame_period_ticks": 1801800,
         "statistics_scene": {
           "black_level": 1024,
           "luma": 2048,
@@ -119,6 +135,12 @@
           "page_ticks": 512
         },
         "jedec_id": 0
+      },
+      "xp4_storage_dma_linked": {
+        "basis": "X-T3 5.11 RAW CONVERSION from the playback menu starts storage DMA channel 1 (interrupt line 208) with +0x24 bit 0 set: a linked list of 0x20-byte descriptors, one per RAW line of 0x31e0 bytes, each holding the six words an audio list holds (+0x10..+0x24). Without this declaration the channel refuses the start (Unsupported XP4 DMA extent/repeat). Local strict emulator runs that followed the list on this channel saved the converted JPEG, byte-identical between two runs. The list length and the line size are the firmware's; no transfer time is measured.",
+        "channels": [
+          1
+        ]
       },
       "gpio_interrupts": {
         "basis": "Shutter button. The firmware's key scanner reads GPIO 0.0 (S1) and 0.1 (S2) through the bank's data register (0xfff41014) and reports a key pressed when its level is 0, so both are active low. The firmware registers the two pads' interrupts as GIC 167 and 168, level-sensitive and routed to CPU0, through the GICv2 distributor. Its arm, dispatch and disarm paths write only the distributor, and it arms 167 while S1 is released, so each line is asserted while its pad is low.",
@@ -795,6 +817,18 @@
           "block_id": "countdown-timer-control",
           "channel": 4,
           "rest_phase": 0
+        }
+      ]
+    },
+    {
+      "id": "xt3-front-dial-press",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 2,
+          "pin": 2,
+          "active_level": false
         }
       ]
     },

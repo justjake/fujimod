@@ -110,15 +110,19 @@ impl Camera {
         let library = Library::from_env().map_err(|error| error.to_string())?;
         let state = StateDir::from_env();
         let started = std::time::Instant::now();
-        let camera_request = request.camera_request()?;
-        let policy = camera_request.camera.policy;
+        let mut camera_request = request.camera_request()?;
+        let mut policy = camera_request.camera.policy;
         let preset = camera_request.preset;
         let snapshot = request.snapshot();
         let opened = match &snapshot {
-            Some(snapshot) => {
+            Some(path) => {
+                let snapshot = boot::SnapshotFile::read(path)?;
+                camera_request.camera.cpu_backend = Some(snapshot.cpu_backend()?);
+                policy = snapshot.execution_policy()?;
+                camera_request.camera.policy = policy;
                 let mut opened = open_unbooted(&library, &state, camera_request)
                     .map_err(|error| error.to_string())?;
-                boot::load_snapshot(&mut opened.camera.camera.session, snapshot)?;
+                snapshot.restore(&mut opened.camera.camera.session)?;
                 opened.camera.stage = match boot::status(&opened.camera.camera.session) {
                     Ok(report) if report.status == "rec" => Stage::Rec,
                     _ => Stage::FirmwareLoaded,
@@ -165,6 +169,7 @@ impl Camera {
             "release": release,
             "snapshot": snapshot.as_ref().map(|path| path.display().to_string()),
             "execution_policy": policy.name(),
+            "cpu_backend": camera.resolved.configuration.cpu_backend(),
             "stage": stage.name(),
             "rec_unobserved": rec_unobserved,
             "wall_seconds": started.elapsed().as_secs_f64(),
@@ -687,6 +692,13 @@ mod tests {
         assert_eq!(summary["opened"]["boot"], "stock");
         assert_eq!(summary["opened"]["firmware"], "x70-110");
         assert_eq!(summary["opened"]["execution_policy"], "exact");
+        let dynarmic = cfg!(all(
+            feature = "dynarmic",
+            any(target_arch = "aarch64", target_arch = "x86_64"),
+            any(target_os = "linux", target_os = "macos")
+        ));
+        let cpu_backend = if dynarmic { "dynarmic" } else { "unicorn" };
+        assert_eq!(summary["opened"]["cpu_backend"], cpu_backend);
         let directory =
             std::env::temp_dir().join(format!("fujimod-mcp-snapshot-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -701,7 +713,27 @@ mod tests {
         let (restored, (summary, _)) = Camera::open(restored).unwrap();
         assert_eq!(summary["opened"]["stage"], "REC");
         assert_eq!(summary["opened"]["snapshot"], file.display().to_string());
+        assert_eq!(summary["opened"]["cpu_backend"], cpu_backend);
         assert_eq!(boot::status(&restored.session).unwrap().status, "rec");
+        drop(restored);
+
+        if dynarmic {
+            let mut legacy = x70("stock").camera_request().unwrap();
+            legacy.camera.engine = Some(fujimod_emulator_camera::RunEngine::Unicorn);
+            let library = Library::from_env().unwrap();
+            let saved = open_camera(&library, &StateDir::from_env(), legacy).unwrap();
+            let file = directory.join("unicorn.snapshot");
+            boot::save_snapshot(&saved.camera.camera.session, &file).unwrap();
+            drop(saved);
+
+            let mut restored = x70("stock");
+            restored.camera.snapshot = Some(file.to_string_lossy().into_owned());
+            let (restored, (summary, _)) = Camera::open(restored).unwrap();
+            assert_eq!(summary["opened"]["cpu_backend"], "unicorn");
+            assert_eq!(summary["opened"]["execution_policy"], "exact");
+            assert_eq!(summary["opened"]["stage"], "REC");
+            assert_eq!(boot::status(&restored.session).unwrap().status, "rec");
+        }
         std::fs::remove_dir_all(&directory).unwrap();
         eprintln!("open and restore in {:?}", started.elapsed());
     }

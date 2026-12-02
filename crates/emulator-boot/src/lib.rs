@@ -21,6 +21,8 @@ pub mod patch;
 mod png_writer;
 use fujimod_emulator_board_graph as graph;
 mod exr2;
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+mod rec_observation;
 mod x70;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub mod xp5;
@@ -32,7 +34,7 @@ pub use firmware_file::FirmwareFile;
 use fujimod_catalog::reference::PartModel;
 use fujimod_catalog_assets::Content;
 use fujimod_catalog_configuration::{
-    Exr2RunInputs, RunExecution, RunInputs, RunPurpose, RunScene, RunStart,
+    Exr2RunInputs, RunCpuBackend, RunExecution, RunInputs, RunPurpose, RunScene, RunStart,
 };
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::{
@@ -51,6 +53,37 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+
+/// Select the exact native JIT for strict EXR II, XP4, and X-Processor Pro startup.
+/// The caller applies this preference only when the run can use exact scheduling.
+pub fn prefer_dynarmic(resolved: &mut ResolvedConfiguration) -> Result<(), String> {
+    if factory::dynarmic_available()
+        && matches!(resolved.reference.soc.id.as_str(), "exr2" | "xp4" | "xpp")
+        && resolved
+            .configuration
+            .preset
+            .as_ref()
+            .is_none_or(|preset| preset.factory_options.cpu_backend.is_none())
+    {
+        resolved.override_cpu_backend(RunCpuBackend::Dynarmic)?;
+    }
+    Ok(())
+}
+
+/// The CPU backend selected by the run configuration and host capabilities.
+pub fn cpu_backend(resolved: &ResolvedConfiguration) -> RunCpuBackend {
+    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    if resolved.reference.soc.id == "xp5" {
+        return fujimod_emulator_xp5_board::boot::companion_backend(
+            resolved
+                .configuration
+                .preset
+                .as_ref()
+                .and_then(|preset| preset.factory_options.cpu_backend),
+        );
+    }
+    resolved.configuration.cpu_backend()
+}
 
 /// Every binary input location is supplied by the embedding program.
 #[derive(Clone, Debug)]
@@ -178,7 +211,9 @@ struct FirstStart {
 }
 /// A fully resolved run assembled before loading caller files or creating CPUs.
 pub struct Prepared {
-    resolved: ResolvedConfiguration,
+    // Boxed: the resolved configuration is about 19 KB, and every move of a
+    // Prepared value would otherwise copy it on the stack.
+    resolved: Box<ResolvedConfiguration>,
     execution: factory::Graph,
     execution_value: Value,
     plan: Plan,
@@ -326,17 +361,18 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         &execution,
         execution_policy.instructions_per_tick,
     );
-    let (plan, devices_value, scene) = if construction {
+    let (plan, devices_value, scene, sensor_rgb) = if construction {
         exr2::assemble(&resolved, scene_input)?
     } else {
-        x70::assemble(
+        let (plan, devices_value, scene) = x70::assemble(
             &resolved.reference,
             configuration,
             resolved.start,
             dram_address_space_limit_bytes,
             inputs.ok_or("native X70 boot requires declared startup inputs")?,
             scene_input,
-        )?
+        )?;
+        (plan, devices_value, scene, None)
     };
     plan.validate_reset_outputs(
         &execution
@@ -355,7 +391,7 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
             })
             .collect::<Vec<_>>(),
     )?;
-    let generated_assets = scene_input
+    let mut generated_assets = scene_input
         .generated_assets
         .iter()
         .map(|asset| {
@@ -366,6 +402,13 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    if let Some(rgb) = sensor_rgb {
+        generated_assets.push(Generated {
+            name: exr2::SENSOR_FRAMES.into(),
+            size: rgb.len(),
+            pattern: rgb,
+        });
+    }
     let mut core_indexes = BTreeMap::new();
     for (index, processor) in resolved.reference.soc.processors.iter().enumerate() {
         core_indexes.insert(processor.id.as_str(), index);
@@ -460,7 +503,7 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         address: rom_identity.address,
     };
     Ok(Prepared {
-        resolved,
+        resolved: Box::new(resolved),
         execution,
         execution_value,
         plan,
@@ -982,6 +1025,7 @@ pub struct Request {
     /// without an entry keeps the card the run declares.
     pub cards: BTreeMap<u8, media::CardInsert>,
     pub discovery: bool,
+    pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
     /// Guest ticks the modeled SD card host charges for each data transfer.
     /// Absence keeps the run's catalog value.
     pub sd_card_transfer_ticks: Option<u64>,
@@ -1070,17 +1114,19 @@ pub fn open_request(
             scene: request.scene,
             output: None,
             mode: discovery_mode(request.discovery),
+            execution_policy: request.execution_policy,
             quantum: None,
             camera_settings: request.camera_settings,
             flash_seeds: Vec::new(),
         }),
         StartupPath::Application => {
-            if let Some(slot) = cards.keys().find(|slot| **slot != 1) {
+            if let Some(slot) = cards.keys().find(|slot| !matches!(slot, 1 | 2)) {
                 return Err(format!(
-                    "body {} has one SD card slot, not slot {slot}",
+                    "body {} has SD card slots 1 and 2 at most, not slot {slot}",
                     resolved.reference.body.id
                 ));
             }
+            let second_card = cards.remove(&2);
             let card = cards.remove(&1).unwrap_or_default();
             if !card.present || card.write_protected {
                 return Err(
@@ -1094,6 +1140,7 @@ pub fn open_request(
                 quantum: None,
                 card_image: card.image,
                 card_files: card.files,
+                second_card,
                 camera_settings: request.camera_settings,
             })
         }
@@ -1196,12 +1243,71 @@ impl TraceOutput {
 
 /// Restore a portable snapshot into a session built from the same inputs.
 pub fn load_snapshot(session: &mut Session, path: &Path) -> Result<(), String> {
-    let mut restore = || -> Result<(), String> {
-        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-        let point = session.import_snapshot(&bytes)?;
-        session.restore(&point)
-    };
-    restore().map_err(|error| format!("{}: {error}", path.display()))
+    SnapshotFile::read(path)?.restore(session)
+}
+
+/// A portable snapshot opened once so a caller can choose the CPU backend
+/// before constructing the session that will restore it.
+pub struct SnapshotFile {
+    path: PathBuf,
+    state: fujimod_emulator_devices::checkpoint::Checkpoint,
+}
+
+impl SnapshotFile {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let state = fujimod_emulator_devices::checkpoint::Checkpoint::from_bytes(&bytes)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(Self {
+            path: path.into(),
+            state,
+        })
+    }
+
+    pub fn cpu_backend(&self) -> Result<RunCpuBackend, String> {
+        let definition = fujimod_emulator_session::checkpoint::Snapshot::definition(&self.state)
+            .map_err(|error| format!("{}: {error}", self.path.display()))?;
+        // XP5 definitions describe the SoC wiring. The companion snapshot
+        // identifies its actual backend independently of the A53 backend.
+        let dynarmic_m4 = definition
+            .pointer("/execution/kind")
+            .and_then(Value::as_str)
+            == Some("xp5")
+            && self.state.children()[0]
+                .blobs()
+                .iter()
+                .any(|blob| blob.starts_with(b"dynarmic-m4-"));
+        let dynarmic = definition
+            .pointer("/execution/processors")
+            .and_then(Value::as_array)
+            .is_some_and(|processors| {
+                processors
+                    .iter()
+                    .any(|processor| processor["cpu_backend"] == "dynarmic")
+            });
+        Ok(if dynarmic || dynarmic_m4 {
+            RunCpuBackend::Dynarmic
+        } else {
+            RunCpuBackend::Unicorn
+        })
+    }
+
+    pub fn execution_policy(&self) -> Result<fujimod_emulator_cpu::ExecutionPolicy, String> {
+        fujimod_emulator_session::checkpoint::Snapshot::definition(&self.state)
+            .and_then(|_| {
+                fujimod_emulator::board::keyframe::Keyframe::portable_policy(
+                    &self.state.children()[0],
+                )
+            })
+            .map_err(|error| format!("{}: {error}", self.path.display()))
+    }
+
+    pub fn restore(self, session: &mut Session) -> Result<(), String> {
+        session
+            .import_checkpoint(&self.state)
+            .and_then(|point| session.restore(&point))
+            .map_err(|error| format!("{}: {error}", self.path.display()))
+    }
 }
 
 /// Write a portable snapshot of the current session boundary.
@@ -1681,7 +1787,7 @@ fn open_prepared_epoch(
         epoch.as_ref().map_or(0, |e| e.0),
         &mut RefuseAdapters,
     )?;
-    let bus = Bus::from_graph(mode, built.graph)?;
+    let bus = Bus::from_graph(mode, built.graph)?.shared;
     let mut options = factory::Options::new(prepared.execution_policy.engine);
     if epoch.is_none()
         && let Some(byte) = ram_fill
@@ -1692,6 +1798,7 @@ fn open_prepared_epoch(
         options = options.with_epoch(tick, counts);
     }
     let mut board = graph.build(options, bus, None)?;
+    board.set_report_tick_rate(EXR2_TICKS_PER_SECOND);
     for controller in built.core_interrupts {
         board.configure_core_interrupts(
             controller.core,
@@ -1770,6 +1877,12 @@ fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecRepo
             .transpose()?
             .unwrap_or(0)
             != 0;
+    let scanout_instance = presented_instances(&session.scanout_state(&o.scanout)?)
+        .into_iter()
+        .next();
+    if scanout_instance.is_some() {
+        session.board.note_first_frame();
+    }
     Ok(RecReport {
         status: "running".into(),
         instructions: session.board.instruction_counts().iter().sum(),
@@ -1782,9 +1895,7 @@ fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecRepo
         pending,
         setup_presses: presses,
         translation_cache_size_bytes: session.board.translation_cache_size_bytes(),
-        scanout_instance: presented_instances(&session.scanout_state(&o.scanout)?)
-            .into_iter()
-            .next(),
+        scanout_instance,
         failure: None,
         discovery_callee_stubs: session.board.discovery_callee_stubs(),
     })
@@ -2105,6 +2216,7 @@ fn to_rec_inner(
             && presented
         {
             report.status = "rec".into();
+            session.board.note_shooting_screen();
             return Ok(report);
         }
         let result = if driver.automatic_setup
@@ -2218,6 +2330,7 @@ pub fn status(session: &Session) -> Result<RecReport, String> {
         && !report.pending
         && presented
     {
+        session.board.note_shooting_screen();
         "rec"
     } else if report.failure.is_some() {
         "stopped"
@@ -2314,7 +2427,7 @@ pub fn lcd_frames(
             .height
             .try_into()
             .map_err(|_| "frame height exceeds u32")?,
-        rgba,
+        rgba: rgba.into(),
     }])
 }
 

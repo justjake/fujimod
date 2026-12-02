@@ -8,10 +8,15 @@
 #include "dynarmic/ir/basic_block.h"
 #include "dynarmic/ir/cond.h"
 #include <memory>
+#include <algorithm>
+#include <vector>
 #include <array>
 #include <cstring>
 #include <atomic>
+#include <optional>
+#include <bit>
 #include <utility>
+#include <ctime>
 
 using Dynarmic::ExclusiveMonitor;
 using namespace Dynarmic::A32;
@@ -20,8 +25,27 @@ struct DynarmicInstance;
 
 class CP15Impl final : public Coprocessor {
 public:
-    explicit CP15Impl(DynarmicInstance* inst) : instance(inst) {
+    static constexpr uint32_t A7ActlrMask = 0x1000fc40u;
+    static constexpr uint32_t A7ActlrSmp = 1u << 6;
+    static constexpr uint32_t A7NsacrNsSmp = 1u << 18;
+    // Cortex-A7 MPCore TRM DDI0464F 4.3.32/4.3.34: NSACR controls the
+    // Non-secure CPACR CP10/CP11 fields and can force ASEDIS/D32DIS to one.
+    static constexpr uint32_t A7CpacrMask = 0xc0f00000u;
+    static constexpr uint32_t A7CpacrAseDis = 1u << 31;
+    static constexpr uint32_t A7CpacrD32Dis = 1u << 30;
+    static constexpr uint32_t A7CpacrCp11 = 3u << 22;
+    static constexpr uint32_t A7CpacrCp10 = 3u << 20;
+    static constexpr uint32_t A7NsacrNsAseDis = 1u << 15;
+    static constexpr uint32_t A7NsacrNsD32Dis = 1u << 14;
+    static constexpr uint32_t A7NsacrCp11 = 1u << 11;
+    static constexpr uint32_t A7NsacrCp10 = 1u << 10;
+
+    explicit CP15Impl(DynarmicInstance* inst, bool rprofile) : instance(inst), rprofile(rprofile) {
         regs.fill(0);
+        if (rprofile) {
+            regs[encode(0, 0, 0, 0)] = 0x411fc153; // MIDR (ARM Cortex-R5 r1p3)
+            return;
+        }
         regs[encode(0, 0, 0, 0)] = 0x410fc075; // MIDR (ARM Cortex-A7 r0p5)
         regs[encode(0, 0, 0, 1)] = 0x8444c004; // CTR
         regs[encode(0, 0, 0, 5)] = 0x80000000; // MPIDR (Multiprocessor Affinity, Core 0 default)
@@ -31,7 +55,46 @@ public:
         regs[encode(4, 15, 0, 0)] = 0xffff0000; // CBAR (Configuration Base Address)
         regs[encode(1, 0, 0, 0)] = cache_ids[0]; // CCSIDR default
         regs[encode(1, 0, 0, 1)] = 0x0a200023;   // CLIDR (Cortex-A7: L1 split I/D, L2 unified, LoC=2)
+        regs[encode(0, 14, 0, 0)] = GenericTimerHz; // CNTFRQ, as Unicorn resets it
     }
+
+    // The generic timer as Unicorn's Cortex-A7 core models it: CNTFRQ
+    // resets to 62.5 MHz, the physical count is the host's monotonic clock
+    // in 16 ns steps, and the comparators ignore writes and read as zero.
+    // No timer interrupt is wired.
+    static constexpr uint32_t GenericTimerHz = 62500000;
+    static constexpr uint64_t GenericTimerNs = 16;
+
+    // The 64-bit CP15 registers Unicorn's Cortex-A7 core stores, as
+    // (low, high) words: TTBR0, TTBR1 and PAR, whose 32-bit views are their
+    // low halves, then HTTBR and CNTVOFF. Unused CRn 15 encodings (opc2 6
+    // and 7) hold the other halves, so snapshots keep them.
+    std::optional<std::array<uint32_t*, 2>> StoredTwoWords(unsigned opc1, unsigned crm) {
+        uint32_t* const high = &regs[encode(opc1, 15, crm, 7)];
+        if (crm == 2 && opc1 <= 1) {
+            return std::array<uint32_t*, 2>{&regs[encode(0, 2, 0, opc1)], high};
+        }
+        if (crm == 7 && opc1 == 0) {
+            return std::array<uint32_t*, 2>{&regs[encode(0, 7, 4, 0)], high};
+        }
+        if (opc1 == 4 && (crm == 2 || crm == 14)) {
+            return std::array<uint32_t*, 2>{&regs[encode(4, 15, crm, 6)], high};
+        }
+        return std::nullopt;
+    }
+    // CNTP_CVAL, CNTV_CVAL, CNTHP_CVAL.
+    static bool TimerComparator(unsigned opc1, unsigned crm) {
+        return crm == 14 && (opc1 == 2 || opc1 == 3 || opc1 == 6);
+    }
+    static std::uint64_t Ignore(void*, std::uint32_t, std::uint32_t) {
+        return 0;
+    }
+    static std::uint64_t ReadPhysicalCount(void* user_arg, std::uint32_t, std::uint32_t);
+    static std::uint64_t ReadVirtualCount(void* user_arg, std::uint32_t, std::uint32_t);
+    // Coprocessor accesses this model has no answer for. The host step
+    // refuses them before the JIT translates any; this only makes a missed
+    // one end the run as an undefined instruction instead of aborting.
+    static std::uint64_t Unsupported(void* user_arg, std::uint32_t, std::uint32_t);
 
     static constexpr size_t encode(unsigned opc1, unsigned crn, unsigned crm, unsigned opc2) {
         return ((opc1 & 7) << 11) | ((crn & 15) << 7) | ((crm & 15) << 3) | (opc2 & 7);
@@ -47,41 +110,85 @@ public:
         return 0;
     }
 
+    static std::uint64_t WriteACTLR(void* user_arg, std::uint32_t val, std::uint32_t);
+    static std::uint64_t ReadCPACR(void* user_arg, std::uint32_t, std::uint32_t);
+    static std::uint64_t WriteCPACR(void* user_arg, std::uint32_t val, std::uint32_t);
+
+    bool IsNonSecure() const;
+    uint32_t ReadGuestCPACR() const;
+    void WriteGuestCPACR(uint32_t value);
+
     std::optional<Callback> CompileInternalOperation(bool, unsigned, CoprocReg, CoprocReg, CoprocReg, unsigned) override {
-        return std::nullopt;
+        return Callback{ &Unsupported, instance };
     }
 
-    CallbackOrAccessOneWord CompileSendOneWord(bool, unsigned opc1, CoprocReg CRn, CoprocReg CRm, unsigned opc2) override {
+    CallbackOrAccessOneWord CompileSendOneWord(bool two, unsigned opc1, CoprocReg CRn, CoprocReg CRm, unsigned opc2) override {
+        if (two) {
+            return Callback{ &Unsupported, instance }; // MCR2, MRC2
+        }
         unsigned crn = static_cast<unsigned>(CRn);
         unsigned crm = static_cast<unsigned>(CRm);
         if (opc1 == 2 && crn == 0 && crm == 0 && opc2 == 0) {
             return Callback{ &WriteCSSELR, this };
         }
+        if (!rprofile && opc1 == 0 && crn == 1 && crm == 0 && opc2 == 1) {
+            return Callback{ &WriteACTLR, this };
+        }
+        if (!rprofile && opc1 == 0 && crn == 1 && crm == 0 && opc2 == 2) {
+            return Callback{ &WriteCPACR, this };
+        }
         size_t key = encode(opc1, crn, crm, opc2);
         return &regs[key];
     }
 
-    CallbackOrAccessTwoWords CompileSendTwoWords(bool, unsigned, CoprocReg) override {
-        return std::monostate{};
+    CallbackOrAccessTwoWords CompileSendTwoWords(bool two, unsigned opc, CoprocReg CRm) override {
+        const auto crm = static_cast<unsigned>(CRm);
+        if (!two && !rprofile) {
+            if (const auto words = StoredTwoWords(opc, crm)) {
+                return *words;
+            }
+            if (TimerComparator(opc, crm)) {
+                return Callback{ &Ignore, this };
+            }
+        }
+        return Callback{ &Unsupported, instance };
     }
 
-    CallbackOrAccessOneWord CompileGetOneWord(bool, unsigned opc1, CoprocReg CRn, CoprocReg CRm, unsigned opc2) override {
+    CallbackOrAccessOneWord CompileGetOneWord(bool two, unsigned opc1, CoprocReg CRn, CoprocReg CRm, unsigned opc2) override {
+        if (two) {
+            return Callback{ &Unsupported, instance }; // MCR2, MRC2
+        }
         unsigned crn = static_cast<unsigned>(CRn);
         unsigned crm = static_cast<unsigned>(CRm);
+        if (!rprofile && opc1 == 0 && crn == 1 && crm == 0 && opc2 == 2) {
+            return Callback{ &ReadCPACR, this };
+        }
         size_t key = encode(opc1, crn, crm, opc2);
         return &regs[key];
     }
 
-    CallbackOrAccessTwoWords CompileGetTwoWords(bool, unsigned, CoprocReg) override {
-        return std::monostate{};
+    CallbackOrAccessTwoWords CompileGetTwoWords(bool two, unsigned opc, CoprocReg CRm) override {
+        const auto crm = static_cast<unsigned>(CRm);
+        if (!two && !rprofile) {
+            if (crm == 14 && opc <= 1) {
+                return Callback{ opc == 0 ? &ReadPhysicalCount : &ReadVirtualCount, this }; // CNTPCT, CNTVCT
+            }
+            if (const auto words = StoredTwoWords(opc, crm)) {
+                return *words;
+            }
+            if (TimerComparator(opc, crm)) {
+                return Callback{ &Ignore, this };
+            }
+        }
+        return Callback{ &Unsupported, instance };
     }
 
     std::optional<Callback> CompileLoadWords(bool, bool, CoprocReg, std::optional<std::uint8_t>) override {
-        return std::nullopt;
+        return Callback{ &Unsupported, instance };
     }
 
     std::optional<Callback> CompileStoreWords(bool, bool, CoprocReg, std::optional<std::uint8_t>) override {
-        return std::nullopt;
+        return Callback{ &Unsupported, instance };
     }
 
     uint32_t Read(unsigned opc1, unsigned crn, unsigned crm, unsigned opc2) const {
@@ -89,6 +196,9 @@ public:
     }
 
     void Write(unsigned opc1, unsigned crn, unsigned crm, unsigned opc2, uint32_t val) {
+        if (!rprofile && opc1 == 0 && crn == 1 && crm == 0 && opc2 == 1) {
+            val &= A7ActlrMask; // Cortex-A7 ACTLR writable bits.
+        }
         regs[encode(opc1, crn, crm, opc2)] = val;
     }
 
@@ -98,8 +208,39 @@ public:
     }
 
     DynarmicInstance* instance;
+    bool rprofile;
     std::array<uint32_t, 16384> regs;
     std::array<uint32_t, 3> cache_ids{0x7000001a, 0x20000009, 0x7000003a};
+};
+
+// Every other coprocessor: no access has an answer (see CP15Impl::Unsupported).
+class UndefinedCoprocessor final : public Coprocessor {
+public:
+    explicit UndefinedCoprocessor(DynarmicInstance* inst) : undefined{ &CP15Impl::Unsupported, inst } {}
+    std::optional<Callback> CompileInternalOperation(bool, unsigned, CoprocReg, CoprocReg, CoprocReg, unsigned) override {
+        return undefined;
+    }
+    CallbackOrAccessOneWord CompileSendOneWord(bool, unsigned, CoprocReg, CoprocReg, unsigned) override {
+        return undefined;
+    }
+    CallbackOrAccessTwoWords CompileSendTwoWords(bool, unsigned, CoprocReg) override {
+        return undefined;
+    }
+    CallbackOrAccessOneWord CompileGetOneWord(bool, unsigned, CoprocReg, CoprocReg, unsigned) override {
+        return undefined;
+    }
+    CallbackOrAccessTwoWords CompileGetTwoWords(bool, unsigned, CoprocReg) override {
+        return undefined;
+    }
+    std::optional<Callback> CompileLoadWords(bool, bool, CoprocReg, std::optional<std::uint8_t>) override {
+        return undefined;
+    }
+    std::optional<Callback> CompileStoreWords(bool, bool, CoprocReg, std::optional<std::uint8_t>) override {
+        return undefined;
+    }
+
+private:
+    Callback undefined;
 };
 
 class UserCallbacksImpl final : public UserCallbacks {
@@ -107,14 +248,15 @@ public:
     explicit UserCallbacksImpl(DynarmicCallbacks cb, DynarmicInstance* inst)
         : callbacks(cb), instance(inst) {}
 
+    static void WritePrimask(std::uint64_t, std::uint64_t, std::uint64_t);
     static void GuardTransfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
         const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
         self->callbacks.guard_transfer(self->callbacks.user_data, word, base);
     }
 
-    static void GuardThumbStack(std::uint64_t ctx, std::uint64_t instruction, std::uint64_t sp) {
+    static void GuardThumbTransfer(std::uint64_t ctx, std::uint64_t instruction, std::uint64_t base) {
         const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
-        self->callbacks.guard_thumb_stack(self->callbacks.user_data, instruction, sp);
+        self->callbacks.guard_thumb_transfer(self->callbacks.user_data, instruction, base);
     }
 
     bool PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) override;
@@ -190,9 +332,12 @@ private:
     struct PrefetchedCode {
         VAddr address;
         std::uint32_t word;
+        std::optional<std::uint32_t> next_word;
     };
 
     std::optional<std::uint32_t> ReadCheckedCode(VAddr address);
+    std::optional<Dynarmic::IR::A32RestoringDivision> MatchRestoringDivision(VAddr pc, uint32_t first);
+    std::optional<Dynarmic::IR::A32CountedShift> MatchCountedShift(VAddr pc, uint32_t first);
     std::optional<PrefetchedCode> prefetched_code;
     bool compiled_multiple_transfer = false;
     bool compiled_thumb_access = false;
@@ -205,14 +350,99 @@ private:
 struct DynarmicInstance {
     DynarmicCallbacks callbacks;
     bool thumb_only;
+    bool fuse_thumb_scalar_prefix = false;
     std::unique_ptr<UserCallbacksImpl> callbacks_impl;
     std::shared_ptr<CP15Impl> cp15_impl;
     ExclusiveMonitor monitor{1};
     std::array<std::uint8_t*, UserConfig::NUM_PAGE_TABLE_ENTRIES> page_table{};
+    std::unique_ptr<const std::uint64_t*[]> code_watch_pages;
     std::unique_ptr<Jit> jit;
     DynarmicExitReason exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
     std::atomic<bool> stop_requested{false};
+    bool loop_acceleration = true;
+    // Sorted A32 addresses whose entry the host observes: native blocks end
+    // before them and exit there, so the host steps each one with its hooks.
+    std::vector<std::uint32_t> watched_pcs;
 };
+
+std::uint64_t CP15Impl::WriteACTLR(void* user_arg, std::uint32_t val, std::uint32_t) {
+    auto self = static_cast<CP15Impl*>(user_arg);
+    const uint32_t cpsr = self->instance->jit->Cpsr();
+    const bool monitor = (cpsr & 0x1f) == 0x16;
+    const bool nonsecure = !monitor && (self->Read(0, 1, 1, 0) & 1) != 0;
+    uint32_t mask = A7ActlrMask;
+    if (nonsecure) {
+        // DDI0464F 4.3.34: NSACR.NS_SMP grants the Non-secure SMP bit;
+        // without it, Non-secure ACTLR writes are ignored.
+        mask = (self->Read(0, 1, 1, 2) & A7NsacrNsSmp) ? A7ActlrSmp : 0;
+    }
+    const uint32_t current = self->Read(0, 1, 0, 1);
+    self->Write(0, 1, 0, 1, (current & ~mask) | (val & mask));
+    return 0;
+}
+
+std::uint64_t CP15Impl::ReadPhysicalCount(void*, std::uint32_t, std::uint32_t) {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const auto ns = static_cast<std::uint64_t>(now.tv_sec) * 1000000000u + static_cast<std::uint64_t>(now.tv_nsec);
+    return ns / GenericTimerNs;
+}
+
+std::uint64_t CP15Impl::ReadVirtualCount(void* user_arg, std::uint32_t, std::uint32_t) {
+    const auto self = static_cast<CP15Impl*>(user_arg);
+    // CNTVOFF applies in every state, as in Unicorn's core.
+    const std::uint64_t offset =
+        (static_cast<std::uint64_t>(self->regs[encode(4, 15, 14, 7)]) << 32) | self->regs[encode(4, 15, 14, 6)];
+    return ReadPhysicalCount(user_arg, 0, 0) - offset;
+}
+
+std::uint64_t CP15Impl::Unsupported(void* user_arg, std::uint32_t, std::uint32_t) {
+    const auto instance = static_cast<DynarmicInstance*>(user_arg);
+    instance->exit_reason = DYNARMIC_EXIT_REASON_UNDEFINED;
+    instance->jit->HaltExecution();
+    return 0;
+}
+
+bool CP15Impl::IsNonSecure() const {
+    const uint32_t mode = instance->jit->Cpsr() & 0x1f;
+    // Monitor mode is Secure regardless of SCR.NS.
+    return mode != 0x16 && (Read(0, 1, 1, 0) & 1) != 0;
+}
+
+uint32_t CP15Impl::ReadGuestCPACR() const {
+    uint32_t value = Read(0, 1, 0, 2) & A7CpacrMask;
+    if (!IsNonSecure()) {
+        return value;
+    }
+    const uint32_t nsacr = Read(0, 1, 1, 2);
+    if ((nsacr & A7NsacrCp10) == 0) value &= ~A7CpacrCp10;
+    if ((nsacr & A7NsacrCp11) == 0) value &= ~A7CpacrCp11;
+    if ((nsacr & A7NsacrNsAseDis) != 0) value |= A7CpacrAseDis;
+    if ((nsacr & A7NsacrNsD32Dis) != 0) value |= A7CpacrD32Dis;
+    return value;
+}
+
+void CP15Impl::WriteGuestCPACR(uint32_t value) {
+    uint32_t writable = A7CpacrMask;
+    if (IsNonSecure()) {
+        const uint32_t nsacr = Read(0, 1, 1, 2);
+        if ((nsacr & A7NsacrCp10) == 0) writable &= ~A7CpacrCp10;
+        if ((nsacr & A7NsacrCp11) == 0) writable &= ~A7CpacrCp11;
+        if ((nsacr & A7NsacrNsAseDis) != 0) writable &= ~A7CpacrAseDis;
+        if ((nsacr & A7NsacrNsD32Dis) != 0) writable &= ~A7CpacrD32Dis;
+    }
+    const uint32_t current = Read(0, 1, 0, 2);
+    Write(0, 1, 0, 2, (current & ~writable) | (value & writable));
+}
+
+std::uint64_t CP15Impl::ReadCPACR(void* user_arg, std::uint32_t, std::uint32_t) {
+    return static_cast<CP15Impl*>(user_arg)->ReadGuestCPACR();
+}
+
+std::uint64_t CP15Impl::WriteCPACR(void* user_arg, std::uint32_t val, std::uint32_t) {
+    static_cast<CP15Impl*>(user_arg)->WriteGuestCPACR(val);
+    return 0;
+}
 
 extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
     UserCallbacksImpl::GuardTransfer(ctx, word, base);
@@ -221,11 +451,82 @@ extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t
 constexpr uint32_t exit_before_instruction = 0x01000000;
 constexpr uint32_t max_block_instructions = 24;
 
+std::optional<Dynarmic::IR::A32CountedShift> UserCallbacksImpl::MatchCountedShift(VAddr pc, uint32_t first) {
+    using Dynarmic::IR::A32CountedShift;
+    constexpr uint32_t bytes = A32CountedShift::instruction_count * 4;
+    const uint32_t shifted = (first >> 12) & 15;
+    // MOV Rv, Rv, LSR #1. A proof must exclude the program counter.
+    if (shifted == 15 || first != (0xe1a000a0 | (shifted << 12) | shifted)
+        || pc > UINT32_MAX - bytes) {
+        return std::nullopt;
+    }
+    const auto add = ReadCheckedCode(pc + 4);
+    if (!add) {
+        return std::nullopt;
+    }
+    const uint32_t counter = (*add >> 12) & 15;
+    // ADD Rc, Rc, #1; CMP Rv, #1; BHI to the first instruction.
+    if (counter == 15 || counter == shifted
+        || *add != (0xe2800001 | (counter << 16) | (counter << 12))
+        || ReadCheckedCode(pc + 8) != (0xe3500001 | (shifted << 16))
+        || ReadCheckedCode(pc + 12) != 0x8afffffb) {
+        return std::nullopt;
+    }
+    return A32CountedShift{static_cast<uint8_t>(shifted), static_cast<uint8_t>(counter)};
+}
+
+std::optional<Dynarmic::IR::A32RestoringDivision> UserCallbacksImpl::MatchRestoringDivision(VAddr pc, uint32_t first) {
+    using Dynarmic::IR::A32RestoringDivision;
+    constexpr uint32_t bytes = A32RestoringDivision::instruction_count * 4;
+    if ((first & 0xfff0fff0) != 0xe1500000 || pc > UINT32_MAX - bytes) {
+        return std::nullopt;
+    }
+    const uint32_t remainder = (first >> 16) & 15;
+    const uint32_t divisor = first & 15;
+    const uint32_t remainder_operand = remainder << 16;
+    const uint32_t compare = 0xe1500000 | remainder_operand | divisor;
+    const uint32_t subtract = 0x20400000 | remainder_operand | (remainder << 12) | divisor;
+    if (ReadCheckedCode(pc + 4) != subtract) {
+        return std::nullopt;
+    }
+    const auto accumulate = ReadCheckedCode(pc + 8);
+    if (!accumulate) {
+        return std::nullopt;
+    }
+    const uint32_t quotient = (*accumulate >> 12) & 15;
+    const uint32_t place = *accumulate & 15;
+    const uint32_t registers = (1u << remainder) | (1u << divisor) | (1u << quotient) | (1u << place);
+    const uint32_t or_result = 0x21800000 | (quotient << 16) | (quotient << 12) | place;
+    if (std::popcount(registers) != 4 || (registers & (1u << 15)) != 0 || *accumulate != or_result) {
+        return std::nullopt;
+    }
+    for (uint32_t shift = 1; shift < 4; ++shift) {
+        const uint32_t lsr = (shift << 7) | (1 << 5);
+        const uint32_t group = pc + shift * 12;
+        if (ReadCheckedCode(group) != (compare | lsr)
+            || ReadCheckedCode(group + 4) != (subtract | lsr)
+            || ReadCheckedCode(group + 8) != (or_result | lsr)) {
+            return std::nullopt;
+        }
+    }
+    const auto branch = ReadCheckedCode(pc + bytes - 4);
+    // BNE back to the first comparison, relative to the architectural PC.
+    constexpr uint32_t branch_offset = (0u - (bytes + 4) / 4) & 0x00ffffff;
+    if (ReadCheckedCode(pc + 48) != (0xe3500000 | remainder_operand)
+        || ReadCheckedCode(pc + 52) != (0x11b00220 | (place << 12) | place)
+        || ReadCheckedCode(pc + 56) != (0x11a00220 | (divisor << 12) | divisor)
+        || branch != (0x1a000000 | branch_offset)) {
+        return std::nullopt;
+    }
+    return A32RestoringDivision{static_cast<uint8_t>(remainder), static_cast<uint8_t>(divisor),
+                                static_cast<uint8_t>(place), static_cast<uint8_t>(quotient)};
+}
+
 bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
+    prefetched_code.reset();
     const LocationDescriptor start{ir.block.Location()};
     if (start.SingleStepping()) return true;
     const bool entry = start.PC() == pc;
-    prefetched_code.reset();
     if (instance->thumb_only) {
         const auto end_block = [&] {
             if (entry) {
@@ -233,6 +534,12 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
                 else ir.BXWritePC(ir.Imm32(pc));
                 ir.CallSupervisor(ir.Imm32(exit_before_instruction));
                 ir.SetTerm(Dynarmic::IR::Term::CheckHalt{Dynarmic::IR::Term::ReturnToDispatch{}});
+            } else if (compiled_thumb_access) {
+                // An access served in place may ask to stop after it; the
+                // halt returns at this instruction.
+                if (thumb) ir.BranchWritePC(ir.Imm32(pc));
+                else ir.BXWritePC(ir.Imm32(pc));
+                ir.SetTerm(Dynarmic::IR::Term::CheckHalt{Dynarmic::IR::Term::LinkBlock{ir.current_location}});
             } else {
                 ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
             }
@@ -246,23 +553,75 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         const VAddr aligned = pc & ~3u;
         if (const auto word = ReadCheckedCode(aligned)) {
             const auto first = static_cast<uint16_t>(*word >> ((pc & 2) * 8));
-            const auto kind = callbacks.thumb_batch_instruction(callbacks.user_data, first);
-            const bool stack = kind == THUMB_BATCH_STACK_ACCESS;
-            const bool access = stack || kind == THUMB_BATCH_SINGLE_ACCESS;
-            if (kind == THUMB_BATCH_OBSERVE || (access && !entry)
-                || (stack && ir.current_location.IT().IsInITBlock()))
-                return end_block();
-            if (first >= 0xe800 && (pc & 2) && !ReadCheckedCode(aligned + 4))
-                return end_block();
-            // A single memory access can replay through the board on a page
-            // miss. Give it its own block so the abort has no retired prefix.
-            compiled_thumb_access = access;
-            if (stack) {
-                ir.CallHostFunction(&UserCallbacksImpl::GuardThumbStack,
-                    ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.Imm64(first),
-                    ir.ZeroExtendWordToLong(ir.GetRegister(Reg::SP)));
+            const bool wide = first >= 0xe800;
+            const auto next_word = wide && (pc & 2) ? ReadCheckedCode(aligned + 4) : std::nullopt;
+            uint32_t instruction = first;
+            if (wide) {
+                const auto second_word = (pc & 2) ? next_word : word;
+                if (!second_word) return end_block();
+                const auto second = static_cast<uint16_t>(*second_word >> (((pc + 2) & 2) * 8));
+                instruction |= static_cast<uint32_t>(second) << 16;
             }
-            prefetched_code = PrefetchedCode{aligned, *word};
+            const auto kind = callbacks.thumb_batch_instruction(callbacks.user_data, instruction);
+            if (kind == THUMB_BATCH_SYSTEM_READ) {
+                if (!entry || ir.current_location.IT().IsInITBlock()) return end_block();
+                const auto ipsr = ir.LoadHostU32(callbacks.mprofile_registers.ipsr);
+                const auto system = static_cast<uint8_t>(instruction >> 16);
+                auto value = ipsr;
+                if (system == 16) {
+                    const auto control = ir.LoadHostU32(callbacks.mprofile_registers.control);
+                    const auto primask = ir.LoadHostU32(callbacks.mprofile_registers.primask);
+                    const auto unprivileged = ir.And(control, ir.Imm32(1));
+                    // The sign bit of x | -x is set exactly when x is nonzero.
+                    const auto handler = ir.LogicalShiftRight(
+                        Dynarmic::IR::U32{ir.Or(ipsr, ir.Sub(ir.Imm32(0), ipsr))}, ir.Imm8(31), ir.Imm1(0)).result;
+                    const auto visible = ir.Or(ir.Eor(unprivileged, ir.Imm32(1)), handler);
+                    value = ir.And(primask, visible);
+                }
+                ir.SetRegister(static_cast<Reg>((instruction >> 24) & 15), value);
+                ir.current_location = ir.current_location.AdvancePC(4);
+                ir.block.CycleCount()++;
+                ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
+                return false;
+            }
+            if (kind == THUMB_BATCH_PRIMASK_WRITE) {
+                if (!entry || ir.current_location.IT().IsInITBlock()) return end_block();
+                const auto value = wide ? ir.GetRegister(static_cast<Reg>(first & 15))
+                                        : ir.Imm32((first >> 4) & 1);
+                const auto next = ir.current_location.AdvancePC(wide ? 4 : 2);
+                // A mask change returns to the observer at the next instruction.
+                ir.BranchWritePC(ir.Imm32(next.PC()));
+                ir.CallHostFunction(&UserCallbacksImpl::WritePrimask,
+                    ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.ZeroExtendWordToLong(value),
+                    ir.Imm64(0));
+                ir.current_location = next;
+                ir.block.CycleCount()++;
+                ir.SetTerm(Dynarmic::IR::Term::CheckHalt{Dynarmic::IR::Term::LinkBlock{next}});
+                return false;
+            }
+            const bool multiple = kind == THUMB_BATCH_MULTI_ACCESS;
+            const bool scalar = kind == THUMB_BATCH_SINGLE_ACCESS;
+            const bool access = multiple || scalar;
+            const bool fuse = instance->fuse_thumb_scalar_prefix && scalar
+                           && !start.IT().IsInITBlock() && !ir.current_location.IT().IsInITBlock()
+                           && (!wide || instruction >> 28 != 15);
+            if (kind == THUMB_BATCH_OBSERVE || (access && !entry && !fuse)
+                || (multiple && ir.current_location.IT().IsInITBlock()))
+                return end_block();
+            // A scalar tail can retire its prefix when it has to replay.
+            // Multiple transfers still preflight the whole span at entry.
+            if (access && !entry) {
+                ir.block.SetThumbAccessPrefix(ir.block.CycleCount());
+            }
+            compiled_thumb_access = access;
+            if (multiple) {
+                const auto base = wide ? static_cast<Reg>(first & 15) : Reg::SP;
+                ir.CallHostFunction(&UserCallbacksImpl::GuardThumbTransfer,
+                    ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.Imm64(instruction),
+                    ir.ZeroExtendWordToLong(ir.GetRegister(base)));
+            }
+            // Translation and the transfer guard must see the same bytes.
+            prefetched_code = PrefetchedCode{aligned, *word, next_word};
         } else {
             return end_block();
         }
@@ -270,26 +629,67 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     }
     if (entry) compiled_multiple_transfer = false;
     const auto word = thumb ? std::nullopt : ReadCheckedCode(pc);
+    if (word && instance->loop_acceleration) {
+        if (auto counted_shift = MatchCountedShift(pc, *word)) {
+            if (!entry) {
+                // Give the loop its own entry even when ordinary execution
+                // reaches it by falling through an instruction prefix.
+                ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
+                return false;
+            }
+            ir.block.SetCountedShift(*counted_shift);
+        } else if (entry) {
+            if (auto division = MatchRestoringDivision(pc, *word)) {
+                ir.block.SetRestoringDivision(*division);
+            }
+        }
+    }
     const auto consume_word = [&] {
         if (word) {
-            prefetched_code = PrefetchedCode{pc, *word};
+            prefetched_code = PrefetchedCode{pc, *word, std::nullopt};
         }
         return true;
     };
     uint32_t kind = word ? callbacks.batch_instruction(*word) : 0;
     if (kind >= 4 && kind <= 6 && (instance->jit->Cpsr() & 31) == 0x10) kind = 0;
+    if (!instance->watched_pcs.empty()
+        && std::binary_search(instance->watched_pcs.begin(), instance->watched_pcs.end(),
+            static_cast<std::uint32_t>(pc))) {
+        kind = 0;
+    }
+    if (kind == 9 || kind == 10 || kind == 11) {
+        // This affects dispatch only. The runtime proof checks the current
+        // instruction bytes again before advancing the loop.
+        const uint32_t span = kind == 10 ? 8 : 12;
+        kind = 1;
+        if (pc >= span) {
+            const auto first = ReadCheckedCode(pc - span);
+            const auto second = ReadCheckedCode(pc - span + 4);
+            const auto third = span == 12 ? ReadCheckedCode(pc - 4) : std::optional<std::uint32_t>{0};
+            if (first && second && third && callbacks.is_counted_loop(*word, *first, *second, *third)) {
+                kind = 7;
+            }
+        }
+    }
     if (!entry) {
         if (pc - start.PC() < max_block_instructions * 4) {
             if (kind == 1) return consume_word();
-#if defined(__aarch64__)
-            constexpr uint32_t pre_index_without_writeback_mask = 0xf1200000;
-            constexpr uint32_t pre_index_without_writeback = 0xe1000000;
             if (kind == 2 && !compiled_multiple_transfer
-                && (*word & pre_index_without_writeback_mask) == pre_index_without_writeback
+                && (*word & (1 << 21)) == 0
                 && ((*word >> 12) & 15) != 15) {
-                return consume_word();
+                const auto condition = static_cast<Dynarmic::IR::Cond>(*word >> 28);
+                // An unconditional post-indexed transfer can recover its
+                // base from the faulting address. A predicated transfer
+                // extends only a contiguous region with the same predicate
+                // and no base update.
+                const bool continues_predicate = (*word & (1 << 24)) != 0
+                    && ir.block.GetCondition() == condition
+                    && ir.block.HasConditionFailedLocation()
+                    && ir.block.ConditionFailedLocation() == static_cast<Dynarmic::IR::LocationDescriptor>(ir.current_location);
+                if (condition == Dynarmic::IR::Cond::AL || continues_predicate) {
+                    return consume_word();
+                }
             }
-#endif
         }
         ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
         return false;
@@ -313,7 +713,7 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         // Fall-through retires the branch in the JIT. A taken back edge
         // exits with no ticks so the caller can try to accelerate the loop.
         ir.current_location = ir.current_location.AdvancePC(4);
-        ir.block.SetCondition(Dynarmic::IR::Cond::GE);
+        ir.block.SetCondition(static_cast<Dynarmic::IR::Cond>(*word >> 28));
         ir.block.SetConditionFailedLocation(ir.current_location);
         ir.block.ConditionFailedCycleCount() = 1;
     } else if (kind != 0) {
@@ -327,9 +727,10 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
 }
 
 std::optional<std::uint32_t> UserCallbacksImpl::MemoryReadCode(VAddr address) {
-    if (auto prefetched = std::exchange(prefetched_code, std::nullopt);
-        prefetched && prefetched->address == address) {
-        return prefetched->word;
+    if (prefetched_code) {
+        if (prefetched_code->address == address) return prefetched_code->word;
+        if (prefetched_code->address + 4 == address && prefetched_code->next_word)
+            return prefetched_code->next_word;
     }
     return ReadCheckedCode(address);
 }
@@ -340,6 +741,17 @@ std::optional<std::uint32_t> UserCallbacksImpl::ReadCheckedCode(VAddr address) {
         return word;
     }
     return std::nullopt;
+}
+
+void UserCallbacksImpl::WritePrimask(std::uint64_t self, std::uint64_t value, std::uint64_t) {
+    auto& callbacks = *reinterpret_cast<UserCallbacksImpl*>(self);
+    const auto& registers = callbacks.callbacks.mprofile_registers;
+    if (*registers.ipsr == 0 && (*registers.control & 1) != 0) return;
+    const auto mask = static_cast<std::uint32_t>(value) & 1;
+    if (*registers.primask == mask) return;
+    *registers.primask = mask;
+    callbacks.instance->exit_reason = DYNARMIC_EXIT_REASON_MPROFILE_RECHECK;
+    callbacks.instance->jit->HaltExecution(Dynarmic::HaltReason::UserDefined2);
 }
 
 void UserCallbacksImpl::InterpreterFallback(VAddr, size_t) {
@@ -393,13 +805,13 @@ void UserCallbacksImpl::ExceptionRaised(VAddr pc, Exception exception) {
 
 extern "C" {
 
-DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb_only) {
+DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb_only, bool rprofile) {
     auto inst = std::make_unique<DynarmicInstance>();
     inst->callbacks = *callbacks;
     inst->thumb_only = thumb_only;
 
     inst->callbacks_impl = std::make_unique<UserCallbacksImpl>(inst->callbacks, inst.get());
-    inst->cp15_impl = std::make_shared<CP15Impl>(inst.get());
+    inst->cp15_impl = std::make_shared<CP15Impl>(inst.get(), rprofile);
 
     UserConfig conf;
     conf.callbacks = inst->callbacks_impl.get();
@@ -409,22 +821,38 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.always_little_endian = thumb_only;
     // ARM64's inline page table callback path checks MemoryAbort.
     conf.page_table = &inst->page_table;
+    conf.absolute_offset_page_table = !thumb_only;
     conf.timed_read32_cache = static_cast<Dynarmic::A32::TimedRead32Cache*>(callbacks->inline_read32);
     conf.page_table_pointer_mask_bits = 1;
+#if defined(__aarch64__)
+    if (thumb_only) {
+        inst->code_watch_pages = std::make_unique<const std::uint64_t*[]>(UserConfig::NUM_PAGE_TABLE_ENTRIES);
+        conf.code_watch_pages = inst->code_watch_pages.get();
+        conf.page_table_pointer_mask_bits = 2;
+    }
+#endif
     conf.detect_misaligned_access_via_page_table = 16 | 32 | 64;
     conf.only_detect_misalignment_via_page_table_on_page_boundary = true;
     conf.check_halt_on_memory_access = true;
     conf.optimizations = conf.optimizations & ~Dynarmic::OptimizationFlag::ReturnStackBuffer;
-#if !defined(__aarch64__)
-    conf.optimizations = conf.optimizations & ~Dynarmic::OptimizationFlag::FastDispatch;
-#endif
     conf.enable_cycle_counting = true;
     conf.check_cycle_budget = true;
     conf.guard_native_writes = true;
+#if defined(__aarch64__)
+    // The worker serves Thumb callbacks at the recorded instruction position.
+    conf.record_access_position = thumb_only;
+#endif
     conf.hook_hint_instructions = true;
     conf.hook_isb = false;
 
     if (!thumb_only) {
+        // CP10/CP11 decode as VFP and Advanced SIMD before any coprocessor.
+        const auto undefined = std::make_shared<UndefinedCoprocessor>(inst.get());
+        for (size_t cp = 0; cp < conf.coprocessors.size(); cp++) {
+            if (cp != 10 && cp != 11) {
+                conf.coprocessors[cp] = undefined;
+            }
+        }
         conf.coprocessors[15] = inst->cp15_impl;
     }
 
@@ -439,24 +867,42 @@ void dynarmic_destroy(DynarmicInstance* inst) {
 }
 
 void dynarmic_set_translation_context(DynarmicInstance* inst, uint32_t value) {
-#if defined(__aarch64__)
     inst->jit->SetTranslationContext(value);
+}
+
+void dynarmic_set_native_loop_acceleration(DynarmicInstance* inst, bool enabled) {
+    if (inst->loop_acceleration != enabled) {
+        inst->loop_acceleration = enabled;
+        inst->jit->ClearCache();
+    }
+}
+
+void dynarmic_enable_thumb_access_fusion(DynarmicInstance* inst) {
+#if defined(__aarch64__)
+    if (inst->thumb_only && !inst->fuse_thumb_scalar_prefix) {
+        inst->fuse_thumb_scalar_prefix = true;
+        inst->jit->ClearCache();
+    }
+#else
+    (void)inst;
 #endif
 }
 
 void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled) {
-#if defined(__aarch64__)
     inst->jit->ObserveStores(enabled);
+}
+
+uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst) {
+#if defined(__aarch64__)
+    return inst->jit->AccessTicksRemaining();
+#else
+    (void)inst;
+    return ~uint64_t(0);
 #endif
 }
 
 void dynarmic_set_store_guard(DynarmicInstance* inst, const volatile uint8_t* guard) {
-#if defined(__aarch64__)
     inst->jit->SetStoreGuard(guard);
-#else
-    (void)inst;
-    (void)guard;
-#endif
 }
 
 void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values) {
@@ -464,15 +910,44 @@ void dynarmic_read_gprs(DynarmicInstance* inst, uint32_t* values) {
     std::memcpy(values, registers.data(), 15 * sizeof(uint32_t));
 }
 
+void dynarmic_write_loop_state(DynarmicInstance* inst, const uint32_t* values, uint32_t cpsr, bool flags_changed) {
+    auto& registers = inst->jit->Regs();
+    std::memcpy(registers.data(), values, 15 * sizeof(uint32_t));
+    if (flags_changed) {
+        inst->jit->SetCpsr(cpsr);
+    }
+}
+
+void dynarmic_read_snapshot(DynarmicInstance* inst, uint32_t* ext_regs, uint32_t* cp15, uint32_t* cache_ids) {
+    const auto& vectors = inst->jit->ExtRegs();
+    const auto& system = *inst->cp15_impl;
+    std::memcpy(ext_regs, vectors.data(), vectors.size() * sizeof(uint32_t));
+    std::memcpy(cp15, system.regs.data(), system.regs.size() * sizeof(uint32_t));
+    std::memcpy(cache_ids, system.cache_ids.data(), system.cache_ids.size() * sizeof(uint32_t));
+}
+
+void dynarmic_write_snapshot(DynarmicInstance* inst, const uint32_t* ext_regs, const uint32_t* cp15, const uint32_t* cache_ids) {
+    auto& vectors = inst->jit->ExtRegs();
+    auto& system = *inst->cp15_impl;
+    std::memcpy(vectors.data(), ext_regs, vectors.size() * sizeof(uint32_t));
+    std::memcpy(system.regs.data(), cp15, system.regs.size() * sizeof(uint32_t));
+    std::memcpy(system.cache_ids.data(), cache_ids, system.cache_ids.size() * sizeof(uint32_t));
+    inst->jit->ClearExclusiveState();
+}
+
 uint8_t** dynarmic_data_pages(DynarmicInstance* inst) {
     return inst->page_table.data();
+}
+
+const uint64_t** dynarmic_code_watch_pages(DynarmicInstance* inst) {
+    return inst->code_watch_pages.get();
 }
 
 DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_t* executed) {
     inst->exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
     inst->callbacks_impl->ResetTicks(budget);
     inst->stop_requested.store(false, std::memory_order_relaxed);
-    inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::MemoryAbort);
+    inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::UserDefined2 | Dynarmic::HaltReason::MemoryAbort);
     inst->jit->Run();
     *executed = inst->callbacks_impl->ExecutedTicks();
     if (inst->stop_requested.load(std::memory_order_relaxed)) {
@@ -486,13 +961,17 @@ DynarmicExitReason dynarmic_step(DynarmicInstance* inst, uint64_t* executed) {
     inst->exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
     inst->callbacks_impl->ResetTicks(1);
     inst->stop_requested.store(false, std::memory_order_relaxed);
-    inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::MemoryAbort);
+    inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::UserDefined2 | Dynarmic::HaltReason::MemoryAbort);
     inst->jit->Step();
     *executed = inst->callbacks_impl->ExecutedTicks();
     if (inst->stop_requested.load(std::memory_order_relaxed)) {
         return DYNARMIC_EXIT_REASON_STOPPED;
     }
     return inst->exit_reason;
+}
+
+void dynarmic_halt_after_access(DynarmicInstance* inst) {
+    inst->jit->HaltExecution(Dynarmic::HaltReason::UserDefined2);
 }
 
 void dynarmic_abort_access(DynarmicInstance* inst) {
@@ -508,6 +987,7 @@ void dynarmic_memory_control(DynarmicInstance* inst, DynarmicMemoryControl* cont
     control->dacr = cp.Read(0, 3, 0, 0); // DACR
     control->fcseidr = cp.Read(0, 13, 0, 0); // FCSEIDR
     control->cpsr = inst->jit->Cpsr();
+    control->cpacr = cp.Read(0, 1, 0, 2); // CPACR
 }
 
 void dynarmic_stop(DynarmicInstance* inst) {
@@ -515,6 +995,13 @@ void dynarmic_stop(DynarmicInstance* inst) {
         inst->stop_requested.store(true, std::memory_order_relaxed);
         inst->jit->HaltExecution();
     }
+}
+
+void dynarmic_set_watched_pcs(DynarmicInstance* inst, const uint32_t* pcs, size_t count) {
+    std::vector<std::uint32_t> next(pcs, pcs + count);
+    if (next == inst->watched_pcs) return;
+    inst->watched_pcs = std::move(next);
+    if (inst->jit) inst->jit->ClearCache();
 }
 
 void dynarmic_clear_cache(DynarmicInstance* inst) {
@@ -577,6 +1064,13 @@ void dynarmic_set_cp15(DynarmicInstance* inst, uint32_t opc1, uint32_t crn, uint
 uint32_t dynarmic_get_cp15(DynarmicInstance* inst, uint32_t opc1, uint32_t crn, uint32_t crm, uint32_t opc2) {
     if (inst && inst->cp15_impl) {
         return inst->cp15_impl->Read(opc1, crn, crm, opc2);
+    }
+    return 0;
+}
+
+uint32_t dynarmic_get_cpacr_guest_view(DynarmicInstance* inst) {
+    if (inst && inst->cp15_impl) {
+        return inst->cp15_impl->ReadGuestCPACR();
     }
     return 0;
 }

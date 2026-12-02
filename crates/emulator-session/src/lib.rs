@@ -16,7 +16,7 @@ pub mod usb;
 pub mod usb_host;
 
 use fujimod_emulator::board::Board;
-use fujimod_emulator_devices::capability::{HdmiOutput, SerialStatus};
+use fujimod_emulator_devices::capability::{HdmiOutput, SerialBackupPower, SerialStatus};
 use fujimod_emulator_devices::parts::card_contacts::Contacts;
 use fujimod_emulator_exr2_resources::{Resources, SensorFrame};
 use std::collections::BTreeMap;
@@ -140,6 +140,21 @@ impl Session {
         self.board
             .edit_capability::<dyn SerialStatus, _>(self.node(name)?, |serial| {
                 serial.status_input(route, register, value)
+            })
+    }
+    /// Remove backup power from a serial route on an unexecuted board.
+    pub fn serial_backup_power_lost(&mut self, name: &str, route: usize) -> Result<(), String> {
+        if self
+            .board
+            .instruction_counts()
+            .into_iter()
+            .any(|count| count != 0)
+        {
+            return Err("backup power loss requires a board before its first instruction".into());
+        }
+        self.board
+            .capability_input::<dyn SerialBackupPower, _>(self.node(name)?, |power, cx| {
+                power.backup_power_lost(route, cx.now())
             })
     }
     pub fn node(&self, name: &str) -> Result<usize, String> {

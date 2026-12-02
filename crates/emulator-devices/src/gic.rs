@@ -31,14 +31,40 @@ impl ProcessorSecurity {
     };
 }
 
-/// An Arm GIC: distributor, redistributors and CPU interfaces.
+/// The scope of pending or active software interrupts.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub enum SoftwareInterruptWork {
+    #[default]
+    None,
+    Unicast,
+    Multicast,
+}
+
+impl SoftwareInterruptWork {
+    pub fn active(self) -> bool {
+        self != Self::None
+    }
+}
+
+/// An Arm GIC with a distributor, redistributors and CPU interfaces.
 pub trait InterruptController: Send {
+    fn distributor_class(&self) -> crate::bus::DeviceClass {
+        crate::bus::DeviceClass::Shared
+    }
+    /// The CPU interface is banked by core.
+    fn cpu_interface_class(&self) -> crate::bus::DeviceClass {
+        crate::bus::DeviceClass::CoreLocal
+    }
     /// The (IRQ, FIQ) outputs to one core. Inspection never acknowledges.
     fn pins(&self, core: usize) -> Result<(bool, bool), String>;
     /// Whether an SGI is latched for `core`, regardless of enable or priority (a wake
     /// request for a core parked before its own CPU interface runs). Default: never.
     fn sgi_pending(&self, _core: usize) -> Result<bool, String> {
         Ok(false)
+    }
+    /// The widest delivery scope of runnable or active software interrupts.
+    fn software_interrupt_work(&self) -> SoftwareInterruptWork {
+        SoftwareInterruptWork::None
     }
     /// The interrupt `core`'s CPU interface would signal now, or None.
     fn eligible(&self, core: usize) -> Result<Option<usize>, String>;
@@ -49,6 +75,12 @@ pub trait InterruptController: Send {
     fn pulse_spi(&mut self, id: usize) -> Result<(), String> {
         self.set_spi(id, true)?;
         self.set_spi(id, false)
+    }
+    /// Whether driving shared interrupt `id` high and then low would leave
+    /// every register and output as it is, so a model may skip the drive.
+    /// Default: never.
+    fn spi_drive_is_quiet(&self, _id: usize) -> bool {
+        false
     }
     fn set_ppi(&mut self, core: usize, id: usize, high: bool) -> Result<(), String>;
     /// A guest CPU interface system-register access that trapped.

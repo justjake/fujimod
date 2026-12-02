@@ -9,7 +9,8 @@
   },
   "dram_address_space": {
     "limit_bytes": 4026531840,
-    "basis": "The X-T4 2.12 still memory plan places its shooting buffer pool at 0x2023a000..0xf0000000, so the software-visible DRAM space ends at 0xf0000000; the installed capacity is not measured."
+    "bus_limit_bytes": 4294967296,
+    "basis": "The X-T4 2.12 still memory plan places its shooting buffer pool at 0x2023a000..0xf0000000, so the software-visible DRAM space ends at 0xf0000000. The same plan puts four more buffers in DRAM bank 3, allocated downward from 0x100000000: two of 0x18cc000 bytes at 0xfc1f6000 and 0xfdac7000 and two of 0x630600 bytes at 0xff398000 and 0xff9cc000. A FINE+RAW shot gives the JPEG encoder the source at 0xfc1f6000 (memory type 0), so the bus masters address DRAM up to 0x100000000 while the processors see the serial flash and device registers above 0xf0000000. The installed capacity is not measured."
   },
   "update": {
     "size": 51278280,

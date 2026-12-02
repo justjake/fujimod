@@ -295,6 +295,7 @@ mod tests {
                 quadrature: false,
                 initial_phase: 0,
                 capture_channel: None,
+                counts_per_tick: 1,
             },
             PulseWiring { irqs: [None; 12] },
         )

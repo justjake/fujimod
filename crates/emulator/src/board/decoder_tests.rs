@@ -58,8 +58,8 @@ fn graph(private_peer: bool) -> Graph {
                 parked_until_sgi: false,
                 rprofile: Some(rprofile::core::Options {
                     tcm: if private_peer && core == 1 {
-                        rprofile::tcm::Options {
-                            atcm: rprofile::tcm::BankOptions {
+                        fujimod_emulator_cpu::armv7r::tcm::Options {
+                            atcm: fujimod_emulator_cpu::armv7r::tcm::BankOptions {
                                 bytes: 0x1000,
                                 reset: 1,
                             },
@@ -275,6 +275,30 @@ fn selecting_external_decode_preserves_peer_tcm_and_updates_its_hidden_underlay(
     assert_eq!(word(&b, 1, 0x100), 0xaabbccdd);
 }
 #[test]
+fn decode_to_selects_the_ram_choice_before_a_host_image_write() {
+    let (b, _) = board(false);
+    b.decode_to(0, 0, 0x10000).unwrap();
+    assert_eq!(b.state()["memory_decoders"]["choices"], json!([1]));
+    // The host write at bus address zero now reaches RAM, not the ROM.
+    b.write_physical(0, &0xa5a5a5a5u32.to_le_bytes()).unwrap();
+    for core in 0..2 {
+        assert_eq!(word(&b, core, 0), 0xa5a5a5a5);
+        assert_eq!(word(&b, core, 0x80000000), 0xe5810000);
+    }
+    b.decode_to(0, 0, 0x10000).unwrap();
+    assert_eq!(b.state()["memory_decoders"]["choices"], json!([1]));
+}
+#[test]
+fn decode_to_refuses_a_physical_target_no_choice_maps() {
+    let (b, _) = board(false);
+    assert!(
+        b.decode_to(0, 0, 0x20000)
+            .unwrap_err()
+            .contains("no memory decoding maps core 0 address 0x0 to 0x20000")
+    );
+    assert_eq!(b.state()["memory_decoders"]["choices"], json!([0]));
+}
+#[test]
 fn unsupported_register_choice_refuses_before_changing_any_decode() {
     let (mut b, reads) = board(false);
     b.write_register(0, arm::CORE[0], 2).unwrap();
@@ -444,26 +468,25 @@ fn a7_remap_keeps_unrelated_mmu_translation_until_guest_disables_the_mmu() {
         b.write_physical(0x80004000 + index * 4, &entry.to_le_bytes())
             .unwrap();
     }
-    let cp = |crn, crm, opc2| arm::Coprocessor {
-        cp: 15,
-        opc1: 0,
-        crn,
-        crm,
-        opc2,
-        secure: 0,
-        wide: false,
-    };
     let cpu = b.cpu(0).unwrap();
-    cpu.coprocessor(cp(2, 0, 0), Some(0x4000)).unwrap();
-    cpu.coprocessor(cp(3, 0, 0), Some(3)).unwrap();
-    let sctlr = cpu.coprocessor(cp(1, 0, 0), None).unwrap();
-    cpu.coprocessor(cp(1, 0, 0), Some(sctlr | 1)).unwrap();
+    // `secure: 0` reaches the copy the guest uses.
+    let [ttbr0, dacr, sctlr] =
+        [(2, 0, 0), (3, 0, 0), (1, 0, 0)].map(|(crn, crm, opc2)| arm::Coprocessor {
+            cp: 15,
+            opc1: 0,
+            crn,
+            crm,
+            opc2,
+            secure: 0,
+            wide: false,
+        });
+    cpu.coprocessor(ttbr0, Some(0x4000)).unwrap();
+    cpu.coprocessor(dacr, Some(3)).unwrap();
+    let control = cpu.coprocessor(sctlr, None).unwrap();
+    cpu.coprocessor(sctlr, Some(control | 1)).unwrap();
     b.run_for_instructions(100, 1).unwrap();
     assert_eq!(b.state()["memory_decoders"]["choices"], json!([1]));
     assert_eq!(b.read_register(0, arm::CORE[2]).unwrap(), 42);
-    assert_eq!(
-        b.cpu(0).unwrap().coprocessor(cp(1, 0, 0), None).unwrap() & 1,
-        0
-    );
+    assert_eq!(b.cpu(0).unwrap().coprocessor(sctlr, None).unwrap() & 1, 0);
     assert_eq!(word(&b, 0, 0x4000), 0);
 }

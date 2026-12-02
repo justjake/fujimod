@@ -158,6 +158,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2497,10 +2506,13 @@ dependencies = [
 name = "fujimod-emulator-cpu-dynarmic"
 version = "0.1.0"
 dependencies = [
+ "ciborium",
  "cmake",
  "fujimod-emulator-cpu",
  "fujimod-emulator-cpu-unicorn",
  "fujimod-workspace-hack",
+ "postcard",
+ "serde",
 ]
 
 [[package]]
@@ -2540,6 +2552,7 @@ name = "fujimod-emulator-devices"
 version = "0.1.0"
 dependencies = [
  "apple-cf",
+ "arc-swap",
  "ciborium",
  "fujimod-emulator-image-codecs",
  "fujimod-emulator-imaging",
@@ -2996,6 +3009,7 @@ dependencies = [
 name = "fujimod-emulator-ip"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "fujimod-emulator-devices",
  "fujimod-emulator-image-codecs",
  "fujimod-emulator-ip-arm",
@@ -3113,6 +3127,7 @@ dependencies = [
  "fujimod-emulator-exr2-serial",
  "fujimod-emulator-exr2-storage",
  "fujimod-emulator-exr2-system",
+ "fujimod-emulator-parts-wifi",
  "fujimod-workspace-hack",
 ]
 
@@ -3174,6 +3189,7 @@ dependencies = [
  "aes-kw",
  "ciborium",
  "fujimod-emulator-devices",
+ "fujimod-emulator-ip",
  "fujimod-workspace-hack",
  "hmac 0.13.0",
  "pbkdf2",
@@ -3265,6 +3281,7 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-resources",
  "fujimod-emulator-image-codecs",
+ "fujimod-emulator-imaging",
  "fujimod-emulator-ip",
  "fujimod-emulator-ip-arm",
  "fujimod-emulator-ip-dmp",
@@ -3384,6 +3401,7 @@ dependencies = [
 name = "fujimod-emulator-xp5-display"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "fujimod-emulator-devices",
  "fujimod-emulator-graphics",
  "fujimod-emulator-xp5-io",
@@ -3413,6 +3431,7 @@ dependencies = [
 name = "fujimod-emulator-xp5-io"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "fujimod-emulator-devices",
  "fujimod-emulator-ip-arm",
  "fujimod-emulator-parts-io",
@@ -3449,6 +3468,7 @@ dependencies = [
  "fujimod-emulator-ip-arm",
  "fujimod-emulator-ip-dmp",
  "fujimod-emulator-parts-controls",
+ "fujimod-emulator-parts-wifi",
  "fujimod-emulator-session",
  "fujimod-emulator-storage",
  "fujimod-emulator-xp4-display",
@@ -3459,6 +3479,7 @@ dependencies = [
  "fujimod-workspace-hack",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

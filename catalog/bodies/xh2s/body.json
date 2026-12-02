@@ -6,6 +6,38 @@
   "dram_bytes": 2147483648,
   "hardware": {
     "board": {
+      "block_overrides": [
+        {
+          "block_id": "display1",
+          "device": {
+            "model": "display",
+            "picture_layout": null,
+            "video_layout": null,
+            "converted_osd": "abgr8888_premultiplied",
+            "basis": "Rear LCD and EVF share the converted OSD pixmap format"
+          }
+        },
+        {
+          "block_id": "renderer",
+          "device": {
+            "model": "renderer",
+            "basis": "Stock 32-bit panel pixmaps have the renderer's A, B, G, R byte order",
+            "preserve_rgba8_pixmap_words": true
+          }
+        }
+      ],
+      "peripheral_clock_gates": {
+        "hdmi-transmitter": {
+          "start": "hdmi-sink",
+          "stall": true
+        },
+        "lz": {
+          "start": "lz-clock",
+          "register": 4287677200,
+          "bit": 14,
+          "stall": true
+        }
+      },
       "dram_basis": "The stock bus-drain helpers split memory at 0x80000000; the first region ends there. Memory above it (0x80000000..0x98000000) is used by a debug-gated memory test at 0x306b1d4, so installed capacity is larger and unmeasured.",
       "limits": []
     },
@@ -235,8 +267,7 @@
       {
         "output_connection_id": "companion-peer-request",
         "input_connection_id": "companion-peer-ready",
-        "rise_ns": 30000000,
-        "latch_high": true
+        "rise_ns": 30000000
       },
       {
         "output_connection_id": "sensor-power-enable",

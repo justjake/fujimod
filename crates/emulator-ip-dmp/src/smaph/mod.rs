@@ -67,6 +67,66 @@ struct Job {
     status: u32,
     writes: Vec<(u64, Vec<u8>)>,
     banks: Option<(Stream, Stream)>,
+    #[serde(skip)]
+    paint: Option<PendingPaint>,
+}
+struct PendingPaint {
+    output_bytes: u64,
+    thread: PaintThread,
+}
+enum PaintThread {
+    #[cfg(target_arch = "wasm32")]
+    Finished(Result<Vec<(u64, Vec<u8>)>, String>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Running(std::thread::JoinHandle<Result<Vec<(u64, Vec<u8>)>, String>>),
+}
+impl PendingPaint {
+    fn start(prepared: PreparedRectangles, mode: (bool, bool)) -> Result<Self, String> {
+        let output_bytes = prepared.output_bytes();
+        #[cfg(not(target_arch = "wasm32"))]
+        let thread = PaintThread::Running(
+            std::thread::Builder::new()
+                .name("dmp-rectangle-paint".into())
+                .stack_size(4 * 1024 * 1024)
+                .spawn(move || paint_rectangles(prepared, mode))
+                .map_err(|e| format!("DMP rectangle paint startup: {e}"))?,
+        );
+        #[cfg(target_arch = "wasm32")]
+        let thread = PaintThread::Finished(paint_rectangles(prepared, mode));
+        Ok(Self {
+            output_bytes,
+            thread,
+        })
+    }
+    fn join(self) -> Result<Vec<(u64, Vec<u8>)>, String> {
+        match self.thread {
+            #[cfg(target_arch = "wasm32")]
+            PaintThread::Finished(result) => result,
+            #[cfg(not(target_arch = "wasm32"))]
+            PaintThread::Running(handle) => handle
+                .join()
+                .map_err(|_| "DMP rectangle paint thread panicked".to_owned())?,
+        }
+    }
+}
+impl Job {
+    fn output_bytes(&self) -> u64 {
+        self.paint.as_ref().map_or_else(
+            || {
+                self.writes
+                    .iter()
+                    .map(|(_, bytes)| bytes.len() as u64)
+                    .sum()
+            },
+            |paint| paint.output_bytes,
+        )
+    }
+    fn join_paint(&mut self) -> Result<(), String> {
+        if let Some(paint) = self.paint.take() {
+            self.writes = paint.join()?;
+        }
+        Ok(())
+    }
 }
 struct PendingHostRequest {
     id: u64,
@@ -78,9 +138,10 @@ struct PendingHostRequest {
 /// as memory bytes A,B,G,R; the processor selects the readback law.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixmapReadback {
-    /// Rotates packed channels (RGBA8 to bytes B,G,R,A). The law the XPP and
-    /// XP5 boards assume; no camera measurement backs it.
+    /// Rotates packed channels (RGBA8 to bytes B,G,R,A).
     RotatesChannels,
+    /// Keeps RGBA8 words and rotates the packed 16-bit formats.
+    PreservesRgba8Words,
     /// Keeps each pixel word, so the pixmap holds the renderer's A,B,G,R
     /// bytes. On an X-T3 5.11 (camera runs 2026-11-11/12) a CPU word stored
     /// in the LCD pixmap shows with alpha in its lowest byte and red in its
@@ -89,6 +150,7 @@ pub enum PixmapReadback {
 }
 pub struct Renderer {
     state: Arc<Mutex<State>>,
+    coverage: scanline::CoverageCache,
     base: u64,
     irq: u32,
     readback: PixmapReadback,
@@ -101,6 +163,7 @@ impl Renderer {
         }
         Ok(Self {
             state: Arc::new(Mutex::new(State::default())),
+            coverage: scanline::CoverageCache::default(),
             base,
             irq,
             readback,
@@ -344,6 +407,50 @@ fn pixel_index(x: usize, y: usize, width: usize, tiled: bool) -> usize {
         + (y & !7) * width
         + ((y * 2) & 2)
         + ((y & 2) << 2)
+}
+
+/// The copy unit's per-pixel moves: control 2 stores linear source rows into
+/// Morton tiles, control 1 stores tiles into bottom-up rows of `pitch` bytes.
+/// Each pixel word rotates right by `rotation` bits.
+fn copy_pixels<const BPP: usize>(
+    input: &[u8],
+    bytes: &mut [u8],
+    mode: u32,
+    width: usize,
+    height: usize,
+    pitch: usize,
+    rotation: u32,
+) {
+    // A tiled index is a column term plus a row term.
+    let columns: Vec<usize> = (0..width)
+        .map(|x| pixel_index(x, 0, width, true) * BPP)
+        .collect();
+    for y in 0..height {
+        let tile_row = pixel_index(0, y, width, true) * BPP;
+        let linear_row = if mode == 2 {
+            y * width * BPP
+        } else {
+            (height - 1 - y) * pitch
+        };
+        for (x, column) in columns.iter().enumerate() {
+            let (tiled, linear) = (tile_row + column, linear_row + x * BPP);
+            let (i, j) = if mode == 2 {
+                (linear, tiled)
+            } else {
+                (tiled, linear)
+            };
+            // Fixed-size stores, not slice copies, keep the move inline.
+            if BPP == 4 {
+                let p = u32::from_le_bytes(input[i..i + 4].try_into().unwrap());
+                let out: &mut [u8; 4] = (&mut bytes[j..j + 4]).try_into().unwrap();
+                *out = p.rotate_right(rotation).to_le_bytes();
+            } else {
+                let p = u16::from_le_bytes(input[i..i + 2].try_into().unwrap());
+                let out: &mut [u8; 2] = (&mut bytes[j..j + 2]).try_into().unwrap();
+                *out = p.rotate_right(rotation).to_le_bytes();
+            }
+        }
+    }
 }
 
 /// Decode the model's float32-to-float24 sampler fields, not IEEE
@@ -618,34 +725,62 @@ impl Texture {
         Ok(color)
     }
 }
-fn packed(mut color: [u8; 4], r: &Bank, gamma: &[u8], order: u32) -> Result<[u8; 4], String> {
-    if get(r, 0x184)? & 0x1000000 != 0 {
-        // The blend descriptor packs four signed Q7 scales followed by four byte-space
-        // Q7 biases, two coefficients per register180..183.
-        for (n, channel) in color.iter_mut().enumerate() {
-            let shift = (n % 2) * 16;
-            let scale = (get(r, 0x180 + (n / 2) as u16)? >> shift) as i16 as i32;
-            let bias = (get(r, 0x182 + (n / 2) as u16)? >> shift) as i16 as i32;
-            *channel = ((i32::from(*channel) * scale + bias + 64) >> 7).clamp(0, 255) as u8;
+/// The pack stage's register state (0x180..0x184): the optional per-channel
+/// scale and bias, and whether the gamma table applies.
+struct Packing {
+    transform: Option<[(i32, i32); 4]>,
+    gamma: bool,
+}
+impl Packing {
+    fn new(r: &Bank) -> Result<Self, String> {
+        let control = get(r, 0x184)?;
+        let transform = if control & 0x1000000 != 0 {
+            // The blend descriptor packs four signed Q7 scales followed by four byte-space
+            // Q7 biases, two coefficients per register180..183.
+            let mut transform = [(0, 0); 4];
+            for (n, channel) in transform.iter_mut().enumerate() {
+                let shift = (n % 2) * 16;
+                let scale = (get(r, 0x180 + (n / 2) as u16)? >> shift) as i16 as i32;
+                let bias = (get(r, 0x182 + (n / 2) as u16)? >> shift) as i16 as i32;
+                *channel = (scale, bias);
+            }
+            Some(transform)
+        } else {
+            None
+        };
+        Ok(Self {
+            transform,
+            gamma: control & 0x10000 != 0,
+        })
+    }
+    fn apply(&self, mut color: [u8; 4], gamma: &[u8], order: u32) -> [u8; 4] {
+        if let Some(transform) = &self.transform {
+            for (channel, (scale, bias)) in color.iter_mut().zip(transform) {
+                *channel = ((i32::from(*channel) * scale + bias + 64) >> 7).clamp(0, 255) as u8;
+            }
+        }
+        if self.gamma {
+            for c in &mut color[..3] {
+                *c = gamma[*c as usize];
+            }
+        }
+        if order & 0x100 == 0 {
+            let alpha = color[3] as u32;
+            for c in &mut color[..3] {
+                let v = *c as u32 * alpha + 128;
+                *c = ((v + (v >> 8)) >> 8) as u8;
+            }
+        }
+        if order >> 24 == 1 {
+            color
+        } else {
+            [color[3], color[2], color[1], color[0]]
         }
     }
-    if get(r, 0x184)? & 0x10000 != 0 {
-        for c in &mut color[..3] {
-            *c = gamma[*c as usize];
-        }
-    }
-    if order & 0x100 == 0 {
-        let alpha = color[3] as u32;
-        for c in &mut color[..3] {
-            let v = *c as u32 * alpha + 128;
-            *c = ((v + (v >> 8)) >> 8) as u8;
-        }
-    }
-    Ok(if order >> 24 == 1 {
-        color
-    } else {
-        [color[3], color[2], color[1], color[0]]
-    })
+}
+
+fn packed(color: [u8; 4], r: &Bank, gamma: &[u8], order: u32) -> Result<[u8; 4], String> {
+    Ok(Packing::new(r)?.apply(color, gamma, order))
 }
 
 fn blend_pixel(source: [u8; 4], dest: &[u8], order: u32, coverage: f64, mode: u32) -> [u8; 4] {
@@ -704,8 +839,7 @@ fn blend_pixel(source: [u8; 4], dest: &[u8], order: u32, coverage: f64, mode: u3
     }
 }
 
-struct PreparedPaint<'a> {
-    fill: &'a FillDraw,
+struct PreparedPaint {
     address: u64,
     width: u32,
     height: u32,
@@ -719,27 +853,58 @@ struct PreparedPaint<'a> {
     texture: Option<Texture>,
     gradient: Option<Gradient>,
     solid: [u8; 4],
+    regs: Bank,
+    gamma: Vec<u8>,
+    gradient_deltas: Vec<u32>,
 }
 
-fn rectangles(
-    cx: &mut Cx<'_>,
-    paths: &[PathDraw],
-    fills: &[FillDraw],
-) -> Result<Vec<(u64, Vec<u8>)>, String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    let mode = gpu_mode();
-    #[cfg(target_arch = "wasm32")]
-    let mode = (false, false);
-    rectangles_on(cx, paths, fills, mode)
+struct PreparedRectangles {
+    output: BTreeMap<u64, (u32, u32, Vec<u8>)>,
+    coverage_inputs: Vec<scanline::CoverageInput>,
+    coverages: Vec<Arc<[u32]>>,
+    written: BTreeMap<u64, Vec<bool>>,
+    prepared: Vec<PreparedPaint>,
+}
+
+impl PreparedRectangles {
+    fn output_bytes(&self) -> u64 {
+        self.written
+            .values()
+            .map(|flags| flags.iter().filter(|written| **written).count() as u64 * 4)
+            .sum()
+    }
 }
 
 /// `rectangles` with an explicit host renderer: `(gpu_requested, verify_gpu)`.
+#[cfg(test)]
 fn rectangles_on(
     cx: &mut Cx<'_>,
     paths: &[PathDraw],
     fills: &[FillDraw],
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] mode: (bool, bool),
 ) -> Result<Vec<(u64, Vec<u8>)>, String> {
+    let prepared = prepare_rectangles(cx, paths, fills, &mut scanline::CoverageCache::default())?;
+    paint_rectangles(prepared, mode)
+}
+
+fn rectangle_mode() -> (bool, bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        gpu_mode()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        (false, false)
+    }
+}
+
+/// Read every target, texture, path, and fill input a rectangle batch needs.
+fn prepare_rectangles(
+    cx: &mut Cx<'_>,
+    paths: &[PathDraw],
+    fills: &[FillDraw],
+    coverage: &mut scanline::CoverageCache,
+) -> Result<PreparedRectangles, String> {
     if paths.len() != fills.len() || paths.len() > 4096 {
         return Err("DMP unmatched/bounded draw lists".into());
     }
@@ -930,7 +1095,6 @@ fn rectangles_on(
             return Err("DMP target resized within batch".into());
         }
         prepared.push(PreparedPaint {
-            fill: f,
             address,
             width,
             height,
@@ -944,8 +1108,37 @@ fn rectangles_on(
             texture,
             gradient,
             solid,
+            regs: r.clone(),
+            gamma: f.stream.gamma.clone(),
+            gradient_deltas: f.stream.gradient_deltas.clone(),
         });
     }
+    let coverages: Vec<_> = coverage_inputs
+        .iter()
+        .map(|input| coverage.image(input))
+        .collect();
+    let written = written_pixels(&prepared, &coverage_inputs, &coverages);
+    Ok(PreparedRectangles {
+        output,
+        coverage_inputs,
+        coverages,
+        written,
+        prepared,
+    })
+}
+
+/// Paint a prepared rectangle batch. Reads only the owned prepared inputs.
+fn paint_rectangles(
+    prepared_rectangles: PreparedRectangles,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] mode: (bool, bool),
+) -> Result<Vec<(u64, Vec<u8>)>, String> {
+    let PreparedRectangles {
+        mut output,
+        coverage_inputs,
+        coverages,
+        written,
+        prepared,
+    } = prepared_rectangles;
 
     #[cfg(not(target_arch = "wasm32"))]
     let (gpu_requested, verify_gpu) = mode;
@@ -965,15 +1158,11 @@ fn rectangles_on(
     if gpu_enabled {
         let gpu_context = fujimod_emulator_gpu::context()?;
         let _gpu_guard = gpu_context.acquire()?;
-        let gpu_coverages = gpu_coverage::coverage_batch(&coverage_inputs)?;
         let mut verified = None;
         if verify_gpu {
-            let cpu_coverages: Vec<_> = coverage_inputs
-                .iter()
-                .map(scanline::coverage_image)
-                .collect();
-            for (index, (cpu, gpu)) in cpu_coverages.iter().zip(&gpu_coverages).enumerate() {
-                if cpu != gpu {
+            let gpu_coverages = gpu_coverage::coverage_batch(&coverage_inputs)?;
+            for (index, (cpu, gpu)) in coverages.iter().zip(&gpu_coverages).enumerate() {
+                if cpu.as_ref() != gpu.as_slice() {
                     let offset = cpu
                         .iter()
                         .zip(gpu)
@@ -985,7 +1174,7 @@ fn rectangles_on(
                 }
             }
             let mut cpu_output = output.clone();
-            paint_cpu_draws(&prepared, &coverage_inputs, &cpu_coverages, &mut cpu_output)?;
+            paint_cpu_draws(&prepared, &coverage_inputs, &coverages, &mut cpu_output)?;
             verified = Some(cpu_output);
         }
 
@@ -1028,7 +1217,9 @@ fn rectangles_on(
 
         for draw in &prepared {
             let input = &coverage_inputs[draw.coverage_index];
-            let coverage = &gpu_coverages[draw.coverage_index];
+            // Submission already computed these samples to identify the DMA
+            // writes. Use that same coverage for painting.
+            let coverage = &coverages[draw.coverage_index];
             let target = &output.get(&draw.address).unwrap().2;
             gpu_paint::paint_resident(
                 surfaces.get(&draw.address).unwrap(),
@@ -1037,8 +1228,8 @@ fn rectangles_on(
                 [draw.width as usize, draw.height as usize],
                 target,
                 draw.samples,
-                &draw.fill.stream.regs,
-                &draw.fill.stream.gamma,
+                &draw.regs,
+                &draw.gamma,
                 draw.order,
                 draw.tiled,
                 draw.flip,
@@ -1047,16 +1238,14 @@ fn rectangles_on(
                 draw.blend,
                 draw.texture.as_ref(),
                 draw.gradient.as_ref(),
-                &draw.fill.stream.gradient_deltas,
+                &draw.gradient_deltas,
             )?;
         }
-        let write_flags = written_pixels(&prepared, &coverage_inputs, &gpu_coverages);
-
         let limits = gpu_context.device().limits();
         let mask_batch_limit = (limits.max_storage_buffer_binding_size as usize / 12)
             .min(limits.max_compute_workgroups_per_dimension as usize * 64)
             .max(1);
-        for (address, flags) in &write_flags {
+        for (address, flags) in &written {
             let surface = surfaces.get(address).unwrap();
             let width = surface.key().extent.width as usize;
             let writes: Vec<_> = flags
@@ -1113,27 +1302,22 @@ fn rectangles_on(
             }
         }
         if let Some(cpu_output) = verified {
-            return Ok(written_ranges(&cpu_output, &write_flags, &prepared));
+            return Ok(written_ranges(&cpu_output, &written, &prepared));
         }
         return Ok(gpu_writes);
     }
 
-    let coverages: Vec<_> = coverage_inputs
-        .iter()
-        .map(scanline::coverage_image)
-        .collect();
     paint_cpu_draws(&prepared, &coverage_inputs, &coverages, &mut output)?;
-    let write_flags = written_pixels(&prepared, &coverage_inputs, &coverages);
-    Ok(written_ranges(&output, &write_flags, &prepared))
+    Ok(written_ranges(&output, &written, &prepared))
 }
 
 /// Pixels a batch writes, per target, row-major in target rows (after the
 /// flip): covered by a draw's path and inside one of its scissors. The raster
 /// stores only these pixels, so they alone are published and timed.
 fn written_pixels(
-    prepared: &[PreparedPaint<'_>],
+    prepared: &[PreparedPaint],
     coverage_inputs: &[scanline::CoverageInput],
-    coverages: &[Vec<u32>],
+    coverages: &[Arc<[u32]>],
 ) -> BTreeMap<u64, Vec<bool>> {
     let mut written: BTreeMap<u64, Vec<bool>> = BTreeMap::new();
     for draw in prepared {
@@ -1144,21 +1328,25 @@ fn written_pixels(
         let coverage = &coverages[draw.coverage_index];
         let bbox_width = x1.saturating_sub(x0);
         for y in y0..y1 {
-            for x in x0..x1 {
-                let covered = coverage[(y - y0) * bbox_width + x - x0] != 0;
-                let in_scissor = draw.clips.iter().any(|clip| {
-                    x as u32 >= clip[0]
-                        && (x as u32) < clip[2]
-                        && y as u32 >= clip[1]
-                        && (y as u32) < clip[3]
-                });
-                if covered && in_scissor {
-                    let target_y = if draw.flip {
-                        draw.height as usize - 1 - y
-                    } else {
-                        y
-                    };
-                    flags[target_y * draw.width as usize + x] = true;
+            let target_y = if draw.flip {
+                draw.height as usize - 1 - y
+            } else {
+                y
+            };
+            let covered = &coverage[(y - y0) * bbox_width..][..bbox_width];
+            let row = &mut flags[target_y * draw.width as usize..][..draw.width as usize];
+            // Overlapping scissors mark a pixel more than once, to the same flag.
+            for clip in draw
+                .clips
+                .iter()
+                .filter(|clip| y as u32 >= clip[1] && (y as u32) < clip[3])
+            {
+                let start = x0.max(clip[0] as usize);
+                let end = x1.min(clip[2] as usize);
+                for x in start..end {
+                    if covered[x - x0] != 0 {
+                        row[x] = true;
+                    }
                 }
             }
         }
@@ -1170,7 +1358,7 @@ fn written_pixels(
 fn written_ranges(
     output: &BTreeMap<u64, (u32, u32, Vec<u8>)>,
     written: &BTreeMap<u64, Vec<bool>>,
-    prepared: &[PreparedPaint<'_>],
+    prepared: &[PreparedPaint],
 ) -> Vec<(u64, Vec<u8>)> {
     let mut ranges = Vec::new();
     for (address, flags) in written {
@@ -1204,15 +1392,21 @@ fn written_ranges(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn gpu_mode() -> (bool, bool) {
-    let enabled = |name| std::env::var(name).is_ok_and(|value| value == "1");
-    let verify = enabled("FUJIMOD_SMAPH_VERIFY_GPU");
-    (verify || !enabled("FUJIMOD_SMAPH_CPU"), verify)
+    let verify = std::env::var("FUJIMOD_SMAPH_VERIFY_GPU").is_ok_and(|value| value == "1");
+    let cpu = match std::env::var("FUJIMOD_SMAPH_CPU").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        // These batches publish their pixels back to guest RAM. On Apple
+        // Silicon, CPU paint can finish sooner than GPU upload and readback.
+        _ => cfg!(all(target_os = "macos", target_arch = "aarch64")),
+    };
+    (verify || !cpu, verify)
 }
 
 fn paint_cpu_draws(
-    prepared: &[PreparedPaint<'_>],
+    prepared: &[PreparedPaint],
     coverage_inputs: &[scanline::CoverageInput],
-    coverages: &[Vec<u32>],
+    coverages: &[Arc<[u32]>],
     output: &mut BTreeMap<u64, (u32, u32, Vec<u8>)>,
 ) -> Result<(), String> {
     if prepared.len() != coverage_inputs.len() || prepared.len() != coverages.len() {
@@ -1223,8 +1417,13 @@ fn paint_cpu_draws(
         let coverage = &coverages[draw.coverage_index];
         let [x0, x1, y0, y1] = input.bounds;
         let bbox_width = x1.saturating_sub(x0);
-        let regs = &draw.fill.stream.regs;
-        let gamma = &draw.fill.stream.gamma;
+        let regs = &draw.regs;
+        let gamma = &draw.gamma;
+        // Read once per draw; an unreadable pack state fails at the first
+        // sampled pixel, as reading it per pixel does.
+        let pack_state =
+            (draw.texture.is_some() || draw.gradient.is_some()).then(|| Packing::new(regs));
+        let packing = || pack_state.as_ref().unwrap().as_ref().map_err(Clone::clone);
         let bytes = &mut output.get_mut(&draw.address).unwrap().2;
         for y in y0..y1 {
             for x in x0..x1 {
@@ -1241,9 +1440,10 @@ fn paint_cpu_draws(
                     continue;
                 }
                 let source = if let Some(texture) = &draw.texture {
-                    packed(texture.sample(x, y)?, regs, gamma, draw.order)?
+                    let color = texture.sample(x, y)?;
+                    packing()?.apply(color, gamma, draw.order)
                 } else if let Some(gradient) = &draw.gradient {
-                    packed(gradient.sample(x, y), regs, gamma, draw.order)?
+                    packing()?.apply(gradient.sample(x, y), gamma, draw.order)
                 } else {
                     draw.solid
                 };
@@ -1253,14 +1453,14 @@ fn paint_cpu_draws(
                     y
                 };
                 let index = pixel_index(x, row, draw.width as usize, draw.tiled) * 4;
-                let pixel = blend_pixel(
+                let target: &mut [u8; 4] = (&mut bytes[index..index + 4]).try_into().unwrap();
+                *target = blend_pixel(
                     source,
-                    &bytes[index..index + 4],
+                    target,
                     draw.order,
                     covered as f64 / (input.samples * input.samples) as f64,
                     draw.blend,
                 );
-                bytes[index..index + 4].copy_from_slice(&pixel);
             }
         }
     }
@@ -1374,6 +1574,43 @@ mod tests {
         assert_eq!(renderer.read(&mut cx, 0xfff88c1c, 4), 0x8000);
         renderer.write(&mut cx, 0xfff88c1c, 4, 0x4000);
         assert!(cx.refusal().is_some());
+    }
+    #[test]
+    fn copy_pixels_move_each_word_to_its_tile_or_row() {
+        let (width, height, pitch) = (24, 16, 24 * 4 + 8);
+        let input: Vec<u8> = (0..width * height * 4)
+            .map(|i| (i * 7 + i / 5) as u8)
+            .collect();
+        for (mode, rotation) in [(2, 0), (1, 0), (1, 8)] {
+            let mut bytes = vec![0xee; height * pitch];
+            copy_pixels::<4>(&input, &mut bytes, mode, width, height, pitch, rotation);
+            let mut expected = vec![0xee; height * pitch];
+            for y in 0..height {
+                for x in 0..width {
+                    let tiled = pixel_index(x, y, width, true) * 4;
+                    let (i, j) = if mode == 2 {
+                        ((y * width + x) * 4, tiled)
+                    } else {
+                        (tiled, (height - 1 - y) * pitch + x * 4)
+                    };
+                    let p = u32::from_le_bytes(input[i..i + 4].try_into().unwrap());
+                    expected[j..j + 4].copy_from_slice(&p.rotate_right(rotation).to_le_bytes());
+                }
+            }
+            assert_eq!(bytes, expected, "mode {mode} rotation {rotation}");
+        }
+        for rotation in [0, 1, 4] {
+            let mut bytes = vec![0; height * width * 2];
+            copy_pixels::<2>(&input, &mut bytes, 1, width, height, width * 2, rotation);
+            for y in 0..height {
+                for x in 0..width {
+                    let i = pixel_index(x, y, width, true) * 2;
+                    let j = (height - 1 - y) * width * 2 + x * 2;
+                    let p = u16::from_le_bytes(input[i..i + 2].try_into().unwrap());
+                    assert_eq!(bytes[j..j + 2], p.rotate_right(rotation).to_le_bytes());
+                }
+            }
+        }
     }
     #[test]
     fn linear_gradient_fifo_projection_spread_and_premultiplication() {
@@ -1627,6 +1864,46 @@ mod tests {
         assert_eq!(texture.sample(15, 0).unwrap(), [112, 0, 0, 255]);
     }
 
+    #[test]
+    fn save_and_checkpoint_join_pending_rectangle_paint_before_publication() {
+        let path = path_program(1, [0, 0, 8, 8]);
+        let fill = fill_program(1, false);
+        let mut host = RecordingHost {
+            ram: vec![0xaa; 0x4000],
+            events: Vec::new(),
+            irqs: Vec::new(),
+            ram_base: 0x100000,
+            ..RecordingHost::default()
+        };
+        put(&mut host, 0x100000, &path);
+        put(&mut host, 0x100800, &fill);
+        let mut renderer = Renderer::new(0xff93c000, 153, PixmapReadback::RotatesChannels).unwrap();
+        for (offset, value) in [
+            (0x10d4, 0x100000),
+            (0x10dc, (path.len() / 2) as u32),
+            (0x10d0, 1),
+            (0x10e4, 0x100800),
+            (0x10ec, (fill.len() / 2) as u32),
+            (0x10e0, 1),
+        ] {
+            let mut cx = Cx::new(&mut host, 0, 0x1000, 0);
+            renderer.write(&mut cx, 0xff93c000 + offset, 4, u64::from(value));
+            assert!(cx.refusal().is_none());
+        }
+        let (_, at, token) = host.events.pop().unwrap();
+        assert_eq!(at, 1000 + 5 * 64 * 4);
+        let _ = renderer.save();
+        let checkpoint = renderer.checkpoint().unwrap();
+        assert!(host.ram[0x2000..].iter().all(|byte| *byte == 0xaa));
+
+        let mut restored = Renderer::new(0xff93c000, 153, PixmapReadback::RotatesChannels).unwrap();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        host.now = at;
+        restored.event(&mut Cx::new(&mut host, 0, 0, 0), token);
+        assert!(host.ram[0x2000..0x2100].iter().all(|byte| *byte == 0));
+        assert!(host.ram[0x2100..].iter().all(|byte| *byte == 0xaa));
+    }
+
     /// A draw publishes only the pixels it covers, and its completion time
     /// counts only those bytes, whichever host renderer painted it: guest
     /// stores to other pixels during the DMA stay, and the CPU and GPU
@@ -1671,6 +1948,10 @@ mod tests {
         assert_eq!((cpu[0].0, cpu[0].1.len()), (0x102000, 256));
         if fujimod_emulator_gpu::context().is_ok() {
             assert_eq!(
+                rectangles_on(&mut cx, &paths, &fills, (true, false)).unwrap(),
+                cpu
+            );
+            assert_eq!(
                 rectangles_on(&mut cx, &paths, &fills, (true, true)).unwrap(),
                 cpu
             );
@@ -1689,8 +1970,14 @@ impl State {
             Ok(())
         }
     }
+    fn join_pending(&mut self) -> Result<(), String> {
+        if let Some(job) = &mut self.pending {
+            job.join_paint()?;
+        }
+        Ok(())
+    }
     fn begin(&mut self, cx: &mut Cx<'_>, job: Job) {
-        let count = job.writes.iter().map(|(_, b)| b.len() as u64).sum::<u64>();
+        let count = job.output_bytes();
         let Some(at) = cx.now().checked_add(1000 + count * 5) else {
             cx.fail("DMP DMA deadline overflow");
             return;
@@ -1726,6 +2013,7 @@ impl State {
             status: FILL,
             writes: vec![(start, bytes)],
             banks: None,
+            paint: None,
         })
     }
     fn copy_job(&self, cx: &Cx<'_>, trigger: u32, readback: PixmapReadback) -> Result<Job, String> {
@@ -1787,41 +2075,35 @@ impl State {
         }
         let input = cx.ram_bytes(source, count)?;
         let original = cx.ram_bytes(dest, destination_count)?;
-        let rotates = readback == PixmapReadback::RotatesChannels;
         let bytes = if let Some((width, height, pitch, native)) = shape {
             let mut bytes = original;
             // Control 2 uploads linear pixels into Morton tiles. Control 1
             // untiles bottom-up rows. Pitched native pixmaps retain pixel
             // words; the equal-shape readback form follows the selected
             // PixmapReadback.
-            for y in 0..height {
-                for x in 0..width {
-                    let (i, j) = if mode == 2 {
-                        ((y * width + x) * bpp, pixel_index(x, y, width, true) * bpp)
-                    } else {
-                        (
-                            pixel_index(x, y, width, true) * bpp,
-                            (height - 1 - y) * pitch + x * bpp,
-                        )
-                    };
-                    if bpp == 4 {
-                        let mut p = u32::from_le_bytes(input[i..i + 4].try_into().unwrap());
-                        if mode == 1 && !native && rotates {
-                            p = p.rotate_right(8);
-                        }
-                        bytes[j..j + 4].copy_from_slice(&p.to_le_bytes());
-                    } else {
-                        let mut p = u16::from_le_bytes(input[i..i + 2].try_into().unwrap());
-                        if mode == 1 && !native && rotates {
-                            p = p.rotate_right(match format {
-                                3 => 1,
-                                4 => 4,
-                                _ => 0,
-                            });
-                        }
-                        bytes[j..j + 2].copy_from_slice(&p.to_le_bytes());
-                    }
+            // 32-bit words rotate only under RotatesChannels; the packed
+            // 16-bit formats rotate unless the processor preserves words.
+            let rotation = if mode != 1 || native {
+                0
+            } else if bpp == 4 {
+                if readback == PixmapReadback::RotatesChannels {
+                    8
+                } else {
+                    0
                 }
+            } else if readback != PixmapReadback::PreservesWords {
+                match format {
+                    3 => 1,
+                    4 => 4,
+                    _ => 0,
+                }
+            } else {
+                0
+            };
+            if bpp == 4 {
+                copy_pixels::<4>(&input, &mut bytes, mode, width, height, pitch, rotation);
+            } else {
+                copy_pixels::<2>(&input, &mut bytes, mode, width, height, pitch, rotation);
             }
             bytes
         } else {
@@ -1831,6 +2113,7 @@ impl State {
             status: COPY,
             writes: vec![(dest, bytes)],
             banks: None,
+            paint: None,
         })
     }
 }
@@ -1953,11 +2236,13 @@ impl Device for Renderer {
                         .path_pending
                         .as_ref()
                         .ok_or("DMP fill submission without path list")?;
-                    let writes = rectangles(cx, paths, &draws)?;
+                    let prepared = prepare_rectangles(cx, paths, &draws, &mut self.coverage)?;
+                    let paint = PendingPaint::start(prepared, rectangle_mode())?;
                     let job = Job {
                         status: COMMAND,
-                        writes,
+                        writes: Vec::new(),
                         banks: Some((path.clone(), fill)),
+                        paint: Some(paint),
                     };
                     s.path_pending = None;
                     s.command_ack = 0;
@@ -1990,6 +2275,7 @@ impl Device for Renderer {
                                 status: COMMAND,
                                 writes,
                                 banks: None,
+                                paint: None,
                             },
                         );
                     }
@@ -2048,7 +2334,11 @@ impl Device for Renderer {
             return;
         }
         s.deadline = None;
-        if let Some(job) = s.pending.take() {
+        if let Some(mut job) = s.pending.take() {
+            if let Err(e) = job.join_paint() {
+                cx.fail(e);
+                return;
+            }
             for (a, b) in &job.writes {
                 if let Err(e) = cx.ram_write(*a, b) {
                     cx.fail(e);
@@ -2112,12 +2402,16 @@ impl Device for Renderer {
                 status: COMMAND,
                 writes,
                 banks: None,
+                paint: None,
             },
         );
         Ok(())
     }
     fn diagnostic_state(&self) -> Value {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        state
+            .join_pending()
+            .expect("DMP pending rectangle paint failed");
         let mut value = serde_json::to_value(&*state).unwrap();
         if let Some(gles) = value.get_mut("gles").and_then(Value::as_object_mut) {
             gles.insert(
@@ -2129,7 +2423,11 @@ impl Device for Renderer {
         value
     }
     fn save(&self) -> Value {
-        serde_json::to_value(&*self.state.lock().unwrap()).unwrap()
+        let mut state = self.state.lock().unwrap();
+        state
+            .join_pending()
+            .expect("DMP pending rectangle paint failed");
+        serde_json::to_value(&*state).unwrap()
     }
     fn restore(&mut self, v: &Value) -> Result<(), String> {
         let state: State = serde_json::from_value(v.clone())
@@ -2144,10 +2442,11 @@ impl Device for Renderer {
     /// the diagnostic encoding skips. A request waiting for its host result
     /// is outside a checkpoint: the host owns the other half of it.
     fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
-        let state = self.state.lock().map_err(|_| "DMP state poisoned")?;
+        let mut state = self.state.lock().map_err(|_| "DMP state poisoned")?;
         if state.host_request.is_some() {
             return Err("DMP checkpoint requires no pending host request".into());
         }
+        state.join_pending()?;
         fujimod_emulator_devices::checkpoint::Checkpoint::encode(
             self.name(),
             &(&*state, state.next_host_request, state.gpu_lists),

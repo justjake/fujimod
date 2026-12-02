@@ -268,6 +268,7 @@ pub struct RunHost {
     watch_after: Option<(u64, u64)>,
     frames: Vec<Frame>,
     latest_frame: Option<Frame>,
+    rec_observer: Option<crate::xp5_rec::Observer>,
     phase: super::phase::PhaseRecorder,
 }
 
@@ -276,7 +277,7 @@ impl RunHost {
     pub fn open(run: Run) -> Result<Self, String> {
         let wall_start = Instant::now();
         let Run {
-            configuration,
+            mut configuration,
             load_snapshot,
             save_snapshot,
             update,
@@ -381,7 +382,7 @@ impl RunHost {
             }
         }
         timed_pokes.sort_by_key(|(at_ms, _)| *at_ms);
-        let request = Startup {
+        let mut request = Startup {
             update,
             manifest,
             boot_rom: rom_path,
@@ -389,10 +390,27 @@ impl RunHost {
             scene,
             output: Some(run_directory.clone()),
             mode,
+            execution_policy: policy,
             quantum: quantum_override.or_else(|| interactive_quantum(policy)),
             camera_settings,
             flash_seeds: Vec::new(),
         };
+        let snapshot = load_snapshot
+            .as_deref()
+            .map(crate::SnapshotFile::read)
+            .transpose()?;
+        if let Some(snapshot) = &snapshot {
+            request.execution_policy = snapshot.execution_policy()?;
+        }
+        if let Some(snapshot) = &snapshot
+            && configuration
+                .configuration
+                .preset
+                .as_ref()
+                .is_none_or(|preset| preset.factory_options.cpu_backend.is_none())
+        {
+            configuration.override_cpu_backend(snapshot.cpu_backend()?)?;
+        }
         let crate::Camera {
             mut session,
             ticks_per_second,
@@ -411,11 +429,8 @@ impl RunHost {
             card_write_back,
         } = facts;
         let inputs = inputs.ok_or("XP5 camera has no physical input handle")?;
-        if let Some(path) = load_snapshot {
-            // Restoring runs the processors to the snapshot boundary; an HVF
-            // processor starts asynchronous runs only under the interactive policy.
-            session.board.set_execution_policy(policy)?;
-            crate::load_snapshot(&mut session, &path)?;
+        if let Some(snapshot) = snapshot {
+            snapshot.restore(&mut session)?;
         }
         session
             .board
@@ -521,6 +536,8 @@ impl RunHost {
         let limits =
             crate::host::Limits::new(&session, instruction_limit, limit, ticks_per_second)?
                 .with_wall(wall_seconds);
+        let rec_observer = (!discovery && configuration.reference.rec_readiness.is_some())
+            .then(crate::xp5_rec::Observer::default);
         eprintln!(
             "FUJIMOD XP5 session configuration={configuration_id} firmware={} policy={} quantum={quantum} run={}",
             firmware.id,
@@ -568,6 +585,7 @@ impl RunHost {
             watch_after,
             frames: Vec::new(),
             latest_frame: None,
+            rec_observer,
             phase,
         })
     }
@@ -577,6 +595,7 @@ impl RunHost {
     /// spent, the run was interrupted, or the board went quiescent.
     pub fn step(&mut self) -> Result<bool, String> {
         let Self {
+            configuration,
             session,
             inputs,
             outputs,
@@ -593,6 +612,7 @@ impl RunHost {
             next_wall_status,
             frames,
             latest_frame,
+            rec_observer,
             timed_gpio,
             hdmi_connect_at,
             timed_pokes,
@@ -662,7 +682,22 @@ impl RunHost {
             println!("{line}");
         }
         print_write_notes(&session.board, *ticks_per_second);
-        for frame in session.board.take_frames() {
+        let window_frames = session.board.take_frames();
+        if !window_frames.is_empty()
+            && let Some(observer) = rec_observer
+            && let Some(readiness) = &configuration.reference.rec_readiness
+            && observer.check(session, readiness).is_ok()
+        {
+            // A fixed-budget run can reach the screen on its last window.
+            // Check the readiness words at the boundary that published it.
+            for frame in &window_frames {
+                observer.frame(frame.output, &frame.rgba);
+            }
+            if observer.note_shooting_screen(session) {
+                *rec_observer = None;
+            }
+        }
+        for frame in window_frames {
             let bank = frame.output;
             let modeled_sequence = frame.sequence;
             *latest_frame = Some(frame.clone());
@@ -686,7 +721,7 @@ impl RunHost {
         // A guest-time cadence goes quiet when the guest advances slowly; report on host time too.
         if Instant::now() >= *next_wall_status {
             phase.record("status", &session.board, None)?;
-            let state = session.board.state();
+            let state = session.board.status_observation()?;
             eprintln!(
                 "FUJIMOD XP5 status: {}",
                 shared_boot_summary(&state, &session.board, *policy)
@@ -695,7 +730,7 @@ impl RunHost {
         }
         if *status_every != Duration::ZERO && now >= *next_status {
             phase.record("status", &session.board, None)?;
-            let state = session.board.state();
+            let state = session.board.status_observation()?;
             eprintln!(
                 "FUJIMOD XP5 status: {}",
                 shared_boot_summary(&state, &session.board, *policy)
@@ -775,6 +810,7 @@ impl RunHost {
     /// `outcome` still leaves its records.
     pub fn finish(self, outcome: Result<(), String>) -> Result<Value, String> {
         let Self {
+            configuration,
             configuration_id,
             firmware,
             policy,
@@ -860,11 +896,13 @@ impl RunHost {
         }
         Ok(json!({
             "engine": session.definition["engine"],
+            "cpu_backend": crate::cpu_backend(&configuration),
             "configuration": configuration_id,
             "firmware": firmware,
             "instructions": session.board.instruction_counts(),
             "now": session.board.now(),
             "stop_reason": stop_reason.name(),
+            "run_report": session.board.run_report()?,
             "discovery_callee_stubs": session.board.discovery_callee_stubs(),
             "run_directory": run_directory,
             "state": shared_boot_summary(&state, &session.board, policy),

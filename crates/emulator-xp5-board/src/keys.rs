@@ -24,6 +24,8 @@ pub enum Key {
     Fn2,
     Fn3,
     MovieRecord,
+    /// ISO button.
+    Iso,
     /// Quick-menu (Q) button.
     Quick,
     /// Focus-stick tilts and press.
@@ -68,6 +70,7 @@ impl Key {
             "FN2" => Ok(Self::Fn2),
             "FN3" => Ok(Self::Fn3),
             "REC" | "MOVIE_REC" => Ok(Self::MovieRecord),
+            "ISO" => Ok(Self::Iso),
             "Q" | "QUICK" => Ok(Self::Quick),
             "STICK_UP" => Ok(Self::StickUp),
             "STICK_DOWN" => Ok(Self::StickDown),

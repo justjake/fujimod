@@ -574,6 +574,9 @@ pub struct Radiometry {
     pub rolling_references: Vec<RollingReference>,
     /// Invalid readouts while a sensor drive-mode change acquires sync.
     pub mode_change_frames: u8,
+    /// Drive modes (register 0 bits 2..7) whose entry keeps sync.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub synced_modes: Vec<u8>,
     /// Declared saturation lux seconds.
     pub saturation_lux_seconds: f64,
     /// Declared leaf shutter; absent for a focal-plane body.
@@ -921,6 +924,33 @@ pub struct Touch {
     pub ticks_per_second: u64,
 }
 
+/// Hardware event that clocks a peripheral's register window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum PeripheralClockStart {
+    /// First connection of the HDMI sink, through the transmitter input.
+    HdmiSink,
+    /// The XP5 LZ/OSD engine's clock-controller latch.
+    LzClock,
+}
+
+/// Opt-in response to accesses before a peripheral's hardware clock starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PeripheralClockGate {
+    pub start: PeripheralClockStart,
+    /// Clock-controller register for a register-backed gate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub register: Option<u64>,
+    /// Enable bit within the clock-controller register.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit: Option<u8>,
+    /// Stop guest execution on the access. Otherwise reads return zero and writes are discarded.
+    pub stall: bool,
+}
+
 /// A body's board: the one complete description of the hardware it models.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -929,6 +959,9 @@ pub struct BodyBoard {
     /// Body-specific device replacements on processor blocks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub block_overrides: Vec<BlockOverride>,
+    /// MMIO windows that start unclocked, by SoC block ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub peripheral_clock_gates: BTreeMap<String, PeripheralClockGate>,
     /// Firmware descriptor order of body devices; `sensor` refers to the installed sensor endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_bus_order: Option<Vec<String>>,
@@ -1923,6 +1956,9 @@ pub struct Lcdc {
     /// Declared video layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_layout: Option<String>,
+    /// Declared overlay layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_layout: Option<String>,
 }
 
 /// Declared loader dma facts.

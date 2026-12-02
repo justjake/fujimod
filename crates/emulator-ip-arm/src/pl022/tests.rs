@@ -90,6 +90,29 @@ fn fifo_bytes_and_request_edges_follow_serial_clocks() {
     assert_eq!(read(&mut c, &mut h, 0xc), 3);
 }
 #[test]
+fn windowed_status_declines_at_the_serial_deadline() {
+    let mut h = RecordingHost::default();
+    let mut c = controller();
+    let mut status = c.windowed_fast_reads(BASE + 0xc, 4).into_iter();
+    let FastReadValue::ClockedU32(word) = status.next().unwrap().value else {
+        panic!("expected clocked word status")
+    };
+    let FastReadValue::ClockedU16(halfword) = status.next().unwrap().value else {
+        panic!("expected clocked halfword status")
+    };
+    configure(&mut c, &mut h, true);
+    write(&mut c, &mut h, 8, 0x61);
+    assert_eq!(word(999), Some((0x13, 1000)));
+    assert_eq!(halfword(999), Some(0x13));
+    assert_eq!(word(1000), None);
+    assert_eq!(halfword(1000), None);
+    h.now = 1000;
+    assert_eq!(read(&mut c, &mut h, 0xc), 7);
+    assert_eq!(word(1000), Some((7, 1001)));
+    assert_eq!(halfword(1000), Some(7));
+    assert_eq!(read(&mut c, &mut h, 8), 0x61);
+}
+#[test]
 fn interrupt_masks_timeout_clear_and_host_inspection_are_distinct() {
     let mut h = RecordingHost::default();
     let mut c = controller();
@@ -117,6 +140,31 @@ fn interrupt_masks_timeout_clear_and_host_inspection_are_distinct() {
     assert_eq!(read(&mut c, &mut h, 8), 0x34);
     assert_eq!(h.irqs.last(), Some(&(77, false)));
     assert_eq!(c.next_deadline(9000), None);
+}
+#[test]
+fn rewriting_configuration_does_not_change_unread_receive_data() {
+    let mut h = RecordingHost::default();
+    let mut c = controller();
+    configure(&mut c, &mut h, true);
+    write(&mut c, &mut h, 8, 0x34);
+    tick(&mut c, &mut h, 1000);
+    write(&mut c, &mut h, 4, 0);
+
+    let before = c.save();
+    write(&mut c, &mut h, 0, 0xc7);
+    assert_eq!(c.save(), before);
+    let mut cx = Cx::new(&mut h, 0, 0x1234, 0);
+    c.write(&mut cx, BASE, 2, 0x0f);
+    assert!(cx.is_unmodeled());
+    assert_eq!(c.save(), before);
+
+    write(&mut c, &mut h, 0x10, 6);
+    assert_eq!(c.save(), before);
+    let mut cx = Cx::new(&mut h, 0, 0x1234, 0);
+    c.write(&mut cx, BASE + 0x10, 2, 4);
+    assert!(cx.is_unmodeled());
+    assert_eq!(c.save(), before);
+    assert_eq!(read(&mut c, &mut h, 8), 0x34);
 }
 #[test]
 fn overrun_latches_and_acknowledges_without_fabricated_data() {

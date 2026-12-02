@@ -33,6 +33,7 @@ pub struct Startup {
     pub scene: Option<PathBuf>,
     pub output: Option<PathBuf>,
     pub mode: Mode,
+    pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
     pub quantum: Option<usize>,
     /// Named camera settings (`setup=done`, `language=en`) the loader start boots with, from
     /// the user profile the firmware's settings layout locates. Empty: the flash as installed.
@@ -87,6 +88,7 @@ pub(super) fn open_startup(
         scene,
         output: run_directory,
         mode,
+        execution_policy,
         quantum: quantum_override,
         camera_settings,
         flash_seeds,
@@ -127,8 +129,13 @@ pub(super) fn open_startup(
         .and_then(|profile| profile.preload.as_deref())
         .unwrap_or_default();
     state.preload.splice(..0, preloads.iter().cloned());
-    let update_bytes = update.read(crate::firmware_file::MAX_BYTES)?;
-    let firmware = firmware::Firmware::from_update(&firmware_id, update_bytes, true)?;
+    let update_bytes = update.read_measured(crate::firmware_file::MAX_BYTES)?;
+    let firmware = firmware::Firmware::from_update_with_parallel_decode(
+        &firmware_id,
+        update_bytes,
+        true,
+        execution_policy == fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+    )?;
     if let Some(directory) = &run_directory {
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     }
@@ -215,6 +222,7 @@ pub(super) fn open_startup(
         scene.as_deref(),
         run_directory.as_deref(),
         mode,
+        execution_policy,
         quantum_override,
         rom.as_ref(),
         &loader,

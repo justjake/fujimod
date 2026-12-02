@@ -356,7 +356,16 @@ const { ffboot, ffsys, metadata } = await patch(baseStockDatFile, compiledPatch)
 
 Inputs are a File, Blob, ArrayBuffer or Uint8Array. Outputs are Uint8Arrays.
 This API does no network or filesystem I/O. It verifies the stock input,
-command stream and both final files with SHA-256. The page additionally checks
+command stream and every final file with SHA-256. `rescuePatch` builds the
+X-Processor 4 rescue SD card's two firmware-derived files instead:
+
+```js
+import { rescuePatch, rescueCardPaths } from './src/patch/patcher.ts';
+const { ffinit, block0, metadata } = await rescuePatch(baseStockDatFile, compiledPatch);
+// rescueCardPaths: { ffinit: 'ffinit.bin', block0: 'FUJIMOD/BLOCK0.BIN' }
+```
+
+Each function refuses a patch of the other output set. The page additionally checks
 the downloaded patch against the index. Work runs in a module worker; the
 page provides a ZIP download and separate download links for both binaries.
 
@@ -365,15 +374,27 @@ page provides a ZIP download and separate download links for both binaries.
 All integers are unsigned little-endian. Eight ASCII magic bytes `FJMODP01`,
 then a u32 JSON metadata length, then UTF-8 JSON, then a binary command stream.
 Metadata declares schema 1, source byte count and SHA-256, output sizes and
-SHA-256 (`outputs.ffboot`, `outputs.ffsys`), command count and stream SHA-256.
-It also identifies the firmware, release and included mods.
+SHA-256, command count and stream SHA-256. It also identifies the firmware,
+release and included mods. `outputs` names exactly one output set; any other
+combination of names is refused:
+
+| Set    | Outputs, in command-target order              | Required          |
+| ------ | --------------------------------------------- | ----------------- |
+| boot   | `ffboot`, `ffsys`, `fpupdate`                 | `ffboot`, `ffsys` |
+| rescue | `ffinit` (the setup FFINIT), `block0` (stock) | both              |
+
+A rescue patch rebuilds the X-Processor 4 rescue SD card's `ffinit.bin` and
+`FUJIMOD/BLOCK0.BIN` from the owner's update: `block0` is one inverted COPY of
+block 0's extent in the update, `ffinit` copies the runs it shares with block 0
+from that extent and carries the rest as WRITE literals. The release tooling
+refuses a rescue patch whose literals still hold firmware bytes.
 
 Each command has a 20-byte header:
 
 | Byte | Field                                                  |
 | ---- | ------------------------------------------------------ |
 | 0    | Opcode: 1 COPY, 2 FUJI_LZ, 3 WRITE                     |
-| 1    | Output: 0 ffboot, 1 ffsys                              |
+| 1    | Output: index in the set's order (0 ffboot or ffinit)  |
 | 2    | Flags: bit 0 XOR source with 0xff; all other bits zero |
 | 3    | Reserved, zero                                         |
 | 4    | Destination offset, u32                                |

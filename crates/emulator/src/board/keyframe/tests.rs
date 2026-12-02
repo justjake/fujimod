@@ -64,12 +64,12 @@ pub(super) fn board_mode(mode: bus::Mode) -> Board {
             mprofile: None,
             rprofile: Some(fujimod_emulator_cpu_unicorn::rprofile::core::Options {
                 cp14_identity: 0x55aa,
-                tcm: fujimod_emulator_cpu_unicorn::rprofile::tcm::Options {
-                    btcm: fujimod_emulator_cpu_unicorn::rprofile::tcm::BankOptions {
+                tcm: fujimod_emulator_cpu::armv7r::tcm::Options {
+                    btcm: fujimod_emulator_cpu::armv7r::tcm::BankOptions {
                         bytes: 4096,
                         reset: 0x70000001,
                     },
-                    atcm: fujimod_emulator_cpu_unicorn::rprofile::tcm::BankOptions {
+                    atcm: fujimod_emulator_cpu::armv7r::tcm::BankOptions {
                         bytes: 8192,
                         reset: 0xffff8001,
                     },
@@ -213,6 +213,86 @@ fn both_execution_policies_restore_the_whole_board_and_pending_events() {
                 .unwrap()
         );
     }
+}
+
+#[test]
+fn a_pc_witness_stays_in_front_of_later_hooks_when_earlier_ones_leave() {
+    let stub = |name: &str, address| crate::board::discovery::CalleeStub {
+        name: name.into(),
+        core: 0,
+        address,
+        value: 0,
+    };
+    let mut board = board_mode(bus::Mode::Discovery);
+    board
+        .install_discovery_callee_stubs(&[stub("earlier", 0x1120)])
+        .unwrap();
+    let earlier = *board.hooks.last().unwrap();
+    board.watch_pcs(&[0x1010]).unwrap();
+    board
+        .install_discovery_callee_stubs(&[stub("later", 0x1200)])
+        .unwrap();
+    let later = *board.hooks.last().unwrap();
+    let wiring = board.hook_wiring();
+    let at = |wiring: &[(usize, Option<HookId>)], hook: (usize, HookId)| {
+        wiring
+            .iter()
+            .position(|&(core, id)| (core, id) == (hook.0, Some(hook.1)))
+            .unwrap()
+    };
+    // Both witnesses sit between the two stubs.
+    assert_eq!(at(&wiring, later) - at(&wiring, earlier), 3);
+
+    // Removing the earlier stub keeps the witnesses in front of the later one.
+    board.cpus[earlier.0].remove_hook(earlier.1).unwrap();
+    super::super::observe::forget_hooks(&mut board.hooks, &mut board.watch_hooks, |core, hook| {
+        (core, hook) == earlier
+    });
+    let mut expected = wiring.clone();
+    expected.remove(at(&wiring, earlier));
+    assert_eq!(board.hook_wiring(), expected);
+
+    // A hook installed afterwards still comes after them.
+    board
+        .install_discovery_callee_stubs(&[stub("last", 0x1300)])
+        .unwrap();
+    let last = *board.hooks.last().unwrap();
+    expected.push((last.0, Some(last.1)));
+    assert_eq!(board.hook_wiring(), expected);
+}
+
+#[test]
+fn recorded_pc_witnesses_drop_their_hooks_and_a_keyframe_installs_them_again() {
+    let mut board = board();
+    let watched = |board: &Board| {
+        board
+            .watch_hooks
+            .iter()
+            .map(observe::WatchHook::watched)
+            .collect::<Vec<_>>()
+    };
+    let installed = watched(&board);
+    assert!(installed.iter().all(Option::is_some));
+    let wiring = board.hook_wiring();
+    let saved = board.checkpoint(None).unwrap();
+    board.run_until(120, 17).unwrap();
+    let entries = board.pc_entries();
+    assert_eq!(entries.len(), 2);
+    // Each core entered one of the two addresses: its hooks now watch only
+    // the other one, and the wiring keyframes bind to is unchanged.
+    assert_ne!(watched(&board), installed);
+    assert!(
+        watched(&board)
+            .iter()
+            .flatten()
+            .all(|(begin, end)| begin == end)
+    );
+    assert_eq!(board.hook_wiring(), wiring);
+    board.restore_keyframe(&saved).unwrap();
+    assert!(board.pc_entries().is_empty());
+    assert_eq!(watched(&board), installed);
+    board.run_until(120, 17).unwrap();
+    assert_eq!(board.pc_entries(), entries);
 }
 
 #[test]

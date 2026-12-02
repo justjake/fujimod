@@ -18,7 +18,10 @@ pub trait OsdCodec: Send {
 use crate::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU32, Ordering},
+};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Lz {
@@ -32,33 +35,63 @@ struct Lz {
     history: Vec<u8>,
 }
 impl Lz {
-    fn emit(&mut self, byte: u8, out: &mut Vec<u8>) -> Result<(), String> {
-        if self.produced >= self.header.unwrap()[0] {
-            return Err("LZ output exceeds declared size".into());
+    const HISTORY_SIZE: usize = 2048;
+    const HISTORY_MASK: usize = Self::HISTORY_SIZE - 1;
+
+    fn output_room(&mut self, count: usize) -> usize {
+        let room = self.header.unwrap()[0].saturating_sub(self.produced) as usize;
+        let count = count.min(room);
+        if count != 0 && self.history.len() < Self::HISTORY_SIZE {
+            self.history.resize(Self::HISTORY_SIZE, 0);
         }
-        if self.history.len() < 2048 {
-            self.history.resize(2048, 0);
-        }
-        self.history[self.produced as usize & 2047] = byte;
-        self.produced += 1;
-        out.push(byte);
-        Ok(())
+        count
     }
-    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+
+    fn feed(&mut self, mut bytes: &[u8]) -> Result<Vec<u8>, String> {
         let mut out = Vec::new();
-        for &byte in bytes {
+        while let Some((&byte, rest)) = bytes.split_first() {
             if self.literal != 0 {
-                self.emit(byte, &mut out)?;
-                self.literal -= 1;
-            } else if let Some(first) = self.match_first.take() {
-                let distance = (((first & 127) as u32) << 4) | (byte as u32 >> 4);
-                let length = byte & 15;
-                if distance == 0 || distance > self.produced || length == 0 {
+                let wanted = bytes.len().min(self.literal as usize);
+                let count = self.output_room(wanted);
+                if count != 0 {
+                    let (literal, unread) = bytes.split_at(count);
+                    let start = self.produced as usize & Self::HISTORY_MASK;
+                    let before_wrap = count.min(Self::HISTORY_SIZE - start);
+                    self.history[start..start + before_wrap]
+                        .copy_from_slice(&literal[..before_wrap]);
+                    self.history[..count - before_wrap].copy_from_slice(&literal[before_wrap..]);
+                    out.extend_from_slice(literal);
+                    self.produced += count as u32;
+                    self.consumed += count as u32;
+                    self.literal -= count as u8;
+                    bytes = unread;
+                }
+                if count != wanted {
+                    return Err("LZ output exceeds declared size".into());
+                }
+                continue;
+            }
+            if let Some(first) = self.match_first.take() {
+                let distance = usize::from(first & 127) << 4 | usize::from(byte >> 4);
+                let length = usize::from(byte & 15);
+                if distance == 0 || distance > self.produced as usize || length == 0 {
                     return Err("invalid method-4 back reference".into());
                 }
-                for _ in 0..length {
-                    let b = self.history[(self.produced - distance) as usize & 2047];
-                    self.emit(b, &mut out)?;
+                let count = self.output_room(length);
+                let produced = self.produced as usize;
+                let mut copied = [0; 15];
+                // Forward copying keeps newly produced bytes visible to
+                // overlapping back references.
+                for (i, dst) in copied[..count].iter_mut().enumerate() {
+                    let pos = produced + i;
+                    let byte = self.history[(pos - distance) & Self::HISTORY_MASK];
+                    self.history[pos & Self::HISTORY_MASK] = byte;
+                    *dst = byte;
+                }
+                out.extend_from_slice(&copied[..count]);
+                self.produced += count as u32;
+                if count != length {
+                    return Err("LZ output exceeds declared size".into());
                 }
             } else if byte == 0 {
                 return Err("zero method-4 literal run".into());
@@ -68,6 +101,7 @@ impl Lz {
                 self.match_first = Some(byte);
             }
             self.consumed += 1;
+            bytes = rest;
         }
         if self.consumed == self.header.unwrap()[1]
             && (self.literal != 0
@@ -106,6 +140,7 @@ pub struct Decompressor {
     codec: Option<Box<dyn OsdCodec>>,
     state: State,
     high: Arc<Mutex<[u32; 2]>>,
+    clock: Option<(Arc<AtomicU32>, u32)>,
 }
 impl Decompressor {
     pub fn new(
@@ -120,11 +155,15 @@ impl Decompressor {
             codec,
             state: State::default(),
             high,
+            clock: None,
         }
     }
     /// Base address of the register window the decompressor was wired at.
     pub fn base(&self) -> u64 {
         self.base
+    }
+    pub fn wire_clock(&mut self, register: Arc<AtomicU32>, mask: u32) {
+        self.clock = Some((register, mask));
     }
     fn convert(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
         let s = &mut self.state;
@@ -257,6 +296,11 @@ impl Decompressor {
     }
 }
 impl Device for Decompressor {
+    fn mmio_clock_ready(&self, _window_base: u64, _now: u64) -> bool {
+        self.clock
+            .as_ref()
+            .is_none_or(|(register, mask)| register.load(Ordering::Acquire) & mask == *mask)
+    }
     fn future_deadline_is_stable(&self) -> bool {
         true
     }
@@ -393,6 +437,45 @@ impl Decompressor {
 mod tests {
     use super::*;
     use crate::test_host::{TestHost, assert_exact_restore, write};
+
+    #[test]
+    fn literal_and_overlapping_match_cross_the_stream_and_history_boundaries() {
+        let mut decoder = Lz {
+            header: Some([2054, 26, 1, 0x4000, 4]),
+            consumed: 20,
+            produced: 2047,
+            history: vec![0; Lz::HISTORY_SIZE],
+            ..Default::default()
+        };
+        assert_eq!(decoder.feed(&[3, b'b']).unwrap(), b"b");
+        assert_eq!(decoder.feed(&[b'c', b'd', 0x80]).unwrap(), b"cd");
+        assert_eq!(decoder.feed(&[0x34]).unwrap(), b"bcdb");
+        assert_eq!(&decoder.history[..6], b"cdbcdb");
+    }
+
+    #[test]
+    fn overflowing_tokens_preserve_the_emitted_prefix() {
+        let mut literal = Lz {
+            header: Some([2, 4, 1, 0x4000, 4]),
+            ..Default::default()
+        };
+        assert!(literal.feed(&[3, b'a', b'b', b'c']).is_err());
+        assert_eq!(
+            (literal.consumed, literal.produced, literal.literal),
+            (3, 2, 1)
+        );
+        assert_eq!(&literal.history[..2], b"ab");
+        let mut repeated = Lz {
+            header: Some([3, 4, 1, 0x4000, 4]),
+            ..Default::default()
+        };
+        assert!(repeated.feed(&[1, b'a', 0x80, 0x13]).is_err());
+        assert_eq!(
+            (repeated.consumed, repeated.produced, repeated.match_first),
+            (3, 3, None)
+        );
+        assert_eq!(&repeated.history[..3], b"aaa");
+    }
 
     #[test]
     fn checkpoint_restores_stream_setup_and_rejects_other_wiring() {

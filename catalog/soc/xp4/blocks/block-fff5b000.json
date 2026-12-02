@@ -4,5 +4,9 @@
   "id": "block-fff5b000",
   "base": 4294291456,
   "size": 4096,
-  "kind": "address-window"
+  "kind": "address-window",
+  "device": {
+    "model": "register_storage",
+    "basis": "Register words with no modeled behavior: X-T4 2.12 writes this page through its register helper at 0x0005a9fc once a lens is attached. The writer is not identified."
+  }
 }

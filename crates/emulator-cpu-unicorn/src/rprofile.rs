@@ -6,7 +6,6 @@ use fujimod_emulator_cpu::{Cpu, Model, Register, arm};
 pub mod abort;
 pub mod core;
 pub mod data_cache;
-pub mod tcm;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IrqEntry {

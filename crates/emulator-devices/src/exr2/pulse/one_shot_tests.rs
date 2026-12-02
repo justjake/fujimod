@@ -17,6 +17,7 @@ fn unit(one_shot_channels: Vec<u8>, timer_channels: Vec<u8>) -> PulseUnit {
             quadrature: false,
             initial_phase: 0,
             capture_channel: None,
+            counts_per_tick: 1,
         },
         Wiring { irqs: [None; 12] },
     )
@@ -84,6 +85,7 @@ fn one_shot_channels_cannot_repeat() {
                     quadrature: false,
                     initial_phase: 0,
                     capture_channel: None,
+                    counts_per_tick: 1,
                 },
                 Wiring { irqs: [None; 12] },
             )
@@ -123,6 +125,7 @@ fn a_channel_can_be_a_polled_one_shot_then_an_interval_timer() {
             quadrature: false,
             initial_phase: 0,
             capture_channel: None,
+            counts_per_tick: 1,
         },
         Wiring { irqs },
     )

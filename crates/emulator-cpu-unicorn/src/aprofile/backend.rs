@@ -1,6 +1,62 @@
 use super::*;
+#[cfg(not(target_os = "emscripten"))]
+use fujimod_emulator_cpu::SharedMmio;
 use fujimod_emulator_cpu::memory::Backing;
 use std::any::Any;
+
+impl Core {
+    /// Map a worker's device with the owner as the source of poll isolation.
+    #[cfg(not(target_os = "emscripten"))]
+    pub(crate) unsafe fn map_window_mmio(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        reads: Vec<FastMmioRead>,
+        shared: Arc<dyn SharedMmio>,
+    ) -> Result<(), String> {
+        let e = &self.execution;
+        if e.a32
+            || e.clocked_polls.is_none()
+            || !reads.iter().any(FastMmioRead::has_clocked_deadline)
+        {
+            return unsafe { self.map_mmio_fast(address, bytes, callbacks, reads) };
+        }
+        let weak = Rc::downgrade(e);
+        let observe: crate::ClockedPoll = Rc::new(move |offset, size, value, until| {
+            if shared.clocked_polls_are_isolated()
+                && let Some(e) = weak.upgrade()
+                && let Some(polls) = &e.clocked_polls
+            {
+                e.guarded(|| {
+                    polls.read(&e, address + offset, size, value, until);
+                    Ok(())
+                });
+            }
+        });
+        unsafe { self.map_a64_mmio(address, bytes, callbacks, reads, Some(observe)) }
+    }
+
+    unsafe fn map_a64_mmio(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        reads: Vec<FastMmioRead>,
+        clocked_poll: Option<crate::ClockedPoll>,
+    ) -> Result<(), String> {
+        let e = &self.execution;
+        unsafe {
+            e.cpu
+                .map_io(address, bytes, callbacks, reads, 0, clocked_poll)?
+        };
+        if let Err(error) = e.device(address, bytes) {
+            e.cpu.unmap(address, bytes)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+}
 
 macro_rules! forward {
     ($(fn $name:ident(&self $(,$arg:ident:$ty:ty)*) -> $result:ty; )*) => {
@@ -11,6 +67,7 @@ struct Saved {
     raw: Box<dyn Snapshot>,
     irq: bool,
     fiq: bool,
+    reservation: Option<exclusive::Saved>,
 }
 impl Snapshot for Saved {
     fn owner(&self) -> Identity {
@@ -20,7 +77,12 @@ impl Snapshot for Saved {
         self
     }
     fn export(&self) -> Result<Vec<u8>, String> {
-        crate::durable::encode(&(self.raw.export()?, self.irq, self.fiq))
+        let raw = self.raw.export()?;
+        if let Some(reservation) = self.reservation {
+            crate::durable::encode(&(raw, self.irq, self.fiq, reservation.to_bytes().to_vec()))
+        } else {
+            crate::durable::encode(&(raw, self.irq, self.fiq))
+        }
     }
 }
 impl Cpu for Core {
@@ -28,6 +90,7 @@ impl Cpu for Core {
         fn identity(&self)->Identity;
         fn model(&self)->Model;
         fn read_register(&self,r:Register,out:&mut [u8])->Result<usize,String>;
+        fn read_scalars(&self,registers:&[Register],values:&mut [u64])->Result<(),String>;
         fn write_register(&self,r:Register,bytes:&[u8])->Result<(),String>;
         fn coprocessor(&self,r:arm::Coprocessor,value:Option<u64>)->Result<u64,String>;
         fn read_memory(&self,address:u64,bytes:&mut [u8])->Result<(),String>;
@@ -49,6 +112,17 @@ impl Cpu for Core {
             ..Features::default()
         }
     }
+    fn exclusive_domain(&self) -> Option<exclusive::Shared> {
+        self.execution
+            .a64_monitor
+            .get()
+            .map(|_| self.execution.memory.monitors.clone())
+    }
+    fn reports_exclusive_writes(&self) -> bool {
+        // The engine watches reservation pages installed by AArch64 loads.
+        // A companion can also reserve RAM without installing these watches.
+        self.execution.pending_interrupts.is_some()
+    }
     fn set_execution_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {
         let e = &self.execution;
         e.memory.require_stopped()?;
@@ -61,6 +135,9 @@ impl Cpu for Core {
                 }
                 e.cpu
                     .set_entry_exits(policy == ExecutionPolicy::Interactive)?;
+                e.set_coarse_window_guard(
+                    policy == ExecutionPolicy::Interactive && e.trace.borrow().is_none(),
+                )?;
             }
             e.cpu.invalidate_code(None)?;
             e.policy.set(policy);
@@ -93,6 +170,33 @@ impl Cpu for Core {
         e.clock.set(Some(clock));
         Ok(())
     }
+    fn set_fast_counters(&self, counters: Option<FastCounters>) -> Result<(), String> {
+        self.execution.fast_counters.set(counters);
+        Ok(())
+    }
+    fn set_interrupt_register_port(
+        &self,
+        port: Arc<dyn InterruptRegisterPort>,
+    ) -> Result<(), String> {
+        if self.execution.pending_interrupts.is_none() || self.execution.active.get() {
+            return Err(
+                "interrupt-register port requires a stopped A-profile window worker".into(),
+            );
+        }
+        self.execution.interrupt_registers.replace(Some(port));
+        Ok(())
+    }
+    fn set_window_events(
+        &self,
+        events: Arc<events::WindowEvents>,
+        core: usize,
+    ) -> Result<(), String> {
+        if self.execution.pending_interrupts.is_none() || self.execution.active.get() {
+            return Err("window events require a stopped A-profile window worker".into());
+        }
+        self.execution.window_events.replace(Some((events, core)));
+        Ok(())
+    }
     fn exception_entries(&self) -> Option<armv7a::Entries> {
         self.execution.a32.then(|| self.execution.entries.get())
     }
@@ -103,6 +207,20 @@ impl Cpu for Core {
     }
     fn set_armv7a_owner_exclusives(&self, on: bool) -> Result<(), String> {
         self.set_owner_exclusives(on)
+    }
+    fn set_armv7a_configuration_base(&self, base: u32) -> bool {
+        if !self.execution.a32 {
+            return false;
+        }
+        self.execution.configuration_base.set(Some(base));
+        true
+    }
+    fn set_armv7a_send_events(&self, events: std::sync::Arc<armv7a::SendEvents>) -> bool {
+        if !self.execution.a32 {
+            return false;
+        }
+        self.execution.send_events.replace(Some(events));
+        true
     }
     fn select_armv7a_affinity_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {
         let e = &self.execution;
@@ -239,12 +357,7 @@ impl Cpu for Core {
         if e.a32 {
             return unsafe { self.map_mmio(address, bytes, callbacks) };
         }
-        unsafe { e.cpu.map_mmio_fast(address, bytes, callbacks, reads)? };
-        if let Err(error) = e.device(address, bytes) {
-            e.cpu.unmap(address, bytes)?;
-            return Err(error);
-        }
-        Ok(())
+        unsafe { self.map_a64_mmio(address, bytes, callbacks, reads, None) }
     }
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String> {
         let e = &self.execution;
@@ -294,8 +407,23 @@ impl Cpu for Core {
                 && request.until.is_none()
                 && request.instructions.is_some(),
         );
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(polls) = &e.clocked_polls {
+            polls.begin(
+                e.policy.get() == ExecutionPolicy::Interactive
+                    && request.until.is_none()
+                    && request.instructions.is_some(),
+            );
+        }
         e.count.set(0);
-        unsafe { (*e.record.as_ptr()).enabled = if e.coarse() { 2 } else { 1 } };
+        let accounting = if e.turn.borrow().is_some() {
+            0
+        } else if e.coarse() {
+            2
+        } else {
+            1
+        };
+        unsafe { (*e.record.as_ptr()).enabled = accounting };
         e.reset();
         e.update_guest_tick()?;
         e.cap.set(
@@ -317,6 +445,18 @@ impl Cpu for Core {
         let _reservation =
             e.memory
                 .reserve_run(e.id.get(), e.policy.get(), e.pause_requested.is_some())?;
+        if e.pending_interrupts.is_some() {
+            let watch_all = !e.memory.window_write_watches();
+            if e.watch_all_stores.get() != watch_all {
+                e.cpu.check(unsafe {
+                    crate::ffi::uc_embedder_watch_all_stores(e.cpu.raw, watch_all)
+                })?;
+                e.watch_all_stores.set(watch_all);
+            }
+        }
+        if e.a64_monitor.get().is_some() && e.pause_requested.is_some() {
+            e.memory.apply_watches()?;
+        }
         if e.memory.flush_pending() {
             e.memory.flush()?;
         }
@@ -327,7 +467,8 @@ impl Cpu for Core {
         loop {
             // The engine installs the start PC itself. Seed it early only
             // when an interrupt might read it before any guest execution.
-            if e.irq.get() || e.fiq.get() {
+            let (irq, fiq) = e.interrupt_levels();
+            if irq || fiq {
                 e.cpu.write_register(Register::Pc, &begin.to_le_bytes())?;
                 if e.deliver_interrupt()? {
                     return Ok(Exit::Stopped);
@@ -361,7 +502,11 @@ impl Cpu for Core {
             }
             if let Some(exception) = e.exception.take() {
                 let fetch = exception == arm::Exception::PrefetchAbort;
-                armv7a::abort::enter(&*e.cpu, fetch)?;
+                if e.a32 {
+                    armv7a::abort::enter(&*e.cpu, fetch)?;
+                } else {
+                    arm64::enter_abort(&*e.cpu, fetch)?;
+                }
                 e.count_entry(|n| {
                     if fetch {
                         n.prefetch_abort += 1
@@ -372,8 +517,8 @@ impl Cpu for Core {
                 return Ok(Exit::Stopped);
             }
             let exit = result?;
-            if let Some(word) = e.exit.take() {
-                return Ok(Exit::BeforeInstruction(word));
+            if let Some(exit) = e.exit.take() {
+                return Ok(exit);
             }
             let flush = e.memory.flush_pending();
             if flush {
@@ -395,7 +540,7 @@ impl Cpu for Core {
                 return Ok(exit);
             }
             if !e.stopped.get()
-                && (flush || e.restart.get().is_some())
+                && (flush || e.tracking_pending() || e.restart.get().is_some())
                 && e.count.get() < e.cap.get()
                 // Accepted shared translation maintenance must reach the
                 // owner before any internal retry.
@@ -422,6 +567,17 @@ impl Cpu for Core {
         e.reset();
         e.cpu.stop()
     }
+    fn stop_after_current_block(&self) -> Result<(), String> {
+        let e = &self.execution;
+        if e.pending_interrupts.is_none() || e.policy.get() != ExecutionPolicy::Interactive {
+            return Err("block stop requires an Interactive A-profile window worker".into());
+        }
+        e.pause_requested
+            .as_ref()
+            .unwrap()
+            .store(1, Ordering::Release);
+        Ok(())
+    }
     fn stop_before_instruction(&self) -> Result<(), String> {
         let e = &self.execution;
         if !e.active.get() || !e.at_instruction.get() || e.stopped.get() {
@@ -444,6 +600,10 @@ impl Cpu for Core {
     }
     fn set_interrupt(&self, line: Interrupt, asserted: bool) -> Result<(), String> {
         let e = &self.execution;
+        if let Some(pending) = &e.pending_interrupts {
+            pending.set(line, asserted);
+            return Ok(());
+        }
         let pin = match line {
             Interrupt::Irq => &e.irq,
             Interrupt::Fiq => &e.fiq,
@@ -459,11 +619,21 @@ impl Cpu for Core {
         Ok(self.execution.memory.backings(self.execution.id.get()))
     }
     fn import_snapshot(&self, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
-        let (raw, irq, fiq): (Vec<u8>, bool, bool) = crate::durable::decode(bytes)?;
+        let (raw, irq, fiq, reservation) =
+            match crate::durable::decode::<(Vec<u8>, bool, bool, Vec<u8>)>(bytes) {
+                Ok((raw, irq, fiq, saved)) => {
+                    (raw, irq, fiq, Some(exclusive::Saved::from_bytes(&saved)?))
+                }
+                Err(_) => {
+                    let (raw, irq, fiq) = crate::durable::decode(bytes)?;
+                    (raw, irq, fiq, None)
+                }
+            };
         Ok(Box::new(Saved {
             raw: self.execution.cpu.import_snapshot(&raw)?,
             irq,
             fiq,
+            reservation,
         }))
     }
     fn snapshot(&self, previous: Option<&dyn Snapshot>) -> Result<Box<dyn Snapshot>, String> {
@@ -474,10 +644,23 @@ impl Cpu for Core {
         let previous = previous
             .and_then(|s| s.as_any().downcast_ref::<Saved>())
             .map(|s| &*s.raw);
+        let reservation = e
+            .a64_monitor
+            .get()
+            .map(|owner| {
+                e.memory
+                    .monitors
+                    .lock()
+                    .map(|monitor| monitor.save(owner))
+                    .map_err(|_| "exclusive monitors poisoned")
+            })
+            .transpose()?;
+        let (irq, fiq) = e.interrupt_levels();
         Ok(Box::new(Saved {
             raw: e.cpu.snapshot(previous)?,
-            irq: e.irq.get(),
-            fiq: e.fiq.get(),
+            irq,
+            fiq,
+            reservation,
         }))
     }
     fn restore(&self, snapshot: &dyn Snapshot) -> Result<(), String> {
@@ -487,8 +670,23 @@ impl Cpu for Core {
             .downcast_ref::<Saved>()
             .ok_or("snapshot is not A-profile")?;
         e.cpu.restore(&*s.raw)?;
+        if let Some(owner) = e.a64_monitor.get() {
+            let mut monitors = e
+                .memory
+                .monitors
+                .lock()
+                .map_err(|_| "exclusive monitors poisoned")?;
+            if let Some(saved) = s.reservation {
+                monitors.restore(owner, saved);
+            } else {
+                monitors.clear(owner);
+            }
+        }
         e.irq.set(s.irq);
         e.fiq.set(s.fiq);
+        if let Some(pending) = &e.pending_interrupts {
+            pending.publish(s.irq, s.fiq);
+        }
         e.count.set(0);
         e.reset();
         Ok(())
@@ -540,7 +738,9 @@ impl Cpu for Core {
             Hook::Synchronization { .. } if e.pause_requested.is_some() => None,
             _ => Some(unsafe { e.cpu.install_hook(hook)? }),
         };
-        e.index.borrow_mut().insert(key, hook);
+        if indexed(hook) {
+            e.index.borrow_mut().insert(key, hook);
+        }
         e.observers
             .borrow_mut()
             .insert(key, Observer { hook, native });
@@ -564,7 +764,9 @@ impl Cpu for Core {
         } else {
             e.cpu.invalidate_code(None)?;
         }
-        e.index.borrow_mut().remove(hook.key, observer.hook);
+        if indexed(observer.hook) {
+            e.index.borrow_mut().remove(hook.key, observer.hook);
+        }
         Ok(())
     }
     unsafe fn translation_hooks(&self, _hooks: Option<TranslationHooks>) -> Result<(), String> {
@@ -601,6 +803,12 @@ impl Cpu for Core {
         let p = &self.execution.proofs;
         p.report();
         if !self.execution.a32 {
+            #[cfg(not(target_os = "emscripten"))]
+            if let Some(polls) = &self.execution.clocked_polls
+                && polls.skipped.get() != 0
+            {
+                counters.insert("window_clocked_poll_instructions", polls.skipped.get());
+            }
             counters.insert("loop_candidate_entries", p.candidate_entries.get());
             counters.insert("loop_proofs_attempted", p.proofs_attempted.get());
             counters.insert("loop_poll_instructions", p.poll_instructions.get());
@@ -632,4 +840,12 @@ impl Cpu for Core {
         }
         Ok(counters)
     }
+}
+
+/// Execution consults its memory observers only to ask whether any read is
+/// observed, and the engine dispatches stores to them itself. A store-only
+/// observer covers every span of the index, so keeping it out spares each
+/// install and removal a walk over them all.
+fn indexed(hook: Hook) -> bool {
+    !matches!(hook, Hook::Memory { read: false, .. })
 }

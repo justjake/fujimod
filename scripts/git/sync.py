@@ -21,7 +21,9 @@ own ``origin`` copy, each commit not on ``origin/main`` is replayed onto it
 with ``git merge-tree`` (nothing touches the working tree until every commit
 applies), the working tree moves to the result carrying uncommitted edits the
 same three-way way, and the branch is pushed with ``--force-with-lease``. A
-commit that does not apply cleanly stops the rebase with nothing changed.
+commit that does not apply cleanly stops the rebase with nothing changed. Commits
+of a base that was itself rebased since the topic forked from it are left
+behind, found through the base's remote-tracking reflog as ``git rebase`` does.
 
 ``--install-service`` installs a macOS launchd agent that runs the sync every
 ``--interval`` seconds; a run with origin unchanged costs one ``ls-remote``.
@@ -105,6 +107,9 @@ def resolve(repository: Repository, paths: list[str]) -> None:
     save_conflicts(repository, conflicts)
 
 
+NULL_MODE = "000000"
+
+
 def entry(repository: Repository, tree: str, path: str) -> tuple[str, str] | None:
     """(mode, object) of a path in a commit, or None when absent."""
     line = repository.output("ls-tree", "-z", tree, "--", path).rstrip("\0")
@@ -113,6 +118,38 @@ def entry(repository: Repository, tree: str, path: str) -> tuple[str, str] | Non
     meta, _ = line.split("\t", 1)
     mode, _, obj = meta.split()
     return mode, obj
+
+
+def diff_entries(
+    repository: Repository, old_tree: str, new_tree: str
+) -> dict[str, tuple[tuple[str, str] | None, tuple[str, str] | None]]:
+    """Changed paths between two trees -> ``(old, new)`` ``(mode, object)`` pairs in one git call."""
+    raw = repository.git(
+        "diff-tree",
+        "-r",
+        "--raw",
+        "--no-renames",
+        "--no-abbrev",
+        "-z",
+        old_tree,
+        new_tree,
+    ).stdout
+    if not raw:
+        return {}
+    tokens = raw.rstrip("\0").split("\0")
+    if len(tokens) % 2:
+        raise Failure(
+            f"unexpected diff-tree output between {old_tree[:10]} and {new_tree[:10]}"
+        )
+    out: dict[str, tuple[tuple[str, str] | None, tuple[str, str] | None]] = {}
+    for index in range(0, len(tokens), 2):
+        meta = tokens[index].lstrip(":").split()
+        path = tokens[index + 1]
+        old_mode, new_mode, old_oid, new_oid = meta[0], meta[1], meta[2], meta[3]
+        old = None if old_mode == NULL_MODE else (old_mode, old_oid)
+        new = None if new_mode == NULL_MODE else (new_mode, new_oid)
+        out[path] = (old, new)
+    return out
 
 
 def blob(repository: Repository, obj: str) -> bytes:
@@ -389,9 +426,7 @@ def moved_pins(
     alone.
     """
     targets: dict[str, str] = {}
-    for path in repository.names("diff", "--no-renames", parent, commit):
-        old = entry(repository, parent, path)
-        new = entry(repository, commit, path)
+    for path, (old, new) in diff_entries(repository, parent, commit).items():
         if (
             old is None
             or new is None
@@ -509,9 +544,26 @@ def rebase(
         if onto is None:
             raise Failure(f"origin has no {base}")
         current = repository.output("rev-parse", "HEAD")
+        # A base rewritten since the topic forked from it (itself rebased)
+        # leaves its old commits under the topic. The remote-tracking ref's
+        # reflog still names the commit the topic forked from, as
+        # `git rebase` finds it; everything up to it belongs to the base.
+        fork = repository.git(
+            "merge-base",
+            "--fork-point",
+            f"refs/remotes/origin/{base}",
+            current,
+            check=False,
+        ).stdout.strip()
+        excluded = [f"^{fork}"] if fork else []
         commits = repository.output(
-            "rev-list", "--reverse", "--topo-order", f"{onto}..{current}"
+            "rev-list", "--reverse", "--topo-order", f"{onto}..{current}", *excluded
         ).split()
+        old_base = (
+            int(repository.output("rev-list", "--count", f"{onto}..{fork}"))
+            if fork
+            else 0
+        )
         # A commit whose patch already landed under another ID, such as a
         # stacked base merged by rebase, is dropped before replaying: replaying
         # an early commit of a landed series onto its final state conflicts.
@@ -532,7 +584,7 @@ def rebase(
                 pin_maps,
                 commits_mapped,
             )
-            dropped += sum(commit in landed for commit in commits)
+            dropped += sum(commit in landed for commit in commits) + old_base
             moved = advance(repository, ref, current, head)
         if pushed_before == head:
             return Rebased(head, kept, False, moved, dropped, commits_mapped)
@@ -552,25 +604,23 @@ def rebase(
 def advance(repository: Repository, ref: str, current: str, remote: str) -> Result:
     # Compare files on disk with the current commit, not with stale index entries.
     repository.reset_index()
-    changed = repository.names("diff", "--no-renames", current, remote)
+    entries = diff_entries(repository, current, remote)
+    changed = list(entries)
     edited = set(repository.names("diff", "--no-renames", current)).intersection(
         changed
     )
     # Untracked files where origin adds a path.
     present = {
         path
-        for path in changed
-        if entry(repository, current, path) is None
-        and Path(repository.root, path).exists()
+        for path, (old, _new) in entries.items()
+        if old is None and Path(repository.root, path).exists()
     }
     conflicts = load_conflicts(repository)
     result = Result(remote)
     clean_present: list[str] = []
     clean_deleted: list[str] = []
 
-    for path in changed:
-        old = entry(repository, current, path)
-        new = entry(repository, remote, path)
+    for path, (old, new) in entries.items():
         if GITLINK in (old or ("",))[0] or GITLINK in (new or ("",))[0]:
             follow_pin(repository, path, old, new)
             continue

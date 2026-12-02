@@ -101,6 +101,19 @@ impl Capability for dyn SerialStatus {
     }
 }
 
+/// Backup power supplied to an endpoint on a serial controller.
+pub trait SerialBackupPower {
+    fn backup_power_lost(&mut self, route: usize, at: u64) -> Result<(), String>;
+}
+impl Capability for dyn SerialBackupPower {
+    fn of(device: &dyn Device) -> Option<&Self> {
+        device.serial_backup_power()
+    }
+    fn of_mut(device: &mut dyn Device) -> Option<&mut Self> {
+        device.serial_backup_power_mut()
+    }
+}
+
 /// A touch panel that replays scripted contacts.
 pub trait TouchPanel {
     fn touch_period(&self) -> Result<u64, String>;

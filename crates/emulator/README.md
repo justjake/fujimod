@@ -1,14 +1,85 @@
 # Native emulator
 
 `fujimod-emulator` runs catalog hardware models with caller-selected firmware
-and inputs. The catalog boot command currently supports **X70 / x70-110**. It
-runs the real boot ROM, NAND loader and firmware with strict native device
-models. Unsupported hardware stops execution and remains visible in the JSON
+and inputs. Native camera startup supports EXR II, X-Processor Pro, XP4, and
+XP5. Unsupported hardware stops execution and remains visible in the JSON
 report.
 
+[XP4-PERFORMANCE.md](XP4-PERFORMANCE.md) has notes on X-T4 emulation speed: profiles,
+the speed changes, and the gate used to keep both CPU backends exact.
+
+## Build on Linux or macOS
+
+Install the platform's C/C++ development tools (the Xcode Command Line Tools
+on macOS), initialize the recursive submodules, and run `mise install` from
+the repository root.
+
 ```sh
-cargo build --locked --release -p fujimod-emulator-cli --bin fujimod-emulator
-target/release/fujimod-emulator boot --screenshot /path/to/lcd.png --camera '{
+mise run emulator-build
+```
+
+The CLI and `uv run --locked python scripts/python_extension.py` use Cargo's
+incremental release profile for development builds. The CLI is installed at
+`target/release-emulator/fujimod-emulator`, under `CARGO_TARGET_DIR` when set.
+
+Run `mise run emulator-build -- --pgo` or add `--pgo` to the Python command
+for ThinLTO with the shared profile from `crates/emulator/profiles/<host>.tar.zst`.
+Git LFS supplies bundles for macOS arm64 and Linux arm64. An optimized build
+fetches its bundle if the checkout has only a pointer. If that fetch fails,
+the build warns and uses the incremental release profile. A missing or
+incompatible bundle also uses the incremental release profile, including on
+Linux x86-64. Each build invokes Cargo once and needs no training firmware.
+
+## Refresh a profile
+
+On a machine with the training firmware, run the explicit training command.
+Place the candidate in a scratch directory and record its printed SHA-256
+before updating the checked-in bundle.
+
+```sh
+mise run emulator-pgo-train -- /path/to/training-fleet.json /path/to/candidates
+```
+
+The fleet JSON array must cover every native startup family. Each entry's
+`camera` field names a camera JSON file relative to the fleet manifest. Name
+the firmware inputs in each camera file. Its input paths resolve from that
+camera file's directory.
+
+| Startup family          | Additional entry fields              | Pass check                                                                                |
+| ----------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------- |
+| EXR II                  | None                                 | A fresh catalog camera open reaches REC.                                                  |
+| X-Processor Pro and XP4 | `instructions` and `shooting_frames` | The application run reaches its instruction limit and produces a verified shooting frame. |
+| XP5                     | `seconds` and `shooting_frames`      | The run reaches its guest-time limit and produces a verified shooting frame.              |
+
+Use a positive integer for each budget. Where a shooting-frame check is
+required, `shooting_frames` is an array of SHA-256 hashes of the decoded RGBA
+pixels, with one hash per approved screenshot. Verify the shooting screen in a
+normal run before adding its hash. To compute it from an exported frame, run
+this command from the repository root.
+
+```sh
+uv run --locked python -c 'import hashlib, sys; from PIL import Image; print(hashlib.sha256(Image.open(sys.argv[1]).convert("RGBA").tobytes()).hexdigest())' frame.png
+```
+
+Use the same firmware, scene and startup inputs in training that produced
+the verified frame. Firmware and ROM files stay local. Training requires
+two passing boots per camera through each frontend. On Apple Silicon, XP5
+uses HVF for the A53s and training signs the CLI and a scratch copy of the
+Python interpreter with the Hypervisor entitlement. Linux uses Unicorn for
+the A53s. Pass
+`--training-engine unicorn` to select Unicorn A53s on Apple Silicon.
+
+The task merges the accepted Rust profiles with `llvm-profdata merge --sparse`
+and compresses the host bundle with Zstandard. Linux training requires GCC
+to collect Unicorn's C counters, which are used by compatible GCC builds. The
+compilers can reuse counters from functions whose control flow still matches
+after source changes. Training replaces the candidate only after the entire
+fleet passes.
+
+## Boot a camera
+
+```sh
+target/release-emulator/fujimod-emulator boot --screenshot /path/to/lcd.png --camera '{
   "body": "x70",
   "firmware": "1.10",
   "firmware_files": {"update": "/path/to/FPUPDATE.DAT", "boot_rom": "/path/to/bootrom.bin"}
@@ -50,6 +121,19 @@ The command prints a JSON report and exits 0 at REC, 2 at an instruction limit
 or execution frontier, and 1 for invalid inputs or screenshot errors. A requested
 PNG captures the currently composed LCD without advancing the guest. Input
 files are read only; firmware-written settings remain in the session's medium.
+
+The `run_report` in the native CLI receipt records time spent in the board
+scheduler, guest time, wall time per guest second, and instruction counts and
+rates for each core. The first presented frame and the observed shooting screen
+each have a guest and wall timestamp. A milestone is null until the runner
+observes it. A camera without a REC observer can still report its first frame.
+
+The report ranks devices by estimated service time. It counts mapped accesses
+serviced by the board or its device workers and times one in every 1,024 on
+each path. Reads completed inside a CPU engine incur no board service.
+Set `FUJIMOD_DEVICE_COSTS=0` before opening a board to disable device sampling
+for overhead comparisons. `FUJIMOD_ACCESS_HISTOGRAM` remains opt-in for
+per-register detail.
 
 Rust embedding uses `fujimod_emulator_boot::{Options, open, to_rec, screenshot}`;
 set `Options.configuration_id` and `Options.overlays` to select the run.

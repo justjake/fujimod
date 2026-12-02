@@ -69,11 +69,14 @@ pub struct Display {
     base: u64,
     period_ns: Option<u64>,
     raw_formats: [Option<String>; 4],
+    #[serde(default)]
+    converted_osd: display::ConvertedOsd,
 }
 impl Display {
     fn config(self) -> Result<(u64, display::Config), String> {
         let mut config = display::Config {
             period_ns: self.period_ns,
+            converted_osd: self.converted_osd,
             ..Default::default()
         };
         for (format, source) in config.raw_formats.iter_mut().zip(self.raw_formats) {
@@ -243,6 +246,7 @@ impl Definition {
             dials: Default::default(),
             resources,
             engine,
+            execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
             interrupts: interrupts.map(Interrupts::open).transpose()?,
             aprofile,
             images: vec![],

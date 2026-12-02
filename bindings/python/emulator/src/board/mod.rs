@@ -812,7 +812,8 @@ impl Board {
                 "Python devices supplied for nodes that do not select an adapter",
             ));
         }
-        let mut bus = Bus::from_graph(mode, built.graph).map_err(error)?;
+        let bus = Bus::from_graph(mode, built.graph).map_err(error)?;
+        let mut bus = bus.shared;
         bus.continue_refusals(continue_refusals).map_err(error)?;
         let mut board = graph
             .build(factory::Options::new(engine), bus, None)
@@ -1193,6 +1194,12 @@ impl Board {
     ) -> PyResult<()> {
         self.session_mut()?
             .serial_status_input(node, route, register, value)
+            .map_err(error)
+    }
+    /// Remove backup power from an EXR II MCU before either CPU executes.
+    fn exr2_backup_power_lost(&mut self, node: &str, route: usize) -> PyResult<()> {
+        self.session_mut()?
+            .serial_backup_power_lost(node, route)
             .map_err(error)
     }
     fn watch_pcs(&mut self, addresses: Vec<u64>) -> PyResult<()> {
@@ -1748,6 +1755,11 @@ impl Board {
     fn display_frame_count(&self, output: usize) -> PyResult<u64> {
         self.board()?.display_frame_count(output).map_err(error)
     }
+    /// Guest accesses to unclocked peripheral windows, encoded as JSON.
+    fn clock_faults(&self) -> PyResult<String> {
+        serde_json::to_string(&self.board()?.clock_faults().map_err(error)?)
+            .map_err(|e| error(e.to_string()))
+    }
     fn device_states(&self, kind: &str) -> PyResult<String> {
         serde_json::to_string(&self.board()?.device_states(kind).map_err(error)?)
             .map_err(|e| error(e.to_string()))
@@ -1914,6 +1926,11 @@ impl Board {
         self.board()?
             .with_device::<Dwc3, _>(id, |usb| usb.save().to_string())
             .map_err(error)
+    }
+    /// Each scanning output's status as JSON: the `outputs` member of `state`,
+    /// without saving the rest of the board.
+    fn outputs_state(&self) -> PyResult<String> {
+        serde_json::to_string(&self.board()?.outputs_state()).map_err(|e| error(e.to_string()))
     }
     /// The frame each scanning output shows now, as
     /// (output, sequence, width, height, RGBA bytes).

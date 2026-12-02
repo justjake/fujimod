@@ -122,7 +122,7 @@ fn the_clock_read_order_must_take_both_halves() {
 }
 
 #[test]
-fn a_message_request_publishes_no_power_off_and_no_storage() {
+fn a_message_request_stages_its_record_in_aligned_storage_of_its_size() {
     let mut value = document();
     value["mechanism"]["kind"] = json!("borrowed-query");
     assert!(
@@ -130,13 +130,37 @@ fn a_message_request_publishes_no_power_off_and_no_storage() {
         "the mechanism name is one of the published kinds"
     );
     let mut value = document();
-    value["mechanism"]["parameter_storage"] = json!({"address": 1, "bytes": 12});
-    assert!(
-        parse(&value)
-            .validate()
-            .unwrap_err()
-            .contains("no parameter storage")
-    );
+    value["mechanism"]["parameter_storage"] = json!({"address": 0x0322f724, "bytes": 12});
+    value["mechanism"]["request_token"] = json!({"offset": 8, "value": 0x0102_0001});
+    parse(&value).validate().unwrap();
+    for storage in [
+        json!({"address": 0, "bytes": 12}),
+        json!({"address": 0x0322f726, "bytes": 12}),
+        json!({"address": 0x0322f724, "bytes": 8}),
+    ] {
+        let mut value = document();
+        value["mechanism"]["parameter_storage"] = storage;
+        assert!(
+            parse(&value)
+                .validate()
+                .unwrap_err()
+                .contains("parameter storage")
+        );
+    }
+    for token in [
+        json!({"offset": 8, "value": 0}),
+        json!({"offset": 0, "value": 0x0102_0001}),
+        json!({"offset": 12, "value": 0x0102_0001}),
+    ] {
+        let mut value = document();
+        value["mechanism"]["request_token"] = token;
+        assert!(
+            parse(&value)
+                .validate()
+                .unwrap_err()
+                .contains("request token")
+        );
+    }
     let mut value = document();
     value["mechanism"]["runtime_qualified"] = Value::Null;
     assert!(
@@ -239,6 +263,24 @@ fn a_message_request_publishes_the_power_off_it_reaches() {
 }
 
 #[test]
+fn a_message_power_off_may_set_the_flag_its_alarm_boot_needs() {
+    let mut value = document();
+    value["mechanism"]["power_off"] = power_off();
+    value["mechanism"]["power_off"]["boot_flag"] = json!({"address": 0x01af_9c04u32, "mask": 0x20});
+    let restart = parse(&value);
+    restart.validate().unwrap();
+    let flag = restart
+        .mechanism
+        .power_off
+        .as_ref()
+        .unwrap()
+        .boot_flag
+        .as_ref()
+        .unwrap();
+    assert_eq!((flag.address, flag.mask), (0x01af_9c04, 0x20));
+}
+
+#[test]
 fn a_message_power_off_arms_its_alarm_from_the_queued_deadline_alone() {
     let refused = |path: &[&str], replacement: Value, reason: &str| {
         let mut value = document();
@@ -263,8 +305,13 @@ fn a_message_power_off_arms_its_alarm_from_the_queued_deadline_alone() {
     refused(&["rollover_parameter"], json!(5), "queued deadline alone");
     refused(
         &["boot_flag"],
-        json!({"address": 4096, "mask": 1}),
-        "queued deadline alone",
+        json!({"address": 4096, "mask": 0}),
+        "single bit",
+    );
+    refused(
+        &["boot_flag"],
+        json!({"address": 4096, "mask": 0x21}),
+        "single bit",
     );
     refused(
         &["request_deadline_offset"],

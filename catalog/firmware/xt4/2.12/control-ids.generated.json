@@ -1940,7 +1940,8 @@
       "event": 7,
       "debug_key": "S1",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_button"
       },
       "scanner": {
         "index": 4,
@@ -1952,14 +1953,22 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt4-shutter-s1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-5",
       "event": 8,
       "debug_key": "S2",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_button"
       },
       "scanner": {
         "index": 5,
@@ -1971,7 +1980,14 @@
           "upper": 2
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt4-shutter-s2",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-6",
@@ -2023,7 +2039,8 @@
       "event": 8227,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "ae_lock_button"
       },
       "scanner": {
         "index": 8,
@@ -2035,14 +2052,22 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-9-4",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-9",
       "event": 62,
       "debug_key": "8DIR_D",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.down"
       },
       "scanner": {
         "index": 9,
@@ -2054,14 +2079,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          true,
+          true,
+          false,
+          true
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-10",
       "event": 64,
       "debug_key": "8DIR_L",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.left"
       },
       "scanner": {
         "index": 10,
@@ -2073,14 +2109,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          true,
+          false,
+          true,
+          true
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-11",
       "event": 60,
       "debug_key": "8DIR_R",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.right"
       },
       "scanner": {
         "index": 11,
@@ -2092,14 +2139,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          false,
+          true,
+          true,
+          true
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-12",
       "event": 58,
       "debug_key": "8DIR_U",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.up"
       },
       "scanner": {
         "index": 12,
@@ -2111,7 +2169,17 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-13",
@@ -2130,7 +2198,17 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          false,
+          true,
+          true,
+          false
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-14",
@@ -2149,7 +2227,17 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          false,
+          true,
+          false,
+          true
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-15",
@@ -2168,7 +2256,17 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          true,
+          false,
+          true,
+          false
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-16",
@@ -2187,14 +2285,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-7-3-7-4-7-5-7-6",
+        "expected_levels": [
+          true,
+          false,
+          false,
+          true
+        ],
+        "callback": 18886908
+      }
     },
     {
       "id": "row-17",
       "event": 66,
       "debug_key": "8DIR_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick"
       },
       "scanner": {
         "index": 17,
@@ -2220,7 +2329,8 @@
       "event": 3,
       "debug_key": "DOWN",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "selector_down_button"
       },
       "scanner": {
         "index": 18,
@@ -2246,7 +2356,8 @@
       "event": 4,
       "debug_key": "LEFT",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "selector_left_button"
       },
       "scanner": {
         "index": 19,
@@ -2272,7 +2383,8 @@
       "event": 5,
       "debug_key": "RIGHT",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "selector_right_button"
       },
       "scanner": {
         "index": 20,
@@ -2298,7 +2410,8 @@
       "event": 2,
       "debug_key": "UP",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "selector_up_button"
       },
       "scanner": {
         "index": 21,
@@ -2324,7 +2437,8 @@
       "event": 1,
       "debug_key": "EXE_M",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "menu_ok_button"
       },
       "scanner": {
         "index": 22,
@@ -2350,7 +2464,8 @@
       "event": 9,
       "debug_key": "DISP_B",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "disp_back_button"
       },
       "scanner": {
         "index": 23,
@@ -2376,7 +2491,8 @@
       "event": 8230,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "af_on_button"
       },
       "scanner": {
         "index": 24,
@@ -2388,14 +2504,22 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-7-13",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-25",
       "event": 10,
       "debug_key": "K_PLAY",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "playback_button"
       },
       "scanner": {
         "index": 25,
@@ -2421,7 +2545,8 @@
       "event": 8260,
       "debug_key": "DELETE",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "delete_button"
       },
       "scanner": {
         "index": 26,
@@ -2473,7 +2598,8 @@
       "event": 43,
       "debug_key": "K_Q",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "q_button"
       },
       "scanner": {
         "index": 28,
@@ -2727,7 +2853,8 @@
       "event": 33,
       "debug_key": "FUNCTION",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "fn1_button"
       },
       "scanner": {
         "index": 41,
@@ -3874,7 +4001,8 @@
       "event": 24,
       "debug_key": "MF_AF_A",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_mode_selector"
       },
       "scanner": {
         "index": 101,
@@ -3886,14 +4014,23 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-4-7-4-8",
+        "expected_levels": [
+          true,
+          false
+        ],
+        "callback": 18884280
+      }
     },
     {
       "id": "row-102",
       "event": 25,
       "debug_key": "MF_AF_C",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_mode_selector"
       },
       "scanner": {
         "index": 102,
@@ -3905,14 +4042,23 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-4-7-4-8",
+        "expected_levels": [
+          true,
+          true
+        ],
+        "callback": 18884140
+      }
     },
     {
       "id": "row-103",
       "event": 26,
       "debug_key": "MF_AF_M",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_mode_selector"
       },
       "scanner": {
         "index": 103,
@@ -3924,7 +4070,15 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-4-7-4-8",
+        "expected_levels": [
+          false,
+          true
+        ],
+        "callback": 18884212
+      }
     },
     {
       "id": "row-104",
@@ -3957,7 +4111,8 @@
       "event": 8253,
       "debug_key": "FUNCTION2",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "fn2_button"
       },
       "scanner": {
         "index": 105,
@@ -3983,7 +4138,8 @@
       "event": 8247,
       "debug_key": "VIEW",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "view_mode_button"
       },
       "scanner": {
         "index": 106,
@@ -4591,6 +4747,50 @@
           "upper": 1
         }
       },
+      "electrical": null
+    },
+    {
+      "id": "debug-37",
+      "event": 37,
+      "debug_key": "CMD_LEFT",
+      "target": {
+        "kind": "control",
+        "control_id": "rear_command_dial"
+      },
+      "scanner": null,
+      "electrical": null
+    },
+    {
+      "id": "debug-38",
+      "event": 38,
+      "debug_key": "CMD_RIGHT",
+      "target": {
+        "kind": "control",
+        "control_id": "rear_command_dial"
+      },
+      "scanner": null,
+      "electrical": null
+    },
+    {
+      "id": "debug-67",
+      "event": 67,
+      "debug_key": "CMD2_L",
+      "target": {
+        "kind": "control",
+        "control_id": "front_command_dial"
+      },
+      "scanner": null,
+      "electrical": null
+    },
+    {
+      "id": "debug-68",
+      "event": 68,
+      "debug_key": "CMD2_R",
+      "target": {
+        "kind": "control",
+        "control_id": "front_command_dial"
+      },
+      "scanner": null,
       "electrical": null
     }
   ],

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "block-fff71000",
+  "base": 4294381568,
+  "size": 4096,
+  "kind": "address-window",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 122
+    }
+  ],
+  "device": {
+    "model": "register_block",
+    "idle_bits": [
+      {
+        "mask": 65536,
+        "offset": 0
+      }
+    ],
+    "job": {
+      "start": {
+        "mask": 1,
+        "offset": 0
+      },
+      "status": {
+        "mask": 1,
+        "offset": 512
+      },
+      "ticks": 900000
+    },
+    "basis": "X-T4 2.12 engine at 0xfff71000, used once a lens is attached; its driver is at 0x020da000..0x020dbfff. To stop it the driver writes 0 to +0x000 and waits for bit 16 to read set (0x020da8a4); with the bit clear the wait never ends and starves the lens communication task on the same processor. To start it the driver sets bit 8 of +0x208 and +0x210 and then bit 0 of +0x000 (0x020db738). Its interrupt is GIC 122 (handler 0x020da558): the handler reads the status word +0x200 (0x020db7f0), takes the lowest set bit of bits 0..15, writes that bit back to +0x200 to acknowledge it (0x020db810), counts it and calls the client's callback; when the count reaches the expected count it stops the engine. With no bit set the handler does not return. +0x204 is the interrupt enable word (0xffff or 0). Bit 16 of +0x000 reads set; setting bit 0 of +0x000 starts a job that sets status bit 0 and holds 122 high after 900000 ticks, until the bit is written (the ticks are declared, not measured). The client seen is the autofocus task, which starts one job at a time with an expected count of 1. What the engine computes is not modeled: its output buffers are left as they are. With the job modeled a full press in manual focus writes DSCF0001.JPG; without it the autofocus task waits forever and no exposure starts.",
+    "order": 25
+  }
+}

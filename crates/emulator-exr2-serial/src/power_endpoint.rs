@@ -95,6 +95,23 @@ impl Endpoint for PowerEndpoint {
     fn status_input(&mut self, register: u8, value: u8) -> Result<(), String> {
         self.registers.status_input(register, value)
     }
+    fn backup_power_lost(
+        &mut self,
+        registers: std::ops::Range<usize>,
+        at: u64,
+    ) -> Result<(), String> {
+        if registers != (0x50..0x60) {
+            return Err("backup power input does not name the MCU packet".into());
+        }
+        let mut power = self.power.lock().map_err(|_| "power alarm poisoned")?;
+        let mut next = power.clone();
+        for index in 0..16 {
+            next.write_packet(at, index, 0)?;
+        }
+        self.registers.backup_power_lost(registers, at)?;
+        *power = next;
+        Ok(())
+    }
     fn fingerprint(&self) -> Result<serde_json::Value, String> {
         Ok(
             serde_json::json!({"registers":self.registers.fingerprint()?,
@@ -141,6 +158,57 @@ impl Endpoint for PowerEndpoint {
 mod tests {
     use super::*;
     use fujimod_emulator_devices::{exr2::wake_alarm::Supply, test_host::TestHost};
+    #[test]
+    fn backup_power_loss_clears_packet_and_restarts_clock() {
+        use fujimod_emulator_parts_io::spi::ClockOptions;
+
+        let power = Arc::new(Mutex::new(WakeAlarm::new(100, 10).unwrap()));
+        let registers = (0x50..=0x5f)
+            .map(|register| (register, 0x55))
+            .chain((0x41..=0x44).map(|register| (register, 0x77)))
+            .chain([(0x60, 0x42), (0x68, 0), (0x69, 0), (0x6a, 0)])
+            .collect();
+        let mut endpoint = PowerEndpoint::new(
+            RegisterOptions {
+                registers,
+                readable: true,
+                status_registers: vec![0x60],
+                clock: Some(ClockOptions {
+                    registers: [0x41, 0x42, 0x43, 0x44],
+                    initial_seconds: 845_000_000,
+                    ticks_per_second: 100,
+                    maximum_seconds: 900_000_000,
+                    started: 0,
+                }),
+            },
+            power.clone(),
+        )
+        .unwrap();
+
+        endpoint.backup_power_lost(0x50..0x60, 20).unwrap();
+        assert_eq!(power.lock().unwrap().packet(), Some([0; 16]));
+        let mut host = TestHost::new();
+        let mut read = |register: u8, tick| {
+            endpoint
+                .transfer(
+                    &mut host.cx(),
+                    Shift {
+                        word: u16::from(register) << 8,
+                        bits: 16,
+                        receive: true,
+                    },
+                    tick,
+                )
+                .unwrap()
+        };
+        for register in (0x41..=0x44).chain(0x50..=0x5f) {
+            assert_eq!(read(register, 20), 0);
+        }
+        assert_eq!(read(0x60, 20), 0x42);
+        assert_eq!(read(0x41, 119), 0);
+        assert_eq!(read(0x41, 120), 1);
+    }
+
     #[test]
     fn serial_writes_arm_the_same_power_state_used_by_supply_hold() {
         let power = Arc::new(Mutex::new(WakeAlarm::new(100, 10).unwrap()));

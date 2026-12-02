@@ -1,0 +1,39 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "tpsp",
+  "base": 4294672384,
+  "size": 256,
+  "kind": "address-window",
+  "device": {
+    "model": "register_block",
+    "idle_bits": [],
+    "commands": [
+      {
+        "mask": 1,
+        "state": 1,
+        "status": 0,
+        "value": 0,
+        "word": 0
+      }
+    ],
+    "basis": "The TPSP reset routines in X-S10 3.11 (0x0219103c) and X-E4 2.01 (0x0204b7f0) write zero to the base word and wait for it to read one. Both configure words up to +0xf8. The virtual reset completes immediately and other words retain their writes. Physical reset timing, image processing and interrupts are unmodeled."
+  },
+  "registers": [
+    {
+      "name": "reset-status",
+      "offset": 0,
+      "width_bytes": 4,
+      "access": "read-write"
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xs10-311",
+        "xe4-201"
+      ]
+    }
+  ]
+}

@@ -16,6 +16,7 @@
 //!   and redistributor accesses use the Secure register view. ICC_BPR1_EL1
 //!   and ICC_CTLR_EL1 keep one (Secure) copy; Non-secure accesses to them and
 //!   to Group 0 registers, and EL3 acknowledgment, are refused.
+use fujimod_emulator_devices::gic::SoftwareInterruptWork;
 use fujimod_emulator_devices::gic::{ProcessorSecurity, SecurityStates};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -149,9 +150,15 @@ struct State {
     affinities: Vec<u32>,
     distributor: u32,
     private: Vec<Vec<Line>>,
+    /// Preserve an SGI's delivery scope through the last recipient's EOI.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    multicast: u16,
     shared: Vec<Line>,
     routes: Vec<u64>,
     interfaces: Vec<Interface>,
+}
+fn is_zero(mask: &u16) -> bool {
+    *mask == 0
 }
 #[derive(Clone)]
 pub struct Gic {
@@ -191,6 +198,7 @@ impl Gic {
                 affinities,
                 distributor: 0,
                 private,
+                multicast: 0,
                 shared: vec![Line::default(); lines],
                 routes: vec![0; lines],
                 interfaces: vec![Interface::default(); cores],
@@ -256,6 +264,23 @@ impl Gic {
         (route as u32 & 0xffffff) | ((route >> 8) as u32 & 0xff000000)
     }
     fn refresh(&mut self) {
+        let keep = |id: usize| {
+            let bit = 1 << id;
+            if self.state.multicast & bit != 0
+                && self
+                    .state
+                    .private
+                    .iter()
+                    .any(|bank| bank[id].active || bank[id].latched)
+            {
+                bit
+            } else {
+                0
+            }
+        };
+        if self.state.multicast != 0 {
+            self.state.multicast = (0..16).map(keep).fold(0, |a, b| a | b);
+        }
         // Shared lines that can be eligible for some processor, in ID order.
         // The per-processor search below applies its whole condition to
         // them and to every private line, so it finds what a search of all
@@ -354,8 +379,9 @@ impl Gic {
         if self.state.shared[id].level == high {
             return Ok(());
         }
-        Self::set_level(&mut self.state.shared[id], high);
-        self.refresh();
+        if Self::set_level(&mut self.state.shared[id], high) {
+            self.refresh();
+        }
         Ok(())
     }
     pub fn set_ppi(&mut self, core: usize, id: usize, high: bool) -> Result<(), String> {
@@ -366,15 +392,21 @@ impl Gic {
         if self.state.private[core][id].level == high {
             return Ok(());
         }
-        Self::set_level(&mut self.state.private[core][id], high);
-        self.refresh();
+        if Self::set_level(&mut self.state.private[core][id], high) {
+            self.refresh();
+        }
         Ok(())
     }
-    fn set_level(line: &mut Line, high: bool) {
+    /// Set the input level and return whether the change can alter any
+    /// processor's eligible interrupt. Eligibility counts only enabled,
+    /// inactive lines; the writes that enable a line or end its activation
+    /// refresh every processor themselves.
+    fn set_level(line: &mut Line, high: bool) -> bool {
         if line.edge && high && !line.level {
             line.latched = true;
         }
         line.level = high;
+        line.enabled && !line.active
     }
     fn acknowledge(&mut self, core: usize, group: usize) -> u64 {
         let Some(id) = self.eligible[core][group] else {
@@ -429,6 +461,7 @@ impl Gic {
         let cluster = (((value >> 48 & 255) << 24)
             | ((value >> 32 & 255) << 16)
             | ((value >> 8) & 0xff00)) as u32;
+        let mut forwarded_targets = 0;
         for target in 0..self.state.affinities.len() {
             let affinity = self.state.affinities[target];
             let aff0 = affinity & 255;
@@ -445,7 +478,11 @@ impl Gic {
             };
             if selected && forwarded {
                 self.state.private[target][id].latched = true;
+                forwarded_targets += 1;
             }
+        }
+        if forwarded_targets > 1 {
+            self.state.multicast |= 1 << id;
         }
         Ok(())
     }
@@ -904,6 +941,20 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     fn sgi_pending(&self, core: usize) -> Result<bool, String> {
         Gic::sgi_pending(self, core)
     }
+    fn software_interrupt_work(&self) -> SoftwareInterruptWork {
+        let mut work = SoftwareInterruptWork::None;
+        for bank in &self.state.private {
+            for (id, line) in bank[..16].iter().enumerate() {
+                if line.active || line.enabled && line.pending() {
+                    if self.state.multicast & (1 << id) != 0 {
+                        return SoftwareInterruptWork::Multicast;
+                    }
+                    work = SoftwareInterruptWork::Unicast;
+                }
+            }
+        }
+        work
+    }
     fn set_spi(&mut self, id: usize, high: bool) -> Result<(), String> {
         Gic::set_spi(self, id, high)
     }
@@ -1052,6 +1103,32 @@ mod tests {
             .unwrap();
     }
     #[test]
+    fn a_disabled_line_keeps_its_edge_for_the_enable_that_follows() {
+        let mut g = enabled(vec![0]);
+        for (id, edge) in [(40, true), (41, false)] {
+            spi(&mut g, id, true, 0x80, 0);
+            if edge {
+                let word = 0xc00 + (id / 16) * 4;
+                let old = g.distributor(word as u64, 4, None).unwrap();
+                g.distributor(word as u64, 4, Some(old | 2 << ((id % 16) * 2)))
+                    .unwrap();
+            }
+            g.distributor((0x180 + (id / 32) * 4) as u64, 4, Some(1 << (id % 32)))
+                .unwrap();
+            g.set_spi(id, true).unwrap();
+            g.set_spi(id, false).unwrap();
+            assert_eq!(g.pins(0).unwrap(), (false, false));
+            g.distributor((0x100 + (id / 32) * 4) as u64, 4, Some(1 << (id % 32)))
+                .unwrap();
+            // The latched edge is pending once enabled; a level pulse is gone.
+            assert_eq!(g.pins(0).unwrap(), (edge, false), "line {id}");
+            if edge {
+                assert_eq!(g.system(0, 0xc660, None).unwrap(), id as u64);
+                g.system(0, 0xc661, Some(id as u64)).unwrap();
+            }
+        }
+    }
+    #[test]
     fn routed_level_irq_acknowledgment_and_inspection_are_independent() {
         let mut g = enabled(vec![0, 1, 2, 3]);
         spi(&mut g, 33, true, 0x80, 3);
@@ -1116,20 +1193,33 @@ mod tests {
     }
     #[test]
     fn group_zero_sgi_targets_only_selected_secondary_affinities() {
+        use fujimod_emulator_devices::gic::InterruptController;
         let mut g = enabled(vec![0, 1, 2, 3, 4]);
         for core in 0..5 {
             g.redistributor(core, 0x10100, 4, Some(1)).unwrap();
             g.redistributor(core, 0x10400, 1, Some(0x40)).unwrap();
         }
+        assert_eq!(g.software_interrupt_work(), SoftwareInterruptWork::None);
         g.system(0, 0xc65f, Some(0xe)).unwrap();
+        assert_eq!(
+            g.software_interrupt_work(),
+            SoftwareInterruptWork::Multicast
+        );
         for core in 0..5 {
             assert_eq!(g.pins(core).unwrap(), (false, (1..=3).contains(&core)));
         }
         for core in 1..=3 {
             assert_eq!(g.system(core, 0xc640, None).unwrap(), 0);
+            assert_eq!(
+                g.software_interrupt_work(),
+                SoftwareInterruptWork::Multicast
+            );
             g.system(core, 0xc641, Some(0)).unwrap();
             assert_eq!(g.pins(core).unwrap(), (false, false));
         }
+        assert_eq!(g.software_interrupt_work(), SoftwareInterruptWork::None);
+        g.system(0, 0xc65f, Some(0x2)).unwrap();
+        assert_eq!(g.software_interrupt_work(), SoftwareInterruptWork::Unicast);
     }
     #[test]
     fn sgi_affinity_broadcast_groups_and_private_banks() {

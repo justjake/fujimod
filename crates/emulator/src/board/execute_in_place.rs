@@ -136,6 +136,7 @@ impl Board {
                     core,
                     base: physical,
                     published_reads: Vec::new(),
+                    shared_mmio: None,
                     published_hits: std::cell::Cell::new(0),
                     stores_clear_reservations_only: std::cell::Cell::new(false),
                 })

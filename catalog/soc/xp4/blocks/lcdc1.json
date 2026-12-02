@@ -19,6 +19,7 @@
     "model": "display",
     "picture_layout": "abgr8888-straight",
     "video_layout": "yycbcr422",
+    "overlay_layout": "yycbcr422",
     "pixel_clock_ticks": 2,
     "basis": "Declared catalog input."
   }

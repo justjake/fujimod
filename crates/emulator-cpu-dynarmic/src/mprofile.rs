@@ -13,6 +13,16 @@ const CP10_CP11: u32 = 0x00f0_0000;
 const CODE_PAGE_BYTES: usize = 4096;
 const CODE_WORD_BYTES: usize = 4;
 
+fn handle_exit(
+    exit: Exit,
+    observer: &mut Option<&mut MProfileExitObserver<'_>>,
+) -> Result<Option<Exit>, ExecutionError> {
+    match observer {
+        Some(observe) => observe(exit),
+        None => Ok(Some(exit)),
+    }
+}
+
 pub(super) struct CodePage {
     backing: *const [u8; CODE_PAGE_BYTES],
     bytes: Box<[u8; CODE_PAGE_BYTES]>,
@@ -70,7 +80,7 @@ impl CoreShared {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Registers {
     // Dynarmic's R13 holds the active stack. Exchange it with this value
     // on a mode or SPSEL change so guest writes immediately reach the bank.
@@ -83,6 +93,19 @@ pub(super) struct Registers {
 }
 
 impl Registers {
+    pub(super) fn native_fields(state: &Cell<Self>) -> ffi::DynarmicMProfileRegisters {
+        let registers = state.as_ptr();
+        // The JIT accesses these fields on the CPU thread. The register bank
+        // is boxed and outlives the JIT, so the addresses stay valid.
+        unsafe {
+            ffi::DynarmicMProfileRegisters {
+                ipsr: std::ptr::addr_of!((*registers).ipsr),
+                control: std::ptr::addr_of!((*registers).control),
+                primask: std::ptr::addr_of_mut!((*registers).primask),
+            }
+        }
+    }
+
     fn uses_psp(self) -> bool {
         self.ipsr == 0 && self.control & SPSEL != 0
     }
@@ -92,10 +115,27 @@ impl Registers {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Snapshot {
     registers: Registers,
     floating: [u32; 32],
     cpacr: u32,
+}
+
+impl Snapshot {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        let registers = self.registers;
+        if registers.control & !7 != 0
+            || registers.primask > 1
+            || registers.basepri > 0xff
+            || registers.faultmask > 1
+            || registers.ipsr > IPSR_MASK
+            || self.cpacr & !CP10_CP11 != 0
+        {
+            return Err("invalid Dynarmic Cortex-M4 system registers".into());
+        }
+        Ok(())
+    }
 }
 
 impl Core {
@@ -205,15 +245,50 @@ impl Core {
 
     pub(super) unsafe extern "C" fn thumb_batch_instruction(
         user_data: *mut c_void,
-        first: u16,
+        instruction: u32,
     ) -> ffi::ThumbBatchInstruction {
         let shared = unsafe { &*user_data.cast::<CoreShared>() };
-        if matches!(first & 0xfe00, 0xb400 | 0xbc00) && first & 0x01ff != 0 {
-            return ffi::ThumbBatchInstruction::StackAccess;
+        // The first fetched halfword occupies the low bits.
+        let first = instruction as u16;
+        let second = (instruction >> 16) as u16;
+        if cfg!(target_arch = "aarch64")
+            && first == 0xf3ef
+            && second & 0xf000 == 0x8000
+            && !matches!((second >> 8) & 15, 13 | 15)
+            && matches!(second as u8, 5 | 16)
+        {
+            return ffi::ThumbBatchInstruction::SystemRead;
+        }
+        if cfg!(target_arch = "aarch64")
+            && (matches!(first, 0xb662 | 0xb672)
+                || first & 0xfff0 == 0xf380 && second == 0x8810 && !matches!(first & 15, 13 | 15))
+        {
+            return ffi::ThumbBatchInstruction::PrimaskWrite;
+        }
+        let load = first & 0x0010 != 0;
+        let base = first & 0xf;
+        // Thumb-2 LDM/STM includes PUSH.W and POP.W. Loads to PC retain
+        // the single-entry path so the controller sees the control transfer.
+        let multiple = matches!(first & 0xffc0, 0xe880 | 0xe900)
+            && base != 15
+            && second.count_ones() >= 2
+            && second & 0xa000 == 0
+            && (first & 0x0020 == 0 || second & (1 << base) == 0);
+        // Offset LDRD/STRD with no writeback, excluding PC-relative literals.
+        let first_target = second >> 12;
+        let second_target = (second >> 8) & 0xf;
+        let dual = first & 0xff60 == 0xe940
+            && base != 15
+            && first_target < 15
+            && second_target < 15
+            && (!load || first_target != second_target);
+        if multiple || dual || matches!(first & 0xfe00, 0xb400 | 0xbc00) && first & 0x01ff != 0 {
+            return ffi::ThumbBatchInstruction::MultiAccess;
         }
         // Native execution checks the Thumb state and EXC_RETURN after a
         // branch. BX need not stop at the board before it runs.
         if (thumb::mprofile_observed(first) && first & 0xff87 != 0x4700)
+            || first == 0xbf40 && shared.parallel_ram.get()
             || thumb::mprofile_unmasks(first)
             || matches!(first, 0xb400..=0xb5ff | 0xbc00..=0xbdff | 0xc000..=0xcfff
                 | 0xe800..=0xe9ff | 0xec00..=0xedff)
@@ -227,22 +302,69 @@ impl Core {
         }
     }
 
-    /// Preflight an unconditional 16-bit PUSH or POP before its first
-    /// transfer. The slow path replays the whole instruction.
-    pub(super) unsafe extern "C" fn guard_thumb_stack(
+    /// Preflight an unconditional Thumb transfer before its first access.
+    /// The slow path replays the whole instruction.
+    pub(super) unsafe extern "C" fn guard_thumb_transfer(
         user_data: *mut c_void,
         instruction: u32,
-        sp: u32,
+        base: u32,
     ) {
         let shared = unsafe { &*user_data.cast::<CoreShared>() };
-        let write = instruction & 0x0800 == 0;
-        let len = 4 * (instruction & 0x01ff).count_ones();
-        let start = if write { sp.wrapping_sub(len) } else { sp };
+        let (start, len, write) = if instruction as u16 >= 0xe800 {
+            let write = instruction & 0x0010 == 0;
+            if instruction & 0xff60 == 0xe940 {
+                let offset = ((instruction >> 16) & 0xff) * 4;
+                let start = if instruction & 0x0080 != 0 {
+                    base.wrapping_add(offset)
+                } else {
+                    base.wrapping_sub(offset)
+                };
+                (start, 8, write)
+            } else {
+                let len = 4 * (instruction >> 16).count_ones();
+                let start = if instruction & 0x0100 != 0 {
+                    base.wrapping_sub(len)
+                } else {
+                    base
+                };
+                (start, len, write)
+            }
+        } else {
+            let write = instruction & 0x0800 == 0;
+            let len = 4 * (instruction & 0x01ff).count_ones();
+            let start = if write { base.wrapping_sub(len) } else { base };
+            (start, len, write)
+        };
         let access = if write { Access::Write } else { Access::Read };
         let room = 4096 - (start & 4095);
-        if len <= room && start.is_multiple_of(4) && (!write || !shared.stores_observed()) {
+        // Native stores are disabled while peer translators can add watches.
+        // Keep a preflighted RAM transfer in its translated block and let
+        // its callbacks report every store. Replaying after any of those
+        // stores would repeat part of the instruction.
+        if write
+            && len <= room
+            && start.is_multiple_of(4)
+            && shared.thumb_native_store_guard.get()
+            && !shared.stores_observed()
+            && shared.store_gate.borrow().is_none()
+            && shared.window_write_pages.borrow().is_some()
+            && let Some(span) = shared.tracked_thumb_store_span(start, len as usize)
+        {
+            shared.transfer.set(Some(span));
+            return;
+        }
+        // A multi-store cannot replay if a peer starts observing it after
+        // the first word. The fixed window owns its write watches.
+        let safe_access = !write
+            || (!shared.stores_observed()
+                && shared.store_gate.borrow().is_none()
+                && (!shared.parallel_ram.get()
+                    || shared.sole_code_translator.get()
+                    || shared.sole_window_processor.get()));
+        if len <= room && start.is_multiple_of(4) && safe_access {
             let inline = shared.inline_page(start).addr();
-            if inline != 0 && (!write || inline & 1 == 0) {
+            let native_store = inline & 1 == 0 && !shared.thumb_native_store_guard.get();
+            if inline != 0 && (!write || native_store) {
                 return;
             }
             if let Some(NativeAccess::Ram(pointer, _)) =
@@ -258,7 +380,7 @@ impl Core {
         // The first access must reach the callback before any load can change
         // a register or any store can change memory.
         shared.clear_inline_page(start >> 12);
-        shared.thumb_stack_rejected.set(true);
+        shared.thumb_transfer_rejected.set(true);
     }
 
     fn thumb_halfword(&self, pc: u32) -> Result<u16, ExecutionError> {
@@ -388,6 +510,7 @@ impl Core {
         &self,
         request: Run,
         mut observe: Option<&mut MProfileObserver<'_>>,
+        mut observe_exit: Option<&mut MProfileExitObserver<'_>>,
     ) -> Result<Exit, ExecutionError> {
         if self.run_limit.get().is_some() {
             return Err("nested Dynarmic execution is unsupported".into());
@@ -426,13 +549,19 @@ impl Core {
             .iter()
             .any(|(_, hook)| matches!(hook, Hook::Memory { write: true, .. }));
         let observe_stores = self.shared.settle_store_observation(write_hooks)?;
-        if self.shared.thumb_observe_stores.replace(observe_stores) != observe_stores {
-            // Native store entries consult this guard even for pages already
-            // cached as writable before the owner installed its observer.
-            unsafe { ffi::dynarmic_observe_stores(self.inst, observe_stores) };
-            if !observe_stores {
-                self.shared.clear_inline_pages();
-            }
+        let allow_shared_native_stores = self.shared.refresh_write_watches()?;
+        let guard_native_stores =
+            observe_stores || (self.shared.parallel_ram.get() && !allow_shared_native_stores);
+        if self
+            .shared
+            .thumb_native_store_guard
+            .replace(guard_native_stores)
+            != guard_native_stores
+        {
+            unsafe { ffi::dynarmic_observe_stores(self.inst, guard_native_stores) };
+        }
+        if self.shared.thumb_observe_stores.replace(observe_stores) && !observe_stores {
+            self.shared.clear_inline_pages();
         }
         self.shared.before_run(!single_entry);
         let mut recheck = false;
@@ -451,23 +580,45 @@ impl Core {
                 break;
             }
             if let Some(exit) = self.thumb_exit() {
-                return Ok(exit);
+                if let Some(exit) = handle_exit(exit, &mut observe_exit)? {
+                    return Ok(exit);
+                }
+                recheck = true;
+                continue;
             }
             self.shared.flush_changed_code(false);
             if !single_entry {
-                self.shared.thumb_stack_rejected.set(false);
+                self.shared.thumb_transfer_rejected.set(false);
+                self.shared.transfer.set(None);
                 self.shared.batching.set(true);
                 let mut executed = 0;
+                self.shared.batch_entries.set(self.last_progress.get());
                 let native_budget = remaining().min(i64::MAX as u64);
+                self.shared.native_base.set(self.last_progress.get());
+                self.shared.native_budget.set(native_budget);
                 let status = unsafe { ffi::dynarmic_run(self.inst, native_budget, &mut executed) };
                 self.shared.batching.set(false);
+                if let Some(error) = self.shared.fault.take() {
+                    return Err(error);
+                }
                 let replay = self.shared.replay_memory.take().is_some();
+                // An access served inside the batch may have published an
+                // interrupt or moved a deadline, as a stepped one.
+                recheck |= self.shared.served_in_batch.replace(false);
                 if executed > remaining() {
                     return Err("Dynarmic Thumb instruction budget overrun".into());
                 }
                 self.last_progress.set(self.last_progress.get() + executed);
                 if let Some(exit) = self.thumb_exit() {
-                    return Ok(exit);
+                    if let Some(exit) = handle_exit(exit, &mut observe_exit)? {
+                        return Ok(exit);
+                    }
+                    recheck = true;
+                    continue;
+                }
+                if status == ffi::DynarmicExitReason::MProfileRecheck {
+                    recheck = true;
+                    continue;
                 }
                 if !replay
                     && !matches!(
@@ -491,7 +642,8 @@ impl Core {
 
             let pc = self.reg(15);
             let first = self.thumb_halfword(pc)?;
-            if thumb::mprofile_observed(first)
+            if (thumb::mprofile_observed(first)
+                || first == 0xbf40 && self.shared.parallel_ram.get())
                 && first != 0xf3ef
                 && first & 0xff87 != 0x4700
                 && let Some(observe) = observe.as_mut()
@@ -521,7 +673,13 @@ impl Core {
                 && matches!(second & 0x0f00, 0x0a00 | 0x0b00)
                 && !self.thumb_vfp_accessible()
             {
-                return Ok(Self::thumb_fault(thumb::NOCP, pc));
+                if let Some(exit) =
+                    handle_exit(Self::thumb_fault(thumb::NOCP, pc), &mut observe_exit)?
+                {
+                    return Ok(exit);
+                }
+                recheck = true;
+                continue;
             }
             let masks = self.mprofile.get().interrupt_masks();
             if self.thumb_special(first, second, cpsr)? {
@@ -543,7 +701,11 @@ impl Core {
             }
             self.last_progress.set(self.last_progress.get() + executed);
             if let Some(exit) = self.thumb_exit() {
-                return Ok(exit);
+                if let Some(exit) = handle_exit(exit, &mut observe_exit)? {
+                    return Ok(exit);
+                }
+                recheck = true;
+                continue;
             }
             if status != ffi::DynarmicExitReason::Timeout {
                 return Self::finish_run(status);

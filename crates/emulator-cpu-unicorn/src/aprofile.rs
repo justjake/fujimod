@@ -21,10 +21,13 @@ use std::{
 };
 mod a64;
 mod backend;
+#[cfg(not(target_os = "emscripten"))]
+mod clocked_poll;
 pub mod coherence;
 mod coherent_cpu;
 #[cfg(test)]
 mod coherent_cpu_tests;
+mod exclusive_hook;
 mod translation_attributes;
 #[cfg(test)]
 mod translation_attributes_tests;
@@ -46,11 +49,17 @@ struct Execution {
     record: NonNull<BlockAccounting>,
     policy: Cell<ExecutionPolicy>,
     pause_requested: Option<Arc<AtomicU32>>,
+    turn: RefCell<Option<RunTurn>>,
     clock: Cell<Option<Clock>>,
+    fast_counters: Cell<Option<FastCounters>>,
+    interrupt_registers: RefCell<Option<Arc<dyn InterruptRegisterPort>>>,
+    window_events: RefCell<Option<(Arc<events::WindowEvents>, usize)>>,
     loop_mode: Cell<loops::LoopMode>,
     loop_window: Cell<bool>,
     prove_loops: Cell<bool>,
     proofs: a64::Proofs,
+    #[cfg(not(target_os = "emscripten"))]
+    clocked_polls: Option<clocked_poll::Polls>,
     ring: UnsafeCell<Box<[u64; 64]>>,
     owned: RefCell<Vec<fujimod_emulator_cpu::memory::Backing>>,
     count: Cell<u64>,
@@ -69,13 +78,14 @@ struct Execution {
     at_instruction: Cell<bool>,
     stopped: Cell<bool>,
     irq: Cell<bool>,
+    pending_interrupts: Option<Arc<InterruptPins>>,
     fiq: Cell<bool>,
     // Stop before the first block entered across an EL3 boundary, and
     // whether the current run started at EL3.
     el3_transitions: Cell<bool>,
     run_at_el3: Cell<bool>,
     restart: Cell<Option<u64>>,
-    exit: Cell<Option<u32>>,
+    exit: Cell<Option<Exit>>,
     // ARMv7-A abort reported by the engine, entered after the run.
     exception: Cell<Option<arm::Exception>>,
     entries: Cell<armv7a::Entries>,
@@ -90,10 +100,17 @@ struct Execution {
     // ARMv7-A owner options (see `Cpu::set_armv7a_owner_exclusives` and the
     // following setters).
     exclusive_exits: Cell<bool>,
+    a64_monitor: Cell<Option<exclusive::Owner>>,
+    watch_all_stores: Cell<bool>,
+    watch_a64_exclusives: Cell<bool>,
     owner_mpidr: Cell<bool>,
     board_mpidr: Cell<bool>,
     owner_interrupts: Cell<bool>,
     owner_aborts: Cell<bool>,
+    // The owner's CBAR, answered here (`Cpu::set_armv7a_configuration_base`).
+    configuration_base: Cell<Option<u32>>,
+    // SEVs the owner lets the engine complete (`armv7a::SendEvents`).
+    send_events: RefCell<Option<std::sync::Arc<armv7a::SendEvents>>>,
     // Newest entered instruction addresses, oldest first, while an owner
     // keeps an entry trace (`Core::set_entry_trace`).
     trace: RefCell<Option<EntryTrace>>,
@@ -117,7 +134,7 @@ pub struct Core {
 }
 impl Core {
     pub fn new(cpu: RawCore, memory: Memory) -> Result<Self, String> {
-        Self::with_pause(cpu, memory, None)
+        Self::with_pause(cpu, memory, None, None)
     }
 
     #[cfg(not(target_os = "emscripten"))]
@@ -125,8 +142,9 @@ impl Core {
         cpu: RawCore,
         memory: Memory,
         pause_requested: Arc<AtomicU32>,
+        pending_interrupts: Option<Arc<InterruptPins>>,
     ) -> Result<Self, String> {
-        Self::with_pause(cpu, memory, Some(pause_requested))
+        Self::with_pause(cpu, memory, Some(pause_requested), pending_interrupts)
     }
 
     #[cfg(not(target_os = "emscripten"))]
@@ -142,6 +160,7 @@ impl Core {
         cpu: RawCore,
         memory: Memory,
         pause_requested: Option<Arc<AtomicU32>>,
+        pending_interrupts: Option<Arc<InterruptPins>>,
     ) -> Result<Self, String> {
         let a32 = cpu.model() == Model::CortexA7;
         if !(a32 || cpu.model() == Model::ArmV8A) || !cpu.features().translation_filter {
@@ -160,6 +179,7 @@ impl Core {
         let record = cpu
             .accounting()
             .ok_or("counted A-profile requires block accounting")?;
+        let watch_all_stores = pending_interrupts.is_some();
         let e = Rc::new(Execution {
             cpu: Rc::new(cpu),
             memory,
@@ -168,7 +188,11 @@ impl Core {
             record,
             policy: Cell::new(ExecutionPolicy::Exact),
             pause_requested,
+            turn: RefCell::new(None),
             clock: Cell::new(None),
+            fast_counters: Cell::new(None),
+            interrupt_registers: RefCell::new(None),
+            window_events: RefCell::new(None),
             // AArch64 loop proofs are off until an owner asks for them: on
             // xt5-431 to REC their candidate observation cost 8% of the run
             // (39.5 s against 36.5 s for two guest seconds) and fast-forwarded
@@ -181,6 +205,10 @@ impl Core {
             loop_window: Cell::new(false),
             prove_loops: Cell::new(false),
             proofs: a64::Proofs::default(),
+            #[cfg(not(target_os = "emscripten"))]
+            clocked_polls: (pending_interrupts.is_some()
+                && std::env::var_os("FUJIMOD_POLL_LOOPS").is_none_or(|value| value != "0"))
+            .then(clocked_poll::Polls::default),
             ring: UnsafeCell::new(Box::new([0; 64])),
             owned: RefCell::new(vec![]),
             count: Cell::new(0),
@@ -197,6 +225,7 @@ impl Core {
             at_instruction: Cell::new(false),
             stopped: Cell::new(false),
             irq: Cell::new(false),
+            pending_interrupts,
             fiq: Cell::new(false),
             el3_transitions: Cell::new(false),
             run_at_el3: Cell::new(false),
@@ -213,10 +242,15 @@ impl Core {
             coherent: Cell::new(false),
             stores: RefCell::new(vec![]),
             exclusive_exits: Cell::new(false),
+            a64_monitor: Cell::new(None),
+            watch_all_stores: Cell::new(watch_all_stores),
+            watch_a64_exclusives: Cell::new(false),
             owner_mpidr: Cell::new(false),
             board_mpidr: Cell::new(false),
             owner_interrupts: Cell::new(false),
             owner_aborts: Cell::new(false),
+            configuration_base: Cell::new(None),
+            send_events: RefCell::new(None),
             trace: RefCell::new(None),
         });
         let owner: Rc<dyn CodeOwner> = e.clone();
@@ -260,6 +294,11 @@ impl Core {
                 data,
             })?;
             e.cpu.hook_watched(hook, true)?;
+            if e.pending_interrupts.is_some() {
+                e.cpu
+                    .check(crate::ffi::uc_embedder_watch_all_stores(e.cpu.raw, true))?;
+                e.cpu.precise_store_pc(false)?;
+            }
             // The translation filter above watches every page this
             // processor translates, and the shared memory watches it in
             // every alias and peer. Stores to other pages can then keep the
@@ -268,12 +307,12 @@ impl Core {
             if std::env::var_os("FUJIMOD_A64_ALL_STORES").is_none() {
                 e.cpu.set_page_hooks(true)?;
             }
-            if a32 {
-                e.cpu.install_hook(Hook::Exception {
-                    callback: exception,
-                    data,
-                })?;
-            }
+            // Guest aborts enter the guest's own vectors: ARMv7-A after the
+            // run, AArch64 at EL1 through arm64::enter_abort.
+            e.cpu.install_hook(Hook::Exception {
+                callback: exception,
+                data,
+            })?;
         }
         Ok(Self { execution: e })
     }
@@ -282,6 +321,14 @@ impl Core {
     /// and hooks go through this processor.
     pub fn raw(&self) -> &RawCore {
         &self.execution.cpu
+    }
+
+    pub(crate) fn run_turn(&self, request: Run, turn: RunTurn) -> Result<Exit, ExecutionError> {
+        turn.join();
+        self.execution.turn.replace(Some(turn));
+        let result = self.run(request);
+        self.execution.turn.borrow_mut().take();
+        result
     }
     fn owner_option(
         &self,
@@ -362,6 +409,7 @@ impl Core {
         if e.policy.get() == ExecutionPolicy::Interactive
             && e.trace.borrow().is_some() != (capacity != 0)
         {
+            e.set_coarse_window_guard(capacity == 0)?;
             e.cpu.invalidate_code(None)?;
         }
         *e.trace.borrow_mut() = (capacity != 0).then(|| EntryTrace {
@@ -400,6 +448,14 @@ impl Execution {
         !self.a32
             && self.policy.get() == ExecutionPolicy::Interactive
             && self.trace.borrow().is_none()
+    }
+    fn set_coarse_window_guard(&self, enabled: bool) -> Result<(), String> {
+        if self.pending_interrupts.is_some() {
+            self.cpu.check(unsafe {
+                crate::ffi::uc_embedder_set_a64_coarse_guard(self.cpu.raw, enabled)
+            })?;
+        }
+        Ok(())
     }
     fn update_guest_tick(&self) -> Result<(), String> {
         crate::GuestClockTickScope::publish(
@@ -919,6 +975,13 @@ impl Execution {
         self.at_block.set(false);
         result
     }
+    fn tracking_pending(&self) -> bool {
+        self.cpu
+            .code_tracking
+            .as_ref()
+            .is_some_and(|tracking| tracking.needs_service())
+    }
+
     fn enter(&self, b: Block) -> Result<(), String> {
         if self.stopped.get() {
             return Ok(());
@@ -932,7 +995,9 @@ impl Execution {
             self.reset();
             return self.cpu.stop();
         }
-        if self.memory.flush_pending() && self.restart.get() != Some(b.address) {
+        if (self.memory.flush_pending() || self.tracking_pending())
+            && self.restart.get() != Some(b.address)
+        {
             self.reset();
             return self.cpu.stop();
         }
@@ -987,6 +1052,31 @@ impl Execution {
             return Err("invalid A-profile block span".into());
         }
         let n = u64::from(b.bytes / 4);
+        let coarse = self.coarse();
+        let mut local = false;
+        if let Some(turn) = self.turn.borrow().as_ref() {
+            let retired = self.count.get();
+            let block = n.min(room);
+            if coarse && b.local_only {
+                let available = turn.local_credit(retired, block);
+                local = available == 0;
+                if !local {
+                    room = room.min(available);
+                }
+            } else {
+                let available = turn.wait_for_credit(retired, block, || {
+                    self.pause_requested
+                        .as_ref()
+                        .is_some_and(|stop| stop.load(Ordering::Acquire) != 0)
+                });
+                if available == 0 {
+                    self.stopped.set(true);
+                    self.reset();
+                    return self.cpu.stop();
+                }
+                room = room.min(available);
+            }
+        }
         if n > room {
             self.reset();
             return self.cpu.retry_block(room as u32);
@@ -995,7 +1085,6 @@ impl Execution {
             address: b.address,
             instructions: n,
         };
-        let coarse = self.coarse();
         if !coarse
             && b.address
                 .checked_add(n * 4)
@@ -1006,8 +1095,16 @@ impl Execution {
         } else {
             // The packed ring only holds 32-bit addresses. A manually
             // admitted block can retain its entire address and skip the ring.
+            // `room` includes the peer credit. Native block guards spend only
+            // this grant and return to the hook when it needs refreshing.
             unsafe {
-                (*self.record.as_ptr()).enabled = if coarse { 2 } else { 0 };
+                (*self.record.as_ptr()).enabled = if local {
+                    5
+                } else if coarse {
+                    2
+                } else {
+                    0
+                };
                 (*self.record.as_ptr()).budget = (room - n) as i64
             };
             self.synced.set(room as i64);
@@ -1021,7 +1118,8 @@ impl Execution {
             self.reset();
             return self.cpu.stop();
         }
-        self.count.set(self.count.get() + 1);
+        let before = self.count.get();
+        self.count.set(before + 1);
         self.at_instruction.set(true);
         let traced = self.trace.borrow().is_some();
         for (_, hook) in self.index.borrow().instructions.at(address) {
@@ -1034,9 +1132,24 @@ impl Execution {
             let mut bytes = [0; 4];
             self.cpu.read_virtual(address, Access::Fetch, &mut bytes)?;
             let word = u32::from_le_bytes(bytes);
-            if self.framework(word) {
+            if self.pending_interrupts.is_some()
+                && self.policy.get() == ExecutionPolicy::Interactive
+                && let Some(hint) = arm64::instruction_hint(word)
+            {
+                if !self.send_window_event(address, hint)? {
+                    self.cpu
+                        .write_register(Register::Pc, &address.wrapping_add(4).to_le_bytes())?;
+                    self.exit.set(Some(Exit::Hint(hint)));
+                    self.cpu.stop()?;
+                }
+            } else if self.framework(word)
+                && !self.read_fast_counter(word)?
+                && !self.access_interrupt_register(address, word)?
+                && !self.complete_send_event(word)
+                && !self.read_configuration_base(word)?
+            {
                 self.count.set(self.count.get() - 1);
-                self.exit.set(Some(word));
+                self.exit.set(Some(Exit::BeforeInstruction(word)));
                 self.cpu.stop()?;
             } else if self.advance_proven_loop(address, word)? {
                 self.cpu.stop()?;
@@ -1046,7 +1159,7 @@ impl Execution {
             self.coherent_instruction(address)?;
         }
         if traced
-            && self.exit.get().is_none()
+            && self.count.get() > before
             && let Some(trace) = self.trace.borrow_mut().as_mut()
         {
             trace.push(address);
@@ -1055,8 +1168,137 @@ impl Execution {
         self.reset();
         Ok(())
     }
+
+    fn send_window_event(&self, address: u64, hint: Hint) -> Result<bool, String> {
+        if !matches!(hint, Hint::SendEvent | Hint::SendEventLocal) {
+            return Ok(false);
+        }
+        let ports = self.window_events.borrow();
+        let Some((events, core)) = ports.as_ref().filter(|(events, _)| events.active()) else {
+            return Ok(false);
+        };
+        // Keep the advanced PC if a pause arrives before the native HINT.
+        self.cpu.check(unsafe {
+            crate::ffi::uc_embedder_retire_a64_replacement(self.cpu.raw, address)
+        })?;
+        if !events.try_send((hint == Hint::SendEventLocal).then_some(*core)) {
+            self.exit.set(Some(Exit::Hint(hint)));
+            self.cpu.stop()?;
+        }
+        Ok(true)
+    }
+
+    fn access_interrupt_register(&self, address: u64, word: u32) -> Result<bool, String> {
+        if word & 0xffd0_0000 != 0xd510_0000 || self.policy.get() != ExecutionPolicy::Interactive {
+            return Ok(false);
+        }
+        let port = self.interrupt_registers.borrow();
+        let Some(port) = port.as_ref() else {
+            return Ok(false);
+        };
+        let register = ((word >> 5) & 0xffff) as u16;
+        if !arm64::interrupt_controller_register(register) {
+            return Ok(false);
+        }
+        let pstate = self.scalar(Register::Pstate)?;
+        arm64::validate_framework_register_access(register, pstate)?;
+        let source = (word & 31) as u8;
+        let read = word & (1 << 21) != 0;
+        let value = if read {
+            None
+        } else if source == 31 {
+            Some(0)
+        } else {
+            Some(self.scalar(Register::X(source))?)
+        };
+        let scr = Register::Arm64System(arm::SystemRegister::from_encoding(0xf088));
+        let Some((result, changed)) = port.access(
+            register,
+            value,
+            pstate & 12 == 12,
+            self.scalar(scr)? & 1 != 0,
+        )?
+        else {
+            self.count.set(self.count.get() - 1);
+            self.exit.set(Some(Exit::Stopped));
+            self.cpu.stop()?;
+            return Ok(true);
+        };
+        if read && source != 31 {
+            self.cpu
+                .write_register(Register::X(source), &result.to_le_bytes())?;
+        }
+        // Commit PC before a pause can replay this instruction. Reads and
+        // writes can both have side effects in the interrupt controller.
+        self.cpu.check(unsafe {
+            crate::ffi::uc_embedder_retire_a64_replacement(self.cpu.raw, address)
+        })?;
+        if changed {
+            self.exit.set(Some(Exit::Stopped));
+            self.cpu.stop()?;
+        }
+        Ok(true)
+    }
+    /// An unconditional ARM-state CBAR read the owner wired: the replaced
+    /// instruction retires here with the owner's answer.
+    fn read_configuration_base(&self, word: u32) -> Result<bool, String> {
+        let Some(base) = self.configuration_base.get() else {
+            return Ok(false);
+        };
+        if !self.a32 || word >> 28 != 14 || !armv7a::cbar_read(word) {
+            return Ok(false);
+        }
+        self.cpu.write_register(
+            arm::CORE[((word >> 12) & 15) as usize],
+            &u64::from(base).to_le_bytes(),
+        )?;
+        Ok(true)
+    }
+    /// An ARM-state SEV the owner lets the engine complete: the replaced
+    /// instruction retires here, its event registers latched by the owner.
+    fn complete_send_event(&self, word: u32) -> bool {
+        self.a32
+            && word == armv7a::SEV
+            && self
+                .send_events
+                .borrow()
+                .as_ref()
+                .is_some_and(|events| events.complete())
+    }
+    fn read_fast_counter(&self, word: u32) -> Result<bool, String> {
+        let (Some(counters), Some(clock)) = (self.fast_counters.get(), self.clock.get()) else {
+            return Ok(false);
+        };
+        if self.policy.get() != ExecutionPolicy::Interactive || word & 0xfff0_0000 != 0xd530_0000 {
+            return Ok(false);
+        }
+        let register = ((word >> 5) & 0xffff) as u16;
+        if !matches!(register, 0xdf00..=0xdf02 | 0xdce8) || self.scalar(Register::Pstate)? & 12 == 0
+        {
+            return Ok(false);
+        }
+        let now = clock.after(self.count.get() - 1)?.now;
+        let value = match register {
+            0xdf00 => counters.counter_hz,
+            0xdf01 | 0xdf02 => {
+                architectural_counter_count(now, counters.counter_hz, counters.ticks_per_second)?
+            }
+            _ => counters.pmu_raw(now)? as u64,
+        };
+        let target = (word & 31) as u8;
+        if target != 31 {
+            self.cpu
+                .write_register(Register::X(target), &value.to_le_bytes())?;
+        }
+        Ok(true)
+    }
     fn at_el3(&self) -> Result<bool, String> {
         Ok((self.scalar(Register::Pstate)? >> 2) & 3 == 3)
+    }
+    fn interrupt_levels(&self) -> (bool, bool) {
+        self.pending_interrupts
+            .as_ref()
+            .map_or_else(|| (self.irq.get(), self.fiq.get()), |pins| pins.levels())
     }
     fn deliver_interrupt(&self) -> Result<bool, String> {
         if self.a32 {
@@ -1071,7 +1313,11 @@ impl Execution {
             }
             return Ok(entered);
         }
-        arm64::enter_interrupt(&*self.cpu, self.irq.get(), self.fiq.get())
+        let (irq, fiq) = self.interrupt_levels();
+        if self.pending_interrupts.is_some() && !irq && !fiq {
+            return Ok(false);
+        }
+        arm64::enter_interrupt(&*self.cpu, irq, fiq)
     }
     fn count_entry(&self, add: impl FnOnce(&mut armv7a::Entries)) {
         let mut entries = self.entries.get();
@@ -1095,6 +1341,11 @@ impl Execution {
         Ok(())
     }
     fn device(&self, address: u64, bytes: usize) -> Result<(), String> {
+        let data = if self.pending_interrupts.is_some() {
+            (self as *const Self).cast_mut().cast()
+        } else {
+            std::ptr::null_mut()
+        };
         let hook = unsafe {
             self.cpu.install_hook(Hook::Memory {
                 range: HookRange::Inclusive {
@@ -1104,7 +1355,7 @@ impl Execution {
                 read: true,
                 write: true,
                 callback: device,
-                data: std::ptr::null_mut(),
+                data,
             })
         }?;
         self.devices.borrow_mut().insert(address, (bytes, hook));
@@ -1166,7 +1417,11 @@ unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
                 arm::Exception::PrefetchAbort | arm::Exception::DataAbort
             )
         {
-            return Err(format!("unmodeled ARMv7-A exception {exception:?}"));
+            return Err(if e.a32 {
+                format!("unmodeled ARMv7-A exception {exception:?}")
+            } else {
+                format!("unmodeled AArch64 exception {exception:?}")
+            });
         }
         e.settle(
             e.tail(
@@ -1189,7 +1444,30 @@ unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
         e.cpu.stop()
     })
 }
-unsafe fn device(_: Access, _: u64, _: i32, _: i64, _: *mut c_void) {}
+unsafe fn device(access: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
+    if data.is_null() {
+        return;
+    }
+    // The hook lives on this execution's engine and runs before its MMIO
+    // callback. Native block admission can bypass the board's block hook,
+    // so clocked reads need a fresh tick at the actual access.
+    let execution = unsafe { &*data.cast::<Execution>() };
+    if execution.policy.get() == ExecutionPolicy::Interactive {
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(polls) = &execution.clocked_polls {
+            polls.note_access();
+        }
+        if access != Access::Read {
+            return;
+        }
+        let tick = execution
+            .progress()
+            .zip(execution.clock.get())
+            .and_then(|(entries, clock)| clock.after(entries).ok())
+            .map(|clock| clock.now);
+        crate::GuestClockTickScope::publish(tick);
+    }
+}
 /// Host-only diagnostic: with `FUJIMOD_ACCESS_HISTOGRAM` set, count the
 /// stores that reach an A-profile processor's code-write hook by processor
 /// and 4 KiB page, and print the most frequent pages on request.
@@ -1233,7 +1511,10 @@ unsafe fn written(access: Access, address: u64, size: i32, value: i64, data: *mu
     let e = unsafe { &*data.cast::<Execution>() };
     e.guarded(|| {
         store_histogram::count(e.id.get(), address);
-        if e.pause_requested.is_some() && e.policy.get() == ExecutionPolicy::Interactive {
+        if e.pause_requested.is_some()
+            && e.pending_interrupts.is_none()
+            && e.policy.get() == ExecutionPolicy::Interactive
+        {
             let observers = e.index.borrow().synchronization.clone();
             for (_, hook) in observers {
                 if let Hook::Synchronization { callback, data } = hook {
@@ -1241,7 +1522,14 @@ unsafe fn written(access: Access, address: u64, size: i32, value: i64, data: *mu
                 }
             }
         }
-        if e.memory.guest_store(e.id.get(), address, size as usize)? {
+        let changed =
+            if e.pending_interrupts.is_some() && e.policy.get() == ExecutionPolicy::Interactive {
+                e.memory
+                    .window_guest_store(e.id.get(), address, size as usize)?
+            } else {
+                e.memory.guest_store(e.id.get(), address, size as usize)?
+            };
+        if changed {
             e.cpu.request_restart()?;
         }
         if !e.index.borrow().stores.at(address).is_empty() {
@@ -1255,6 +1543,73 @@ unsafe fn written(access: Access, address: u64, size: i32, value: i64, data: *mu
 mod interactive_tests {
     use super::*;
     use std::sync::{Arc, atomic::AtomicU32};
+
+    #[test]
+    fn a_pause_after_a_replacement_keeps_the_retired_pc() {
+        struct Replacement<'a> {
+            cpu: &'a RawCore,
+            result: Cell<Option<bool>>,
+        }
+        unsafe fn classify(_: *mut c_void, pc: u64, _: u32) -> Translation {
+            Translation {
+                instruction: if pc == 0x1000 {
+                    InstructionDisposition::Replace
+                } else {
+                    InstructionDisposition::Execute
+                },
+                observe_block: false,
+            }
+        }
+        unsafe fn restart(_: *mut c_void, _: u64) {}
+        unsafe fn replace(pc: u64, _: u32, ctx: *mut c_void) {
+            let replacement = unsafe { &*ctx.cast::<Replacement<'_>>() };
+            let result = replacement.cpu.check(unsafe {
+                crate::ffi::uc_embedder_retire_a64_replacement(replacement.cpu.raw, pc)
+            });
+            replacement
+                .result
+                .set(Some(result.is_ok() && replacement.cpu.stop().is_ok()));
+        }
+
+        let cpu = crate::test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        cpu.write_memory(0x1000, &0xd503_201fu32.to_le_bytes())
+            .unwrap();
+        let mut replacement = Replacement {
+            cpu: &cpu,
+            result: Cell::new(None),
+        };
+        unsafe {
+            cpu.translation_hooks(Some(TranslationHooks {
+                classify,
+                restart,
+                data: std::ptr::null_mut(),
+            }))
+            .unwrap();
+            cpu.install_hook(Hook::Instruction {
+                range: HookRange::Inclusive {
+                    begin: 0x1000,
+                    end: 0x1000,
+                },
+                callback: replace,
+                data: (&mut replacement as *mut Replacement<'_>).cast(),
+            })
+            .unwrap();
+        }
+        cpu.run(Run {
+            begin: 0x1000,
+            until: Some(0x1004),
+            watchdog_us: 0,
+            instructions: None,
+        })
+        .unwrap();
+        assert_eq!(replacement.result.get(), Some(true));
+        let mut pc = [0; 8];
+        cpu.read_register(Register::Pc, &mut pc).unwrap();
+        assert_eq!(u64::from_le_bytes(pc), 0x1004);
+    }
 
     fn core() -> Core {
         let raw = crate::test_support::library()
@@ -1314,6 +1669,246 @@ mod interactive_tests {
                 InstructionDisposition::Execute
             ));
         }
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    #[test]
+    fn a_window_honors_pauses_and_restores_ring_accounting_for_trace() {
+        let raw = crate::test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        let cpu =
+            Core::new_parallel_worker(raw, Memory::default(), Arc::default(), Some(Arc::default()))
+                .unwrap();
+        set(&cpu, Register::Pstate, 0x3cd);
+        cpu.map_zeroed(0x1000, 0x4000, 7).unwrap();
+        let code = [0x9100_0400u32, 0x9100_0400, 0x17ff_fffe]; // add; add; b back
+        let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+        cpu.write_memory(0x1000, &bytes).unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+
+        let group = Arc::new(RunCohort::default());
+        let first = group.turn(0, 256);
+        assert_eq!(first.credit(0, 1), 256);
+        cpu.run_turn(
+            Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(9),
+            },
+            group.turn(1, 256),
+        )
+        .unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(9));
+        assert_eq!(cpu.execution.accounting().counters().1, 0);
+        assert_eq!(value(&cpu, Register::X(0)), 6);
+
+        let pause = cpu.execution.pause_requested.as_ref().unwrap();
+        pause.store(1, Ordering::Release);
+        run(&cpu, 0x1000, 9);
+        assert_eq!(cpu.instruction_progress(), Some(0));
+        assert_eq!(value(&cpu, Register::Pc), 0x1000);
+        assert_eq!(value(&cpu, Register::X(0)), 6);
+        pause.store(0, Ordering::Release);
+        run(&cpu, 0x1000, 9);
+        assert_eq!(cpu.instruction_progress(), Some(9));
+        assert_eq!(value(&cpu, Register::X(0)), 12);
+
+        cpu.set_entry_trace(9).unwrap();
+        run(&cpu, 0x1000, 9);
+        assert_eq!(
+            cpu.take_entries().unwrap(),
+            [0x1000, 0x1004, 0x1008].repeat(3)
+        );
+        assert_eq!(value(&cpu, Register::X(0)), 18);
+        cpu.set_entry_trace(0).unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Exact).unwrap();
+        cpu.set_entry_trace(9).unwrap();
+        run(&cpu, 0x1000, 9);
+        assert_eq!(
+            cpu.take_entries().unwrap(),
+            [0x1000, 0x1004, 0x1008].repeat(3)
+        );
+        assert_eq!(value(&cpu, Register::X(0)), 24);
+    }
+
+    #[test]
+    fn register_only_blocks_use_native_budget_during_a_peers_grant() {
+        use fujimod_emulator_cpu::RunCohort;
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let cohort = Arc::new(RunCohort::default());
+        let first = cohort.turn(0, 256);
+        let (started, ready) = mpsc::sync_channel(0);
+        let (finished, release) = mpsc::channel();
+        let holder = thread::spawn(move || {
+            first.join();
+            assert_eq!(first.credit(0, 1), 256);
+            started.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(3)).is_ok()
+        });
+        ready.recv().unwrap();
+
+        let cpu = core();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        // DC CISW, X0; ADD X1, X1, #1; B to the DC instruction.
+        let code = [0xd508_7e40u32, 0x9100_0421, 0x17ff_fffe];
+        let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+        cpu.write_memory(0x1000, &bytes).unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        let result = cpu.run_turn(
+            Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(300),
+            },
+            cohort.turn(1, 256),
+        );
+        let _ = finished.send(());
+        assert!(holder.join().unwrap(), "local blocks waited for the peer");
+        assert!(matches!(result, Ok(Exit::Stopped)));
+        assert_eq!(cpu.instruction_progress(), Some(300));
+        assert_eq!(value(&cpu, Register::X(1)), 100);
+        assert_eq!(value(&cpu, Register::Pc), 0x1000);
+        assert!(cpu.execution.block_callbacks.get() <= 3);
+    }
+
+    #[test]
+    fn local_loop_charges_only_its_executed_path_at_every_budget() {
+        #[repr(C)]
+        #[derive(Default)]
+        struct CachedBlock {
+            pc: u64,
+            entries: u16,
+            bytes: u16,
+        }
+
+        fn execute(
+            budget: usize,
+            choice: u64,
+            update: u32,
+            policy: ExecutionPolicy,
+        ) -> ([u64; 4], Option<u64>, u16) {
+            let raw = crate::test_support::library()
+                .open(Model::ArmV8A, 1 << 20)
+                .unwrap();
+            let cpu = Core::with_pause(raw, Memory::default(), Some(Arc::default()), None).unwrap();
+            set(&cpu, Register::Pstate, 0x3cd);
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            let words = [
+                0x7100_085fu32, // CMP W2,#2
+                0x5400_0060,    // B.EQ wide
+                0x9100_0401,    // ADD X1,X0,#1
+                0x1400_0002,    // B advance
+                0x9100_0c01,    // wide: ADD X1,X0,#3
+                update,         // advance: SUBS W0,W0,#1 or SUBS W0,W0,W3
+                0x54ff_ff4a,    // B.GE loop
+                0xd503_201f,    // NOP
+            ];
+            cpu.write_memory(
+                0x1000,
+                &words
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            cpu.set_execution_policy(policy).unwrap();
+            set(&cpu, Register::X(0), (0x1234_5678 << 32) | 15);
+            set(&cpu, Register::X(2), choice);
+            set(&cpu, Register::X(3), 1);
+            run(&cpu, 0x1000, budget);
+            let mut entry = CachedBlock::default();
+            let raw = &cpu.execution.cpu;
+            raw.check(unsafe {
+                (raw.api.uc_ctl)(
+                    raw.raw,
+                    crate::ffi::ctl(8, 2, 3),
+                    0x1000_u64,
+                    &mut entry as *mut CachedBlock,
+                )
+            })
+            .unwrap();
+            let registers = [
+                Register::X(0),
+                Register::X(1),
+                Register::Pstate,
+                Register::Pc,
+            ];
+            (
+                registers.map(|register| value(&cpu, register)),
+                cpu.instruction_progress(),
+                entry.entries,
+            )
+        }
+
+        for update in [0x7100_0400, 0x6b03_0000] {
+            for choice in [1, 2] {
+                for budget in (1..=24).chain([48, 79, 80]) {
+                    let (expected, exact, _) =
+                        execute(budget, choice, update, ExecutionPolicy::Exact);
+                    let (actual, counted, span) =
+                        execute(budget, choice, update, ExecutionPolicy::Interactive);
+                    assert_eq!(actual, expected, "choice {choice} with budget {budget}");
+                    assert_eq!(counted, exact, "choice {choice} with budget {budget}");
+                    if budget == 80 {
+                        assert_eq!(span, 7);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn setway_maintenance_still_traps_when_el2_enables_it() {
+        struct TrapProbe<'a> {
+            cpu: &'a RawCore,
+            trap: Cell<Option<arm::Exception>>,
+        }
+        unsafe fn observed(trap: arm::Exception, data: *mut c_void) {
+            let probe = unsafe { &*data.cast::<TrapProbe<'_>>() };
+            probe.trap.set(Some(trap));
+            probe.cpu.stop().unwrap();
+        }
+
+        let cpu = crate::test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        let sys = |encoding| Register::Arm64System(arm::SystemRegister::from_encoding(encoding));
+        let set =
+            |register, value: u64| cpu.write_register(register, &value.to_le_bytes()).unwrap();
+        set(sys(0xf088), (1 << 10) | 1); // SCR_EL3.RW and NS
+        set(sys(0xe088), 1 << 31); // HCR_EL2.RW
+        set(Register::Pstate, 0x3c5); // EL1h
+        cpu.write_memory(0x1000, &0xd508_7e40u32.to_le_bytes())
+            .unwrap(); // DC CISW, X0
+        let mut probe = TrapProbe {
+            cpu: &cpu,
+            trap: Cell::new(None),
+        };
+        unsafe {
+            cpu.install_hook(Hook::Exception {
+                callback: observed,
+                data: (&mut probe as *mut TrapProbe<'_>).cast(),
+            })
+            .unwrap();
+        }
+        let request = Run {
+            begin: 0x1000,
+            until: Some(0x1004),
+            watchdog_us: 0,
+            instructions: None,
+        };
+        cpu.run(request).unwrap();
+        assert_eq!(probe.trap.get(), None);
+        set(sys(0xe088), (1 << 31) | (1 << 22)); // HCR_EL2.TSW
+        cpu.run(request).unwrap();
+        assert_eq!(probe.trap.get(), Some(arm::Exception::UndefinedInstruction));
     }
 
     #[test]
@@ -1789,6 +2384,72 @@ mod interactive_tests {
     }
 
     unsafe fn write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn native_load_pairs_keep_ram_values_mmio_accesses_and_faults() {
+        let cpu = core();
+        cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+        cpu.map_zeroed(0x8000, 0x1000, 7).unwrap();
+        let code = [0xa940_0801u32, 0xa900_0861]; // ldp x1,x2,[x0]; stp x1,x2,[x3]
+        let image: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+        cpu.write_memory(0x1000, &image).unwrap();
+        for (address, data) in [(0x8000, 0x1234u64), (0x8008, 0x5678), (0x8ff8, 0x9abc)] {
+            cpu.write_memory(address, &data.to_le_bytes()).unwrap();
+        }
+        let reads = Cell::new(0u32);
+        unsafe {
+            cpu.map_mmio(
+                0x9000,
+                0x1000,
+                Mmio {
+                    read,
+                    write,
+                    data: (&raw const reads).cast_mut().cast(),
+                },
+            )
+        }
+        .unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.raw().set_entry_exits(true).unwrap();
+        cpu.raw()
+            .check(unsafe { crate::ffi::uc_embedder_set_a64_coarse_guard(cpu.raw().raw, true) })
+            .unwrap();
+
+        set_x(&cpu, 0, 0x8000);
+        set_x(&cpu, 3, 0x8100);
+        run(&cpu, 0x1000, 2);
+        run(&cpu, 0x1000, 2); // Repeat with the RAM translation armed.
+        for (address, data) in [(0x8100, 0x1234), (0x8108, 0x5678)] {
+            let mut bytes = [0; 8];
+            cpu.read_memory(address, &mut bytes).unwrap();
+            assert_eq!(u64::from_le_bytes(bytes), data);
+        }
+
+        set_x(&cpu, 0, 0x8ff8);
+        run(&cpu, 0x1000, 1);
+        assert_eq!(value(&cpu, Register::X(1)), 0x9abc);
+        // The bus presents the 64-bit MMIO read as two 32-bit reads.
+        assert_eq!(value(&cpu, Register::X(2)), 0x002a_0000_002a);
+        assert_eq!(reads.get(), 2);
+
+        set_x(&cpu, 0, 0x9ff8);
+        set_x(&cpu, 1, 0x1234);
+        set_x(&cpu, 2, 0x5678);
+        assert!(
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1),
+            })
+            .is_err()
+        );
+        assert_eq!(reads.get(), 4);
+        assert_eq!(value(&cpu, Register::X(1)), 0x1234);
+        assert_eq!(value(&cpu, Register::X(2)), 0x5678);
+    }
 
     #[test]
     fn fast_reads_use_interactive_clock_and_exact_reads_use_device() {

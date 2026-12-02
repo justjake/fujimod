@@ -261,6 +261,24 @@ fn native_batch_continues_across_cps_and_stops_at_wfi() {
 }
 
 #[test]
+fn native_mask_reads_follow_privilege_and_exception_changes() {
+    let cpu = Core::new(Model::CortexM4).unwrap();
+    // mrs r0,primask; mrs r1,ipsr; wfi.
+    install_program(&cpu, &[0xf3ef, 0x8010, 0xf3ef, 0x8105, 0xbf30]);
+    put(&cpu, Arm::Primask, 1);
+
+    for (control, exception, mask) in [(0, 0, 1), (1, 0, 0), (1, 17, 1), (0, 0, 1)] {
+        put(&cpu, Arm::Control, control);
+        put(&cpu, Arm::Ipsr, exception);
+        assert!(matches!(cpu.run(request(CODE, 2)).unwrap(), Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(get(&cpu, Register::Arm32(Arm::R(0))), mask);
+        assert_eq!(get(&cpu, Register::Arm32(Arm::R(1))), exception);
+        assert_eq!(get(&cpu, Register::Pc), CODE + 8);
+    }
+}
+
+#[test]
 fn thumb_budget_preserves_it_state_between_runs() {
     let cpu = Core::new(Model::CortexM4).unwrap();
     install_program(&cpu, IT_DSP_UNALIGNED);
