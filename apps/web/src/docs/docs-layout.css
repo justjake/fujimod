@@ -23,6 +23,91 @@
   font-size: 12px;
 }
 
+.docs-manual-nav {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.docs-directory {
+  overflow: auto;
+  padding: 0 8px 12px 0;
+}
+
+.docs-directory-home {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--docs-line);
+  padding-bottom: 8px;
+}
+
+.docs-directory a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.docs-directory a:hover,
+.docs-directory a[aria-current] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.docs-directory-home a:first-child,
+.docs-sdk-root {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.docs-directory-label {
+  margin: 12px 0 4px;
+  color: var(--dim);
+  font-weight: 600;
+}
+
+.docs-sdk {
+  position: relative;
+}
+
+.docs-sdk-root {
+  position: absolute;
+  inset: 0 0 auto 28px;
+  line-height: 32px;
+}
+
+.docs-directory summary {
+  cursor: pointer;
+  padding-block: 5px;
+}
+
+.docs-sdk > details > summary {
+  box-sizing: border-box;
+  width: 28px;
+  height: 32px;
+  padding-left: 6px;
+}
+
+.docs-sidebar .docs-sdk-chapters {
+  margin: 0 0 4px 12px;
+  padding-left: 16px;
+  border-left: 1px solid var(--docs-line);
+}
+
+.docs-sidebar .docs-sdk-pages {
+  max-height: 35dvh;
+  overflow-y: auto;
+  padding-left: 12px;
+}
+
+.docs-sdk-pages a {
+  display: block;
+  padding: 3px 4px;
+}
+
+.docs-sdk-pages a[aria-current] {
+  color: var(--blue);
+}
+
 .docs-sidebar-pages {
   min-height: 0;
   overflow: auto;
@@ -35,16 +120,11 @@
   list-style: none;
 }
 
-.docs-home,
 .docs-index,
 .docs-chapter > span {
   display: block;
   font-weight: 600;
   text-decoration: none;
-}
-
-.docs-home {
-  margin-bottom: 8px;
 }
 
 .docs-index {
@@ -86,6 +166,31 @@
 
   .docs-sidebar {
     position: static;
+  }
+
+  .docs-directory {
+    padding-right: 0;
+  }
+
+  .docs-directory > ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 12px;
+  }
+
+  .docs-sidebar .docs-sdk-pages {
+    max-height: 16dvh;
+  }
+
+  .docs-sdk-root {
+    inset-inline-start: 44px;
+    line-height: 44px;
+  }
+
+  .docs-sdk > details > summary {
+    width: 44px;
+    height: 44px;
+    padding: 12px;
   }
 
   .docs-sidebar-pages {

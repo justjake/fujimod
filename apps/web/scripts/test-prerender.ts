@@ -689,8 +689,19 @@ try {
           .allTextContents(),
         ['CHECK AGAIN', 'CONNECT WI-FI', 'DOWNLOAD', 'RESTART TO UPDATE'],
       );
-      await docs.goto(base + '/docs/sdk/focal/');
-      assert.equal(await docs.getByRole('navigation', { name: 'FocalUI' }).count(), 1);
+      const directory = docs.getByRole('navigation', { name: 'Documentation directory' });
+      await docs.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Docs', exact: true }).click();
+      await docs.waitForURL(base + '/docs/');
+      await directory.getByRole('link', { name: 'FocalUI', exact: true }).click();
+      await docs.waitForURL(base + '/docs/sdk/focal/');
+      assert.equal(await directory.locator('[aria-current="page"]').innerText(), 'FocalUI');
+      await directory.getByLabel('Fluid Kit contents').click();
+      await directory.getByText('Guides', { exact: true }).click();
+      await directory.locator('a[href="/docs/fluid-kit/blur/"]').click();
+      await docs.waitForURL(base + '/docs/fluid-kit/blur/');
+      assert.ok(await directory.locator('a[href="/docs/fluid-kit/blur/"][aria-current="page"]').isVisible());
+      await directory.getByRole('link', { name: 'FocalUI', exact: true }).click();
+      await docs.waitForURL(base + '/docs/sdk/focal/');
       if (sdk) {
         assert.equal(await docs.locator('main a[href^="/docs/fluid-kit/api/"]').count(), 0);
         await docs.goto(base + '/docs/fluid-kit/');
@@ -774,6 +785,14 @@ try {
       await touchPage.touchscreen.tap(4, 4);
       await touchPage.locator('.catalog-card.on').waitFor({ state: 'detached' });
       if (sdk) {
+        await touchPage.goto(base + '/docs/sdk/focal/');
+        const directory = touchPage.getByRole('navigation', { name: 'Documentation directory' });
+        await directory.getByRole('link', { name: 'Fluid Kit', exact: true }).tap();
+        await touchPage.waitForURL(base + '/docs/fluid-kit/');
+        await directory.locator('details:not([open]) > summary[aria-label="Fluid Kit contents"]').tap();
+        await directory.getByText('Guides', { exact: true }).tap();
+        await directory.locator('a[href="/docs/fluid-kit/text/"]').tap();
+        await touchPage.waitForURL(base + '/docs/fluid-kit/text/');
         await touchPage.goto(base + '/docs/fluid-kit/text/#a-total');
         const total = touchPage.locator('#a-total figure');
         const original = await total.locator('iframe').elementHandle();

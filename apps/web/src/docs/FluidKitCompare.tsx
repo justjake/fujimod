@@ -7,7 +7,8 @@ import { FluidKitIssueReport } from './FluidKitIssueReport';
 import { FluidKitPlaygroundActions } from './FluidKitPlaygroundActions';
 import { Markdown } from './Markdown';
 import { ComponentReference } from './ComponentReference';
-import { componentHref, isFluidKit } from './sdk-routes';
+import { apiLinks, componentLinks, libraryReferences, playgroundLink } from './sdk-directory';
+import { componentHref } from './sdk-routes';
 import { focalComponents } from './sdk-data';
 import {
   fluidKitPageAt,
@@ -20,8 +21,6 @@ import {
 import { CASES, PACKAGES } from './fluid-kit-cases';
 import './docs.css';
 
-const libraryReferences = focalComponents.filter(isFluidKit);
-const apiLinks = libraryReferences.map((entry) => ({ title: entry.title, href: componentHref(entry) }));
 const PLAYGROUND_SPEED_KEY = 'fluid-kit-playground-speed';
 const PLAYGROUND_BACKDROP_KEY = 'fluid-kit-playground-backdrop';
 type PlaygroundBackdrop = 'aurora' | 'stripes' | 'photo' | 'plain';
@@ -37,17 +36,6 @@ const PLAYGROUND_BACKDROPS = [
   { label: 'Photo', value: 'photo' },
   { label: 'Plain', value: 'plain' },
 ] as const;
-const playgroundLink = { title: 'Playground', href: fluidKitPlayground };
-const componentLinks = fluidKitPages.map((page) => ({
-  title: page.title,
-  href: fluidKitPagePath(page.slug),
-}));
-const chapters = [
-  { title: 'Examples', pages: [playgroundLink] },
-  { title: 'Guides', pages: componentLinks },
-  ...(apiLinks.length ? [{ title: 'C API', pages: apiLinks }] : []),
-];
-
 const previewsByCase = new Map(
   fluidKitPages.flatMap((page) =>
     page.sections.flatMap((section) =>
@@ -473,13 +461,7 @@ export default function FluidKitCompare() {
   const reference = libraryReferences.find((entry) => componentHref(entry) === path);
   return (
     <SiteFrame class="sdk-docs">
-      <DocsLayout
-        title="Fluid Kit"
-        home={{ title: 'Fluid Kit', href: fluidKitRoot }}
-        index={{ title: 'Documentation', href: '/docs/' }}
-        chapters={chapters}
-        path={path}
-      >
+      <DocsLayout path={path}>
         <Show when={component} fallback={reference
           ? <ComponentReference component={reference} breadcrumbs={[{ title: 'Fluid Kit', href: fluidKitRoot }, { title: 'C API', href: fluidKitRoot + '#api' }]} />
           : path === fluidKitPlayground ? <Playground /> : <Index />}>

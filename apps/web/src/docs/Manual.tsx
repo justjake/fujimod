@@ -56,8 +56,7 @@ export default function Manual() {
   return (
     <SiteFrame class="manual">
       <DocsLayout
-        title="Manual"
-        chapters={sidebar}
+        manualChapters={sidebar}
         path={canonical}
         index={{ title: 'Menu index', href: manualMenus }}
         search={<ManualSearch label="Search the manual" />}

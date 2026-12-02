@@ -422,10 +422,6 @@
 }
 
 @media (width <= 900px) {
-  .sdk-docs .docs-layout:has(.sdk-mobile-nav) > .docs-sidebar {
-    display: none;
-  }
-
   .sdk-mobile-nav {
     display: flex;
     flex-wrap: wrap;
