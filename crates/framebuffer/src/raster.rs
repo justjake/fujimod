@@ -254,6 +254,9 @@ fn blend_pixel<const ORDER: u8, const PREMUL: bool>(src: [u8; 4], out: &mut [u8;
     }
 }
 
+const OPAQUE_ALPHA_4PX: u128 =
+    u128::from_ne_bytes([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
+
 fn composite_unscaled_rgb<const ORDER: u8, const PREMUL: bool>(
     s: &Snapshot,
     width: usize,
@@ -266,9 +269,26 @@ fn composite_unscaled_rgb<const ORDER: u8, const PREMUL: bool>(
     let output_span = work_x * 4..(work_x + shown) * 4;
     let src_bytes = shown * 4;
     for (row, output) in s.rows().zip(output_rows) {
-        let (src_pixels, _) = row[..src_bytes].as_chunks::<4>();
-        let (dst_pixels, _) = output[output_span.clone()].as_chunks_mut::<4>();
-        for (&src, dst) in src_pixels.iter().zip(dst_pixels) {
+        let (src_blocks, src_rem) = row[..src_bytes].as_chunks::<16>();
+        let (dst_blocks, dst_rem) = output[output_span.clone()].as_chunks_mut::<16>();
+        for (src16, dst16) in src_blocks.iter().zip(dst_blocks) {
+            if u128::from_ne_bytes(*src16) == 0 {
+                if !PREMUL {
+                    let v = u128::from_ne_bytes(*dst16) | OPAQUE_ALPHA_4PX;
+                    *dst16 = v.to_ne_bytes();
+                }
+                continue;
+            }
+            let (s4, _) = src16.as_chunks::<4>();
+            let (d4, _) = dst16.as_chunks_mut::<4>();
+            blend_pixel::<ORDER, PREMUL>(s4[0], &mut d4[0]);
+            blend_pixel::<ORDER, PREMUL>(s4[1], &mut d4[1]);
+            blend_pixel::<ORDER, PREMUL>(s4[2], &mut d4[2]);
+            blend_pixel::<ORDER, PREMUL>(s4[3], &mut d4[3]);
+        }
+        let (src_tail, _) = src_rem.as_chunks::<4>();
+        let (dst_tail, _) = dst_rem.as_chunks_mut::<4>();
+        for (&src, dst) in src_tail.iter().zip(dst_tail) {
             blend_pixel::<ORDER, PREMUL>(src, dst);
         }
     }

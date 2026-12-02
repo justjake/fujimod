@@ -111,7 +111,7 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
     if armv7a::data_cache_set_way(word) {
         return 4;
     }
-    if word == 0xf10c_0080 {
+    if word & !0x1c0 == 0xf10c_0000 && word & 0x1c0 != 0 {
         return 5;
     }
     if (armv7a::mpidr_read(word) || armv7a::cbar_read(word)) && word >> 28 != 15 {
@@ -146,7 +146,10 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
     if body & 0x0f00_0e10 == 0x0e00_0a00 {
         return 8; // VFP data processing, gated by the translation context.
     }
-    if body & 0x0fff_0fff == 0x010f_0000 && (body >> 12) & 15 != 15 {
+    if (body & 0x0fff_0fff == 0x010f_0000 && (body >> 12) & 15 != 15)
+        || (body & 0x0fff_fff0 == 0x0128_f000 && body & 15 != 15)
+        || body & 0x0fff_f000 == 0x0328_f000
+    {
         return 1;
     }
     if matches!(

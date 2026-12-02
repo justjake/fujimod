@@ -24,8 +24,11 @@ pub(super) struct WindowTicks {
 }
 
 fn poll_for_window_progress(wakeup: &fujimod_emulator_cpu::RunWakeup, generation: u64) -> bool {
-    if wakeup.generation() != generation {
-        return true;
+    for _ in 0..64 {
+        if wakeup.generation() != generation {
+            return true;
+        }
+        std::hint::spin_loop();
     }
     // Many window exits arrive before the cost of a park and wake. Longer
     // guest slices still use the blocking notification path.

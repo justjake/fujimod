@@ -139,6 +139,12 @@ struct WakeupState {
     gate: Mutex<()>,
     changed: Condvar,
 }
+#[cfg(target_os = "windows")]
+#[link(name = "winmm")]
+unsafe extern "system" {
+    fn timeBeginPeriod(period_ms: u32) -> u32;
+}
+
 /// How long a thread waiting for its peer's answer spins before it blocks.
 /// A blocked thread takes several microseconds to wake, as long as a whole
 /// turn of guest work; `FUJIMOD_HANDOFF_SPIN_US` sets the spin (0 blocks at
@@ -146,6 +152,11 @@ struct WakeupState {
 pub fn handoff_spin() -> std::time::Duration {
     static SPIN: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
     *SPIN.get_or_init(|| {
+        #[cfg(target_os = "windows")]
+        unsafe {
+            // Avoid Windows' default 15.6 ms timer tick on worker park/wake.
+            timeBeginPeriod(1);
+        }
         std::time::Duration::from_micros(
             std::env::var("FUJIMOD_HANDOFF_SPIN_US")
                 .ok()
@@ -158,15 +169,17 @@ pub fn handoff_spin() -> std::time::Duration {
 pub fn handoff_recv<T>(
     receiver: &std::sync::mpsc::Receiver<T>,
 ) -> Result<T, std::sync::mpsc::RecvError> {
-    match receiver.try_recv() {
-        Ok(value) => return Ok(value),
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-            return Err(std::sync::mpsc::RecvError);
-        }
-        Err(std::sync::mpsc::TryRecvError::Empty) => {}
-    }
     let spin = handoff_spin();
     if !spin.is_zero() {
+        for _ in 0..64 {
+            match receiver.try_recv() {
+                Ok(value) => return Ok(value),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Err(std::sync::mpsc::RecvError);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => std::hint::spin_loop(),
+            }
+        }
         let started = std::time::Instant::now();
         loop {
             for _ in 0..256 {
@@ -207,11 +220,14 @@ impl RunWakeup {
         }
     }
     pub fn wait_for_change(&self, observed: u64) {
-        if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
-            return;
-        }
         let spin = handoff_spin();
         if !spin.is_zero() {
+            for _ in 0..64 {
+                if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
+                    return;
+                }
+                std::hint::spin_loop();
+            }
             let started = std::time::Instant::now();
             while started.elapsed() < spin {
                 for _ in 0..256 {
@@ -221,6 +237,8 @@ impl RunWakeup {
                     std::hint::spin_loop();
                 }
             }
+        } else if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
+            return;
         }
         let mut gate = self
             .0

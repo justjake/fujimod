@@ -282,7 +282,7 @@ private:
     };
 
     std::optional<std::uint32_t> ReadCheckedCode(VAddr address);
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     std::optional<Dynarmic::IR::A32RestoringDivision> MatchRestoringDivision(VAddr pc, uint32_t first);
     std::optional<Dynarmic::IR::A32CountedShift> MatchCountedShift(VAddr pc, uint32_t first);
 #endif
@@ -449,7 +449,7 @@ constexpr uint32_t exit_before_instruction = 0x01000000;
 constexpr uint32_t max_thumb_block_instructions = 24;
 constexpr uint32_t max_arm_block_instructions = 512;
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
 std::optional<Dynarmic::IR::A32CountedShift> UserCallbacksImpl::MatchCountedShift(VAddr pc, uint32_t first) {
     using Dynarmic::IR::A32CountedShift;
     constexpr uint32_t bytes = A32CountedShift::instruction_count * 4;
@@ -629,7 +629,7 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     }
     if (entry) compiled_multiple_transfer = false;
     const auto word = thumb ? std::nullopt : ReadCheckedCode(pc);
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     if (word && instance->loop_acceleration) {
         if (auto counted_shift = MatchCountedShift(pc, *word)) {
             if (!entry) {
@@ -737,7 +737,7 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     }
     if (kind == 4 || kind == 5) {
         if (kind == 5) {
-            ir.SetCpsr(ir.Or(ir.GetCpsr(), ir.Imm32(0x80)));
+            ir.SetCpsr(ir.Or(ir.GetCpsr(), ir.Imm32(*word & 0x1c0u)));
         }
         ir.current_location = ir.current_location.AdvancePC(4);
         ir.block.CycleCount()++;
