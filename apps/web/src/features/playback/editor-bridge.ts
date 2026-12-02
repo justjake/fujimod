@@ -187,9 +187,15 @@ export function presetForPhoto(p: Photo): RecipePreset {
 
 export function buildSavedRecipesFromSlots(
   liveSlots: Record<CustomSlot, string>,
+  overrides?: Partial<Record<CustomSlot, SavedRecipe>>,
 ): SavedRecipe[] {
   const out: SavedRecipe[] = [];
   for (const slot of CUSTOM_SLOTS) {
+    const custom = overrides?.[slot];
+    if (custom) {
+      out.push({ ...custom, recipe: { ...custom.recipe } });
+      continue;
+    }
     const name = liveSlots[slot];
     if (!name) continue;
     const preset = RECIPE_PRESETS[name] ?? {
@@ -226,13 +232,14 @@ export function photoToRawFrame(p: Photo): RawFrame {
 export function buildEditorStateFromPlayback(
   req: OpenEditorRequest,
   liveSlots: Record<CustomSlot, string>,
+  overrides?: Partial<Record<CustomSlot, SavedRecipe>>,
 ): UnifiedState {
   const rawFrames = req.photos.map(photoToRawFrame);
   const activePhoto = req.photos[req.activeIndex] ?? req.photos[0];
   const preset = presetForPhoto(activePhoto);
   const films = initialFilmCatalog();
   const entry = films.find((f) => f.id === preset.filmId) ?? films[3];
-  const savedRecipes = buildSavedRecipesFromSlots(liveSlots);
+  const savedRecipes = buildSavedRecipesFromSlots(liveSlots, overrides);
   const slotMatch = CUSTOM_SLOTS.find((s) => liveSlots[s] === activePhoto.recipe) ?? activePhoto.c;
 
   return createInitialState({
@@ -250,7 +257,7 @@ export function buildEditorStateFromPlayback(
     filmId: entry.id,
     film: cloneFilm(entry.film),
     collapsed: {
-      raw: false,
+      raw: true,
       recipe: true,
       film: true,
       light: false,
@@ -266,8 +273,9 @@ export function buildEditorStateFromPlayback(
 export function buildLiveEditorState(
   liveSlots: Record<CustomSlot, string>,
   fallbackPhoto: Photo | null,
+  overrides?: Partial<Record<CustomSlot, SavedRecipe>>,
 ): UnifiedState {
-  const savedRecipes = buildSavedRecipesFromSlots(liveSlots);
+  const savedRecipes = buildSavedRecipesFromSlots(liveSlots, overrides);
   const firstSlot = savedRecipes[0];
   const films = initialFilmCatalog();
   const filmId = firstSlot?.filmId ?? 'classic-chrome';

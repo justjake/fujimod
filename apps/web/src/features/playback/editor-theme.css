@@ -59,6 +59,34 @@
   transition: background-color 0.12s;
 }
 
+.pb-editor-host .pb-ed-toast {
+  position: absolute;
+  right: 10px;
+  bottom: 46px;
+  z-index: 60;
+  padding: 7px 14px;
+  font-family: var(--pb-f-screen);
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: 0.7px;
+  color: #f5f5f7;
+  background: rgba(12, 12, 14, 0.94);
+  border: 1px solid #36363a;
+  border-radius: 3px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.pb-editor-host.theme-glass .pb-ed-toast {
+  background: rgba(20, 20, 22, 0.82);
+  border: 0;
+  border-radius: 8px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.43),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
 /* ---- 1. Fuji dark theme (pure black, sharp 2-3px corners, #e01520 Fuji red focus stripe) ---- */
 .pb-editor-host.theme-fuji {
   --m-column: #080808;
