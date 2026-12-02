@@ -266,8 +266,9 @@ configuration blob after a strict boot."
     }
     // Scanner rows 4 to 15 (physical 44 to 55) read ADC 8. Labels follow the
     // rows' UI events: PROGRAM, SHUTTER, APERTURE, MANUAL, C1 to C3, then the
-    // C4, FILTER and MOVIE events. AUTO (event 12292) and Vlog (event 12305)
-    // are assigned by elimination.
+    // C4, FILTER and MOVIE events. AUTO (event 12292) and Vlog (event 12305) were assigned by
+    // elimination and then confirmed on the shooting screen of a strict boot (the AUTO icon and
+    // the Vlog movie screen); F did not change the screen within 2 guest seconds.
     let mut mode = positions(&[
         ("AUTO", &[], 100, 460, false),
         ("Vlog", &[], 461, 767, false),
