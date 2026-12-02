@@ -313,6 +313,60 @@ pub fn compile(
         });
         controls.push(control);
     }
+    for selector in &options.analog_selectors {
+        let (id, label) = names
+            .positions
+            .get(&selector.name)
+            .ok_or_else(|| format!("selector {} has no catalog control", selector.name))?;
+        let samples: Vec<_> = selector
+            .channels
+            .iter()
+            .map(|&channel| {
+                idle.adc
+                    .get(usize::from(channel))
+                    .copied()
+                    .ok_or_else(|| format!("missing ADC {channel} for {}", selector.name))
+            })
+            .collect::<Result<_, _>>()?;
+        let initial = selector
+            .positions
+            .iter()
+            .find(|position| position.samples == samples)
+            .ok_or_else(|| {
+                format!(
+                    "{} has no position for initial samples {samples:?}",
+                    selector.name
+                )
+            })?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "switch".into(),
+            positions: selector.positions.iter().map(|p| p.label.clone()).collect(),
+            initial: initial.label.clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: selector
+                .positions
+                .iter()
+                .map(|position| Case {
+                    positions: vec![position.label.clone()],
+                    signals: selector
+                        .channels
+                        .iter()
+                        .zip(&position.samples)
+                        .map(|(&channel, &value)| Signal::Analog {
+                            node: nodes.adc.clone(),
+                            channel: usize::from(channel),
+                            value,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        });
+    }
     for switch in &options.switches {
         let (id, label) = names
             .positions
@@ -779,6 +833,8 @@ mod tests {
         let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
         let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
         let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let mut adc = [4095; 15];
+        adc[9] = 0; // S: ADC 8 high, ADC 9 low.
         let panel = compile(
             &options,
             &names,
@@ -790,13 +846,30 @@ mod tests {
                 front_dial: None,
             },
             &Idle {
-                adc: &[4095; 15],
+                adc: &adc,
                 register: &|_| Ok(0),
             },
             1_000_000_000,
         )
         .unwrap();
         let switches = SwitchPanel::new(panel.wiring).unwrap();
+        assert_eq!(switches.positions()["focus_mode_selector"], "S");
+        for (position, samples) in [("S", [4095, 0]), ("C", [0, 0]), ("M", [0, 4095])] {
+            let selected = switches
+                .transition("focus_mode_selector", position)
+                .unwrap();
+            let signals = selected.signals().unwrap();
+            assert!(signals.contains(&analog(8, samples[0])));
+            assert!(signals.contains(&analog(9, samples[1])));
+            assert_eq!(
+                selected
+                    .transition("focus_mode_selector", "S")
+                    .unwrap()
+                    .signals()
+                    .unwrap(),
+                switches.signals().unwrap()
+            );
+        }
         for (id, channel, sample) in [
             ("menu_ok_button", 2, 2213),
             ("disp_back_bluetooth_button", 2, 3408),

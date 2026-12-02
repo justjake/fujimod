@@ -1889,6 +1889,33 @@
                 "integer",
                 "null"
               ]
+            },
+            "unit_irq": {
+              "description": "Interrupt for the optional finite unit operation.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "unit_reset_ticks": {
+              "description": "Optional reset/ready handshake latency for the unit at offset 0x400.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "unit_sequence_ticks": {
+              "description": "Optional finite unit operation latency; requires unit_reset_ticks and unit_irq.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [

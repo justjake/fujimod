@@ -124,6 +124,22 @@ impl PanelInputs {
                 })
                 .ok_or_else(|| format!("{} has no position {position}", found.name))?;
             (found.name.clone(), label.label.clone())
+        } else if let Some(selector) = self
+            .options
+            .analog_selectors
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(wanted))
+        {
+            let label = selector
+                .positions
+                .iter()
+                .find(|p| {
+                    std::iter::once(&p.label)
+                        .chain(&p.aliases)
+                        .any(|l| l.eq_ignore_ascii_case(position.trim()))
+                })
+                .ok_or_else(|| format!("{} has no position {position}", selector.name))?;
+            (selector.name.clone(), label.label.clone())
         } else if let Some((name, positions)) = self
             .options
             .switches
