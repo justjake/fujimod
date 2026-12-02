@@ -24,7 +24,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 #[path = "rprofile/worker/durable.rs"]
 mod durable;
 
@@ -1025,25 +1024,8 @@ struct WorkerLoop {
     local_store_observer: Cell<bool>,
 }
 
-fn receive_command(commands: &Receiver<Message>, after_window: bool) -> Option<Message> {
-    if after_window {
-        // The next dispatch can arrive shortly after this worker publishes
-        // its stop. Use a bounded poll before blocking on the channel.
-        let until = Instant::now() + Duration::from_micros(32);
-        loop {
-            for _ in 0..32 {
-                match commands.try_recv() {
-                    Ok(message) => return Some(message),
-                    Err(mpsc::TryRecvError::Disconnected) => return None,
-                    Err(mpsc::TryRecvError::Empty) => std::hint::spin_loop(),
-                }
-            }
-            if Instant::now() >= until {
-                break;
-            }
-        }
-    }
-    commands.recv().ok()
+fn receive_command(commands: &Receiver<Message>, _after_window: bool) -> Option<Message> {
+    handoff_recv(commands).ok()
 }
 fn read_scalar(cpu: &dyn Cpu, register: Register) -> Option<u64> {
     let mut bytes = [0; 8];
@@ -3743,8 +3725,7 @@ impl Drop for CpuWorker {
 #[cfg(test)]
 mod architecture_tests {
     use super::*;
-    use std::time::{Duration, Instant};
-
+    
     unsafe fn unexpected_read(_: u64, _: u32, _: *mut std::ffi::c_void) -> u64 {
         0xdead
     }
