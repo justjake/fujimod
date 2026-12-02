@@ -136,13 +136,26 @@ pub enum RunStatus {
 struct WakeupState {
     published: std::sync::atomic::AtomicU64,
     waiters: std::sync::atomic::AtomicUsize,
+    #[cfg(not(target_os = "windows"))]
     gate: Mutex<()>,
+    #[cfg(not(target_os = "windows"))]
     changed: Condvar,
 }
 #[cfg(target_os = "windows")]
 #[link(name = "winmm")]
 unsafe extern "system" {
     fn timeBeginPeriod(period_ms: u32) -> u32;
+}
+#[cfg(target_os = "windows")]
+#[link(name = "synchronization")]
+unsafe extern "system" {
+    fn WaitOnAddress(
+        address: *const std::ffi::c_void,
+        compare_address: *const std::ffi::c_void,
+        address_size: usize,
+        dw_milliseconds: u32,
+    ) -> i32;
+    fn WakeByAddressAll(address: *const std::ffi::c_void);
 }
 
 /// How long a thread waiting for its peer's answer spins before it blocks.
@@ -211,12 +224,19 @@ impl RunWakeup {
         // pairs sequentially consistent, it must see the publication if
         // the publisher saw no waiters.
         if self.0.waiters.load(Ordering::SeqCst) != 0 {
-            let _gate = self
-                .0
-                .gate
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.0.changed.notify_all();
+            #[cfg(target_os = "windows")]
+            unsafe {
+                WakeByAddressAll((&self.0.published as *const std::sync::atomic::AtomicU64).cast());
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _gate = self
+                    .0
+                    .gate
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.0.changed.notify_all();
+            }
         }
     }
     pub fn wait_for_change(&self, observed: u64) {
@@ -240,20 +260,38 @@ impl RunWakeup {
         } else if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
             return;
         }
-        let mut gate = self
-            .0
-            .gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.0.waiters.fetch_add(1, Ordering::SeqCst);
-        while self.0.published.load(Ordering::SeqCst) == observed {
-            gate = self
-                .0
-                .changed
-                .wait(gate)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[cfg(target_os = "windows")]
+        {
+            self.0.waiters.fetch_add(1, Ordering::SeqCst);
+            while self.0.published.load(Ordering::SeqCst) == observed {
+                unsafe {
+                    WaitOnAddress(
+                        (&self.0.published as *const std::sync::atomic::AtomicU64).cast(),
+                        (&observed as *const u64).cast(),
+                        std::mem::size_of::<u64>(),
+                        u32::MAX,
+                    );
+                }
+            }
+            self.0.waiters.fetch_sub(1, Ordering::SeqCst);
         }
-        self.0.waiters.fetch_sub(1, Ordering::SeqCst);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let mut gate = self
+                .0
+                .gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.0.waiters.fetch_add(1, Ordering::SeqCst);
+            while self.0.published.load(Ordering::SeqCst) == observed {
+                gate = self
+                    .0
+                    .changed
+                    .wait(gate)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+            self.0.waiters.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 }
 
