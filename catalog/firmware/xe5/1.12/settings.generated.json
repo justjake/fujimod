@@ -89,7 +89,212 @@
         "fields": []
       }
     },
-    "derived_fields": []
+    "derived_fields": [
+      {
+        "store": "settings",
+        "offset": 268,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 606
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x8 (record +0x10c) from configuration key 0x25e."
+      },
+      {
+        "store": "settings",
+        "offset": 1586,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 533,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x52e (record +0x632) from configuration key 0x215: 1 or 2 kept, else 0."
+      },
+      {
+        "store": "settings",
+        "offset": 1601,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 534,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x53d (record +0x641) from configuration key 0x216: 1 -> 1, else 0."
+      },
+      {
+        "store": "settings",
+        "offset": 1707,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 35427
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x5a7 (record +0x6ab) from configuration key 0x8a63."
+      },
+      {
+        "store": "settings",
+        "offset": 1948,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 535,
+          "mask": 255,
+          "values": [
+            {
+              "input": 0,
+              "output": 2
+            },
+            {
+              "input": 1,
+              "output": 2
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 2
+            },
+            {
+              "input": 4,
+              "output": 1
+            },
+            {
+              "input": 5,
+              "output": 1
+            },
+            {
+              "input": 6,
+              "output": 1
+            },
+            {
+              "input": 129,
+              "output": 1
+            },
+            {
+              "input": 130,
+              "output": 2
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x698 (record +0x79c) from configuration key 0x217: 0..3 -> 2, 4..6 -> 1, 0x81 -> 1, 0x82 -> 2, else 0."
+      },
+      {
+        "store": "settings",
+        "offset": 1950,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 537,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 1
+            },
+            {
+              "input": 2,
+              "output": 2
+            },
+            {
+              "input": 3,
+              "output": 3
+            }
+          ],
+          "otherwise": 0
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x69a (record +0x79e) from configuration key 0x219: 1, 2 or 3 kept, else 0."
+      },
+      {
+        "store": "settings",
+        "offset": 1951,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_map",
+          "offset": 536,
+          "mask": 255,
+          "values": [
+            {
+              "input": 1,
+              "output": 0
+            }
+          ],
+          "otherwise": 1
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0x69b (record +0x79f) from configuration key 0x218: 1 -> 0, else 1."
+      },
+      {
+        "store": "settings",
+        "offset": 3615,
+        "bytes": 4,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 339
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0xd1b (record +0xe1f) from configuration keys 0x153..0x156 (Adobe RGB file name prefix)."
+      },
+      {
+        "store": "settings",
+        "offset": 3619,
+        "bytes": 4,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 331
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0xd1f (record +0xe23) from configuration keys 0x14b..0x14e (file name prefix)."
+      },
+      {
+        "store": "settings",
+        "offset": 3623,
+        "bytes": 32,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 35394
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0xd23 (record +0xe27) from configuration keys 0x8a42..0x8a61 (device name)."
+      },
+      {
+        "store": "settings",
+        "offset": 3655,
+        "bytes": 32,
+        "source": {
+          "kind": "fill",
+          "value": 0
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0xd43 (record +0xe47) cleared."
+      },
+      {
+        "store": "settings",
+        "offset": 3687,
+        "bytes": 8,
+        "source": {
+          "kind": "fill",
+          "value": 0
+        },
+        "basis": "Stock settings defaults builder 0x15bbbfc: payload +0xd63 (record +0xe67) cleared."
+      }
+    ]
   },
   "settings": {
     "setup": {
