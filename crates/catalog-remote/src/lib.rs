@@ -438,7 +438,8 @@ pub struct Scanout {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub enum PixelFormat {
-    Bgra8888,
+    // Bytes alpha, blue, green, red with straight alpha (EXR II graphics group 1).
+    Abgr8888,
 }
 
 /// Native text and bitmap resource table layouts.

@@ -3,7 +3,7 @@
     "PixelFormat": {
       "description": "Implemented scanout encodings.",
       "enum": [
-        "bgra8888"
+        "abgr8888"
       ],
       "type": "string"
     }
