@@ -376,6 +376,9 @@ pub fn register_all(
     // also scale with the still path.
     // The advanced-filter scaler 0xff983000 is the same stub; it scales at every start, with
     // or without the still path (its live-view user reads the destination as the panel picture).
+    // RESZ scales packed 4:2:2 at every start too: playback scales the JPEG decoder's picture
+    // with it into the picture the panel shows (X100VI 1.31, PLAY on a card with a picture:
+    // 14 RESZ starts; without the scaling the picture plane stays zero, green).
     for w in windows.iter().filter(|w| {
         matches!(
             w.kind.as_str(),
@@ -389,6 +392,7 @@ pub fn register_all(
             _ => (&still::FILTER, 0xff983000),
         };
         let always = w.kind == "imaging-filter-scaler";
+        let scales = always || w.kind == "imaging-resz";
         if w.base != base || w.size != 0x1000 {
             return Err(format!("invalid {} window", w.kind));
         }
@@ -410,7 +414,7 @@ pub fn register_all(
                     layout,
                     w.base,
                     stub,
-                    (still_path || always).then(|| yc_output.clone()),
+                    (still_path || scales).then(|| yc_output.clone()),
                 );
                 let resz = if movie_path && !always {
                     resz.with_movie_path(yc_output.clone())
