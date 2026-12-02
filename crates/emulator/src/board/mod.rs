@@ -293,7 +293,7 @@ struct State {
     // Host computation preference; absent from fingerprints and keyframes.
     device_workers: usize,
     // The picture the board's imaging models present: a host input, absent from
-    // fingerprints, keyframes and checkpoints. `None`: the process default.
+    // fingerprints, keyframes and checkpoints. `None`: the flat stand-in.
     host_scene: Option<fujimod_emulator_devices::HostSceneSlot>,
     // Host run boundary, not a device deadline or persistent modeled state.
     clock_limit: Option<u64>,
@@ -944,7 +944,7 @@ impl Board {
     /// Give the board's imaging models this host scene, the picture they
     /// present ([`fujimod_emulator_devices::HostSceneSlot`]). The handle is
     /// kept for the board's life; a host changes the picture inside it, which
-    /// the next frame reads. Without one the models show the process default.
+    /// the next frame reads. Without one the models show the flat stand-in.
     /// A host input: no fingerprint, keyframe or checkpoint holds it.
     pub fn install_host_scene(&mut self, scene: fujimod_emulator_devices::HostSceneSlot) {
         self.window_services.set_host_scene(scene.clone());

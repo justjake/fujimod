@@ -27,6 +27,10 @@
 //! Defocus is linear in the motor position: `lens position - scene position`, in lens units.
 //! The blur-circle diameter and the phase separation are both proportional to it (thin lens,
 //! small defocus). These are functional scenario values, not a calibrated lens.
+//!
+//! Known limit: each board keeps its own scene focus, but the attached lens and the sampled
+//! defocus ([`sample`], read by [`blur`] and [`phase`]) are process-wide. Two boards that
+//! render at the same time in one process share the most recently sampled defocus.
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 

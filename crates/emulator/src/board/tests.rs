@@ -1096,7 +1096,7 @@ fn rprofile_thumb_resumes_after_irq_return_and_a_host_pause() {
 }
 
 /// The host scene a board is given reaches its devices through their context; a board
-/// given none leaves them on the process default.
+/// given none leaves them on the flat stand-in.
 #[test]
 fn a_board_gives_its_devices_its_host_scene() {
     let (mut board, _) =
