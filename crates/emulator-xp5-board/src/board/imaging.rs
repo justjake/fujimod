@@ -12,6 +12,16 @@ use fujimod_emulator_xp5_imaging::imaging::preview;
 use fujimod_emulator_xp5_imaging::imaging::work;
 use fujimod_emulator_xp5_imaging::imaging::{STATISTICS_BANK_SIZE, STATISTICS_BASE};
 
+/// The low end of the built-in lens's focus travel in motor pulses from the home threshold
+/// (`imaging_focus`, position 0). X100VI 1.31, S1 in AF-S with a scene focus distance: the
+/// stock contrast scan reverses lowest at about -185 (the focus driver's absolute position,
+/// which reads 256 below the motor position, goes down to -441).
+const FOCUS_LOW_END: i32 = -200;
+/// The focus travel in pulses from [`FOCUS_LOW_END`]. X100VI 1.31: the same AF-S scan asks for
+/// one move of 3128 pulses; the travel covers it with a margin. A functional value, not a
+/// decoded lens limit.
+const FOCUS_TRAVEL_PULSES: i32 = 3400;
+
 pub fn register_all(
     bus: &mut DeviceGraph,
     windows: &[DeviceWindow],
@@ -39,11 +49,22 @@ pub fn register_all(
             if w.base != 0xff914000 {
                 return Err("invalid focus actuator base".into());
             }
-            bus.register(
-                w.base,
-                w.size,
-                Box::new(focus::Focus::new(sink, pins.clone())),
-            )?;
+            let actuator = focus::Focus::new(sink, pins.clone());
+            // Virtual focus (fujimod_emulator_imaging::focus): the image models read the
+            // built-in lens's focus motor, so contrast statistics change as the stock AF moves
+            // it. Lens units are motor pulses from FOCUS_LOW_END; the travel is
+            // FOCUS_TRAVEL_PULSES (see the constants).
+            let motor = actuator.position();
+            fujimod_emulator_imaging::focus::attach_lens(
+                move |_| {
+                    let pulses = motor.load(std::sync::atomic::Ordering::Relaxed);
+                    (pulses - FOCUS_LOW_END).clamp(0, FOCUS_TRAVEL_PULSES) as u16
+                },
+                0,
+                FOCUS_TRAVEL_PULSES as u16,
+                None,
+            );
+            bus.register(w.base, w.size, Box::new(actuator))?;
         } else if w.kind == "iris-actuator" {
             if w.base != 0xff915000 {
                 return Err("invalid iris actuator base".into());
