@@ -82,8 +82,24 @@ export function playbackScreen(o: {
   const versions = o.versions;
   if (versions) {
     engine.versions = versions.versions;
-    createEffect(versions.revision, () => engine.redraw());
   }
+  /* Under a page, such as the editor, playback is out of sight: it redraws
+     for the edits made there once, when it shows again, not for each of
+     them. Read once the stack exists, from the view. */
+  const redrawWhenShown = () => {
+    if (!versions) return;
+    const covered = () =>
+      o.screens
+        .stack()
+        .slice(1)
+        .some((s) => s.presentation === 'page');
+    createEffect(
+      () => (covered() ? undefined : [versions.revision()]),
+      (shown) => {
+        if (shown) engine.redraw();
+      },
+    );
+  };
   /* ERASE held: the press that started the hold marked a reject; the hold
      takes it back and opens the erase menu instead. */
   let eraseHeld = false;
@@ -115,6 +131,7 @@ export function playbackScreen(o: {
       return true;
     },
     view: () => {
+      redrawWhenShown();
       let screen: HTMLDivElement | undefined;
       let draw: HTMLDivElement | undefined;
       onSettled(() => {

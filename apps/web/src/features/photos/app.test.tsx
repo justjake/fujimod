@@ -160,8 +160,11 @@ test('an edit is kept as it changes; SAVE AS keeps a version and stays; leaving 
     );
     expect(light[0]).toBe('setting-exposure');
 
-    /* A change is kept at once in the version being edited: V1. */
+    /* A change is kept at once in the version being edited: V1. The rows
+       stay as they are drawn; nothing is rebuilt for a change. */
+    const row = editor()?.querySelector('[data-anchor="setting-dr"]');
     changeEdit(host);
+    expect(row?.isConnected).toBe(true);
     expect(frame()).toContain('V1');
     expect(save()).toBe('SAVE AS V1');
 

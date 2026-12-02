@@ -69,6 +69,7 @@ import {
   baseFilm,
   cloneFilm,
   CROP_GRID,
+  EXPOSURE_STEPS,
   FRAME_GRID,
   RAW_GRID,
   copyChoice,
@@ -815,6 +816,14 @@ function SettingRow(props: {
   );
 }
 
+/** EXPOSURE, in thirds of a stop from none, as a brightness. */
+const exposureFilter = (recipe: Record<string, number>) => {
+  const at = recipe.exposure;
+  if (at === undefined) return undefined;
+  const thirds = at - EXPOSURE_STEPS.indexOf(0);
+  return thirds ? `brightness(${2 ** ((thirds / 3) * 0.6)})` : undefined;
+};
+
 /* ---- Main Unified Editor --------------------------------------------------------- */
 
 export function UnifiedEditor(props: {
@@ -1208,14 +1217,17 @@ export function UnifiedEditor(props: {
           transition: `transform ${SHEET.ms}ms ${SHEET.curve}`,
         }}
       >
-        {/* Live developed picture */}
-        <Picture
-          film={shown().film}
-          recipe={shown().recipe}
-          filmOnly={s().filmOnly}
-          shot={shotOf(s())}
-          compare={compareTarget()}
-        />
+        {/* Live developed picture; a shot's EXPOSURE brightens or darkens it
+            all, as its versions are drawn. */}
+        <div class="absolute inset-0" style={{ filter: exposureFilter(shown().recipe) }}>
+          <Picture
+            film={shown().film}
+            recipe={shown().recipe}
+            filmOnly={s().filmOnly}
+            shot={shotOf(s())}
+            compare={compareTarget()}
+          />
+        </div>
 
         {/* Compare A | B split divider & pills */}
         <Show when={s().compare}>

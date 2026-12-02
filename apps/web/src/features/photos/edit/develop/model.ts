@@ -1000,13 +1000,20 @@ export const settingsIn = (group: SettingGroupId, frame: boolean) =>
 
 /** Groups rows that share an icon (e.g. Grain Effect + Grain Size) within each section. */
 export function rowsByIcon(group: SettingGroupId, frame: boolean): RecipeSetting[][] {
-  const list = settingsIn(group, frame);
-  return list.reduce<RecipeSetting[][]>((acc, setting) => {
-    if (setting.continues && acc.length) acc[acc.length - 1].push(setting);
-    else acc.push([setting]);
-    return acc;
-  }, []);
+  /* The same arrays every time, so a list keyed by them keeps its rows. */
+  const key = `${group}:${frame}`;
+  let rows = ROWS_BY_ICON.get(key);
+  if (!rows) {
+    rows = settingsIn(group, frame).reduce<RecipeSetting[][]>((acc, setting) => {
+      if (setting.continues && acc.length) acc[acc.length - 1].push(setting);
+      else acc.push([setting]);
+      return acc;
+    }, []);
+    ROWS_BY_ICON.set(key, rows);
+  }
+  return rows;
 }
+const ROWS_BY_ICON = new Map<string, RecipeSetting[][]>();
 
 export const ICON_WORDS: Record<string, string> = {
   [0x5f3]: 'Film',
