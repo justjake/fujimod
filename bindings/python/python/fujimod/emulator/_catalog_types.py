@@ -6088,6 +6088,7 @@ class ResetRtc(TypedDict, total=False):
     initial_staged_word: NotRequired[int | None]
     read_high: Required[int]
     read_low: Required[int]
+    retained_commit_group: NotRequired[list[int] | None]
     retained_valid_mask: Required[int]
     stage_high: Required[int]
     stage_low: Required[int]

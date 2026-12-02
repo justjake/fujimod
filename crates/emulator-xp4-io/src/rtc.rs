@@ -65,6 +65,9 @@ pub struct StagedConfig {
     /// Initial value of each staging register; defaults to zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_staged_word: Option<u16>,
+    /// Optional nonempty subset of retained words required for each commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_commit_group: Option<Vec<u8>>,
     /// Allow reads of the staged halves independently of the running counter.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stage_readback: bool,
@@ -261,6 +264,7 @@ mod tests {
             initial_seconds: 0,
             ticks_per_second: 10,
             initial_staged_word: None,
+            retained_commit_group: None,
             stage_readback: false,
             idempotent_retained_commit: false,
         }
@@ -335,6 +339,7 @@ mod tests {
                 .is_err()
         );
         let serialized = serde_json::to_value(config()).unwrap();
+        assert!(serialized.get("retained_commit_group").is_none());
         assert!(serialized.get("stage_readback").is_none());
         assert!(serialized.get("idempotent_retained_commit").is_none());
         assert!(serialized.get("initial_staged_word").is_none());
