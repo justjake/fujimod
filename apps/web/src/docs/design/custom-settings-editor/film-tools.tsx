@@ -31,6 +31,7 @@ import {
   slopesOf,
   type CurveChannel,
   type Film,
+  type RawFrame,
   type RgbChannel,
   type UnifiedState,
 } from './model';
@@ -554,6 +555,7 @@ const HUE_MARKS = Array.from({ length: 12 }, (_, i) => {
 export function Scope(props: {
   film: Film;
   crop: number;
+  rawFrame?: RawFrame;
   chosen: number;
   choose: (p: number) => void;
   set: (film: Film) => void;
@@ -562,9 +564,9 @@ export function Scope(props: {
   let box: HTMLDivElement | undefined;
   const [src, setSrc] = createSignal<Source>();
   createEffect(
-    () => props.crop,
-    (crop) => {
-      void source(crop).then(setSrc);
+    () => [props.crop, props.rawFrame] as const,
+    ([crop, rawFrame]) => {
+      void source(crop, rawFrame).then(setSrc);
     },
   );
   createEffect(

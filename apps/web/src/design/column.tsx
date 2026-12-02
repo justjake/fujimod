@@ -42,6 +42,7 @@ export function reveal(
   const behavior = smooth ? 'smooth' : 'auto';
   const at = view?.top ?? scroller.scrollTop;
   const height = view?.height ?? scroller.clientHeight;
+  if (typeof scroller.scrollTo !== 'function') return;
   if (top < at + margin / 2) scroller.scrollTo({ top: top - margin, behavior });
   else if (bottom > at + height - margin / 2)
     scroller.scrollTo({ top: bottom - height + margin, behavior });

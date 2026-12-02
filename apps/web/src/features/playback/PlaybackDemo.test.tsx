@@ -22,6 +22,53 @@ test('PlaybackEngine keeps fullscreen and library order aligned in BOTTOM and TO
   expect(topGrid).toEqual([...bottomGrid].reverse());
 });
 
+test('PlaybackEngine burst boundaries, zoom ladder, and consistent MENU/OK actions', () => {
+  const engine = new PlaybackEngine(96);
+  // Step onto the 5-frame otter burst
+  engine.press('right');
+  expect(engine.st.inGroup).toBeNull();
+  expect(engine.st.photo?.group).toBeTruthy();
+
+  // MENU/OK on collapsed burst consistently opens Actions (never burst grid)
+  engine.press('ok');
+  expect(engine.st.view).toBe('actions');
+  engine.press('back');
+  expect(engine.st.view).toBe('single');
+
+  // ▲ opens burst strip; ◀ at frame 0 stops at edge instead of wrapping
+  engine.press('up');
+  expect(engine.st.inGroup).toBeTruthy();
+  const firstNo = engine.st.photo?.no;
+  engine.press('left');
+  expect(engine.st.photo?.no).toBe(firstNo);
+
+  // MENU/OK inside burst also opens Actions (qpage), never jumps to Settings Menu
+  engine.press('ok');
+  expect(engine.st.view).toBe('qpage');
+  engine.press('back');
+  expect(engine.st.view).toBe('single');
+  expect(engine.st.inGroup).toBeTruthy();
+
+  // ▲ again expands strip into Burst Grid; DISP/BACK returns to strip, then exits burst
+  engine.press('up');
+  expect(engine.st.view).toBe('stack');
+  engine.press('back');
+  expect(engine.st.view).toBe('single');
+  expect(engine.st.inGroup).toBeTruthy();
+  engine.press('back');
+  expect(engine.st.view).toBe('single');
+  expect(engine.st.inGroup).toBeNull();
+  expect(engine.st.disp).toBe(0);
+
+  // REAR left ladder: inside burst -> Burst Grid -> Library
+  engine.press('up');
+  expect(engine.st.inGroup).toBeTruthy();
+  engine.press('rl');
+  expect(engine.st.view).toBe('stack');
+  engine.press('rl');
+  expect(engine.st.view).toBe('lib');
+});
+
 test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and disposes cleanly', () => {
   const host = document.createElement('div');
   document.body.append(host);
@@ -57,6 +104,59 @@ test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and dispos
   expect(host.childNodes.length).toBe(0);
 });
 
+test('Q launches integrated Custom Settings Editor with real photo, themes, A|B compare, and clean exit', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PlaybackDemo />, host);
+  flush();
+  const press = (k: string) => {
+    host.querySelector<HTMLButtonElement>(`.pb-controls button[data-k="${k}"]`)?.click();
+    flush();
+  };
+
+  try {
+    // Press Q on single photo 100-0378 -> opens Custom Settings Editor in Fuji dark theme
+    press('q');
+    const edHost = host.querySelector('.pb-editor-host');
+    expect(edHost).toBeTruthy();
+    expect(edHost?.className).toContain('theme-fuji');
+    expect(edHost?.textContent).toContain('DSCF0378.RAF');
+    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('A|B compare');
+
+    // Switch theme to Glass -> editor switches live to theme-glass
+    const glassBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
+      (b) => b.textContent === 'Glass',
+    );
+    glassBtn?.click();
+    flush();
+    expect(host.querySelector('.pb-editor-host')?.className).toContain('theme-glass');
+
+    // AF-L toggles A|B compare inside editor
+    press('afl');
+    expect(host.querySelector('.pb-hint [data-h="afl"] span')?.textContent).toBe('Exit A|B');
+    expect(host.querySelector('.pb-hint [data-h="fd"] span')?.textContent).toBe('Swap B look');
+    press('afl');
+
+    // AE-L peeks full-screen photo; BACK restores panel
+    press('ael');
+    expect(host.querySelector('.pb-hint [data-h="ael"] span')?.textContent).toBe('Show panel');
+    press('back');
+    expect(host.querySelector('.pb-hint [data-h="ael"] span')?.textContent).toBe('Peek photo');
+
+    // BACK -> rail -> BACK -> cleanly returns to Playback
+    press('back');
+    expect(host.querySelector('.pb-hint [data-h="disp"] span')?.textContent).toBe(
+      'Back to Playback',
+    );
+    press('back');
+    expect(host.querySelector('.pb-editor-host')).toBeNull();
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
 test('Clickable hint bar and guided tour drive controls, pulse buttons, and track progress', () => {
   const host = document.createElement('div');
   document.body.append(host);
@@ -64,7 +164,7 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
   flush();
 
   try {
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('0/7');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('0/8');
     expect(host.querySelector('.pb-tour-bar')).toBeTruthy();
     // Opening on single photo 100-0378: step 1 highlights ▶ to reach the otter burst
     expect(host.querySelectorAll('.pb-controls button.tour-target').length).toBe(1);
@@ -93,15 +193,14 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     expect(host.querySelector('.pb-controls button[data-k="right"]')?.className).toContain(
       'tour-target',
     );
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('1/7');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('1/8');
 
-    // Clicking AF-L hint opens Compare and advances tour progress to 2/7
+    // Clicking AF-L hint opens Compare and advances tour progress to 2/8
     const aflHint = host.querySelector<HTMLButtonElement>('.pb-hint button[data-h="afl"]');
     aflHint?.click();
     flush();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('COMPARE');
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('2/7');
-    // The bar follows the viewer into the compare step
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('2/8');
     expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Side-by-side compare');
 
     // First soft-reject shows one-time contextual toast
@@ -109,7 +208,7 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     eraseBtn?.click();
     flush();
     expect(host.querySelector('.pb-screen .toast')?.textContent).toContain('SOFT-REJECTED');
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('3/7');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('3/8');
     expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Safe soft-rejects');
 
     // Dismissing the tour collapses the bar while keeping header toggle
