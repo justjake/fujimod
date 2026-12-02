@@ -1000,12 +1000,59 @@ pub struct PowerChecksumRegisters {
     pub rtc: Option<Rtc>,
 }
 
-/// Declared spi inputs facts.
+/// A fixed/protocol SPI input or an explicitly unknown peer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetSpiInputs"))]
+pub enum SpiInputs {
+    Fixed(FixedSpiInputs),
+    Unknown(UnknownSpiInput),
+}
+
+/// Explicit peer that must refuse unmodeled traffic, without an assumed level.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "ResetSpiInputs"))]
-pub struct SpiInputs {
+pub struct UnknownSpiInput {
+    #[serde(deserialize_with = "nonempty_basis")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "basis_schema"))]
+    pub basis: String,
+    #[serde(deserialize_with = "deserialize_true")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "true_schema"))]
+    pub unknown_peer: bool,
+}
+fn nonempty_basis<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let value = String::deserialize(d)?;
+    if value.trim().is_empty() {
+        Err(serde::de::Error::custom("basis must be nonempty"))
+    } else {
+        Ok(value)
+    }
+}
+#[cfg(feature = "schema")]
+fn basis_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "string", "pattern": "\\S"})
+}
+fn deserialize_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let value = bool::deserialize(d)?;
+    if value {
+        Ok(true)
+    } else {
+        Err(serde::de::Error::custom("unknown_peer must be true"))
+    }
+}
+#[cfg(feature = "schema")]
+fn true_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"const": true})
+}
+
+/// Declared fixed-level spi input facts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetFixedSpiInputs"))]
+pub struct FixedSpiInputs {
     /// Declared basis.
     pub basis: String,
     /// Declared level.
@@ -1818,6 +1865,23 @@ pub type SerialEndpointInputs = (u64, u64, Vec<u64>, bool, Vec<Vec<u64>>);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_spi_peer_requires_an_exclusive_declaration() {
+        use serde_json::{from_value, json, to_value};
+
+        let unknown = json!({"unknown_peer": true, "basis": "Controller wiring only"});
+        let peer: SpiInputs = from_value(unknown.clone()).unwrap();
+        assert!(matches!(peer, SpiInputs::Unknown(_)));
+        assert_eq!(to_value(peer).unwrap(), unknown);
+        for invalid in [
+            json!({"unknown_peer": false, "basis": "Controller wiring only"}),
+            json!({"unknown_peer": true, "basis": "  "}),
+            json!({"unknown_peer": true, "basis": "Controller wiring only", "level": "low"}),
+        ] {
+            assert!(from_value::<SpiInputs>(invalid).is_err());
+        }
+    }
 
     #[test]
     fn sensor_frame_timing_refuses_no_basis_and_no_clock() {

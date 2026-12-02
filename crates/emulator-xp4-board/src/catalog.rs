@@ -379,9 +379,14 @@ impl Catalog {
             );
         }
         let mut plain = Vec::new();
+        let mut unknown = Vec::new();
         for (port, block) in &spi {
             let pin = &inputs[port.as_str()];
-            let high = pin["level"] == "high";
+            if crate::spi_selection::unknown_spi_input(pin)? {
+                unknown.push(block.base());
+                continue;
+            }
+            let high = crate::spi_selection::fixed_spi_level(pin)?;
             if let Some(power) = pin.get("power_registers") {
                 let cs = &power["chip_select"];
                 out.insert(
@@ -429,6 +434,9 @@ impl Catalog {
             }
         }
         out.insert("spi_inputs".into(), json!(plain));
+        if !unknown.is_empty() {
+            out.insert("unknown_spi_inputs".into(), json!(unknown));
+        }
         let mut hosts = Vec::new();
         for card in board["sd_cards"].as_array().into_iter().flatten() {
             let base = card["host_base"]
@@ -1262,6 +1270,45 @@ mod tests {
         }
         assert!(configurations.iter().any(|(id, _)| *id == "xt4-212"));
         configurations
+    }
+
+    #[test]
+    fn selected_unknown_spi_keeps_other_bundled_xt3_inputs() {
+        let mut resolved = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let before = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+        let mut inputs = resolved.hardware_inputs().unwrap().clone();
+        let ports = inputs.spi_inputs.as_mut().unwrap();
+        assert!(ports.contains_key("3"));
+        ports.insert(
+            "3".into(),
+            serde_json::from_value(json!({
+                "basis": "Synthetic unknown input for a catalog projection test",
+                "unknown_peer": true
+            }))
+            .unwrap(),
+        );
+        if let Some(preset) = resolved.configuration.preset.as_mut()
+            && preset.power_on_inputs.is_some()
+        {
+            preset.power_on_inputs = Some(inputs);
+        } else {
+            resolved
+                .reference
+                .body
+                .hardware
+                .as_mut()
+                .unwrap()
+                .reset_inputs = Some(inputs);
+        }
+        let after = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+        let address = 0xfff3_5000u64;
+        assert_eq!(after["unknown_spi_inputs"], json!([address]));
+        let mut expected = before["spi_inputs"].as_array().unwrap().clone();
+        assert!(expected.iter().any(|entry| entry[0] == address));
+        expected.retain(|entry| entry[0] != address);
+        assert_eq!(after["spi_inputs"], json!(expected));
+        assert_eq!(after["power_spi"], before["power_spi"]);
+        assert!(before.get("unknown_spi_inputs").is_none());
     }
 
     #[test]
