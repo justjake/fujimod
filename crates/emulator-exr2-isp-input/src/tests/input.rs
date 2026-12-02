@@ -790,16 +790,32 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
     assert_eq!(h.irqs, [(1, 41)]);
     advance(&mut d, &mut h, 13);
     assert_eq!(h.irqs.iter().filter(|&&irq| irq == (1, 41)).count(), 2);
-    // X-E2S card 63: a comparator started before the joining selection fires
-    // at its point after it, within the running frame.
+    // X-E2S cards 49 and 63-67: comparator 1, started before the joining
+    // selection, fires at its point in the running frame, counted from that
+    // frame's start. Card 64 had it fired, at line 400 (9.85 ms),
+    // 10.12 ms after the frame's start, 8.80 ms after the selection.
+    let (mut d, mut h, _, _) = input(vec![0x2c]);
+    write(&mut d, &mut h, 0xfff10388, 0);
+    // Clock 17 is 6 ticks: tick 9 in the frame begun at tick 3.
+    write(&mut d, &mut h, 0xfff100c8, 17 << 16);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
+    advance(&mut d, &mut h, 7);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    advance(&mut d, &mut h, 8);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    advance(&mut d, &mut h, 9);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
+    // A point the joined frame has passed fires in the next one.
     let (mut d, mut h, _, _) = input(vec![0x2c]);
     write(&mut d, &mut h, 0xfff10388, 0);
     write(&mut d, &mut h, 0xfff100c8, 0);
     write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
-    advance(&mut d, &mut h, 5);
-    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
-    write(&mut d, &mut h, 0xfff1038c, 0x10003);
     advance(&mut d, &mut h, 7);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    advance(&mut d, &mut h, 12);
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x1_0003);
+    advance(&mut d, &mut h, 13);
+    advance(&mut d, &mut h, 14);
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
     // X-E2S card 64: a selection without bit 16 (0x1) starts no frame.
     let (mut d, mut h, _, _) = input(vec![0x2c]);
