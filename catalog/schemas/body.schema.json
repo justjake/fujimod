@@ -14569,6 +14569,58 @@
       ],
       "type": "object"
     },
+    "ResetFixedSpiInputs": {
+      "additionalProperties": false,
+      "description": "Declared fixed-level spi input facts.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "level": {
+          "description": "Declared level.",
+          "type": "string"
+        },
+        "power_checksum_registers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPowerChecksumRegisters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared power checksum registers."
+        },
+        "power_registers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPowerRegisters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared power registers."
+        },
+        "stabilizer_link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetStabilizerLink"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared in-body stabilizer controller on this port."
+        }
+      },
+      "required": [
+        "basis",
+        "level"
+      ],
+      "type": "object"
+    },
     "ResetFlashApertureContents": {
       "additionalProperties": false,
       "description": "Contents behind a memory-mapped flash read aperture.",
@@ -16622,56 +16674,15 @@
       "type": "object"
     },
     "ResetSpiInputs": {
-      "additionalProperties": false,
-      "description": "Declared spi inputs facts.",
-      "properties": {
-        "basis": {
-          "description": "Declared basis.",
-          "type": "string"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ResetFixedSpiInputs"
         },
-        "level": {
-          "description": "Declared level.",
-          "type": "string"
-        },
-        "power_checksum_registers": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetPowerChecksumRegisters"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared power checksum registers."
-        },
-        "power_registers": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetPowerRegisters"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared power registers."
-        },
-        "stabilizer_link": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetStabilizerLink"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Declared in-body stabilizer controller on this port."
+        {
+          "$ref": "#/$defs/UnknownSpiInput"
         }
-      },
-      "required": [
-        "basis",
-        "level"
       ],
-      "type": "object"
+      "description": "A fixed/protocol SPI input or an explicitly unknown peer."
     },
     "ResetStabilizerLink": {
       "additionalProperties": false,
@@ -20273,6 +20284,24 @@
           "type": "string"
         }
       ]
+    },
+    "UnknownSpiInput": {
+      "additionalProperties": false,
+      "description": "Explicit peer that must refuse unmodeled traffic, without an assumed level.",
+      "properties": {
+        "basis": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "unknown_peer": {
+          "const": true
+        }
+      },
+      "required": [
+        "basis",
+        "unknown_peer"
+      ],
+      "type": "object"
     },
     "VideoEncoderBackend": {
       "description": "Explicit H.264 compression implementation, selected before construction.",

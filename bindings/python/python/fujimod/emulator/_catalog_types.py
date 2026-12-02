@@ -5825,6 +5825,14 @@ class ResetExternalInputs(TypedDict, total=False):
     gpio: Required[list[ResetPadLevel]]
 
 
+class ResetFixedSpiInputs(TypedDict, total=False):
+    basis: Required[str]
+    level: Required[str]
+    power_checksum_registers: NotRequired[ResetPowerChecksumRegisters | None]
+    power_registers: NotRequired[ResetPowerRegisters | None]
+    stabilizer_link: NotRequired[ResetStabilizerLink | None]
+
+
 class ResetFlashApertureContents(TypedDict, total=False):
     basis: Required[str]
     contents: Required[str]
@@ -6162,12 +6170,7 @@ class ResetShutterInput(TypedDict, total=False):
     step_ticks: Required[int]
 
 
-class ResetSpiInputs(TypedDict, total=False):
-    basis: Required[str]
-    level: Required[str]
-    power_checksum_registers: NotRequired[ResetPowerChecksumRegisters | None]
-    power_registers: NotRequired[ResetPowerRegisters | None]
-    stabilizer_link: NotRequired[ResetStabilizerLink | None]
+type ResetSpiInputs = ResetFixedSpiInputs | UnknownSpiInput
 
 
 class ResetStabilizerLink(TypedDict, total=False):
@@ -7941,6 +7944,11 @@ UiSettingNames = TypedDict(
     },
     total=False,
 )
+
+
+class UnknownSpiInput(TypedDict, total=False):
+    basis: Required[str]
+    unknown_peer: Required[Literal[True]]
 
 
 class UpdateRange(TypedDict, total=False):

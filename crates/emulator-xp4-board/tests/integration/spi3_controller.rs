@@ -79,3 +79,23 @@ fn undeclared_spi3_stays_a_strict_refusal() {
     assert!(session.run(0, 1).is_err());
     assert!(session.failure().is_some());
 }
+
+#[test]
+fn explicit_unknown_peer_keeps_its_controller_and_has_one_owner() {
+    let mut definition = input(false);
+    definition.as_object_mut().unwrap().remove("spi_inputs");
+    definition["unknown_spi_inputs"] = json!([SPI3]);
+    let session = board(definition.clone()).unwrap();
+    assert_eq!(rw(&session, SPI3), 0);
+    ww(&session, SPI3, 7);
+    assert_eq!(rw(&session, SPI3), 7);
+    ww(&session, SPI3 + 0x10, 2);
+    ww(&session, SPI3 + 4, 0x0b);
+    ww(&session, SPI3 + 8, 0x5a);
+    session.run_board(64, 1).unwrap();
+    assert_eq!(rw(&session, SPI3 + 8), 0x5a);
+    assert!(session.failure().is_none());
+
+    definition["spi_inputs"] = json!([[SPI3, false]]);
+    assert!(board(definition).is_err());
+}
