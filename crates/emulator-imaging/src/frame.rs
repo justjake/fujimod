@@ -1,9 +1,11 @@
 //! Declared fixed-luma Y0,Y1,Cb,Cr input at programmed imaging DMA outputs.
 //! This source is a scenario input, not sensor/ISP or coefficient fidelity.
 //!
-//! Host scene. The `XT5_SCENE` environment variable replaces the flat source with a host
-//! picture, for live view ([`paint_scene`], MOVDC) and for still captures ([`host_still_422`],
-//! the XP5 JPEG encoder shortcut):
+//! Host scene. A board's picture ([`HostScene`], chosen when the board is created and
+//! replaceable while it runs) replaces the flat source, for live view ([`paint_scene`], MOVDC)
+//! and for still captures ([`host_still_422`], the XP5 JPEG encoder shortcut). A host names it
+//! as a [`ScenePicture`]; the `XT5_SCENE` environment variable names the default picture of a
+//! board whose host names none, in the same forms:
 //!
 //! - `bars`: colour bars with a moving marker.
 //! - `PATH.bmp`: an uncompressed 24- or 32-bit BMP.
@@ -15,9 +17,10 @@
 //!
 //! Live scenes ([`live`]) are sampled at the moment of use: every live-view frame and every
 //! JPEG encode takes the newest frame the reader thread has completed, scaled bilinearly to the
-//! programmed size. The scene is a host input outside the run definition, the checkpoint and
-//! the wiring hash.
-use fujimod_emulator_devices::Cx;
+//! programmed size. The picture is a host input outside the checkpoint and the wiring hash.
+use fujimod_emulator_devices::{Cx, HostSceneSlot};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 
 pub mod live;
 
@@ -169,8 +172,9 @@ fn defocused(
     live: Option<&live::RgbFrame>,
     blur: f64,
 ) -> Option<std::sync::Arc<live::RgbFrame>> {
-    use std::sync::{Arc, Mutex};
-    static KEPT: Mutex<Option<((usize, usize, usize), Arc<live::RgbFrame>)>> = Mutex::new(None);
+    use std::sync::Mutex;
+    static KEPT: Mutex<Option<((usize, usize, usize, usize), Arc<live::RgbFrame>)>> =
+        Mutex::new(None);
     // A static scene is identified by its storage; a live frame is never kept.
     let identity = match (scene, live) {
         (_, Some(_)) => None,
@@ -189,7 +193,9 @@ fn defocused(
         // `blur_rgb` leaves such a raster unchanged.
         return None;
     }
-    let key = identity.map(|(storage, w)| (storage, w, diameter));
+    // A changed picture can reuse a freed picture's storage: the change count tells them apart.
+    let generation = SCENE_GENERATION.load(Ordering::Relaxed) as usize;
+    let key = identity.map(|(storage, w)| (storage, w, diameter, generation));
     if let Some(key) = key
         && let Some((kept, frame)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && *kept == key
@@ -206,7 +212,11 @@ fn defocused(
 }
 
 fn bmp(name: &str) -> Option<Scene> {
-    let b = std::fs::read(name).ok()?;
+    bmp_bytes(&std::fs::read(name).ok()?)
+}
+
+/// An uncompressed 24- or 32-bit BMP file's bytes as a picture scene.
+pub fn bmp_bytes(b: &[u8]) -> Option<Scene> {
     if b.len() < 54 || &b[..2] != b"BM" {
         return None;
     }
@@ -241,57 +251,185 @@ fn bmp(name: &str) -> Option<Scene> {
     })
 }
 
-/// The scene selected by the `XT5_SCENE` environment variable: `bars` for colour bars, the
-/// path of an uncompressed 24- or 32-bit BMP, or a live `video:` or `fifo:` source (see the
-/// module documentation). `None` when the variable is unset or the BMP is unreadable; a live
-/// source that cannot start falls back to colour bars.
+/// What a board's camera sees, as a host names it: the [`ScenePicture`] forms are the
+/// `XT5_SCENE` forms (see the module documentation), plus BMP bytes and the flat stand-in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScenePicture {
+    /// No picture: the imaging models paint their declared flat source.
+    Flat,
+    /// Colour bars with a moving marker.
+    Bars,
+    /// An uncompressed 24- or 32-bit BMP file.
+    Bmp(std::path::PathBuf),
+    /// The bytes of an uncompressed 24- or 32-bit BMP.
+    BmpBytes(Vec<u8>),
+    /// A live source: `video:…` or `fifo:…`, as `XT5_SCENE` names one.
+    Live(String),
+}
+
+impl ScenePicture {
+    /// The picture a spec names: `none` (or empty) for [`ScenePicture::Flat`], `bars`,
+    /// `video:…` or `fifo:…`, and otherwise the path of a BMP file. These are the
+    /// `XT5_SCENE` forms.
+    pub fn parse(spec: &str) -> Self {
+        match spec {
+            "" | "none" => Self::Flat,
+            "bars" => Self::Bars,
+            live if live.starts_with("video:") || live.starts_with("fifo:") => {
+                Self::Live(live.to_owned())
+            }
+            path => Self::Bmp(path.into()),
+        }
+    }
+
+    /// The scene this picture shows, or `None` for the flat stand-in. A BMP that cannot be
+    /// read is refused; a live source that cannot start shows colour bars, as `XT5_SCENE`
+    /// does. `label` names the picture in the diagnostics.
+    pub fn scene(&self, label: &str) -> Result<Option<Scene>, String> {
+        Ok(match self {
+            Self::Flat => None,
+            Self::Bars => {
+                eprintln!("{label}: colour bars");
+                Some(Scene::Bars)
+            }
+            Self::Bmp(path) => {
+                let scene = bmp(&path.to_string_lossy()).ok_or_else(|| {
+                    format!(
+                        "{label}: {} is not a readable uncompressed 24/32-bit BMP",
+                        path.display()
+                    )
+                })?;
+                if let Scene::Picture { width, height, .. } = &scene {
+                    eprintln!("{label}: {} {width}x{height}", path.display());
+                }
+                Some(scene)
+            }
+            Self::BmpBytes(bytes) => Some(
+                bmp_bytes(bytes)
+                    .ok_or_else(|| format!("{label}: not an uncompressed 24/32-bit BMP"))?,
+            ),
+            Self::Live(name) => Some(live_scene(name, label)),
+        })
+    }
+}
+
+/// A live `video:` or `fifo:` source, or colour bars when it cannot start.
+fn live_scene(name: &str, label: &str) -> Scene {
+    let spec = match name.strip_prefix("video:") {
+        Some(rest) => live::parse_video(rest),
+        None => live::parse_fifo(name.strip_prefix("fifo:").unwrap_or(name)),
+    };
+    let started = spec.and_then(|spec| {
+        let feed = live::LiveFeed::start(&spec, name)?;
+        eprintln!(
+            "{label}: {name}: live {}x{} at {} fps; colour bars until the first frame",
+            spec.width, spec.height, spec.fps
+        );
+        Ok(feed)
+    });
+    match started {
+        Ok(feed) => Scene::Live(feed),
+        Err(error) => {
+            eprintln!("{label}: {name}: {error}; using colour bars");
+            Scene::Bars
+        }
+    }
+}
+
+/// The scene the `XT5_SCENE` environment variable selects: `bars` for colour bars, the path
+/// of an uncompressed 24- or 32-bit BMP, or a live `video:` or `fifo:` source (see the module
+/// documentation). `None` when the variable is unset or the BMP is unreadable; a live source
+/// that cannot start falls back to colour bars.
 ///
-/// The variable is read once per process. It is a host input outside the run definition and the
-/// checkpoint: a snapshot loads with or without it, and the pictures differ accordingly.
-pub fn host_scene() -> Option<&'static Scene> {
-    use std::sync::OnceLock;
-    static SCENE: OnceLock<Option<Scene>> = OnceLock::new();
+/// The variable is read once per process. It is the default picture of every board whose host
+/// names none ([`HostScene`]), so one process's boards share this one scene.
+pub fn env_scene() -> Option<Arc<Scene>> {
+    static SCENE: OnceLock<Option<Arc<Scene>>> = OnceLock::new();
     SCENE
         .get_or_init(|| {
             let name = std::env::var("XT5_SCENE").ok().filter(|name| !name.is_empty())?;
-            if name == "bars" {
-                eprintln!("XT5_SCENE: colour bars");
-                return Some(Scene::Bars);
-            }
-            let live = if let Some(rest) = name.strip_prefix("video:") {
-                Some(live::parse_video(rest))
-            } else {
-                name.strip_prefix("fifo:").map(live::parse_fifo)
-            };
-            if let Some(spec) = live {
-                let started = spec.and_then(|spec| {
-                    let feed = live::LiveFeed::start(&spec, &name)?;
-                    eprintln!(
-                        "XT5_SCENE: {name}: live {}x{} at {} fps; colour bars until the first frame",
-                        spec.width, spec.height, spec.fps
-                    );
-                    Ok(feed)
-                });
-                return Some(match started {
-                    Ok(feed) => Scene::Live(feed),
-                    Err(error) => {
-                        eprintln!("XT5_SCENE: {name}: {error}; using colour bars");
-                        Scene::Bars
+            match ScenePicture::parse(&name) {
+                ScenePicture::Flat => None,
+                ScenePicture::Bmp(path) => {
+                    let scene = bmp(&name);
+                    match &scene {
+                        Some(Scene::Picture { width, height, .. }) => {
+                            eprintln!("XT5_SCENE: {name} {width}x{height}")
+                        }
+                        _ => eprintln!(
+                            "XT5_SCENE: {} is not a readable uncompressed 24/32-bit BMP; using the flat source",
+                            path.display()
+                        ),
                     }
-                });
-            }
-            let scene = bmp(&name);
-            match &scene {
-                Some(Scene::Picture { width, height, .. }) => {
-                    eprintln!("XT5_SCENE: {name} {width}x{height}")
+                    scene
                 }
-                _ => eprintln!(
-                    "XT5_SCENE: {name} is not a readable uncompressed 24/32-bit BMP; using the flat source"
-                ),
+                picture => picture.scene("XT5_SCENE").ok().flatten(),
             }
-            scene
+            .map(Arc::new)
         })
-        .as_ref()
+        .clone()
+}
+
+/// A board's host scene: the picture its imaging models present, chosen when the board is
+/// created and replaceable while it runs. The board's runtime hands every model the same
+/// handle ([`fujimod_emulator_devices::Host::host_scene`]); [`HostScene::set`] changes what
+/// the next frame, statistics sample or encode reads. The picture is a host input: it is not
+/// part of the board's checkpoint, so a snapshot restores into a board showing any picture.
+#[derive(Clone, Default)]
+pub struct HostScene(Arc<RwLock<Option<Arc<Scene>>>>);
+
+impl HostScene {
+    /// A handle showing `scene` (`None`: the flat stand-in).
+    pub fn new(scene: Option<Scene>) -> Self {
+        Self(Arc::new(RwLock::new(scene.map(Arc::new))))
+    }
+
+    /// A handle showing what `XT5_SCENE` selects, the process default.
+    pub fn from_env() -> Self {
+        Self(Arc::new(RwLock::new(env_scene())))
+    }
+
+    /// The picture shown now.
+    pub fn current(&self) -> Option<Arc<Scene>> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Show `scene` from the next read on (`None`: the flat stand-in).
+    pub fn set(&self, scene: Option<Scene>) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = scene.map(Arc::new);
+        SCENE_GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// This handle as its board's runtime keeps it.
+    pub fn slot(&self) -> HostSceneSlot {
+        Arc::new(self.clone())
+    }
+
+    /// The handle a runtime keeps, if it is one.
+    pub fn from_slot(slot: &HostSceneSlot) -> Option<&Self> {
+        slot.downcast_ref::<Self>()
+    }
+}
+
+/// Counts picture changes, so renders kept for a picture are never reused for its successor.
+static SCENE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// A key that changes whenever the picture `scene` names may have: its identity and the
+/// count of picture changes. Models that keep a render of the scene compare it.
+pub fn scene_key(scene: Option<&Arc<Scene>>) -> (usize, u64) {
+    (
+        scene.map_or(0, |scene| Arc::as_ptr(scene) as usize),
+        SCENE_GENERATION.load(Ordering::Relaxed),
+    )
+}
+
+/// The picture a device's board shows: the board's [`HostScene`], or the process default
+/// ([`env_scene`]) on a runtime that keeps none.
+pub fn scene_of(cx: &Cx<'_>) -> Option<Arc<Scene>> {
+    match cx.host_scene() {
+        Some(slot) => HostScene::from_slot(&slot).map_or_else(env_scene, HostScene::current),
+        None => env_scene(),
+    }
 }
 
 /// Bar colours (R, G, B) left to right.
@@ -527,11 +665,11 @@ fn render_rgb_lines_from(
     Ok(())
 }
 
-/// The scene of the still data path (sensor RAW of a still capture): the `XT5_SCENE` scene,
-/// or colour bars when none is set.
-pub fn still_scene() -> &'static Scene {
-    static BARS_SCENE: Scene = Scene::Bars;
-    host_scene().unwrap_or(&BARS_SCENE)
+/// The scene of the still data path (sensor RAW of a still capture): the board's picture
+/// ([`scene_of`]), or colour bars when it shows none.
+pub fn still_scene(cx: &Cx<'_>) -> Arc<Scene> {
+    static BARS_SCENE: OnceLock<Arc<Scene>> = OnceLock::new();
+    scene_of(cx).unwrap_or_else(|| BARS_SCENE.get_or_init(|| Arc::new(Scene::Bars)).clone())
 }
 
 /// Whether the `XT5_STILL_PATH` environment variable selects the modelled still data path
@@ -626,22 +764,27 @@ pub fn render_422(scene: &Scene, width: usize, height: usize) -> Option<Vec<u8>>
     Some(out)
 }
 
-/// The `XT5_SCENE` scene ([`host_scene`]) as a still picture of `width` x `height`, packed
-/// 4:2:2; `None` when no scene is set or the size is odd or empty. A live scene gives the
+/// The board's picture ([`scene_of`]) as a still picture of `width` x `height`, packed 4:2:2;
+/// `None` when the board shows none or the size is odd or empty. A live scene gives the
 /// newest frame at the moment of the call, so each JPEG encode is a snapshot of the feed.
 ///
 /// With `XT5_STILL_PATH=real` ([`still_path_real`]) it gives `None` for every run, so the main,
 /// preview and thumbnail encodes read what the modelled develop chain wrote.
-pub fn host_still_422(width: usize, height: usize) -> Option<Vec<u8>> {
-    host_still_422_with(still_path_real(), width, height)
+pub fn host_still_422(cx: &Cx<'_>, width: usize, height: usize) -> Option<Vec<u8>> {
+    host_still_422_with(still_path_real(), scene_of(cx).as_deref(), width, height)
 }
 
-/// [`host_still_422`] with the still path choice given: `real` gives `None`.
-fn host_still_422_with(real: bool, width: usize, height: usize) -> Option<Vec<u8>> {
+/// [`host_still_422`] with the still path choice and the picture given: `real` gives `None`.
+fn host_still_422_with(
+    real: bool,
+    scene: Option<&Scene>,
+    width: usize,
+    height: usize,
+) -> Option<Vec<u8>> {
     if real {
         return None;
     }
-    render_422(host_scene()?, width, height)
+    render_422(scene?, width, height)
 }
 
 /// Memory layout of a YCbCr DMA output picture.
@@ -808,12 +951,12 @@ pub fn paint_layout(
     Ok(())
 }
 
-/// Host-supplied virtual scene for a YCbCr output, selected by the `XT5_SCENE` environment
-/// variable ([`host_scene`]). Colour bars carry a marker that moves with `frame`; a BMP is scaled
+/// Host-supplied virtual scene for a YCbCr output: the board's picture ([`scene_of`]). Colour bars carry a marker that moves with `frame`; a BMP is scaled
 /// (nearest neighbour) to the output; a live scene's newest frame is scaled bilinearly. A packed
 /// 4:2:2 output matches [`paint`]: Y0,Y1,Cb,Cr per pixel pair. A two-plane 4:2:0 output gets
 /// the same picture as a Y plane and a Cb,Cr plane ([`YuvLayout::TwoPlane420`]).
-/// Returns `false` when no scene is set, so the caller paints its declared flat source.
+/// Returns `false` when the board shows no picture, so the caller paints its declared flat
+/// source.
 pub fn paint_scene(
     cx: &mut Cx<'_>,
     address: u64,
@@ -840,9 +983,10 @@ pub fn paint_scene_exposed(
     frame: u64,
     exposure: f64,
 ) -> Result<bool, String> {
-    let Some(scene) = host_scene() else {
+    let Some(scene) = scene_of(cx) else {
         return Ok(false);
     };
+    let scene = &*scene;
     check_geometry(address, width, height, stride, layout)?;
     // Live view follows the focus motor: every frame takes the lens position of its time.
     crate::focus::sample(cx.now());
@@ -1154,11 +1298,13 @@ mod tests {
     /// 640x480 preview, 160x120 thumbnail); without it the host scene, if any, is rendered.
     #[test]
     fn the_real_still_path_supplies_no_encode_and_the_shortcut_renders_the_scene() {
+        let bars = Scene::Bars;
         for (width, height) in [(7728, 5152), (640, 480), (160, 120)] {
-            assert_eq!(host_still_422_with(true, width, height), None);
+            assert_eq!(host_still_422_with(true, Some(&bars), width, height), None);
+            assert_eq!(host_still_422_with(false, None, width, height), None);
             assert_eq!(
-                host_still_422_with(false, width, height),
-                host_scene().and_then(|scene| render_422(scene, width, height))
+                host_still_422_with(false, Some(&bars), width, height),
+                render_422(&bars, width, height)
             );
         }
     }
@@ -1220,5 +1366,179 @@ mod tests {
         };
         let reduced = defocused(&wide, None, 0.01).unwrap();
         assert_eq!((reduced.width, reduced.height), (DEFOCUS_WIDTH, 1));
+    }
+
+    /// A test board: a recording host that keeps a host scene, as a board runtime does.
+    struct Board {
+        host: fujimod_emulator_devices::test_host::recording::RecordingHost,
+        scene: Option<HostSceneSlot>,
+    }
+    impl fujimod_emulator_devices::Host for Board {
+        fn now(&self) -> u64 {
+            self.host.now()
+        }
+        fn schedule(&mut self, device: usize, at: u64, token: u64) {
+            self.host.schedule(device, at, token)
+        }
+        fn set_irq(&mut self, line: u32, level: bool) {
+            self.host.set_irq(line, level)
+        }
+        fn raise_irq(&mut self, cpu: usize, line: u32) -> Result<(), String> {
+            self.host.raise_irq(cpu, line)
+        }
+        fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
+            self.host.ram_read(address, out)
+        }
+        fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
+            self.host.ram_write(address, bytes)
+        }
+        fn record(&mut self, record: fujimod_emulator_devices::Record) {
+            self.host.record(record)
+        }
+        fn host_scene(&self) -> Option<HostSceneSlot> {
+            self.scene.clone()
+        }
+    }
+    fn board(scene: Option<&HostScene>) -> Board {
+        Board {
+            host: fujimod_emulator_devices::test_host::recording::RecordingHost {
+                ram: vec![0; 0x1000],
+                ..Default::default()
+            },
+            scene: scene.map(HostScene::slot),
+        }
+    }
+    /// An 8x8 24-bit BMP of one colour (R, G, B).
+    fn solid_bmp(rgb: [u8; 3]) -> Vec<u8> {
+        let (width, height) = (8u32, 8u32);
+        let pixels = width * height * 3;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"BM");
+        b.extend_from_slice(&(54 + pixels).to_le_bytes());
+        b.extend_from_slice(&[0; 4]);
+        b.extend_from_slice(&54u32.to_le_bytes());
+        b.extend_from_slice(&40u32.to_le_bytes());
+        b.extend_from_slice(&width.to_le_bytes());
+        b.extend_from_slice(&height.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&24u16.to_le_bytes());
+        b.extend_from_slice(&[0; 24]);
+        for _ in 0..width * height {
+            b.extend_from_slice(&[rgb[2], rgb[1], rgb[0]]);
+        }
+        b
+    }
+    /// What `paint_scene` writes on `board` for an 8x2 packed output at 0x100, or `None`
+    /// when the board shows no picture.
+    fn painted(board: &mut Board) -> Option<Vec<u8>> {
+        let mut cx = Cx::new(board, 0, 0, 0);
+        let painted = paint_scene(&mut cx, 0x100, 8, 2, 16, YuvLayout::Packed422, 0).unwrap();
+        drop(cx);
+        painted.then(|| board.host.ram[0x100..0x120].to_vec())
+    }
+
+    #[test]
+    fn scene_pictures_parse_the_xt5_scene_forms() {
+        assert_eq!(ScenePicture::parse("bars"), ScenePicture::Bars);
+        assert_eq!(ScenePicture::parse("none"), ScenePicture::Flat);
+        assert_eq!(ScenePicture::parse(""), ScenePicture::Flat);
+        assert_eq!(
+            ScenePicture::parse("video:lavfi:testsrc2@320x240"),
+            ScenePicture::Live("video:lavfi:testsrc2@320x240".into())
+        );
+        assert_eq!(
+            ScenePicture::parse("fifo:/tmp/f@8x8"),
+            ScenePicture::Live("fifo:/tmp/f@8x8".into())
+        );
+        assert_eq!(
+            ScenePicture::parse("scenes/card.bmp"),
+            ScenePicture::Bmp("scenes/card.bmp".into())
+        );
+        assert!(ScenePicture::Flat.scene("test").unwrap().is_none());
+        assert!(
+            ScenePicture::Bmp("/nonexistent/scene.bmp".into())
+                .scene("test")
+                .is_err()
+        );
+        assert!(ScenePicture::BmpBytes(vec![1, 2, 3]).scene("test").is_err());
+        let Some(Scene::Picture { width, height, rgb }) =
+            ScenePicture::BmpBytes(solid_bmp([10, 20, 30]))
+                .scene("test")
+                .unwrap()
+        else {
+            panic!("a picture")
+        };
+        assert_eq!((width, height, &rgb[..3]), (8, 8, &[10, 20, 30][..]));
+    }
+
+    /// Two boards in one process show their own pictures, each set when the board was made
+    /// and changed while it runs, and neither change reaches the other board.
+    #[test]
+    fn each_board_shows_its_own_picture_and_changes_it() {
+        let bars = HostScene::new(Some(Scene::Bars));
+        let flat = HostScene::new(None);
+        let (mut a, mut b) = (board(Some(&bars)), board(Some(&flat)));
+        let bars_rows = painted(&mut a).expect("board a shows colour bars");
+        assert_ne!(bars_rows, vec![0; 0x20]);
+        assert_eq!(painted(&mut b), None);
+        // Board b changes to a red picture; board a still shows bars.
+        let key = scene_key(flat.current().as_ref());
+        flat.set(
+            ScenePicture::BmpBytes(solid_bmp([255, 0, 0]))
+                .scene("test")
+                .unwrap(),
+        );
+        assert_ne!(scene_key(flat.current().as_ref()), key);
+        let red_rows = painted(&mut b).expect("board b shows its picture");
+        assert_ne!(red_rows, bars_rows);
+        assert_eq!(painted(&mut a).as_ref(), Some(&bars_rows));
+        // Board a changes to the flat stand-in.
+        bars.set(None);
+        assert_eq!(painted(&mut a), None);
+        assert_eq!(painted(&mut b).as_ref(), Some(&red_rows));
+    }
+
+    /// A runtime that keeps no host scene shows the process default, `XT5_SCENE`; so does a
+    /// board given a handle made from it.
+    #[test]
+    fn a_runtime_without_a_host_scene_shows_the_process_default() {
+        let same = |a: Option<Arc<Scene>>, b: Option<Arc<Scene>>| match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(&a, &b),
+            _ => false,
+        };
+        let mut plain = board(None);
+        assert!(same(scene_of(&Cx::new(&mut plain, 0, 0, 0)), env_scene()));
+        let mut defaulted = board(Some(&HostScene::from_env()));
+        assert!(same(
+            scene_of(&Cx::new(&mut defaulted, 0, 0, 0)),
+            env_scene()
+        ));
+    }
+
+    /// The still data path (the XP4 still read-out, the XP5 still channel) and the XP5 JPEG
+    /// shortcut take the board's picture; a board showing none gets colour bars for the
+    /// still read-out and no JPEG picture.
+    #[test]
+    fn the_still_paths_take_the_boards_picture() {
+        let red = HostScene::new(
+            ScenePicture::BmpBytes(solid_bmp([255, 0, 0]))
+                .scene("test")
+                .unwrap(),
+        );
+        let mut shown = board(Some(&red));
+        let cx = Cx::new(&mut shown, 0, 0, 0);
+        assert!(Arc::ptr_eq(&still_scene(&cx), &red.current().unwrap()));
+        assert_eq!(
+            host_still_422_with(false, scene_of(&cx).as_deref(), 16, 8),
+            render_422(&red.current().unwrap(), 16, 8)
+        );
+        let mut none = board(Some(&HostScene::new(None)));
+        let cx = Cx::new(&mut none, 0, 0, 0);
+        assert!(matches!(*still_scene(&cx), Scene::Bars));
+        assert_eq!(
+            host_still_422_with(false, scene_of(&cx).as_deref(), 16, 8),
+            None
+        );
     }
 }

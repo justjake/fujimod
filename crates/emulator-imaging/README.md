@@ -3,13 +3,28 @@
 The image layer: scene frames, optics, exposure, radiometry, analysis, film and
 the EXR II ISP interface.
 
-## Host scene for the XP5 (X-T5) emulator: `XT5_SCENE`
+## Host scene: the camera's picture
 
-The XP5 board does not model the sensor readout or the develop blocks. The
-`XT5_SCENE` environment variable puts a host picture into the live-view output
-(MOVDC) and into every JPEG encode, so live view and still captures show it.
-It is a host input: it is not part of the run definition, checkpoints or the
-wiring hash, and a snapshot loads with or without it.
+The XP5 board does not model the sensor readout or the develop blocks. A host
+picture goes into the live-view output (MOVDC) and into every JPEG encode, so
+live view and still captures show it; the XP4 still read-out and the sensor
+statistics see it too. Each board has its own picture (`frame::HostScene`):
+
+- **At creation:** the camera description's `picture` field names it, in the
+  forms below (`none` for the flat stand-in), like the description's other
+  options. Every front door that opens a camera from a description takes it:
+  `--camera`, the MCP server and Python's `Board.open_camera`.
+- **While the camera runs:** `Session::set_scene_picture` (Python:
+  `Board.set_scene_picture(picture)` or `Board.set_scene_picture(bmp=bytes)`)
+  changes it from the next frame, statistics sample or encode on.
+- **Default:** a camera whose description names no picture shows what the
+  `XT5_SCENE` environment variable names, read once per process, or the flat
+  stand-in when it is unset.
+
+The picture is a host input: it is not part of checkpoints or the wiring hash,
+and a snapshot loads into a camera showing any picture. A picture the
+description names is part of the boot cache's key; the `XT5_SCENE` default is
+not.
 
 | Value                           | Scene                                                                                                      |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------- |

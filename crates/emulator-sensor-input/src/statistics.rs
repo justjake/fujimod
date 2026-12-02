@@ -2,7 +2,7 @@
 //! Unmapped statistic fields remain explore accesses; see ae-pipeline.md.
 //!
 //! With a sensor exposure ([`Statistics::with_sensor_scene`]) each completion measures the
-//! host scene the sensor sees (`XT5_SCENE`, or an 18% grey card when none is set) through the
+//! host scene the sensor sees (the board's picture, or an 18% grey card when it shows none) through the
 //! X-T5 sensor response at the exposure read at that completion
 //! ([`fujimod_emulator_imaging::xtrans::Response::xt5`]): colour gains, the 1024 pedestal and
 //! clipping at 16383, so the firmware's AE and AWB see their own programming. A run-definition
@@ -158,9 +158,17 @@ fn host_number(name: &str, default: f64) -> f64 {
 impl FocusFrame {
     /// The frame at board time `now` and relative exposure `exposure`. One frame serves the
     /// three outputs of the same completion, so the newest frame is kept.
-    pub fn at(now: u64, exposure: f64, window: Option<FocusWindow>) -> Result<Self, String> {
+    ///
+    /// `scene` is the board's picture ([`fujimod_emulator_imaging::frame::scene_of`]).
+    pub fn at(
+        now: u64,
+        exposure: f64,
+        window: Option<FocusWindow>,
+        scene: Option<&std::sync::Arc<fujimod_emulator_imaging::frame::Scene>>,
+    ) -> Result<Self, String> {
         use fujimod_emulator_imaging::{focus, frame};
-        static KEPT: Mutex<Option<((u64, u64, Option<[u64; 6]>), FocusFrame)>> = Mutex::new(None);
+        type Key = (u64, u64, Option<[u64; 6]>, (usize, u64));
+        static KEPT: Mutex<Option<(Key, FocusFrame)>> = Mutex::new(None);
         let window_key = window.map(|w| {
             [
                 w.columns as u64,
@@ -171,14 +179,15 @@ impl FocusFrame {
                 w.height.to_bits(),
             ]
         });
-        let key = (now, exposure.to_bits(), window_key);
+        // Boards of one process can show different pictures at the same time.
+        let key = (now, exposure.to_bits(), window_key, frame::scene_key(scene));
         if let Some((kept_key, kept)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
             && *kept_key == key
         {
             return Ok(kept.clone());
         }
         let defocus = focus::sample(now).unwrap_or_default();
-        let made = match frame::host_scene() {
+        let made = match scene {
             None => Self::measure(&[], exposure, 0., window),
             Some(scene) => {
                 let mut rgb = Vec::with_capacity(FOCUS_WIDTH * FOCUS_LINES * 3);
@@ -503,11 +512,16 @@ impl Scene {
             ..Self::default()
         }
     }
-    /// [`Scene::sensor`] of the host scene (`XT5_SCENE`; an 18% grey card, sRGB 118, when none
-    /// is set) at `columns * 8` x `rows * 8` pixels, through `response`.
-    fn host(columns: usize, rows: usize, response: xtrans::Response) -> Result<Self, String> {
+    /// [`Scene::sensor`] of the board's picture `picture` (an 18% grey card, sRGB 118, when it
+    /// shows none) at `columns * 8` x `rows * 8` pixels, through `response`.
+    fn host(
+        columns: usize,
+        rows: usize,
+        response: xtrans::Response,
+        picture: Option<&fujimod_emulator_imaging::frame::Scene>,
+    ) -> Result<Self, String> {
         let (width, height) = (columns * 8, rows * 8);
-        let Some(scene) = fujimod_emulator_imaging::frame::host_scene() else {
+        let Some(scene) = picture else {
             return Ok(Self::sensor(
                 width,
                 height,
@@ -717,7 +731,13 @@ impl Statistics {
         let focus = |frame: &dyn Fn(FocusFrame) -> Vec<u8>, size: usize| match relative {
             // A declared (uniform) statistics scene has no contrast.
             None => Ok(vec![0; size]),
-            Some(relative) => FocusFrame::at(cx.now(), relative, window).map(frame),
+            Some(relative) => FocusFrame::at(
+                cx.now(),
+                relative,
+                window,
+                fujimod_emulator_imaging::frame::scene_of(cx).as_ref(),
+            )
+            .map(frame),
         };
         let mut bytes = match (planes, relative) {
             (Planes::FocusCells, _) => focus(&|f| f.cells, 0x2000)?,
@@ -729,7 +749,8 @@ impl Statistics {
                     || xtrans::Response::xt5(relative),
                     |levels| xtrans::Response::daylight(levels, relative),
                 );
-                let mut scene = Scene::host(columns, rows, response)?;
+                let picture = fujimod_emulator_imaging::frame::scene_of(cx);
+                let mut scene = Scene::host(columns, rows, response, picture.as_deref())?;
                 if let Some(samples) = self.cell_samples {
                     scene.ae_cell_area = match &self.still_cells {
                         Some((sensor, still)) if sensor.lock().unwrap().still_readout => *still,
@@ -1105,6 +1126,28 @@ mod tests {
         );
         let frame = FocusFrame::measure(&raster, 1., 0., Some(moved));
         assert!(frame.cells.iter().all(|v| *v == 0) && frame.filters.iter().all(|v| *v == 0));
+    }
+
+    /// Boards of one process can show different pictures at the same tick: the kept focus
+    /// frame of one board's picture is never another's.
+    #[test]
+    fn a_focus_frame_is_kept_for_its_own_picture() {
+        use fujimod_emulator_imaging::frame::Scene;
+        use std::sync::Arc;
+        let bars = Arc::new(Scene::Bars);
+        let grey = Arc::new(Scene::Picture {
+            width: 4,
+            height: 4,
+            rgb: vec![118; 4 * 4 * 3],
+        });
+        let at = |scene: Option<&Arc<Scene>>| {
+            let frame = FocusFrame::at(7, 1., None, scene).unwrap();
+            (frame.cells, frame.levels)
+        };
+        let shown = at(Some(&bars));
+        assert_ne!(at(Some(&grey)), shown);
+        assert_eq!(at(Some(&bars)), shown);
+        assert_ne!(at(None), shown);
     }
 
     #[test]

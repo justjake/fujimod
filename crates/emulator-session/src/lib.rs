@@ -50,7 +50,34 @@ pub struct Session {
         >,
     >,
 }
+/// The picture a host names for a camera ([`Session::set_scene_picture`]).
+pub use fujimod_emulator_imaging::frame::ScenePicture;
+
 impl Session {
+    /// The board's host scene: the picture its imaging models present. A board
+    /// without one is given one that shows the process default (`XT5_SCENE`),
+    /// so the picture it shows does not change.
+    pub fn host_scene(&mut self) -> fujimod_emulator_imaging::frame::HostScene {
+        use fujimod_emulator_imaging::frame::HostScene;
+        if let Some(slot) = self.board.host_scene()
+            && let Some(scene) = HostScene::from_slot(&slot)
+        {
+            return scene.clone();
+        }
+        let scene = HostScene::from_env();
+        self.board.install_host_scene(scene.slot());
+        scene
+    }
+    /// Show `picture` from the next frame, statistics sample or encode on. A BMP
+    /// that cannot be read is refused and the picture stays as it was.
+    pub fn set_scene_picture(
+        &mut self,
+        picture: &fujimod_emulator_imaging::frame::ScenePicture,
+    ) -> Result<(), String> {
+        let scene = picture.scene("scene picture")?;
+        self.host_scene().set(scene);
+        Ok(())
+    }
     pub fn logic_input(&mut self, name: &str, high: bool) -> Result<(), String> {
         let level = self.resources.logic_level(name)?;
         let users = self.resources.wire_users(name)?;

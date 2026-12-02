@@ -812,6 +812,11 @@ impl Proxy for Timeline {
 pub(super) trait Side: Proxy {
     fn host(&mut self) -> &mut dyn Host;
     fn compute_workers(&self) -> usize;
+    /// The board's host scene ([`Host::host_scene`]); a side that serves no
+    /// imaging model keeps none.
+    fn host_scene(&self) -> Option<fujimod_emulator_devices::HostSceneSlot> {
+        None
+    }
     fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String>;
     /// The guest clock the domain must reach before this service.
     fn board_clock(&self) -> fujimod_emulator_cpu::Clock;
@@ -837,6 +842,9 @@ impl Side for Services<'_> {
     }
     fn compute_workers(&self) -> usize {
         Host::compute_workers(self)
+    }
+    fn host_scene(&self) -> Option<fujimod_emulator_devices::HostSceneSlot> {
+        Host::host_scene(self)
     }
     fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
         Host::ram_read(self, address, out)
@@ -1472,6 +1480,10 @@ impl Host for DomainServices<'_, '_> {
 
     fn compute_workers(&self) -> usize {
         self.side.compute_workers()
+    }
+
+    fn host_scene(&self) -> Option<fujimod_emulator_devices::HostSceneSlot> {
+        self.side.host_scene()
     }
 
     fn schedule(&mut self, device: usize, at: u64, token: u64) {

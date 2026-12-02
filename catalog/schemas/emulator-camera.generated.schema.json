@@ -407,6 +407,13 @@
       },
       "type": "array"
     },
+    "picture": {
+      "description": "The picture the camera sees, in the forms of the `XT5_SCENE`\nenvironment variable: `bars` for colour bars, `video:…` or `fifo:…` for\na live source, `none` for the flat stand-in, and otherwise the host\npath of an uncompressed 24- or 32-bit BMP. Omitted, the picture\n`XT5_SCENE` names, or the flat stand-in. It can be changed while the\ncamera runs.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "run_to_rec": {
       "description": "Run to REC before returning. Omitted, true; false returns before the\nfirst instruction with the power-on holds applied.",
       "type": [

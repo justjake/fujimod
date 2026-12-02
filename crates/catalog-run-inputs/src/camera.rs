@@ -68,6 +68,14 @@ pub struct CameraDescription {
     /// declared scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<String>,
+    /// The picture the camera sees, in the forms of the `XT5_SCENE`
+    /// environment variable: `bars` for colour bars, `video:…` or `fifo:…` for
+    /// a live source, `none` for the flat stand-in, and otherwise the host
+    /// path of an uncompressed 24- or 32-bit BMP. Omitted, the picture
+    /// `XT5_SCENE` names, or the flat stand-in. It can be changed while the
+    /// camera runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// Scheduler engine: `unicorn` or `hypervisor`. Omitted, the run's engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,

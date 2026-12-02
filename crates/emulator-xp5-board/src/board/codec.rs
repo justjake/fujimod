@@ -34,12 +34,13 @@
 //!   addresses written with `IMG_WIDX` 0 (Y) and 1 (C), with the pitch in
 //!   `IMG_LINE_OFS` and address bits 34..32 from `ExIADDR1` (0xff90e718). The
 //!   chroma plane is interleaved Cb, Cr ([`CB_FIRST`]); the order is inferred.
-//! - With `XT5_SCENE` set and `XT5_MOVIE_PATH` not `real`, the host scene at
-//!   the programmed size replaces the guest picture (a functional shortcut, as
+//! - When the board shows a picture (its host scene, `XT5_SCENE` by default)
+//!   and `XT5_MOVIE_PATH` is not `real`, that picture at the programmed size
+//!   replaces the guest picture (a functional shortcut, as
 //!   for the JPEG encoder). With `XT5_MOVIE_PATH=real` the movie develop chain
 //!   (FHD: MOVDC -> RIFP inline -> RESZ -> TNR; 4K: sensor RAW -> RIFP -> RESZ;
 //!   emulator-xp5-imaging imaging_movie.rs) writes the input picture. The
-//!   scene is a host input outside the run definition and the checkpoint.
+//!   picture is a host input outside the checkpoint.
 //! - The access unit (SPS, PPS and an IDR slice on each IDR; one non-IDR slice
 //!   otherwise) is written with a 4-byte start code before each NAL into the
 //!   stream banks `BADR_STR0`/`BADR_STR1` of `STR_BUF_SIZE` bytes each. The
@@ -234,7 +235,7 @@ const RECORDING: &str = "xp5-codec: the H.264 encoder holds reference pictures a
      state that cannot be checkpointed while a movie is recording; stop the recording first";
 
 /// A packed 4:2:2 (Y0, Y1, Cb, Cr) host picture of the given size.
-pub type SceneSource = fn(usize, usize) -> Option<Vec<u8>>;
+pub type SceneSource = fn(&Cx<'_>, usize, usize) -> Option<Vec<u8>>;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -586,7 +587,7 @@ impl Codec {
     fn picture(&self, cx: &mut Cx<'_>, width: usize, height: usize) -> Result<Vec<u8>, String> {
         if let Some(packed) = self
             .scene
-            .and_then(|scene| scene(width, height))
+            .and_then(|scene| scene(cx, width, height))
             .filter(|p| p.len() == width * height * 2)
         {
             return Ok(packed_to_i420(&packed, width, height));
@@ -1135,17 +1136,14 @@ impl Device for Codec {
     }
 }
 
-/// The `XT5_SCENE` scene at the programmed size, unless `XT5_MOVIE_PATH` is
-/// `real` ([`fujimod_emulator_imaging::frame::movie_path_real`]).
-pub fn host_movie_422(width: usize, height: usize) -> Option<Vec<u8>> {
+/// The board's picture ([`fujimod_emulator_imaging::frame::scene_of`]) at the programmed size,
+/// unless `XT5_MOVIE_PATH` is `real` ([`fujimod_emulator_imaging::frame::movie_path_real`]).
+pub fn host_movie_422(cx: &Cx<'_>, width: usize, height: usize) -> Option<Vec<u8>> {
     if fujimod_emulator_imaging::frame::movie_path_real() {
         return None;
     }
-    fujimod_emulator_imaging::frame::render_422(
-        fujimod_emulator_imaging::frame::host_scene()?,
-        width,
-        height,
-    )
+    let scene = fujimod_emulator_imaging::frame::scene_of(cx)?;
+    fujimod_emulator_imaging::frame::render_422(&scene, width, height)
 }
 
 /// Kind `xp5-codec`: the window 0xffd14000..0xffd16000 with options `irq`
@@ -1450,7 +1448,7 @@ mod tests {
 
     #[test]
     fn the_scene_replaces_the_guest_picture() {
-        fn grey(width: usize, height: usize) -> Option<Vec<u8>> {
+        fn grey(_: &Cx<'_>, width: usize, height: usize) -> Option<Vec<u8>> {
             Some([200, 200, 128, 128].repeat(width * height / 2))
         }
         let mut c = Codec::new(IRQ, 10).unwrap().with_scene(grey);

@@ -6,7 +6,7 @@
 //! XT5_SCENE='video:lavfi:testsrc2=size=640x480:rate=30@320x240' \
 //!   cargo run -p fujimod-emulator-imaging --example scene_probe -- 3 /tmp/scene.ppm
 //! ```
-use fujimod_emulator_imaging::frame::{Scene, host_scene, host_still_422};
+use fujimod_emulator_imaging::frame::{Scene, env_scene, render_422};
 use std::time::Duration;
 
 fn main() -> Result<(), String> {
@@ -16,9 +16,9 @@ fn main() -> Result<(), String> {
         .map_or(Ok(3.0), |s| s.parse())
         .map_err(|_| "seconds")?;
     let output = args.next();
-    let scene = host_scene().ok_or("XT5_SCENE is not set or not readable")?;
+    let scene = env_scene().ok_or("XT5_SCENE is not set or not readable")?;
     std::thread::sleep(Duration::from_secs_f64(seconds));
-    match scene {
+    match &*scene {
         Scene::Live(feed) => {
             let (w, h) = feed.size();
             println!("live {w}x{h}: {} frames in {seconds} s", feed.frames());
@@ -31,7 +31,7 @@ fn main() -> Result<(), String> {
     }
     if let Some(path) = output {
         let (w, h) = (640usize, 426usize);
-        let yuv = host_still_422(w, h).ok_or("no still")?;
+        let yuv = render_422(&scene, w, h).ok_or("no still")?;
         let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
         for group in yuv.as_chunks::<4>().0.iter() {
             let (cb, cr) = (f64::from(group[2]) - 128.0, f64::from(group[3]) - 128.0);
