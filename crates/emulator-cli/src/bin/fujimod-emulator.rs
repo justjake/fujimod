@@ -706,7 +706,6 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         ("boot", camera.boot.is_some()),
         ("hold", camera.hold.is_some()),
         ("loader_image", camera.loader_image.is_some()),
-        ("flash_image", camera.flash_image.is_some()),
         ("run_to_rec", camera.run_to_rec.is_some()),
         ("boot_cache", camera.boot_cache.is_some()),
         ("snapshot", camera.snapshot.is_some()),
@@ -718,7 +717,11 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
             ));
         }
     }
-    let mut request = emulator::description::request(camera, &base)?;
+    // XP5 boot restores its linear flash through the startup medium, before execution.
+    // Keep it out of the higher-level open API, which models EXR II flash images.
+    let mut startup_camera = camera.clone();
+    startup_camera.flash_image = None;
+    let mut request = emulator::description::request(&startup_camera, &base)?;
     command_line_scene(
         &arguments.run,
         &mut request.picture,
@@ -741,6 +744,20 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
     }
     .map_err(|error| error.to_string())?;
     let plan = emulator::plan(&library, &request).map_err(|error| error.to_string())?;
+    if let Some(image) = &camera.flash_image {
+        if plan.path != StartupPath::Xp5 {
+            return Err("boot camera.flash_image currently requires XP5".into());
+        }
+        let path = emulator::description::resolve(&base, image);
+        let size = std::fs::metadata(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .len();
+        if size != 0x0800_0000 {
+            return Err(
+                "an XP5 boot flash_image must contain the complete 128 MiB aperture".into(),
+            );
+        }
+    }
     let rom = emulator::rom_read(
         plan.boot_rom,
         plan.resolved.reference.firmware.boot_rom.is_some(),
@@ -1111,6 +1128,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         configuration: boot_options.resolved.clone(),
         load_snapshot: boot_options.path(&run_options.load_snapshot),
         save_snapshot: boot_options.path(&run_options.save_snapshot),
+        flash_image: boot_options.camera_path(&boot_options.camera.flash_image),
         manifest: boot_options.path(&run_options.manifest),
         watch_pcs: run_options.watch_pcs.clone(),
         watch_writes: run_options.watch_writes.clone(),
@@ -1706,6 +1724,23 @@ mod tests {
             .is_err()
         );
         assert!(parse_command(args(&["open", "--camera", "a.json", "--output", "out"])).is_err());
+    }
+
+    #[test]
+    fn xp5_accepts_switch_positions_and_hdmi_but_not_raw_power_inputs() {
+        let actions = Actions {
+            positions: vec!["power=OFF@1000".into()],
+            hdmi_at_ms: Some(500),
+            ..Default::default()
+        };
+        assert!(actions.refuse("XP5", true, false, true, true, true).is_ok());
+        assert!(actions.refuse("EXR II", false, false, false, false, false).is_err());
+        assert!(actions.refuse("application-profile", false, true, true, true, false).is_err());
+        let with_raw_power = Actions {
+            power: vec!["1000:0=1024".into()],
+            ..actions
+        };
+        assert!(with_raw_power.refuse("XP5", true, false, true, true, true).is_err());
     }
 
     #[test]

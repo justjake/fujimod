@@ -25,7 +25,7 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 32] = [
+const CONTROL_KEYS: [(&str, Key); 33] = [
     ("afon_button", Key::AfOn),
     ("fn_button", Key::Fn1),
     ("iso_button", Key::Iso),
@@ -54,6 +54,7 @@ const CONTROL_KEYS: [(&str, Key); 32] = [
     ("play_button", Key::Play),
     ("q_button", Key::Quick),
     ("ael_button", Key::AeLock),
+    ("ae_lock_button", Key::AeLock),
     ("ael_afl_button", Key::AeLock),
     ("af_ae_lock_button", Key::AeLock),
     ("viewfinder_selector", Key::ViewMode),
@@ -213,6 +214,20 @@ fn extension(
     inputs: &ApplicationRunInputs,
 ) -> Result<(), String> {
     match body {
+        "xt50" => {
+            options.switches.push(ladders::RegisterSwitch {
+                name: "power".into(),
+                register: 0,
+                bit: 10,
+                set: "OFF".into(),
+                clear: "ON".into(),
+                basis: "X-T50 1.32 scanner row 14 (physical POWER 0x18) reads the inverted \
+                        bit 10 of power-controller register 0. Callback 0x14f6e88; \
+                        register sampled by 0x14f8b98."
+                    .into(),
+            });
+            Ok(())
+        }
         "xt5" => xt5_extension(options),
         "x100vi" => x100vi_extension(options, inputs),
         "xe5" => xe5_extension(options),
@@ -1294,6 +1309,7 @@ fn extension_ids(
             &[(Key::Quick, "quick_menu_button", "Q (quick menu) button")],
             &[("mode", "mode_dial")],
         ),
+        "xt50" => (&[], &[("power", "power_switch")]),
         "xs20" => (
             &[
                 (
@@ -1540,7 +1556,7 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         Some(control)
             if matches!(
                 body.as_str(),
-                "xt5" | "x100vi" | "xh2" | "xs20" | "xe5" | "xm5"
+                "xt50" | "xt5" | "x100vi" | "xh2" | "xs20" | "xe5" | "xm5"
             ) =>
         {
             Some((
@@ -1742,6 +1758,7 @@ mod tests {
     fn every_mapped_identity_is_a_catalog_control() {
         let bodies = [
             ("xt5-431", "xt5"),
+            ("xt50-132", "xt50"),
             ("xh2-530", "xh2"),
             ("xh2-533", "xh2"),
             ("xh2s-730", "xh2s"),

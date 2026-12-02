@@ -1,0 +1,156 @@
+[
+  {
+    "at_ms": 1000,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 1250,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 1500,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 1750,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 2000,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 2250,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 2500,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 2750,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 3000,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 3250,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 3500,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 3750,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 4200,
+    "press": {
+      "control": "MENU",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 4700,
+    "press": {
+      "control": "STICK_DOWN",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 4950,
+    "press": {
+      "control": "STICK_DOWN",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 5200,
+    "press": {
+      "control": "MENU",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 5700,
+    "press": {
+      "control": "STICK_RIGHT",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 5950,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 6200,
+    "press": {
+      "control": "STICK_UP",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 6450,
+    "press": {
+      "control": "MENU",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 7000,
+    "press": {
+      "control": "MENU",
+      "hold_ms": 100
+    }
+  },
+  {
+    "at_ms": 7800,
+    "press": {
+      "control": "MENU",
+      "hold_ms": 100
+    }
+  }
+]

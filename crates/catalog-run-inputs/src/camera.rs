@@ -110,7 +110,8 @@ pub struct CameraDescription {
     /// of the boot ROM. A `stock` boot only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loader_image: Option<LoaderImage>,
-    /// Host path of a saved image of the internal flash's stage-1 blocks.
+    /// Host path of a saved image of the internal flash's stage-1 blocks for open,
+    /// or the complete 128 MiB linear flash aperture for an XP5 boot run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flash_image: Option<String>,
     /// Host path of a saved committed internal-flash image, restored before
