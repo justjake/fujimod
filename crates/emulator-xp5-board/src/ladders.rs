@@ -152,6 +152,19 @@ pub struct RegisterSwitch {
     pub basis: String,
 }
 
+/// A two-position switch driving an external GPIO input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GpioSwitch {
+    pub name: String,
+    pub pin: Pin,
+    pub high: String,
+    pub low: String,
+    /// Declared initial physical position; later positions are external inputs.
+    pub initial_high: bool,
+    pub basis: String,
+}
+
 /// A command dial counted by a power-controller register: a signed 4-bit
 /// step count the controller clears when the guest reads it. `REAR+` adds a
 /// step and `REAR-` removes one.
@@ -227,6 +240,8 @@ pub struct Options {
     pub dials: Vec<PositionDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub switches: Vec<RegisterSwitch>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpio_switches: Vec<GpioSwitch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rear_dial: Option<CommandDial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -602,6 +617,25 @@ impl Options {
                 || dial.basis.trim().is_empty()
             {
                 return Err("quadrature dial needs valid phase timing, detents and a basis".into());
+            }
+        }
+        for switch in &self.gpio_switches {
+            switch.pin.validate()?;
+            if switch.name.trim().is_empty() || !names.insert(switch.name.to_ascii_lowercase()) {
+                return Err(format!("switch name {:?} is empty or repeats", switch.name));
+            }
+            if !pads.insert((switch.pin.port, switch.pin.pin)) {
+                return Err(format!("{} switch reuses a GPIO pad", switch.name));
+            }
+            if switch.high.trim().is_empty()
+                || switch.low.trim().is_empty()
+                || switch.high.eq_ignore_ascii_case(&switch.low)
+                || switch.basis.trim().is_empty()
+            {
+                return Err(format!(
+                    "{} switch needs two positions and a basis",
+                    switch.name
+                ));
             }
         }
         for gpio in &self.gpio_keys {
