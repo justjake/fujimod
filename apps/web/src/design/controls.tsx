@@ -231,7 +231,7 @@ function RowCard(props: {
             ? '0'
             : props.name === undefined
               ? 'inherit'
-              : '0 0 13px 13px',
+              : '0 0 var(--m-radius-card, 13px) var(--m-radius-card, 13px)',
         }}
       >
         {props.children}
@@ -366,10 +366,11 @@ export function Choice(props: {
       {/* Chosen cell plate, tracking the chosen cell cleanly. */}
       <Show when={cells().length > 0}>
         <span
-          class="absolute inset-y-[5px] rounded-[9px]"
+          class="absolute inset-y-[5px]"
           style={{
             left: `${plateLeft()}px`,
             width: `${plate()}px`,
+            'border-radius': 'var(--m-radius-plate, 9px)',
             ...CHOSEN,
             transition: dial.active() ? 'none' : 'left 150ms ease-out, width 150ms ease-out',
           }}
@@ -378,7 +379,7 @@ export function Choice(props: {
       <div class="absolute inset-0" style={{ 'mask-image': mask() }}>
         <div
           ref={(element) => (track = element)}
-          class="absolute inset-y-0 left-0 flex items-stretch gap-[2px] py-[5px] pl-[6px]"
+          class="absolute inset-y-0 left-0 flex items-stretch gap-[2px] py-[5px] pl-[4px]"
           style={{
             transform: `translateX(${-offset()}px)`,
             transition: motion(),
@@ -390,9 +391,13 @@ export function Choice(props: {
               const chosen = createMemo(() => Math.abs(i() - dial.shown()) < 0.5);
               const ink = () => (chosen() ? CHOSEN_INK : 'rgb(255 255 255 / 0.72)');
               const art = typeof item === 'string' ? undefined : item.art(ink);
+              const textCompact =
+                typeof item === 'string' &&
+                props.items.length >= 4 &&
+                props.items.every((it) => typeof it === 'string');
               return (
                 <span
-                  class={`relative flex shrink-0 items-center justify-center font-medium tracking-[0.02em] whitespace-nowrap ${VALUE} ${typeof item === 'string' ? 'px-[7px]' : 'px-[4px]'}`}
+                  class={`relative flex shrink-0 items-center justify-center font-medium tracking-[0.015em] whitespace-nowrap ${textCompact ? 'px-[5px] text-[17px] leading-none' : `${VALUE} ${typeof item === 'string' ? 'px-[7px]' : 'px-[4px]'}`}`}
                   style={{ color: ink() }}
                 >
                   {typeof item === 'string' ? item : art}

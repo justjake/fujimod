@@ -154,7 +154,7 @@ const GROUP_CARD_STYLE: JSX.CSSProperties = {
 
 const CELL = (focused: boolean): JSX.CSSProperties => ({
   background: focused ? 'var(--m-focus)' : 'var(--m-cell)',
-  'border-radius': '11px',
+  'border-radius': 'var(--m-radius-cell, 11px)',
   'box-shadow': focused ? 'var(--m-focus-edge)' : 'var(--m-cell-edge)',
 });
 
@@ -182,8 +182,11 @@ function RailIcon(props: { id: RailId; color: string; size?: number }) {
   return (
     <svg width={s} height={s} viewBox="0 0 34 34">
       <Show when={props.id === 'raw'}>
-        <rect x="4" y="8" width="26" height="18" rx="2" {...stroke()} />
-        <path d="M14 12.5v9l7.5-4.5z" fill={props.color} />
+        {/* RAW develop frame + lens aperture circle (avoids looking like Playback ▶) */}
+        <rect x="4" y="7" width="26" height="20" rx="2.5" {...stroke()} />
+        <circle cx="17" cy="17" r="5.2" {...stroke()} stroke-width="2.1" />
+        <circle cx="17" cy="17" r="1.6" fill={props.color} />
+        <path d="M9 11.5h2.5" {...stroke()} stroke-width="2" />
       </Show>
       <Show when={props.id === 'recipe'}>
         <rect x="6" y="5" width="22" height="24" rx="3" {...stroke()} />
@@ -227,8 +230,9 @@ function RailIcon(props: { id: RailId; color: string; size?: number }) {
         <path d="M17 5c5.5 7 9 11 9 15a9 9 0 0 1-18 0c0-4 3.5-8 9-15z" {...stroke()} />
       </Show>
       <Show when={props.id === 'detail'}>
-        <path d="M17 5 29 27H5z" {...stroke()} />
-        <path d="M17 13v8" {...stroke()} stroke-width="2" />
+        {/* Sharpness / detail diamond prism with center point (avoids warning triangle ⚠) */}
+        <path d="M17 5 28 17 17 29 6 17z" {...stroke()} />
+        <path d="M17 11.5 22.5 17 17 22.5 11.5 17z" {...stroke()} stroke-width="1.9" />
       </Show>
       <Show when={props.id === 'effects'}>
         <path d="M17 4l2.8 8.2L28 15l-8.2 2.8L17 26l-2.8-8.2L6 15l8.2-2.8z" {...stroke()} />
@@ -741,10 +745,11 @@ function ToolHeading(props: {
         type="button"
         data-anchor={`copy-${props.tool}`}
         data-focused={props.focused ? '' : undefined}
-        class="flex h-[24px] shrink-0 items-center gap-[5px] rounded-[7px] pr-[6px] pl-[8px] text-[14px] leading-none font-medium tracking-[0.04em] whitespace-nowrap"
+        class="flex h-[24px] shrink-0 items-center gap-[5px] pr-[6px] pl-[8px] text-[14px] leading-none font-medium tracking-[0.04em] whitespace-nowrap"
         style={{
           background: 'var(--m-chip)',
           color: 'rgb(255 255 255 / 0.88)',
+          'border-radius': 'var(--m-radius-btn, 7px)',
           'box-shadow': props.focused ? FOCUS_RING : 'var(--m-chip-edge)',
         }}
         onClick={() =>
@@ -955,6 +960,8 @@ export function UnifiedEditor(props: {
   set: (s: UnifiedState) => void;
   embedded?: boolean;
   flushRows?: boolean;
+  /** Fit the photo cleanly inside the right preview pane when the sidebar is opaque. */
+  opaquePanel?: boolean;
   stepped?: 'slider' | 'tape';
   panelHidden?: boolean;
   previewZoom?: number;
@@ -1088,10 +1095,30 @@ export function UnifiedEditor(props: {
     return f.kind === 'setting' ? RECIPE_SETTINGS.find((r) => r.id === f.id) : undefined;
   };
 
+  const RAIL_SECTION_NAMES: Record<RailId, string> = {
+    raw: 'RAW CONVERSION',
+    recipe: 'CUSTOM SETTINGS',
+    film: 'FILM SIMULATION',
+    curve: 'TONE CURVE',
+    chroma: 'CHROMA',
+    mix: 'COLOR MIX',
+    luma: 'LUMA SAT',
+    light: 'LIGHT',
+    color: 'COLOR',
+    detail: 'DETAIL',
+    effects: 'EFFECTS',
+  };
+
   /* The caption names the control the focus is on. */
   const hudTitle = (): string | undefined => {
     const f = s().focus;
     switch (f.kind) {
+      case 'rail':
+        return RAIL_SECTION_NAMES[f.id];
+      case 'header':
+        return RAIL_SECTION_NAMES[f.section];
+      case 'raw':
+        return 'RAW CONVERSION';
       case 'setting':
         return focusedSetting()?.name;
       case 'recipe':
@@ -1121,6 +1148,10 @@ export function UnifiedEditor(props: {
   const hudValue = (): string | undefined => {
     const f = s().focus;
     switch (f.kind) {
+      case 'rail':
+        return 'OK / ▶ TO ENTER';
+      case 'raw':
+        return activeRawFrame(s()).name;
       case 'setting': {
         const setting = focusedSetting();
         if (!setting) return undefined;
@@ -1260,6 +1291,11 @@ export function UnifiedEditor(props: {
   };
 
   const hideColumn = () => s().fullCurve || Boolean(s().keyboard) || Boolean(props.panelHidden);
+  const paneFit = () => Boolean(props.opaquePanel && !hideColumn());
+  const topStripActive = () => showRawStrip() && !props.embedded;
+  const bottomStripActive = () => showRawStrip() && Boolean(props.embedded);
+  const topHudY = () => (topStripActive() ? RAW_STRIP_BAND + 6 : 10);
+  const paneTopY = () => (bottomStripActive() ? 98 : 112);
 
   return (
     <div
@@ -1291,76 +1327,127 @@ export function UnifiedEditor(props: {
           crop={s().mode === 'raw' ? s().crop : 0}
           rawFrame={currentRaw()}
           previewZoom={props.previewZoom}
+          paneFit={paneFit()}
+          paneShiftUp={bottomStripActive()}
           compare={compareTarget()}
         />
 
         {/* Compare A | B split divider & pills */}
         <Show when={s().compare}>
-          {(c) => (
-            <>
-              <div
-                class="absolute inset-y-0 touch-none"
-                style={{ left: `${PICTURE_LEFT}px`, right: '0' }}
-                onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-                onPointerMove={(e) => {
-                  if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                  const box = e.currentTarget.getBoundingClientRect();
-                  const x =
-                    PICTURE_LEFT + ((e.clientX - box.left) / box.width) * (W - PICTURE_LEFT);
-                  update({
-                    ...s(),
-                    compare: {
-                      ...c(),
-                      split: Math.round(Math.max(PICTURE_LEFT + 28, Math.min(W - 28, x))),
-                    },
-                  });
-                }}
-              />
-              <div
-                class="pointer-events-none absolute inset-y-0 w-[3px] -translate-x-1/2 bg-white"
-                style={{ left: `${c().split}px`, 'box-shadow': '0 0 6px rgb(0 0 0 / 0.6)' }}
-              />
-              <div
-                class="pointer-events-none absolute top-[220px] flex size-[38px] -translate-x-1/2 items-center justify-center rounded-full bg-white text-[20px] font-semibold text-black"
-                style={{ left: `${c().split}px` }}
-              >
-                ⇆
-              </div>
-              <div
-                class="absolute"
-                style={{
-                  left: `${props.panelHidden ? 14 : PICTURE_LEFT + 8}px`,
-                  top: `${showRawStrip() ? RAW_STRIP_BAND + 6 : 10}px`,
-                }}
-              >
-                <KeyHint glyph="A" label={s().slot || s().recipeName} />
-              </div>
-              <div
-                class="absolute right-[10px]"
-                data-anchor="compare"
-                style={{ top: `${showRawStrip() ? RAW_STRIP_BAND + 6 : 10}px` }}
-              >
-                <KeyHint
-                  glyph="B"
-                  label={c().b === 'opened' ? 'SAVED' : BASES[c().b as number].name}
-                  tap={() =>
+          {(c) => {
+            const fitBox = () => paneFit() && (props.previewZoom ?? 1) <= 1;
+            const dividerTop = () => (fitBox() ? paneTopY() : 0);
+            const dividerHeight = () => (fitBox() ? 240 : H);
+            const handleTop = () => (fitBox() ? paneTopY() + 120 - 19 : 220);
+            const bLabel = () =>
+              c().b === 'opened' ? 'SAVED' : BASES[c().b as number].name;
+            const bSameAsA = () => c().b === 'opened' && !dirtyRecipe() && !dirtyFilm();
+            return (
+              <>
+                <div
+                  class="absolute inset-y-0 touch-none"
+                  style={{ left: `${PICTURE_LEFT}px`, right: '0' }}
+                  onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+                  onPointerMove={(e) => {
+                    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                    const box = e.currentTarget.getBoundingClientRect();
+                    const x =
+                      PICTURE_LEFT + ((e.clientX - box.left) / box.width) * (W - PICTURE_LEFT);
                     update({
                       ...s(),
-                      picker: {
-                        kind: 'compare',
-                        at: c().b === 'opened' ? 0 : (c().b as number) + 1,
+                      compare: {
+                        ...c(),
+                        split: Math.round(Math.max(PICTURE_LEFT + 20, Math.min(W - 20, x))),
                       },
-                    })
-                  }
+                    });
+                  }}
                 />
-              </div>
-            </>
-          )}
+                <div
+                  class="pointer-events-none absolute w-[2.5px] -translate-x-1/2 bg-white"
+                  style={{
+                    left: `${c().split}px`,
+                    top: `${dividerTop()}px`,
+                    height: `${dividerHeight()}px`,
+                    'box-shadow': '0 0 6px rgb(0 0 0 / 0.65)',
+                  }}
+                />
+                <div
+                  class="pointer-events-none absolute flex size-[34px] -translate-x-1/2 items-center justify-center rounded-full bg-white text-[18px] font-semibold text-black"
+                  style={{
+                    left: `${c().split}px`,
+                    top: `${handleTop()}px`,
+                    'box-shadow': '0 2px 8px rgb(0 0 0 / 0.5)',
+                  }}
+                >
+                  ⇆
+                </div>
+                <div
+                  class="absolute"
+                  style={{
+                    left: `${props.panelHidden ? 14 : PICTURE_LEFT + 10}px`,
+                    top: `${topHudY()}px`,
+                  }}
+                >
+                  <Show
+                    when={props.embedded}
+                    fallback={<KeyHint glyph="A" label={s().slot || s().recipeName} />}
+                  >
+                    <span class="pb-ed-pill">
+                      <span class="pb-ed-badge">A</span>
+                      {s().slot || s().recipeName}
+                    </span>
+                  </Show>
+                </div>
+                <div
+                  class="absolute right-[10px]"
+                  data-anchor="compare"
+                  style={{ top: `${topHudY()}px` }}
+                >
+                  <Show
+                    when={props.embedded}
+                    fallback={
+                      <KeyHint
+                        glyph="B"
+                        label={bLabel()}
+                        tap={() =>
+                          update({
+                            ...s(),
+                            picker: {
+                              kind: 'compare',
+                              at: c().b === 'opened' ? 0 : (c().b as number) + 1,
+                            },
+                          })
+                        }
+                      />
+                    }
+                  >
+                    <button
+                      type="button"
+                      class="pb-ed-pill pb-ed-pill-btn"
+                      onClick={() =>
+                        update({
+                          ...s(),
+                          picker: {
+                            kind: 'compare',
+                            at: c().b === 'opened' ? 0 : (c().b as number) + 1,
+                          },
+                        })
+                      }
+                    >
+                      <span class="pb-ed-badge">B</span>
+                      {bSameAsA() ? 'SAVED (SAME)' : bLabel()}
+                      <span class="opacity-65">↕</span>
+                    </button>
+                  </Show>
+                </div>
+              </>
+            );
+          }}
         </Show>
 
-        {/* RAW frame strip over top of right picture (only when multiple RAW frames) */}
+        {/* RAW frame strip over right picture (bottom in embedded mode, top in standalone) */}
         <Show when={showRawStrip()}>
-          <RawStrip s={s()} update={update} />
+          <RawStrip s={s()} update={update} position={props.embedded ? 'bottom' : 'top'} />
         </Show>
 
         {/* Left 60px quick-scroll rail + 392px glass scroller */}
@@ -1387,8 +1474,9 @@ export function UnifiedEditor(props: {
                   <button
                     type="button"
                     aria-label={sec}
-                    class={`relative flex shrink-0 items-center justify-center transition-opacity duration-150 ${compact ? 'size-[38px] rounded-[9px]' : 'size-[42px] rounded-[11px]'}`}
+                    class={`relative flex shrink-0 items-center justify-center transition-opacity duration-150 ${compact ? 'size-[38px]' : 'size-[42px]'}`}
                     style={{
+                      'border-radius': 'var(--m-radius-rail, 11px)',
                       ...(isLit()
                         ? { ...SELECTED, 'box-shadow': FOCUS_RING }
                         : isChosen()
@@ -1417,8 +1505,11 @@ export function UnifiedEditor(props: {
                 return (
                   <Show when={filmExpanded()} fallback={topBtn(false)}>
                     <div
-                      class="my-[2px] flex flex-col items-center gap-[2px] rounded-[11px] p-[3px]"
-                      style={RAIL_CAPSULE_STYLE}
+                      class="my-[2px] flex flex-col items-center gap-[2px] p-[3px]"
+                      style={{
+                        ...RAIL_CAPSULE_STYLE,
+                        'border-radius': 'var(--m-radius-rail, 11px)',
+                      }}
                     >
                       {topBtn(true)}
                       <For each={FILM_TOOLS}>
@@ -1429,14 +1520,15 @@ export function UnifiedEditor(props: {
                             <button
                               type="button"
                               aria-label={FILM_TOOL_NAMES[tool]}
-                              class="relative flex size-[36px] shrink-0 items-center justify-center rounded-[9px]"
-                              style={
-                                toolLit()
+                              class="relative flex size-[36px] shrink-0 items-center justify-center"
+                              style={{
+                                'border-radius': 'var(--m-radius-btn, 9px)',
+                                ...(toolLit()
                                   ? { ...SELECTED, 'box-shadow': FOCUS_RING }
                                   : toolChosen()
                                     ? SELECTED
-                                    : {}
-                              }
+                                    : {}),
+                              }}
                               onClick={() => {
                                 scrollToSection(tool, true);
                                 update(enterSection(s(), tool));
@@ -1684,7 +1776,7 @@ export function UnifiedEditor(props: {
               </Reveal>
             </section>
 
-            {/* 3. FILM SIMULATION: its strip always; opened, the film's file and its tools */}
+            {/* 3. FILM SIMULATION: its strip always; opened, tools first then file actions */}
             <section ref={(el) => (sectionRefs.film = el)} class="pt-[4px] pb-[4px]">
               <SectionHeading
                 icon="film"
@@ -1693,9 +1785,17 @@ export function UnifiedEditor(props: {
                 focused={isHeadingFocused('film')}
                 onToggle={() => toggleSection('film')}
                 accessory={
-                  <Show when={s().collapsed.film && dirtyFilm()}>
-                    <EditedDot />
-                  </Show>
+                  <span class="flex items-center gap-[6px]">
+                    <Show when={s().collapsed.film && dirtyFilm()}>
+                      <EditedDot />
+                    </Show>
+                    <span
+                      class="text-[12px] leading-none font-semibold tracking-[0.06em]"
+                      style={{ color: 'rgb(255 255 255 / 0.56)' }}
+                    >
+                      TOOLS
+                    </span>
+                  </span>
                 }
               />
 
@@ -1748,81 +1848,8 @@ export function UnifiedEditor(props: {
               </div>
 
               <Reveal open={!s().collapsed.film}>
-                {/* The film's file: the same grid of menu rows a recipe has. A camera's own
-                  film has no name or author to change. */}
-                <div class="mt-[4px]">
-                  <MenuGrid>
-                    <MenuTile
-                      wide
-                      label="NAME"
-                      typed
-                      value={activeFilm().name}
-                      edited={dirtyFilm()}
-                      idle={!activeFilm().isCard}
-                      opens={Boolean(activeFilm().isCard)}
-                      focused={isFilmActionFocused('name')}
-                      run={() =>
-                        update(
-                          press({ ...s(), focus: { kind: 'film-action', action: 'name' } }, 'ok'),
-                        )
-                      }
-                    />
-                    <MenuTile
-                      label="AUTHOR"
-                      typed
-                      value={activeFilm().author || (activeFilm().isCard ? '—' : 'FUJIFILM')}
-                      idle={!activeFilm().isCard}
-                      opens={Boolean(activeFilm().isCard)}
-                      focused={isFilmActionFocused('author')}
-                      run={() =>
-                        update(
-                          press({ ...s(), focus: { kind: 'film-action', action: 'author' } }, 'ok'),
-                        )
-                      }
-                    />
-                    <MenuTile
-                      label="AUTO UPDATE"
-                      value={AUTO_UPDATE[s().filmAutoUpdate ? 1 : 0]}
-                      focused={isFilmActionFocused('auto')}
-                      anchor="film-auto"
-                      opens
-                      run={() =>
-                        update(
-                          press({ ...s(), focus: { kind: 'film-action', action: 'auto' } }, 'ok'),
-                        )
-                      }
-                    />
-                    <MenuTile
-                      value="SAVE"
-                      idle={!(dirtyFilm() && activeFilm().isCard)}
-                      focused={isFilmActionFocused('update')}
-                      run={() => update(updateCardFilm(s()))}
-                    />
-                    <MenuTile
-                      value="SAVE AS NEW"
-                      focused={isFilmActionFocused('saveas')}
-                      run={() => update(openSaveFilmKeyboard(s()))}
-                    />
-                    <MenuTile
-                      value="RESET"
-                      idle={!dirtyFilm()}
-                      focused={isFilmActionFocused('reset')}
-                      run={() => update(resetFilmEdits(s()))}
-                    />
-                    <MenuTile
-                      value="SHOW QR CODE"
-                      focused={isFilmActionFocused('share')}
-                      run={() =>
-                        update({
-                          ...s(),
-                          focus: { kind: 'film-action', action: 'share' },
-                          qr: 'film',
-                        })
-                      }
-                    />
-                  </MenuGrid>
-                </div>
-                {/* The film's tools, in a well below the surface of the column */}
+                {/* Film tools first (Tone Curve, Chroma, Color Mix, Luma Sat) so pressing OK
+                  on a Film Sim lands immediately on the curve without 200px of disabled metadata. */}
                 <div
                   class="-mx-[6px] mt-[4px] px-[6px] pt-[8px] pb-[8px]"
                   style={RECESSED_WELL_STYLE}
@@ -1838,9 +1865,10 @@ export function UnifiedEditor(props: {
 
                     <div
                       data-focused={isCurveFocused() ? '' : undefined}
-                      class="relative rounded-[11px] p-[4px]"
+                      class="relative p-[4px]"
                       style={{
                         background: 'rgba(0,0,0,0.28)',
+                        'border-radius': 'var(--m-radius-card, 11px)',
                         ...FULL_BLEED,
                         ...toolFrame(isCurveFocused()),
                       }}
@@ -1850,8 +1878,11 @@ export function UnifiedEditor(props: {
                       <div class="flex items-center justify-between px-[4px] pt-[2px] pb-[2px]">
                         <button
                           type="button"
-                          class="flex size-[26px] items-center justify-center rounded-[6px]"
-                          style={{ background: 'rgb(255 255 255 / 0.12)' }}
+                          class="flex size-[26px] items-center justify-center"
+                          style={{
+                            background: 'rgb(255 255 255 / 0.12)',
+                            'border-radius': 'var(--m-radius-btn, 6px)',
+                          }}
                           onPointerDown={(e) => e.stopPropagation()}
                           onClick={() =>
                             update({
@@ -2079,9 +2110,10 @@ export function UnifiedEditor(props: {
 
                     <div
                       data-focused={isLumaFocused() ? '' : undefined}
-                      class="rounded-[11px] p-[6px]"
+                      class="p-[6px]"
                       style={{
                         background: 'rgba(0,0,0,0.28)',
+                        'border-radius': 'var(--m-radius-card, 11px)',
                         ...FULL_BLEED,
                         ...toolFrame(isLumaFocused()),
                       }}
@@ -2106,6 +2138,126 @@ export function UnifiedEditor(props: {
                       </div>
                     </div>
                   </div>
+                </div>
+                {/* Film file actions below the tools: custom card films show full metadata,
+                    stock films show only actionable rows (no grayed-out NAME/AUTHOR/SAVE). */}
+                <div class="mt-[4px]">
+                  <Show
+                    when={activeFilm().isCard}
+                    fallback={
+                      <MenuGrid>
+                        <MenuTile
+                          value="SAVE AS NEW"
+                          focused={isFilmActionFocused('saveas')}
+                          run={() => update(openSaveFilmKeyboard(s()))}
+                        />
+                        <MenuTile
+                          value="SHOW QR CODE"
+                          focused={isFilmActionFocused('share')}
+                          run={() =>
+                            update({
+                              ...s(),
+                              focus: { kind: 'film-action', action: 'share' },
+                              qr: 'film',
+                            })
+                          }
+                        />
+                        <MenuTile
+                          label="AUTO UPDATE"
+                          value={AUTO_UPDATE[s().filmAutoUpdate ? 1 : 0]}
+                          focused={isFilmActionFocused('auto')}
+                          anchor="film-auto"
+                          opens
+                          run={() =>
+                            update(
+                              press(
+                                { ...s(), focus: { kind: 'film-action', action: 'auto' } },
+                                'ok',
+                              ),
+                            )
+                          }
+                        />
+                        <MenuTile
+                          value="RESET"
+                          idle={!dirtyFilm()}
+                          focused={isFilmActionFocused('reset')}
+                          run={() => update(resetFilmEdits(s()))}
+                        />
+                      </MenuGrid>
+                    }
+                  >
+                    <MenuGrid>
+                      <MenuTile
+                        wide
+                        label="NAME"
+                        typed
+                        value={activeFilm().name}
+                        edited={dirtyFilm()}
+                        opens
+                        focused={isFilmActionFocused('name')}
+                        run={() =>
+                          update(
+                            press({ ...s(), focus: { kind: 'film-action', action: 'name' } }, 'ok'),
+                          )
+                        }
+                      />
+                      <MenuTile
+                        label="AUTHOR"
+                        typed
+                        value={activeFilm().author || '—'}
+                        opens
+                        focused={isFilmActionFocused('author')}
+                        run={() =>
+                          update(
+                            press(
+                              { ...s(), focus: { kind: 'film-action', action: 'author' } },
+                              'ok',
+                            ),
+                          )
+                        }
+                      />
+                      <MenuTile
+                        label="AUTO UPDATE"
+                        value={AUTO_UPDATE[s().filmAutoUpdate ? 1 : 0]}
+                        focused={isFilmActionFocused('auto')}
+                        anchor="film-auto"
+                        opens
+                        run={() =>
+                          update(
+                            press({ ...s(), focus: { kind: 'film-action', action: 'auto' } }, 'ok'),
+                          )
+                        }
+                      />
+                      <MenuTile
+                        value="SAVE"
+                        idle={!dirtyFilm()}
+                        focused={isFilmActionFocused('update')}
+                        run={() => update(updateCardFilm(s()))}
+                      />
+                      <MenuTile
+                        value="SAVE AS NEW"
+                        focused={isFilmActionFocused('saveas')}
+                        run={() => update(openSaveFilmKeyboard(s()))}
+                      />
+                      <MenuTile
+                        value="RESET"
+                        idle={!dirtyFilm()}
+                        focused={isFilmActionFocused('reset')}
+                        run={() => update(resetFilmEdits(s()))}
+                      />
+                      <MenuTile
+                        value="SHOW QR CODE"
+                        focused={isFilmActionFocused('share')}
+                        run={() =>
+                          update({
+                            ...s(),
+                            focus: { kind: 'film-action', action: 'share' },
+                            qr: 'film',
+                          })
+                        }
+                      />
+                    </MenuGrid>
+                  </Show>
                 </div>
               </Reveal>
             </section>
@@ -2175,7 +2327,7 @@ export function UnifiedEditor(props: {
             class="pb-ed-hud absolute flex flex-col items-start gap-[5px] px-[10px] py-[7px]"
             style={{
               left: `${PICTURE_LEFT + 10}px`,
-              top: `${showRawStrip() ? RAW_STRIP_BAND + 6 : 10}px`,
+              top: `${topHudY()}px`,
               'max-width': `${W - PICTURE_LEFT - 110}px`,
             }}
           >
@@ -2215,7 +2367,7 @@ export function UnifiedEditor(props: {
         >
           <div
             class="absolute right-[10px] flex items-center gap-[6px]"
-            style={{ top: `${showRawStrip() ? RAW_STRIP_BAND + 6 : 10}px` }}
+            style={{ top: `${topHudY()}px` }}
           >
             <Show when={(props.previewZoom ?? 1) > 1}>
               <span class="pb-ed-pill">×{props.previewZoom}</span>
@@ -2242,8 +2394,17 @@ export function UnifiedEditor(props: {
               </button>
             </Show>
           </div>
-          <Show when={s().mode === 'raw' && !s().compare && props.onCreateJpeg}>
-            <div class="absolute right-[10px] bottom-[10px] flex items-center gap-[6px]">
+          <div class="absolute right-[10px] bottom-[10px] flex items-center gap-[6px]">
+            <Show when={s().compare}>
+              <button
+                type="button"
+                class="pb-ed-pill pb-ed-pill-btn"
+                onClick={() => update({ ...s(), compare: null })}
+              >
+                EXIT A|B
+              </button>
+            </Show>
+            <Show when={s().mode === 'raw' && props.onCreateJpeg}>
               <button
                 type="button"
                 class={`pb-ed-pill pb-ed-pill-btn${s().created === s().crop ? ' pb-ed-pill-accent' : ''}`}
@@ -2254,8 +2415,8 @@ export function UnifiedEditor(props: {
               >
                 {s().created === s().crop ? '✓ JPEG SAVED' : 'CREATE JPEG'}
               </button>
-            </div>
-          </Show>
+            </Show>
+          </div>
         </Show>
 
         {/* Key hints: shown in standalone mode; hidden when hosted in Playback (which has the 12-slot hint bar) */}

@@ -121,7 +121,9 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     expect(edHost).toBeTruthy();
     expect(edHost?.className).toContain('theme-fuji');
     expect(edHost?.textContent).toContain('DSCF0378');
-    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('A|B compare');
+    // Q is now clean symmetric toggle back to Playback; AF-L owns A|B compare
+    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('Playback');
+    expect(host.querySelector('.pb-hint [data-h="afl"] span')?.textContent).toBe('A|B compare');
 
     // Switch theme to Glass -> editor switches live to theme-glass
     const glassBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
@@ -143,12 +145,24 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('back');
     expect(host.querySelector('.pb-hint [data-h="ael"] span')?.textContent).toBe('Peek photo');
 
-    // BACK -> rail -> BACK -> cleanly returns to Playback
+    // Unedited: Q toggles cleanly right back to Playback
+    press('q');
+    expect(host.querySelector('.pb-editor-host')).toBeNull();
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
+
+    // Re-open, make an edit (step film sim right) -> PLAY / Q prompts UNSAVED EDITS
+    press('q');
+    press('right');
+    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('Save / Exit');
+    press('play');
+    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('UNSAVED EDITS');
+    // Cancel returns to editing; DISCARD & EXIT returns to Playback
     press('back');
-    expect(host.querySelector('.pb-hint [data-h="disp"] span')?.textContent).toBe(
-      'Back to Playback',
-    );
-    press('back');
+    expect(host.querySelector('.pb-editor-host')?.textContent).not.toContain('UNSAVED EDITS');
+    press('q');
+    press('down'); // SAVE TO C3 & EXIT
+    press('down'); // DISCARD & EXIT
+    press('ok');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
   } finally {

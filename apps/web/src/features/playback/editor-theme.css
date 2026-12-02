@@ -59,6 +59,21 @@
   transition: background-color 0.12s;
 }
 
+.pb-editor-host .pb-ed-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  color: #0b0b0c;
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: var(--m-radius-btn, 3px);
+}
+
 .pb-editor-host .pb-ed-toast {
   position: absolute;
   right: 10px;
@@ -89,6 +104,12 @@
 
 /* ---- 1. Fuji dark theme (pure black, sharp 2-3px corners, #e01520 Fuji red focus stripe) ---- */
 .pb-editor-host.theme-fuji {
+  --m-radius-card: 2px;
+  --m-radius-cell: 0px;
+  --m-radius-plate: 2px;
+  --m-radius-btn: 2px;
+  --m-radius-rail: 3px;
+  --m-radius-thumb: 2px;
   --m-column: #080808;
   --m-column-edge: inset -1px 0 0 #222;
   --m-column-blur: none;
@@ -165,6 +186,12 @@
 
 /* ---- 2. Focal theme (dark charcoal, subtle bevels, crisp white focus outline, teal accent) ---- */
 .pb-editor-host.theme-focal {
+  --m-radius-card: 5px;
+  --m-radius-cell: 4px;
+  --m-radius-plate: 4px;
+  --m-radius-btn: 4px;
+  --m-radius-rail: 5px;
+  --m-radius-thumb: 3px;
   --m-column: #111113;
   --m-column-edge: inset -1px 0 0 #2a2a2e;
   --m-column-blur: none;
@@ -241,6 +268,12 @@
 
 /* ---- 3. Glass theme (OpenVG-feasible pure alpha + specular hairlines, no CSS blur, #ff9f0a amber) ---- */
 .pb-editor-host.theme-glass {
+  --m-radius-card: 11px;
+  --m-radius-cell: 10px;
+  --m-radius-plate: 8px;
+  --m-radius-btn: 7px;
+  --m-radius-rail: 10px;
+  --m-radius-thumb: 4px;
   --m-column: rgba(19, 19, 21, 0.68);
   --m-column-edge: inset -1px 0 0 rgba(255, 255, 255, 0.344);
   --m-column-blur: none;

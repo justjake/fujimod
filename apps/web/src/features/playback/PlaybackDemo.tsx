@@ -1,7 +1,9 @@
 import { createSignal, For, onSettled, Show } from 'solid-js';
 import { getRequestEvent } from '@solidjs/web';
+import { Confirmation } from '../../design/confirmation';
 import {
   SPLIT,
+  activeRawFrame,
   type RawFrame,
   type SavedRecipe,
   type UnifiedState,
@@ -9,14 +11,18 @@ import {
 import { developFrameToDataUrl } from '../../docs/design/custom-settings-editor/picture';
 import { UnifiedEditor } from '../../docs/design/custom-settings-editor/unified-editor';
 import {
+  DEFAULT_EDITOR_AUX,
   buildEditorStateFromPlayback,
   buildLiveEditorState,
   dispatchEditorKey,
   editorFilmSim,
   editorHints,
+  exitPromptOptions,
+  requestEditorExit,
   summarizeDevelopedRecipe,
   titleCaseRecipe,
   type EditorAuxState,
+  type ExitPromptAction,
 } from './editor-bridge';
 import { PlaybackEngine } from './engine';
 import { followTour, hintSlotKey, TOUR_STEPS, type TourStepId } from './tour';
@@ -150,17 +156,14 @@ export function PlaybackDemo() {
   const [pulsedKey, setPulsedKey] = createSignal<KeyCode | null>(null);
 
   const [editorState, setEditorState] = createSignal<UnifiedState | null>(null);
-  const [editorAux, setEditorAux] = createSignal<EditorAuxState>({
-    panelHidden: false,
-    previewZoom: 1,
-  });
+  const [editorAux, setEditorAux] = createSignal<EditorAuxState>({ ...DEFAULT_EDITOR_AUX });
   const [editorToast, setEditorToast] = createSignal<string | null>(null);
   const [editorStepped, setEditorStepped] = createSignal<'slider' | 'tape'>('slider');
   let editorSourcePhotos: Photo[] = [];
   let editorToastTimer: ReturnType<typeof setTimeout> | undefined;
   let customSlotRecipes: Partial<Record<CustomSlot, SavedRecipe>> = {};
   let latestEditor: UnifiedState | null = null;
-  let latestAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
+  let latestAux: EditorAuxState = { ...DEFAULT_EDITOR_AUX };
 
   const flashEditorToast = (msg: string, ms = 2200) => {
     setEditorToast(msg);
@@ -239,7 +242,7 @@ export function PlaybackDemo() {
     const prevCombined = snap();
     editorSourcePhotos = req.photos;
     const nextEd = buildEditorStateFromPlayback(req, engine.liveSlots, customSlotRecipes);
-    const nextAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
+    const nextAux: EditorAuxState = { ...DEFAULT_EDITOR_AUX };
     setEditorSync(nextEd, nextAux);
     const combined = buildCombinedSnapshot(engine.snapshot(), nextEd, nextAux);
     setSnap(combined);
@@ -251,7 +254,7 @@ export function PlaybackDemo() {
     const curPhoto = engine.st.photo;
     editorSourcePhotos = curPhoto ? [curPhoto] : [];
     const nextEd = buildLiveEditorState(engine.liveSlots, curPhoto, customSlotRecipes);
-    const nextAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
+    const nextAux: EditorAuxState = { ...DEFAULT_EDITOR_AUX };
     setEditorSync(nextEd, nextAux);
     const combined = buildCombinedSnapshot(engine.snapshot(), nextEd, nextAux);
     setSnap(combined);
@@ -262,11 +265,47 @@ export function PlaybackDemo() {
     if (!latestEditor) return;
     const prevCombined = snap();
     setEditorToast(null);
-    const nextAux: EditorAuxState = { panelHidden: false, previewZoom: 1 };
+    const nextAux: EditorAuxState = { ...DEFAULT_EDITOR_AUX };
     setEditorSync(null, nextAux);
     const combined = buildCombinedSnapshot(engine.snapshot(), null, nextAux);
     setSnap(combined);
     syncTourProgress(prevCombined, combined);
+  };
+
+  const runExitAction = (ed: UnifiedState, action: ExitPromptAction) => {
+    if (action === 'cancel') {
+      const nextAux: EditorAuxState = { ...latestAux, exitPrompt: null };
+      setEditorSync(ed, nextAux);
+      setSnap(buildCombinedSnapshot(engine.snapshot(), ed, nextAux));
+      return;
+    }
+    if (action === 'create') {
+      handleCreateJpeg(ed, activeRawFrame(ed));
+      closeEditor();
+      return;
+    }
+    if (action === 'save') {
+      const isCustomSlot = (val: string): val is CustomSlot =>
+        (CUSTOM_SLOTS as readonly string[]).includes(val);
+      if (isCustomSlot(ed.slot)) {
+        rememberSlotRecipe(ed, ed.slot);
+      }
+      closeEditor();
+      return;
+    }
+    closeEditor();
+  };
+
+  const requestExitEditor = () => {
+    const ed = latestEditor;
+    if (!ed) return;
+    const res = requestEditorExit(ed, latestAux);
+    if (res.exit) {
+      closeEditor();
+      return;
+    }
+    setEditorSync(res.state, res.aux);
+    setSnap(buildCombinedSnapshot(engine.snapshot(), res.state, res.aux));
   };
 
   const rememberSlotRecipe = (ed: UnifiedState, slot: CustomSlot) => {
@@ -306,19 +345,29 @@ export function PlaybackDemo() {
   const updateEditorState = (nextEd: UnifiedState) => {
     const prevEd = latestEditor;
     const prevCombined = snap();
-    setEditorSync(nextEd);
+    let normalized = nextEd;
+    if (
+      prevEd &&
+      (nextEd.recipe !== prevEd.recipe ||
+        nextEd.film !== prevEd.film ||
+        nextEd.filmId !== prevEd.filmId) &&
+      nextEd.created === prevEd.created
+    ) {
+      normalized = { ...nextEd, created: 0 };
+    }
+    setEditorSync(normalized);
     const isCustomSlot = (val: string): val is CustomSlot =>
       (CUSTOM_SLOTS as readonly string[]).includes(val);
     if (
       prevEd &&
-      (nextEd.slot !== prevEd.slot ||
-        nextEd.savedRecipe !== prevEd.savedRecipe ||
-        nextEd.recipeName !== prevEd.recipeName) &&
-      isCustomSlot(nextEd.slot)
+      (normalized.slot !== prevEd.slot ||
+        normalized.savedRecipe !== prevEd.savedRecipe ||
+        normalized.recipeName !== prevEd.recipeName) &&
+      isCustomSlot(normalized.slot)
     ) {
-      rememberSlotRecipe(nextEd, nextEd.slot);
+      rememberSlotRecipe(normalized, normalized.slot);
     }
-    const combined = buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux);
+    const combined = buildCombinedSnapshot(engine.snapshot(), normalized, latestAux);
     setSnap(combined);
     syncTourProgress(prevCombined, combined);
   };
@@ -374,7 +423,7 @@ export function PlaybackDemo() {
           );
         }
         if (params.get('compare') === '1') {
-          initEd = { ...initEd, compare: { b: 'opened', split: SPLIT } };
+          initEd = { ...initEd, compare: { b: initEd.filmId === 'provia' ? 1 : 0, split: SPLIT } };
         }
         if (params.get('film') === '1') {
           initEd = {
@@ -478,6 +527,10 @@ export function PlaybackDemo() {
       const res = dispatchEditorKey(ed, k, latestAux);
       if (res.exit) {
         closeEditor();
+        return;
+      }
+      if (res.exitAction) {
+        runExitAction(res.state, res.exitAction);
         return;
       }
       if (res.aux.previewZoom !== latestAux.previewZoom) {
@@ -713,13 +766,15 @@ export function PlaybackDemo() {
         key(700, 'down');
         key(700, 'down');
         key(1100, 'right', 'Adjust Highlight & Shadow tone in real time.');
-        key(1200, 'afl', 'Press AF-L (or Q) for live A|B split compare against the original look.');
+        key(1200, 'afl', 'Press AF-L for live A|B split compare against the original look.');
         key(1800, 'fr', 'Turn FRONT dial to compare against any base Film Simulation.');
         key(1500, 'afl', 'Press AF-L again to close A|B compare.');
         key(1200, 'ael', 'Press AE-L to hide the panel and inspect the full 720×480 photo…');
         key(1800, 'ael', '…and AE-L again to bring the panel back.');
-        key(1100, 'back', 'Press DISP/BACK to jump to the rail…');
-        key(1200, 'back', '…and DISP/BACK again to return cleanly to Playback.');
+        key(1100, 'q', 'Press Q (or PLAY) to return — unsaved edits prompt to export, save, or discard.');
+        key(1500, 'down');
+        key(450, 'down');
+        key(700, 'ok', 'Discarding demo tweaks and returning cleanly to Playback.');
         scrollBackHome(800);
         break;
       case 'recipe':
@@ -1012,6 +1067,7 @@ export function PlaybackDemo() {
                       set={updateEditorState}
                       embedded
                       flushRows={snap().options.theme !== 'glass'}
+                      opaquePanel={snap().options.theme !== 'glass'}
                       stepped={editorStepped()}
                       panelHidden={editorAux().panelHidden}
                       previewZoom={editorAux().previewZoom}
@@ -1020,9 +1076,28 @@ export function PlaybackDemo() {
                         setEditorSync(latestEditor, nextAux);
                         setSnap(buildCombinedSnapshot(engine.snapshot(), latestEditor, nextAux));
                       }}
-                      onExit={closeEditor}
+                      onExit={requestExitEditor}
                       onCreateJpeg={(frame) => handleCreateJpeg(ed(), frame)}
                     />
+                    <Show when={editorAux().exitPrompt}>
+                      {(prompt) => {
+                        const opts = () => exitPromptOptions(ed());
+                        return (
+                          <Confirmation
+                            title="UNSAVED EDITS"
+                            message="Export a JPEG, save this recipe to the custom slot, or discard your tweaks before returning to Playback."
+                            actions={opts().map((o) => ({ label: o.label }))}
+                            focused={prompt().focus}
+                            dark={snap().options.theme !== 'glass'}
+                            onSelect={(i) => {
+                              const chosen = opts()[i];
+                              if (chosen) runExitAction(ed(), chosen.id);
+                            }}
+                            onCancel={() => runExitAction(ed(), 'cancel')}
+                          />
+                        );
+                      }}
+                    </Show>
                     <Show when={editorToast()}>
                       {(msg) => (
                         <div class="pb-ed-toast" role="status">

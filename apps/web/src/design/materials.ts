@@ -63,7 +63,7 @@ export const COLUMN: JSX.CSSProperties = {
 /** A row's card; the focused one brighter and rimmed. */
 export const TRACK = (focused: boolean): JSX.CSSProperties => ({
   background: focused ? 'var(--m-focus)' : 'var(--m-track)',
-  'border-radius': '13px',
+  'border-radius': 'var(--m-radius-card, 13px)',
   'box-shadow': focused ? 'var(--m-focus-edge)' : 'var(--m-track-edge)',
 });
 
