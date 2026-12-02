@@ -180,6 +180,8 @@ function RowCard(props: {
   atStart: boolean;
   atEnd: boolean;
   handlers: ReturnType<typeof useDialGesture>['handlers'];
+  /** No chevrons at the well's ends (a compact dial). */
+  plain?: boolean;
   children: JSX.Element;
 }) {
   const chevrons = (title: boolean) => (
@@ -235,7 +237,9 @@ function RowCard(props: {
         }}
       >
         {props.children}
-        <Show when={props.focused && props.name === undefined}>{chevrons(false)}</Show>
+        <Show when={props.focused && props.name === undefined && !props.plain}>
+          {chevrons(false)}
+        </Show>
       </div>
       {/* Focus is drawn last, over the recessed strip, so it is the same
           bright outline as everywhere else. */}
@@ -508,6 +512,7 @@ export function Dial(props: {
       atStart={props.value <= props.min}
       atEnd={props.value >= props.max}
       handlers={dial.handlers}
+      plain={compact}
     >
       {/* The scale: labels over the major ticks, the track's colors on the
           well's bottom edge, the mark at the center. */}
