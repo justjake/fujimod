@@ -8,53 +8,6 @@
       "dram_basis": "Installed capacity is unmeasured; the update's memory map and Linux device tree bound the address space only.",
       "limits": []
     },
-    "serial_attachments": [
-      {
-        "part_id": "power-controller",
-        "controller_id": "spi8",
-        "connection_id": "power-controller-bus",
-        "select_connection_id": "power-controller-select"
-      },
-      {
-        "part_id": "bis-configuration",
-        "controller_id": "serial",
-        "connection_id": "bis-configuration-serial-bus",
-        "select_connection_id": "bis-configuration-serial-select"
-      },
-      {
-        "part_id": "lsm6ds",
-        "controller_id": "serial",
-        "connection_id": "lsm6ds-serial-bus",
-        "select_connection_id": "lsm6ds-serial-select"
-      },
-      {
-        "part_id": "serial-command-16-read",
-        "controller_id": "spi4",
-        "connection_id": "serial-command-16-read-spi4-bus",
-        "select_connection_id": "serial-command-16-read-spi4-select"
-      },
-      {
-        "part_id": "serial-command-8-read",
-        "controller_id": "spi5",
-        "connection_id": "serial-command-8-read-spi5-bus",
-        "select_connection_id": "serial-command-8-read-spi5-select"
-      },
-      {
-        "part_id": "serial-command-8-mode2",
-        "controller_id": "spi5",
-        "connection_id": "serial-command-8-mode2-spi5-bus",
-        "select_connection_id": "serial-command-8-mode2-spi5-select"
-      }
-    ],
-    "gpio_feedback": [
-      {
-        "output_connection_id": "sensor-power-enable",
-        "input_connection_id": "sensor-power-sense"
-      }
-    ],
-    "thermal_connection_ids": [
-      "thermal-0"
-    ],
     "inputs": {
       "kind": "xp5",
       "ticks_per_second": 1000000000,
@@ -153,11 +106,6 @@
       ],
       "timings": []
     },
-    "polled_serial_blocks": [
-      "spi8",
-      "spi4",
-      "spi5"
-    ],
     "bus_byte_times": [
       {
         "block_id": "i2c1",
@@ -168,6 +116,76 @@
         "ticks": 1000000
       }
     ],
+    "polled_serial_blocks": [
+      "spi8",
+      "spi4",
+      "spi5"
+    ],
+    "serial_attachments": [
+      {
+        "part_id": "power-controller",
+        "controller_id": "spi8",
+        "connection_id": "power-controller-bus",
+        "select_connection_id": "power-controller-select"
+      },
+      {
+        "part_id": "bis-configuration",
+        "controller_id": "serial",
+        "connection_id": "bis-configuration-serial-bus",
+        "select_connection_id": "bis-configuration-serial-select"
+      },
+      {
+        "part_id": "lsm6ds",
+        "controller_id": "serial",
+        "connection_id": "lsm6ds-serial-bus",
+        "select_connection_id": "lsm6ds-serial-select"
+      },
+      {
+        "part_id": "serial-command-16-read",
+        "controller_id": "spi4",
+        "connection_id": "serial-command-16-read-spi4-bus",
+        "select_connection_id": "serial-command-16-read-spi4-select"
+      },
+      {
+        "part_id": "serial-command-8-read",
+        "controller_id": "spi5",
+        "connection_id": "serial-command-8-read-spi5-bus",
+        "select_connection_id": "serial-command-8-read-spi5-select"
+      },
+      {
+        "part_id": "serial-command-8-mode2",
+        "controller_id": "spi5",
+        "connection_id": "serial-command-8-mode2-spi5-bus",
+        "select_connection_id": "serial-command-8-mode2-spi5-select"
+      }
+    ],
+    "gpio_feedback": [
+      {
+        "output_connection_id": "sensor-power-enable",
+        "input_connection_id": "sensor-power-sense"
+      }
+    ],
+    "thermal_connection_ids": [
+      "thermal-0"
+    ],
+    "lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "lens-detect",
+      "sense_connection_ids": [
+        "lens-sense-0",
+        "lens-sense-1",
+        "lens-sense-2"
+      ],
+      "supply_connection_ids": [
+        "lens-supply-0",
+        "lens-supply-1"
+      ],
+      "ready_connection_id": "lens-ready",
+      "ready_function": 3,
+      "ready_low_line": 131,
+      "ready_high_line": 115,
+      "lens_part_id": "xf18-55-lens"
+    },
     "bus_drain": [
       {
         "address": 1744830464,
@@ -405,23 +423,127 @@
     {
       "id": "controls-power-controller-00",
       "kind": "control"
+    },
+    {
+      "id": "controls-gpio-15-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 7,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 0,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 9,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 10,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 14,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
     }
   ],
   "parts": [
     "power-controller",
+    "fuel-gauge",
     "xt50-emulated-nor",
     "x-trans-5-hr-image-sensor",
     "bis-configuration",
     "lsm6ds",
     "serial-command-16-read",
     "serial-command-8-read",
-    "serial-command-8-mode2"
+    "serial-command-8-mode2",
+    "xf18-55-lens"
   ],
   "wiring": [
     {
       "source_id": "spi8",
       "target_id": "power-controller",
       "signal": "serial_data"
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "fuel-gauge",
+      "signal": "serial_data",
+      "address": 54
     }
   ]
 }

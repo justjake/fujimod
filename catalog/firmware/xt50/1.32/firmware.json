@@ -7,6 +7,10 @@
   "start": {
     "kind": "loader"
   },
+  "dram_address_space": {
+    "limit_bytes": 3221225472,
+    "basis": "Stock 1.32 memory table 0x1a33010, used by 0x14a1038/0x14a13ac/0x14a1638, declares 1 GiB channels at 0, 0x40000000, 0x80000000 and 0x1c0000000. The contiguous low span ends at 0xc0000000; the separate high channel is mapped in the boot manifest. Playback initializes its heap at 0x1d4001000 and writes 0x1d4001004 at PC 0x64e5234. The low span includes the 0x7ec00000 + 20 MiB arena declared by 0x30d26ac. These are software-visible mappings, not a measurement of installed DRAM."
+  },
   "update": {
     "size": 110561484,
     "sha256": "2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212"
@@ -227,9 +231,5 @@
         ]
       }
     }
-  },
-  "dram_address_space": {
-    "limit_bytes": 2147483648,
-    "basis": "Stock 1.32 buffer-layout routine 0x30d26ac declares a 20 MiB arena at 0x7ec00000, ending at 0x80000000. Shooting-mode initialization at 0x3160150 clears this arena after initial setup. This is the software-visible mapping extent, not a measurement of installed DRAM."
   }
 }
