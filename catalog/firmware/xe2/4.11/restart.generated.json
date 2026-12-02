@@ -110,7 +110,11 @@
       },
       "deadline_parameter": 0,
       "rollover_parameter": 13,
-      "fixed_interval": null
+      "fixed_interval": null,
+      "boot_flag": {
+        "address": 13330347,
+        "mask": 16
+      }
     },
     "early_boot": {
       "kind": "exr2_polled_alarm",
