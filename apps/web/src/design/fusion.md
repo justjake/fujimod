@@ -162,8 +162,8 @@ focus is.
 - **CROP** is the second section: a strip of shapes under the aspect ratio
   icon (AS SHOT, FREE, then the aspect ratio mod's ratios in its order,
   widest first: 17:6, 65:24, 2.35:1, 16:9, 3:2, 4:3, 5:4, 7:6, 1:1; a tall
-  crop is a wide one turned), the angle (a compact row: the angle icon, a tape with an
-  even tick each half degree, the value; ±45°), one row
+  crop is a wide one turned), the angle (the film's tape dial, titled with the angle
+  icon; ±45° in half degrees), one row
   of icon buttons (rotate left, mirror, rotate right), EDIT CROP and RESET
   CROP. While a CROP row has the
   focus, the picture beside the column is the whole photo with the crop's

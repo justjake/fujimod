@@ -166,8 +166,9 @@ function useDialGesture(o: {
    end of the well, or of the title line when there is one, dim at the end the
    value cannot go past. The control puts only what slides in the well. */
 function RowCard(props: {
-  /** The title line's name; without one the well fills the card. */
-  name?: string;
+  /** The title line's name, a word or an icon in the title's ink; without
+   * one the well fills the card. */
+  name?: JSX.Element;
   /** The title line's right end: a slider's value. */
   trailing?: JSX.Element;
   width: number;
@@ -412,8 +413,9 @@ export function Choice(props: {
    gesture above. A tap left or right of the mark steps once. While held,
    the value grows and the mark and the ticks near it light up. */
 export function Dial(props: {
-  /** The top line's name and value; without one the scale fills the card. */
-  name?: string;
+  /** The top line's name, a word or an icon, and value; without one the
+   * scale fills the card. */
+  name?: JSX.Element;
   height?: number;
   /** The value labeled as zero, the scale's origin; 0 by default. */
   zero?: number;
@@ -432,20 +434,11 @@ export function Dial(props: {
    * the value over the mark; the steps between are plain ticks (EXPOSURE's
    * whole stops over its thirds). */
   every?: number;
-  /** Compact: the scale is a plain tick every step, and the value stands
-   * beside it at the row's right end, in this many
-   * pixels of the width (CROP's ANGLE, after its icon). */
-  readout?: number;
   set: (value: number) => void;
   onFocus?: () => void;
 }) {
   const named = props.name !== undefined;
-  const compact = !named && props.readout !== undefined;
-  const every = named || compact ? undefined : props.every;
-  /* The scale's own width; a compact dial's value takes the rest. */
-  const tape = () => props.width - (compact ? (props.readout ?? 0) : 0);
-  /* Named and compact scales draw fine ticks. */
-  const fine = named || compact;
+  const every = named ? undefined : props.every;
   const count = () => Math.round((props.max - props.min) / props.step) + 1;
   /* Ticks every step, as far apart as the step count allows; a labeled major
      tick every few steps, counted from zero. */
@@ -459,16 +452,14 @@ export function Dial(props: {
   );
   const SPACING = every
     ? 18
-    : !fine
+    : props.name === undefined
       ? Math.max(38, widest * 13 + 10)
-      : compact
-        ? 10
-        : count() <= 11
-          ? 30
-          : count() <= 21
-            ? 20
-            : 15;
-  const MAJOR = every ?? (compact || !named ? 1 : SPACING >= 30 ? 2 : SPACING >= 20 ? 4 : 5);
+      : count() <= 11
+        ? 30
+        : count() <= 21
+          ? 20
+          : 15;
+  const MAJOR = every ?? (props.name === undefined ? 1 : SPACING >= 30 ? 2 : SPACING >= 20 ? 4 : 5);
   const label = (v: number) => (props.format ?? signed)(v);
   const indexOf = (v: number) => (v - props.min) / props.step;
   const zero = () => indexOf(props.zero ?? 0);
@@ -491,10 +482,7 @@ export function Dial(props: {
   });
   const shown = dial.shown;
   const active = dial.active;
-  /* A compact scale's ticks stand on a line above the well's bottom; the
-     mark spans them. */
-  const tickBottom = named ? 8 : compact ? 11 : 6;
-  const card = (
+  return (
     <RowCard
       name={props.name}
       trailing={
@@ -505,10 +493,10 @@ export function Dial(props: {
           {label(props.value)}
         </span>
       }
-      width={tape()}
+      width={props.width}
       height={props.height}
       focused={props.focused || active()}
-      changed={!compact && props.changed}
+      changed={props.changed}
       bare={props.bare}
       atStart={props.value <= props.min}
       atEnd={props.value >= props.max}
@@ -526,7 +514,7 @@ export function Dial(props: {
         <div
           class="absolute inset-y-0 left-0"
           style={{
-            transform: `translateX(${tape() / 2 - shown() * SPACING}px)`,
+            transform: `translateX(${props.width / 2 - shown() * SPACING}px)`,
             transition: active() ? 'none' : 'transform 160ms ease-out',
             'will-change': 'transform',
           }}
@@ -540,7 +528,7 @@ export function Dial(props: {
               const covered = () => every !== undefined && Math.abs(i - shown()) < 1.6;
               return (
                 <>
-                  <Show when={major() && !compact}>
+                  <Show when={major()}>
                     <span
                       class={`absolute -translate-x-1/2 tabular-nums ${named ? `top-[5px] ${FINE}` : `top-[3px] font-medium ${NOTE}`}`}
                       style={{
@@ -555,17 +543,13 @@ export function Dial(props: {
                     class="fm-round absolute -translate-x-1/2 rounded-[1px]"
                     style={{
                       left: `${i * SPACING}px`,
-                      bottom: `${tickBottom}px`,
-                      width: fine ? (major() ? '2px' : '1px') : '3px',
-                      height: named
-                        ? `${major() ? 15 : 11}px`
-                        : compact
-                          ? '14px'
-                          : `${major() ? 20 : 12}px`,
-                      background: `rgb(255 255 255 / ${(major() ? (fine ? 0.85 : 0.75) : 0.45) + near() * 0.25})`,
+                      bottom: named ? '8px' : '6px',
+                      width: named ? (major() ? '2px' : '1px') : '3px',
+                      height: named ? `${major() ? 15 : 11}px` : `${major() ? 20 : 12}px`,
+                      background: `rgb(255 255 255 / ${(major() ? (named ? 0.85 : 0.75) : 0.45) + near() * 0.25})`,
                     }}
                   />
-                  <Show when={!every && !compact && i < count() - 1 && SPACING >= 15}>
+                  <Show when={!every && i < count() - 1 && SPACING >= 15}>
                     <For each={[1, 2]}>
                       {(third) => (
                         <span
@@ -595,57 +579,27 @@ export function Dial(props: {
           />
         )}
       </Show>
-      {/* The mark: on a named or compact dial a thin line over the ticks
-          only, never across the labels. */}
+      {/* The mark: on a named dial a thin line over the ticks only, never across the labels. */}
       <span
         class="fm-round absolute -translate-x-1/2 rounded-[2px] transition-[height] duration-100"
         style={{
-          left: `${tape() / 2}px`,
-          bottom: named ? '5px' : compact ? '8px' : '4px',
-          width: fine ? '2px' : '4px',
-          height: named
-            ? active()
-              ? '25px'
-              : '21px'
-            : compact
-              ? active()
-                ? '28px'
-                : '24px'
-              : active()
-                ? '30px'
-                : '24px',
+          left: `${props.width / 2}px`,
+          bottom: named ? '5px' : '4px',
+          width: named ? '2px' : '4px',
+          height: named ? (active() ? '25px' : '21px') : active() ? '30px' : '24px',
           background: 'var(--m-mark)',
-          'box-shadow': fine ? 'none' : '0 0 0 1px rgb(0 0 0 / 0.55)',
+          'box-shadow': named ? 'none' : '0 0 0 1px rgb(0 0 0 / 0.55)',
         }}
       />
       <Show when={every}>
         <span
           class={`absolute top-[3px] -translate-x-1/2 font-medium whitespace-nowrap tabular-nums ${NOTE}`}
-          style={{ left: `${tape() / 2}px`, color: '#fff' }}
+          style={{ left: `${props.width / 2}px`, color: '#fff' }}
         >
           {label(props.value)}
         </span>
       </Show>
     </RowCard>
-  );
-  if (!compact) return card;
-  /* The value beside the scale, as a slider shows it. */
-  return (
-    <div class="flex items-center" style={{ width: `${props.width}px` }}>
-      {card}
-      <span
-        class="flex shrink-0 items-center justify-end gap-[7px] pr-[10px] text-[22px] leading-none font-medium tabular-nums"
-        style={{
-          width: `${props.readout}px`,
-          color: props.focused || active() ? '#fff' : 'rgb(255 255 255 / 0.8)',
-        }}
-      >
-        <Show when={props.changed}>
-          <span class="size-[6px] rounded-full" style={{ background: EDITED }} />
-        </Show>
-        {label(props.value)}
-      </span>
-    </div>
   );
 }
 
