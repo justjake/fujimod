@@ -175,8 +175,8 @@ fn unmodeled_commands_refuse() {
     assert!(refused(&mut c, &mut h, BCR, 0x52).contains("disabled"));
     put(&mut c, &mut h, CCR, 0x20);
     put(&mut c, &mut h, BCR, 0x52);
-    // Nothing is accepted while the address byte is in flight.
-    assert!(refused(&mut c, &mut h, BCR, 0x40).contains("in flight"));
+    // A second byte command is refused while the address byte is in flight.
+    assert!(refused(&mut c, &mut h, BCR, 0x52).contains("in flight"));
     assert!(refused(&mut c, &mut h, DAR, 1).contains("in flight"));
     assert!(refused(&mut c, &mut h, CCR, 0x2c).contains("changed"));
     complete(&mut c, &mut h);
@@ -191,6 +191,61 @@ fn unmodeled_commands_refuse() {
     let mut cx = h.cx();
     c.read(&mut cx, BASE + BSR, 4);
     assert!(cx.is_unmodeled());
+}
+
+#[test]
+fn stop_cancels_in_flight_bytes_without_late_target_or_interrupt_effects() {
+    // X-T50 1.32's timeout recovery writes BCR=0x40 while a fuel-gauge
+    // byte is pending (0xff925004, LR 0x147af00). MSS=0 is STOP, also used
+    // by Linux's i2c-synquacer driver; it must not finish the canceled byte.
+    for phase in [Phase::Addressing, Phase::Transmitting, Phase::Receiving] {
+        let mut h = TestHost::new();
+        let mut c = controller();
+        match phase {
+            Phase::Addressing => {
+                put(&mut c, &mut h, CCR, 0x2c);
+                put(&mut c, &mut h, DAR, 0x38);
+                put(&mut c, &mut h, BCR, 0x52);
+            }
+            Phase::Transmitting => {
+                start(&mut c, &mut h, 0x38);
+                c.bus.pointer = Some(0);
+                put(&mut c, &mut h, DAR, 0xab);
+                put(&mut c, &mut h, BCR, 0x52);
+            }
+            Phase::Receiving => {
+                start(&mut c, &mut h, 0x39);
+                put(&mut c, &mut h, BCR, 0x52);
+            }
+            _ => unreachable!(),
+        }
+        let old_token = c.state.generation;
+        let pointer = c.bus.pointer;
+        put(&mut c, &mut h, BCR, 0x40);
+        assert_eq!(get(&mut c, &mut h, BSR), 0);
+        assert_eq!(get(&mut c, &mut h, BCR), 0x40);
+        assert_eq!(c.state.phase, Phase::Idle);
+        assert!(!c.line());
+        let stopped = c.bus.log.clone();
+        complete(&mut c, &mut h);
+        assert_eq!(c.bus.log, stopped);
+        assert_eq!(c.bus.pointer, pointer);
+        assert_eq!(c.bus.registers, [0; 4]);
+        assert!(!c.line());
+
+        // A delayed old event cannot consume a new byte, even when that byte
+        // is due. Only the new event may acknowledge its address.
+        put(&mut c, &mut h, DAR, 0x38);
+        put(&mut c, &mut h, BCR, 0x52);
+        h.now += BYTE_NS;
+        c.event(&mut h.cx(), old_token);
+        assert_eq!(c.bus.log, stopped);
+        assert_eq!(get(&mut c, &mut h, BCR) & BCR_INT, 0);
+        assert!(c.state.pending.is_some());
+        c.event(&mut h.cx(), c.state.generation);
+        assert!(c.line());
+        assert_eq!(c.bus.log.last().unwrap(), "start 0x1c false");
+    }
 }
 
 #[test]
