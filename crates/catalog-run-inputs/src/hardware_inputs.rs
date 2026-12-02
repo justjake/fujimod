@@ -968,6 +968,9 @@ pub struct Rtc {
     pub ticks_per_second: u64,
     /// Declared valid mask.
     pub valid_mask: u64,
+    /// Optional subset of stored words required for each retained commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_commit_group: Option<Vec<u8>>,
     /// Allow reading the staged seconds halves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stage_readback: bool,
@@ -1893,12 +1896,18 @@ mod rtc_tests {
             "initial_control":0, "initial_seconds":0, "ticks_per_second":10});
         let rtc: Rtc = serde_json::from_value(base.clone()).unwrap();
         assert!(!rtc.stage_readback && !rtc.idempotent_retained_commit);
+        assert_eq!(rtc.retained_commit_group, None);
         assert_eq!(serde_json::to_value(&rtc).unwrap(), base);
         let mut enabled = base;
+        enabled["retained_commit_group"] = json!([31, 32, 33, 34]);
         enabled["stage_readback"] = true.into();
         enabled["idempotent_retained_commit"] = true.into();
         let rtc: Rtc = serde_json::from_value(enabled.clone()).unwrap();
         assert!(rtc.stage_readback && rtc.idempotent_retained_commit);
+        assert_eq!(
+            rtc.retained_commit_group.as_deref(),
+            Some(&[31, 32, 33, 34][..])
+        );
         assert_eq!(serde_json::to_value(rtc).unwrap(), enabled);
     }
 }
