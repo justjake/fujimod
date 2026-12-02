@@ -94,6 +94,7 @@ interface RenderSnapshot {
   inGroup: PhotoGroup | null;
   tab: number;
   disp: 0 | 1 | 2;
+  histOverlay: boolean;
   infoPage: number;
   z: number | null;
   movie: boolean;
@@ -254,6 +255,7 @@ export class PlaybackEngine {
     this.st = {
       view: 'single',
       disp: 0,
+      histOverlay: false,
       infoPage: 0,
       photo: null,
       inGroup: null,
@@ -1504,31 +1506,41 @@ export class PlaybackEngine {
     return v;
   }
 
+  private startMovie(): void {
+    const m = this.st.movie;
+    const p = this.st.photo;
+    if (!p || p.type !== 'movie') return;
+    if (m.playing) return;
+    m.playing = true;
+    if (this.movieTimer) clearInterval(this.movieTimer);
+    if (m.t >= p.dur) m.t = 0;
+    this.movieTimer = setInterval(() => {
+      if (!this.st.photo || this.st.photo.type !== 'movie') {
+        this.stopMovie();
+        return;
+      }
+      m.t += 0.2;
+      if (m.t >= this.st.photo.dur) {
+        m.t = this.st.photo.dur;
+        this.stopMovie();
+      }
+      if (this.st.view === 'single') this.render('');
+    }, 200);
+  }
+
   private toggleMovie(): void {
     const m = this.st.movie;
     const p = this.st.photo;
-    if (!p) return;
-    m.playing = !m.playing;
-    if (this.movieTimer) clearInterval(this.movieTimer);
-    if (m.playing) {
-      if (m.t >= p.dur) m.t = 0;
-      this.movieTimer = setInterval(() => {
-        if (!this.st.photo || this.st.photo.type !== 'movie') {
-          this.stopMovie();
-          return;
-        }
-        m.t += 0.2;
-        if (m.t >= this.st.photo.dur) {
-          m.t = this.st.photo.dur;
-          this.stopMovie();
-        }
-        if (this.st.view === 'single') this.render('');
-      }, 200);
-    }
+    if (!p || p.type !== 'movie') return;
+    if (m.playing) this.stopMovie();
+    else this.startMovie();
   }
 
-  private stopMovie(): void {
-    if (this.st) this.st.movie.playing = false;
+  private stopMovie(resetTime = false): void {
+    if (this.st) {
+      this.st.movie.playing = false;
+      if (resetTime) this.st.movie.t = 0;
+    }
     if (this.movieTimer) {
       clearInterval(this.movieTimer);
       this.movieTimer = undefined;
@@ -1871,6 +1883,9 @@ export class PlaybackEngine {
       if (p.type === 'movie' && !this.st.movie.playing) {
         h += `<div class="abs mbtn" style="left:315px;top:195px;width:90px;height:90px;border-radius:50%;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center">${ICONS.play()}</div>`;
       }
+      if (this.st.histOverlay && p.type !== 'movie') {
+        h += this.renderHistOverlay(p, false);
+      }
       return h + (this.st.inGroup && p.type !== 'movie' ? this.renderSingleStrip(p, false) : '');
     }
     h += `<div class="scrimT"></div><div class="scrimB"${this.st.inGroup ? ' style="height:220px"' : ''}></div>`;
@@ -1902,6 +1917,7 @@ export class PlaybackEngine {
       </div>
       <div class="hudpill" style="display:flex;align-items:center;gap:11px">${p.rating ? this.starsHtml(p.rating) : ''}${p.protect ? ICONS.lock() : ''}${this.marksHtml(p)}${topSlot}<span class="ov-md" style="font-size:19px;font-weight:500;color:#f0f0f0">${qual}</span></div></div>`;
     if (this.st.inGroup && p.type !== 'movie') h += this.renderSingleStrip(p, true);
+    if (this.st.histOverlay && p.type !== 'movie') h += this.renderHistOverlay(p, true);
     if (p.type !== 'movie') {
       const recHtml = neutral
         ? `<div class="hudpill ov-md" style="display:flex;align-items:center;gap:8px;font-size:18px;font-weight:500;color:#f2f2f2"><span>${p.recipe}</span><span style="color:#e0e0e0">· 3:2 L</span></div>`
@@ -1925,12 +1941,21 @@ export class PlaybackEngine {
     return hdr + this.groupRoll(fr, i, key, 344, 60, 40, 66);
   }
 
+  private renderHistOverlay(p: Photo, withHud: boolean): string {
+    const topPos = this.st.inGroup ? 'top:68px' : `bottom:${withHud ? 54 : 18}px`;
+    return `<div class="abs hist-ov" style="right:20px;${topPos}">
+      <div class="hist-ov-head"><span>${p.film === 'ACROS' ? 'LUMA' : 'RGB'} HISTOGRAM</span><span>▼ HIDE</span></div>
+      ${histSvg(p, 212, 74)}
+    </div>`;
+  }
+
   private renderSingleMovie(p: Photo): string {
     const m = this.st.movie;
     const pct = (m.t / p.dur) * 100;
+    const cue = m.playing ? '▼ STOP' : '▲ PLAY';
     return `<div class="abs mbtn" style="left:315px;top:195px;width:90px;height:90px;border-radius:50%;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center">${m.playing ? ICONS.pause() : ICONS.play()}</div>
       <div class="abs ov" style="left:20px;top:416px;width:680px;display:flex;align-items:center;gap:14px;font-size:20px">
-        <span>${fmtDur(m.t)}</span><div style="position:relative;flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.35)"><div style="position:absolute;left:0;top:0;height:6px;width:${pct}%;border-radius:3px;background:#fff"></div><div style="position:absolute;left:calc(${pct}% - 8px);top:-5px;width:16px;height:16px;border-radius:50%;background:#fff"></div></div><span style="color:#eee">${fmtDur(p.dur)}</span><span style="color:#ddd;font-size:17px">VOL ${m.vol}</span></div>`;
+        <span>${fmtDur(m.t)}</span><div style="position:relative;flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.35)"><div style="position:absolute;left:0;top:0;height:6px;width:${pct}%;border-radius:3px;background:#fff"></div><div style="position:absolute;left:calc(${pct}% - 8px);top:-5px;width:16px;height:16px;border-radius:50%;background:#fff"></div></div><span style="color:#eee">${fmtDur(p.dur)}</span><span class="ov-sm" style="color:#ddd;font-size:15.5px;letter-spacing:.5px">${cue}</span><span style="color:#ddd;font-size:17px">VOL ${m.vol}</span></div>`;
   }
 
   private renderInfo(p: Photo): string {
@@ -2991,8 +3016,16 @@ export class PlaybackEngine {
       this.toast(sessionHead(ns));
       return;
     }
-    if (isMovie && (k === 'up' || k === 'down')) {
-      this.st.movie.vol = Math.max(0, Math.min(10, this.st.movie.vol + (k === 'up' ? 1 : -1)));
+    if (isMovie && k === 'up') {
+      this.startMovie();
+      return;
+    }
+    if (isMovie && k === 'down') {
+      this.stopMovie(true);
+      return;
+    }
+    if (isMovie && this.st.movie.playing && (k === 'rl' || k === 'rr')) {
+      this.st.movie.vol = Math.max(0, Math.min(10, this.st.movie.vol + (k === 'rr' ? 1 : -1)));
       return;
     }
     if (k === 'up') {
@@ -3004,7 +3037,11 @@ export class PlaybackEngine {
       return;
     }
     if (k === 'down') {
-      if (this.st.inGroup) this.st.inGroup = null;
+      if (this.st.inGroup) {
+        this.st.inGroup = null;
+      } else if (this.st.disp !== 2) {
+        this.st.histOverlay = !this.st.histOverlay;
+      }
       return;
     }
     if (k === 'ok') {
@@ -3894,10 +3931,10 @@ export class PlaybackEngine {
         if (p && p.type === 'movie') {
           return {
             lr: 'Other file',
-            ud: 'Volume',
+            ud: this.st.movie.playing ? '▼ Stop' : '▲ Play',
             ok: this.st.movie.playing ? 'Pause' : 'Play',
             disp: 'Display',
-            rd: 'Library',
+            rd: this.st.movie.playing ? 'Volume' : 'Library',
             q: 'Clip actions',
             erase: 'Reject / hold',
           };
@@ -3927,7 +3964,15 @@ export class PlaybackEngine {
         }
         return {
           lr: this.st.inGroup ? 'Burst frame' : 'Next',
-          ud: this.st.inGroup ? '▲ Grid / ▼ Exit' : g ? '▲ Open burst' : '',
+          ud: this.st.inGroup
+            ? '▲ Grid / ▼ Exit'
+            : g
+              ? this.st.histOverlay
+                ? '▲ Burst / ▼ Hide hist'
+                : '▲ Burst / ▼ Hist'
+              : this.st.histOverlay
+                ? '▼ Hide hist'
+                : '▼ Histogram',
           ok: !this.st.inGroup && g ? 'Group actions' : 'Actions',
           disp: this.st.inGroup ? 'Exit burst' : 'Display',
           rd: this.st.inGroup ? 'Grid / zoom' : 'Library / zoom',
@@ -4165,6 +4210,7 @@ export class PlaybackEngine {
       inGroup: this.st.inGroup,
       tab: this.st.lib.tab,
       disp: this.st.disp,
+      histOverlay: this.st.histOverlay,
       infoPage: this.st.infoPage,
       z: this.st.zoom ? this.st.zoom.z : null,
       movie: this.st.movie.playing,
