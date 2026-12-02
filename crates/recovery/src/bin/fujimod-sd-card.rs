@@ -113,6 +113,32 @@ fn take_ram_overlay(
     Ok(Some(PathBuf::from(value)))
 }
 
+/// Remove `--card-end ADDRESS` (hex with 0x, or decimal) from the arguments (only
+/// `sd-boot-v1-startup` takes it): the card's RAM image ends there, for a stock-selector recipe
+/// whose firmware loads the sections above from the installed flash.
+fn take_card_end(
+    args: &mut Vec<String>,
+    allowed: bool,
+) -> Result<Option<usize>, Box<dyn std::error::Error>> {
+    let Some(at) = args.iter().position(|arg| arg == "--card-end") else {
+        return Ok(None);
+    };
+    if !allowed {
+        return Err("--card-end requires sd-boot-v1-startup".into());
+    }
+    let value = args.get(at + 1).ok_or("Missing --card-end value")?.clone();
+    args.drain(at..=at + 1);
+    if args.iter().any(|arg| arg == "--card-end") {
+        return Err("--card-end was specified twice".into());
+    }
+    let end = match value.strip_prefix("0x") {
+        Some(hex) => usize::from_str_radix(hex, 16),
+        None => value.parse(),
+    }
+    .map_err(|_| "--card-end requires an address")?;
+    Ok(Some(end))
+}
+
 /// Remove `--ram-patches FILE` from the arguments (only `sd-boot-v1-startup` takes it).
 fn take_ram_patches(
     args: &mut Vec<String>,
@@ -280,11 +306,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?
             .map(|path| fujimod_recovery::image::Overlay::read(&path))
             .transpose()?;
+            let card_end = take_card_end(&mut inputs, command == "sd-boot-v1-startup")?;
             let ram_patches = take_ram_patches(&mut inputs, command == "sd-boot-v1-startup")?
                 .map(|path| RamPatches::read(&path))
                 .transpose()?;
             if overlay.is_some() && ram_patches.is_some() {
                 return Err("--ram-overlay and --ram-patches are mutually exclusive".into());
+            }
+            // Nothing the overlay adds may sit past the end: it would be cut off unread.
+            if let (Some(end), Some(overlay)) = (card_end, &overlay) {
+                let past = overlay
+                    .regions
+                    .iter()
+                    .any(|r| r.address + r.bytes.len() > end)
+                    || overlay.edits.iter().any(|e| e.address + 4 > end);
+                if past {
+                    return Err("--ram-overlay reaches past --card-end".into());
+                }
             }
             let prepare_installed_flash = take_prepare_installed_flash(
                 &mut inputs,
@@ -303,6 +341,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 stop: startup_stop(command),
                 prepare_installed_flash,
                 alternate_dram_header,
+                card_end,
                 ..hold
             };
             let recipe = Recipe::bundled(firmware)?.ok_or("Missing SD card recipe")?;

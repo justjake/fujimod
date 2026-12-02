@@ -68,6 +68,9 @@ pub struct StartupOptions {
     pub prepare_installed_flash: bool,
     /// X-Processor Pro SD startup only: use the alternate stock DDR header.
     pub alternate_dram_header: bool,
+    /// XP5 stock-selector startup only: end the card's RAM image here (see
+    /// `xp5::StockSelector::card_end`); `None` keeps the recipe's.
+    pub card_end: Option<usize>,
 }
 
 impl StartupOptions {
@@ -141,7 +144,10 @@ pub struct VersionContract {
     pub current_minor: usize,
 }
 impl VersionContract {
-    fn verify(&self, ram: &[u8]) -> Result<()> {
+    /// `cut`: the image was ended early (a stock-selector card end); a proof wholly past its end
+    /// is code the firmware loads from the installed flash, not from this image, and is not
+    /// checked here. A proof across the end is refused.
+    fn verify(&self, ram: &[u8], cut: bool) -> Result<()> {
         for proof in [
             &self.version_getter,
             &self.comparison,
@@ -149,6 +155,9 @@ impl VersionContract {
             &self.current_major_setter,
             &self.current_minor_setter,
         ] {
+            if cut && proof.address >= ram.len() {
+                continue;
+            }
             image::hash(
                 image::extent(ram, proof.address, proof.size)?,
                 &proof.sha256,
@@ -700,6 +709,13 @@ impl Recipe {
                     if let Some(patches) = ram_patches {
                         patches.apply(&mut ram)?;
                     }
+                    require(
+                        options.card_end.is_none()
+                            || (!options.internal_flash
+                                && setup.stock_selector.is_some()
+                                && storage.is_none()),
+                        "A card end requires a stock-selector startup",
+                    )?;
                     if options.internal_flash {
                         xp5::package_internal_flash(
                             &inverted,
@@ -716,6 +732,7 @@ impl Recipe {
                             ram,
                             options.hold_units()?,
                             options.stop,
+                            options.card_end,
                         )?
                     } else {
                         xp5::package_with_storage(
@@ -748,7 +765,7 @@ impl Recipe {
                 .ok_or_else(|| {
                     image::Error::Invalid("Missing RAM image for updater proof".into())
                 })?;
-            contract.verify(&ram.bytes)?;
+            contract.verify(&ram.bytes, options.card_end.is_some())?;
         }
         files.push(File::new(&self.update_filename, source.to_vec())?);
         Ok(files)

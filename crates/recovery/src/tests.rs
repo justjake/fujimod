@@ -398,3 +398,41 @@ fn boot_files_are_an_allowlist_and_never_the_update() {
         assert!(boot_files_only(bad, "FPUPDATE.DAT").is_err());
     }
 }
+
+#[test]
+fn updater_proofs_past_a_card_end_are_left_to_the_flash() {
+    let full: Vec<u8> = (0..0x3000u32).map(|i| (i * 7 + 3) as u8).collect();
+    let proof = |address: usize| Proof {
+        address,
+        size: 0x40,
+        sha256: fujimod_firmware::sha256(&full[address..address + 0x40]),
+    };
+    let contract = VersionContract {
+        public_version: [1, 0],
+        version_getter: proof(0x100),
+        configuration: VersionConfiguration::Reader { address: 0 },
+        getter_arguments: 0,
+        comparison: proof(0x2100),
+        comparison_inputs: Vec::new(),
+        version_producer: proof(0x200),
+        producer_stop: 0,
+        version_context_pointer: 0,
+        version_context: 0,
+        current_major_setter: proof(0x300),
+        current_minor_setter: proof(0x400),
+        target_major: 1,
+        target_minor: 5,
+        current_major: 9,
+        current_minor: 13,
+    };
+    contract.verify(&full, false).unwrap();
+    let cut = &full[..0x2000];
+    // Uncut, a proof outside the image is an error; cut, it belongs to the flash.
+    assert!(contract.verify(cut, false).is_err());
+    contract.verify(cut, true).unwrap();
+    // A proof across the end, or a changed one before it, is still refused.
+    assert!(contract.verify(&full[..0x2120], true).is_err());
+    let mut changed = cut.to_vec();
+    changed[0x210] ^= 1;
+    assert!(contract.verify(&changed, true).is_err());
+}
