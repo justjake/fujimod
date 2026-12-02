@@ -79,7 +79,10 @@
       "mechanical": false,
       "behavior": {
         "kind": "button"
-      }
+      },
+      "connection_ids": [
+        "controls-adc-2"
+      ]
     },
     "af_on_button": {
       "name": "AFON button",
@@ -179,7 +182,10 @@
       "mechanical": false,
       "behavior": {
         "kind": "button"
-      }
+      },
+      "connection_ids": [
+        "controls-adc-2"
+      ]
     },
     "drive_delete_button": {
       "name": "DRIVE button / Delete button",
@@ -234,7 +240,10 @@
       "mechanical": false,
       "behavior": {
         "kind": "button"
-      }
+      },
+      "connection_ids": [
+        "controls-adc-1"
+      ]
     },
     "exposure_compensation_dial": {
       "name": "Exposure compensation dial",
@@ -518,7 +527,11 @@
           "left": null,
           "right": null
         }
-      }
+      },
+      "connection_ids": [
+        "controls-adc-2",
+        "controls-adc-14"
+      ]
     },
     "front_command_dial": {
       "name": "Front command dial",
@@ -572,7 +585,10 @@
       "mechanical": false,
       "behavior": {
         "kind": "button"
-      }
+      },
+      "connection_ids": [
+        "controls-adc-2"
+      ]
     },
     "playback_button": {
       "name": "Playback button",
@@ -585,7 +601,10 @@
       "mechanical": false,
       "behavior": {
         "kind": "button"
-      }
+      },
+      "connection_ids": [
+        "controls-adc-1"
+      ]
     },
     "power_switch": {
       "name": "ON/OFF switch",
@@ -616,7 +635,10 @@
             "id": "OFF"
           }
         ]
-      }
+      },
+      "connection_ids": [
+        "controls-power-controller-00"
+      ]
     },
     "quick_menu_button": {
       "name": "Q (quick menu) button",
@@ -629,7 +651,10 @@
       "mechanical": false,
       "behavior": {
         "kind": "button"
-      }
+      },
+      "connection_ids": [
+        "controls-adc-1"
+      ]
     },
     "rear_command_dial": {
       "name": "Rear command dial",
@@ -662,7 +687,11 @@
           "full_press": null,
           "half_press": null
         }
-      }
+      },
+      "connection_ids": [
+        "controls-gpio-0-0",
+        "controls-gpio-0-1"
+      ]
     },
     "shutter_speed_dial": {
       "name": "Shutter speed dial",
@@ -796,5 +825,114 @@
         }
       }
     }
-  }
+  },
+  "ladders": [
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 1
+      },
+      "levels": 4096,
+      "basis": "X-T50 1.32 scanner and factory configuration identify this 12-bit ADC ladder. The released sample comes from the body ADC input defaults. Only independently identified single-contact bands are declared.",
+      "rungs": [
+        {
+          "control_id": "playback_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "X-T50 1.32 scanner physical key 0x58, identified by the firmware key-name decoder. Factory configuration band 3067..3750; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "drive_delete_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "X-T50 1.32 scanner physical key 0x57, identified by the firmware key-name decoder. Factory configuration band 2618..3066; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "quick_menu_button",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "X-T50 1.32 scanner physical key 0x59, identified by the firmware key-name decoder. Factory configuration band 2102..2325; the midpoint activates only this contact."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 2
+      },
+      "levels": 4096,
+      "basis": "X-T50 1.32 scanner and factory configuration identify this 12-bit ADC ladder. The released sample comes from the body ADC input defaults. Only independently identified single-contact bands are declared.",
+      "rungs": [
+        {
+          "control_id": "menu_ok_button",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "X-T50 1.32 scanner physical key 0x5b, identified by the firmware key-name decoder. Factory configuration band 2102..2325; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "disp_back_bluetooth_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "X-T50 1.32 scanner physical key 0x5c, identified by the firmware key-name decoder. Factory configuration band 3067..3750; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "ae_lock_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "X-T50 1.32 scanner physical key 0x5a, identified by the firmware key-name decoder. Factory configuration band 2618..3066; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "focus_stick",
+          "band_low": 0,
+          "band_high": 788,
+          "sample": 394,
+          "basis": "X-T50 1.32 scanner physical key 0x5d, identified by the firmware key-name decoder. Factory configuration band 0..788; the midpoint activates only this contact."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 14
+      },
+      "levels": 4096,
+      "basis": "X-T50 1.32 scanner and factory configuration identify this 12-bit ADC ladder. The released sample comes from the body ADC input defaults. Only independently identified single-contact bands are declared.",
+      "rungs": [
+        {
+          "control_id": "focus_stick.up",
+          "band_low": 1443,
+          "band_high": 1766,
+          "sample": 1604,
+          "basis": "X-T50 1.32 scanner physical key 0x63, identified by the firmware key-name decoder. Factory configuration band 1443..1766; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "focus_stick.down",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "X-T50 1.32 scanner physical key 0x5e, identified by the firmware key-name decoder. Factory configuration band 3067..3750; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "focus_stick.left",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "X-T50 1.32 scanner physical key 0x5f, identified by the firmware key-name decoder. Factory configuration band 2618..3066; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "focus_stick.right",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "X-T50 1.32 scanner physical key 0x61, identified by the firmware key-name decoder. Factory configuration band 2102..2325; the midpoint activates only this contact."
+        }
+      ]
+    }
+  ]
 }

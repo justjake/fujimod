@@ -1,7 +1,7 @@
 # X-T50 1.32 experimental loader start
 
 This profile starts the unmodified update at the loader's reconstructed EL1
-handoff and reaches the stock first-run language setup screen. It is a
+handoff and can navigate and finish the stock first-run setup screens. It is a
 bring-up profile, not a validated REC boot or support for installing FujiMod
 on a camera. No camera flash or boot-ROM capture was used.
 
@@ -49,8 +49,11 @@ is the reset fallback at `0xa514`.
 The four reset stack tops are `0x202c0`, `0x272c0`, `0x2e2c0`, and `0x352c0`.
 Stock loader code immediately replaces them. Reset establishes CPACR_EL1 and
 the interrupt group enables. PSTATE's D/A masks and inherited SCTLR_EL1 remain
-assumptions. The initial DRAM extent follows the application's memory-map
-routine at `0x3172d7c`; installed capacity is unmeasured.
+assumptions. The DRAM mapping ends at `0x80000000`: buffer-layout routine
+`0x30d26ac` declares a 20 MiB arena at `0x7ec00000`, which shooting
+initialization clears at `0x3160150`. The earlier `0x68000000` bound covered
+the Linux/shared arenas in `0x3172d7c` but omitted this buffer. Installed
+capacity is unmeasured.
 
 The barrier routine at `0x15b92d4` performs discarded reads through loader
 helper `0x9ed88`, bracketed by barriers. Flag bits 1, 2, and 3 select
@@ -116,6 +119,73 @@ The run report and stop reason determine the progress reached. In particular,
 startup reached REC. No successful shooting-screen observation is declared.
 
 ## Validation
+
+### Controls, setup, and the shooting-mode boundary
+
+The 1.32 scanner table at `0x1d4cbc0` has 95 records of 40 bytes. Its
+physical-key codes agree with the key-name decoder near `0x1252500`. ADC
+samples are cached at `0x21744e0`; the factory configuration supplies the
+accepted bands. The body now declares these independent contacts:
+
+| Wire | Controls and samples (12-bit ADC) |
+| --- | --- |
+| ADC 1 | Playback 3408, DRIVE/Delete 2842, Q 2213 |
+| ADC 2 | MENU/OK 2213, BACK 3408, AE-L 2842, focus-stick push 394 |
+| ADC 14 | Focus stick up 1604, down 3408, left 2842, right 2213 |
+
+ADC 1 is read by callback `0x14f7870`; ADC 2 by `0x14f76a4`. The four
+direction rows read ADC 14 directly. Releases restore the body's sample
+4095. Combined contacts on one ladder, diagonals, and unlocated dials are
+not declared. Shutter scanner rows 15/16 read GPIO 0.0/0.1 active low
+through `0x14f80f4` and `0x1474f18`. Power callback `0x14f6e88` reads the
+inverted bit 10 of power-controller register 0; the panel exposes ON/OFF.
+
+Use the camera JSON from the command above, adding
+`"sd_card":{"present":true,"files":{}}`, and run with:
+
+```sh
+--actions examples/xt50/setup.actions.json \
+--seconds 12 --wall-seconds 120 --output /tmp/xt50-setup
+```
+
+The script selects English, accepts GMT+0, changes the year to 2026, and
+accepts the application introduction and standard power-off temperature.
+The physical inputs advance the stock UI. This first exposed an unmapped
+write at `0x7ec00000`; the corrected RAM extent removes that failure.
+
+A 25-second strict run with a formatted virtual SD card, followed by MENU,
+BACK, playback, half-press and full-press, reaches a blank enabled LCD with
+both OSD and picture layers disabled. It has no failure or unmodeled-access
+frontier, but no shooting-screen observation. The sensor accepts 849
+configuration writes; the receiver remains unarmed and produces zero frames.
+The SD card initializes, reads about 4 MiB and has 11 dirty sectors; those
+writes do not establish a captured image. No live view, shooting menu, or
+successful shutter capture has been demonstrated.
+
+Persistence is still incomplete. Flash was exported through eight 16 MiB
+`--dump` ranges spanning `0xf0000000..0xf8000000`, concatenated in address
+order, and restored through `camera.flash_image`. This restores the medium
+before execution, not a CPU snapshot. Flash alone repeats language setup.
+The power controller also retains the eight-byte header in registers
+`0x1f..0x22` and the RTC. Reset routine `0x3d30` copies that header to the
+loader handoff at `0x18e28`, validates byte 6 (`0x36`) and its byte checksum,
+and writes validity at `0x18e24`.
+
+A separate cold-start experiment restored the observed power registers,
+RTC, and corresponding reset handoff with a caller manifest. It skipped
+language/area/date setup, but still used Japanese and repeated the remaining
+prompts: the main settings record had not been committed. Moving the power
+switch OFF after the blank-screen stall changed its hardware register but
+did not complete shutdown or change flash. The next investigation is the
+startup wait before the sensor receiver is armed; successful shutdown and
+full settings persistence remain unverified.
+
+The CLI now accepts XP5 switch-position and HDMI actions (its admission
+check previously refused them unconditionally), and XP5 `boot` accepts a
+complete 128 MiB `camera.flash_image`, resolved relative to the camera JSON.
+The flash image contains proprietary firmware and must stay outside Git.
+
+### Earlier startup validation
 
 The verified update decodes into the declared mappings and all section hashes
 match. Catalog and catalog-resolution tests pass (83 tests), as do the Unicorn
