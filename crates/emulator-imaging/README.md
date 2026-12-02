@@ -13,18 +13,20 @@ statistics see it too. Each board has its own picture (`frame::HostScene`):
 - **At creation:** the camera description's `picture` field names it, in the
   forms below (`none` for the flat stand-in), like the description's other
   options. Every front door that opens a camera from a description takes it:
-  `--camera`, the MCP server and Python's `Board.open_camera`.
-- **While the camera runs:** `Session::set_scene_picture` (Python:
-  `Board.set_scene_picture(picture)` or `Board.set_scene_picture(bmp=bytes)`)
-  changes it from the next frame, statistics sample or encode on.
-- **Default:** a camera whose description names no picture shows what the
-  `XT5_SCENE` environment variable names, read once per process, or the flat
-  stand-in when it is unset.
+  `fujimod-emulator boot` and `open` (`--camera`), the MCP server and Python's
+  `Board.open_camera`.
+- **While the camera runs:** `Session::set_scene_picture` changes it from the
+  next frame, statistics sample or encode on. Every front end exposes it:
+  Python `Board.set_scene_picture(picture)` or `Board.set_scene_picture(bmp=bytes)`,
+  the MCP tool `camera_set_picture`, the `picture` action of an action list,
+  the remote client's `set_scene_picture`, and the JavaScript `setScenePicture`.
+- **Default:** a camera whose description names no picture shows the flat
+  stand-in. No environment variable supplies a picture.
 
-The picture is a host input: it is not part of checkpoints or the wiring hash,
-and a snapshot loads into a camera showing any picture. A picture the
-description names is part of the boot cache's key; the `XT5_SCENE` default is
-not.
+An unreadable BMP refuses the open, or refuses the change and keeps the picture
+shown. The picture is a host input: it is not part of checkpoints or the wiring
+hash, and a snapshot loads into a camera showing any picture. A picture the
+description names is part of the boot cache's key.
 
 | Value                           | Scene                                                                                                      |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -57,30 +59,31 @@ a snapshot of the feed (the main image and its thumbnails are separate encodes
 and can come from adjacent frames). Until the first frame arrives, or when
 ffmpeg fails before one, the scene shows colour bars and the reason is logged
 once. ffmpeg messages appear on standard error prefixed with
-`XT5_SCENE ffmpeg:`.
+`scene picture ffmpeg:`.
 
 Examples, with `fe` the X-T5 launcher
 (`fujimod-emulator boot --camera '{"body": "xt5", "firmware": "4.31"}'`, the firmware from the
 library):
 
 ```sh
+fe() { fujimod-emulator boot --camera "{\"body\": \"xt5\", \"firmware\": \"4.31\", \"picture\": \"$1\"}" "${@:2}"; }
 # MacBook camera (device 1)
-XT5_SCENE=video:avf:1@1080x720@30 fe --output run-cam --seconds 30
+fe video:avf:1@1080x720@30 --output run-cam --seconds 30
 # A video file, looped
-XT5_SCENE=video:$HOME/clips/street.mp4@1080x720 fe --output run-clip --seconds 30
+fe "video:$HOME/clips/street.mp4@1080x720" --output run-clip --seconds 30
 # Any producer through a FIFO
 mkfifo /tmp/xt5.rgb
 ffmpeg -re -f lavfi -i testsrc2=size=640x480:rate=30 -vf scale=1080:720 \
   -pix_fmt rgb24 -f rawvideo - > /tmp/xt5.rgb &
-XT5_SCENE=fifo:/tmp/xt5.rgb@1080x720 fe --output run-fifo --seconds 30
+fe fifo:/tmp/xt5.rgb@1080x720 --output run-fifo --seconds 30
 ```
 
 Check a source without the emulator (prints the frame count and writes the
 still the JPEG shortcut would encode as a PPM):
 
 ```sh
-XT5_SCENE='video:lavfi:testsrc2=size=640x480:rate=30@320x240' \
-  cargo run -p fujimod-emulator-imaging --example scene_probe -- 3 /tmp/scene.ppm
+cargo run -p fujimod-emulator-imaging --example scene_probe -- \
+  'video:lavfi:testsrc2=size=640x480:rate=30@320x240' 3 /tmp/scene.ppm
 ```
 
 The ffmpeg path test runs with

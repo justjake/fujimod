@@ -55,8 +55,8 @@ pub use fujimod_emulator_imaging::frame::ScenePicture;
 
 impl Session {
     /// The board's host scene: the picture its imaging models present. A board
-    /// without one is given one that shows the process default (`XT5_SCENE`),
-    /// so the picture it shows does not change.
+    /// without one is given one showing the flat stand-in, which it showed
+    /// already.
     pub fn host_scene(&mut self) -> fujimod_emulator_imaging::frame::HostScene {
         use fujimod_emulator_imaging::frame::HostScene;
         if let Some(slot) = self.board.host_scene()
@@ -64,7 +64,7 @@ impl Session {
         {
             return scene.clone();
         }
-        let scene = HostScene::from_env();
+        let scene = HostScene::default();
         self.board.install_host_scene(scene.slot());
         scene
     }

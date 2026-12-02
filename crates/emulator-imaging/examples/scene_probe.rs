@@ -1,24 +1,29 @@
-//! Checks an `XT5_SCENE` source without the emulator: starts the scene reader, waits, reports
-//! how many frames arrived, and writes the 4:2:2 still the JPEG shortcut would encode, converted
-//! back to RGB, as a binary PPM.
+//! Checks a camera picture (the camera description's `picture` forms) without the emulator:
+//! starts the scene reader, waits, reports how many frames arrived, and writes the 4:2:2 still
+//! the JPEG shortcut would encode, converted back to RGB, as a binary PPM.
 //!
 //! ```sh
-//! XT5_SCENE='video:lavfi:testsrc2=size=640x480:rate=30@320x240' \
-//!   cargo run -p fujimod-emulator-imaging --example scene_probe -- 3 /tmp/scene.ppm
+//! cargo run -p fujimod-emulator-imaging --example scene_probe -- \
+//!   'video:lavfi:testsrc2=size=640x480:rate=30@320x240' 3 /tmp/scene.ppm
 //! ```
-use fujimod_emulator_imaging::frame::{Scene, env_scene, render_422};
+use fujimod_emulator_imaging::frame::{Scene, ScenePicture, render_422};
 use std::time::Duration;
 
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
+    let picture = args
+        .next()
+        .ok_or("usage: scene_probe PICTURE [SECONDS] [OUT.ppm]")?;
     let seconds: f64 = args
         .next()
         .map_or(Ok(3.0), |s| s.parse())
         .map_err(|_| "seconds")?;
     let output = args.next();
-    let scene = env_scene().ok_or("XT5_SCENE is not set or not readable")?;
+    let scene = ScenePicture::parse(&picture)
+        .scene("picture")?
+        .ok_or("the picture is the flat stand-in")?;
     std::thread::sleep(Duration::from_secs_f64(seconds));
-    match &*scene {
+    match &scene {
         Scene::Live(feed) => {
             let (w, h) = feed.size();
             println!("live {w}x{h}: {} frames in {seconds} s", feed.frames());

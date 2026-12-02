@@ -134,7 +134,7 @@ pub trait Host {
     }
     /// The board's host scene, the picture its imaging models present, when
     /// the runtime keeps one per board ([`HostSceneSlot`]). `None` leaves those
-    /// models on the process default, the `XT5_SCENE` environment variable.
+    /// models on their flat source.
     fn host_scene(&self) -> Option<HostSceneSlot> {
         None
     }

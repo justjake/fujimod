@@ -85,6 +85,16 @@ impl<S: SessionOwner> Connection<BoardBackend<S>> {
             .owner
             .with_session(|s| s.board.set_scene(scene))
     }
+    /// Show `picture` from the next frame, statistics sample or encode on.
+    /// An unreadable BMP is refused and the picture stays as it was.
+    pub fn set_scene_picture(
+        &mut self,
+        picture: &fujimod_emulator_session::ScenePicture,
+    ) -> Result<()> {
+        self.backend
+            .owner
+            .with_session(|s| s.set_scene_picture(picture))
+    }
     pub async fn advance_until(&mut self, deadline: u64) -> Result<()> {
         while self.now() < deadline {
             self.wait(&ReadSet::default(), deadline).await?;

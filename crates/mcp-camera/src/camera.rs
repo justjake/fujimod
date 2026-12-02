@@ -402,6 +402,18 @@ impl Camera {
         self.run_for(settle_ms as f64 / 1000.0)
     }
 
+    /// Show `picture` from the camera's next frame, statistics sample or
+    /// encode on (the camera description's `picture` forms), and keep running
+    /// for `settle_ms`. An unreadable BMP is refused and the picture stays.
+    pub fn set_picture(&mut self, picture: &str, settle_ms: u64) -> Result<(), String> {
+        if settle_ms > 600_000 {
+            return Err("settle_ms must be at most 600000".into());
+        }
+        let picture = fujimod_emulator_session::ScenePicture::parse(picture);
+        self.session.set_scene_picture(&picture)?;
+        self.run_for(settle_ms as f64 / 1000.0)
+    }
+
     /// Move a dial, switch, ring or lever to a named position through the
     /// contact driver, and wait until the firmware's own observation of the
     /// control shows the new pose.

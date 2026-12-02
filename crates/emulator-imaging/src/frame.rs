@@ -4,8 +4,8 @@
 //! Host scene. A board's picture ([`HostScene`], chosen when the board is created and
 //! replaceable while it runs) replaces the flat source, for live view ([`paint_scene`], MOVDC)
 //! and for still captures ([`host_still_422`], the XP5 JPEG encoder shortcut). A host names it
-//! as a [`ScenePicture`]; the `XT5_SCENE` environment variable names the default picture of a
-//! board whose host names none, in the same forms:
+//! as a [`ScenePicture`] (the camera description's `picture`); a board whose host names none
+//! shows the flat source. The picture forms:
 //!
 //! - `bars`: colour bars with a moving marker.
 //! - `PATH.bmp`: an uncompressed 24- or 32-bit BMP.
@@ -251,8 +251,8 @@ pub fn bmp_bytes(b: &[u8]) -> Option<Scene> {
     })
 }
 
-/// What a board's camera sees, as a host names it: the [`ScenePicture`] forms are the
-/// `XT5_SCENE` forms (see the module documentation), plus BMP bytes and the flat stand-in.
+/// What a board's camera sees, as a host names it: the picture forms of the module
+/// documentation, plus BMP bytes and the flat stand-in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScenePicture {
     /// No picture: the imaging models paint their declared flat source.
@@ -263,14 +263,14 @@ pub enum ScenePicture {
     Bmp(std::path::PathBuf),
     /// The bytes of an uncompressed 24- or 32-bit BMP.
     BmpBytes(Vec<u8>),
-    /// A live source: `video:…` or `fifo:…`, as `XT5_SCENE` names one.
+    /// A live source: `video:…` or `fifo:…`.
     Live(String),
 }
 
 impl ScenePicture {
     /// The picture a spec names: `none` (or empty) for [`ScenePicture::Flat`], `bars`,
-    /// `video:…` or `fifo:…`, and otherwise the path of a BMP file. These are the
-    /// `XT5_SCENE` forms.
+    /// `video:…` or `fifo:…`, and otherwise the path of a BMP file (the camera description's
+    /// `picture` forms).
     pub fn parse(spec: &str) -> Self {
         match spec {
             "" | "none" => Self::Flat,
@@ -282,9 +282,20 @@ impl ScenePicture {
         }
     }
 
+    /// The picture in its spec form for diagnostics; BMP bytes are named by their length.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Flat => "none".into(),
+            Self::Bars => "bars".into(),
+            Self::Bmp(path) => path.display().to_string(),
+            Self::BmpBytes(bytes) => format!("BMP of {} bytes", bytes.len()),
+            Self::Live(source) => source.clone(),
+        }
+    }
+
     /// The scene this picture shows, or `None` for the flat stand-in. A BMP that cannot be
-    /// read is refused; a live source that cannot start shows colour bars, as `XT5_SCENE`
-    /// does. `label` names the picture in the diagnostics.
+    /// read is refused; a live source that cannot start shows colour bars. `label` names the
+    /// picture in the diagnostics.
     pub fn scene(&self, label: &str) -> Result<Option<Scene>, String> {
         Ok(match self {
             Self::Flat => None,
@@ -336,40 +347,6 @@ fn live_scene(name: &str, label: &str) -> Scene {
     }
 }
 
-/// The scene the `XT5_SCENE` environment variable selects: `bars` for colour bars, the path
-/// of an uncompressed 24- or 32-bit BMP, or a live `video:` or `fifo:` source (see the module
-/// documentation). `None` when the variable is unset or the BMP is unreadable; a live source
-/// that cannot start falls back to colour bars.
-///
-/// The variable is read once per process. It is the default picture of every board whose host
-/// names none ([`HostScene`]), so one process's boards share this one scene.
-pub fn env_scene() -> Option<Arc<Scene>> {
-    static SCENE: OnceLock<Option<Arc<Scene>>> = OnceLock::new();
-    SCENE
-        .get_or_init(|| {
-            let name = std::env::var("XT5_SCENE").ok().filter(|name| !name.is_empty())?;
-            match ScenePicture::parse(&name) {
-                ScenePicture::Flat => None,
-                ScenePicture::Bmp(path) => {
-                    let scene = bmp(&name);
-                    match &scene {
-                        Some(Scene::Picture { width, height, .. }) => {
-                            eprintln!("XT5_SCENE: {name} {width}x{height}")
-                        }
-                        _ => eprintln!(
-                            "XT5_SCENE: {} is not a readable uncompressed 24/32-bit BMP; using the flat source",
-                            path.display()
-                        ),
-                    }
-                    scene
-                }
-                picture => picture.scene("XT5_SCENE").ok().flatten(),
-            }
-            .map(Arc::new)
-        })
-        .clone()
-}
-
 /// A board's host scene: the picture its imaging models present, chosen when the board is
 /// created and replaceable while it runs. The board's runtime hands every model the same
 /// handle ([`fujimod_emulator_devices::Host::host_scene`]); [`HostScene::set`] changes what
@@ -382,11 +359,6 @@ impl HostScene {
     /// A handle showing `scene` (`None`: the flat stand-in).
     pub fn new(scene: Option<Scene>) -> Self {
         Self(Arc::new(RwLock::new(scene.map(Arc::new))))
-    }
-
-    /// A handle showing what `XT5_SCENE` selects, the process default.
-    pub fn from_env() -> Self {
-        Self(Arc::new(RwLock::new(env_scene())))
     }
 
     /// The picture shown now.
@@ -423,13 +395,11 @@ pub fn scene_key(scene: Option<&Arc<Scene>>) -> (usize, u64) {
     )
 }
 
-/// The picture a device's board shows: the board's [`HostScene`], or the process default
-/// ([`env_scene`]) on a runtime that keeps none.
+/// The picture a device's board shows: the board's [`HostScene`], or none (the flat source)
+/// on a runtime that keeps no host scene.
 pub fn scene_of(cx: &Cx<'_>) -> Option<Arc<Scene>> {
-    match cx.host_scene() {
-        Some(slot) => HostScene::from_slot(&slot).map_or_else(env_scene, HostScene::current),
-        None => env_scene(),
-    }
+    let slot = cx.host_scene()?;
+    HostScene::from_slot(&slot)?.current()
 }
 
 /// Bar colours (R, G, B) left to right.
@@ -676,8 +646,7 @@ pub fn still_scene(cx: &Cx<'_>) -> Arc<Scene> {
 /// (`real`): the X-T5 still RAW channel writes the scene as X-Trans samples, RIFP develops it,
 /// RESZ scales it to the main picture and RZL2 to the preview and thumbnail, and
 /// [`host_still_422`] no longer supplies any JPEG encode. Unset or any other value keeps the
-/// encoder shortcut. Read once per process; a host input outside the run definition, like
-/// `XT5_SCENE`.
+/// encoder shortcut. Read once per process; a host input outside the run definition.
 pub fn still_path_real() -> bool {
     use std::sync::OnceLock;
     static REAL: OnceLock<bool> = OnceLock::new();
@@ -696,7 +665,7 @@ pub fn still_path_real() -> bool {
 /// brightness the camera metered) declares it here. The sensor read-out and the metering
 /// statistics see the scene's linear levels times this factor, so the firmware's exposure and
 /// its brightness value follow it. Read once per process; a host input outside the run
-/// definition, like `XT5_SCENE`.
+/// definition.
 pub fn scene_luminance() -> f64 {
     use std::sync::OnceLock;
     static LUMINANCE: OnceLock<f64> = OnceLock::new();
@@ -726,7 +695,7 @@ fn scene_stops(value: &str) -> Option<f64> {
 /// two-plane 4:2:0 -> TNR from the MOVDC picture, in the RAW modes (4K) RIFP RAW develop ->
 /// RESZ two-plane 4:2:0 from the sensor RAW, which also needs `XT5_STILL_PATH=real`. Unset or
 /// any other value keeps the encoder shortcut. Read once per process; a host input outside
-/// the run definition, like `XT5_SCENE`.
+/// the run definition.
 pub fn movie_path_real() -> bool {
     use std::sync::OnceLock;
     static REAL: OnceLock<bool> = OnceLock::new();
@@ -1498,22 +1467,16 @@ mod tests {
         assert_eq!(painted(&mut b).as_ref(), Some(&red_rows));
     }
 
-    /// A runtime that keeps no host scene shows the process default, `XT5_SCENE`; so does a
-    /// board given a handle made from it.
+    /// A runtime that keeps no host scene, and a board whose host names no picture, show the
+    /// flat source: no environment variable or process default supplies one.
     #[test]
-    fn a_runtime_without_a_host_scene_shows_the_process_default() {
-        let same = |a: Option<Arc<Scene>>, b: Option<Arc<Scene>>| match (a, b) {
-            (None, None) => true,
-            (Some(a), Some(b)) => Arc::ptr_eq(&a, &b),
-            _ => false,
-        };
+    fn without_a_named_picture_a_board_shows_the_flat_source() {
         let mut plain = board(None);
-        assert!(same(scene_of(&Cx::new(&mut plain, 0, 0, 0)), env_scene()));
-        let mut defaulted = board(Some(&HostScene::from_env()));
-        assert!(same(
-            scene_of(&Cx::new(&mut defaulted, 0, 0, 0)),
-            env_scene()
-        ));
+        assert!(scene_of(&Cx::new(&mut plain, 0, 0, 0)).is_none());
+        assert_eq!(painted(&mut plain), None);
+        let mut unnamed = board(Some(&HostScene::default()));
+        assert!(scene_of(&Cx::new(&mut unnamed, 0, 0, 0)).is_none());
+        assert_eq!(painted(&mut unnamed), None);
     }
 
     /// The still data path (the XP4 still read-out, the XP5 still channel) and the XP5 JPEG

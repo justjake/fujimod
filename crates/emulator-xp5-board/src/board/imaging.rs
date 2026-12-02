@@ -113,7 +113,7 @@ pub fn register_all(
         _ => sensor,
     };
     // XT5_STILL_PATH=real: the modelled still data path (sensor RAW -> RIFP -> RESZ), see
-    // fujimod_emulator_xp5_imaging::imaging::still. A host input, like XT5_SCENE.
+    // fujimod_emulator_xp5_imaging::imaging::still. A host input.
     let still_path = fujimod_emulator_imaging::frame::still_path_real();
     let sensor = if still_path {
         sensor.with_still_channel(sensor::StillChannel {

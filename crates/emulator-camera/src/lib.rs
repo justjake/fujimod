@@ -74,7 +74,6 @@ impl std::fmt::Display for Stage {
 pub use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 /// The external face detector results a request may select.
 pub use fujimod_catalog_run_inputs::RunFaceResultProfile;
-/// The camera a boot reaches.
 pub use fujimod_emulator_boot::Camera;
 /// A declared FAT geometry for a stock SD card.
 pub use fujimod_emulator_boot::CardLayout;
@@ -82,3 +81,6 @@ pub use fujimod_emulator_boot::CardLayout;
 pub use fujimod_emulator_boot::{BootRomUse, StartupPath};
 /// The CPU execution policy a request selects.
 pub use fujimod_emulator_cpu::ExecutionPolicy;
+/// The camera a boot reaches.
+/// The picture a camera sees ([`Request::picture`]).
+pub use fujimod_emulator_session::ScenePicture;

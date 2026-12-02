@@ -363,9 +363,10 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
         })?;
         part(&Sha256::digest(&bytes));
     }
-    // A boot to REC writes the picture into the camera's memory. A picture the
-    // request names is part of the saved boot's inputs; the `XT5_SCENE`
-    // default stays outside the key, as it always has.
+    // A boot to REC writes the picture into the camera's memory, so a picture
+    // the request names is part of the saved boot's inputs. A request that
+    // names none shows the flat stand-in, which the key's absence of a picture
+    // part records.
     if let Some(picture) = &request.picture {
         use fujimod_emulator_session::ScenePicture;
         part(b"picture");

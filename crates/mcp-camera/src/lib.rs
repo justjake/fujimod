@@ -218,6 +218,20 @@ pub struct TurnParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct PictureParams {
+    /// Camera name.
+    pub camera: String,
+    /// The picture the camera sees, in the forms of the camera description's
+    /// `picture`: `bars`, `video:…` or `fifo:…` for a live source, `none` for
+    /// the flat stand-in, or the host path of an uncompressed 24- or 32-bit BMP.
+    pub picture: String,
+    /// Guest milliseconds to keep running after the change. Defaults to 500.
+    pub settle_ms: Option<u64>,
+    /// Return the screen afterwards. Defaults to true.
+    pub screen: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct SetParams {
     /// Camera name.
     pub camera: String,
@@ -544,6 +558,33 @@ camera_press; rotary detents turn with camera_turn."
     }
 
     #[tool(
+        description = "Change the picture the camera sees, from its next frame, statistics \
+sample or encode on, keep running for `settle_ms`, and return the new state and screen. An \
+unreadable BMP is refused and the camera keeps its picture."
+    )]
+    async fn camera_set_picture(
+        &self,
+        Parameters(params): Parameters<PictureParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let PictureParams {
+            camera,
+            picture,
+            settle_ms,
+            screen,
+        } = params;
+        let result = self
+            .on(&camera, move |camera| {
+                camera.set_picture(&picture, settle_ms.unwrap_or(500))?;
+                camera.observe(screen.unwrap_or(true))
+            })
+            .await;
+        match result {
+            Ok((summary, png)) => reply(summary, png),
+            Err(error) => failed(error),
+        }
+    }
+
+    #[tool(
         description = "Turn a rotary control by detents, keep running for `settle_ms`, and \
 return the new state and screen."
     )]
@@ -768,6 +809,24 @@ mod tests {
             .collect();
         required.sort_unstable();
         assert_eq!(required, ["camera", "control", "position"]);
+    }
+
+    #[test]
+    fn camera_set_picture_takes_a_camera_and_a_picture() {
+        let tools = module(std::env::temp_dir()).tools();
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name == "camera_set_picture")
+            .expect("camera_set_picture is declared");
+        let schema = serde_json::to_value(&tool.input_schema).unwrap();
+        let mut required: Vec<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        required.sort_unstable();
+        assert_eq!(required, ["camera", "picture"]);
     }
 
     #[test]
