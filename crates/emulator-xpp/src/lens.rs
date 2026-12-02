@@ -72,8 +72,13 @@ const PAGE_SIZE: u32 = 0x18;
 const DATA_SESSION: u32 = 0xc0;
 const DATA_PAGE_BYTES: usize = 0x800;
 /// Commands after which the lens moves and holds the ready line low
-/// (0xa9: the half-press drive, see the module notes).
-const MOVES: [u32; 3] = [0x40, 0x56, 0xa9];
+/// (0xa9: the half-press drive, see the module notes). X-T20 2.11 enters
+/// playback by sending 0x80, 0xff and then 0xa0 with data 0x8001, and reads
+/// the card only after the ready line has cycled: without a busy cycle the
+/// playback screen never appears. Which of the three moves the lens is not
+/// decoded; 0xa0 carries a data word like a drive and is the last before
+/// the wait, so it is taken to be the move.
+const MOVES: [u32; 4] = [0x40, 0x56, 0xa9, 0xa0];
 
 fn checksum(word: u32) -> u32 {
     ([7, 12, 17, 22, 27]
@@ -742,6 +747,19 @@ mod tests {
         advance(&mut lens, &mut h, 1210);
         assert!(pins.lock().unwrap().input(14, 1));
         assert_eq!(lens.line.drives, 2);
+        // Entering playback: 0x80 and 0xff leave the line alone, then 0xa0
+        // with data 0x8001 cycles it before the body reads the card.
+        transfer(&mut lens, &mut h, seal(ACK | 0xa9 << 6));
+        transfer(&mut lens, &mut h, seal(0x80 << 6));
+        transfer(&mut lens, &mut h, seal(ACK | 0x80 << 6));
+        transfer(&mut lens, &mut h, seal(0xff << 6));
+        transfer(&mut lens, &mut h, seal(ACK | 0xff << 6));
+        assert!(pins.lock().unwrap().input(14, 1));
+        transfer(&mut lens, &mut h, seal(0x8001 << 16 | 0xa0 << 6));
+        assert!(!pins.lock().unwrap().input(14, 1));
+        advance(&mut lens, &mut h, 1260);
+        assert!(pins.lock().unwrap().input(14, 1));
+        assert_eq!(lens.line.drives, 3);
     }
 
     #[test]
