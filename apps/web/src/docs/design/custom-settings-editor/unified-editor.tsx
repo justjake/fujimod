@@ -762,6 +762,7 @@ function SettingRow(props: {
                 step={1}
                 zero={Math.max(0, slider().steps.indexOf(0))}
                 format={(i) => fmtStep(slider().steps[i])}
+                every={slider().dialEvery}
                 width={width()}
                 height={controlHeight}
                 focused={focused()}

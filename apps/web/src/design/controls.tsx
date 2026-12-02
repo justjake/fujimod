@@ -428,10 +428,15 @@ export function Dial(props: {
   changed: boolean;
   bare?: boolean;
   track?: string;
+  /** Without a name: a label every this many steps, counted from zero, and
+   * the value over the mark; the steps between are plain ticks (EXPOSURE's
+   * whole stops over its thirds). */
+  every?: number;
   set: (value: number) => void;
   onFocus?: () => void;
 }) {
   const named = props.name !== undefined;
+  const every = named ? undefined : props.every;
   const count = () => Math.round((props.max - props.min) / props.step) + 1;
   /* Ticks every step, as far apart as the step count allows; a labeled major
      tick every few steps, counted from zero. */
@@ -443,15 +448,16 @@ export function Dial(props: {
       (_, i) => (props.format ?? signed)(props.min + i * props.step).length,
     ),
   );
-  const SPACING =
-    props.name === undefined
+  const SPACING = every
+    ? 18
+    : props.name === undefined
       ? Math.max(38, widest * 13 + 10)
       : count() <= 11
         ? 30
         : count() <= 21
           ? 20
           : 15;
-  const MAJOR = props.name === undefined ? 1 : SPACING >= 30 ? 2 : SPACING >= 20 ? 4 : 5;
+  const MAJOR = every ?? (props.name === undefined ? 1 : SPACING >= 30 ? 2 : SPACING >= 20 ? 4 : 5);
   const label = (v: number) => (props.format ?? signed)(v);
   const indexOf = (v: number) => (v - props.min) / props.step;
   const zero = () => indexOf(props.zero ?? 0);
@@ -515,6 +521,9 @@ export function Dial(props: {
             {(i) => {
               const major = () => (i - Math.round(zero())) % MAJOR === 0;
               const near = () => (active() ? Math.max(0, 1 - Math.abs(i - shown()) / 2.5) : 0);
+              /* With `every`, the value over the mark takes the place of
+                 the labels beside it. */
+              const covered = () => every !== undefined && Math.abs(i - shown()) < 1.6;
               return (
                 <>
                   <Show when={major()}>
@@ -522,7 +531,7 @@ export function Dial(props: {
                       class={`absolute -translate-x-1/2 tabular-nums ${named ? `top-[5px] ${FINE}` : `top-[3px] font-medium ${NOTE}`}`}
                       style={{
                         left: `${i * SPACING}px`,
-                        color: `rgb(255 255 255 / ${(named ? 0.5 : 0.55) + near() * 0.45})`,
+                        color: `rgb(255 255 255 / ${covered() ? 0 : (named ? 0.5 : 0.55) + near() * 0.45})`,
                       }}
                     >
                       {label(props.min + i * props.step)}
@@ -538,7 +547,7 @@ export function Dial(props: {
                       background: `rgb(255 255 255 / ${(major() ? (named ? 0.85 : 0.75) : 0.45) + near() * 0.25})`,
                     }}
                   />
-                  <Show when={i < count() - 1 && SPACING >= 15}>
+                  <Show when={!every && i < count() - 1 && SPACING >= 15}>
                     <For each={[1, 2]}>
                       {(third) => (
                         <span
@@ -580,6 +589,14 @@ export function Dial(props: {
           'box-shadow': named ? 'none' : '0 0 0 1px rgb(0 0 0 / 0.55)',
         }}
       />
+      <Show when={every}>
+        <span
+          class={`absolute top-[3px] -translate-x-1/2 font-medium whitespace-nowrap tabular-nums ${NOTE}`}
+          style={{ left: `${props.width / 2}px`, color: '#fff' }}
+        >
+          {label(props.value)}
+        </span>
+      </Show>
     </RowCard>
   );
 }
