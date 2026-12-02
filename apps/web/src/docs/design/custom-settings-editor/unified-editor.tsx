@@ -1158,31 +1158,22 @@ export function UnifiedEditor(props: {
       case 'angle':
         return (
           <div
-            class="flex h-[46px] items-center gap-[4px] pl-[12px]"
+            class="py-[2px]"
             data-anchor="crop-angle"
             data-focused={focused() ? '' : undefined}
-            style={rowStyle()}
+            style={{ 'grid-column': 'span 2' }}
             onClick={() => focusRaw('angle')}
           >
-            <span
-              class={`w-[64px] shrink-0 font-semibold tracking-[0.08em] ${HEAD}`}
-              style={{ color: 'rgb(255 255 255 / 0.5)' }}
-            >
-              ANGLE
-            </span>
-            <Slider
+            <Dial
+              name="ANGLE"
               value={crop.angle}
               min={-ANGLE_MAX}
               max={ANGLE_MAX}
               step={ANGLE_STEP}
-              zero={0}
               format={angleName}
-              every={10 / ANGLE_STEP}
-              width={SCROLLER - 80}
-              height={44}
+              width={rowWidth()}
               focused={focused()}
               changed={crop.angle !== 0}
-              bare
               set={crop.setAngle}
               onFocus={() => focusRaw('angle')}
             />
