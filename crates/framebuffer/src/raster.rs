@@ -376,7 +376,10 @@ pub fn composite_snapshot(
     if s.pixels.is_empty() || p.work_x >= end {
         return Ok(());
     }
+    // The unscaled fast path blends as `blend` does for an opaque plane; a
+    // plane-wide alpha (`plane_alpha`) takes the general path below.
     if !yuv
+        && p.plane_alpha == 255
         && p.sampling.is_none_or(|q| q[0] == 4096)
         && p.source_width == p.work_width
     {

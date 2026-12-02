@@ -35,11 +35,6 @@ pub fn mpidr_read(word: u32) -> bool {
     word & 0x0fff_0fff == 0x0e10_0fb0 && (word >> 12) & 15 != 15
 }
 
-/// MRC p15,4,Rt,c15,c0,0 (CBAR) into a core register, any condition.
-pub fn cbar_read(word: u32) -> bool {
-    word & 0x0fff_0fff == 0x0e9f_0f10 && (word >> 12) & 15 != 15
-}
-
 pub fn framework_instruction(word: u32) -> bool {
     let body = word & 0x0fff_ffff;
     if body & 0x0f00_0f10 == 0x0e00_0f10

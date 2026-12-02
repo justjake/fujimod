@@ -2374,7 +2374,7 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             Value::Unit
         }
         Operation::SetArmv7aConfigurationBase(cbar, cycles_per_tick) => {
-            cpu.set_armv7a_configuration_base(cbar, cycles_per_tick)?;
+            cpu.set_armv7a_native_cbar(cbar, cycles_per_tick)?;
             Value::Unit
         }
         Operation::SetArmv7aOwnerExclusives(on) => {
@@ -2891,7 +2891,7 @@ impl Cpu for CpuWorker {
     fn set_armv7a_affinity(&self, mpidr: u32) -> Result<(), String> {
         self.unit(Operation::SetArmv7aAffinity(mpidr))
     }
-    fn set_armv7a_configuration_base(&self, cbar: u32, cycles_per_tick: u64) -> Result<(), String> {
+    fn set_armv7a_native_cbar(&self, cbar: u32, cycles_per_tick: u64) -> Result<(), String> {
         self.unit(Operation::SetArmv7aConfigurationBase(cbar, cycles_per_tick))
     }
     fn set_armv7a_owner_exclusives(&self, on: bool) -> Result<(), String> {
@@ -3725,6 +3725,7 @@ impl Drop for CpuWorker {
 #[cfg(test)]
 mod architecture_tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     unsafe fn unexpected_read(_: u64, _: u32, _: *mut std::ffi::c_void) -> u64 {
         0xdead
