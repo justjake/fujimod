@@ -603,6 +603,48 @@ fn a_global_reset_frame_ends_without_a_phase_0_edge() {
     assert_eq!(h.irqs, [(1, 41), (0, 40)]);
     frame(&mut d, &mut h, 30, 0);
     assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
+    // The frame a source selection starts ends with both phases even under
+    // global reset (card 64: irq 39 0.15 ms after the exposure frame's
+    // starting irq 41); the free-running frame after it ends without phase 0.
+    let (mut sensor, _) = curtain_sensor(
+        vec![0x2c],
+        Some(fujimod_emulator_parts_sensor::xtrans16::Curtains {
+            first_output: 0,
+            second_output: 1,
+            light_offset_seconds: 0.,
+        }),
+    );
+    for word in [[0x81, 0, 0x2c, 0, 0, 0, 0, 0], [0x81, 1, 4, 0, 0, 0, 0, 0]] {
+        sensor.command(&word).unwrap();
+    }
+    let mut w = input_wiring();
+    w.frame_period = Some(Arc::new(Mutex::new(10)));
+    w.sensor = Some(sensor);
+    let mut o = input_options();
+    o.sensor_period_ticks = Some(100);
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+        secondary: true,
+        companion_secondary: true,
+        gate_start_edges: true,
+    });
+    let mut d = ImageInput::new(o, w).unwrap();
+    let mut h = TestHost::new();
+    write(&mut d, &mut h, 0xfff10048, 1);
+    advance(&mut d, &mut h, 3);
+    write(&mut d, &mut h, 0xfff1038c, 0x10003);
+    assert_eq!(h.irqs, [(0, 39), (1, 41)]);
+    let acknowledged = |d: &mut ImageInput, h: &mut TestHost, tick| {
+        h.irqs.clear();
+        write(d, h, 0xfff10388, 0);
+        write(d, h, 0xfff10388, 1);
+        advance(d, h, tick);
+    };
+    acknowledged(&mut d, &mut h, 13);
+    assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
+    acknowledged(&mut d, &mut h, 23);
+    assert_eq!(h.irqs, [(1, 41), (0, 40)]);
 }
 #[test]
 fn a_gate_turning_on_starts_a_synced_sensor_frame() {
