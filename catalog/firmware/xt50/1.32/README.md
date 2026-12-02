@@ -12,6 +12,26 @@ The required update is `FWUP0033.DAT`, 110561484 bytes, SHA-256
 The emulator checks this identity and each mapped section's digest. Firmware
 bytes are supplied by the caller and are not included in the repository.
 
+## Reference profiles
+
+Start further bring-up from the existing [X-T5 body](../../../bodies/xt5/body.json)
+and [X100VI body](../../../bodies/x100vi/body.json), checking their shared XP5
+models and tests before tracing a new X-T50 stall. Use X-T5 as the main board
+reference; X100VI provides another sensor, display, and power reference.
+Their [X-T5 manifest](../../xt5/4.31/xp5-boot/manifest.toml) and
+[X100VI manifest](../../x100vi/1.31/xp5-boot/manifest.toml) also record why
+particular memory regions are needed. Confirm X-T50-specific pin assignments,
+memory extents, and reset inputs before adding them to this body.
+
+| Area | Existing starting point | X-T50 follow-up |
+| --- | --- | --- |
+| Sensor power | Both reference bodies declare GPIO 4.4 output feedback | Now reused and verified through stock shooting startup |
+| Sensor and receiver | All three select the shared X-Trans 5 HR part and XP5 receiver models | Keep shared register behavior; check differences at the actual failing interface |
+| Memory | Both reference manifests cover the still arena through `0x80000000`; X-T5 also declares higher capture/playback regions | The low arena is confirmed; higher regions need X-T50 evidence |
+| Preview source | The [shared scene input](../../../../crates/emulator-imaging/README.md) supports `XT5_SCENE=bars` | Verified below; the default gray source is not itself a display failure |
+| Battery and optics | Reference bodies declare a fuel gauge; X-T5 declares lens-mount and stabilizer wiring | Compare these omissions with X-T50 accesses before inventing new models or changing shared defaults |
+| Processing completion | Shared completion blocks and the DV720 register aperture already exist | Resolve the remaining handshake limitations; do not substitute task flags or older firmware patches |
+
 ## Startup evidence
 
 All addresses below are from this exact update. DAT offsets address the original
@@ -186,8 +206,11 @@ With this connection, a 12-second strict Hypervisor A53 / Unicorn M4 run
 using the setup script and virtual SD card reaches the 960x640 shooting
 screen. Receiver 0 initializes and produces 124 frames; the LCD has both
 OSD and picture enabled. There are no failures, unmodeled accesses, patches,
-or discovery interventions. The captured preview is flat gray; it does not
-establish the fidelity of the sensor/image-processing path or a saved still.
+or discovery interventions. With no explicit scene input the preview is flat
+gray, the shared model's default source. Repeating the same 12-second run with
+`XT5_SCENE=bars` renders the existing color-bar source under the stock shooting
+overlay, without an emulator change. This validates the synthetic preview
+route, not sensor/image-processing fidelity or a saved still.
 
 Follow-up runs of 22 and 23 seconds exercise menu, playback, shutter, and
 power-off inputs. They do not yet establish a shooting-menu response, capture,
