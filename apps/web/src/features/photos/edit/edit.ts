@@ -2,11 +2,13 @@
    lasting property of the shot, kept as it changes; a saved version is a
    frozen copy of one. */
 import {
+  ASPECTS,
   BASE_RECIPE,
   CLARITY_STEPS,
   LEVELS,
   NR_LEVELS,
   RAW_OPTIONS,
+  type AspectId,
   type Film,
   type RecipeValues,
 } from './develop/model';
@@ -25,20 +27,6 @@ export interface Crop {
   turns: 0 | 1 | 2 | 3;
   flip: boolean;
 }
-
-/** A crop's shape: the frame's own, a fixed ratio, or any. */
-export type AspectId = 'original' | '1:1' | '4:5' | '5:4' | '3:2' | '16:9' | '65:24' | 'free';
-
-export const ASPECTS: { id: AspectId; name: string; ratio: number | null }[] = [
-  { id: 'original', name: 'ORIGINAL', ratio: 3 / 2 },
-  { id: '1:1', name: '1:1', ratio: 1 },
-  { id: '4:5', name: '4:5', ratio: 4 / 5 },
-  { id: '5:4', name: '5:4', ratio: 5 / 4 },
-  { id: '3:2', name: '3:2', ratio: 3 / 2 },
-  { id: '16:9', name: '16:9', ratio: 16 / 9 },
-  { id: '65:24', name: '65:24', ratio: 65 / 24 },
-  { id: 'free', name: 'FREE', ratio: null },
-];
 
 /** How saved JPEGs are written, each a choice of RAW CONVERSION's options. */
 export interface Output {

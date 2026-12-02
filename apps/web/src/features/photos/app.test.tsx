@@ -123,57 +123,62 @@ test('every camera key has a control under the screen, and a tap on one presses 
   }
 });
 
-/** In the editor: one step more push, in LIGHT. */
+/** In the editor: a change to FILE TYPE, from its list. */
 function changeEdit(host: HTMLElement) {
-  host.querySelector<HTMLElement>('[data-testid="editor"] .ed-rail [aria-label="LIGHT"]')?.click();
+  host.querySelector<HTMLElement>('[data-testid="editor"] [data-anchor="raw-2"]')?.click();
   flush();
-  host
-    .querySelector('[data-testid="editor"] [data-row="push"]')
-    ?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-  flush();
-  press('ArrowRight');
+  press('ArrowDown');
+  press('Enter');
 }
 
-/** In the editor: SAVE VERSION, from Q. */
+/** In the editor: SAVE AS, THIS FRAME's save row. */
 function createJpeg(host: HTMLElement) {
-  press('q');
-  [...host.querySelectorAll<HTMLElement>('.k-sheet .k-row')]
-    .find((el) => el.querySelector('.k-row-label')?.textContent === 'SAVE VERSION')
-    ?.click();
+  host.querySelector<HTMLElement>('[data-testid="editor"] [data-anchor="raw-create"]')?.click();
   flush();
 }
 
-test('an edit is kept as it changes; SAVE VERSION keeps a version and stays; leaving loses nothing', () => {
+test('an edit is kept as it changes; SAVE AS keeps a version and stays; leaving loses nothing', () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PhotosApp />, host);
   flush();
   try {
     const openEditor = () => press('q');
-    const frame = () => host.querySelector('[data-testid="editor-title"]')?.textContent ?? '';
+    const editor = () => host.querySelector('[data-testid="editor"]');
+    const frame = () => editor()?.querySelector('[data-anchor="raw-frame"]')?.textContent ?? '';
+    const save = () => editor()?.querySelector('[data-anchor="raw-create"]')?.textContent ?? '';
     openEditor();
     expect(frame()).toContain('100-0378 · AS SHOT');
 
-    /* The panels run down the left: PRESETS first, then LIGHT. */
-    const rail = [...host.querySelectorAll('[data-testid="editor"] .ed-rail button')].map((b) =>
-      b.getAttribute('aria-label'),
+    /* THIS FRAME, then CROP; PUSH/PULL is LIGHT's EXPOSURE, at its top. */
+    expect(editor()?.textContent).toContain('THIS FRAME');
+    expect(editor()?.textContent).not.toContain('RAW CONVERSION');
+    expect(editor()?.querySelector('[data-anchor="raw-0"]')).toBeNull();
+    expect(editor()?.textContent).toContain('REVERT TO ORIGINAL');
+    const light = [...(editor()?.querySelectorAll('[data-anchor^="setting-"]') ?? [])].map((el) =>
+      el.getAttribute('data-anchor'),
     );
-    expect(rail).toEqual(['PRESETS', 'LIGHT', 'COLOR', 'EFFECTS', 'DETAIL', 'CROP']);
+    expect(light[0]).toBe('setting-exposure');
 
-    /* A change is kept at once and the edit is unsaved: V1. */
+    /* A change is kept at once in the version being edited: V1. */
     changeEdit(host);
     expect(frame()).toContain('V1');
+    expect(save()).toBe('SAVE AS V1');
 
-    /* SAVE VERSION keeps V1 and the editor stays. */
+    /* SAVE AS keeps V1 and the editor stays. */
     createJpeg(host);
     expect(frame()).toContain('V1');
-    expect(host.textContent).toContain('SAVED AS 100-0378 · V1');
+    expect(save()).toBe('SAVED AS V1');
     expect(host.querySelector('[data-testid="editor"]')).toBeTruthy();
 
-    /* A new change starts V2; Fn undoes it. */
+    /* A new change starts V2; UNDO, from the frame's row, undoes it. */
     changeEdit(host);
     expect(frame()).toContain('V2');
-    press('f');
+    host.querySelector<HTMLElement>('[data-anchor="raw-frame"]')?.click();
+    flush();
+    expect(host.querySelector('.k-sheet .k-title-text')?.textContent).toBe('100-0378 · V2');
+    press('Enter');
+    press('Escape');
     expect(frame()).toContain('V1');
 
     /* PLAY leaves; coming back finds the edit as it was. */

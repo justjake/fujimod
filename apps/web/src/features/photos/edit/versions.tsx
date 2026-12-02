@@ -8,10 +8,16 @@ import { EditedDot, LegendBar } from '../../../design/kit/pieces';
 import { questionScreen } from '../../../design/kit/question';
 import type { Screen, Screens } from '../../../design/kit/screens';
 import type { Item, Legend } from '../../../design/kit/terms';
-import { RAW_OPTIONS, RECIPE_SETTINGS, fmtStep, type SettingGroupId } from './develop/model';
+import {
+  ASPECTS,
+  RAW_OPTIONS,
+  RECIPE_SETTINGS,
+  fmtStep,
+  type SettingGroupId,
+} from './develop/model';
 import { fno } from '../playback/sample-card';
 import type { Photo } from '../playback/types';
-import { ASPECTS, isFullFrame, photoUrl, type Edit } from './edit';
+import { isFullFrame, photoUrl, type Edit } from './edit';
 import type { Library, Version } from './library';
 import { FILM_CATALOG } from './picture';
 import { onVersionImage, versionImage } from './render';

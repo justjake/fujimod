@@ -5,10 +5,10 @@
    drag on a corner sizes it. */
 import { For, Show, createMemo } from 'solid-js';
 
-import { initialFilmCatalog, type Film } from './develop/model';
+import { ASPECTS, initialFilmCatalog, type Film } from './develop/model';
 import { Picture } from './develop/picture';
 import './edit.css';
-import { ASPECTS, PHOTO_H, PHOTO_W, PUSH_ZERO, fitted, moved, type Crop, type Edit } from './edit';
+import { PHOTO_H, PHOTO_W, PUSH_ZERO, fitted, moved, type Crop, type Edit } from './edit';
 
 const FILMS = initialFilmCatalog();
 export const filmOf = (id: string): Film => (FILMS.find((f) => f.id === id) ?? FILMS[0]).film;

@@ -28,6 +28,7 @@ export function CustomSettingsApp(props: {
       ? createInitialState({
           collapsed: {
             raw: false,
+            crop: false,
             recipe: false,
             film: false,
             light: false,

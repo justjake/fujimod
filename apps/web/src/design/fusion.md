@@ -143,32 +143,33 @@ editor on it.
 - **Output** (file type, size, quality, color space) is how saved JPEGs are
   written.
 
-The editor is laid out as Lightroom lays out its panels. The whole picture
-stays in view at the right, with the shot's file number and version over it
-and, under it, the caption: the setting in focus and its value. A rail of
-panels and the panel in use run down the left. Every control is in the panel
-itself, never behind a further menu: strips of the stock icons and values,
-sliders, the tone curve and the color wheel.
+The editor is the custom settings editor, opened on the shot. Its column runs
+down the left of the picture, one scroll of sections that fold open and
+closed in place; the rail beside it jumps to a section and shows where the
+focus is.
 
-- **PRESETS**: FILM and C1–C7 tabs over a grid of the film simulations, or
-  the SD card's custom settings, each drawn on this shot. The picture
-  previews the one in focus; OK applies it, and a check marks the one in use.
-- **LIGHT**: dynamic range, D range priority, highlight and shadow tone,
-  PUSH/PULL and the tone curve (RGB, R, G, B), drawn over the histogram.
-- **COLOR**: white balance and its R and B shift, color, color chrome
-  effect and FX blue, and the color wheel with the film's color scales.
-- **EFFECTS** and **DETAIL**: the recipe's other settings.
-- **CROP**: the shape strip, STRAIGHTEN, ROTATE 90°, FLIP and RESET. While
-  CROP is open the picture shows the whole photo with the crop's frame.
-  ADJUST ON PICTURE gives the keys to the frame: the pad moves it, the rear
-  dial sizes it, the front dial straightens; OK returns.
-
-Keys: the front dial turns between panels; ▲▼ move between rows; ◀▶ and the
-rear dial change the value in focus. On the tone curve OK takes the knots:
-◀▶ choose one, ▲▼ raise it, the rear dial changes channel; OK returns. Fn
-undoes. AF-L shows the picture as shot until pressed again. Q opens SAVE
-VERSION, UNDO, REDO, BACK TO AS SHOT, COPY EDIT TO GROUP and how saved JPEGs
-are written. PLAY or DISP/BACK leaves.
+- **THIS FRAME** heads the column, where RAW CONVERSION heads stock's: the
+  frame's row (its file number and the version being edited; OK opens UNDO,
+  REDO, BACK TO AS SHOT, COPY EDIT TO GROUP and EDIT FROM a saved version),
+  SAVE AS, REVERT TO ORIGINAL, then how saved JPEGs are written (file type,
+  size, quality, color space, LMO).
+- **The version being edited is named.** A change to AS SHOT or to a saved
+  version starts the next version: the frame's row reads V2 and the save
+  row SAVE AS V2. SAVE AS keeps it and reads SAVED AS V2; the next change
+  starts V3. The numbers say what a change does without further copy.
+- **REVERT TO ORIGINAL** returns the edit to the shot as taken, as stock's
+  REFLECT SHOOTING COND. does; it can be undone.
+- **CROP** is the second section: the shape and ADJUST CROP, which shows the
+  whole photo with the crop's frame: the pad moves it, the rear dial sizes
+  it, the front dial straightens, Q turns it a quarter and Fn mirrors it;
+  OK or DISP/BACK returns to the column.
+- **EXPOSURE**, stock's PUSH/PULL PROCESSING, leads LIGHT. DYNAMIC RANGE and
+  D RANGE PRIORITY stay: the X100VI's RAW CONVERSION lists both.
+- **CUSTOM SETTINGS, the film and the recipe's settings** are as in the
+  custom settings editor: the film's tools open in place under the film
+  simulation, a list previews the choice under its cursor on the picture,
+  the caption over the picture names the setting in focus, and the legend at
+  the picture's corner says what OK does. Q compares A | B.
 
 ## Versions
 

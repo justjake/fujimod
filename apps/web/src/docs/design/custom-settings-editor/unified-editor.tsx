@@ -68,6 +68,9 @@ import {
   activeFilmEntry,
   baseFilm,
   cloneFilm,
+  CROP_GRID,
+  FRAME_GRID,
+  RAW_GRID,
   copyChoice,
   copySources,
   enterSection,
@@ -819,6 +822,12 @@ export function UnifiedEditor(props: {
   set: (s: UnifiedState) => void;
   /** PLAY when the editor was opened from playback: back to it. */
   leave?: () => void;
+  /** OK on the opened frame's row: its edit's actions. */
+  openFrame?: () => void;
+  /** ADJUST CROP: the crop's frame over the whole picture. */
+  adjustCrop?: () => void;
+  /** REVERT TO ORIGINAL on the opened frame: back to the shot as taken. */
+  revert?: () => void;
 }) {
   const s = () => props.s;
   const update = (next: UnifiedState) => props.set(next);
@@ -1071,9 +1080,81 @@ export function UnifiedEditor(props: {
     const f = s().focus;
     return f.kind === 'rail' && f.id === id;
   };
-  const isRawFocused = (item: 'strip' | 'reflect' | 'create' | number) => {
+  const isRawFocused = (item: 'strip' | 'reflect' | 'create' | 'crop' | number) => {
     const f = s().focus;
     return f.kind === 'raw' && f.item === item;
+  };
+  /** One of RAW CONVERSION's rows, or THIS FRAME's or CROP's. THIS FRAME's
+   * actions take a whole row. */
+  const rawCell = (item: 'strip' | 'reflect' | 'create' | 'crop' | number) => {
+    if (typeof item === 'number') {
+      const o = RAW_OPTIONS[item];
+      return (
+        <MenuTile
+          label={o.short}
+          value={o.values[s().raw[item] ?? 0]}
+          edited={(s().raw[item] ?? 0) !== RAW_DEFAULT[item]}
+          focused={isRawFocused(item)}
+          anchor={`raw-${item}`}
+          opens
+          run={() =>
+            update({
+              ...s(),
+              focus: { kind: 'raw', item },
+              picker: { kind: 'raw-option', index: item, at: s().raw[item] ?? 0 },
+            })
+          }
+        />
+      );
+    }
+    if (item === 'crop')
+      return (
+        <MenuTile
+          value="ADJUST CROP"
+          opens
+          focused={isRawFocused('crop')}
+          run={() => {
+            update({ ...s(), focus: { kind: 'raw', item: 'crop' } });
+            props.adjustCrop?.();
+          }}
+        />
+      );
+    if (item === 'reflect')
+      return (
+        <MenuTile
+          value={s().frame ? 'REVERT TO ORIGINAL' : 'REFLECT COND.'}
+          wide={!!s().frame}
+          focused={isRawFocused('reflect')}
+          anchor="raw-reflect"
+          run={() => {
+            if (props.revert) {
+              update({ ...s(), focus: { kind: 'raw', item: 'reflect' } });
+              props.revert();
+            } else
+              update(
+                requestReflectShootingCond({ ...s(), focus: { kind: 'raw', item: 'reflect' } }),
+              );
+          }}
+        />
+      );
+    if (item === 'create')
+      return (
+        <MenuTile
+          value={s().frame?.save ?? (s().created === s().crop ? 'CREATED' : 'CREATE JPEG')}
+          focused={isRawFocused('create')}
+          anchor="raw-create"
+          wide={!!s().frame}
+          accent={s().created === s().crop && !isRawFocused('create')}
+          run={() =>
+            update({
+              ...s(),
+              created: s().crop,
+              focus: { kind: 'raw', item: 'create' },
+            })
+          }
+        />
+      );
+    return null;
   };
   const isRecipeFocused = (item: RecipeItem) => {
     const f = s().focus;
@@ -1322,7 +1403,7 @@ export function UnifiedEditor(props: {
               <section ref={(el) => (sectionRefs.raw = el)} class="pt-[5px] pb-[6px]">
                 <SectionHeading
                   icon="raw"
-                  title="RAW CONVERSION"
+                  title={s().frame ? 'THIS FRAME' : 'RAW CONVERSION'}
                   collapsed={s().collapsed.raw}
                   focused={isHeadingFocused('raw')}
                   onToggle={() => toggleSection('raw')}
@@ -1334,11 +1415,13 @@ export function UnifiedEditor(props: {
                   >
                     <div
                       class="flex h-[46px] items-center gap-[8px] px-[10px]"
+                      data-anchor="raw-frame"
                       data-focused={isRawFocused('strip') ? '' : undefined}
                       style={CELL(isRawFocused('strip'))}
                       onPointerDown={() =>
                         update({ ...s(), focus: { kind: 'raw', item: 'strip' } })
                       }
+                      onClick={() => props.openFrame?.()}
                     >
                       <div class="flex min-w-0 grow flex-col gap-[2px]">
                         <span class="truncate text-[18px] leading-none font-semibold text-white">
@@ -1348,7 +1431,10 @@ export function UnifiedEditor(props: {
                           {(s().frame ?? RAWS[s().crop - 1]).info}
                         </span>
                       </div>
-                      <Show when={!s().frame}>
+                      <Show
+                        when={!s().frame}
+                        fallback={<Chevron dir="right" size={12} color="rgb(255 255 255 / 0.5)" />}
+                      >
                         <span class="shrink-0 text-[16px] leading-none text-white/70 tabular-nums">
                           {s().crop}/{RAWS.length}
                         </span>
@@ -1357,50 +1443,31 @@ export function UnifiedEditor(props: {
                     {/* The conversion's settings and actions, as a grid of menu rows: the arrows
                       move among them and OK opens a row's list. */}
                     <div class="grid grid-cols-2" style={{ gap: 'var(--m-group-gap)' }}>
-                      <For each={RAW_OPTIONS}>
-                        {(o, k) => (
-                          <MenuTile
-                            label={o.short}
-                            value={o.values[s().raw[k()] ?? 0]}
-                            edited={(s().raw[k()] ?? 0) !== RAW_DEFAULT[k()]}
-                            focused={isRawFocused(k())}
-                            anchor={`raw-${k()}`}
-                            opens
-                            run={() =>
-                              update({
-                                ...s(),
-                                focus: { kind: 'raw', item: k() },
-                                picker: { kind: 'raw-option', index: k(), at: s().raw[k()] ?? 0 },
-                              })
-                            }
-                          />
-                        )}
+                      <For each={(s().frame ? FRAME_GRID : RAW_GRID).slice(1).flat()}>
+                        {(item) => rawCell(item)}
                       </For>
-                      <MenuTile
-                        value="REFLECT COND."
-                        focused={isRawFocused('reflect')}
-                        run={() =>
-                          update(
-                            requestReflectShootingCond({
-                              ...s(),
-                              focus: { kind: 'raw', item: 'reflect' },
-                            }),
-                          )
-                        }
-                      />
-                      <MenuTile
-                        value={s().created === s().crop ? 'CREATED' : 'CREATE JPEG'}
-                        focused={isRawFocused('create')}
-                        accent={s().created === s().crop && !isRawFocused('create')}
-                        run={() =>
-                          update({
-                            ...s(),
-                            created: s().crop,
-                            focus: { kind: 'raw', item: 'create' },
-                          })
-                        }
-                      />
                     </div>
+                  </div>
+                </Reveal>
+              </section>
+            </Show>
+
+            {/* 1b. [a shot opened from playback] CROP */}
+            <Show when={s().mode === 'raw' && s().frame}>
+              <section ref={(el) => (sectionRefs.crop = el)} class="pt-[4px] pb-[4px]">
+                <SectionHeading
+                  icon="crop"
+                  title="CROP"
+                  collapsed={s().collapsed.crop}
+                  focused={isHeadingFocused('crop')}
+                  onToggle={() => toggleSection('crop')}
+                />
+                <Reveal open={!s().collapsed.crop}>
+                  <div
+                    class="grid grid-cols-2"
+                    style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}
+                  >
+                    <For each={CROP_GRID.flat()}>{(item) => rawCell(item)}</For>
                   </div>
                 </Reveal>
               </section>
@@ -1958,7 +2025,7 @@ export function UnifiedEditor(props: {
                   />
                   <Reveal open={!s().collapsed[group]}>
                     <div style={GROUP_CARD_STYLE}>
-                      <For each={rowsByIcon(group)}>
+                      <For each={rowsByIcon(group, !!s().frame)}>
                         {(rows) => (
                           <For each={rows}>
                             {(setting, i) => (
