@@ -89,6 +89,8 @@ pub(super) struct Route {
 #[derive(Default)]
 pub(super) struct WindowServices {
     current: RwLock<Option<Window>>,
+    /// The board's host scene, for the imaging models a window serves.
+    host_scene: RwLock<Option<fujimod_emulator_devices::HostSceneSlot>>,
     gic: OnceLock<SharedGic>,
     processor_memory: OnceLock<SharedMemory>,
     clocked_poll_core: AtomicUsize,
@@ -105,6 +107,7 @@ struct Window {
     device_epochs: Arc<[AtomicU32]>,
     gic: Option<SharedGic>,
     mprofile: Vec<Option<Arc<Inputs>>>,
+    host_scene: Option<fujimod_emulator_devices::HostSceneSlot>,
 }
 
 const DMA_PAGE_BYTES: u64 = 4096;
@@ -169,6 +172,10 @@ fn overlay_write(address: u64, end: u64, out: &mut [u8], target: u64, bytes: &[u
     }
 }
 impl WindowServices {
+    pub(super) fn set_host_scene(&self, scene: fujimod_emulator_devices::HostSceneSlot) {
+        *self.host_scene.write().unwrap() = Some(scene);
+    }
+
     pub(super) fn admit_clocked_polls(&self, core: Option<usize>) {
         self.clocked_poll_core
             .store(core.map_or(0, |core| core + 1), Ordering::Release);
@@ -245,6 +252,7 @@ impl WindowServices {
                 .iter()
                 .map(|profile| profile.as_ref().map(|_| Arc::default()))
                 .collect(),
+            host_scene: self.host_scene.read().unwrap().clone(),
         };
         for event in events {
             if let Target::DeviceEvent(device) = event.target {
@@ -665,6 +673,9 @@ struct AccessHost<'a> {
 impl Host for AccessHost<'_> {
     fn now(&self) -> u64 {
         self.tick
+    }
+    fn host_scene(&self) -> Option<fujimod_emulator_devices::HostSceneSlot> {
+        self.window.host_scene.clone()
     }
     fn request_pause(&mut self) -> Result<(), String> {
         self.effects.push(Effect::Pause);

@@ -1,7 +1,7 @@
 //! Live host scenes: a video device, a video file or URL, or a raw RGB FIFO, read on a
 //! background thread into a latest-frame buffer.
 //!
-//! `XT5_SCENE` forms handled here (see [`super::host_scene`]):
+//! `XT5_SCENE` forms handled here (see [`super::env_scene`] and [`super::ScenePicture`]):
 //!
 //! - `video:avf:N[@WxH[@FPS]]`: AVFoundation video device `N` (an index or a device name, as
 //!   `ffmpeg -f avfoundation -list_devices true -i ""` lists them): a webcam, OBS Virtual

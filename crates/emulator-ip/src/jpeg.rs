@@ -94,7 +94,7 @@ const NOTED_SCENE_WRITE: u8 = 4;
 
 /// A host picture for a run of `width` x `height`: packed 4:2:2 lines of
 /// `width * 2` bytes, or `None` to encode the source buffer as programmed.
-pub type SceneSource = fn(width: usize, height: usize) -> Option<Vec<u8>>;
+pub type SceneSource = fn(cx: &Cx<'_>, width: usize, height: usize) -> Option<Vec<u8>>;
 const MAX_STREAM: usize = 64 * 1024 * 1024;
 
 /// How the encoder treats words other than its run registers.
@@ -226,7 +226,7 @@ impl Encoder {
     ) -> Result<Vec<u8>, String> {
         let Some(scene) = self
             .scene
-            .and_then(|scene| scene(width, height))
+            .and_then(|scene| scene(cx, width, height))
             .filter(|scene| scene.len() == width * height * 2)
         else {
             return self.source(cx, width, height);

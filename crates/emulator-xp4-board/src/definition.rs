@@ -313,7 +313,8 @@ pub struct Definition {
     /// (opt-in, see `fujimod_emulator_sensor_input::sensor::SceneReadout`):
     /// 16-bit frames of at least `min_lines` lines, with `optical_black`
     /// margins (samples on the left, lines on top). The scene is the
-    /// `XT5_SCENE` host input, colour bars when it is unset. The input
+    /// board's picture (its host scene, `XT5_SCENE` by default), colour bars
+    /// when it shows none. The input
     /// buffer statistics then measure the host scene through the sensor
     /// exposure too (mid grey when it is unset) instead of the declared
     /// uniform statistics scene. Absent, every frame is the synthetic ramp.

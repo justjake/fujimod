@@ -329,8 +329,8 @@ impl Work {
                     chroma_stride: stride,
                 }
             };
-            // XT5_SCENE (a host input outside the checkpoint) replaces the flat source, as
-            // bright as XT5_SCENE_EV declares it.
+            // The board's picture (a host input outside the checkpoint) replaces the flat
+            // source, as bright as XT5_SCENE_EV declares it.
             let exposure = self
                 .exposure
                 .as_ref()
@@ -843,7 +843,7 @@ mod tests {
     /// the latch existed) takes the addresses at the frame end, and so does the packed output.
     #[test]
     fn movdc_two_plane_output_goes_to_the_addresses_programmed_at_the_frame_start() {
-        if fujimod_emulator_imaging::frame::host_scene().is_some() {
+        if fujimod_emulator_imaging::frame::env_scene().is_some() {
             return;
         }
         // 8x4 frames with stride 8: Y at 0x40 * n, C 0x20 after it.
@@ -955,7 +955,7 @@ mod tests {
     /// 0x10030002) produces a full frame and the completion interrupt.
     #[test]
     fn movdc_movie_af_c_s1_programming_produces_a_frame() {
-        if fujimod_emulator_imaging::frame::host_scene().is_some() {
+        if fujimod_emulator_imaging::frame::env_scene().is_some() {
             return;
         }
         let mut work = Work::movdc(BASE, 1000, 77).unwrap();
@@ -985,11 +985,11 @@ mod tests {
         assert!(host.irqs.contains(&(171, true)));
     }
     /// Format 1 (+08 bits 1..0, the FHD movie channel) writes a Y plane at +c0/+c4 and a
-    /// half-height Cb,Cr plane at +c8/+cc, both with the +d0 stride. Without XT5_SCENE the
+    /// half-height Cb,Cr plane at +c8/+cc, both with the +d0 stride. Without a picture the
     /// flat source gives Y = luma and Cb = Cr = 128.
     #[test]
     fn movdc_two_plane_output_writes_luma_and_half_height_chroma_planes() {
-        if fujimod_emulator_imaging::frame::host_scene().is_some() {
+        if fujimod_emulator_imaging::frame::env_scene().is_some() {
             return;
         }
         let mut work = Work::movdc(BASE, 1000, 100).unwrap();

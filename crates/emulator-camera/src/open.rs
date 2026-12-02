@@ -270,6 +270,10 @@ pub struct Request {
     pub clock_seconds_2000: Option<u32>,
     /// A scene document the sensor sees, in place of the run's.
     pub scene: Option<PathBuf>,
+    /// The picture the camera sees. `None`: the picture `XT5_SCENE` names, or
+    /// the flat stand-in. A running camera changes it with
+    /// [`fujimod_emulator_session::Session::set_scene_picture`].
+    pub picture: Option<fujimod_emulator_session::ScenePicture>,
     /// Internal flash and SD card kept from an earlier open, for a power-on.
     pub kept: KeptMedia,
 }
@@ -297,6 +301,7 @@ impl Request {
             settings: BTreeMap::new(),
             clock_seconds_2000: None,
             scene: None,
+            picture: None,
             kept: KeptMedia::default(),
         }
     }
@@ -956,6 +961,12 @@ pub(crate) fn construct(
         .board
         .set_execution_policy(request.policy)
         .map_err(refuse)?;
+    // Every camera keeps its own picture handle, so a host can change it later;
+    // without a request the handle shows what `XT5_SCENE` names.
+    let host_scene = camera.session.host_scene();
+    if let Some(picture) = &request.picture {
+        host_scene.set(picture.scene("picture").map_err(refuse)?);
+    }
     let mut card_files = Vec::new();
     if path == StartupPath::Exr2 {
         card_files = first.read_files()?;

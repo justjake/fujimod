@@ -2,13 +2,14 @@
 //! X-Processor blocks under their wide register contracts
 //! (`fujimod_emulator_ip::jpeg`).
 //!
-//! With `XT5_SCENE` set, every packed 4:2:2 run encodes the host scene
+//! When the board shows a picture (its host scene, `XT5_SCENE` by default),
+//! every packed 4:2:2 run encodes it
 //! (`fujimod_emulator_imaging::frame::host_still_422`) at its programmed size,
 //! written into the programmed source window first. This is a functional
 //! shortcut: sensor readout and the develop blocks (PPFP, IIFP, RIFP, RESZ,
 //! RZL2, MIX, RTCH) are completion stubs that write no pixels, so without it
-//! the JPEG source buffer stays zero. The scene is a host input outside the
-//! run definition and the checkpoint. With `XT5_STILL_PATH=real` RIFP, RESZ
+//! the JPEG source buffer stays zero. The picture is a host input outside the
+//! checkpoint. With `XT5_STILL_PATH=real` RIFP, RESZ
 //! and RZL2 are modelled and the shortcut supplies no encode.
 use fujimod_emulator_devices::graph::{DeviceGraph, DeviceWindow};
 use fujimod_emulator_ip::jpeg::{Decoder, Encoder, Registers, WINDOW};
@@ -106,7 +107,7 @@ mod tests {
     const STREAM_AT: u64 = RAM + 0x8_0000;
     const PITCH_PIXELS: usize = 288;
 
-    fn bars(width: usize, height: usize) -> Option<Vec<u8>> {
+    fn bars(_: &Cx<'_>, width: usize, height: usize) -> Option<Vec<u8>> {
         render_422(&Scene::Bars, width, height)
     }
     fn write(e: &mut Encoder, h: &mut RecordingHost, offset: u64, value: u32) {
@@ -177,7 +178,10 @@ mod tests {
         let line = h
             .bytes(SOURCE_AT + ((8 * PITCH_PIXELS + 16) * 2) as u64, width * 2)
             .unwrap();
-        assert_eq!(line, bars(width, height).unwrap()[..width * 2]);
+        assert_eq!(
+            line,
+            render_422(&Scene::Bars, width, height).unwrap()[..width * 2]
+        );
         assert!(h.bytes(SOURCE_AT, 32).unwrap().iter().all(|&b| b == 0));
     }
 }

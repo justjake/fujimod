@@ -1095,6 +1095,24 @@ fn rprofile_thumb_resumes_after_irq_return_and_a_host_pause() {
     );
 }
 
+/// The host scene a board is given reaches its devices through their context; a board
+/// given none leaves them on the process default.
+#[test]
+fn a_board_gives_its_devices_its_host_scene() {
+    let (mut board, _) =
+        build_rprofile_with_inputs(bus::Mode::Strict, true, Some(Default::default()));
+    let scene = |board: &mut Board| {
+        board
+            .device_input::<Timer, _>(0, |_, cx| Ok(cx.host_scene()))
+            .unwrap()
+    };
+    assert!(scene(&mut board).is_none());
+    let slot: fujimod_emulator_devices::HostSceneSlot = std::sync::Arc::new(17u32);
+    board.install_host_scene(slot.clone());
+    assert!(std::sync::Arc::ptr_eq(&scene(&mut board).unwrap(), &slot));
+    assert!(std::sync::Arc::ptr_eq(&board.host_scene().unwrap(), &slot));
+}
+
 #[test]
 fn external_device_inputs_preserve_time_and_keep_effects_due_after_refusal() {
     let (mut board, probe) =

@@ -292,6 +292,9 @@ struct State {
     execution_policy: ExecutionPolicy,
     // Host computation preference; absent from fingerprints and keyframes.
     device_workers: usize,
+    // The picture the board's imaging models present: a host input, absent from
+    // fingerprints, keyframes and checkpoints. `None`: the process default.
+    host_scene: Option<fujimod_emulator_devices::HostSceneSlot>,
     // Host run boundary, not a device deadline or persistent modeled state.
     clock_limit: Option<u64>,
     power_off: bool,
@@ -938,6 +941,19 @@ impl Board {
         state.refresh_deadlines()?;
         state.refresh_processors()
     }
+    /// Give the board's imaging models this host scene, the picture they
+    /// present ([`fujimod_emulator_devices::HostSceneSlot`]). The handle is
+    /// kept for the board's life; a host changes the picture inside it, which
+    /// the next frame reads. Without one the models show the process default.
+    /// A host input: no fingerprint, keyframe or checkpoint holds it.
+    pub fn install_host_scene(&mut self, scene: fujimod_emulator_devices::HostSceneSlot) {
+        self.window_services.set_host_scene(scene.clone());
+        self.state.borrow_mut().host_scene = Some(scene);
+    }
+    /// The host scene [`Board::install_host_scene`] gave the board.
+    pub fn host_scene(&self) -> Option<fujimod_emulator_devices::HostSceneSlot> {
+        self.state.borrow().host_scene.clone()
+    }
     /// Drain derived work before changing a stopped owner's executor. Joining
     /// computation never publishes its DMA payload or interrupts.
     pub fn set_device_workers(&mut self, count: usize) -> Result<(), String> {
@@ -1074,6 +1090,7 @@ impl Board {
             host_pause: host_pause.clone(),
             execution_policy: ExecutionPolicy::Exact,
             device_workers: 0,
+            host_scene: None,
             clock_limit: None,
             power_off: false,
             memory: memory.clone(),
@@ -4156,6 +4173,7 @@ impl State {
         let Self {
             execution_policy,
             device_workers,
+            host_scene,
             host_pause,
             power_off,
             bus,
@@ -4199,6 +4217,7 @@ impl State {
         let mut host = Services {
             execution_policy: *execution_policy,
             device_workers: *device_workers,
+            host_scene,
             host_pause,
             power_off,
             memory,
@@ -5293,6 +5312,7 @@ impl State {
 struct Services<'a> {
     execution_policy: ExecutionPolicy,
     device_workers: usize,
+    host_scene: &'a Option<fujimod_emulator_devices::HostSceneSlot>,
     host_pause: &'a Cell<bool>,
     power_off: &'a mut bool,
     memory: &'a memory::Memory,
@@ -5366,6 +5386,9 @@ impl Services<'_> {
 impl Host for Services<'_> {
     fn compute_workers(&self) -> usize {
         device_workers(self.execution_policy, self.device_workers)
+    }
+    fn host_scene(&self) -> Option<fujimod_emulator_devices::HostSceneSlot> {
+        self.host_scene.clone()
     }
     fn select_memory(&mut self, decoder: usize, choice: usize) -> Result<(), String> {
         #[cfg(not(target_os = "emscripten"))]

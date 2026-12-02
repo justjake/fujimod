@@ -105,6 +105,7 @@ impl State {
         let Self {
             execution_policy,
             device_workers: _,
+            host_scene: _,
             parked_until_sgi: _,
             host_pause: _,
             clock_limit: _,

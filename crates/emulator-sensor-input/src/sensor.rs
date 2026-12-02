@@ -160,13 +160,17 @@ pub struct ImageRoutes {
 /// in its active area: the first `optical_black.0` samples of every line and the first
 /// `optical_black.1` lines are optical black (1024), and the scene is rendered at the size of
 /// the rest, site (0, 0) still at the destination.
+/// The picture a sensor sees on its board, given a device context: normally
+/// [`fujimod_emulator_imaging::frame::still_scene`], the board's picture or colour bars.
+pub type ScenePicker = fn(&Cx<'_>) -> Arc<Scene>;
+
 #[derive(Clone, Copy)]
 pub struct StillChannel {
     pub channel: usize,
     /// Bit n set: format code n is 16-bit containers.
     pub sixteen_bit_codes: u8,
     /// The picture the sensor sees.
-    pub scene: fn() -> &'static fujimod_emulator_imaging::frame::Scene,
+    pub scene: ScenePicker,
     /// Optical black margins (samples on the left, lines on top) of a 16-bit frame. X-T5
     /// 4.31: still capture writes 7776x5250 and RIFP develops 7752x5184 from sample 24 of line
     /// 66 (input 0xbb10d1e0 in the RAW at 0xbb00f6b0, pitch 0x3d80), so (24, 66).
@@ -186,7 +190,7 @@ pub struct StillChannel {
 #[derive(Clone, Copy)]
 pub struct SceneReadout {
     /// The picture the sensor sees.
-    pub scene: fn() -> &'static fujimod_emulator_imaging::frame::Scene,
+    pub scene: ScenePicker,
     /// Optical black margins (samples on the left, lines on top). X-T4 2.12 develops
     /// 6256 samples a line from sample 24 of line 36 of its read-out, so (24, 36).
     pub optical_black: (u32, u32),
@@ -307,7 +311,7 @@ pub struct Sensor(
     Option<StillChannel>,
     ExposureHandle,
     Option<FrameTiming>,
-    Option<fn() -> &'static Scene>,
+    Option<ScenePicker>,
     Option<SceneReadout>,
     Option<Arc<ExposureLaw>>,
     Option<GeneratorTiming>,
@@ -474,7 +478,7 @@ impl Sensor {
         self
     }
     /// Feed the packed movie RAW DMA channels from the host scene.
-    pub fn with_interleaved_raw12(mut self, scene: fn() -> &'static Scene) -> Self {
+    pub fn with_interleaved_raw12(mut self, scene: ScenePicker) -> Self {
         self.6 = Some(scene);
         self
     }
@@ -682,8 +686,9 @@ impl Sensor {
             let lut = xtrans::Response::xt5(picture.exposure).mosaic_lut();
             let mut samples = vec![0u8; width as usize * 2];
             let mut bytes = vec![0u8; line as usize];
+            let scene = scene(cx);
             fujimod_emulator_imaging::frame::render_rgb_lines(
-                scene(),
+                &scene,
                 width as usize,
                 picture.lines as usize,
                 |y, rgb| {
@@ -706,9 +711,10 @@ impl Sensor {
             }
         } else if let Some(readout) = self.7.filter(|r| !packed12 && height >= r.min_lines) {
             let exposure = self.relative_exposure();
+            let scene = (readout.scene)(cx);
             let (left, top) = write_scene(
                 cx,
-                (readout.scene)(),
+                &scene,
                 (address, stride),
                 (width, height),
                 false,
@@ -808,9 +814,10 @@ impl Sensor {
             return Err("still RAW frame exceeds functional DMA limit".into());
         }
         let exposure = self.relative_exposure();
+        let scene = (still.scene)(cx);
         let (left, top) = write_scene(
             cx,
-            (still.scene)(),
+            &scene,
             (address, pitch),
             (width, lines),
             packed12,
@@ -2063,10 +2070,8 @@ mod tests {
             }
         }
     }
-    fn bars() -> &'static fujimod_emulator_imaging::frame::Scene {
-        static BARS: fujimod_emulator_imaging::frame::Scene =
-            fujimod_emulator_imaging::frame::Scene::Bars;
-        &BARS
+    fn bars(_: &Cx<'_>) -> Arc<fujimod_emulator_imaging::frame::Scene> {
+        Arc::new(fujimod_emulator_imaging::frame::Scene::Bars)
     }
     #[test]
     fn the_still_channel_writes_the_scene_once_per_programming_with_frame_interrupts() {

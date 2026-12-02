@@ -107,6 +107,12 @@ impl InterruptLine {
     }
 }
 
+/// A board's host scene, shared by its runtime and its imaging models: a
+/// `fujimod_emulator_imaging::frame::HostScene`, type-erased here because the
+/// imaging crate builds on this one. The handle stays the same for the board's
+/// life; a scene change replaces the picture inside it.
+pub type HostSceneSlot = std::sync::Arc<dyn std::any::Any + Send + Sync>;
+
 /// Services a runtime gives its devices.
 pub trait Host {
     /// Guest virtual time in the board's unit (X70: virtual timer ticks, so the
@@ -125,6 +131,12 @@ pub trait Host {
     /// path; workers never receive guest state or publish device effects.
     fn compute_workers(&self) -> usize {
         0
+    }
+    /// The board's host scene, the picture its imaging models present, when
+    /// the runtime keeps one per board ([`HostSceneSlot`]). `None` leaves those
+    /// models on the process default, the `XT5_SCENE` environment variable.
+    fn host_scene(&self) -> Option<HostSceneSlot> {
+        None
     }
     /// Call `device.event(cx, token)` at board time `at`.
     fn schedule(&mut self, device: usize, at: u64, token: u64);
@@ -235,6 +247,10 @@ impl<'a> Cx<'a> {
     /// applies every resulting device effect on this context's thread.
     pub fn compute_workers(&self) -> usize {
         self.host.compute_workers()
+    }
+    /// The board's host scene ([`Host::host_scene`]).
+    pub fn host_scene(&self) -> Option<HostSceneSlot> {
+        self.host.host_scene()
     }
     /// Service a composite device's already-due effect at its declared tick.
     /// This changes only the child clock view; it never advances the runtime.
