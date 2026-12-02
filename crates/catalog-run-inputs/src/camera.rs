@@ -75,6 +75,20 @@ pub struct CameraDescription {
     /// open. It can be changed while the camera runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// How bright the picture is, in stops relative to the sensor model's
+    /// reference: a picture holds relative levels only, so a scene meant to be
+    /// as bright or as dim as a real one (a RAF's own scene, at the brightness
+    /// the camera metered) declares it here. Finite, within ±30. Omitted, 0.
+    /// It can be changed while the camera runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_ev: Option<f64>,
+    /// The lens position at which the picture is in focus: `N` in lens units,
+    /// or `N%` of the lens travel from its low end. A position outside the
+    /// travel cannot be reached, which is how a run asks for an autofocus
+    /// failure. Omitted, the picture is in focus at every lens position. It
+    /// can be changed while the camera runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_focus: Option<String>,
     /// Scheduler engine: `unicorn` or `hypervisor`. Omitted, the run's engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
@@ -316,6 +330,12 @@ pub enum ActionInput {
     /// Change the picture the camera sees, in the forms of the camera
     /// description's `picture`; a BMP path is relative to the action list.
     Picture(String),
+    /// Change how bright the picture is, in stops (the camera description's
+    /// `picture_ev`).
+    PictureEv(f64),
+    /// Change where the picture is in focus (the camera description's
+    /// `picture_focus`); `none` puts it in focus at every lens position.
+    PictureFocus(String),
 }
 
 /// A key press and its hold.

@@ -414,6 +414,21 @@
         "null"
       ]
     },
+    "picture_ev": {
+      "description": "How bright the picture is, in stops relative to the sensor model's\nreference: a picture holds relative levels only, so a scene meant to be\nas bright or as dim as a real one (a RAF's own scene, at the brightness\nthe camera metered) declares it here. Finite, within ±30. Omitted, 0.\nIt can be changed while the camera runs.",
+      "format": "double",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "picture_focus": {
+      "description": "The lens position at which the picture is in focus: `N` in lens units,\nor `N%` of the lens travel from its low end. A position outside the\ntravel cannot be reached, which is how a run asks for an autofocus\nfailure. Omitted, the picture is in focus at every lens position. It\ncan be changed while the camera runs.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "run_to_rec": {
       "description": "Run to REC before returning. Omitted, true; false returns before the\nfirst instruction with the power-on holds applied.",
       "type": [

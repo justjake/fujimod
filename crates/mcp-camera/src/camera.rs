@@ -402,15 +402,46 @@ impl Camera {
         self.run_for(settle_ms as f64 / 1000.0)
     }
 
-    /// Show `picture` from the camera's next frame, statistics sample or
-    /// encode on (the camera description's `picture` forms), and keep running
-    /// for `settle_ms`. An unreadable BMP is refused and the picture stays.
-    pub fn set_picture(&mut self, picture: &str, settle_ms: u64) -> Result<(), String> {
+    /// Change what the camera sees from its next frame, statistics sample or encode on: its
+    /// picture (the camera description's `picture` forms), brightness in stops and focus
+    /// position (`N`, `N%` or `none`), each when given; then keep running for `settle_ms`.
+    /// A refused change (an unreadable BMP, a brightness beyond ±30 stops, an unreadable
+    /// focus) leaves what the camera sees as it was.
+    pub fn set_scene(
+        &mut self,
+        picture: Option<&str>,
+        ev: Option<f64>,
+        focus: Option<&str>,
+        settle_ms: u64,
+    ) -> Result<(), String> {
         if settle_ms > 600_000 {
             return Err("settle_ms must be at most 600000".into());
         }
-        let picture = fujimod_emulator_session::ScenePicture::parse(picture);
-        self.session.set_scene_picture(&picture)?;
+        if picture.is_none() && ev.is_none() && focus.is_none() {
+            return Err("give a picture, ev or focus".into());
+        }
+        // Read and check every change before applying any, so a refused one changes nothing.
+        let picture = picture
+            .map(|picture| fujimod_emulator_session::ScenePicture::parse(picture).scene("picture"))
+            .transpose()?;
+        if let Some(stops) = ev
+            && !(stops.is_finite() && stops.abs() <= 30.)
+        {
+            return Err(format!("ev is a number of stops within ±30, not {stops}"));
+        }
+        let focus = focus
+            .map(fujimod_emulator_camera::description::scene_focus)
+            .transpose()?;
+        let scene = self.session.host_scene();
+        if let Some(picture) = picture {
+            scene.set(picture);
+        }
+        if let Some(stops) = ev {
+            scene.set_stops(stops)?;
+        }
+        if let Some(focus) = focus {
+            scene.set_focus(focus);
+        }
         self.run_for(settle_ms as f64 / 1000.0)
     }
 

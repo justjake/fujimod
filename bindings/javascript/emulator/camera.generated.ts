@@ -110,6 +110,16 @@ declare class Camera {
      */
     setScene(width: number, height: number, rgb: Uint8Array): void;
     /**
+     * Make the picture `stops` brighter than the sensor model's reference (0: the
+     * reference) from the next frame on. Refused unless finite and within ±30 stops.
+     */
+    setSceneEv(stops: number): void;
+    /**
+     * Put the picture in focus at `focus` from the next frame on: `N` lens units or `N%` of
+     * the lens travel; omitted or `none`, in focus at every lens position.
+     */
+    setSceneFocus(focus?: string | null): void;
+    /**
      * Show a picture on the camera from its next frame, statistics sample or encode
      * on: `picture` is `bars` or `none` (the flat stand-in), or `bmp` gives the bytes of an
      * uncompressed 24- or 32-bit BMP. A browser reads no host path or live source. An

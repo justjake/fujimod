@@ -18,13 +18,15 @@ use std::{
 
 const HELP: &str = "Usage: fujimod-emulator boot --camera CAMERA [--actions ACTIONS] [--seconds N] [--wall-seconds N]\n\
   [--output DIR] [--screenshot PNG] [--gui] [run flags]\n\
-  fujimod-emulator open --camera CAMERA [--cpu-backend unicorn|dynarmic] [--picture SPEC] [--gui]\n\n\
+  fujimod-emulator open --camera CAMERA [--cpu-backend unicorn|dynarmic] [--picture SPEC]\n\
+  [--picture-ev STOPS] [--picture-focus N|N%] [--gui]\n\n\
 CAMERA is the camera description the MCP server's camera_open and Python's Board.open_camera take\n\
 (catalog/schemas/emulator-camera.generated.schema.json): body (required, a catalog body such as\n\
 xh2s), firmware (a version such as 7.30, a firmware id, or none; the body's newest when omitted),\n\
 settings ({\"language\": \"en\", \"setup\": \"done\"}), sd_card, sd_card_2, cfexpress_card ({present,\n\
 write_protected, files | directory | image}), date, scene, picture (bars, a BMP path, video:..., fifo:...\n\
-or none; the flat stand-in when omitted), engine, execution_policy, firmware_files\n\
+or none; the flat stand-in when omitted), picture_ev (stops), picture_focus (N lens units or N% of\n\
+the travel), engine, execution_policy, firmware_files\n\
 ({update, boot_rom}), application_plan, face_result_profile and overlays. The body record is the\n\
 hardware and the firmware record says how it starts; the firmware's run configuration, when it has\n\
 one, adds session defaults, and the body's processor decides the startup path. The firmware's\n\
@@ -33,12 +35,13 @@ firmware_files names them.\n\
 ACTIONS is a list of timed inputs (catalog/schemas/emulator-actions.generated.schema.json), each\n\
 {\"at_ms\": MS} and one of press ({control, hold_ms}), hold ({control}), release ({control}),\n\
 set ({control, position}), gpio ({port, pin, high}), poke ({address, value}),\n\
-power_input ({register, value}), hdmi ({connected: true}) or picture (a picture spec, as\n\
-the description's picture).\n\
+power_input ({register, value}), hdmi ({connected: true}), picture (a picture spec, as\n\
+the description's picture), picture_ev (stops) or picture_focus (N, N% or none).\n\
 Each of CAMERA and ACTIONS is a file path, - for standard input (one of them at most), or inline\n\
 JSON (an argument starting with { or [). Relative paths inside resolve from that file's directory,\n\
 or the current directory for inline or standard-input JSON.\n\n\
---picture SPEC shows SPEC (as the description's picture) in place of the description's picture.\n\
+--picture SPEC, --picture-ev STOPS and --picture-focus N|N% replace the description's picture,\n\
+picture_ev and picture_focus.\n\
 Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction-limit COUNT,\n\
 --status-every N (guest time), --output DIR, --screenshot PNG, --trace FILE [--trace-limit N],\n\
 --load-snapshot FILE, --save-snapshot FILE, --save-nor FILE (XP4), --save-card FILE, --quantum N,\n\
@@ -148,6 +151,10 @@ struct RunFlags {
     cpu_backend: Option<String>,
     /// `--picture`: the camera's picture, in place of the description's.
     picture: Option<String>,
+    /// `--picture-ev`: the picture's brightness in stops, in place of the description's.
+    picture_ev: Option<String>,
+    /// `--picture-focus`: where the picture is in focus, in place of the description's.
+    picture_focus: Option<String>,
 }
 
 /// The arguments of one command.
@@ -165,10 +172,12 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 25] = [
+const VALUED: [&str; 27] = [
     "--camera",
     "--actions",
     "--picture",
+    "--picture-ev",
+    "--picture-focus",
     "--seconds",
     "--wall-seconds",
     "--instruction-limit",
@@ -233,7 +242,11 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
                 "unknown option: {key}; the camera description and the action list carry the camera's inputs"
             ));
         }
-        if command == "open" && !matches!(key.as_str(), "--camera" | "--cpu-backend" | "--picture")
+        if command == "open"
+            && !matches!(
+                key.as_str(),
+                "--camera" | "--cpu-backend" | "--picture" | "--picture-ev" | "--picture-focus"
+            )
         {
             return Err(format!("{key} applies to boot, not open"));
         }
@@ -301,6 +314,8 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
             .transpose()
     };
     run.picture = take("--picture");
+    run.picture_ev = take("--picture-ev");
+    run.picture_focus = take("--picture-focus");
     run.seconds = seconds("--seconds", take("--seconds"))?;
     run.wall_seconds = seconds("--wall-seconds", take("--wall-seconds"))?;
     run.status_every = seconds("--status-every", take("--status-every"))?;
@@ -356,8 +371,9 @@ struct Boot {
     settings: BTreeMap<String, String>,
     clock_seconds_2000: Option<u32>,
     scene: Option<PathBuf>,
-    /// The camera's picture (the description's `picture`); `None`: the flat stand-in.
-    picture: Option<emulator::ScenePicture>,
+    /// What the camera sees from its start: the description's `picture`,
+    /// `picture_ev` and `picture_focus`.
+    scene_start: Vec<emulator::SceneChange>,
     application_plan: Option<PathBuf>,
     library: Library,
     base: PathBuf,
@@ -382,8 +398,8 @@ struct Actions {
     gpio: Vec<(u64, u8, u8, bool)>,
     /// `(at_ms, address, value)`.
     pokes: Vec<(u64, u64, u32)>,
-    /// Picture changes: guest milliseconds and the picture as written.
-    pictures: Vec<(u64, String)>,
+    /// Changes to what the camera sees: guest milliseconds and the change as written.
+    pictures: Vec<(u64, SceneAction)>,
     /// `TIME_MS:REGISTER=VALUE`.
     power: Vec<String>,
     hdmi_at_ms: Option<u64>,
@@ -421,7 +437,15 @@ impl Actions {
                 ActionInput::PowerInput(power) => built
                     .power
                     .push(format!("{at}:{}={}", power.register, power.value)),
-                ActionInput::Picture(picture) => built.pictures.push((at, picture.clone())),
+                ActionInput::Picture(picture) => built
+                    .pictures
+                    .push((at, SceneAction::Picture(picture.clone()))),
+                ActionInput::PictureEv(stops) => {
+                    built.pictures.push((at, SceneAction::Stops(*stops)))
+                }
+                ActionInput::PictureFocus(focus) => {
+                    built.pictures.push((at, SceneAction::Focus(focus.clone())))
+                }
                 ActionInput::Hdmi(sink) => {
                     if !sink.connected {
                         return Err("only connecting an HDMI sink is modeled".into());
@@ -474,29 +498,48 @@ impl Actions {
         }
         if !timed_pictures && self.pictures.iter().any(|picture| picture.0 != 0) {
             return Err(format!(
-                "timed picture actions need an XP5 or application run; {generation} applies them at 0 ms"
+                "timed picture, picture_ev and picture_focus actions need an XP5 or application run; {generation} applies them at 0 ms"
             ));
         }
         Ok(())
     }
 }
 
+/// A change to what the camera sees, as an action list writes it.
+#[derive(Clone, Debug, PartialEq)]
+enum SceneAction {
+    Picture(String),
+    Stops(f64),
+    Focus(String),
+}
+
 impl Boot {
-    /// The picture actions, with a BMP path resolved from the action list.
-    fn pictures(&self) -> Vec<(u64, emulator::ScenePicture)> {
-        use emulator::ScenePicture;
+    /// The picture, picture_ev and picture_focus actions, with a BMP path resolved from the
+    /// action list.
+    fn pictures(&self) -> Result<Vec<(u64, emulator::SceneChange)>, String> {
+        use emulator::{SceneChange, ScenePicture};
         self.actions
             .pictures
             .iter()
-            .map(|(at, spec)| {
-                let picture = match ScenePicture::parse(spec) {
-                    ScenePicture::Bmp(file) => ScenePicture::Bmp(emulator::description::resolve(
-                        &self.actions_base,
-                        &file.to_string_lossy(),
-                    )),
-                    picture => picture,
+            .map(|(at, action)| {
+                let change = match action {
+                    SceneAction::Picture(spec) => {
+                        SceneChange::Picture(match ScenePicture::parse(spec) {
+                            ScenePicture::Bmp(file) => {
+                                ScenePicture::Bmp(emulator::description::resolve(
+                                    &self.actions_base,
+                                    &file.to_string_lossy(),
+                                ))
+                            }
+                            picture => picture,
+                        })
+                    }
+                    SceneAction::Stops(stops) => SceneChange::Stops(*stops),
+                    SceneAction::Focus(focus) => {
+                        SceneChange::Focus(emulator::description::scene_focus(focus)?)
+                    }
                 };
-                (*at, picture)
+                Ok((*at, change))
             })
             .collect()
     }
@@ -589,9 +632,49 @@ impl Boot {
     }
 }
 
-/// The `--picture` picture: a BMP path is relative to the current directory.
-fn command_line_picture(spec: &str) -> emulator::ScenePicture {
-    emulator::ScenePicture::parse(spec)
+/// The `--picture-ev` brightness in stops.
+fn command_line_stops(text: &str) -> Result<f64, String> {
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|stops| stops.is_finite() && stops.abs() <= 30.)
+        .ok_or_else(|| format!("--picture-ev takes a number of stops within ±30, not {text}"))
+}
+
+/// Override a request's picture (a BMP path relative to the current directory), brightness
+/// and focus with the command line's.
+fn command_line_scene(
+    run: &RunFlags,
+    picture: &mut Option<emulator::ScenePicture>,
+    stops: &mut Option<f64>,
+    focus: &mut Option<emulator::SceneFocus>,
+) -> Result<(), String> {
+    if let Some(spec) = &run.picture {
+        *picture = Some(emulator::ScenePicture::parse(spec));
+    }
+    if let Some(text) = &run.picture_ev {
+        *stops = Some(command_line_stops(text)?);
+    }
+    if let Some(text) = &run.picture_focus {
+        *focus = emulator::description::scene_focus(text)?;
+    }
+    Ok(())
+}
+
+/// The changes that show a request's picture, brightness and focus from the camera's start.
+fn scene_start(
+    picture: &Option<emulator::ScenePicture>,
+    stops: Option<f64>,
+    focus: Option<emulator::SceneFocus>,
+) -> Vec<emulator::SceneChange> {
+    use emulator::SceneChange;
+    picture
+        .clone()
+        .map(SceneChange::Picture)
+        .into_iter()
+        .chain(stops.map(SceneChange::Stops))
+        .chain(focus.map(|focus| SceneChange::Focus(Some(focus))))
+        .collect()
 }
 
 /// Resolve a boot's camera and actions to its run configuration, files and inputs.
@@ -619,9 +702,12 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         }
     }
     let mut request = emulator::description::request(camera, &base)?;
-    if let Some(spec) = &arguments.run.picture {
-        request.picture = Some(command_line_picture(spec));
-    }
+    command_line_scene(
+        &arguments.run,
+        &mut request.picture,
+        &mut request.picture_ev,
+        &mut request.picture_focus,
+    )?;
     let explicit_backend = arguments
         .run
         .cpu_backend
@@ -688,7 +774,7 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         settings: request.settings,
         clock_seconds_2000: request.clock_seconds_2000,
         scene: request.scene,
-        picture: request.picture,
+        scene_start: scene_start(&request.picture, request.picture_ev, request.picture_focus),
         application_plan: request.application_plan,
         library,
         base,
@@ -818,11 +904,11 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
         .map(|specification| boot::host::parse_stub(specification))
         .collect::<Result<Vec<_>, _>>()?;
     let mut session = boot::open(resolved, boot::StartupInputs::Exr2 { options, mode })?.session;
-    if let Some(picture) = &boot_options.picture {
-        session.set_scene_picture(picture)?;
+    for change in &boot_options.scene_start {
+        session.change_scene(change)?;
     }
-    for (_, picture) in boot_options.pictures() {
-        session.set_scene_picture(&picture)?;
+    for (_, change) in boot_options.pictures()? {
+        session.change_scene(&change)?;
     }
     session.board.install_discovery_callee_stubs(&stubs)?;
     if let Some(snapshot) = boot_options.snapshot.take() {
@@ -991,8 +1077,8 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         patch_file: boot_options.path(&run_options.patch),
         mods: boot_options.mods(),
         scene: boot_options.scene.clone(),
-        picture: boot_options.picture.clone(),
-        pictures: boot_options.pictures(),
+        scene_start: boot_options.scene_start.clone(),
+        scene_changes: boot_options.pictures()?,
         quantum: run_options.quantum,
         seconds: Boot::duration(run_options.seconds, "seconds")?,
         instruction_limit: run_options.instruction_limit,
@@ -1108,11 +1194,11 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
         .collect::<Result<Vec<_>, _>>()?;
     let stubbed = stubs.iter().map(|stub| stub.address).collect::<Vec<_>>();
     let boot::application::Board::Shared(session) = &mut started.board;
-    if let Some(picture) = &options.picture {
-        session.set_scene_picture(picture)?;
+    for change in &options.scene_start {
+        session.change_scene(change)?;
     }
     let mut pictures: std::collections::VecDeque<_> = {
-        let mut pictures = options.pictures();
+        let mut pictures = options.pictures()?;
         pictures.sort_by_key(|(at, _)| *at);
         pictures.into()
     };
@@ -1159,14 +1245,14 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             keys.pop_front();
         }
         let mut next_picture = None;
-        while let Some((at_ms, picture)) = pictures.front() {
+        while let Some((at_ms, change)) = pictures.front() {
             let at = deadline(Duration::from_millis(*at_ms));
             if at > now {
                 next_picture = Some(at);
                 break;
             }
             let boot::application::Board::Shared(session) = &mut board.board;
-            session.set_scene_picture(picture)?;
+            session.change_scene(change)?;
             pictures.pop_front();
         }
         let mut next_power = None;
@@ -1293,8 +1379,8 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
     };
     let selection = options.resolved.reference.clone();
     let mut camera = boot::open_request(options.resolved.clone(), request)?;
-    if let Some(picture) = &options.picture {
-        camera.session.set_scene_picture(picture)?;
+    for change in &options.scene_start {
+        camera.session.change_scene(change)?;
     }
     if let Some(snapshot) = options.snapshot.take() {
         snapshot.restore(&mut camera.session)?;
@@ -1330,9 +1416,12 @@ fn run_open(arguments: Arguments) -> Result<Outcome, String> {
     }
     let mut request = camera::Request::from_description(&description, &base)
         .map_err(|error| error.to_string())?;
-    if let Some(spec) = &arguments.run.picture {
-        request.camera.picture = Some(command_line_picture(spec));
-    }
+    command_line_scene(
+        &arguments.run,
+        &mut request.camera.picture,
+        &mut request.camera.picture_ev,
+        &mut request.camera.picture_focus,
+    )?;
     request.camera.cpu_backend = arguments
         .run
         .cpu_backend
@@ -1581,6 +1670,32 @@ mod tests {
             };
             assert_eq!(parsed.run.picture.as_deref(), Some("bars"));
         }
+        let Some(Command::Open(parsed)) = parse_command(args(&[
+            "open",
+            "--camera",
+            "a.json",
+            "--picture-ev",
+            "2",
+            "--picture-focus",
+            "40%",
+        ]))
+        .unwrap() else {
+            panic!("open parses");
+        };
+        let (mut picture, mut stops, mut focus) = (None, None, None);
+        command_line_scene(&parsed.run, &mut picture, &mut stops, &mut focus).unwrap();
+        assert_eq!(picture, None);
+        assert_eq!(stops, Some(2.));
+        assert_eq!(focus, Some(emulator::SceneFocus::Travel(0.4)));
+        assert_eq!(
+            scene_start(&picture, stops, focus),
+            [
+                emulator::SceneChange::Stops(2.),
+                emulator::SceneChange::Focus(Some(emulator::SceneFocus::Travel(0.4))),
+            ]
+        );
+        assert!(command_line_stops("31").is_err());
+        assert!(command_line_stops("bright").is_err());
         assert!(
             parse_command(args(&[
                 "boot",
@@ -1610,7 +1725,10 @@ mod tests {
         let error = actions(10)
             .refuse("EXR II", false, false, false)
             .unwrap_err();
-        assert!(error.contains("timed picture actions"), "{error}");
+        assert!(
+            error.contains("timed picture, picture_ev and picture_focus actions"),
+            "{error}"
+        );
         assert!(actions(10).refuse("XP5", true, false, true).is_ok());
     }
 
@@ -1627,7 +1745,9 @@ mod tests {
             {"at_ms": 22300, "power_input": {"register": 0, "value": 33920}},
             {"at_ms": 500, "hdmi": {"connected": true}},
             {"at_ms": 0, "picture": "bars"},
-            {"at_ms": 4000, "picture": "card.bmp"}
+            {"at_ms": 4000, "picture": "card.bmp"},
+            {"at_ms": 4500, "picture_ev": -1.5},
+            {"at_ms": 5000, "picture_focus": "40%"}
         ]))
         .unwrap();
         let actions = Actions::from_list(&actions.0).unwrap();
@@ -1640,7 +1760,12 @@ mod tests {
         assert_eq!(actions.hdmi_at_ms, Some(500));
         assert_eq!(
             actions.pictures,
-            [(0, "bars".to_owned()), (4000, "card.bmp".to_owned())]
+            [
+                (0, SceneAction::Picture("bars".into())),
+                (4000, SceneAction::Picture("card.bmp".into())),
+                (4500, SceneAction::Stops(-1.5)),
+                (5000, SceneAction::Focus("40%".into())),
+            ]
         );
         let edges =
             boot::host::parse_keys(actions.keys().as_deref(), actions.taps().as_deref()).unwrap();

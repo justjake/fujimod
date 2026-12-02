@@ -330,12 +330,12 @@ impl Work {
                 }
             };
             // The board's picture (a host input outside the checkpoint) replaces the flat
-            // source, as bright as XT5_SCENE_EV declares it.
+            // source, as bright as the board's picture brightness declares it.
             let exposure = self
                 .exposure
                 .as_ref()
                 .map_or(1., |e| e.lock().map_or(1., |e| e.relative()))
-                * frame::scene_luminance();
+                * frame::scene_luminance(cx);
             if !frame::paint_scene_exposed(
                 cx,
                 address,

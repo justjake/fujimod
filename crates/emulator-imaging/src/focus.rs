@@ -10,11 +10,12 @@
 //! - The lens. The board attaches the virtual lens with [`attach_lens`]: a function from board
 //!   time to the focus motor position, and the motor's travel. Models that have a board time
 //!   call [`sample`] before they render, so the picture follows the motor while it moves.
-//! - `XT5_SCENE_FOCUS` (a host input outside the run definition and the checkpoint): the
-//!   lens position at which the scene is in focus. `N` is a position in lens units, `N%` a
-//!   fraction of the travel from the low end. A position outside the travel
-//!   cannot be reached, which is how a run asks for an autofocus failure. Unset: the scene is
-//!   in focus at every lens position (no blur, no phase shift), as before this module.
+//! - The scene's focus: the board's [`crate::frame::HostScene`] holds the lens position at
+//!   which the scene is in focus (the camera description's `picture_focus`, changeable while
+//!   the camera runs; a host input outside the checkpoint). `N` is a position in lens units,
+//!   `N%` a fraction of the travel from the low end. A position outside the travel cannot be
+//!   reached, which is how a run asks for an autofocus failure. None: the scene is in focus
+//!   at every lens position (no blur, no phase shift).
 //! - `XT5_FOCUS_BLUR` (optional): the blur-circle diameter, as a percentage of the picture
 //!   width, when the defocus equals the full lens travel. Unset: the attached lens's own
 //!   value ([`attach_lens`]), or 6 for a lens that gives none.
@@ -130,19 +131,11 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static BLUR: AtomicU64 = AtomicU64::new(0);
 static PHASE: AtomicU64 = AtomicU64::new(0);
 
-/// The scenario from `XT5_SCENE_FOCUS`, `XT5_FOCUS_BLUR` and `XT5_FOCUS_PHASE`; `None` when
-/// `XT5_SCENE_FOCUS` is unset or unreadable. Read once per process.
-pub fn host_optics() -> Option<Optics> {
-    static OPTICS: OnceLock<Option<Optics>> = OnceLock::new();
+/// The blur and phase constants from `XT5_FOCUS_BLUR` and `XT5_FOCUS_PHASE`, read once per
+/// process, as an [`Optics`] whose scene focus [`host_optics`] fills in.
+fn optics_constants() -> Optics {
+    static OPTICS: OnceLock<Optics> = OnceLock::new();
     *OPTICS.get_or_init(|| {
-        let text = std::env::var("XT5_SCENE_FOCUS").ok().filter(|v| !v.trim().is_empty())?;
-        let scene = match SceneFocus::parse(&text) {
-            Ok(scene) => scene,
-            Err(error) => {
-                eprintln!("XT5_SCENE_FOCUS: {error}; the scene stays in focus");
-                return None;
-            }
-        };
         let percent = |name: &str, default: f64| {
             std::env::var(name)
                 .ok()
@@ -154,20 +147,26 @@ pub fn host_optics() -> Option<Optics> {
         let host_blur = std::env::var("XT5_FOCUS_BLUR").is_ok_and(|v| !v.trim().is_empty());
         BLUR_FROM_HOST.store(host_blur, Ordering::Relaxed);
         let optics = Optics {
-            scene,
+            scene: SceneFocus::Position(0.),
             blur_at_travel: percent("XT5_FOCUS_BLUR", DEFAULT_BLUR_AT_TRAVEL * 100.),
             phase_at_travel: percent("XT5_FOCUS_PHASE", 2.),
         };
-        let blur = match host_blur {
-            true => format!("{:.1}%", optics.blur_at_travel * 100.),
-            false => "the lens's own".into(),
-        };
-        eprintln!(
-            "XT5_SCENE_FOCUS: scene in focus at {text} (blur {blur} and phase separation {:.1}% of the width per full travel)",
-            optics.phase_at_travel * 100.
-        );
-        Some(optics)
+        if host_blur {
+            eprintln!(
+                "XT5_FOCUS_BLUR: blur {:.1}% of the width per full travel",
+                optics.blur_at_travel * 100.
+            );
+        }
+        optics
     })
+}
+
+/// The scenario of a scene in focus at `scene`, with the process's blur and phase constants.
+pub fn host_optics(scene: SceneFocus) -> Optics {
+    Optics {
+        scene,
+        ..optics_constants()
+    }
 }
 
 /// Attaches the virtual lens: `position(now)` is the focus motor position at board time `now`,
@@ -208,11 +207,12 @@ pub fn defocus_with(optics: &Optics, now: u64) -> Option<Defocus> {
     Some(optics.defocus(f64::from((lens.position)(now)), lens.min, lens.max))
 }
 
-/// Samples the lens at board time `now` and makes the result the current defocus, which
-/// [`blur`] and [`phase`] report to renderers. `None` (and no defocus) without a lens or
-/// without `XT5_SCENE_FOCUS`.
-pub fn sample(now: u64) -> Option<Defocus> {
-    let defocus = host_optics().and_then(|mut optics| {
+/// Samples the lens at board time `now` for a scene in focus at `scene` (the board's
+/// [`crate::frame::focus_of`]) and makes the result the current defocus, which [`blur`] and
+/// [`phase`] report to renderers. `None` (and no defocus) without a lens or without a scene
+/// focus.
+pub fn sample(now: u64, scene: Option<SceneFocus>) -> Option<Defocus> {
+    let defocus = scene.map(host_optics).and_then(|mut optics| {
         if !BLUR_FROM_HOST.load(Ordering::Relaxed) {
             let lens = LENS.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(blur) = lens.as_ref().and_then(|lens| lens.blur_at_travel) {
