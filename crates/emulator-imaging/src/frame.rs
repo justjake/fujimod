@@ -353,23 +353,75 @@ fn live_scene(name: &str, label: &str) -> Scene {
 /// the next frame, statistics sample or encode reads. The picture is a host input: it is not
 /// part of the board's checkpoint, so a snapshot restores into a board showing any picture.
 #[derive(Clone, Default)]
-pub struct HostScene(Arc<RwLock<Option<Arc<Scene>>>>);
+pub struct HostScene(Arc<RwLock<SceneState>>);
+
+/// What a board's camera sees: its picture, how bright the picture is, and where it is in
+/// focus.
+#[derive(Clone, Default)]
+struct SceneState {
+    picture: Option<Arc<Scene>>,
+    /// The picture's luminance in stops relative to the sensor model's reference.
+    stops: f64,
+    /// The lens position at which the picture is in focus; `None`: in focus everywhere.
+    focus: Option<crate::focus::SceneFocus>,
+}
 
 impl HostScene {
-    /// A handle showing `scene` (`None`: the flat stand-in).
+    /// A handle showing `scene` (`None`: the flat stand-in), at the reference brightness and
+    /// in focus at every lens position.
     pub fn new(scene: Option<Scene>) -> Self {
-        Self(Arc::new(RwLock::new(scene.map(Arc::new))))
+        Self(Arc::new(RwLock::new(SceneState {
+            picture: scene.map(Arc::new),
+            ..SceneState::default()
+        })))
+    }
+
+    fn change(&self, change: impl FnOnce(&mut SceneState)) {
+        change(&mut self.0.write().unwrap_or_else(|e| e.into_inner()));
+        SCENE_GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn state(&self) -> std::sync::RwLockReadGuard<'_, SceneState> {
+        self.0.read().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The picture shown now.
     pub fn current(&self) -> Option<Arc<Scene>> {
-        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.state().picture.clone()
     }
 
     /// Show `scene` from the next read on (`None`: the flat stand-in).
     pub fn set(&self, scene: Option<Scene>) {
-        *self.0.write().unwrap_or_else(|e| e.into_inner()) = scene.map(Arc::new);
-        SCENE_GENERATION.fetch_add(1, Ordering::Relaxed);
+        self.change(|state| state.picture = scene.map(Arc::new));
+    }
+
+    /// The picture's luminance in stops relative to the sensor model's reference.
+    pub fn stops(&self) -> f64 {
+        self.state().stops
+    }
+
+    /// Make the picture `stops` brighter than the reference (0: the reference) from the next
+    /// read on. A picture holds relative levels only, so a scene meant to be as bright or as
+    /// dim as a real one (a RAF's own scene, at the brightness the camera metered) declares
+    /// it here. Refused unless finite and within ±30 stops.
+    pub fn set_stops(&self, stops: f64) -> Result<(), String> {
+        if !stops.is_finite() || stops.abs() > 30. {
+            return Err(format!(
+                "a picture's brightness is a finite number of stops within ±30, not {stops}"
+            ));
+        }
+        self.change(|state| state.stops = stops);
+        Ok(())
+    }
+
+    /// The lens position at which the picture is in focus; `None`: in focus everywhere.
+    pub fn focus(&self) -> Option<crate::focus::SceneFocus> {
+        self.state().focus
+    }
+
+    /// Put the picture in focus at `focus` from the next read on (`None`: everywhere).
+    pub fn set_focus(&self, focus: Option<crate::focus::SceneFocus>) {
+        self.change(|state| state.focus = focus);
     }
 
     /// This handle as its board's runtime keeps it.
@@ -395,11 +447,22 @@ pub fn scene_key(scene: Option<&Arc<Scene>>) -> (usize, u64) {
     )
 }
 
+/// The board's [`HostScene`], when its runtime keeps one.
+fn host_scene_of(cx: &Cx<'_>) -> Option<HostScene> {
+    let slot = cx.host_scene()?;
+    HostScene::from_slot(&slot).cloned()
+}
+
 /// The picture a device's board shows: the board's [`HostScene`], or none (the flat source)
 /// on a runtime that keeps no host scene.
 pub fn scene_of(cx: &Cx<'_>) -> Option<Arc<Scene>> {
-    let slot = cx.host_scene()?;
-    HostScene::from_slot(&slot)?.current()
+    host_scene_of(cx)?.current()
+}
+
+/// Where the board's picture is in focus ([`HostScene::focus`]); `None` (in focus at every
+/// lens position) on a runtime that keeps no host scene.
+pub fn focus_of(cx: &Cx<'_>) -> Option<crate::focus::SceneFocus> {
+    host_scene_of(cx)?.focus()
 }
 
 /// Bar colours (R, G, B) left to right.
@@ -659,34 +722,12 @@ pub fn still_path_real() -> bool {
     })
 }
 
-/// The host scene's luminance relative to the sensor model's reference, from the
-/// `XT5_SCENE_EV` environment variable (stops, default 0): a picture holds relative levels
-/// only, so a scene meant to be as bright or as dim as a real one (a RAF's own scene, at the
-/// brightness the camera metered) declares it here. The sensor read-out and the metering
-/// statistics see the scene's linear levels times this factor, so the firmware's exposure and
-/// its brightness value follow it. Read once per process; a host input outside the run
-/// definition.
-pub fn scene_luminance() -> f64 {
-    use std::sync::OnceLock;
-    static LUMINANCE: OnceLock<f64> = OnceLock::new();
-    *LUMINANCE.get_or_init(|| {
-        let stops = std::env::var("XT5_SCENE_EV")
-            .ok()
-            .and_then(|v| scene_stops(&v));
-        if let Some(stops) = stops {
-            eprintln!("XT5_SCENE_EV: {stops:+.2} stops");
-        }
-        stops.map_or(1., f64::exp2)
-    })
-}
-
-/// An `XT5_SCENE_EV` value in stops: a finite number within ±30, else none (the reference).
-fn scene_stops(value: &str) -> Option<f64> {
-    value
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && v.abs() <= 30.)
+/// The board's picture luminance relative to the sensor model's reference
+/// ([`HostScene::stops`], as a factor): the sensor read-out and the metering statistics see
+/// the scene's linear levels times this factor, so the firmware's exposure and its brightness
+/// value follow it. 1 (the reference) on a runtime that keeps no host scene.
+pub fn scene_luminance(cx: &Cx<'_>) -> f64 {
+    host_scene_of(cx).map_or(1., |scene| scene.stops().exp2())
 }
 
 /// Whether the `XT5_MOVIE_PATH` environment variable selects the modelled movie data path
@@ -958,7 +999,7 @@ pub fn paint_scene_exposed(
     let scene = &*scene;
     check_geometry(address, width, height, stride, layout)?;
     // Live view follows the focus motor: every frame takes the lens position of its time.
-    crate::focus::sample(cx.now());
+    crate::focus::sample(cx.now(), focus_of(cx));
     let (w, h) = (width as usize, height as usize);
     let marker = (frame % w as u64) as usize * 8 % w;
     let (live, scene) = snapshot(scene);
@@ -1048,13 +1089,42 @@ pub fn half_422(
 mod tests {
     use super::*;
 
+    /// A picture's brightness is a finite number of stops within ±30; a refused value keeps
+    /// the brightness it had.
     #[test]
     fn scene_stops_take_finite_values_within_thirty() {
-        assert_eq!(scene_stops(" -8.82 "), Some(-8.82));
-        assert_eq!(scene_stops("2"), Some(2.));
-        assert_eq!(scene_stops("31"), None);
-        assert_eq!(scene_stops("NaN"), None);
-        assert_eq!(scene_stops("bright"), None);
+        let scene = HostScene::default();
+        assert_eq!(scene.stops(), 0.);
+        scene.set_stops(-8.82).unwrap();
+        assert_eq!(scene.stops(), -8.82);
+        for stops in [31., f64::NAN, f64::INFINITY] {
+            assert!(scene.set_stops(stops).is_err(), "{stops}");
+        }
+        assert_eq!(scene.stops(), -8.82);
+    }
+
+    /// Each board's brightness and focus reach its models; a runtime without a host scene
+    /// keeps the reference brightness and a scene in focus everywhere.
+    #[test]
+    fn each_board_has_its_own_brightness_and_focus() {
+        use crate::focus::SceneFocus;
+        let (a, b) = (HostScene::default(), HostScene::default());
+        a.set_stops(2.).unwrap();
+        b.set_focus(Some(SceneFocus::Travel(0.4)));
+        let (mut board_a, mut board_b, mut plain) = (board(Some(&a)), board(Some(&b)), board(None));
+        let cx = Cx::new(&mut board_a, 0, 0, 0);
+        assert_eq!((scene_luminance(&cx), focus_of(&cx)), (4., None));
+        let cx = Cx::new(&mut board_b, 0, 0, 0);
+        assert_eq!(
+            (scene_luminance(&cx), focus_of(&cx)),
+            (1., Some(SceneFocus::Travel(0.4)))
+        );
+        let cx = Cx::new(&mut plain, 0, 0, 0);
+        assert_eq!((scene_luminance(&cx), focus_of(&cx)), (1., None));
+        // A change moves the key models compare their kept renders with.
+        let key = scene_key(None);
+        a.set_focus(Some(SceneFocus::Position(12.)));
+        assert_ne!(scene_key(None), key);
     }
 
     /// The live-view exposure map is the identity at the reference, brightens linear levels

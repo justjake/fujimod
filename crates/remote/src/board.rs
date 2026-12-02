@@ -95,6 +95,11 @@ impl<S: SessionOwner> Connection<BoardBackend<S>> {
             .owner
             .with_session(|s| s.set_scene_picture(picture))
     }
+    /// Change what the camera sees: its picture, brightness or focus. A refused
+    /// change leaves it as it was.
+    pub fn change_scene(&mut self, change: &fujimod_emulator_session::SceneChange) -> Result<()> {
+        self.backend.owner.with_session(|s| s.change_scene(change))
+    }
     pub async fn advance_until(&mut self, deadline: u64) -> Result<()> {
         while self.now() < deadline {
             self.wait(&ReadSet::default(), deadline).await?;

@@ -390,6 +390,14 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
             }
         }
     }
+    if let Some(stops) = request.picture_ev {
+        part(b"picture_ev");
+        part(&stops.to_bits().to_le_bytes());
+    }
+    if let Some(focus) = request.picture_focus {
+        part(b"picture_focus");
+        part(format!("{focus:?}").as_bytes());
+    }
     for (slot, card) in [
         ("sd_card", Some(request.cards.first())),
         ("sd_card_2", request.cards.sd_card_2.clone()),

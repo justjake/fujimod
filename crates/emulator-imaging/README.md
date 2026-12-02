@@ -23,6 +23,28 @@ statistics see it too. Each board has its own picture (`frame::HostScene`):
 - **Default:** a camera whose description names no picture shows the flat
   stand-in. No environment variable supplies a picture.
 
+Two more scene options go with the picture, set and changed the same ways:
+
+- **Brightness** (`picture_ev`, stops relative to the sensor model's
+  reference, within ±30; default 0): a picture holds relative levels only, so
+  a scene meant to be as bright or as dim as a real one (a RAF's own scene, at
+  the brightness the camera metered) declares it here. The sensor read-out and
+  the metering statistics see the picture's linear levels times `2^ev`.
+- **Focus** (`picture_focus`, `N` lens units or `N%` of the lens travel;
+  default in focus everywhere): the lens position at which the picture is
+  sharp. Live view and the focus statistics blur it and split its
+  phase-detect views in proportion to the defocus (`focus` module).
+
+At creation they are the description's `picture_ev` and `picture_focus`, or
+`fujimod-emulator --picture-ev` and `--picture-focus`. While the camera runs:
+`Session::set_scene_stops` and `Session::set_scene_focus` (or
+`Session::change_scene`), Python `Board.set_scene_ev` and
+`Board.set_scene_focus`, the MCP tool `camera_set_picture`'s `ev` and `focus`,
+the `picture_ev` and `picture_focus` actions, the remote client's
+`change_scene`, and the JavaScript `setSceneEv` and `setSceneFocus`.
+`XT5_FOCUS_BLUR` and `XT5_FOCUS_PHASE`, the lens model's blur and phase
+constants, stay host settings.
+
 An unreadable BMP refuses the open, or refuses the change and keeps the picture
 shown. The picture is a host input: it is not part of checkpoints or the wiring
 hash, and a snapshot loads into a camera showing any picture. A picture the

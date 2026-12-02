@@ -141,10 +141,11 @@ pub struct Run {
     pub mods: Vec<String>,
     /// Scene file replacing the configuration's scene.
     pub scene: Option<PathBuf>,
-    /// The camera's picture; `None`: the flat stand-in.
-    pub picture: Option<fujimod_emulator_session::ScenePicture>,
-    /// Picture changes at guest milliseconds after the start, in time order.
-    pub pictures: Vec<(u64, fujimod_emulator_session::ScenePicture)>,
+    /// What the camera sees from its start: its picture, brightness and focus. Empty: the
+    /// flat stand-in, at the reference brightness, in focus everywhere.
+    pub scene_start: Vec<fujimod_emulator_session::SceneChange>,
+    /// Changes to what the camera sees at guest milliseconds after the start.
+    pub scene_changes: Vec<(u64, fujimod_emulator_session::SceneChange)>,
     /// Instructions per scheduler turn, replacing the configuration's.
     pub quantum: Option<usize>,
     /// Stop after this much guest time.
@@ -193,8 +194,8 @@ impl Run {
             patch_file: None,
             mods: Vec::new(),
             scene: None,
-            picture: None,
-            pictures: Vec::new(),
+            scene_start: Vec::new(),
+            scene_changes: Vec::new(),
             quantum: None,
             seconds: None,
             instruction_limit: None,
@@ -269,7 +270,7 @@ pub struct RunHost {
     timed_gpio: VecDeque<(u64, u64, (u8, u8, bool))>,
     hdmi_connect_at: Option<u64>,
     timed_pokes: VecDeque<(u64, u64, (u64, u32))>,
-    timed_pictures: VecDeque<(u64, u64, fujimod_emulator_session::ScenePicture)>,
+    timed_pictures: VecDeque<(u64, u64, fujimod_emulator_session::SceneChange)>,
     watch_pcs: Vec<u64>,
     watch_writes: Vec<(u64, u64)>,
     watch_after: Option<(u64, u64)>,
@@ -309,8 +310,8 @@ impl RunHost {
             patch_file,
             mods: mod_specs,
             scene,
-            picture,
-            pictures,
+            scene_start,
+            scene_changes,
             quantum: quantum_override,
             seconds: limit,
             instruction_limit,
@@ -438,8 +439,8 @@ impl RunHost {
             card_write_back,
         } = facts;
         let inputs = inputs.ok_or("XP5 camera has no physical input handle")?;
-        if let Some(picture) = &picture {
-            session.set_scene_picture(picture)?;
+        for change in &scene_start {
+            session.change_scene(change)?;
         }
         if let Some(snapshot) = snapshot {
             snapshot.restore(&mut session)?;
@@ -536,7 +537,7 @@ impl RunHost {
             .into_iter()
             .map(|(at_ms, write)| (millisecond_tick(at_ms), at_ms, write))
             .collect();
-        let mut pictures = pictures;
+        let mut pictures = scene_changes;
         pictures.sort_by_key(|(at_ms, _)| *at_ms);
         let timed_pictures = pictures
             .into_iter()
@@ -675,11 +676,11 @@ impl RunHost {
             eprintln!("FUJIMOD XP5 poke: {address:#x}={value:#x} at {at_ms} ms (tick {now})");
         }
         while timed_pictures.front().is_some_and(|item| item.0 <= now) {
-            let (_, at_ms, picture) = timed_pictures.pop_front().unwrap();
-            session.set_scene_picture(&picture)?;
+            let (_, at_ms, change) = timed_pictures.pop_front().unwrap();
+            session.change_scene(&change)?;
             eprintln!(
-                "FUJIMOD XP5 picture: {} at {at_ms} ms (tick {now})",
-                picture.describe()
+                "FUJIMOD XP5 scene: {} at {at_ms} ms (tick {now})",
+                change.describe()
             );
         }
         if let Some((at, after_ms)) = *watch_after

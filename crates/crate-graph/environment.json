@@ -103,12 +103,10 @@
     },
     "crates/emulator-imaging/src/focus.rs": {
       "<computed>": 1,
-      "XT5_FOCUS_BLUR": 1,
-      "XT5_SCENE_FOCUS": 1
+      "XT5_FOCUS_BLUR": 1
     },
     "crates/emulator-imaging/src/frame.rs": {
       "XT5_MOVIE_PATH": 1,
-      "XT5_SCENE_EV": 1,
       "XT5_STILL_PATH": 1
     },
     "crates/emulator-imaging/src/frame/live.rs": {

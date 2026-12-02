@@ -720,7 +720,7 @@ impl Sensor {
                 false,
                 readout.optical_black,
                 {
-                    let lit = exposure * fujimod_emulator_imaging::frame::scene_luminance();
+                    let lit = exposure * fujimod_emulator_imaging::frame::scene_luminance(cx);
                     readout.daylight.map_or_else(
                         || xtrans::Response::xt5(lit),
                         |levels| xtrans::Response::daylight(levels, lit),
@@ -822,7 +822,7 @@ impl Sensor {
             (width, lines),
             packed12,
             still.optical_black,
-            xtrans::Response::xt5(exposure * fujimod_emulator_imaging::frame::scene_luminance()),
+            xtrans::Response::xt5(exposure * fujimod_emulator_imaging::frame::scene_luminance(cx)),
         )?;
         s.still_programmed = false;
         s.frames[still.channel] += 1;

@@ -159,12 +159,14 @@ impl FocusFrame {
     /// The frame at board time `now` and relative exposure `exposure`. One frame serves the
     /// three outputs of the same completion, so the newest frame is kept.
     ///
-    /// `scene` is the board's picture ([`fujimod_emulator_imaging::frame::scene_of`]).
+    /// `scene` is the board's picture ([`fujimod_emulator_imaging::frame::scene_of`]) and
+    /// `focus` where it is in focus ([`fujimod_emulator_imaging::frame::focus_of`]).
     pub fn at(
         now: u64,
         exposure: f64,
         window: Option<FocusWindow>,
         scene: Option<&std::sync::Arc<fujimod_emulator_imaging::frame::Scene>>,
+        focus: Option<fujimod_emulator_imaging::focus::SceneFocus>,
     ) -> Result<Self, String> {
         use fujimod_emulator_imaging::{focus, frame};
         type Key = (u64, u64, Option<[u64; 6]>, (usize, u64));
@@ -186,7 +188,7 @@ impl FocusFrame {
         {
             return Ok(kept.clone());
         }
-        let defocus = focus::sample(now).unwrap_or_default();
+        let defocus = focus::sample(now, focus).unwrap_or_default();
         let made = match scene {
             None => Self::measure(&[], exposure, 0., window),
             Some(scene) => {
@@ -724,7 +726,7 @@ impl Statistics {
         let relative = match &self.exposure {
             Some(exposure) if !s.explicit => Some(
                 exposure.lock().map_or(1., |e| e.relative())
-                    * fujimod_emulator_imaging::frame::scene_luminance(),
+                    * fujimod_emulator_imaging::frame::scene_luminance(cx),
             ),
             _ => None,
         };
@@ -736,6 +738,7 @@ impl Statistics {
                 relative,
                 window,
                 fujimod_emulator_imaging::frame::scene_of(cx).as_ref(),
+                fujimod_emulator_imaging::frame::focus_of(cx),
             )
             .map(frame),
         };
@@ -1141,7 +1144,7 @@ mod tests {
             rgb: vec![118; 4 * 4 * 3],
         });
         let at = |scene: Option<&Arc<Scene>>| {
-            let frame = FocusFrame::at(7, 1., None, scene).unwrap();
+            let frame = FocusFrame::at(7, 1., None, scene, None).unwrap();
             (frame.cells, frame.levels)
         };
         let shown = at(Some(&bars));

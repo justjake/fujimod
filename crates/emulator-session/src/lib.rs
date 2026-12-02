@@ -50,8 +50,33 @@ pub struct Session {
         >,
     >,
 }
+/// Where a camera's picture is in focus ([`Session::set_scene_focus`]).
+pub use fujimod_emulator_imaging::focus::SceneFocus;
 /// The picture a host names for a camera ([`Session::set_scene_picture`]).
 pub use fujimod_emulator_imaging::frame::ScenePicture;
+
+/// One change to what a camera sees ([`Session::change_scene`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SceneChange {
+    /// Show this picture.
+    Picture(ScenePicture),
+    /// Make the picture this many stops brighter than the reference.
+    Stops(f64),
+    /// Put the picture in focus at this lens position (`None`: everywhere).
+    Focus(Option<SceneFocus>),
+}
+
+impl SceneChange {
+    /// The change in a few words, for diagnostics.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Picture(picture) => format!("picture {}", picture.describe()),
+            Self::Stops(stops) => format!("picture brightness {stops:+} stops"),
+            Self::Focus(None) => "picture in focus everywhere".into(),
+            Self::Focus(Some(focus)) => format!("picture in focus at {focus:?}"),
+        }
+    }
+}
 
 impl Session {
     /// The board's host scene: the picture its imaging models present. A board
@@ -77,6 +102,27 @@ impl Session {
         let scene = picture.scene("scene picture")?;
         self.host_scene().set(scene);
         Ok(())
+    }
+    /// Make the picture `stops` brighter than the sensor model's reference from the next
+    /// frame, statistics sample or encode on. Refused unless finite and within ±30 stops.
+    pub fn set_scene_stops(&mut self, stops: f64) -> Result<(), String> {
+        self.host_scene().set_stops(stops)
+    }
+    /// Put the picture in focus at `focus` from the next frame on (`None`: at every lens
+    /// position).
+    pub fn set_scene_focus(&mut self, focus: Option<SceneFocus>) {
+        self.host_scene().set_focus(focus);
+    }
+    /// Apply one change to what the camera sees.
+    pub fn change_scene(&mut self, change: &SceneChange) -> Result<(), String> {
+        match change {
+            SceneChange::Picture(picture) => self.set_scene_picture(picture),
+            SceneChange::Stops(stops) => self.set_scene_stops(*stops),
+            SceneChange::Focus(focus) => {
+                self.set_scene_focus(*focus);
+                Ok(())
+            }
+        }
     }
     pub fn logic_input(&mut self, name: &str, high: bool) -> Result<(), String> {
         let level = self.resources.logic_level(name)?;

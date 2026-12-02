@@ -273,6 +273,10 @@ pub struct Request {
     /// The picture the camera sees. `None`: the flat stand-in. A running camera changes it with
     /// [`fujimod_emulator_session::Session::set_scene_picture`].
     pub picture: Option<fujimod_emulator_session::ScenePicture>,
+    /// How bright the picture is, in stops. `None`: the reference.
+    pub picture_ev: Option<f64>,
+    /// Where the picture is in focus. `None`: at every lens position.
+    pub picture_focus: Option<fujimod_emulator_session::SceneFocus>,
     /// Internal flash and SD card kept from an earlier open, for a power-on.
     pub kept: KeptMedia,
 }
@@ -301,6 +305,8 @@ impl Request {
             clock_seconds_2000: None,
             scene: None,
             picture: None,
+            picture_ev: None,
+            picture_focus: None,
             kept: KeptMedia::default(),
         }
     }
@@ -966,6 +972,10 @@ pub(crate) fn construct(
     if let Some(picture) = &request.picture {
         host_scene.set(picture.scene("picture").map_err(refuse)?);
     }
+    if let Some(stops) = request.picture_ev {
+        host_scene.set_stops(stops).map_err(refuse)?;
+    }
+    host_scene.set_focus(request.picture_focus);
     let mut card_files = Vec::new();
     if path == StartupPath::Exr2 {
         card_files = first.read_files()?;

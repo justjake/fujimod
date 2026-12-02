@@ -110,6 +110,31 @@
             "picture"
           ],
           "type": "object"
+        },
+        {
+          "description": "Change how bright the picture is, in stops (the camera description's\n`picture_ev`).",
+          "properties": {
+            "picture_ev": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "picture_ev"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Change where the picture is in focus (the camera description's\n`picture_focus`); `none` puts it in focus at every lens position.",
+          "properties": {
+            "picture_focus": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "picture_focus"
+          ],
+          "type": "object"
         }
       ],
       "properties": {

@@ -373,6 +373,25 @@ impl Camera {
                 .set_scene_picture(&browser_picture(picture.as_deref(), bmp)?)
         })
     }
+    /// Make the picture `stops` brighter than the sensor model's reference (0: the
+    /// reference) from the next frame on. Refused unless finite and within ±30 stops.
+    #[wasm_bindgen(js_name = setSceneEv)]
+    pub fn set_scene_ev(&mut self, stops: f64) -> Result<(), Failure> {
+        self.with(|s| s.core.set_scene_stops(stops))
+    }
+    /// Put the picture in focus at `focus` from the next frame on: `N` lens units or `N%` of
+    /// the lens travel; omitted or `none`, in focus at every lens position.
+    #[wasm_bindgen(js_name = setSceneFocus)]
+    pub fn set_scene_focus(&mut self, focus: Option<String>) -> Result<(), Failure> {
+        self.with(|s| {
+            let focus = match focus.as_deref().map(str::trim) {
+                None | Some("none") => None,
+                Some(text) => Some(fujimod_emulator_session::SceneFocus::parse(text)?),
+            };
+            s.core.set_scene_focus(focus);
+            Ok(())
+        })
+    }
     /// Restore the analytic scene.
     #[wasm_bindgen(js_name = clearScene)]
     pub fn clear_scene(&mut self) -> Result<(), Failure> {
