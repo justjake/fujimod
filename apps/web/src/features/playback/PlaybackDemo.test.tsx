@@ -76,10 +76,14 @@ test('PlaybackEngine down toggles overlaid histogram on stills, up starts and do
   expect(engine.st.histOverlay).toBe(false);
   expect(engine.currentHints().ud).toBe('▼ Histogram');
 
-  // Down toggles overlaid histogram on, down again toggles off
+  // Down toggles overlaid histogram on, supports expanding to individual Y/R/G/B curves, down again toggles off
   engine.press('down');
   expect(engine.st.histOverlay).toBe(true);
   expect(engine.currentHints().ud).toBe('▼ Hide hist');
+  expect(engine.initialHtml()).toContain('RGB HISTOGRAM');
+  engine.setOption('histOverlayMode', 'channels');
+  expect(engine.initialHtml()).toContain('Y / R / G / B HISTOGRAM');
+  expect(engine.initialHtml()).toContain('hist-lanes');
   engine.press('down');
   expect(engine.st.histOverlay).toBe(false);
 
