@@ -208,10 +208,13 @@ shortcuts for things also in a menu, since many bodies lack one or more of
 them.
 
 - **▲▼ walk one stack** in single view, top to bottom: the info pages, a
-  burst's frames (on a burst), the photo, the clean photo, then THIS FRAME,
-  the frame's actions (pick, rating, protect, reject, edit, versions,
-  resize, load recipe, send to phone). ▲ on THIS FRAME's first row climbs
-  back to the clean photo.
+  burst's frames (on a burst), the photo, the clean photo, then THIS FRAME.
+- **THIS FRAME is a drawer** risen from the bottom edge, the photo still in
+  view above it: one row of tools, each an icon over its name (PICK,
+  RATING, PROTECT, REJECT, EDIT, VERSIONS, RESIZE, RECIPE, SEND). ◀▶ move
+  along them and OK uses one; PICK, REJECT and PROTECT show when they are
+  on, and RATING shows its stars. OK on RATING swaps the tools for five
+  stars set with ◀▶. ▲ or DISP/BACK lowers the drawer.
 - **MENU/OK pushes into what is focused:** on a burst it enters the burst's
   frames; on a movie it opens THIS CLIP; otherwise it opens the playback
   menu. **DISP/BACK pops out** one level: the info pages, a burst, the clean

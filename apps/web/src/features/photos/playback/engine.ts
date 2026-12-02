@@ -401,6 +401,7 @@ export class PlaybackEngine {
       qScroll: 0,
       qFrom: null,
       qGroup: null,
+      qRate: false,
       pick: null,
       slot: null,
       menu: 0,
@@ -1793,6 +1794,17 @@ export class PlaybackEngine {
     this.st.q = 0;
     this.st.qScroll = 0;
     this.st.qFrom = from;
+    this.st.qRate = false;
+  }
+
+  /** A tap on one of the drawer's stars. */
+  rateShown(stars: number): void {
+    const p = this.st.photo;
+    if (!p || this.st.view !== 'qpage') return;
+    this.act(() => {
+      p.rating = p.rating === stars ? 0 : stars;
+      this.st.qRate = false;
+    });
   }
 
   qRows(p: Photo): ListRow[] {
@@ -3611,18 +3623,24 @@ export class PlaybackEngine {
       this.st.view = from;
       this.st.qFrom = null;
       this.st.qGroup = null;
+      this.st.qRate = false;
     };
-    /* At the bottom of single view's stack, ▲ on the first row climbs back
-       to the photo. */
-    if (k === 'up' && this.st.q === 0 && from === 'single' && p.type !== 'movie') {
-      close();
+    /* RATING open in the drawer: ◀▶ set the stars; OK, ▲ or BACK put
+       them away. */
+    if (this.st.qRate) {
+      if (k === 'left' || k === 'right')
+        p.rating = Math.max(0, Math.min(5, p.rating + (k === 'right' ? 1 : -1)));
+      else if (k === 'ok' || k === 'up' || k === 'back') this.st.qRate = false;
       return;
     }
-    if (k === 'up' || k === 'down') {
-      this.st.q = Math.max(0, Math.min(rs.length - 1, this.st.q + (k === 'down' ? 1 : -1)));
+    /* The drawer at the bottom of single view's stack: ◀▶ move along its
+       tools, ▲ lowers it. */
+    if (k === 'left' || k === 'right') {
+      this.st.q = Math.max(0, Math.min(rs.length - 1, this.st.q + (k === 'right' ? 1 : -1)));
       return;
     }
-    if (k === 'back' || k === 'q') {
+    if (k === 'down') return;
+    if (k === 'up' || k === 'back' || k === 'q') {
       close();
       return;
     }
@@ -3644,15 +3662,9 @@ export class PlaybackEngine {
       this.togglePick(p);
       return;
     }
-    if (r.a === 'rate' && (k === 'left' || k === 'right' || k === 'ok')) {
-      p.rating =
-        k === 'ok' && p.rating === 5
-          ? 0
-          : Math.max(0, Math.min(5, p.rating + (k === 'left' ? -1 : 1)));
-      return;
-    }
-    if (k !== 'ok' && k !== 'right') return;
-    if (r.a === 'pick') this.togglePick(p);
+    if (k !== 'ok') return;
+    if (r.a === 'rate') this.st.qRate = true;
+    else if (r.a === 'pick') this.togglePick(p);
     else if (r.a === 'grouped') {
       this.st.inGroup = null;
       this.changeSetting('grouped');
@@ -4069,13 +4081,12 @@ export class PlaybackEngine {
             ? (this.st.qGroup ??
               (this.st.qFrom !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
             : null;
+        if (this.st.qRate) return { lr: 'Stars', ok: 'Done', disp: 'Done' };
         return {
-          lr: 'Rating',
-          ud: 'Row',
-          ok: 'Change',
-          disp: 'Close',
+          lr: 'Choose',
+          ud: 'Close',
+          ok: 'Do',
           fd: grp ? 'Frame / Group' : '',
-          q: 'Close',
         };
       }
       case 'slotpick':

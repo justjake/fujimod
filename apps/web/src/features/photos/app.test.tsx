@@ -21,17 +21,28 @@ test('playback is home; the frame actions are a kit menu below the photo; EDIT o
     expect(screen()?.querySelector('.pb-screen')).toBeTruthy();
     expect(screen()?.querySelector('.k-menu')).toBeNull();
 
-    /* ▼ to the clean photo, ▼ again to the actions. */
+    /* ▼ to the clean photo, ▼ again raises the drawer of the frame's
+       tools. */
     press('ArrowDown');
-    expect(screen()?.querySelector('.k-sheet')).toBeNull();
+    expect(screen()?.querySelector('.k-drawer')).toBeNull();
     press('ArrowDown');
-    const title = () => screen()?.querySelector('.k-sheet .k-title-text')?.textContent;
+    const title = () => screen()?.querySelector('.k-drawer .k-title-text')?.textContent;
     expect(title()).toBe('THIS FRAME');
     const focused = () =>
-      screen()?.querySelector('.k-sheet .k-row[data-focus] .k-row-label')?.textContent;
+      screen()?.querySelector('.k-drawer-tool[data-focus]')?.getAttribute('aria-label');
     expect(focused()).toBe('PICK');
 
-    for (let i = 0; i < 4; i++) press('ArrowDown');
+    /* RATING opens its stars; ◀▶ set them and OK puts them away. */
+    press('ArrowRight');
+    press('Enter');
+    const stars = () => screen()?.querySelectorAll('.k-drawer-star[data-on]').length;
+    const before = stars() ?? 0;
+    press('ArrowRight');
+    expect(stars()).toBe(Math.min(5, before + 1));
+    press('Enter');
+    expect(focused()).toBe('RATING');
+
+    for (let i = 0; i < 3; i++) press('ArrowRight');
     expect(focused()).toBe('EDIT');
     press('Enter');
     /* The editor is on top, opened on the frame. */
@@ -64,13 +75,10 @@ test('held ERASE asks with CANCEL in focus; a tapped row is chosen', () => {
     press('Escape');
     expect(host.querySelector('.k-dialog')).toBeNull();
 
-    /* Touch: a tap on a sheet's row chooses it, a tap beside it goes back. */
+    /* Touch: a tap on one of the drawer's tools uses it. */
     press('ArrowDown');
     press('ArrowDown');
-    const row = [...host.querySelectorAll<HTMLElement>('.k-sheet .k-row')].find(
-      (el) => el.querySelector('.k-row-label')?.textContent === 'EDIT',
-    );
-    row?.click();
+    host.querySelector<HTMLElement>('.k-drawer-tool[aria-label="EDIT"]')?.click();
     flush();
     const top = [...host.querySelectorAll<HTMLElement>('.k-page')].filter(
       (page) => page.style.visibility !== 'hidden',
@@ -186,9 +194,7 @@ test('single view steps versions with the front dial; VERSIONS shows them; erase
        the cover in focus. */
     press('ArrowDown');
     press('ArrowDown');
-    [...host.querySelectorAll<HTMLElement>('.k-sheet .k-row')]
-      .find((el) => el.querySelector('.k-row-label')?.textContent === 'VERSIONS')
-      ?.click();
+    host.querySelector<HTMLElement>('.k-drawer-tool[aria-label="VERSIONS"]')?.click();
     flush();
     const view = () => host.querySelector('[data-testid="versions"]');
     const names = () =>
@@ -258,8 +264,11 @@ test('the frame actions scope VERSION, FRAME; the front dial turns between them'
     press('p');
 
     const titles = () =>
-      [...host.querySelectorAll('.k-sheet .k-title-text')].map((t) => t.textContent);
-    const scope = () => [...host.querySelectorAll('.k-sheet .k-scope')].at(-1)?.textContent ?? '';
+      [...host.querySelectorAll('.k-drawer .k-title-text, .k-sheet .k-title-text')].map(
+        (t) => t.textContent,
+      );
+    const scope = () =>
+      [...host.querySelectorAll('.k-drawer .k-scope, .k-sheet .k-scope')].at(-1)?.textContent ?? '';
     press('ArrowDown');
     press('ArrowDown');
     expect(titles()).toEqual(['THIS FRAME']);

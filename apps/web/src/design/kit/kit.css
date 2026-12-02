@@ -98,6 +98,109 @@
   }
 }
 
+@keyframes k-from-bottom {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+/* ---- a drawer: tools risen from the bottom edge ---- */
+.k-drawer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--k-page);
+  box-shadow: var(--k-panel-edge);
+  animation: k-from-bottom 400ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.k-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 42px;
+  padding: 0 20px;
+}
+
+.k-drawer-head .k-title-text {
+  font-size: 17px;
+  letter-spacing: 3px;
+  color: var(--k-ink-muted);
+}
+
+.k-drawer-tools,
+.k-drawer-stars {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  height: 92px;
+  padding: 0 10px;
+}
+
+.k-drawer-tool {
+  flex: 1;
+  max-width: 88px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--k-radius);
+  background: none;
+  color: var(--k-ink-muted);
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+}
+
+.k-drawer-tool[data-focus] {
+  background: var(--k-focus-plate);
+  box-shadow: var(--k-focus-plate-edge), var(--k-row-ring);
+  color: var(--k-ink);
+}
+
+.k-drawer-tool[data-icon='pick'][data-on] svg {
+  color: var(--k-pick);
+}
+
+.k-drawer-tool[data-icon='reject'][data-on] svg {
+  color: var(--k-reject);
+}
+
+.k-drawer-tool[data-icon='protect'][data-on] svg {
+  color: var(--k-ink);
+}
+
+.k-drawer-tool:disabled {
+  opacity: 0.35;
+}
+
+.k-drawer-label {
+  white-space: nowrap;
+}
+
+.k-drawer-stars {
+  align-items: center;
+  gap: 14px;
+}
+
+.k-drawer-star {
+  border: 0;
+  background: none;
+  padding: 6px;
+  color: var(--k-ink-muted);
+  cursor: pointer;
+}
+
+.k-drawer-star[data-on] {
+  color: var(--k-ink);
+}
+
 @keyframes k-rise {
   from {
     opacity: 0;
@@ -537,6 +640,7 @@
 
 /* GLASS panels blur what is under them, so rows below never show through. */
 .k-theme-glass .k-sheet,
+.k-theme-glass .k-drawer,
 .k-theme-glass .k-panel,
 .k-theme-glass .k-menu {
   backdrop-filter: blur(22px) saturate(1.4);

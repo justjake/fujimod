@@ -3,6 +3,7 @@
    draws the menu over the view it was opened from. */
 import { Show, createSignal } from 'solid-js';
 
+import { DrawerView, type Tool, type ToolIcon } from '../../../design/kit/drawer';
 import { QuestionView } from '../../../design/kit/question';
 
 import { followFocus, itemId, MenuView, visibleAt } from '../../../design/kit/menu';
@@ -45,6 +46,38 @@ function rowItem(row: ListRow, index: number): Item {
     follows: row.cls === 'danger' ? 'destroys' : row.noChev ? 'done' : 'opens',
     disabled,
     run: nothing,
+  };
+}
+
+/** One of the frame's rows as a drawer tool. */
+function tool(row: ListRow, index: number): Tool {
+  const named: Record<string, [ToolIcon, string]> = {
+    pick: ['pick', 'PICK'],
+    rate: ['rating', 'RATING'],
+    protect: ['protect', 'PROTECT'],
+    reject: ['reject', 'REJECT'],
+    edit: ['edit', 'EDIT'],
+    versions: ['versions', 'VERSIONS'],
+    load: ['recipe', 'RECIPE'],
+    send: ['send', 'SEND'],
+    grouped: ['menu', 'GROUPED'],
+  };
+  const stock: Record<string, [ToolIcon, string]> = {
+    RESIZE: ['resize', 'RESIZE'],
+    'SAVE STILL': ['still', 'STILL'],
+    'MOVIE TRIM': ['trim', 'TRIM'],
+  };
+  const [icon, label] = (row.a === 'stock' ? stock[row.label] : named[row.a ?? '']) ?? [
+    'menu',
+    row.label,
+  ];
+  return {
+    id: `row:${index}`,
+    icon,
+    label,
+    on: row.value === 'ON',
+    stars: row.a === 'rate' ? (row.value ?? '').split('★').length - 1 : undefined,
+    disabled: Boolean(row.dim),
   };
 }
 
@@ -92,7 +125,10 @@ export function engineLegend(engine: PlaybackEngine): Legend {
 interface MenuOver {
   menu: Menu;
   focus: number;
-  presentation: 'sheet' | 'dialog';
+  presentation: 'sheet' | 'dialog' | 'drawer';
+  /** A drawer's tools, and its stars while RATING is open. */
+  tools?: Tool[];
+  rating?: number;
   width: number;
   note?: string;
   counter?: boolean;
@@ -117,9 +153,10 @@ export function menuOver(engine: PlaybackEngine, view: ViewName): MenuOver | nul
           scope: names.length > 1 ? { names, index: versioned ? 1 : 0, set: nothing } : undefined,
         },
         focus: st.q,
-        presentation: 'sheet',
-        width: 440,
-        counter: names.length === 1,
+        presentation: 'drawer',
+        tools: engine.qRows(p).map(tool),
+        rating: st.qRate ? p.rating : undefined,
+        width: 720,
       };
     }
     case 'actions': {
@@ -250,53 +287,75 @@ export function MenuOverView(props: {
     const first = visibleAt(props.over.menu, to)[0];
     if (first) props.engine.focusRow(indexOf(itemId(first)));
   };
+  const tapScope = (index: number) => {
+    const scope = props.over.menu.scope;
+    if (scope && index !== scope.index) props.send(index < scope.index ? 'front-' : 'front+');
+  };
   return (
-    <div class="k-layer">
-      <div class="k-scrim" onClick={() => props.send('back')} />
-      <Show
-        when={props.over.presentation === 'sheet'}
-        fallback={
-          <div class="k-dialog">
-            <QuestionView
-              question={{
-                title: props.over.menu.title,
-                message: props.over.message ?? '',
-                answers: items().map((item) => ({
-                  label: item.label,
-                  destroys: item.term === 'action' && item.follows === 'destroys',
-                  run: nothing,
-                })),
-                safe: 0,
-              }}
-              focus={props.over.focus}
-              dim={(i) => {
-                const item = items()[i];
-                return item.term !== 'fact' && Boolean(item.disabled);
-              }}
-              tap={(i) => props.engine.chooseRow(i)}
-            />
-          </div>
-        }
-      >
-        <div class="k-sheet" style={{ left: `${720 - props.over.width}px` }}>
-          <MenuView
-            menu={props.over.menu}
-            focus={focus()}
-            scroll={followed()}
-            legend={props.legend.filter((entry) => entry.cap !== 'up-down')}
-            note={props.over.note}
-            counter={props.over.counter ? [props.over.focus + 1, count()] : undefined}
+    <Show
+      when={props.over.presentation !== 'drawer'}
+      fallback={
+        <div class="k-layer">
+          {/* The picture stays in view; a tap on it lowers the drawer. */}
+          <div style={{ position: 'absolute', inset: '0' }} onClick={() => props.send('back')} />
+          <DrawerView
+            title={props.over.menu.title}
+            scope={props.over.menu.scope}
+            tools={props.over.tools ?? []}
+            focus={props.over.focus}
+            rating={props.over.rating}
+            legend={props.legend}
             send={props.send}
-            tap={(id) => props.engine.chooseRow(indexOf(id))}
-            tapScope={(index) => {
-              const scope = props.over.menu.scope;
-              if (scope && index !== scope.index)
-                props.send(index < scope.index ? 'front-' : 'front+');
-            }}
-            scrolled={scrolled}
+            tap={(i) => props.engine.chooseRow(i)}
+            tapStar={(n) => props.engine.rateShown(n)}
+            tapScope={tapScope}
           />
         </div>
-      </Show>
-    </div>
+      }
+    >
+      <div class="k-layer">
+        <div class="k-scrim" onClick={() => props.send('back')} />
+        <Show
+          when={props.over.presentation === 'sheet'}
+          fallback={
+            <div class="k-dialog">
+              <QuestionView
+                question={{
+                  title: props.over.menu.title,
+                  message: props.over.message ?? '',
+                  answers: items().map((item) => ({
+                    label: item.label,
+                    destroys: item.term === 'action' && item.follows === 'destroys',
+                    run: nothing,
+                  })),
+                  safe: 0,
+                }}
+                focus={props.over.focus}
+                dim={(i) => {
+                  const item = items()[i];
+                  return item.term !== 'fact' && Boolean(item.disabled);
+                }}
+                tap={(i) => props.engine.chooseRow(i)}
+              />
+            </div>
+          }
+        >
+          <div class="k-sheet" style={{ left: `${720 - props.over.width}px` }}>
+            <MenuView
+              menu={props.over.menu}
+              focus={focus()}
+              scroll={followed()}
+              legend={props.legend.filter((entry) => entry.cap !== 'up-down')}
+              note={props.over.note}
+              counter={props.over.counter ? [props.over.focus + 1, count()] : undefined}
+              send={props.send}
+              tap={(id) => props.engine.chooseRow(indexOf(id))}
+              tapScope={tapScope}
+              scrolled={scrolled}
+            />
+          </div>
+        </Show>
+      </div>
+    </Show>
   );
 }

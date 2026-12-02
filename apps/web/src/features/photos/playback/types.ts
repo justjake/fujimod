@@ -325,6 +325,8 @@ export interface PlaybackState {
   qScroll: number;
   qFrom: ViewName | null;
   qGroup: PhotoGroup | null;
+  /** The drawer's RATING is open: ◀▶ set the stars. */
+  qRate: boolean;
   pick: PickerState | null;
   slot: SlotPickState | null;
   menu: number;
