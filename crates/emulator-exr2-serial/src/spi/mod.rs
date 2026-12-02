@@ -243,6 +243,12 @@ impl SpiController {
             .ok_or("serial status input route is not attached")?
             .status_input(register, value)
     }
+    pub fn backup_power_lost(&mut self, route: usize, at: u64) -> Result<(), String> {
+        self.channels
+            .get_mut(route)
+            .ok_or("backup power input route is not attached")?
+            .backup_power_lost(at)
+    }
     pub fn new(channels: Vec<SerialChannel>) -> std::result::Result<Self, String> {
         let base = channels
             .first()
