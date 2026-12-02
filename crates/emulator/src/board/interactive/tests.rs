@@ -169,8 +169,7 @@ fn samples(board: &Board, device: usize) -> Vec<(u64, u32)> {
     any(target_arch = "aarch64", target_arch = "x86_64"),
     any(target_os = "linux", target_os = "macos")
 ))]
-#[test]
-fn waiting_domain_services_a_local_deadline_beside_a_running_peer() {
+fn domain_board() -> Board {
     use crate::board::{domain, memory::Memory, mprofile};
     use fujimod_emulator_cpu::Model;
 
@@ -262,7 +261,17 @@ fn waiting_domain_services_a_local_deadline_beside_a_running_peer() {
         .set_execution_policy(ExecutionPolicy::Interactive)
         .unwrap();
     board.state.borrow_mut().waiting[1] = true;
+    board
+}
 
+#[cfg(all(
+    feature = "dynarmic",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
+    any(target_os = "linux", target_os = "macos")
+))]
+#[test]
+fn waiting_domain_services_a_local_deadline_beside_a_running_peer() {
+    let mut board = domain_board();
     board.run_until(48, 4).unwrap();
 
     assert_eq!(samples(&board, 0), [(24, 0)]);
@@ -271,6 +280,34 @@ fn waiting_domain_services_a_local_deadline_beside_a_running_peer() {
     assert_eq!(state.instructions[1], 0);
     assert!(state.waiting[1]);
     assert_eq!(state.timeline.now(), 48);
+}
+
+#[cfg(all(
+    feature = "dynarmic",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
+    any(target_os = "linux", target_os = "macos")
+))]
+#[test]
+fn a_device_domain_round_trips_through_a_portable_keyframe() {
+    let mut source = domain_board();
+    source.run_until(12, 4).unwrap();
+    let point = source.checkpoint(None).unwrap();
+    let bytes = point.export().unwrap().to_bytes().unwrap();
+    source.run_until(48, 4).unwrap();
+    // The in-process restore is the baseline: both restores re-queue the domain's proxy event.
+    source.restore_keyframe(&point).unwrap();
+    source.run_until(48, 4).unwrap();
+    let later = (samples(&source, 0), source.complete_state().unwrap());
+
+    let encoded = Checkpoint::from_bytes(&bytes).unwrap();
+    let mut target = domain_board();
+    let point = target.import_keyframe(&encoded).unwrap();
+    target.restore_keyframe(&point).unwrap();
+    assert_eq!(point.export().unwrap().to_bytes().unwrap(), bytes);
+    assert!(samples(&target, 0).is_empty());
+    target.run_until(48, 4).unwrap();
+    assert_eq!(samples(&target, 0), later.0);
+    assert_eq!(target.complete_state().unwrap().diff(&later.1), None);
 }
 
 #[test]
