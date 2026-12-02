@@ -545,7 +545,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
     {
         return Err("application update differs from the catalog identity".into());
     }
-    let (document, mut flash, images, assets) = match &startup.plan {
+    let (document, mut flash, mut images, assets) = match &startup.plan {
         Some(plan) => {
             let document: PlanFile = serde_json::from_slice(&bytes(Path::new(""), plan)?)
                 .map_err(|error| format!("{}: {error}", plan.display()))?;
@@ -598,7 +598,35 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         let nor = flash
             .as_mut()
             .ok_or("camera settings need the plan's flash")?;
-        crate::journal_settings::place(resolved, nor, &startup.camera_settings)?
+        let catalog_header = resolved
+            .reference
+            .settings
+            .as_ref()
+            .and_then(|layout| layout.profile.as_ref())
+            .filter(|profile| profile.power_register.is_none())
+            .and_then(|profile| profile.loader_offset);
+        if let (None, Some(offset)) = (&startup.plan, catalog_header) {
+            let address = resolved
+                .reference
+                .application_startup
+                .as_ref()
+                .ok_or("camera settings need a catalog startup record")?
+                .loader_handoff
+                .address;
+            let (_, handoff) = images
+                .iter_mut()
+                .find(|(base, _)| *base == address)
+                .ok_or("camera settings need the loader handoff image")?;
+            crate::journal_settings::place_catalog_profile(
+                resolved,
+                nor,
+                handoff,
+                offset,
+                &startup.camera_settings,
+            )?
+        } else {
+            crate::journal_settings::place(resolved, nor, &startup.camera_settings)?
+        }
     };
     let mut files = document.card_files;
     for (name, bytes) in crate::media::read_files(&startup.card_files)? {

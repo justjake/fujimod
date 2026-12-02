@@ -354,6 +354,43 @@ impl Catalog {
         if self.device("gpio").is_some() {
             out.insert("gpio".into(), board["gpio_input"]["levels"].clone());
         }
+        if let Some(shutter) = board["shutter"].as_object() {
+            let mut wiring = shutter.clone();
+            wiring.remove("basis");
+            out.insert("xpp_shutter".into(), Value::Object(wiring));
+        }
+        if let Some(buses) = board["byte_i2c_inputs"].as_object() {
+            let controllers = buses
+                .iter()
+                .map(|(bus, input)| {
+                    let block = self.block(&format!("byte-i2c-{bus}"))?;
+                    if block.device["model"] != "byte_i2c" {
+                        return Err(format!("{} is not a byte I2C controller", block.id()));
+                    }
+                    let irq = block
+                        .interrupt(None)
+                        .ok_or_else(|| format!("{} has no interrupt line", block.id()))?;
+                    let peer = match input["touch_chip"].as_object() {
+                        Some(touch) => {
+                            let mut profile = touch.clone();
+                            profile.remove("basis");
+                            json!({"Touch": profile})
+                        }
+                        None => json!("Empty"),
+                    };
+                    Ok(json!({
+                        "base": block.base(),
+                        "irq": irq,
+                        "profile": {
+                            "reset": {"ccr": 0, "adr": 0, "csr": 0, "fsr": 0},
+                            "byte_ticks": block.number("byte_ticks")?,
+                        },
+                        "peer": peer,
+                    }))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            out.insert("byte_i2c".into(), json!(controllers));
+        }
         if let Some(lens) = &self.xp4_lens_link {
             out.insert("xp4_lens_link".into(), json!(lens));
         }
@@ -663,7 +700,11 @@ impl Catalog {
     /// card leaves its window to register storage.
     pub fn builds(&self, block: Block<'_>) -> bool {
         match block.device["model"].as_str() {
-            None | Some("register_storage" | "byte_i2c") => false,
+            None | Some("register_storage") => false,
+            Some("byte_i2c") => block
+                .id()
+                .strip_prefix("byte-i2c-")
+                .is_some_and(|bus| self.board["byte_i2c_inputs"].get(bus).is_some()),
             Some("sd_host") => self.sd_card_hosts().contains(&block.base()),
             Some(_) => true,
         }
@@ -1290,6 +1331,20 @@ mod tests {
                 .iter()
                 .any(|&(lo, hi)| lo <= words[0] && hi >= words[2] + 4)
         );
+    }
+
+    #[test]
+    fn native_board_uses_declared_shutter_and_touch_bus() {
+        let mut catalog = xt3();
+        let xt2 = ResolvedConfiguration::bundled("xt2-441").unwrap();
+        catalog.board["shutter"] =
+            serde_json::to_value(xt2.hardware_inputs().unwrap().shutter.as_ref().unwrap()).unwrap();
+        let fields = catalog.body_fields().unwrap();
+        assert_eq!(fields["xpp_shutter"]["sensors"], json!([[0, 3], [10, 2]]));
+        assert_eq!(fields["byte_i2c"][0]["base"], json!(0xfff3_f000u64));
+        assert_eq!(fields["byte_i2c"][0]["peer"]["Touch"]["address"], json!(85));
+        assert!(catalog.builds(catalog.block("byte-i2c-2").unwrap()));
+        assert_eq!(fields["byte_i2c"].as_array().unwrap().len(), 1);
     }
 
     fn xt3() -> Catalog {
