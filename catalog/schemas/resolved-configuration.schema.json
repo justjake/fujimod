@@ -28801,6 +28801,19 @@
           "minimum": 0,
           "type": "integer"
         },
+        "retained_commit_group": {
+          "description": "Optional subset of stored words required for each retained commit.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "retained_valid_mask": {
           "description": "Declared retained valid mask.",
           "format": "uint64",

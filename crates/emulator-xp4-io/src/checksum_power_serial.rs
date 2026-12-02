@@ -94,6 +94,15 @@ impl ChecksumPowerSerial {
                     .into(),
             );
         }
+        if let Some(group) = rtc
+            .as_ref()
+            .and_then(|config| config.retained_commit_group.as_ref())
+        {
+            let unique: BTreeSet<_> = group.iter().copied().collect();
+            if unique.is_empty() || unique.len() != group.len() || !unique.is_subset(&retained) {
+                return Err("Retained commit group must contain unique declared registers".into());
+            }
+        }
         if alarm.is_some_and(|a| {
             a.enable > 127
                 || !retained.contains(&a.seconds)
@@ -217,16 +226,24 @@ impl Input for ChecksumPowerSerial {
                     let value = u16::from_be_bytes([s.frame[1], s.frame[2]]);
                     if let Some(rtc) = s.rtc.as_mut().filter(|r| r.config.owns(register)) {
                         if register == rtc.config.control && value == rtc.retained_control_value() {
+                            let group: BTreeSet<_> = rtc
+                                .config
+                                .retained_commit_group
+                                .as_ref()
+                                .map(|group| group.iter().copied().collect())
+                                .unwrap_or_else(|| s.retained_registers.clone());
                             let repeated = rtc.config.idempotent_retained_commit
                                 && rtc.retained_committed()
-                                && s.retained_written.is_empty();
-                            if s.retained_registers.is_empty()
-                                || (s.retained_written != s.retained_registers && !repeated)
+                                && group.is_disjoint(&s.retained_written);
+                            if group.is_empty()
+                                || (!group.is_subset(&s.retained_written) && !repeated)
                             {
                                 return Err("Retained control commit requires fresh writes to every declared word".into());
                             }
                             rtc.commit_retained(value, tick)?;
-                            s.retained_written.clear();
+                            for register in group {
+                                s.retained_written.remove(&register);
+                            }
                         } else {
                             rtc.write(register, value, tick)?;
                         }
@@ -544,6 +561,7 @@ mod tests {
             initial_control: 0,
             initial_seconds: 0,
             ticks_per_second: 10,
+            retained_commit_group: None,
             stage_readback: false,
             idempotent_retained_commit: false,
         };
@@ -591,6 +609,7 @@ mod tests {
             initial_control: 0,
             initial_seconds: 0,
             ticks_per_second: 1,
+            retained_commit_group: None,
             stage_readback: true,
             idempotent_retained_commit: true,
         };
@@ -831,5 +850,138 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn retained_commit_group_is_explicit_fresh_and_preserves_other_pending_words() {
+        fn setup(
+            group: serde_json::Value,
+            idempotent: bool,
+        ) -> Result<(ChecksumPowerSerial, Gpio), String> {
+            let pins = Pins::new([0; 16]);
+            let config: StagedConfig = serde_json::from_value(serde_json::json!({
+                "control":100,"read_low":101,"read_high":102,"stage_low":103,"stage_high":104,
+                "commit_value":514,"valid_mask":2,"retained_valid_mask":1,
+                "strobe":{"mask":512,"set_through_ticks":0,"clear_from_ticks":3},
+                "initial_control":0,"initial_seconds":0,"ticks_per_second":1000,
+                "retained_commit_group":group, "idempotent_retained_commit":idempotent
+            }))
+            .map_err(|error| error.to_string())?;
+            let peer = ChecksumPowerSerial::new(
+                pins.clone(),
+                12,
+                5,
+                true,
+                false,
+                BTreeMap::new(),
+                vec![],
+                Some(config),
+                vec![40, 41, 42],
+                None,
+            )?;
+            let mut gpio = Gpio::new(BASE, pins).unwrap();
+            select(&mut gpio, true);
+            Ok((peer, gpio))
+        }
+        fn write(
+            peer: &mut ChecksumPowerSerial,
+            register: u16,
+            value: u16,
+            tick: u64,
+        ) -> Result<Vec<u16>, String> {
+            let header = register | 128;
+            let high = value >> 8;
+            let low = value & 255;
+            [header, high, low, !(header + high + low) & 255]
+                .into_iter()
+                .map(|byte| peer.exchange(8, byte, tick))
+                .collect()
+        }
+        fn clock(peer: &mut ChecksumPowerSerial) {
+            write(peer, 103, 0x1234, 0).unwrap();
+            write(peer, 104, 0x5678, 0).unwrap();
+            write(peer, 100, 0x202, 0).unwrap();
+        }
+        for invalid in [
+            serde_json::json!([]),
+            serde_json::json!([41, 41]),
+            serde_json::json!([41, 43]),
+            serde_json::json!("41"),
+        ] {
+            assert!(setup(invalid, false).is_err());
+        }
+        let (mut default, _) = setup(serde_json::Value::Null, false).unwrap();
+        clock(&mut default);
+        for register in [41, 42] {
+            write(&mut default, register, 1, 4).unwrap();
+        }
+        assert!(
+            write(&mut default, 100, 3, 4)
+                .unwrap_err()
+                .contains("fresh writes")
+        );
+        let (mut partial, _) = setup(serde_json::json!([41, 42]), false).unwrap();
+        clock(&mut partial);
+        write(&mut partial, 41, 1, 4).unwrap();
+        assert!(
+            write(&mut partial, 100, 3, 4)
+                .unwrap_err()
+                .contains("fresh writes")
+        );
+        let (mut early, _) = setup(serde_json::json!([41, 42]), false).unwrap();
+        clock(&mut early);
+        for register in [41, 42] {
+            write(&mut early, register, 1, 1).unwrap();
+        }
+        assert!(
+            write(&mut early, 100, 3, 1)
+                .unwrap_err()
+                .contains("Unsupported staged RTC")
+        );
+        let (mut good, _) = setup(serde_json::json!([41, 42]), false).unwrap();
+        clock(&mut good);
+        for register in [40, 41, 42] {
+            write(&mut good, register, 1, 4).unwrap();
+        }
+        assert_eq!(write(&mut good, 100, 3, 4).unwrap(), [0, 0, 0, 24]);
+        assert_eq!(good.save()["retained_written"], serde_json::json!([40]));
+        let saved = good.checkpoint().unwrap();
+        let (mut same, _) = setup(serde_json::json!([41, 42]), false).unwrap();
+        same.restore_checkpoint(&saved).unwrap();
+        assert_eq!(same.save()["retained_written"], serde_json::json!([40]));
+        let (different, _) = setup(serde_json::json!([40, 41]), false).unwrap();
+        assert!(different.validate_checkpoint(&saved).is_err());
+        assert!(
+            write(&mut good, 100, 3, 5)
+                .unwrap_err()
+                .contains("fresh writes")
+        );
+        // An idempotent repeat may coexist with a pending unrelated word,
+        // but a partially refreshed group must never be treated as a repeat.
+        let (mut repeat, _) = setup(serde_json::json!([41, 42]), true).unwrap();
+        clock(&mut repeat);
+        for register in [40, 41, 42] {
+            write(&mut repeat, register, 1, 4).unwrap();
+        }
+        write(&mut repeat, 100, 3, 4).unwrap();
+        write(&mut repeat, 100, 3, 5).unwrap();
+        assert_eq!(repeat.save()["retained_written"], serde_json::json!([40]));
+        write(&mut repeat, 41, 2, 6).unwrap();
+        assert!(
+            write(&mut repeat, 100, 3, 6)
+                .unwrap_err()
+                .contains("fresh writes")
+        );
+        assert_eq!(
+            repeat.save()["retained_written"],
+            serde_json::json!([40, 41])
+        );
+        let (mut all, _) = setup(serde_json::Value::Null, false).unwrap();
+        clock(&mut all);
+        for register in [40, 41, 42] {
+            write(&mut all, register, 1, 4).unwrap();
+        }
+        assert_eq!(write(&mut all, 100, 3, 4).unwrap(), [0, 0, 0, 24]);
+        assert_eq!(all.save()["retained_written"], serde_json::json!([]));
     }
 }
