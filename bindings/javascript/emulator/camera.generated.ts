@@ -109,6 +109,14 @@ declare class Camera {
      * Show RGB888 pixels, tightly packed and top row first, as the scene.
      */
     setScene(width: number, height: number, rgb: Uint8Array): void;
+    /**
+     * Show a picture on the camera from its next frame, statistics sample or encode
+     * on: `picture` is `bars` or `none` (the flat stand-in), or `bmp` gives the bytes of an
+     * uncompressed 24- or 32-bit BMP. A browser reads no host path or live source. An
+     * unreadable BMP is refused and the picture stays as it was. Separate from
+     * [`Camera::set_scene`], the EXR II analytic scene.
+     */
+    setScenePicture(picture?: string | null, bmp?: Uint8Array | null): void;
     state(): SessionState;
     status(): Status;
     takeHostRequests(): HostRequest[];

@@ -2,7 +2,7 @@
 //! X-Processor blocks under their wide register contracts
 //! (`fujimod_emulator_ip::jpeg`).
 //!
-//! When the board shows a picture (its host scene, `XT5_SCENE` by default),
+//! When the board shows a picture (its host scene, the camera's `picture`),
 //! every packed 4:2:2 run encodes it
 //! (`fujimod_emulator_imaging::frame::host_still_422`) at its programmed size,
 //! written into the programmed source window first. This is a functional

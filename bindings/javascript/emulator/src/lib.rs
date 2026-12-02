@@ -225,6 +225,24 @@ where
 pub struct Camera {
     session: Session,
 }
+/// The picture a browser names: `bars`, `none`, or a BMP's bytes.
+fn browser_picture(
+    picture: Option<&str>,
+    bmp: Option<Vec<u8>>,
+) -> Result<fujimod_emulator_session::ScenePicture, String> {
+    use fujimod_emulator_session::ScenePicture;
+    match (picture, bmp) {
+        (None, Some(bytes)) => Ok(ScenePicture::BmpBytes(bytes)),
+        (Some(spec), None) => match ScenePicture::parse(spec) {
+            picture @ (ScenePicture::Flat | ScenePicture::Bars) => Ok(picture),
+            _ => Err(format!(
+                "a browser picture is bars, none or a BMP's bytes, not {spec}"
+            )),
+        },
+        _ => Err("give a picture or the bytes of a BMP, not both".into()),
+    }
+}
+
 impl Camera {
     fn new(session: Result<Session, String>) -> Result<Self, Failure> {
         Ok(Self {
@@ -338,6 +356,22 @@ impl Camera {
     #[wasm_bindgen(js_name = setScene)]
     pub fn set_scene(&mut self, width: u32, height: u32, rgb: Vec<u8>) -> Result<(), Failure> {
         self.with(|s| s.set_scene(Some((width, height, rgb))))
+    }
+    /// Show a picture on the camera from its next frame, statistics sample or encode
+    /// on: `picture` is `bars` or `none` (the flat stand-in), or `bmp` gives the bytes of an
+    /// uncompressed 24- or 32-bit BMP. A browser reads no host path or live source. An
+    /// unreadable BMP is refused and the picture stays as it was. Separate from
+    /// [`Camera::set_scene`], the EXR II analytic scene.
+    #[wasm_bindgen(js_name = setScenePicture)]
+    pub fn set_scene_picture(
+        &mut self,
+        picture: Option<String>,
+        bmp: Option<Vec<u8>>,
+    ) -> Result<(), Failure> {
+        self.with(|s| {
+            s.core
+                .set_scene_picture(&browser_picture(picture.as_deref(), bmp)?)
+        })
     }
     /// Restore the analytic scene.
     #[wasm_bindgen(js_name = clearScene)]
@@ -564,5 +598,27 @@ impl Camera {
         self.with_progress(progress, |s| s.boot_to_rec(limit))?
             .into_ts()
             .map_err(Failure::host)
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::browser_picture;
+    use fujimod_emulator_session::ScenePicture;
+
+    /// A browser names bars, the flat stand-in or a BMP's bytes; it reads no host path or
+    /// live source.
+    #[test]
+    fn a_browser_picture_is_bars_none_or_bmp_bytes() {
+        assert_eq!(browser_picture(Some("bars"), None), Ok(ScenePicture::Bars));
+        assert_eq!(browser_picture(Some("none"), None), Ok(ScenePicture::Flat));
+        assert_eq!(
+            browser_picture(None, Some(vec![1, 2])),
+            Ok(ScenePicture::BmpBytes(vec![1, 2]))
+        );
+        assert!(browser_picture(Some("card.bmp"), None).is_err());
+        assert!(browser_picture(Some("video:lavfi:testsrc2"), None).is_err());
+        assert!(browser_picture(Some("bars"), Some(vec![1])).is_err());
+        assert!(browser_picture(None, None).is_err());
     }
 }

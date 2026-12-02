@@ -141,6 +141,10 @@ pub struct Run {
     pub mods: Vec<String>,
     /// Scene file replacing the configuration's scene.
     pub scene: Option<PathBuf>,
+    /// The camera's picture; `None`: the flat stand-in.
+    pub picture: Option<fujimod_emulator_session::ScenePicture>,
+    /// Picture changes at guest milliseconds after the start, in time order.
+    pub pictures: Vec<(u64, fujimod_emulator_session::ScenePicture)>,
     /// Instructions per scheduler turn, replacing the configuration's.
     pub quantum: Option<usize>,
     /// Stop after this much guest time.
@@ -189,6 +193,8 @@ impl Run {
             patch_file: None,
             mods: Vec::new(),
             scene: None,
+            picture: None,
+            pictures: Vec::new(),
             quantum: None,
             seconds: None,
             instruction_limit: None,
@@ -263,6 +269,7 @@ pub struct RunHost {
     timed_gpio: VecDeque<(u64, u64, (u8, u8, bool))>,
     hdmi_connect_at: Option<u64>,
     timed_pokes: VecDeque<(u64, u64, (u64, u32))>,
+    timed_pictures: VecDeque<(u64, u64, fujimod_emulator_session::ScenePicture)>,
     watch_pcs: Vec<u64>,
     watch_writes: Vec<(u64, u64)>,
     watch_after: Option<(u64, u64)>,
@@ -302,6 +309,8 @@ impl RunHost {
             patch_file,
             mods: mod_specs,
             scene,
+            picture,
+            pictures,
             quantum: quantum_override,
             seconds: limit,
             instruction_limit,
@@ -429,6 +438,9 @@ impl RunHost {
             card_write_back,
         } = facts;
         let inputs = inputs.ok_or("XP5 camera has no physical input handle")?;
+        if let Some(picture) = &picture {
+            session.set_scene_picture(picture)?;
+        }
         if let Some(snapshot) = snapshot {
             snapshot.restore(&mut session)?;
         }
@@ -524,6 +536,12 @@ impl RunHost {
             .into_iter()
             .map(|(at_ms, write)| (millisecond_tick(at_ms), at_ms, write))
             .collect();
+        let mut pictures = pictures;
+        pictures.sort_by_key(|(at_ms, _)| *at_ms);
+        let timed_pictures = pictures
+            .into_iter()
+            .map(|(at_ms, picture)| (millisecond_tick(at_ms), at_ms, picture))
+            .collect();
         if hdmi_connect_at_ms.is_some() && !inputs.has_hdmi_transmitter() {
             return Err("--hdmi-connect-at requires a board with an HDMI transmitter".into());
         }
@@ -580,6 +598,7 @@ impl RunHost {
             timed_gpio,
             hdmi_connect_at,
             timed_pokes,
+            timed_pictures,
             watch_pcs,
             watch_writes,
             watch_after,
@@ -616,6 +635,7 @@ impl RunHost {
             timed_gpio,
             hdmi_connect_at,
             timed_pokes,
+            timed_pictures,
             watch_pcs,
             watch_writes,
             watch_after,
@@ -654,6 +674,14 @@ impl RunHost {
             poke_word(&session.board, address, value)?;
             eprintln!("FUJIMOD XP5 poke: {address:#x}={value:#x} at {at_ms} ms (tick {now})");
         }
+        while timed_pictures.front().is_some_and(|item| item.0 <= now) {
+            let (_, at_ms, picture) = timed_pictures.pop_front().unwrap();
+            session.set_scene_picture(&picture)?;
+            eprintln!(
+                "FUJIMOD XP5 picture: {} at {at_ms} ms (tick {now})",
+                picture.describe()
+            );
+        }
         if let Some((at, after_ms)) = *watch_after
             && at <= now
         {
@@ -668,6 +696,7 @@ impl RunHost {
             *hdmi_connect_at,
             timed_gpio.front().map(|item| item.0),
             timed_pokes.front().map(|item| item.0),
+            timed_pictures.front().map(|item| item.0),
             watch_after.map(|item| item.0),
             (*policy == ExecutionPolicy::Interactive
                 && *status_every != Duration::ZERO

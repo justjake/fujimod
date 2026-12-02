@@ -843,9 +843,6 @@ mod tests {
     /// the latch existed) takes the addresses at the frame end, and so does the packed output.
     #[test]
     fn movdc_two_plane_output_goes_to_the_addresses_programmed_at_the_frame_start() {
-        if fujimod_emulator_imaging::frame::env_scene().is_some() {
-            return;
-        }
         // 8x4 frames with stride 8: Y at 0x40 * n, C 0x20 after it.
         let planes = |work: &mut Work, host: &mut RecordingHost, n: u64| {
             let mut cx = Cx::new(host, 0, 0, 0);
@@ -955,9 +952,6 @@ mod tests {
     /// 0x10030002) produces a full frame and the completion interrupt.
     #[test]
     fn movdc_movie_af_c_s1_programming_produces_a_frame() {
-        if fujimod_emulator_imaging::frame::env_scene().is_some() {
-            return;
-        }
         let mut work = Work::movdc(BASE, 1000, 77).unwrap();
         let mut host = RecordingHost {
             ram_base: 0x1_0000_0100,
@@ -989,9 +983,6 @@ mod tests {
     /// flat source gives Y = luma and Cb = Cr = 128.
     #[test]
     fn movdc_two_plane_output_writes_luma_and_half_height_chroma_planes() {
-        if fujimod_emulator_imaging::frame::env_scene().is_some() {
-            return;
-        }
         let mut work = Work::movdc(BASE, 1000, 100).unwrap();
         let mut host = RecordingHost {
             ram_base: 0x1_0000_0100,

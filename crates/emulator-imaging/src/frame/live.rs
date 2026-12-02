@@ -1,7 +1,7 @@
 //! Live host scenes: a video device, a video file or URL, or a raw RGB FIFO, read on a
 //! background thread into a latest-frame buffer.
 //!
-//! `XT5_SCENE` forms handled here (see [`super::env_scene`] and [`super::ScenePicture`]):
+//! Live picture forms handled here (see [`super::ScenePicture`]):
 //!
 //! - `video:avf:N[@WxH[@FPS]]`: AVFoundation video device `N` (an index or a device name, as
 //!   `ffmpeg -f avfoundation -list_devices true -i ""` lists them): a webcam, OBS Virtual
@@ -275,7 +275,7 @@ impl LiveFeed {
                     Ok(stream) => stream,
                     Err(error) => {
                         if frames.load(Ordering::Relaxed) == 0 {
-                            eprintln!("XT5_SCENE: {label}: {error}; showing colour bars");
+                            eprintln!("scene picture: {label}: {error}; showing colour bars");
                         }
                         return;
                     }
@@ -288,13 +288,13 @@ impl LiveFeed {
                     let frame = Arc::new(RgbFrame { width, height, rgb });
                     *latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(frame);
                     if frames.fetch_add(1, Ordering::Relaxed) == 0 {
-                        eprintln!("XT5_SCENE: {label}: first frame {width}x{height}");
+                        eprintln!("scene picture: {label}: first frame {width}x{height}");
                     }
                 }
                 if !reopen {
                     match frames.load(Ordering::Relaxed) {
-                        0 => eprintln!("XT5_SCENE: {label}: no frame from the producer; showing colour bars"),
-                        n => eprintln!("XT5_SCENE: {label}: producer ended after {n} frames; keeping the last one"),
+                        0 => eprintln!("scene picture: {label}: no frame from the producer; showing colour bars"),
+                        n => eprintln!("scene picture: {label}: producer ended after {n} frames; keeping the last one"),
                     }
                     return;
                 }
@@ -387,7 +387,7 @@ fn spawn_ffmpeg(args: &[String]) -> Result<Child, String> {
                                 .lines()
                                 .map_while(Result::ok)
                             {
-                                eprintln!("XT5_SCENE ffmpeg: {line}");
+                                eprintln!("scene picture ffmpeg: {line}");
                             }
                         });
                 }

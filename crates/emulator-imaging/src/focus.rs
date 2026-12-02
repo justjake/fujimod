@@ -10,9 +10,9 @@
 //! - The lens. The board attaches the virtual lens with [`attach_lens`]: a function from board
 //!   time to the focus motor position, and the motor's travel. Models that have a board time
 //!   call [`sample`] before they render, so the picture follows the motor while it moves.
-//! - `XT5_SCENE_FOCUS` (a host input outside the run definition and the checkpoint, like
-//!   `XT5_SCENE`): the lens position at which the scene is in focus. `N` is a position in lens
-//!   units, `N%` a fraction of the travel from the low end. A position outside the travel
+//! - `XT5_SCENE_FOCUS` (a host input outside the run definition and the checkpoint): the
+//!   lens position at which the scene is in focus. `N` is a position in lens units, `N%` a
+//!   fraction of the travel from the low end. A position outside the travel
 //!   cannot be reached, which is how a run asks for an autofocus failure. Unset: the scene is
 //!   in focus at every lens position (no blur, no phase shift), as before this module.
 //! - `XT5_FOCUS_BLUR` (optional): the blur-circle diameter, as a percentage of the picture

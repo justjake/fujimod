@@ -98,6 +98,18 @@
             "hdmi"
           ],
           "type": "object"
+        },
+        {
+          "description": "Change the picture the camera sees, in the forms of the camera\ndescription's `picture`; a BMP path is relative to the action list.",
+          "properties": {
+            "picture": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "picture"
+          ],
+          "type": "object"
         }
       ],
       "properties": {

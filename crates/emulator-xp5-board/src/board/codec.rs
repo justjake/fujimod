@@ -34,7 +34,7 @@
 //!   addresses written with `IMG_WIDX` 0 (Y) and 1 (C), with the pitch in
 //!   `IMG_LINE_OFS` and address bits 34..32 from `ExIADDR1` (0xff90e718). The
 //!   chroma plane is interleaved Cb, Cr ([`CB_FIRST`]); the order is inferred.
-//! - When the board shows a picture (its host scene, `XT5_SCENE` by default)
+//! - When the board shows a picture (its host scene, the camera's `picture`)
 //!   and `XT5_MOVIE_PATH` is not `real`, that picture at the programmed size
 //!   replaces the guest picture (a functional shortcut, as
 //!   for the JPEG encoder). With `XT5_MOVIE_PATH=real` the movie develop chain
