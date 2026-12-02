@@ -427,6 +427,9 @@
       "spi8",
       "spi9"
     ],
+    "idle_status_blocks": [
+      "input"
+    ],
     "serial_attachments": [
       {
         "part_id": "power-controller",
