@@ -1,12 +1,12 @@
 import { For } from 'solid-js';
 import { SiteFrame } from '../ui/SiteFrame';
 import { manualChapters } from './manual-data';
+import { fluidKitRoot } from './sdk-routes';
 import { manualRoot } from './manual-routes';
 import './docs-overview.css';
 
 const chapters = manualChapters();
 
-/** The developer SDKs, each with its own reference under /docs/sdk/. */
 const sdks = [
   {
     title: 'FocalUI',
@@ -14,6 +14,7 @@ const sdks = [
     description:
       'Declarative multi-touch UI framework inspired by SwiftUI and rendered on the GPU.',
   },
+  { title: 'Fluid Kit', href: fluidKitRoot, description: 'Glass, gesture, and motion components built on FocalUI.' },
 ];
 
 export default function DocsOverview() {

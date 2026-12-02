@@ -9,6 +9,7 @@ import { resolve, sep, extname } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import assert from 'node:assert/strict';
 import { siteRoutes } from './prerender.ts';
+import { componentHref, isFluidKit } from '../src/docs/sdk-routes.ts';
 import { readSdkDocs, sdkDocsPath } from './sdk-docs.ts';
 import { manualChapters, manualMenuRows, manualPageAt } from '../src/docs/manual-data.ts';
 import { manualMenus, manualPagePath, manualRoot } from '../src/docs/manual-routes.ts';
@@ -691,8 +692,14 @@ try {
       await docs.goto(base + '/docs/sdk/focal/');
       assert.equal(await docs.getByRole('navigation', { name: 'FocalUI' }).count(), 1);
       if (sdk) {
+        assert.equal(await docs.locator('main a[href^="/docs/fluid-kit/api/"]').count(), 0);
+        await docs.goto(base + '/docs/fluid-kit/');
+        const libraryLinks = docs.locator('article a[href^="/docs/fluid-kit/api/"]');
+        assert.deepEqual((await libraryLinks.evaluateAll((links) =>
+          links.map((link) => link.getAttribute('href')))).sort(),
+          sdk.components.filter(isFluidKit).map(componentHref).sort());
         for (const component of sdk.components) {
-          const path = `/${sdkDocsPath}/components/${component.slug}/`;
+          const path = componentHref(component);
           const html = await readFile(resolve(root, path.slice(1), 'index.html'), 'utf8');
           assert.ok(html.includes('class="sdk-component"'), path);
           for (const preview of component.previews) {

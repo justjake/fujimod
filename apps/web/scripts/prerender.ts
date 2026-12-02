@@ -2,6 +2,7 @@ import { access, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Wizard, toolPath } from '../src/dev-tools/routes.ts';
+import { componentHref } from '../src/docs/sdk-routes.ts';
 import { readSdkDocs, sdkDocsPath } from './sdk-docs.ts';
 import { manualRoutes } from '../src/docs/manual-data.ts';
 import {
@@ -37,7 +38,7 @@ export function siteRoutes(client: string) {
     fluidKitPlayground,
     ...fluidKitPages.map((page) => fluidKitPagePath(page.slug)),
     `/${sdkDocsPath}/`,
-    ...components.map((component) => `/${sdkDocsPath}/components/${component.slug}/`),
+    ...components.map(componentHref),
   ];
 }
 /** Render through start mode's production handler, using the same entries as dev and hydration. */

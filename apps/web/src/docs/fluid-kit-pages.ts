@@ -1,7 +1,8 @@
 import type { PreviewSourceTab } from './FocalUIPreview';
 import { fluidKitExampleSources, fluidKitGuideCopy } from './fluid-kit-guide-copy.generated.ts';
 
-export const fluidKitRoot = '/docs/fluid-kit/';
+import { fluidKitRoot } from './sdk-routes.ts';
+export { fluidKitRoot } from './sdk-routes.ts';
 export const fluidKitPlayground = fluidKitRoot + 'playground/';
 export const fluidKitUpstream = 'https://fluidkit.mogilnikov.dev';
 
@@ -247,7 +248,7 @@ FOCAL_FLUID_GLASS("warm", .width = 176, .height = 48,
         id: 'components',
         title: 'Components',
         content:
-          'Use `FOCAL_FLUID_GLASS(name, ...)` for a pane and put its content between the macro declaration and its closing brace. `FOCAL_FLUID_GLASS_LABEL` draws centered text inside the pane. Wrap neighboring panes in `FOCAL_FLUID_GLASS_GROUP` to draw their merged fill and outline together; set `merge`, `transparency`, and `depth` on the group. These are Focal C declarations rather than web `Glass` components or hooks. See the [`Glass.h` API](/docs/sdk/focal/components/fluid-glass/#api).',
+          'Use `FOCAL_FLUID_GLASS(name, ...)` for a pane and put its content between the macro declaration and its closing brace. `FOCAL_FLUID_GLASS_LABEL` draws centered text inside the pane. Wrap neighboring panes in `FOCAL_FLUID_GLASS_GROUP` to draw their merged fill and outline together; set `merge`, `transparency`, and `depth` on the group. These are Focal C declarations rather than web `Glass` components or hooks. See the [`Glass.h` API](/docs/fluid-kit/api/fluid-glass/#api).',
       },
       {
         id: 'api',

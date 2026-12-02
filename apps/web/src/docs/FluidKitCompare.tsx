@@ -6,6 +6,8 @@ import FocalUIPreview, { FocalPreviewFrame } from './FocalUIPreview';
 import { FluidKitIssueReport } from './FluidKitIssueReport';
 import { FluidKitPlaygroundActions } from './FluidKitPlaygroundActions';
 import { Markdown } from './Markdown';
+import { ComponentReference } from './ComponentReference';
+import { componentHref, isFluidKit } from './sdk-routes';
 import { focalComponents } from './sdk-data';
 import {
   fluidKitPageAt,
@@ -18,7 +20,8 @@ import {
 import { CASES, PACKAGES } from './fluid-kit-cases';
 import './docs.css';
 
-const sdkRoot = '/docs/sdk/focal/';
+const libraryReferences = focalComponents.filter(isFluidKit);
+const apiLinks = libraryReferences.map((entry) => ({ title: entry.title, href: componentHref(entry) }));
 const PLAYGROUND_SPEED_KEY = 'fluid-kit-playground-speed';
 const PLAYGROUND_BACKDROP_KEY = 'fluid-kit-playground-backdrop';
 type PlaygroundBackdrop = 'aurora' | 'stripes' | 'photo' | 'plain';
@@ -41,7 +44,8 @@ const componentLinks = fluidKitPages.map((page) => ({
 }));
 const chapters = [
   { title: 'Examples', pages: [playgroundLink] },
-  { title: 'Components', pages: componentLinks },
+  { title: 'Guides', pages: componentLinks },
+  ...(apiLinks.length ? [{ title: 'C API', pages: apiLinks }] : []),
 ];
 
 const previewsByCase = new Map(
@@ -201,11 +205,9 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
                 <For each={props.page.api}>
                   {(item) => (
                     <Show
-                      when={focalComponents.some((component) => component.slug === item.component)}
+                      when={focalComponents.find((component) => component.slug === item.component)}
                     >
-                      <li>
-                        <a href={sdkRoot + 'components/' + item.component + '/#api'}>{item.name}</a>
-                      </li>
+                      {(entry) => <li><a href={componentHref(entry()) + '#api'}>{item.name}</a></li>}
                     </Show>
                   )}
                 </For>
@@ -445,7 +447,8 @@ function Index() {
   return (
     <article class="sdk-index fluid-kit-index">
       <h1>Fluid Kit</h1>
-      <p>Interactive examples and API references for the FocalUI port of Fluid Kit.</p>
+      <p>Glass, gesture, and motion components for FocalUI. Add <code>focal/fluid-kit</code> to the libraries your mod uses.</p>
+      <h2>Guides and examples</h2>
       <ul>
         <For each={[playgroundLink, ...componentLinks]}>
           {(page) => (
@@ -455,6 +458,10 @@ function Index() {
           )}
         </For>
       </ul>
+      <Show when={apiLinks.length}>
+        <h2 id="api">C API</h2>
+        <ul><For each={apiLinks}>{(link) => <li><a href={link.href}>{link.title}</a></li>}</For></ul>
+      </Show>
     </article>
   );
 }
@@ -463,16 +470,19 @@ export default function FluidKitCompare() {
   const pathname = new URL(getRequestEvent()?.request.url ?? window.location.href).pathname;
   const path = pathname.endsWith('/') ? pathname : pathname + '/';
   const component = fluidKitPageAt(path);
+  const reference = libraryReferences.find((entry) => componentHref(entry) === path);
   return (
     <SiteFrame class="sdk-docs">
       <DocsLayout
         title="Fluid Kit"
         home={{ title: 'Fluid Kit', href: fluidKitRoot }}
-        index={{ title: 'FocalUI SDK', href: sdkRoot + '#fluid-kit' }}
+        index={{ title: 'Documentation', href: '/docs/' }}
         chapters={chapters}
         path={path}
       >
-        <Show when={component} fallback={path === fluidKitPlayground ? <Playground /> : <Index />}>
+        <Show when={component} fallback={reference
+          ? <ComponentReference component={reference} breadcrumbs={[{ title: 'Fluid Kit', href: fluidKitRoot }, { title: 'C API', href: fluidKitRoot + '#api' }]} />
+          : path === fluidKitPlayground ? <Playground /> : <Index />}>
           {(found) => <ComponentDocs page={found()} />}
         </Show>
       </DocsLayout>

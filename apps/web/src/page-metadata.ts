@@ -1,4 +1,5 @@
 import { fluidKitPageAt, fluidKitPlayground, fluidKitRoot } from './docs/fluid-kit-pages';
+import { componentHref, isFluidKit } from './docs/sdk-routes';
 import { focalComponents } from './docs/sdk-data';
 import { isManualPath } from './docs/manual-routes';
 import { textPagePath, textPages } from './text/routes';
@@ -84,13 +85,10 @@ export function pageMetadata(path: string) {
       description: 'The Fujimod camera manual.',
       canonical: siteOrigin + normalized,
     };
-  const componentSlug = /^\/docs\/sdk\/focal\/components\/([^/]+)\/$/.exec(normalized)?.[1];
-  const component = componentSlug
-    ? focalComponents.find((entry) => entry.slug === componentSlug)
-    : undefined;
+  const component = focalComponents.find((entry) => componentHref(entry) === normalized);
   if (component)
     return {
-      title: `${component.title} · FocalUI SDK · Fujimod`,
+      title: `${component.title} · ${isFluidKit(component) ? 'Fluid Kit' : 'FocalUI SDK'} · Fujimod`,
       description:
         component.summary.replace(/\s+/g, ' ').slice(0, 160) || 'FocalUI component reference.',
       canonical: siteOrigin + normalized,
@@ -98,7 +96,7 @@ export function pageMetadata(path: string) {
   if (normalized === '/docs/')
     return {
       title: 'Docs · Fujimod',
-      description: 'The Fujimod camera manual and FocalUI SDK.',
+      description: 'The Fujimod camera manual, FocalUI SDK, and Fluid Kit library.',
       canonical: siteOrigin + normalized,
     };
   if (normalized === '/docs/design/')
