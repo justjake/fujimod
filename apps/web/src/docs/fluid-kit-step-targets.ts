@@ -7,7 +7,6 @@ function steps(...targets: readonly (readonly [label: string, x: number, y: numb
 }
 
 export const tapStepTargets = {
-  'blur-scroll': steps(['Scroll down', 155, 303], ['Scroll up', 285, 303]),
   'blur-edge': steps(['To the end', 155, 303], ['To the start', 285, 303]),
   'blur-clipped': steps(['Move', 171, 278], ['Back', 269, 278]),
   'indicator-tabs': steps(['Releases', 220, 88], ['Audience', 330, 88], ['Overview', 110, 88]),

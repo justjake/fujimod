@@ -123,6 +123,10 @@ export const fluidKitPlaygroundDrivers: Readonly<Record<string, ActionDriver>> =
     labels: ['Split', 'Dock'],
     actions: [{ targetId: 'blur-dock:split' }, { targetId: 'blur-dock:dock' }],
   },
+  'blur-scroll': {
+    labels: ['Scroll down', 'Scroll up'],
+    actions: [{ targetId: 'blur-scroll:down' }, { targetId: 'blur-scroll:up' }],
+  },
   'blur-lens': {
     labels: ['Lens', 'Glass'],
     actions: [{ targetId: 'blur-lens:lens' }, { targetId: 'blur-lens:glass' }],
