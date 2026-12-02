@@ -841,6 +841,7 @@ export interface CropControls {
   setAspect: (index: number) => void;
   setAngle: (degrees: number) => void;
   turn: (by: 1 | -1) => void;
+  mirror: () => void;
   /** EDIT CROP: the crop's rectangle over the whole frame. */
   edit: () => void;
   reset: () => void;
@@ -1066,6 +1067,7 @@ export function UnifiedEditor(props: {
           angle: undefined,
           rotl: 'ROTATE',
           rotr: 'ROTATE',
+          flip: 'MIRROR',
           crop: 'EDIT',
           uncrop: props.crop?.cropped ? 'RESET' : undefined,
         }[f.item];
@@ -1128,7 +1130,7 @@ export function UnifiedEditor(props: {
   /** One of CROP's rows. */
   const cropCell = (item: CropItem, crop: CropControls) => {
     const focused = () => isRawFocused(item);
-    const rowStyle = () => ({ ...CELL(focused()), 'grid-column': 'span 2' });
+    const rowStyle = () => ({ ...CELL(focused()), 'grid-column': 'span 6' });
     switch (item) {
       case 'aspect':
         return (
@@ -1161,7 +1163,7 @@ export function UnifiedEditor(props: {
             class="py-[2px]"
             data-anchor="crop-angle"
             data-focused={focused() ? '' : undefined}
-            style={{ 'grid-column': 'span 2' }}
+            style={{ 'grid-column': 'span 6' }}
             onClick={() => focusRaw('angle')}
           >
             <Dial
@@ -1180,18 +1182,27 @@ export function UnifiedEditor(props: {
           </div>
         );
       case 'rotl':
-      case 'rotr':
+      case 'flip':
+      case 'rotr': {
+        const name = { rotl: 'ROTATE LEFT', flip: 'MIRROR', rotr: 'ROTATE RIGHT' }[item];
         return (
-          <MenuTile
-            value={item === 'rotl' ? 'ROTATE LEFT' : 'ROTATE RIGHT'}
-            focused={focused()}
-            anchor={`crop-${item}`}
-            run={() => {
+          <button
+            type="button"
+            aria-label={name}
+            data-anchor={`crop-${item}`}
+            data-focused={focused() ? '' : undefined}
+            class="flex h-[46px] items-center justify-center"
+            style={{ ...CELL(focused()), 'grid-column': 'span 2' }}
+            onClick={() => {
               focusRaw(item);
-              crop.turn(item === 'rotl' ? -1 : 1);
+              if (item === 'flip') crop.mirror();
+              else crop.turn(item === 'rotl' ? -1 : 1);
             }}
-          />
+          >
+            <RailIcon id={item} color="rgb(255 255 255 / 0.9)" size={26} />
+          </button>
         );
+      }
       case 'crop':
         return (
           <MenuTile
@@ -1592,10 +1603,21 @@ export function UnifiedEditor(props: {
                 />
                 <Reveal open={!s().collapsed.crop}>
                   <div
-                    class="grid grid-cols-2"
+                    class="grid grid-cols-6"
                     style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}
                   >
-                    <For each={CROP_GRID.flat()}>{(item) => rawCell(item)}</For>
+                    {/* Six columns: a row's cells share them evenly. */}
+                    <For each={CROP_GRID.flat()}>
+                      {(item) =>
+                        item === 'crop' || item === 'uncrop' ? (
+                          <div class="grid" style={{ 'grid-column': 'span 3' }}>
+                            {rawCell(item)}
+                          </div>
+                        ) : (
+                          rawCell(item)
+                        )
+                      }
+                    </For>
                   </div>
                 </Reveal>
               </section>

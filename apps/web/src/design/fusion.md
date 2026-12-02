@@ -160,8 +160,9 @@ focus is.
 - **REVERT TO ORIGINAL** returns the edit to the shot as taken, as stock's
   REFLECT SHOOTING COND. does; it can be undone.
 - **CROP** is the second section: a strip of shapes (ORIGINAL, 1:1, 4:5,
-  5:4, 3:2, 16:9, …, FREE), ANGLE (a tape dial like the film's HUE, ±45° in half degrees), ROTATE
-  LEFT and ROTATE RIGHT, EDIT CROP and RESET CROP. While a CROP row has the
+  5:4, 3:2, 16:9, …, FREE), ANGLE (a tape dial like the film's HUE, ±45° in half degrees), one row
+  of icon buttons (rotate left, mirror, rotate right), EDIT CROP and RESET
+  CROP. While a CROP row has the
   focus, the picture beside the column is the whole photo with the crop's
   rectangle.
 - **EDIT CROP** fills the screen with the whole photo and the rectangle. The

@@ -323,6 +323,7 @@ export function editorScreen(o: EditorOptions): Screen {
       setCrop(withAspect(edit().crop, ASPECTS[Math.max(0, Math.min(ASPECTS.length - 1, i))].id)),
     setAngle: (degrees) => setCrop(straightened(edit().crop, degrees)),
     turn: (by) => setCrop(turned(edit().crop, by)),
+    mirror: () => setCrop({ ...edit().crop, flip: !edit().crop.flip }),
     edit: () => {
       setResizing(false);
       setAdjusting(true);
@@ -414,6 +415,7 @@ export function editorScreen(o: EditorOptions): Screen {
     else if (f.item === 'angle' && by) crop.setAngle(crop.angle + by * ANGLE_STEP);
     else if (key !== 'ok') return false;
     else if (f.item === 'rotl' || f.item === 'rotr') crop.turn(f.item === 'rotl' ? -1 : 1);
+    else if (f.item === 'flip') crop.mirror();
     else if (f.item === 'crop') crop.edit();
     else if (f.item === 'uncrop') crop.reset();
     else return false;

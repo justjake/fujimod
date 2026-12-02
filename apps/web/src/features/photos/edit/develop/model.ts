@@ -1239,14 +1239,15 @@ export type RecipeItem =
 /** A film's file rows. */
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
 /** CROP's rows, for a shot opened from playback: the shape, the angle,
- * quarter turns either way, EDIT CROP and RESET CROP. */
-export type CropItem = 'aspect' | 'angle' | 'rotl' | 'rotr' | 'crop' | 'uncrop';
+ * a row of a quarter turn left, a mirror and a quarter turn right, EDIT
+ * CROP and RESET CROP. */
+export type CropItem = 'aspect' | 'angle' | 'rotl' | 'flip' | 'rotr' | 'crop' | 'uncrop';
 export type RawItem = 'strip' | 'reflect' | 'create' | CropItem | number;
 
 export const CROP_GRID: CropItem[][] = [
   ['aspect'],
   ['angle'],
-  ['rotl', 'rotr'],
+  ['rotl', 'flip', 'rotr'],
   ['crop', 'uncrop'],
 ];
 export const isCropItem = (item: RawItem): item is CropItem =>

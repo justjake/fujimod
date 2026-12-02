@@ -7,7 +7,7 @@ import { Artwork, Wordmark, stockArtwork } from '../../../design/artwork';
 import { ICON_WORDS, type RailId, type RowIcon } from './develop/model';
 import modIcons from '../../../ui/assets/mod-icons.generated.svg?url';
 
-export type SectionIconId = RailId | 'crop' | 'output';
+export type SectionIconId = RailId | 'crop' | 'output' | 'rotl' | 'rotr' | 'flip';
 
 export function RailIcon(props: { id: SectionIconId; color: string; size?: number }) {
   const stroke = () => ({
@@ -74,6 +74,26 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
       </Show>
       <Show when={props.id === 'crop'}>
         <path d="M10 4v20h20M4 10h20v20" {...stroke()} />
+      </Show>
+      {/* A quarter turn: the frame and the arrow that turns it. */}
+      <Show when={props.id === 'rotl' || props.id === 'rotr'}>
+        <g transform={props.id === 'rotl' ? 'matrix(-1 0 0 1 34 0)' : undefined}>
+          <rect x="12" y="13" width="16" height="16" rx="2" {...stroke()} />
+          <path d="M6 17V11a5 5 0 0 1 5-5h7" {...stroke()} />
+          <path d="M15 2.5L18.5 6 15 9.5" {...stroke()} />
+        </g>
+      </Show>
+      {/* A mirror: two halves about a dashed axis. */}
+      <Show when={props.id === 'flip'}>
+        <path d="M17 4v26" {...stroke()} stroke-width="2" stroke-dasharray="2.5 3" />
+        <path d="M13 9L5 25h8z" {...stroke()} />
+        <path
+          d="M21 9l8 16h-8z"
+          fill={props.color}
+          stroke={props.color}
+          stroke-width="2.4"
+          stroke-linejoin="round"
+        />
       </Show>
       <Show when={props.id === 'output'}>
         <path d="M17 5v14M11 13l6 6 6-6" {...stroke()} />
