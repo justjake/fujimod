@@ -99,9 +99,6 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
       : [...props.page.sections, { id: 'api', title: 'API reference' }];
   return (
     <article class="sdk-component fluid-kit-compare">
-      <nav class="sdk-mobile-nav sdk-breadcrumbs" aria-label="Fluid Kit location">
-        <a href={fluidKitRoot}>Fluid Kit</a>
-      </nav>
       <header class="sdk-component-header">
         <h1>{props.page.title}</h1>
       </header>
@@ -262,9 +259,6 @@ function Playground() {
   });
   return (
     <article class="sdk-component fluid-kit-playground">
-      <nav class="sdk-mobile-nav sdk-breadcrumbs" aria-label="Fluid Kit location">
-        <a href={fluidKitRoot}>Fluid Kit</a>
-      </nav>
       <header class="sdk-component-header">
         <h1>Playground</h1>
       </header>
