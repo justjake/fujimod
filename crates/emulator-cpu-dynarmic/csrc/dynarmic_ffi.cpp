@@ -168,6 +168,7 @@ public:
 
     static void WritePrimask(std::uint64_t, std::uint64_t, std::uint64_t);
     static void GuardTransfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base);
+    static void ExecuteExclusive(std::uint64_t ctx, std::uint64_t word_and_orig_rd, std::uint64_t rt_and_addr);
 
     static void GuardThumbTransfer(std::uint64_t ctx, std::uint64_t instruction, std::uint64_t base) {
         const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
@@ -319,6 +320,8 @@ struct DynarmicInstance {
     bool observe_stores = false;
     bool guard_transfer_pending = false;
     uint32_t translation_context = 0;
+    uint32_t exclusive_result = 0;
+    bool exclusive_replay = false;
 
     ~DynarmicInstance() {
         jit.reset();
@@ -393,8 +396,26 @@ std::uint64_t CP15Impl::WriteCPACR(void* user_arg, std::uint32_t val, std::uint3
 
 void UserCallbacksImpl::GuardTransfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
     const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
-    self->instance->guard_transfer_pending = true;
-    self->callbacks.guard_transfer(self->callbacks.user_data, word, base);
+    self->instance->guard_transfer_pending =
+        self->callbacks.guard_transfer(self->callbacks.user_data, word, base);
+}
+
+void UserCallbacksImpl::ExecuteExclusive(std::uint64_t ctx, std::uint64_t word_and_orig_rd, std::uint64_t rt_and_addr) {
+    const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
+    const uint32_t word = static_cast<uint32_t>(word_and_orig_rd);
+    const uint32_t orig_rd = static_cast<uint32_t>(word_and_orig_rd >> 32);
+    const uint32_t addr = static_cast<uint32_t>(rt_and_addr);
+    const uint32_t rt_val = static_cast<uint32_t>(rt_and_addr >> 32);
+    uint32_t result = orig_rd;
+    if ((self->instance->jit->Cpsr() & 0x200u) != 0
+        || !self->callbacks.exclusive_fast(self->callbacks.user_data, word, addr, rt_val, &result)) {
+        self->instance->exclusive_result = orig_rd;
+        self->instance->exclusive_replay = true;
+        self->instance->exit_reason = DYNARMIC_EXIT_REASON_REPLAY;
+        self->instance->jit->HaltExecution(Dynarmic::HaltReason::UserDefined2);
+        return;
+    }
+    self->instance->exclusive_result = result;
 }
 
 inline std::uint8_t* UserCallbacksImpl::ram_read_ptr(VAddr vaddr, size_t size) const {
@@ -418,6 +439,10 @@ inline std::uint8_t* UserCallbacksImpl::ram_write_ptr(VAddr vaddr, size_t size) 
 
 extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
     UserCallbacksImpl::GuardTransfer(ctx, word, base);
+}
+
+extern "C" void fujimod_dynarmic_exclusive(std::uint64_t ctx, std::uint64_t word_and_orig_rd, std::uint64_t rt_and_addr) {
+    UserCallbacksImpl::ExecuteExclusive(ctx, word_and_orig_rd, rt_and_addr);
 }
 
 constexpr uint32_t exit_before_instruction = 0x01000000;
@@ -672,6 +697,42 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
 #endif
         }
         ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
+        return false;
+    }
+    if (kind == 12) {
+        const auto next = ir.current_location.AdvancePC(4);
+        if (*word == 0xf57ff01fu) {
+            ir.BranchWritePC(ir.Imm32(next.PC()));
+            ir.CallHostFunction(&fujimod_dynarmic_exclusive,
+                ir.Imm64(reinterpret_cast<uintptr_t>(this)),
+                ir.Imm64(*word),
+                ir.Imm64(0));
+            ir.current_location = next;
+            ir.block.CycleCount()++;
+            ir.SetTerm(Dynarmic::IR::Term::CheckHalt{Dynarmic::IR::Term::LinkBlock{next}});
+            return false;
+        }
+        const auto cond = static_cast<Dynarmic::IR::Cond>(*word >> 28);
+        if (cond != Dynarmic::IR::Cond::AL) {
+            ir.block.SetCondition(cond);
+            ir.block.SetConditionFailedLocation(next);
+            ir.block.ConditionFailedCycleCount() = 1;
+        }
+        const bool is_load = (*word & (1u << 20)) != 0;
+        const auto rn = static_cast<Reg>((*word >> 16) & 15);
+        const auto rd = static_cast<Reg>((*word >> 12) & 15);
+        const auto addr32 = ir.GetRegister(rn);
+        const auto arg2 = ir.Pack2x32To1x64(ir.Imm32(*word), ir.GetRegister(rd));
+        const auto arg3 = is_load
+            ? ir.ZeroExtendWordToLong(addr32)
+            : ir.Pack2x32To1x64(addr32, ir.GetRegister(static_cast<Reg>(*word & 15)));
+        ir.BranchWritePC(ir.Imm32(next.PC()));
+        ir.CallHostFunction(&fujimod_dynarmic_exclusive,
+            ir.Imm64(reinterpret_cast<uintptr_t>(this)), arg2, arg3);
+        ir.SetRegister(rd, ir.LoadHostU32(&instance->exclusive_result));
+        ir.current_location = next;
+        ir.block.CycleCount()++;
+        ir.SetTerm(Dynarmic::IR::Term::CheckHalt{Dynarmic::IR::Term::LinkBlock{next}});
         return false;
     }
     if (kind == 4 || kind == 5) {
@@ -1065,11 +1126,20 @@ void dynarmic_fastmem_unmap(DynarmicInstance* inst, uint32_t guest_vaddr, size_t
 DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_t* executed) {
     inst->exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
     inst->guard_transfer_pending = false;
+    inst->exclusive_replay = false;
     inst->callbacks_impl->ResetTicks(budget);
     inst->stop_requested.store(false, std::memory_order_relaxed);
     inst->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1 | Dynarmic::HaltReason::UserDefined2 | Dynarmic::HaltReason::MemoryAbort);
     inst->jit->Run();
     *executed = inst->callbacks_impl->ExecutedTicks();
+    if (inst->exclusive_replay) {
+        inst->exclusive_replay = false;
+        if (*executed > 0) {
+            *executed -= 1;
+        }
+        inst->jit->Regs()[15] -= 4;
+        return DYNARMIC_EXIT_REASON_REPLAY;
+    }
     if (inst->stop_requested.load(std::memory_order_relaxed)) {
         return DYNARMIC_EXIT_REASON_STOPPED;
     }

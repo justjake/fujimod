@@ -23,22 +23,22 @@ pub(super) struct WindowTicks {
     pub overlap_settlement: bool,
 }
 
-fn poll_for_window_progress(wakeup: &fujimod_emulator_cpu::RunWakeup, generation: u64) {
+fn poll_for_window_progress(wakeup: &fujimod_emulator_cpu::RunWakeup, generation: u64) -> bool {
     if wakeup.generation() != generation {
-        return;
+        return true;
     }
     // Many window exits arrive before the cost of a park and wake. Longer
     // guest slices still use the blocking notification path.
-    let until = Instant::now() + Duration::from_micros(40);
+    let until = Instant::now() + Duration::from_micros(60);
     loop {
-        for _ in 0..32 {
+        for _ in 0..128 {
             if wakeup.generation() != generation {
-                return;
+                return true;
             }
             std::hint::spin_loop();
         }
         if Instant::now() >= until {
-            return;
+            return wakeup.generation() != generation;
         }
     }
 }
@@ -980,8 +980,7 @@ impl Board {
                 let error = self.state.borrow_mut().error.take();
                 return failure.or(error).map_or(Ok(boundary_change), Err);
             }
-            if !made_progress {
-                poll_for_window_progress(&self.run_wakeup, generation);
+            if !made_progress && !poll_for_window_progress(&self.run_wakeup, generation) {
                 self.run_wakeup.wait_for_change(generation);
             }
         }

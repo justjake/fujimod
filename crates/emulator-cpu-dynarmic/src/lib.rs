@@ -117,9 +117,28 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
     if (armv7a::mpidr_read(word) || armv7a::cbar_read(word)) && word >> 28 != 15 {
         return 6;
     }
+    if armv7a::exclusive_instruction(word) {
+        if word == armv7a::CLREX {
+            return 12;
+        }
+        let cond = word >> 28;
+        let load = word & (1 << 20) != 0;
+        let size_bits = (word >> 21) & 3;
+        let rn = (word >> 16) & 15;
+        let rd = (word >> 12) & 15;
+        let rt = word & 15;
+        if cond != 15
+            && size_bits != 1
+            && rn != 15
+            && rd != 15
+            && (load || (rt != 15 && rd != rn && rd != rt))
+        {
+            return 12;
+        }
+        return 0;
+    }
     if word >> 28 == 15
         || armv7a::framework_instruction(word)
-        || armv7a::exclusive_instruction(word)
         || loops::is_self_branch(word)
     {
         return 0;
@@ -2235,7 +2254,10 @@ impl CoreShared {
             {
                 unsafe { (old.window.account)(old.window.source, old.additional_reads, old.data) };
             }
-            if cfg!(all(target_arch = "aarch64", target_endian = "little"))
+            if cfg!(all(
+                any(target_arch = "aarch64", target_arch = "x86_64"),
+                target_endian = "little"
+            ))
                 && let Some(cache) = self.direct_read_cache(
                     address,
                     anchor,
@@ -2817,7 +2839,10 @@ impl Core {
         let mprofile = Box::new(Cell::default());
         let cb = ffi::DynarmicCallbacks {
             user_data,
-            inline_read32: if cfg!(all(target_arch = "aarch64", target_endian = "little")) {
+            inline_read32: if cfg!(all(
+                any(target_arch = "aarch64", target_arch = "x86_64"),
+                target_endian = "little"
+            )) {
                 shared.direct_read.get()
             } else {
                 std::ptr::null_mut()
@@ -2827,6 +2852,7 @@ impl Core {
             is_counted_loop: loops::is_counted_loop,
             guard_transfer: Self::guard_transfer,
             guard_thumb_transfer: Self::guard_thumb_transfer,
+            exclusive_fast: Self::exclusive_fast,
             mprofile_registers: mprofile::Registers::native_fields(&mprofile),
             read_code: Self::read_code,
             read: Self::read,
@@ -3064,7 +3090,7 @@ impl Core {
         true
     }
 
-    unsafe extern "C" fn guard_transfer(user_data: *mut c_void, word: u32, base: u32) {
+    unsafe extern "C" fn guard_transfer(user_data: *mut c_void, word: u32, base: u32) -> bool {
         let shared = unsafe { &*user_data.cast::<CoreShared>() };
         let (first, len) = shared.guarded_span(word, base);
         let last = first.wrapping_add(len - 1);
@@ -3078,7 +3104,7 @@ impl Core {
                     || slot & 1 == 0 && !shared.observe_exclusive_stores.get())
             {
                 shared.transfer.set(None);
-                return;
+                return false;
             }
         }
         // A multi-transfer has to go through the common memory path so
@@ -3091,6 +3117,103 @@ impl Core {
         shared
             .transfer
             .set(Some(GuardedTransfer::Start { word, base }));
+        true
+    }
+
+    unsafe extern "C" fn exclusive_fast(
+        user_data: *mut c_void,
+        word: u32,
+        address: u32,
+        rt_val: u32,
+        out_result: *mut u32,
+    ) -> bool {
+        let shared = unsafe { &*user_data.cast::<CoreShared>() };
+        if shared.thumb_only || shared.has_observed_backings.get() {
+            return false;
+        }
+        let Some(context) = shared.exclusive.borrow().clone() else {
+            return false;
+        };
+        if word == armv7a::CLREX {
+            let Ok(mut monitors) = context.monitors.lock() else {
+                return false;
+            };
+            monitors.clear(context.owner);
+            let active = monitors.active();
+            drop(monitors);
+            shared.apply_exclusive_stores(active);
+            #[cfg(test)]
+            shared
+                .inlined_exclusives
+                .set(shared.inlined_exclusives.get() + 1);
+            return true;
+        }
+        let load = word & (1 << 20) != 0;
+        let size = match (word >> 21) & 3 {
+            0 => 4,
+            2 => 1,
+            3 => 2,
+            _ => return false,
+        };
+        if !u64::from(address).is_multiple_of(size as u64) {
+            return false;
+        }
+        let access = if load { Access::Read } else { Access::Write };
+        let Some((_, NativeAccess::Ram(pointer, canonical))) =
+            shared.native_page(address, size, access)
+        else {
+            return false;
+        };
+        let parallel = shared.parallel_ram.get();
+        if load {
+            let mut bytes = [0u8; 4];
+            let active = {
+                let Ok(mut monitors) = context.monitors.lock() else {
+                    return false;
+                };
+                unsafe { shared.load_ram(pointer, &mut bytes[..size]) };
+                monitors.load(context.owner, canonical, size);
+                monitors.active()
+            };
+            unsafe { *out_result = u32::from_le_bytes(bytes) };
+            shared.apply_exclusive_stores(active);
+        } else {
+            let bytes = rt_val.to_le_bytes();
+            let (success, active) = {
+                let Ok(mut monitors) = context.monitors.lock() else {
+                    return false;
+                };
+                let success = monitors.store(context.owner, canonical, size);
+                if success {
+                    if parallel {
+                        unsafe { memory::write_shared(pointer, &bytes[..size]) };
+                    } else {
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, size);
+                        }
+                    }
+                    if monitors.written(Some((canonical, size))).is_err() {
+                        return false;
+                    }
+                }
+                (success, monitors.active())
+            };
+            if success {
+                if parallel {
+                    shared.code_tracker.note_possible_write(pointer, size);
+                } else {
+                    unsafe { shared.code_tracker.note_write(pointer, size) };
+                }
+                shared.mark_backing_write(pointer, size);
+            }
+            unsafe { *out_result = u32::from(!success) };
+            shared.apply_exclusive_stores(active);
+        }
+        #[cfg(test)]
+        shared
+            .inlined_exclusives
+            .set(shared.inlined_exclusives.get() + 1);
+        true
     }
 
     unsafe extern "C" fn read_code(user_data: *mut c_void, address: u32, output: *mut u32) -> bool {
@@ -3462,7 +3585,7 @@ impl Cpu for Core {
     }
 
     fn supports_projected_device_reads(&self) -> bool {
-        self.model == Model::CortexA7 && cfg!(target_arch = "aarch64")
+        self.model == Model::CortexA7 && cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
     }
 
     fn set_device_read_anchor(&self, anchor: Option<DeviceReadAnchor>) {

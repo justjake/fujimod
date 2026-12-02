@@ -150,7 +150,7 @@ pub fn handoff_spin() -> std::time::Duration {
             std::env::var("FUJIMOD_HANDOFF_SPIN_US")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(50),
+                .unwrap_or(150),
         )
     })
 }
@@ -158,11 +158,18 @@ pub fn handoff_spin() -> std::time::Duration {
 pub fn handoff_recv<T>(
     receiver: &std::sync::mpsc::Receiver<T>,
 ) -> Result<T, std::sync::mpsc::RecvError> {
+    match receiver.try_recv() {
+        Ok(value) => return Ok(value),
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            return Err(std::sync::mpsc::RecvError);
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => {}
+    }
     let spin = handoff_spin();
     if !spin.is_zero() {
         let started = std::time::Instant::now();
         loop {
-            for _ in 0..64 {
+            for _ in 0..256 {
                 match receiver.try_recv() {
                     Ok(value) => return Ok(value),
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -200,11 +207,14 @@ impl RunWakeup {
         }
     }
     pub fn wait_for_change(&self, observed: u64) {
+        if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
+            return;
+        }
         let spin = handoff_spin();
         if !spin.is_zero() {
             let started = std::time::Instant::now();
             while started.elapsed() < spin {
-                for _ in 0..64 {
+                for _ in 0..256 {
                     if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
                         return;
                     }

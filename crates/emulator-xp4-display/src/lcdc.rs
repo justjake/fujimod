@@ -128,7 +128,7 @@ impl Lcdc {
         };
         let captured = planes
             .iter()
-            .map(|plane| raster::capture(|a, n| cx.ram_bytes(a, n), *plane, width, height))
+            .map(|plane| raster::capture_into(|a, out| cx.ram_read(a, out), *plane, width, height))
             .collect::<Result<Vec<_>, _>>()?;
         let unchanged = self
             .input

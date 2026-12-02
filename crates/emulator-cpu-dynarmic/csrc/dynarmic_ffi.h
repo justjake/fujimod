@@ -43,8 +43,9 @@ typedef struct DynarmicCallbacks {
     uint32_t (*batch_instruction)(uint32_t);
     ThumbBatchInstruction (*thumb_batch_instruction)(void*, uint32_t);
     bool (*is_counted_loop)(uint32_t, uint32_t, uint32_t, uint32_t);
-    void (*guard_transfer)(void*, uint32_t, uint32_t);
+    bool (*guard_transfer)(void*, uint32_t, uint32_t);
     void (*guard_thumb_transfer)(void*, uint32_t, uint32_t);
+    bool (*exclusive_fast)(void*, uint32_t, uint32_t, uint32_t, uint32_t*);
     DynarmicMProfileRegisters mprofile_registers;
     bool (*read_code)(void*, uint32_t, uint32_t*);
     uint64_t (*read)(void*, uint32_t, uint32_t);
