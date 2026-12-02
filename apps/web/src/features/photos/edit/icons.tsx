@@ -129,6 +129,7 @@ const mod = (symbol: string) => `${modIcons}#${symbol}`;
  * outline mark, as the camera's is a plate. */
 const MOD_ICON_SYMBOLS: Record<string, string> = {
   aspect_ratio: `${featureIcons}#aspect`,
+  framing_guideline: `${featureIcons}#golden-ratio`,
   d_range_priority: mod('mod-d-range-priority'),
   clarity: mod('mod-clarity'),
   color_chrome: mod('mod-color-chrome-effect'),

@@ -9,12 +9,6 @@
   cursor: move;
 }
 
-.edit-crop-third {
-  position: absolute;
-  background: rgb(255 255 255 / 0.4);
-  pointer-events: none;
-}
-
 .edit-crop-handle {
   position: absolute;
   width: 26px;

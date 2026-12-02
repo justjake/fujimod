@@ -1256,7 +1256,8 @@ export type RecipeItem =
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
 /** CROP's rows, for a shot opened from playback: the shape, POSITION and
  * SIZE, the angle, a row of a quarter turn left, a mirror and a quarter
- * turn right, and RESET CROP, which undoes them all. */
+ * turn right, RESET CROP, which undoes them all, and the framing guideline
+ * drawn over the crop, which is the editor's and not the shot's. */
 export type CropItem =
   | 'aspect'
   | 'position'
@@ -1265,7 +1266,8 @@ export type CropItem =
   | 'rotl'
   | 'flip'
   | 'rotr'
-  | 'uncrop';
+  | 'uncrop'
+  | 'guide';
 export type RawItem = 'strip' | 'reflect' | 'create' | CropItem | number;
 
 export const CROP_GRID: CropItem[][] = [
@@ -1274,6 +1276,7 @@ export const CROP_GRID: CropItem[][] = [
   ['angle'],
   ['rotl', 'flip', 'rotr'],
   ['uncrop'],
+  ['guide'],
 ];
 export const isCropItem = (item: RawItem): item is CropItem =>
   CROP_GRID.some((row) => (row as RawItem[]).includes(item));

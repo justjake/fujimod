@@ -1,13 +1,14 @@
 /* The picture an edit makes. Normally the result: developed, cropped,
    straightened, turned and mirrored, fitted to the screen. While the crop is
    adjusted: the whole straightened photo with the crop frame over a dimmed
-   outside, its handles and the thirds; a drag inside moves the frame and a
+   outside, its handles and the chosen framing guideline; a drag inside moves the frame and a
    drag on a corner sizes it. */
 import { For, Show, createMemo } from 'solid-js';
 
 import { ASPECTS, initialFilmCatalog, type Film } from './develop/model';
 import { Picture } from './develop/picture';
 import './edit.css';
+import { GuideLines, type GuideId } from './guides';
 import { PHOTO_H, PHOTO_W, PUSH_ZERO, fitted, moved, type Crop, type Edit } from './edit';
 
 const FILMS = initialFilmCatalog();
@@ -102,7 +103,12 @@ function Result(props: { edit: Edit; photo: string; compare?: Edit }) {
 type Handle = 'move' | 'nw' | 'ne' | 'se' | 'sw';
 
 /** The whole straightened photo and the crop frame over it. */
-function Adjusting(props: { edit: Edit; photo: string; set: (crop: Crop) => void }) {
+function Adjusting(props: {
+  edit: Edit;
+  photo: string;
+  guide: GuideId;
+  set: (crop: Crop) => void;
+}) {
   const crop = () => props.edit.crop;
   const odd = () => crop().turns % 2 === 1;
   /* The stage turns with the crop's quarter turns; turned on its side it is
@@ -118,6 +124,9 @@ function Adjusting(props: { edit: Edit; photo: string; set: (crop: Crop) => void
       height: c.h * PHOTO_H * s(),
     };
   };
+  /** The frame's size as it is seen, on its side after an odd quarter turn. */
+  const seen = () =>
+    odd() ? { w: frame().height, h: frame().width } : { w: frame().width, h: frame().height };
   let drag: { handle: Handle; x: number; y: number; start: Crop; scale: number } | undefined;
   /** A drag on screen, in fractions of the photo, turned back through the
    * stage's quarter turns and mirror. */
@@ -201,20 +210,26 @@ function Adjusting(props: { edit: Edit; photo: string; set: (crop: Crop) => void
         }}
         {...handlers('move')}
       >
-        <For each={[1, 2]}>
-          {(i) => (
-            <>
-              <span
-                class="edit-crop-third"
-                style={{ left: `${(i * 100) / 3}%`, top: 0, bottom: 0, width: '1px' }}
-              />
-              <span
-                class="edit-crop-third"
-                style={{ top: `${(i * 100) / 3}%`, left: 0, right: 0, height: '1px' }}
-              />
-            </>
-          )}
-        </For>
+        {/* The guide is drawn as the frame is seen: turned back through the
+            stage's quarter turns and mirror. */}
+        <div
+          class="absolute left-1/2 top-1/2"
+          style={{
+            width: `${seen().w}px`,
+            height: `${seen().h}px`,
+            transform: `translate(-50%, -50%) scaleX(${crop().flip ? -1 : 1}) rotate(${-crop().turns * 90}deg)`,
+          }}
+        >
+          <GuideLines
+            id={props.guide}
+            w={seen().w}
+            h={seen().h}
+            ink="rgb(255 255 255 / 0.5)"
+            stroke={1}
+            shade="#000"
+            dot={2.5}
+          />
+        </div>
         <For each={['nw', 'ne', 'se', 'sw'] as const}>
           {(corner) => (
             <span class={`edit-crop-handle edit-crop-${corner}`} {...handlers(corner)} />
@@ -231,6 +246,8 @@ export function EditPicture(props: {
   edit: Edit;
   photo: string;
   adjusting?: boolean;
+  /** The guide over the crop's frame while it is adjusted. */
+  guide?: GuideId;
   compare?: Edit;
   setCrop?: (crop: Crop) => void;
 }) {
@@ -240,7 +257,12 @@ export function EditPicture(props: {
         when={props.adjusting}
         fallback={<Result edit={props.edit} photo={props.photo} compare={props.compare} />}
       >
-        <Adjusting edit={props.edit} photo={props.photo} set={(c) => props.setCrop?.(c)} />
+        <Adjusting
+          edit={props.edit}
+          photo={props.photo}
+          guide={props.guide ?? 'grid9'}
+          set={(c) => props.setCrop?.(c)}
+        />
       </Show>
     </div>
   );

@@ -52,6 +52,7 @@ import {
   type Edit,
 } from './edit';
 import type { Library } from './library';
+import { GUIDES } from './guides';
 import { EditPicture, FILM_CATALOG } from './picture';
 
 /** The crop's preview, fitted beside the column. */
@@ -303,6 +304,8 @@ export function editorScreen(o: EditorOptions): Screen {
   /* ---- CROP ---- */
 
   const setCrop = (crop: Crop) => change({ ...edit(), crop });
+  /** The framing guideline over the crop: the editor's, not the shot's. */
+  const [guide, setGuide] = createSignal(GUIDES.findIndex((g) => g.id === 'grid9'));
   const aspectIndex = () =>
     Math.max(
       0,
@@ -329,6 +332,10 @@ export function editorScreen(o: EditorOptions): Screen {
       setAdjusting(true);
     },
     reset: () => setCrop(FULL_CROP),
+    get guide() {
+      return guide();
+    },
+    setGuide: (i) => setGuide(Math.max(0, Math.min(GUIDES.length - 1, i))),
   };
 
   /** POSITION and SIZE: the pad moves the crop; the rear dial sizes it, or sets its
@@ -405,7 +412,7 @@ export function editorScreen(o: EditorOptions): Screen {
     );
   };
 
-  /** CROP's own keys: ◀▶ and the rear dial change the shape and the angle;
+  /** CROP's own keys: ◀▶ and the rear dial change the shape, the angle and the guide;
    * OK acts on the rest. */
   const cropKey = (key: Key): boolean => {
     const f = state().focus;
@@ -413,6 +420,7 @@ export function editorScreen(o: EditorOptions): Screen {
     const by = key === 'right' || key === 'rear+' ? 1 : key === 'left' || key === 'rear-' ? -1 : 0;
     if (f.item === 'aspect' && by) crop.setAspect(crop.aspect + by);
     else if (f.item === 'angle' && by) crop.setAngle(crop.angle + by * ANGLE_STEP);
+    else if (f.item === 'guide' && by) crop.setGuide(crop.guide + by);
     else if (key !== 'ok') return false;
     else if (f.item === 'rotl' || f.item === 'rotr') crop.turn(f.item === 'rotl' ? -1 : 1);
     else if (f.item === 'flip') crop.mirror();
@@ -458,30 +466,44 @@ export function editorScreen(o: EditorOptions): Screen {
           openFrame={() => screens.push(actions())}
           crop={crop}
           revert={revert}
+          over={
+            /* While CROP has the focus, the picture beside the column is the
+               whole frame with the crop's rectangle. */
+            <Show when={cropFocused() && !adjusting()}>
+              <div
+                class="absolute top-0 overflow-hidden bg-black"
+                style={{ left: `${PICTURE_LEFT}px`, right: '0', height: '480px' }}
+              >
+                <div
+                  class="absolute left-0 origin-top-left"
+                  style={{
+                    width: '720px',
+                    height: '480px',
+                    top: `${(480 - 480 * PREVIEW_SCALE) / 2}px`,
+                    transform: `scale(${PREVIEW_SCALE})`,
+                  }}
+                >
+                  <EditPicture
+                    edit={edit()}
+                    photo={photoUrl(photo)}
+                    adjusting
+                    guide={GUIDES[guide()].id}
+                    setCrop={setCrop}
+                  />
+                </div>
+              </div>
+            </Show>
+          }
         />
-        {/* While CROP has the focus, the picture beside the column is the
-            whole frame with the crop's rectangle. */}
-        <Show when={cropFocused() && !adjusting()}>
-          <div
-            class="absolute top-0 overflow-hidden bg-black"
-            style={{ left: `${PICTURE_LEFT}px`, right: '0', height: '480px' }}
-          >
-            <div
-              class="absolute left-0 origin-top-left"
-              style={{
-                width: '720px',
-                height: '480px',
-                top: `${(480 - 480 * PREVIEW_SCALE) / 2}px`,
-                transform: `scale(${PREVIEW_SCALE})`,
-              }}
-            >
-              <EditPicture edit={edit()} photo={photoUrl(photo)} adjusting setCrop={setCrop} />
-            </div>
-          </div>
-        </Show>
         <Show when={adjusting()}>
           <div class="absolute inset-0 bg-black">
-            <EditPicture edit={edit()} photo={photoUrl(photo)} adjusting setCrop={setCrop} />
+            <EditPicture
+              edit={edit()}
+              photo={photoUrl(photo)}
+              adjusting
+              guide={GUIDES[guide()].id}
+              setCrop={setCrop}
+            />
             <div class="absolute inset-x-0 bottom-0">
               <LegendBar legend={legend()} send={screens.press} />
             </div>

@@ -23,6 +23,7 @@ import {
 import { NumberPad } from '../../../design/numberpad';
 import { AnchoredFlyOut, FlyOut, PickerList, flyOutListHeight } from '../../../design/picker';
 import { Card, KeyHint } from '../../../design/screen';
+import { GUIDES, GuideArt } from '../../../features/photos/edit/guides';
 import { RailIcon, RowIconView } from '../../../features/photos/edit/icons';
 import '../../../design/design.css';
 
@@ -846,6 +847,9 @@ export interface CropControls {
    * moving it or, with `size`, resizing it. */
   edit: (size: boolean) => void;
   reset: () => void;
+  /** The framing guideline, as an index of GUIDES. */
+  guide: number;
+  setGuide: (index: number) => void;
 }
 
 export const ANGLE_MAX = 45;
@@ -867,6 +871,8 @@ export function UnifiedEditor(props: {
   crop?: CropControls;
   /** REVERT TO ORIGINAL on the opened frame: back to the shot as taken. */
   revert?: () => void;
+  /** Drawn over the picture, under its caption. */
+  over?: JSX.Element;
 }) {
   const s = () => props.s;
   const update = (next: UnifiedState) => props.set(next);
@@ -994,6 +1000,8 @@ export function UnifiedEditor(props: {
         return focusedSetting()?.name;
       case 'recipe':
         return 'CUSTOM SETTINGS';
+      case 'raw':
+        return f.item === 'guide' ? 'FRAMING GUIDELINE' : undefined;
       case 'film-tiles':
       case 'film-action':
         return 'FILM SIMULATION';
@@ -1027,6 +1035,8 @@ export function UnifiedEditor(props: {
       }
       case 'recipe':
         return s().recipeName;
+      case 'raw':
+        return f.item === 'guide' && props.crop ? GUIDES[props.crop.guide].name : undefined;
       case 'film-tiles':
       case 'film-action':
         return activeFilm().name;
@@ -1074,6 +1084,7 @@ export function UnifiedEditor(props: {
           position: 'EDIT',
           size: 'EDIT',
           uncrop: props.crop?.cropped ? 'RESET' : undefined,
+          guide: undefined,
         }[f.item];
       case 'film-tiles':
         return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
@@ -1167,6 +1178,43 @@ export function UnifiedEditor(props: {
                 crop.setAspect(i);
               }}
               onFocus={() => focusRaw('aspect')}
+            />
+          </div>
+        );
+      case 'guide':
+        return (
+          <div
+            class="flex items-center"
+            data-anchor="crop-guide"
+            data-focused={focused() ? '' : undefined}
+            style={{ ...rowStyle(), height: `${ROW_H}px`, 'padding-right': `${ROW_INSET.right}px` }}
+            onClick={() => focusRaw('guide')}
+          >
+            <div
+              class="flex shrink-0 items-center justify-center self-stretch"
+              style={{ width: `${ICON_COL}px` }}
+            >
+              <RowIconView
+                icon={{ mod: 'framing_guideline' }}
+                color={focused() ? '#fff' : 'rgb(255 255 255 / 0.7)'}
+              />
+            </div>
+            <Choice
+              items={GUIDES.map((g) => ({
+                name: g.name,
+                art: (ink: () => string) => <GuideArt id={g.id} ink={ink()} />,
+              }))}
+              value={crop.guide}
+              width={controlWidth()}
+              height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
+              focused={focused()}
+              changed={false}
+              bare
+              pick={(i) => {
+                focusRaw('guide');
+                crop.setGuide(i);
+              }}
+              onFocus={() => focusRaw('guide')}
             />
           </div>
         );
@@ -2227,6 +2275,8 @@ export function UnifiedEditor(props: {
             <div class="h-[180px]" />
           </Scroller>
         </div>
+
+        {props.over}
 
         {/* The caption over the picture: the focused row's name, and its value where the row
           shows artwork instead of words */}

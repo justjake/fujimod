@@ -235,6 +235,19 @@ test('CROP: ◀▶ choose a shape; POSITION moves and SIZE resizes on the whole 
     flush();
     expect(legend()).toContain('HEIGHT');
     press('Escape');
+
+    /* FRAMING GUIDELINE: ◀▶ steps through the mod's guides, which RESET CROP leaves. */
+    editor()?.querySelector<HTMLElement>('[data-anchor="crop-guide"]')?.click();
+    flush();
+    expect(editor()?.textContent).toContain('FRAMING GUIDELINE');
+    expect(editor()?.textContent).toContain('GRID 9');
+    for (let i = 0; i < 4; i++) press('ArrowRight');
+    expect(editor()?.textContent).toContain('GOLDEN SPIRAL - BOTTOM LEFT');
+    editor()?.querySelector<HTMLElement>('[data-anchor="crop-reset"]')?.click();
+    flush();
+    editor()?.querySelector<HTMLElement>('[data-anchor="crop-guide"]')?.click();
+    flush();
+    expect(editor()?.textContent).toContain('GOLDEN SPIRAL - BOTTOM LEFT');
   } finally {
     dispose();
     host.remove();
