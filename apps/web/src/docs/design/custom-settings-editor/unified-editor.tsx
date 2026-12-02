@@ -68,7 +68,6 @@ import {
   activeFilmEntry,
   baseFilm,
   cloneFilm,
-  isCropItem,
   copyChoice,
   copySources,
   enterSection,
@@ -820,10 +819,6 @@ export function UnifiedEditor(props: {
   set: (s: UnifiedState) => void;
   /** PLAY when the editor was opened from playback: back to it. */
   leave?: () => void;
-  /** OK on the opened frame's row: its edit's actions. */
-  openFrame?: () => void;
-  /** ADJUST CROP: the crop's frame over the whole picture. */
-  adjustCrop?: () => void;
 }) {
   const s = () => props.s;
   const update = (next: UnifiedState) => props.set(next);
@@ -1076,7 +1071,7 @@ export function UnifiedEditor(props: {
     const f = s().focus;
     return f.kind === 'rail' && f.id === id;
   };
-  const isRawFocused = (item: 'strip' | 'reflect' | 'create' | 'crop' | number) => {
+  const isRawFocused = (item: 'strip' | 'reflect' | 'create' | number) => {
     const f = s().focus;
     return f.kind === 'raw' && f.item === item;
   };
@@ -1339,13 +1334,11 @@ export function UnifiedEditor(props: {
                   >
                     <div
                       class="flex h-[46px] items-center gap-[8px] px-[10px]"
-                      data-anchor="raw-frame"
                       data-focused={isRawFocused('strip') ? '' : undefined}
                       style={CELL(isRawFocused('strip'))}
                       onPointerDown={() =>
                         update({ ...s(), focus: { kind: 'raw', item: 'strip' } })
                       }
-                      onClick={() => props.openFrame?.()}
                     >
                       <div class="flex min-w-0 grow flex-col gap-[2px]">
                         <span class="truncate text-[18px] leading-none font-semibold text-white">
@@ -1355,10 +1348,7 @@ export function UnifiedEditor(props: {
                           {(s().frame ?? RAWS[s().crop - 1]).info}
                         </span>
                       </div>
-                      <Show
-                        when={!s().frame}
-                        fallback={<Chevron dir="right" size={12} color="rgb(255 255 255 / 0.5)" />}
-                      >
+                      <Show when={!s().frame}>
                         <span class="shrink-0 text-[16px] leading-none text-white/70 tabular-nums">
                           {s().crop}/{RAWS.length}
                         </span>
@@ -1369,36 +1359,23 @@ export function UnifiedEditor(props: {
                     <div class="grid grid-cols-2" style={{ gap: 'var(--m-group-gap)' }}>
                       <For each={RAW_OPTIONS}>
                         {(o, k) => (
-                          <Show when={s().frame || !isCropItem(k())}>
-                            <MenuTile
-                              label={o.short}
-                              value={o.values[s().raw[k()] ?? 0]}
-                              edited={(s().raw[k()] ?? 0) !== RAW_DEFAULT[k()]}
-                              focused={isRawFocused(k())}
-                              anchor={`raw-${k()}`}
-                              opens
-                              run={() =>
-                                update({
-                                  ...s(),
-                                  focus: { kind: 'raw', item: k() },
-                                  picker: { kind: 'raw-option', index: k(), at: s().raw[k()] ?? 0 },
-                                })
-                              }
-                            />
-                          </Show>
+                          <MenuTile
+                            label={o.short}
+                            value={o.values[s().raw[k()] ?? 0]}
+                            edited={(s().raw[k()] ?? 0) !== RAW_DEFAULT[k()]}
+                            focused={isRawFocused(k())}
+                            anchor={`raw-${k()}`}
+                            opens
+                            run={() =>
+                              update({
+                                ...s(),
+                                focus: { kind: 'raw', item: k() },
+                                picker: { kind: 'raw-option', index: k(), at: s().raw[k()] ?? 0 },
+                              })
+                            }
+                          />
                         )}
                       </For>
-                      <Show when={s().frame}>
-                        <MenuTile
-                          value="ADJUST CROP"
-                          opens
-                          focused={isRawFocused('crop')}
-                          run={() => {
-                            update({ ...s(), focus: { kind: 'raw', item: 'crop' } });
-                            props.adjustCrop?.();
-                          }}
-                        />
-                      </Show>
                       <MenuTile
                         value="REFLECT COND."
                         focused={isRawFocused('reflect')}

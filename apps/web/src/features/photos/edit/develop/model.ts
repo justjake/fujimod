@@ -1045,20 +1045,6 @@ export function settingValueName(setting: RecipeSetting, recipe: RecipeValues): 
 
 /* ---- RAW conversion -------------------------------------------------------------- */
 
-/** A crop's shape: the frame's own, a fixed ratio, or any. */
-export type AspectId = 'original' | '1:1' | '4:5' | '5:4' | '3:2' | '16:9' | '65:24' | 'free';
-
-export const ASPECTS: { id: AspectId; name: string; ratio: number | null }[] = [
-  { id: 'original', name: 'ORIGINAL', ratio: 3 / 2 },
-  { id: '1:1', name: '1:1', ratio: 1 },
-  { id: '4:5', name: '4:5', ratio: 4 / 5 },
-  { id: '5:4', name: '5:4', ratio: 5 / 4 },
-  { id: '3:2', name: '3:2', ratio: 3 / 2 },
-  { id: '16:9', name: '16:9', ratio: 16 / 9 },
-  { id: '65:24', name: '65:24', ratio: 65 / 24 },
-  { id: 'free', name: 'FREE', ratio: null },
-];
-
 export const RAWS = [
   { name: 'DSCF0412.RAF', zoom: 1.8, x: 0.62, y: 0.42, info: 'f/2.8 · 1/500 · ISO 200' },
   { name: 'DSCF0413.RAF', zoom: 2.2, x: 0.18, y: 0.5, info: 'f/4 · 1/250 · ISO 400' },
@@ -1110,8 +1096,6 @@ export const RAW_OPTIONS = [
   },
   { key: 'quality', name: 'IMAGE QUALITY', short: 'QUALITY', values: ['FINE', 'NORMAL'], start: 0 },
   { key: 'lmo', name: 'LENS MODULATION OPTIMIZER', short: 'LMO', values: ['ON', 'OFF'], start: 0 },
-  /* Only for a shot opened from playback, whose picture shows the crop. */
-  { key: 'aspect', name: 'CROP', short: 'CROP', values: ASPECTS.map((a) => a.name), start: 0 },
 ] as const;
 
 export const RAW_DEFAULT: number[] = RAW_OPTIONS.map((o) => o.start);
@@ -1186,11 +1170,7 @@ export type RecipeItem =
   | 'share';
 /** A film's file rows. */
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
-type RawItem = 'strip' | 'reflect' | 'create' | 'crop' | number;
-
-/** The crop's rows: its shape among the options, and ADJUST CROP. */
-export const CROP_OPTION = 6;
-export const isCropItem = (item: RawItem) => item === CROP_OPTION || item === 'crop';
+type RawItem = 'strip' | 'reflect' | 'create' | number;
 
 /* Grids of menu rows, as they are laid out: LEFT and RIGHT move along a row, UP and DOWN
    between rows, and only OK changes anything. */
@@ -1209,18 +1189,11 @@ export const FILM_GRID: FilmFileItem[][] = [
   ['update', 'saveas'],
   ['reset', 'share'],
 ];
-export const RAW_GRID: RawItem[][] = [
-  ['strip'],
-  [0, 1],
-  [2, 3],
-  [4, 5],
-  [CROP_OPTION, 'crop'],
-  ['reflect', 'create'],
-];
+export const RAW_GRID: RawItem[][] = [['strip'], [0, 1], [2, 3], [4, 5], ['reflect', 'create']];
 
 export type FocusTarget =
   | { kind: 'rail'; id: RailId }
-  | { kind: 'raw'; item: RawItem }
+  | { kind: 'raw'; item: 'strip' | 'reflect' | 'create' | number }
   | { kind: 'recipe'; item: RecipeItem }
   | { kind: 'header'; section: TopSection }
   | { kind: 'film-tiles' }
@@ -1914,7 +1887,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
   if (s.mode === 'raw') stops.push({ kind: 'header', section: 'raw' });
   if (s.mode === 'raw' && !s.collapsed.raw) {
     for (const item of RAW_GRID.flat())
-      if (s.frame || !isCropItem(item)) stops.push({ kind: 'raw', item });
+      if (!(s.frame && item === 'strip')) stops.push({ kind: 'raw', item });
   }
   stops.push({ kind: 'header', section: 'recipe' });
   if (!s.collapsed.recipe) {
@@ -2362,9 +2335,6 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   const f = s.focus;
   if (f.kind === 'raw') {
     if (f.item === 'strip') {
-      /* A shot opened from playback names itself here; its editor opens
-         the edit's actions from the row. */
-      if (s.frame) return s;
       if (key === 'ok') return { ...s, focus: { kind: 'raw', item: 'create' } };
       return { ...s, crop: Math.max(1, Math.min(RAWS.length, s.crop + step)), created: 0 };
     }
