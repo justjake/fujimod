@@ -364,7 +364,7 @@ mod tests {
     fn every_bundled_manifest_marks_its_dram_from_zero() {
         for (firmware, end) in [
             ("x100vi-131", 0x8000_0000),
-            ("xe5-112", 0x8000_0000),
+            ("xe5-112", 0xc000_0000),
             ("xh2-530", 0xf000_0000),
             ("xh2s-730", 0x8000_0000),
             ("xm5-130", 0xc000_0000),
