@@ -299,6 +299,8 @@ impl<T: Device> Device for Connected<T> {
 }
 
 pub struct Devices {
+    // The host and Session must observe the same physical contact handle.
+    card_contacts: BTreeMap<usize, fujimod_emulator_devices::parts::card_contacts::Contacts>,
     models: Vec<Option<Box<dyn Device>>>,
     windows: Vec<(u64, u64, usize)>,
     pins: Option<fujimod_emulator_ip::socionext::gpio::SharedPins>,
@@ -692,7 +694,7 @@ impl Devices {
         let model = fujimod_emulator_xp4_io::sd::Controller::new(
             host.options,
             card,
-            contacts,
+            contacts.clone(),
             host.irq
                 .map(fujimod_emulator_devices::bus::InterruptLine::Shared),
         )?;
@@ -701,6 +703,7 @@ impl Devices {
         self.windows.push((base, base + 0x1000, id));
         // The pending command's due tick and the host's own settling clocks.
         self.deadline_inputs.insert(id, Vec::new());
+        self.card_contacts.insert(id, contacts);
         Ok(())
     }
     pub fn sd_clocks(&mut self, words: &[(u64, u64)]) -> Result<(), String> {
@@ -1362,6 +1365,12 @@ impl Devices {
         self.sensor = Some(shared_sensor);
         Ok(())
     }
+    /// Move the controllers' shared contact handles into the Session.
+    pub(crate) fn take_card_contacts(
+        &mut self,
+    ) -> BTreeMap<usize, fujimod_emulator_devices::parts::card_contacts::Contacts> {
+        std::mem::take(&mut self.card_contacts)
+    }
     /// The device models as nodes of the shared board's device graph, in
     /// model order, each with its windows. A word another model owns inside
     /// a block's range (`carved`) is cut out of that block's mappings.
@@ -1470,6 +1479,7 @@ impl Devices {
     }
     pub fn empty() -> Self {
         Self {
+            card_contacts: BTreeMap::new(),
             models: vec![],
             windows: vec![],
             pins: None,
@@ -1718,6 +1728,7 @@ impl Devices {
         let pad = controller.pad_register();
         let controller = Arc::new(Mutex::new(controller));
         let mut devices = Self {
+            card_contacts: BTreeMap::new(),
             models: vec![Some(Box::new(Connected(controller))), Some(Box::new(dma))],
             pins: None,
             dials: BTreeMap::new(),
