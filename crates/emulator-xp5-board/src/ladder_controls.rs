@@ -300,6 +300,19 @@ configuration blob after a strict boot."
         basis: "X-S20 3.30 front dial: ADC 1 and 2 stepped as a Gray pair reach the key handler as physical 43 and 42 (events 70 and 69). Timing and rest phase are the X-H2S front dial's and are not tuned: on a strict boot some steps were lost or arrived a step late."
             .into(),
     });
+    // Row 0 (physical 12, UI POWER) reads ((byte [0x01c44931] ^ 4) >> 2) & 1, byte 1 of the
+    // two-byte value the power-controller query 0x013d7808(0) fills into 0x01c44930: held while
+    // register 0x00 bit 10 is clear, the X-H2's decode. A strict boot confirms it: OFF
+    // releases the POWER key (physical 12) at the key handler and ON presses it.
+    options.switches = vec![ladders::RegisterSwitch {
+        name: "power".into(),
+        register: 0x00,
+        bit: 10,
+        set: "OFF".into(),
+        clear: "ON".into(),
+        basis: "X-S20 3.30 scanner row 0 (physical 12, UI POWER) reader 0x01407698 reads ((byte [0x01c44931] ^ 4) >> 2) & 1; the byte comes from the power-controller query 0x013d7808(0) into 0x01c44930, so register 0x00 bit 10 as on the X-H2."
+            .into(),
+    }];
     options.dials.push(ladders::PositionDial {
         name: "mode".into(),
         aliases: vec!["mode_dial".into()],
@@ -832,7 +845,7 @@ fn extension_ids(
                 (Key::Fn1, "fn_button", "Fn button"),
                 (Key::Quick, "q_button", "Q button"),
             ],
-            &[("mode", "mode_dial")],
+            &[("mode", "mode_dial"), ("power", "on_off_switch")],
         ),
         "xt5" => (
             &[
@@ -1214,10 +1227,12 @@ mod tests {
         assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
         assert_eq!(rung(Key::AfOn), (0, 893, 446));
         assert!(options.front_dial.is_some() && options.rear_dial.is_none());
+        assert_eq!(options.switches.len(), 1);
         assert_eq!(rung(Key::StickPush), (2394, 3459, 2926));
         let names = panel_names(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
         assert!(names.shutter.is_some());
         assert_eq!(names.positions["mode"].0, "mode_dial");
+        assert_eq!(names.positions["power"].0, "on_off_switch");
         assert_eq!(names.keys[&Key::Iso].0, "iso_button");
         assert_eq!(rung(Key::StickDownLeft), (2221, 2605, 2413));
         let mode = options
