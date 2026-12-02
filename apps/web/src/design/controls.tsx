@@ -622,8 +622,8 @@ export function Slider(props: {
   changed: boolean;
   /** The row this slider sits in draws the surface and the focus. */
   bare?: boolean;
-  /** A labeled stop every this many steps, counted from zero; the steps
-   * between are small detents (EXPOSURE's whole stops over its thirds). */
+  /** A full detent every this many steps, counted from zero; the steps
+   * between are small ones (EXPOSURE's whole stops and thirds). */
   every?: number;
   set: (value: number) => void;
   onFocus?: () => void;
@@ -698,14 +698,8 @@ export function Slider(props: {
       }}
     >
       <div
-        class="absolute"
-        style={{
-          /* Labeled stops sit under the track, which rises to make room. */
-          top: props.every ? '12px' : '50%',
-          left: `${LEFT}px`,
-          width: `${length()}px`,
-          height: '0',
-        }}
+        class="absolute top-1/2"
+        style={{ left: `${LEFT}px`, width: `${length()}px`, height: '0' }}
       >
         <span
           class="absolute inset-x-0 -top-[3px] h-[5px] rounded-[3px]"
@@ -729,17 +723,6 @@ export function Slider(props: {
                     background: `rgb(255 255 255 / ${mark() ? 0.5 : 0.24})`,
                   }}
                 />
-                <Show when={stop()}>
-                  <span
-                    class={`absolute top-[15px] -translate-x-1/2 tabular-nums ${FINE}`}
-                    style={{
-                      left: `${i * pitch()}px`,
-                      color: `rgb(255 255 255 / ${lit() ? 0.7 : 0.5})`,
-                    }}
-                  >
-                    {label(props.min + i * props.step)}
-                  </span>
-                </Show>
               </>
             );
           }}
