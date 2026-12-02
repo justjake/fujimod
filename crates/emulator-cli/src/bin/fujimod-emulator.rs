@@ -430,10 +430,11 @@ impl Actions {
 
     /// Refuse the inputs a processor's runner does not schedule.
     fn refuse(&self, generation: &str, timed_writes: bool, power: bool) -> Result<(), String> {
-        if !self.positions.is_empty() {
+        let is_xp5 = generation == "XP5";
+        if !is_xp5 && !self.positions.is_empty() {
             return Err(format!("set actions need an XP5 run, not {generation}"));
         }
-        if self.hdmi_at_ms.is_some() {
+        if !is_xp5 && self.hdmi_at_ms.is_some() {
             return Err(format!(
                 "hdmi actions need an XP5 HDMI transmitter, not {generation}"
             ));

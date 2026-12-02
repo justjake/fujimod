@@ -1093,4 +1093,85 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn xe5_controls_compile_to_one_panel() {
+        let resolved = ResolvedConfiguration::bundled("xe5-112").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let nodes = Nodes {
+            adc: "adc".into(),
+            gpio: "gpio".into(),
+            power: ("spi".into(), 0),
+            rear_dial: None,
+            front_dial: Some("front-dial".into()),
+        };
+        let panel = compile(
+            &options,
+            &names,
+            &nodes,
+            &Idle {
+                adc: &[4095; 15],
+                register: &|_| Ok(0),
+            },
+            1_000_000_000,
+        )
+        .unwrap();
+        let switches = SwitchPanel::new(panel.wiring.clone()).unwrap();
+        let menu = switches.transition("menu_ok_button", "pressed").unwrap();
+        assert!(menu.signals().unwrap().contains(&analog(2, 2213)));
+        let both = menu.transition("disp_back_button", "pressed").unwrap();
+        assert!(both.signals().unwrap().contains(&analog(2, 1990)));
+        let stick = switches.transition("focus_stick", "pressed").unwrap();
+        assert!(stick.signals().unwrap().contains(&analog(2, 850)));
+        let bt = switches.transition("bluetooth_button", "pressed").unwrap();
+        assert!(bt.signals().unwrap().contains(&analog(8, 2584)));
+        let grip = switches
+            .transition("control_lever.toward_grip", "pressed")
+            .unwrap();
+        assert!(grip.signals().unwrap().contains(&analog(11, 2696)));
+        let lens = switches
+            .transition("control_lever.toward_lens", "pressed")
+            .unwrap();
+        assert!(lens.signals().unwrap().contains(&analog(11, 2102)));
+        let film = switches
+            .transition("film_simulation_dial", "CLASSIC CHROME")
+            .unwrap();
+        assert!(film.signals().unwrap().contains(&analog(3, 2043)));
+        let ev = switches
+            .transition("exposure_compensation_dial", "+1")
+            .unwrap();
+        assert!(ev.signals().unwrap().contains(&analog(7, 609)));
+        let focus = switches.transition("focus_mode_selector", "S").unwrap();
+        assert!(focus.signals().unwrap().contains(&analog(9, 2842)));
+        let ss = switches.transition("shutter_speed_dial", "125").unwrap();
+        assert!(ss.signals().unwrap().contains(&analog(13, 2179)));
+        assert_eq!(switches.positions()["power_switch"], "ON");
+        let full = switches.transition("shutter_button", "full").unwrap();
+        assert!(full.signals().unwrap().contains(&Signal::Gpio {
+            node: "gpio".into(),
+            pin: Pin { port: 0, pin: 1 },
+            high: false,
+        }));
+        let dials: Vec<_> = panel
+            .confirmation
+            .interfaces
+            .iter()
+            .map(|interface| match interface {
+                Interface::Rotary {
+                    id,
+                    node,
+                    edges_per_step,
+                } => (id.as_str(), node.as_str(), *edges_per_step),
+                _ => panic!("only command dials are interfaces"),
+            })
+            .collect();
+        assert_eq!(
+            dials,
+            [
+                ("rear_command_dial", "spi", 1),
+                ("front_command_dial", "front-dial", 1)
+            ]
+        );
+    }
 }

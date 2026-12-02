@@ -25,7 +25,7 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 29] = [
+const CONTROL_KEYS: [(&str, Key); 30] = [
     ("afon_button", Key::AfOn),
     ("fn_button", Key::Fn1),
     ("iso_button", Key::Iso),
@@ -43,6 +43,7 @@ const CONTROL_KEYS: [(&str, Key); 29] = [
     ("fn1_button", Key::Fn1),
     ("fn2_button", Key::Fn2),
     ("fn3_button", Key::Fn3),
+    ("bluetooth_button", Key::Bluetooth),
     ("quick_menu_button", Key::Quick),
     ("focus_stick.up", Key::StickUp),
     ("focus_stick.down", Key::StickDown),
@@ -214,6 +215,7 @@ fn extension(
         "xh2" => xh2_extension(options),
         "xh2s" => xh2s_extension(options, adc_sample(inputs, 3)?),
         "xs20" => xs20_extension(options, adc_sample(inputs, 8)?),
+        "xe5" => xe5_extension(options),
         _ => Ok(()),
     }
 }
@@ -312,6 +314,216 @@ configuration blob after a strict boot."
             8,
             "row 22 (K_Q), physical 17, source 0x50008, GPIO 5.8",
         ),
+    ];
+    Ok(())
+}
+
+const XE5_BANDS: &str = "X-E5 1.12 factory key-band table: configuration store halfwords read through \
+0x15b5a64 (factory page of the stock update, XOR 0xff), for the scanner rows of table 0x1e02e70 and the \
+ladder callbacks that accept combined presses. The sample is the band midpoint.";
+
+fn xe5_extension(options: &mut ladders::Options) -> Result<(), String> {
+    let adc = |channel| move |wire: ladders::Wire| wire == ladders::Wire::Adc { channel };
+    fn ladder<'a>(
+        options: &'a mut ladders::Options,
+        is: &dyn Fn(ladders::Wire) -> bool,
+    ) -> Result<&'a mut ladders::Ladder, String> {
+        options
+            .ladders
+            .iter_mut()
+            .find(|ladder| is(ladder.wire))
+            .ok_or_else(|| "the catalog ladders lack a wire the board table extends".to_owned())
+    }
+    let rung = |key, low, high| ladders::Rung {
+        key,
+        band_low: low,
+        band_high: high,
+        sample: midpoint(low, high),
+        basis: XE5_BANDS.into(),
+    };
+    let set = |keys: &[Key], position: Option<&str>, low, high| ladders::ContactSet {
+        keys: keys.to_vec(),
+        position: position.map(str::to_owned),
+        band_low: low,
+        band_high: high,
+        sample: midpoint(low, high),
+        basis: XE5_BANDS.into(),
+    };
+    // Focus-stick diagonals (scanner rows 77, 79, 81, 82 of table 0x1e02e70, kind 1, source 14).
+    ladder(options, &adc(14))?.rungs.extend([
+        rung(Key::StickUpRight, 0, 1260),
+        rung(Key::StickUpLeft, 1261, 1450),
+        rung(Key::StickDownRight, 1775, 2107),
+        rung(Key::StickDownLeft, 2330, 2620),
+    ]);
+    // Front control lever (ADC 11, callback 0x1523ff4):
+    // - phys 0x53 (EVF_OVF, tags 0x389b..0x3899 = 2326..3066): toward grip (Surround View / Aspect Ratio)
+    // - phys 0x54 (ND, tags 0x3897..0x3895 = 1880..2325): toward lens (Digital Tele-conv. / FS Recipe)
+    ladder(options, &adc(11))?.rungs.extend([
+        rung(Key::LeverGrip, 2326, 3066),
+        rung(Key::LeverLens, 1880, 2325),
+    ]);
+    // ADC 1 combined presses (callback 0x1523e60, tags 0x3841..0x384f).
+    ladder(options, &adc(1))?.sets.extend([
+        set(&[Key::Play, Key::Delete], None, 2326, 2617),
+        set(&[Key::Play, Key::Quick], None, 1880, 2101),
+        set(&[Key::Delete, Key::Quick], None, 1701, 1879),
+    ]);
+    // ADC 2 combined presses (callback 0x1523c94, tags 0x38ad..0x38bb); focus_stick push (0..1700) is exclusive.
+    ladder(options, &adc(2))?.sets.extend([
+        set(&[Key::Back, Key::AeLock], None, 2326, 2617),
+        set(&[Key::Back, Key::Menu], None, 1880, 2101),
+        set(&[Key::AeLock, Key::Menu], None, 1701, 1879),
+    ]);
+    let dial =
+        |name: &str, aliases: &[&str], channel, entries: &[(&str, &[&str], u16, u16, bool)]| {
+            ladders::PositionDial {
+                name: name.into(),
+                aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+                channel,
+                positions: positions(entries),
+                basis: XE5_BANDS.into(),
+            }
+        };
+    options.dials = vec![
+        // Film simulation dial: scanner rows 17..26 (physical 0x1b..0x26, callback 0x1524820, tags 0x36a0..0x36c6).
+        dial(
+            "film",
+            &["fsim", "film_simulation"],
+            3,
+            &[
+                ("FS2", &[], 1, 613, false),
+                ("FS1", &[], 614, 1022, false),
+                ("ACROS", &[], 1023, 1430, false),
+                ("REALA ACE", &["REALA"], 1431, 1838, false),
+                ("CLASSIC CHROME", &["CHROME"], 1839, 2247, false),
+                ("ASTIA/SOFT", &["ASTIA", "SOFT"], 2248, 2655, false),
+                ("Velvia/VIVID", &["VELVIA", "VIVID"], 2656, 3065, false),
+                (
+                    "PROVIA/STANDARD",
+                    &["PROVIA", "STANDARD", "STD"],
+                    3066,
+                    3475,
+                    false,
+                ),
+                ("C", &[], 3476, 3886, false),
+                ("FS3", &[], 3887, 4095, false),
+            ],
+        ),
+        // Exposure compensation dial: scanner rows 27..46 (physical 0x27..0x3a, callback 0x152448c, tags 0x36f8..0x3746).
+        dial(
+            "ev",
+            &["exposure"],
+            7,
+            &[
+                ("0", &[], 3992, 4095, false),
+                ("-0.3", &["-1/3"], 3783, 3991, false),
+                ("-0.7", &["-2/3"], 3576, 3782, false),
+                ("-1", &["−1"], 3369, 3575, false),
+                ("-1.3", &["-1 1/3"], 3163, 3368, false),
+                ("-1.7", &["-1 2/3"], 2957, 3162, false),
+                ("-2", &["−2"], 2751, 2956, false),
+                ("-2.3", &["-2 1/3"], 2547, 2750, false),
+                ("-2.7", &["-2 2/3"], 2342, 2546, false),
+                ("-3", &["−3"], 2138, 2341, false),
+                ("C", &[], 1934, 2137, false),
+                ("+3", &[], 1730, 1933, false),
+                ("+2.7", &["+2 2/3"], 1526, 1729, false),
+                ("+2.3", &["+2 1/3"], 1323, 1525, false),
+                ("+2", &[], 1119, 1322, false),
+                ("+1.7", &["+1 2/3"], 915, 1118, false),
+                ("+1.3", &["+1 1/3"], 712, 914, false),
+                ("+1", &[], 507, 711, false),
+                ("+0.7", &["+2/3"], 303, 506, false),
+                ("+0.3", &["+1/3"], 100, 302, false),
+            ],
+        ),
+        // Focus mode selector: scanner rows 88..90 (physical 0x56..0x58, callback 0x1523bd0, tags 0x38e9..0x38f3).
+        dial(
+            "focus",
+            &["af"],
+            9,
+            &[
+                ("S", &["AF-S"], 2618, 3066, false),
+                ("M", &["MF"], 3067, 3750, false),
+                ("C", &["AF-C"], 3751, 4095, false),
+            ],
+        ),
+        // Shutter speed dial: scanner rows 47..64 (physical 0x3b..0x4c, callback 0x1524148, tags 0x3748..0x378e).
+        dial(
+            "ss",
+            &["shutter"],
+            13,
+            &[
+                ("P", &[], 3965, 4095, false),
+                ("A", &["AUTO"], 3705, 3964, false),
+                ("4000", &["1/4000"], 3454, 3704, false),
+                ("2000", &["1/2000"], 3210, 3453, false),
+                ("1000", &["1/1000"], 2973, 3209, false),
+                ("500", &["1/500"], 2741, 2972, false),
+                ("250", &["1/250"], 2514, 2740, false),
+                ("180", &["1/180", "180X"], 2290, 2513, false),
+                ("125", &["1/125"], 2070, 2289, false),
+                ("60", &["1/60"], 1852, 2069, false),
+                ("30", &["1/30"], 1636, 1851, false),
+                ("15", &["1/15"], 1421, 1635, false),
+                ("8", &["1/8"], 1206, 1420, false),
+                ("4", &["1/4"], 991, 1205, false),
+                ("2", &["1/2"], 775, 990, false),
+                ("1", &["1S"], 557, 774, false),
+                ("T", &[], 337, 556, false),
+                ("B", &[], 100, 336, false),
+            ],
+        ),
+    ];
+    options.switches = vec![ladders::RegisterSwitch {
+        name: "power".into(),
+        register: 0x00,
+        bit: 10,
+        set: "OFF".into(),
+        clear: "ON".into(),
+        basis:
+            "Scanner row 14 (physical 0x18, UI POWER) callback 0x1523510 reads ((byte [0x1e02df9] ^ 4) >> 2) & 1, \
+the copy of power-controller register 0x00 that 0x1525a6c refreshes each scan."
+                .into(),
+    }];
+    options.rear_dial = Some(ladders::CommandDial::Counting(ladders::CountingDial {
+        front_high_nibble: false,
+        register: 0x36,
+        basis:
+            "0x1525ae0 reads power-controller register 0x36 each scan through 0x14f3a70: bits 2..0 \
+count, bit 3 sign, emitting CMD_RIGHT (physical 0x6b) and CMD_LEFT (0x6a)."
+                .into(),
+    }));
+    options.front_dial = Some(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Gpio {
+            pins: [Pin { port: 0, pin: 9 }, Pin { port: 0, pin: 10 }],
+        },
+        rest_phase: 3,
+        edge_period_ms: 2,
+        edges_per_step: 1,
+        basis:
+            "Sampler 0x152835c: phase = level(0.9) << 1 | level(0.10), idle 3; transition table \
+0x1e04150 steps 3, 2, 0, 1, 3 for CMD2_R (physical 0x51) and 3, 1, 0, 2, 3 for CMD2_L (0x50)."
+                .into(),
+    });
+    options.gpio_keys = vec![
+        ladders::GpioKey {
+            key: Key::RearPush,
+            pin: Pin { port: 0, pin: 13 },
+            active_high: false,
+            basis:
+                "Scanner row 73 (physical 0x6c, CMD_PUSH, callback 0x1524dd0) reads GPIO 0.13 low."
+                    .into(),
+        },
+        ladders::GpioKey {
+            key: Key::FrontPush,
+            pin: Pin { port: 0, pin: 14 },
+            active_high: false,
+            basis:
+                "Scanner row 66 (physical 0x52, CMD2_PUSH, callback 0x1525214) reads GPIO 0.14 low."
+                    .into(),
+        },
     ];
     Ok(())
 }
@@ -834,6 +1046,16 @@ fn extension_ids(
                     "front_command_dial.push",
                     "Front command dial press",
                 ),
+                (
+                    Key::LeverGrip,
+                    "control_lever.toward_grip",
+                    "Control lever toward grip",
+                ),
+                (
+                    Key::LeverLens,
+                    "control_lever.toward_lens",
+                    "Control lever toward lens",
+                ),
             ],
             &[
                 ("drive", "drive_dial"),
@@ -902,6 +1124,57 @@ fn extension_ids(
             ],
             &[("mode", "mode_dial")],
         ),
+        "xe5" => (
+            &[
+                (
+                    Key::StickUpLeft,
+                    "focus_stick.up_left",
+                    "Focus stick up-left",
+                ),
+                (
+                    Key::StickUpRight,
+                    "focus_stick.up_right",
+                    "Focus stick up-right",
+                ),
+                (
+                    Key::StickDownLeft,
+                    "focus_stick.down_left",
+                    "Focus stick down-left",
+                ),
+                (
+                    Key::StickDownRight,
+                    "focus_stick.down_right",
+                    "Focus stick down-right",
+                ),
+                (
+                    Key::RearPush,
+                    "rear_command_dial.push",
+                    "Rear command dial press",
+                ),
+                (
+                    Key::FrontPush,
+                    "front_command_dial.push",
+                    "Front command dial press",
+                ),
+                (
+                    Key::LeverGrip,
+                    "control_lever.toward_grip",
+                    "Control lever toward grip",
+                ),
+                (
+                    Key::LeverLens,
+                    "control_lever.toward_lens",
+                    "Control lever toward lens",
+                ),
+            ],
+            &[
+                ("film", "film_simulation_dial"),
+                ("ev", "exposure_compensation_dial"),
+                ("focus", "focus_mode_selector"),
+                ("ss", "shutter_speed_dial"),
+                ("power", "power_switch"),
+            ],
+        ),
         _ => (&[], &[]),
     }
 }
@@ -942,11 +1215,13 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         .map(|&(model, id)| Ok((model.to_owned(), (id.to_owned(), label(id)?))))
         .collect::<Result<_, String>>()?;
     let shutter = match controls.controls.get("shutter_button") {
-        Some(control) if matches!(body.as_str(), "xt5" | "x100vi" | "xh2" | "xs20") => Some((
-            ("shutter_button".to_owned(), control.name.clone()),
-            // S1 (half press) on GPIO 0.0 and S2 on 0.1, both active low.
-            [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }],
-        )),
+        Some(control) if matches!(body.as_str(), "xt5" | "x100vi" | "xh2" | "xs20" | "xe5") => {
+            Some((
+                ("shutter_button".to_owned(), control.name.clone()),
+                // S1 (half press) on GPIO 0.0 and S2 on 0.1, both active low.
+                [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }],
+            ))
+        }
         _ => None,
     };
     let dial = |id: &str| -> Result<Option<(String, String)>, String> {
@@ -1140,9 +1415,8 @@ mod tests {
 
     #[test]
     fn xe5_ladders_become_the_ladder_wiring() {
-        let options = ladders(&ResolvedConfiguration::bundled("xe5-112").unwrap())
-            .unwrap()
-            .unwrap();
+        let resolved = ResolvedConfiguration::bundled("xe5-112").unwrap();
+        let options = ladders(&resolved).unwrap().unwrap();
         let channels: Vec<u8> = options
             .ladders
             .iter()
@@ -1152,6 +1426,45 @@ mod tests {
             })
             .collect();
         assert_eq!(channels, [1, 2, 8, 11, 14]);
+        // 14 catalog rungs plus 4 focus-stick diagonals and 2 control-lever pulls.
+        assert_eq!(
+            options
+                .ladders
+                .iter()
+                .map(|ladder| ladder.rungs.len())
+                .sum::<usize>(),
+            20
+        );
+        let rung = |key: Key| {
+            options
+                .ladders
+                .iter()
+                .flat_map(|ladder| &ladder.rungs)
+                .find(|rung| rung.key == key)
+                .map(|rung| (rung.band_low, rung.band_high, rung.sample))
+                .unwrap()
+        };
+        assert_eq!(rung(Key::StickPush), (0, 1700, 850));
+        assert_eq!(rung(Key::Bluetooth), (2102, 3066, 2584));
+        assert_eq!(rung(Key::LeverGrip), (2326, 3066, 2696));
+        assert_eq!(rung(Key::LeverLens), (1880, 2325, 2102));
+        assert_eq!(rung(Key::StickUpRight), (0, 1260, 630));
+        assert_eq!(rung(Key::StickUpLeft), (1261, 1450, 1355));
+        assert_eq!(rung(Key::StickDownRight), (1775, 2107, 1941));
+        assert_eq!(rung(Key::StickDownLeft), (2330, 2620, 2475));
+        assert_eq!(options.dials.len(), 4);
+        assert_eq!(options.switches.len(), 1);
+        assert!(matches!(
+            options.rear_dial,
+            Some(ladders::CommandDial::Counting(_))
+        ));
+        assert!(options.front_dial.is_some());
+        assert_eq!(options.gpio_keys.len(), 2);
+        let names = panel_names(&resolved).unwrap();
+        assert!(names.shutter.is_some());
+        assert!(names.rear_dial.is_some());
+        assert!(names.front_dial.is_some());
+        assert_eq!(names.positions.len(), 5);
     }
 
     #[test]
