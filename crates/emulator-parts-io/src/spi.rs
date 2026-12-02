@@ -20,7 +20,11 @@ pub trait Endpoint: Send {
         Err("serial endpoint has no external register status input".into())
     }
     /// Explicit removal of the endpoint's backup power while the camera is off.
-    fn backup_power_lost(&mut self, _at: u64) -> Result<(), String> {
+    fn backup_power_lost(
+        &mut self,
+        _registers: std::ops::Range<usize>,
+        _at: u64,
+    ) -> Result<(), String> {
         Err("serial endpoint has no modeled backup power".into())
     }
     fn name(&self) -> &'static str {
@@ -124,7 +128,7 @@ impl RegisterFile {
     }
 
     /// Clear the declared backup registers and restart the RTC from its epoch.
-    pub fn clear_backup_state(
+    fn clear_backup_state(
         &mut self,
         registers: std::ops::Range<usize>,
         at: u64,
@@ -173,6 +177,13 @@ impl Endpoint for RegisterFile {
         self.status_value(register)?;
         self.values[usize::from(register)] = value;
         Ok(())
+    }
+    fn backup_power_lost(
+        &mut self,
+        registers: std::ops::Range<usize>,
+        at: u64,
+    ) -> Result<(), String> {
+        self.clear_backup_state(registers, at)
     }
     fn fingerprint(&self) -> Result<serde_json::Value, String> {
         Ok(

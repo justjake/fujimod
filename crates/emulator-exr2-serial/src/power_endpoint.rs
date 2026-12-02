@@ -95,13 +95,20 @@ impl Endpoint for PowerEndpoint {
     fn status_input(&mut self, register: u8, value: u8) -> Result<(), String> {
         self.registers.status_input(register, value)
     }
-    fn backup_power_lost(&mut self, at: u64) -> Result<(), String> {
+    fn backup_power_lost(
+        &mut self,
+        registers: std::ops::Range<usize>,
+        at: u64,
+    ) -> Result<(), String> {
+        if registers != (0x50..0x60) {
+            return Err("backup power input does not name the MCU packet".into());
+        }
         let mut power = self.power.lock().map_err(|_| "power alarm poisoned")?;
         let mut next = power.clone();
         for index in 0..16 {
             next.write_packet(at, index, 0)?;
         }
-        self.registers.clear_backup_state(0x50..0x60, at)?;
+        self.registers.backup_power_lost(registers, at)?;
         *power = next;
         Ok(())
     }
@@ -178,7 +185,7 @@ mod tests {
         )
         .unwrap();
 
-        endpoint.backup_power_lost(20).unwrap();
+        endpoint.backup_power_lost(0x50..0x60, 20).unwrap();
         assert_eq!(power.lock().unwrap().packet(), Some([0; 16]));
         let mut host = TestHost::new();
         let mut read = |register: u8, tick| {
