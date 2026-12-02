@@ -86,6 +86,43 @@ fn range_reads_use_alias_and_chunk_limits() {
     });
 }
 #[test]
+fn screen_pixels_are_alpha_blue_green_red_over_black() {
+    futures_lite::future::block_on(async {
+        for (pixel, rgb) in [
+            ([0xff, 0x00, 0xff, 0xff], [255, 255, 0]),
+            ([0xff, 0xff, 0x00, 0x00], [0, 0, 255]),
+            ([0x7f, 0xff, 0xff, 0xff], [127, 127, 127]),
+            ([0x99, 0x00, 0x00, 0x00], [0, 0, 0]),
+        ] {
+            let mut steps = vec![];
+            for (address, data) in [
+                (832u32, 32768u32.to_le_bytes()),
+                (32768, pixel),
+                (832, 32768u32.to_le_bytes()),
+            ] {
+                let mut params = [0; 16];
+                params[8..12].copy_from_slice(&address.to_le_bytes());
+                params[12..16].copy_from_slice(&4u32.to_le_bytes());
+                steps.extend(exchanges(
+                    command(2, params, &[]),
+                    command(2, params, &data),
+                ));
+            }
+            let script = opened(steps);
+            let session = script.begin_session(1024, None).await.unwrap();
+            let facts = facts();
+            let mut remote = Ff80Remote::new(session, facts.clone(), options()).unwrap();
+            let capture = remote
+                .backend
+                .frame(&facts, &mut ReadSet::default())
+                .await
+                .unwrap();
+            assert_eq!(capture.frame.pixels(), rgb);
+            assert_eq!(script.remaining(), 0);
+        }
+    });
+}
+#[test]
 fn debug_names_are_explicit_and_failed_events_are_not_replayed() {
     futures_lite::future::block_on(async {
         let payload = b"EXE_M ON\n";
