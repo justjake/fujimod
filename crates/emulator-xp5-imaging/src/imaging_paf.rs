@@ -129,15 +129,17 @@ impl Device for Paf {
             cx.schedule(self.deadline.unwrap(), self.generation);
             self.run_deadline = None;
             self.completed = false;
-        } else if offset == 0 && old & 1 == 0 && self.run_deadline.is_none() {
-            if let Some(ticks) = self.completion_ticks {
-                let Some(at) = cx.now().checked_add(ticks) else {
-                    cx.fail("PAF run deadline overflow");
-                    return;
-                };
-                self.run_deadline = Some(at);
-                cx.schedule(at, self.generation | RUN_TOKEN);
-            }
+        } else if offset == 0
+            && old & 1 == 0
+            && self.run_deadline.is_none()
+            && let Some(ticks) = self.completion_ticks
+        {
+            let Some(at) = cx.now().checked_add(ticks) else {
+                cx.fail("PAF run deadline overflow");
+                return;
+            };
+            self.run_deadline = Some(at);
+            cx.schedule(at, self.generation | RUN_TOKEN);
         }
         self.update_irq(cx);
     }
