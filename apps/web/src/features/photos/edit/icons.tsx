@@ -8,7 +8,7 @@ import { ICON_WORDS, type RailId, type RowIcon } from './develop/model';
 import featureIcons from '../../../ui/assets/feature-icons.svg?url';
 import modIcons from '../../../ui/assets/mod-icons.generated.svg?url';
 
-export type SectionIconId = RailId | 'crop' | 'output' | 'rotl' | 'rotr' | 'flip';
+export type SectionIconId = RailId | 'crop' | 'output' | 'rotl' | 'rotr' | 'flip' | 'angle';
 
 export function RailIcon(props: { id: SectionIconId; color: string; size?: number }) {
   const stroke = () => ({
@@ -84,6 +84,11 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
           <path d="M9 6h14a5 5 0 0 1 5 5v7" {...stroke()} />
           <path d="M24.5 14.5L28 18l3.5-3.5" {...stroke()} />
         </g>
+      </Show>
+      {/* An angle: two rays from a point and the arc between them. */}
+      <Show when={props.id === 'angle'}>
+        <path d="M24 9L6 27h23" {...stroke()} />
+        <path d="M17 27a11 11 0 0 0-3.2-7.8" {...stroke()} stroke-width="2" />
       </Show>
       {/* A mirror: two halves about a dashed axis. */}
       <Show when={props.id === 'flip'}>
