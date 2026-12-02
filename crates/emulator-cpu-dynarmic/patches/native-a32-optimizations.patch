@@ -1408,8 +1408,8 @@ index d690aad..c3c9495 100644
 -            Optimization::A32GetSetElimination(ir_block, {.convert_nz_to_nzc = true});
 +        if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
 +            Optimization::A32GetSetElimination(ir_block, {
-+                .convert_nz_to_nzc = true,
 +                .preserve_memory_access_state = conf.check_halt_on_memory_access,
++                .convert_nz_to_nzc = true,
 +            });
              Optimization::DeadCodeElimination(ir_block);
          }

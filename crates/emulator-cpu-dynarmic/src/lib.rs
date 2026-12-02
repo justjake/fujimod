@@ -2389,7 +2389,7 @@ impl CoreShared {
                     NativeAccess::Ram(pointer, canonical)
                         if output.is_none() || !self.code_tracker.overlaps(pointer, size) =>
                     {
-                        if cfg!(target_arch = "aarch64") {
+                        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
                             self.install_inline_page(address, pointer, access);
                         }
                         if let Some(value) = output {
@@ -5673,7 +5673,7 @@ mod tests {
         writer.shared.before_run(true, true);
         assert_eq!(writer.shared.inline_page(0x4000), second);
         let watched = writer.shared.inline_page(0x3000);
-        if cfg!(target_arch = "aarch64") {
+        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
             assert_eq!(watched, first.map_addr(|addr| addr | 1));
         } else {
             assert!(watched.is_null());
@@ -6207,7 +6207,7 @@ mod tests {
         run(20);
         cpu.coprocessor(cp(1), Some(0x0080_1000)).unwrap();
         run(24);
-        if cfg!(target_arch = "aarch64") {
+        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
             assert_eq!(cpu.shared.contexts.borrow().len(), 2);
             assert_eq!(cpu.shared.control_flushes.get(), 3);
         }
@@ -7452,7 +7452,7 @@ mod tests {
             core.read_register(arm::CORE[0], &mut bytes).unwrap();
             assert_eq!(u32::from_le_bytes(bytes), expected);
         }
-        if cfg!(target_arch = "aarch64") {
+        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
             assert_eq!(core.shared.contexts.borrow().len(), 2);
         }
         assert_eq!(core.shared.memory_flushes.get(), 0);
@@ -7470,7 +7470,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(unsafe { ffi::dynarmic_get_reg(core.inst, 0) }, 120);
-        if cfg!(target_arch = "aarch64") {
+        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
             assert_eq!(core.shared.contexts.borrow().len(), 2);
         }
         assert_eq!(core.shared.memory_flushes.get(), 1);
