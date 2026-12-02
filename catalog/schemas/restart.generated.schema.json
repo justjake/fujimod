@@ -54,7 +54,7 @@
     },
     "BootFlag": {
       "additionalProperties": false,
-      "description": "A byte the alarm boot tests for a normal boot. Without the bit, the wake\ntakes a boot that never reaches USB. The restart sets the bit before the\nrequest; the power-off publishes it and the firmware clears it after the\nwake.",
+      "description": "A byte the alarm boot tests for a normal boot. Without the bit, the wake\ntakes a boot that never reaches USB. The restart sets the bit before the\nrequest and the firmware clears it after the wake. Where the power-off\ndoes not store the byte itself, `publish` names the stock call that does.",
       "properties": {
         "address": {
           "description": "Address of the byte.",
@@ -68,6 +68,17 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "publish": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeaderPublish"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stock call that stores the header holding the byte to the power\ncontroller, where the power-off keeps the controller's copy as it is."
         }
       },
       "required": [
@@ -658,6 +669,29 @@
           "type": "object"
         }
       ]
+    },
+    "HeaderPublish": {
+      "additionalProperties": false,
+      "description": "A stock function that stores a wake header, called with the header's address.",
+      "properties": {
+        "function": {
+          "description": "Address of the function.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "header": {
+          "description": "Address of the header, the function's argument.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "function",
+        "header"
+      ],
+      "type": "object"
     },
     "MessageQueue": {
       "additionalProperties": false,
