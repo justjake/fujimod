@@ -3,6 +3,7 @@ import './error-log';
 import { Errored, lazy, Loading } from 'solid-js';
 import { getRequestEvent, type JSX } from '@solidjs/web';
 import { isDevToolsPath } from './dev-tools/routes';
+import { fluidKitRoot } from './docs/sdk-routes';
 import { isManualPath } from './docs/manual-routes';
 import { textPagePath } from './text/routes';
 import { CrashPage, ErrorPage } from './error-pages/ErrorPage';
@@ -60,7 +61,7 @@ export default function App() {
         ? Recovery
         : path === '/device/' || path === '/device'
           ? Device
-          : path === '/docs/' || path === '/docs'
+          : path === '/docs/' || path === '/docs' || path === fluidKitRoot || path + '/' === fluidKitRoot
             ? DocsOverview
             : path === '/docs/design/' || path === '/docs/design'
               ? DesignIndex
@@ -71,7 +72,7 @@ export default function App() {
                   ? CustomSettingsEditorFeature
                   : path === '/features/playback/' || path === '/features/playback'
                     ? PlaybackFeature
-                    : path === '/docs/fluid-kit' || path.startsWith('/docs/fluid-kit/')
+                    : path.startsWith(fluidKitRoot)
                       ? FluidKitCompare
                       : path.startsWith('/docs/sdk/')
                         ? SdkDocs

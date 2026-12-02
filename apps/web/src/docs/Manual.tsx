@@ -6,7 +6,7 @@ import { ManualSearch } from './ManualSearch';
 import { ManualFeature } from './ManualFeature';
 import { ManualMenus } from './ManualMenus';
 import { manualChapters, manualPageAt } from './manual-data';
-import { manualMenus } from './manual-routes';
+import { manualMenus, manualRoot } from './manual-routes';
 import './manual.css';
 
 const chapters = manualChapters();
@@ -56,7 +56,8 @@ export default function Manual() {
   return (
     <SiteFrame class="manual">
       <DocsLayout
-        manualChapters={sidebar}
+        home={{ title: 'Manual', href: manualRoot }}
+        sections={[{ chapters: sidebar }]}
         path={canonical}
         index={{ title: 'Menu index', href: manualMenus }}
         search={<ManualSearch label="Search the manual" />}

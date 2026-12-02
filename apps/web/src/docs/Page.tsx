@@ -2,11 +2,16 @@ import { For, Show } from 'solid-js';
 import { getRequestEvent } from '@solidjs/web';
 import { SiteFrame } from '../ui/SiteFrame';
 import { DocsLayout } from './DocsLayout';
-import { componentHref, focalRoot as sdkRoot } from './sdk-routes';
+import { componentHref, isFluidKit, focalRoot as sdkRoot } from './sdk-routes';
 import { ComponentReference } from './ComponentReference';
-import { coreComponents, focalGroups as groups } from './sdk-directory';
+import { sdkDirectory, sdkHome } from './sdk-directory';
+import { focalComponents } from './sdk-data';
+import { focalGroups } from './focal-groups';
 import FocalUIPreview from './FocalUIPreview';
 import './docs.css';
+
+const coreComponents = focalComponents.filter((entry) => !isFluidKit(entry));
+const groups = focalGroups(coreComponents);
 
 function currentPath(): string {
   return new URL(getRequestEvent()?.request.url ?? window.location.href).pathname;
@@ -58,7 +63,7 @@ export default function Docs() {
   if (group) breadcrumbs.push({ title: group.title, href: sdkRoot + '#' + group.id });
   return (
     <SiteFrame class="sdk-docs">
-      <DocsLayout path={path}>
+      <DocsLayout home={sdkHome} sections={sdkDirectory} path={path}>
         <Show when={component} fallback={<Index />}>
           {(found) => <ComponentReference component={found()} breadcrumbs={breadcrumbs} />}
         </Show>

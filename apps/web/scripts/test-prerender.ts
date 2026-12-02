@@ -448,6 +448,7 @@ try {
         }
         assert.deepEqual(await header.locator('nav a').allTextContents(), [
           'Manual',
+          'SDK',
           'Emulator',
           'Safety',
           'Dev Tools',
@@ -626,11 +627,10 @@ try {
         chapters.flatMap((chapter) => chapter.pages.map((link) => [link.href, link.summary])),
       );
       assert.equal(await docs.locator('main video').count(), 0);
-      assert.equal(await sidebar.locator('.docs-home').count(), 0);
+      assert.equal(await sidebar.locator('a[href^="/docs/fluid-kit/"]').count(), 0);
       await sidebar.locator(`a[href="${manualPage.href}"]`).click();
       await docs.waitForURL(base + manualPage.href);
       assert.equal(await sidebar.locator('[aria-current="page"]').innerText(), manualPage.title);
-      assert.equal(await sidebar.locator('.docs-home').count(), 0);
       assert.equal(await docs.locator('.manual-introduction ol').count(), 1);
       await sidebar.getByRole('link', { name: 'Menu index' }).click();
       await docs.waitForURL(base + manualMenus);
@@ -689,16 +689,17 @@ try {
           .allTextContents(),
         ['CHECK AGAIN', 'CONNECT WI-FI', 'DOWNLOAD', 'RESTART TO UPDATE'],
       );
-      const directory = docs.getByRole('navigation', { name: 'Documentation directory' });
-      await docs.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Docs', exact: true }).click();
+      const directory = docs.getByRole('navigation', { name: 'SDK', exact: true });
+      await docs.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'SDK', exact: true }).click();
       await docs.waitForURL(base + '/docs/');
       await directory.getByRole('link', { name: 'FocalUI', exact: true }).click();
       await docs.waitForURL(base + '/docs/sdk/focal/');
       assert.equal(await directory.locator('[aria-current="page"]').innerText(), 'FocalUI');
-      await directory.getByRole('link', { name: 'Fluid Kit', exact: true }).click();
-      await docs.waitForURL(base + '/docs/fluid-kit/');
+      const pageLinks = directory.locator('a:not([href*="#"])');
+      const sdkPaths = await pageLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href')));
       await directory.getByRole('link', { name: 'Liquid Blur', exact: true }).click();
       await docs.waitForURL(base + '/docs/fluid-kit/blur/');
+      assert.deepEqual(await pageLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href'))), sdkPaths);
       assert.equal(await directory.getByRole('link', { name: 'Liquid Blur', exact: true }).getAttribute('aria-current'), 'page');
       await directory.getByRole('link', { name: 'FocalUI', exact: true }).click();
       await docs.waitForURL(base + '/docs/sdk/focal/');
@@ -786,14 +787,13 @@ try {
       await touchPage.locator('.catalog-card.on').waitFor({ state: 'detached' });
       if (sdk) {
         await touchPage.goto(base + '/docs/sdk/focal/');
-        const directory = touchPage.getByRole('navigation', { name: 'Documentation directory' });
-        await directory.getByRole('link', { name: 'Fluid Kit', exact: true }).tap();
-        await touchPage.waitForURL(base + '/docs/fluid-kit/');
-        await directory.getByRole('button', { name: 'Contents', exact: true }).tap();
-        const contents = directory.getByRole('region', { name: 'Fluid Kit' });
+        const contents = touchPage.getByRole('navigation', { name: 'SDK', exact: true });
+        const trigger = touchPage.getByRole('button', { name: 'Contents', exact: true });
+        await trigger.tap();
         await contents.getByRole('button', { name: 'Close contents' }).tap();
         assert.equal(await contents.isVisible(), false);
-        await directory.getByRole('button', { name: 'Contents', exact: true }).tap();
+        await trigger.tap();
+        await contents.getByRole('link', { name: 'Jump to Fluid Kit' }).tap();
         await contents.locator('a[href="/docs/fluid-kit/text/"]').tap();
         await touchPage.waitForURL(base + '/docs/fluid-kit/text/');
         await touchPage.goto(base + '/docs/fluid-kit/text/#a-total');

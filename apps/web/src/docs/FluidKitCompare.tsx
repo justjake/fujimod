@@ -7,7 +7,7 @@ import { FluidKitIssueReport } from './FluidKitIssueReport';
 import { FluidKitPlaygroundActions } from './FluidKitPlaygroundActions';
 import { Markdown } from './Markdown';
 import { ComponentReference } from './ComponentReference';
-import { apiLinks, componentLinks, libraryReferences, playgroundLink } from './sdk-directory';
+import { sdkDirectory, sdkHome } from './sdk-directory';
 import { componentHref } from './sdk-routes';
 import { focalComponents } from './sdk-data';
 import {
@@ -425,40 +425,17 @@ function Playground() {
   );
 }
 
-function Index() {
-  return (
-    <article class="sdk-index fluid-kit-index">
-      <h1>Fluid Kit</h1>
-      <p>Glass, gesture, and motion components for FocalUI. Add <code>focal/fluid-kit</code> to the libraries your mod uses.</p>
-      <h2>Guides and examples</h2>
-      <ul>
-        <For each={[playgroundLink, ...componentLinks]}>
-          {(page) => (
-            <li>
-              <a href={page.href}>{page.title}</a>
-            </li>
-          )}
-        </For>
-      </ul>
-      <Show when={apiLinks.length}>
-        <h2 id="api">C API</h2>
-        <ul><For each={apiLinks}>{(link) => <li><a href={link.href}>{link.title}</a></li>}</For></ul>
-      </Show>
-    </article>
-  );
-}
-
 export default function FluidKitCompare() {
   const pathname = new URL(getRequestEvent()?.request.url ?? window.location.href).pathname;
   const path = pathname.endsWith('/') ? pathname : pathname + '/';
   const component = fluidKitPageAt(path);
-  const reference = libraryReferences.find((entry) => componentHref(entry) === path);
+  const reference = focalComponents.find((entry) => componentHref(entry) === path);
   return (
     <SiteFrame class="sdk-docs">
-      <DocsLayout path={path}>
+      <DocsLayout home={sdkHome} sections={sdkDirectory} path={path}>
         <Show when={component} fallback={reference
           ? <ComponentReference component={reference} breadcrumbs={[{ title: 'Fluid Kit', href: fluidKitRoot }, { title: 'C API', href: fluidKitRoot + '#api' }]} />
-          : path === fluidKitPlayground ? <Playground /> : <Index />}>
+          : path === fluidKitPlayground ? <Playground /> : undefined}>
           {(found) => <ComponentDocs page={found()} />}
         </Show>
       </DocsLayout>

@@ -2,6 +2,14 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 
 import { dirname, resolve } from 'node:path';
 import type { Plugin } from 'vite';
 import type { FocalSdkDocs } from '../src/docs/sdk-data.ts';
+import { focalGroups } from '../src/docs/focal-groups.ts';
+import { componentHref, focalRoot, fluidKitRoot, isFluidKit } from '../src/docs/sdk-routes.ts';
+import {
+  fluidKitPages,
+  fluidKitPagePath,
+  fluidKitPlayground,
+} from '../src/docs/fluid-kit-pages.ts';
+import type { SdkLibrary } from '../src/docs/sdk-directory.ts';
 import { staticFiles } from './local-review-files.ts';
 
 export const sdkDocsPath = 'docs/sdk/focal';
@@ -46,8 +54,8 @@ export function parseSdkDocs(json: string): FocalSdkDocs {
         preview.page !== `/${sdkDocsPath}/${component.slug}/${preview.slug}/preview.html` ||
         !Array.isArray(preview.assets) ||
         preview.assets.length !== 3 ||
-        preview.assets.some((asset: unknown) =>
-          typeof asset !== 'string' || !backdropAssets.has(asset),
+        preview.assets.some(
+          (asset: unknown) => typeof asset !== 'string' || !backdropAssets.has(asset),
         ) ||
         new Set(preview.assets).size !== preview.assets.length ||
         (preview.photo !== undefined && typeof preview.photo !== 'boolean')
@@ -90,7 +98,44 @@ export function siteSdkDocs(configured: string | undefined): Plugin {
         directory = realpathSync(source);
         files = new Set(sdkDocsFiles(docs));
       }
-      return { define: { __FUJIMOD_FOCAL_COMPONENTS__: JSON.stringify(docs?.components ?? []) } };
+      const components = docs?.components ?? [];
+      const link = (entry: (typeof components)[number]) => ({
+        title: entry.title,
+        href: componentHref(entry),
+      });
+      const api = components.filter(isFluidKit).map(link);
+      const directoryEntries: SdkLibrary[] = [
+        {
+          library: { id: 'sdk-focal', title: 'FocalUI', href: focalRoot },
+          description:
+            'Declarative multi-touch UI framework inspired by SwiftUI and rendered on the GPU.',
+          chapters: focalGroups(components.filter((entry) => !isFluidKit(entry))).map((group) => ({
+            title: group.title,
+            pages: group.components.map(link),
+          })),
+        },
+        {
+          library: { id: 'sdk-fluid-kit', title: 'Fluid Kit', href: fluidKitRoot },
+          description: 'Glass, gesture, and motion components built on FocalUI.',
+          chapters: [
+            { title: 'Examples', pages: [{ title: 'Playground', href: fluidKitPlayground }] },
+            {
+              title: 'Guides',
+              pages: fluidKitPages.map((page) => ({
+                title: page.title,
+                href: fluidKitPagePath(page.slug),
+              })),
+            },
+            ...(api.length ? [{ title: 'C API', pages: api }] : []),
+          ],
+        },
+      ];
+      return {
+        define: {
+          __FUJIMOD_FOCAL_COMPONENTS__: JSON.stringify(components),
+          __FUJIMOD_SDK_DIRECTORY__: JSON.stringify(directoryEntries),
+        },
+      };
     },
     configureServer(server) {
       if (!directory) return;

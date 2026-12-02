@@ -95,8 +95,8 @@ export function pageMetadata(path: string) {
     };
   if (normalized === '/docs/')
     return {
-      title: 'Docs · Fujimod',
-      description: 'The Fujimod camera manual, FocalUI SDK, and Fluid Kit library.',
+      title: 'SDK · Fujimod',
+      description: 'Developer documentation for FocalUI and Fluid Kit.',
       canonical: siteOrigin + normalized,
     };
   if (normalized === '/docs/design/')
