@@ -2,6 +2,20 @@ import type { CameraKey } from '../../../design/screen';
 import { pickerStep } from '../../../design/picker';
 import { padStep, padType, padValue, type PadKey } from '../../../design/numberpad';
 import { CUSTOM_SLOTS, type CustomSlot } from '../types';
+import {
+  ASPECTS,
+  CROP_GRID,
+  FULL_CROP,
+  adjusted,
+  isCropItem,
+  straightened,
+  turned,
+  withAspect,
+  ANGLE_STEP,
+  type Crop,
+  type CropItem,
+} from './crop';
+import { GUIDES } from './guides';
 
 /* ---- Constants & layout metrics -------------------------------------------------- */
 
@@ -1101,6 +1115,8 @@ export interface EditVersion {
   slot: string;
   recipe: RecipeValues;
   filmOnly: boolean;
+  /** Its crop; the whole frame when unset. */
+  crop?: Crop;
 }
 
 export interface RawFrame {
@@ -1119,36 +1135,6 @@ export interface RawFrame {
   versions?: EditVersion[];
   activeVersion?: number;
 }
-
-/** A crop's shape: the frame's own, any, or a fixed ratio. */
-export type AspectId =
-  | 'original'
-  | 'free'
-  | '17:6'
-  | '65:24'
-  | '2.35:1'
-  | '16:9'
-  | '3:2'
-  | '4:3'
-  | '5:4'
-  | '7:6'
-  | '1:1';
-
-/** The frame's own shape and FREE, then the aspect ratio mod's ratios in
- * its order, widest first. A tall crop is a wide one turned. */
-export const ASPECTS: { id: AspectId; name: string; ratio: number | null }[] = [
-  { id: 'original', name: 'AS SHOT', ratio: 3 / 2 },
-  { id: 'free', name: 'FREE', ratio: null },
-  { id: '17:6', name: '17:6', ratio: 17 / 6 },
-  { id: '65:24', name: '65:24', ratio: 65 / 24 },
-  { id: '2.35:1', name: '2.35:1', ratio: 2.35 },
-  { id: '16:9', name: '16:9', ratio: 16 / 9 },
-  { id: '3:2', name: '3:2', ratio: 3 / 2 },
-  { id: '4:3', name: '4:3', ratio: 4 / 3 },
-  { id: '5:4', name: '5:4', ratio: 5 / 4 },
-  { id: '7:6', name: '7:6', ratio: 7 / 6 },
-  { id: '1:1', name: '1:1', ratio: 1 },
-];
 
 export const RAWS: RawFrame[] = [
   { name: 'DSCF0412.RAF', zoom: 1.8, x: 0.62, y: 0.42, info: 'f/2.8 · 1/500 · ISO 200' },
@@ -1291,20 +1277,6 @@ export const isCustomSlot = (item: unknown): item is CustomSlot =>
   (CUSTOM_SLOTS as readonly unknown[]).includes(item);
 /** A film's file rows. */
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
-/** CROP's rows, for a shot opened from playback: the shape, the framing
- * guideline drawn over the crop (the editor's, not the shot's), POSITION and
- * SIZE, the angle, a row of a quarter turn left, a mirror and a quarter
- * turn right, and RESET CROP, which undoes all but the guideline. */
-export type CropItem =
-  | 'aspect'
-  | 'position'
-  | 'size'
-  | 'angle'
-  | 'rotl'
-  | 'flip'
-  | 'rotr'
-  | 'uncrop'
-  | 'guide';
 export type RawItem =
   | 'version'
   | 'strip'
@@ -1315,17 +1287,6 @@ export type RawItem =
   | 'newVersion'
   | CropItem
   | number;
-
-export const CROP_GRID: CropItem[][] = [
-  ['aspect'],
-  ['guide'],
-  ['position', 'size'],
-  ['angle'],
-  ['rotl', 'flip', 'rotr'],
-  ['uncrop'],
-];
-export const isCropItem = (item: RawItem): item is CropItem =>
-  CROP_GRID.some((row) => (row as RawItem[]).includes(item));
 
 /* Grids of menu rows, as they are laid out: LEFT and RIGHT move along a row, UP and DOWN
    between rows, and only OK changes anything. */
@@ -1457,6 +1418,14 @@ export interface OpenedFrame {
 export interface UnifiedState {
   /** Set when playback opened the editor on a frame. */
   frame?: OpenedFrame;
+  /** The crop of the version being edited; CROP shows while it is set. */
+  shotCrop?: Crop;
+  /** CROP's framing guideline, as an index of GUIDES; the editor's, not a
+   * version's. */
+  cropGuide?: number;
+  /** POSITION or SIZE has the whole frame, adjusting the crop: the pad
+   * moves it, or resizes it. */
+  cropAdjust?: 'move' | 'size';
   mode: 'live' | 'raw';
   /** Active RAW frame (1..stateRaws(s).length) when mode === 'raw'. */
   crop: number;
@@ -1614,7 +1583,7 @@ export function sectionOfFocus(focus: FocusTarget): RailId {
 export function visibleTopSections(s: UnifiedState): TopSection[] {
   const rest: TopSection[] = ['recipe', 'film', 'light', 'color', 'detail', 'effects'];
   if (s.mode !== 'raw') return rest;
-  return s.frame ? ['raw', 'crop', ...rest] : ['raw', ...rest];
+  return s.shotCrop ? ['raw', 'crop', ...rest] : ['raw', ...rest];
 }
 
 export function visibleRailIds(s: UnifiedState): RailId[] {
@@ -2144,7 +2113,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
     for (const item of (s.frame ? FRAME_GRID : rawGridFor(s)).flat())
       stops.push({ kind: 'raw', item });
   }
-  if (s.mode === 'raw' && s.frame) {
+  if (s.mode === 'raw' && s.shotCrop) {
     stops.push({ kind: 'header', section: 'crop' });
     if (!s.collapsed.crop) for (const item of CROP_GRID.flat()) stops.push({ kind: 'raw', item });
   }
@@ -2284,10 +2253,76 @@ export function enterSection(s: UnifiedState, id: RailId): UnifiedState {
 
 /* ---- Main key handler ------------------------------------------------------------ */
 
+/** The framing guideline CROP draws until another is chosen. */
+const DEFAULT_GUIDE = Math.max(
+  0,
+  GUIDES.findIndex((g) => g.id === 'grid9'),
+);
+export const cropGuideOf = (s: UnifiedState) => s.cropGuide ?? DEFAULT_GUIDE;
+
+/** CROP's rows: ◀▶ and the rear dial change the shape, the guideline and
+ * the angle; OK acts on the rest. */
+function pressCropRow(s: UnifiedState, crop: Crop, item: CropItem, key: CameraKey): UnifiedState {
+  const by = key === 'right' || key === 'dial+' ? 1 : key === 'left' || key === 'dial-' ? -1 : 0;
+  const set = (shotCrop: Crop) => ({ ...s, shotCrop });
+  if (by && item === 'aspect') {
+    const at = Math.max(
+      0,
+      ASPECTS.findIndex((a) => a.id === crop.aspect),
+    );
+    return set(withAspect(crop, ASPECTS[Math.max(0, Math.min(ASPECTS.length - 1, at + by))].id));
+  }
+  if (by && item === 'guide')
+    return { ...s, cropGuide: Math.max(0, Math.min(GUIDES.length - 1, cropGuideOf(s) + by)) };
+  if (by && item === 'angle') return set(straightened(crop, crop.angle + by * ANGLE_STEP));
+  if (key === 'left' || key === 'right')
+    return { ...s, focus: gridSide(s, { kind: 'raw', item }, by) };
+  if (key !== 'ok') return s;
+  switch (item) {
+    case 'rotl':
+    case 'rotr':
+      return set(turned(crop, item === 'rotl' ? -1 : 1));
+    case 'flip':
+      return set({ ...crop, flip: !crop.flip });
+    case 'position':
+    case 'size':
+      return { ...s, cropAdjust: item === 'size' ? 'size' : 'move' };
+    case 'uncrop':
+      return set(FULL_CROP);
+    default:
+      return s;
+  }
+}
+
+/** POSITION and SIZE have the whole frame: OK turns the pad between moving
+ * and resizing the crop, BACK is done. */
+function pressCropAdjust(s: UnifiedState, crop: Crop, key: CameraKey): UnifiedState {
+  if (key === 'ok') return { ...s, cropAdjust: s.cropAdjust === 'size' ? 'move' : 'size' };
+  if (key === 'back') return { ...s, cropAdjust: undefined };
+  const by =
+    key === 'dial-'
+      ? 'rear-'
+      : key === 'dial+'
+        ? 'rear+'
+        : key === 'q' || key === 'fn'
+          ? null
+          : key;
+  if (by === null || by === 'play') return s;
+  return { ...s, shotCrop: adjusted(crop, by, s.cropAdjust === 'size') };
+}
+
+/** The front dial while the crop is adjusted: a FREE crop's height, or a
+ * fixed one's angle. */
+export function turnFrontDialOnCrop(s: UnifiedState, by: 1 | -1): UnifiedState {
+  if (!s.cropAdjust || !s.shotCrop) return s;
+  return { ...s, shotCrop: adjusted(s.shotCrop, by > 0 ? 'front+' : 'front-', false) };
+}
+
 export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   if (s.keyboard) return pressKeyboard(s, s.keyboard, key);
   if (s.pad) return pressPad(s, s.pad, key);
   if (s.qr) return key === 'ok' || key === 'back' ? { ...s, qr: null } : s;
+  if (s.cropAdjust && s.shotCrop) return pressCropAdjust(s, s.shotCrop, key);
 
   /* The SETTING CONTROL menu: OK opens the choice of the row under the cursor. */
   if (s.control && !s.picker) {
@@ -2601,6 +2636,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   /* Horizontal / OK interactions per focused item. */
   const f = s.focus;
   if (f.kind === 'raw') {
+    if (isCropItem(f.item)) return s.shotCrop ? pressCropRow(s, s.shotCrop, f.item, key) : s;
     if (f.item === 'strip') {
       /* A shot opened from playback names itself here; its editor opens
          the edit's actions from the row. */

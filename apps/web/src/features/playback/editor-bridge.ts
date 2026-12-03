@@ -21,6 +21,7 @@ import {
   sectionOfFocus,
   settingValueName,
   stateRaws,
+  turnFrontDialOnCrop,
   visibleRailIds,
   type EditVersion,
   type FilmEntry,
@@ -30,6 +31,7 @@ import {
   type UnifiedState,
 } from './editor/model';
 import type { CameraKey } from '../../design/screen';
+import { FULL_CROP, isFree } from './editor/crop';
 import {
   CUSTOM_SLOTS,
   type CustomSlot,
@@ -273,6 +275,7 @@ export function ensurePhotoVersions(
       slot: v.slot,
       recipe: { ...v.recipe },
       filmOnly: v.filmOnly,
+      crop: v.crop,
     }));
     const activeVersion = Math.max(0, Math.min(versions.length - 1, p.activeVersion ?? 0));
     return { versions, activeVersion };
@@ -346,6 +349,7 @@ export function buildEditorStateFromPlayback(
     filmId: current.filmId,
     film: cloneFilm(current.film),
     filmOnly: current.filmOnly,
+    shotCrop: current.crop ?? FULL_CROP,
     versioned: true,
     versions,
     activeVersion,
@@ -384,7 +388,8 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
     next.recipe !== prev.recipe ||
     next.film !== prev.film ||
     next.filmId !== prev.filmId ||
-    next.filmOnly !== prev.filmOnly;
+    next.filmOnly !== prev.filmOnly ||
+    next.shotCrop !== prev.shotCrop;
   if (!lookChanged) return next;
 
   const versions = [...next.versions];
@@ -400,6 +405,7 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
       slot: next.slot,
       recipe: { ...next.recipe },
       filmOnly: next.filmOnly,
+      crop: next.shotCrop,
     };
     versions.push(created);
     activeVersion = versions.length - 1;
@@ -418,6 +424,7 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
       slot: next.slot,
       recipe: { ...next.recipe },
       filmOnly: next.filmOnly,
+      crop: next.shotCrop,
     };
   }
 
@@ -456,6 +463,7 @@ export function selectVersion(s: UnifiedState, index: number): UnifiedState {
     slot: target.slot,
     recipe: { ...target.recipe },
     filmOnly: target.filmOnly,
+    shotCrop: target.crop ?? FULL_CROP,
     versionDirty: true,
     rawFrames,
   };
@@ -473,6 +481,7 @@ export function forkNewVersion(s: UnifiedState): UnifiedState {
     slot: s.slot,
     recipe: { ...s.recipe },
     filmOnly: s.filmOnly,
+    crop: s.shotCrop,
   };
   const versions = [...s.versions, created];
   const activeVersion = versions.length - 1;
@@ -504,6 +513,7 @@ export function toPhotoEditVersions(
       slot: v.slot,
       recipe: { ...v.recipe },
       filmOnly: v.filmOnly,
+      crop: v.crop,
       developedUrl: prev?.developedUrl,
       summary: prev?.summary,
     };
@@ -787,6 +797,7 @@ export function dispatchEditorKey(
   // Front dial: context-smart secondary dial!
   if ((k === 'fl' || k === 'fr') && !hasBlockingOverlay(s)) {
     const step = k === 'fr' ? 1 : -1;
+    if (s.cropAdjust) return { state: turnFrontDialOnCrop(s, step), aux };
     // 1) In A|B compare -> cycle Compare B source (SAVED + base films)
     if (s.compare) {
       const total = BASES.length + 1;
@@ -910,6 +921,19 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
   }
   if (s.qr) {
     return { ok: 'Close', disp: 'Close' };
+  }
+  if (s.cropAdjust && s.shotCrop) {
+    const free = isFree(s.shotCrop);
+    return s.cropAdjust === 'size'
+      ? { lr: 'Width', ud: 'Height', ok: 'Move', disp: 'Done' }
+      : {
+          lr: 'Move',
+          ud: 'Move',
+          ok: 'Resize',
+          disp: 'Done',
+          rd: free ? 'Width' : 'Size',
+          fd: free ? 'Height' : 'Angle',
+        };
   }
   if (s.switchModal || s.reflectModal) {
     return { ud: 'Choice', ok: 'Confirm', disp: 'Cancel' };

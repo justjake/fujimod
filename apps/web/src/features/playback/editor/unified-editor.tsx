@@ -24,6 +24,22 @@ import { NumberPad } from '../../../design/numberpad';
 import { AnchoredFlyOut, FlyOut, PickerList, flyOutListHeight } from '../../../design/picker';
 import { Card, KeyHint } from '../../../design/screen';
 import { GUIDES, GuideArt } from './guides';
+import {
+  ANGLE_MAX,
+  ANGLE_STEP,
+  ASPECTS,
+  CROP_GRID,
+  FULL_CROP,
+  aspectIndex,
+  isCropItem,
+  isFullFrame,
+  straightened,
+  turned,
+  withAspect,
+  type Crop,
+  type CropItem,
+} from './crop';
+import { CropStage } from './crop-stage';
 import { CUSTOM_SLOTS, type CustomSlot } from '../types';
 import { RailIcon, RowIconView } from './icons';
 import '../../../design/design.css';
@@ -69,13 +85,10 @@ import {
   activeRawFrame,
   baseFilm,
   cloneFilm,
-  ASPECTS,
-  CROP_GRID,
   EXPOSURE_STEPS,
-  isCropItem,
+  cropGuideOf,
   isCustomSlot,
   type SavedRecipe,
-  type CropItem,
   type RawItem,
   FRAME_GRID,
   RAW_GRID,
@@ -873,8 +886,8 @@ const exposureFilter = (recipe: Record<string, number>) => {
   return thirds ? `brightness(${2 ** ((thirds / 3) * 0.6)})` : undefined;
 };
 
-/** CROP's rows act on the shot's crop, which its editor keeps. */
-export interface CropControls {
+/** CROP's rows, acting on the crop of the version being edited. */
+interface CropControls {
   /** The shape, as an index of ASPECTS. */
   aspect: number;
   /** Straightening, in degrees. */
@@ -894,6 +907,34 @@ export interface CropControls {
   setGuide: (index: number) => void;
 }
 
+/** CROP's rows on the editor's state; each value is read as it is drawn. */
+function cropControls(s: () => UnifiedState, update: (s: UnifiedState) => void): CropControls {
+  const crop = () => s().shotCrop ?? FULL_CROP;
+  const set = (shotCrop: Crop) => update({ ...s(), shotCrop });
+  return {
+    get aspect() {
+      return aspectIndex(crop());
+    },
+    get angle() {
+      return crop().angle;
+    },
+    get cropped() {
+      return !isFullFrame(crop());
+    },
+    setAspect: (i) =>
+      set(withAspect(crop(), ASPECTS[Math.max(0, Math.min(ASPECTS.length - 1, i))].id)),
+    setAngle: (degrees) => set(straightened(crop(), degrees)),
+    turn: (by) => set(turned(crop(), by)),
+    mirror: () => set({ ...crop(), flip: !crop().flip }),
+    edit: (size) => update({ ...s(), cropAdjust: size ? 'size' : 'move' }),
+    reset: () => set(FULL_CROP),
+    get guide() {
+      return cropGuideOf(s());
+    },
+    setGuide: (i) => update({ ...s(), cropGuide: Math.max(0, Math.min(GUIDES.length - 1, i)) }),
+  };
+}
+
 /** CUSTOM SETTINGS' rows act for a shot opened from playback through its
  * editor, which asks before anything changes. */
 export interface CustomControls {
@@ -909,8 +950,6 @@ export interface CustomControls {
   copyLast: () => void;
 }
 
-export const ANGLE_MAX = 45;
-export const ANGLE_STEP = 0.5;
 /** ANGLE's value beside its scale: room for "−44.5°". */
 const ANGLE_READOUT = 76;
 export const angleName = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}°`;
@@ -939,8 +978,6 @@ export function UnifiedEditor(props: {
   leave?: () => void;
   /** OK on the opened frame's row: its edit's actions. */
   openFrame?: () => void;
-  /** CROP's rows, for a shot opened from playback. */
-  crop?: CropControls;
   /** REVERT TO AS SHOT on the opened frame: back to the shot as taken. */
   revert?: () => void;
   /** Drawn over the picture, under its caption. */
@@ -952,6 +989,17 @@ export function UnifiedEditor(props: {
   /** The custom setting saved in a slot. */
   const customOf = (slot: CustomSlot) => props.custom?.saved.find((r) => r.slot === slot);
   const update = (next: UnifiedState) => props.set(next);
+  /** CROP has the focus: the picture shows the whole frame and the crop. */
+  const cropShown = () => {
+    const f = s().focus;
+    return (
+      !s().picker &&
+      ((f.kind === 'raw' && isCropItem(f.item)) || (f.kind === 'header' && f.section === 'crop'))
+    );
+  };
+  /** CROP's rows, while the version being edited has a crop. */
+  const controls = cropControls(s, update);
+  const crop = () => (s().shotCrop ? controls : undefined);
   const flush = () => isFlush(props.flushRows);
   const stepped = () => props.stepped ?? designLook().stepped;
   const rowWidth = () => rowWidthFor(flush());
@@ -1018,7 +1066,7 @@ export function UnifiedEditor(props: {
   /** The sections shown, in order. */
   const sections = (): TopSection[] => [
     ...(s().mode === 'raw' ? (['raw'] as const) : []),
-    ...(s().mode === 'raw' && s().frame ? (['crop'] as const) : []),
+    ...(s().mode === 'raw' && s().shotCrop ? (['crop'] as const) : []),
     'recipe',
     'film',
     ...SETTING_GROUPS,
@@ -1195,7 +1243,7 @@ export function UnifiedEditor(props: {
         if (isCustomSlot(f.item)) return customOf(f.item)?.name;
         return s().frame ? undefined : s().recipeName;
       case 'raw':
-        return f.item === 'guide' && props.crop ? GUIDES[props.crop.guide].name : undefined;
+        return f.item === 'guide' && s().shotCrop ? GUIDES[cropGuideOf(s())].name : undefined;
       case 'film-tiles':
       case 'film-action':
         return activeFilm().name;
@@ -1246,7 +1294,7 @@ export function UnifiedEditor(props: {
           flip: 'MIRROR',
           position: 'EDIT',
           size: 'EDIT',
-          uncrop: props.crop?.cropped ? 'RESET' : undefined,
+          uncrop: crop()?.cropped ? 'RESET' : undefined,
           guide: undefined,
         }[f.item];
       case 'film-tiles':
@@ -1474,7 +1522,10 @@ export function UnifiedEditor(props: {
   /** One of RAW CONVERSION's rows, or THIS FRAME's. THIS FRAME's actions
    * take a whole row. */
   const rawCell = (item: RawItem) => {
-    if (isCropItem(item)) return props.crop ? cropCell(item, props.crop) : null;
+    if (isCropItem(item)) {
+      const controls = crop();
+      return controls ? cropCell(item, controls) : null;
+    }
     if (typeof item === 'number') {
       const o = RAW_OPTIONS[item];
       return (
@@ -1713,8 +1764,24 @@ export function UnifiedEditor(props: {
             paneShiftUp={bottomStripActive()}
             panelHidden={props.panelHidden}
             compare={compareTarget()}
+            crop={s().shotCrop}
           />
         </div>
+        {/* While CROP has the focus, the whole frame and the crop over it. */}
+        <Show when={cropShown() && !s().cropAdjust ? s().shotCrop : undefined}>
+          {(shotCrop) => (
+            <CropStage
+              crop={shotCrop()}
+              guide={GUIDES[cropGuideOf(s())].id}
+              left={previewAreaLeft()}
+              film={shown().film}
+              recipe={shown().recipe}
+              filmOnly={s().filmOnly}
+              shot={shotOf(s())}
+              set={(c) => update({ ...s(), shotCrop: c })}
+            />
+          )}
+        </Show>
 
         {/* Interactive touch/mouse zoom, pan & A|B split surface over the photo preview */}
         <Show when={previewGestureEnabled()}>
@@ -2292,7 +2359,7 @@ export function UnifiedEditor(props: {
             </Show>
 
             {/* 1b. [a shot opened from playback] CROP */}
-            <Show when={s().mode === 'raw' && s().frame}>
+            <Show when={s().mode === 'raw' && s().shotCrop}>
               <section
                 ref={(el) => (sectionRefs.crop = el)}
                 class="pt-[4px] pb-[4px]"
@@ -3046,11 +3113,30 @@ export function UnifiedEditor(props: {
 
         {props.over}
 
+        {/* POSITION and SIZE: the whole screen is the frame and its crop. */}
+        <Show when={s().cropAdjust ? s().shotCrop : undefined}>
+          {(shotCrop) => (
+            <div class="absolute inset-0 bg-black">
+              <CropStage
+                crop={shotCrop()}
+                guide={GUIDES[cropGuideOf(s())].id}
+                left={0}
+                film={shown().film}
+                recipe={shown().recipe}
+                filmOnly={s().filmOnly}
+                shot={shotOf(s())}
+                set={(c) => update({ ...s(), shotCrop: c })}
+              />
+            </div>
+          )}
+        </Show>
+
         {/* The caption over the picture: the focused row's name, and its value where the row
           shows artwork instead of words */}
         <Show
           when={
             !props.panelHidden &&
+            !s().cropAdjust &&
             !s().compare &&
             !s().wbShift.open &&
             !s().fullCurve &&
