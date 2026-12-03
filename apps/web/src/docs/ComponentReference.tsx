@@ -13,7 +13,7 @@ for (const component of focalComponents) {
     typePages.set(declaration.name, componentHref(component) + '#' + declaration.name);
   }
 }
-const typeHref = (name: string) => typePages.get(name);
+export const sdkTypeHref = (name: string) => typePages.get(name);
 
 function Members(props: { declaration: FocalApiDeclaration }) {
   return (
@@ -25,11 +25,11 @@ function Members(props: { declaration: FocalApiDeclaration }) {
               <dt>
                 <code>{member.name}</code>
                 <Show when={member.type}>
-                  <span class="sdk-member-type">{highlightC(member.type, typeHref)}</span>
+                  <span class="sdk-member-type">{highlightC(member.type, sdkTypeHref)}</span>
                 </Show>
               </dt>
               <dd>
-                <Markdown typeHref={typeHref} text={member.comment} inline />
+                <Markdown typeHref={sdkTypeHref} text={member.comment} inline />
               </dd>
             </div>
           )}
@@ -66,7 +66,7 @@ export function ComponentReference(props: {
       </Show>
       <Show when={props.component.summary}>
         <div class="sdk-summary">
-          <Markdown typeHref={typeHref} text={props.component.summary} />
+          <Markdown typeHref={sdkTypeHref} text={props.component.summary} />
         </div>
       </Show>
       <Show when={props.component.previews.length}>
@@ -84,17 +84,17 @@ export function ComponentReference(props: {
                 class="sdk-declaration"
                 id={
                   !isType(declaration) &&
-                  typeHref(declaration.name) === path() + '#' + declaration.name
+                  sdkTypeHref(declaration.name) === path() + '#' + declaration.name
                     ? declaration.name + '-' + declaration.kind
                     : declaration.name
                 }
               >
                 <h2>{declaration.name}</h2>
                 <pre>
-                  <code>{highlightC(declaration.signature, typeHref)}</code>
+                  <code>{highlightC(declaration.signature, sdkTypeHref)}</code>
                 </pre>
                 <Show when={declaration.comment}>
-                  <Markdown typeHref={typeHref} text={declaration.comment} />
+                  <Markdown typeHref={sdkTypeHref} text={declaration.comment} />
                 </Show>
                 <Show when={declaration.kind !== 'struct' || !declaration.signature.includes('{')}>
                   <Members declaration={declaration} />

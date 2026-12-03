@@ -6,7 +6,7 @@ import FocalUIPreview, { FocalPreviewFrame } from './FocalUIPreview';
 import { FluidKitIssueReport } from './FluidKitIssueReport';
 import { FluidKitPlaygroundActions } from './FluidKitPlaygroundActions';
 import { Markdown } from './Markdown';
-import { ComponentReference } from './ComponentReference';
+import { ComponentReference, sdkTypeHref } from './ComponentReference';
 import { sdkDirectory, sdkHome } from './sdk-directory';
 import { componentHref } from './sdk-routes';
 import { focalComponents } from './sdk-data';
@@ -101,7 +101,7 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
       <header class="sdk-component-header">
         <h1>{props.page.title}</h1>
       </header>
-      <Show when={props.page.intro}>{(intro) => <Markdown text={intro()} />}</Show>
+      <Markdown text={props.page.intro} typeHref={sdkTypeHref} />
       <nav class="fluid-kit-jumps" aria-label="On this page">
         <For each={sections()}>
           {(section) => (
@@ -113,7 +113,7 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
         {(section) => (
           <section class="fluid-kit-section" id={section.id}>
             <h2>{section.title}</h2>
-            <Show when={section.content}>{(content) => <Markdown text={content()} />}</Show>
+            <Show when={section.content}>{(content) => <Markdown text={content()} typeHref={sdkTypeHref} />}</Show>
             <For each={section.examples}>
               {(example) => {
                 const preview = previewFor(example.component, example.preview);

@@ -160,6 +160,10 @@ try {
             (links) => links.map((link) => new URL(link.getAttribute('href')!, location.href).hash.slice(1)),
           ), ids);
         }
+        if (route === '/docs/fluid-kit/core/' && sdk) {
+          const motion = page.locator('#spring pre code a').filter({ hasText: /^Focal_FluidMotion$/ });
+          assert.equal(await motion.first().getAttribute('href'), typeTargets.get('Focal_FluidMotion'));
+        }
         if (route === '/docs/fluid-kit/blur/' && sdk) {
           const groups = page.locator('#groups');
           for (const [title, component, preview, upstream] of [
