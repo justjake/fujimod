@@ -1047,6 +1047,31 @@ impl Devices {
         self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
+    pub fn motion_compare(
+        &mut self,
+        wiring: &crate::definition::MotionCompare,
+    ) -> Result<(), String> {
+        let model = fujimod_emulator_xp4_io::motion_compare::MotionCompare::new(
+            wiring.base,
+            wiring.memory_types,
+            wiring.irq,
+            wiring.run_ticks,
+        )?;
+        let windows = model.windows();
+        if windows
+            .iter()
+            .any(|&(lo, hi)| self.windows.iter().any(|&(a, b, _)| lo < b && a < hi))
+        {
+            return Err("Overlapping motion comparison window".into());
+        }
+        let id = self.models.len();
+        self.windows
+            .extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
+        self.models.push(Some(Box::new(model)));
+        // The running job's completion tick in its own state.
+        self.deadline_inputs.insert(id, Vec::new());
+        Ok(())
+    }
     pub fn mali_v61(
         &mut self,
         options: fujimod_emulator_xp4_video::mali_v61::Options,
