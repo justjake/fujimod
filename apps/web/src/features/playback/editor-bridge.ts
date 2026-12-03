@@ -246,20 +246,46 @@ export function filmLookTag(filmId: string, films?: readonly FilmEntry[]): strin
   return filmId.slice(0, 4).toUpperCase();
 }
 
+/** The number in a version label ("2 AST" -> 2); ORIG has none. */
+export function versionNumber(label: string): number | undefined {
+  const m = /^(\d+) /.exec(label);
+  return m ? Number(m[1]) : undefined;
+}
+
+/** The number a new version takes: one above the highest the photo has ever issued. */
+export function nextVersionNumber(
+  versions: readonly { label: string; nextNumber?: number }[],
+): number {
+  let next = versions[0]?.nextNumber ?? 1;
+  for (const v of versions) next = Math.max(next, (versionNumber(v.label) ?? 0) + 1);
+  return next;
+}
+
+/** Label for a new version ("<next number> <film tag>"), or, with `relabelIndex`, that version's
+ *  existing number with the new film tag. */
 export function uniqueLookLabel(
   filmId: string,
   versions: readonly EditVersion[],
   films?: readonly FilmEntry[],
-  excludeIndex = -1,
+  relabelIndex = -1,
 ): string {
-  const base = filmLookTag(filmId, films);
-  const used = new Set(
-    versions.filter((_, idx) => idx > 0 && idx !== excludeIndex).map((v) => v.label.toUpperCase()),
-  );
-  if (!used.has(base)) return base;
-  let n = 2;
-  while (used.has(`${base} ${n}`)) n++;
-  return `${base} ${n}`;
+  const tag = filmLookTag(filmId, films);
+  const kept = relabelIndex > 0 ? versionNumber(versions[relabelIndex]?.label ?? '') : undefined;
+  return `${kept ?? nextVersionNumber(versions)} ${tag}`;
+}
+
+/** Append a new version; ORIG records the issued number so it is never reused after a delete. */
+export function appendNumberedVersion<V extends { label: string; nextNumber?: number }>(
+  versions: readonly V[],
+  created: V,
+): V[] {
+  const issued = versionNumber(created.label) ?? 0;
+  const [orig, ...rest] = versions;
+  return [
+    { ...orig, nextNumber: Math.max(nextVersionNumber(versions), issued + 1) },
+    ...rest,
+    created,
+  ];
 }
 
 export function ensurePhotoVersions(
@@ -277,6 +303,7 @@ export function ensurePhotoVersions(
       recipe: { ...v.recipe },
       filmOnly: v.filmOnly,
       crop: v.crop,
+      nextNumber: v.nextNumber,
     }));
     const activeVersion = Math.max(0, Math.min(versions.length - 1, p.activeVersion ?? 0));
     return { versions, activeVersion };
@@ -393,7 +420,7 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
     next.shotCrop !== prev.shotCrop;
   if (!lookChanged) return next;
 
-  const versions = [...next.versions];
+  let versions = [...next.versions];
   let activeVersion = next.activeVersion ?? 0;
 
   if (activeVersion === 0) {
@@ -408,7 +435,7 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
       filmOnly: next.filmOnly,
       crop: next.shotCrop,
     };
-    versions.push(created);
+    versions = appendNumberedVersion(versions, created);
     activeVersion = versions.length - 1;
   } else {
     const cur = versions[activeVersion];
@@ -486,7 +513,7 @@ export function forkNewVersion(s: UnifiedState): UnifiedState {
     filmOnly: s.filmOnly,
     crop: s.shotCrop,
   };
-  const versions = [...s.versions, created];
+  const versions = appendNumberedVersion(s.versions, created);
   const activeVersion = versions.length - 1;
   const rawFrames = s.rawFrames
     ? s.rawFrames.map((f, i) =>
@@ -519,6 +546,7 @@ export function toPhotoEditVersions(
       recipe: { ...v.recipe },
       filmOnly: v.filmOnly,
       crop: v.crop,
+      nextNumber: v.nextNumber,
       developedUrl: prev?.developedUrl,
       summary: prev?.summary,
     };

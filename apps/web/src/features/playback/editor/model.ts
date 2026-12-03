@@ -1117,6 +1117,8 @@ export interface EditVersion {
   filmOnly: boolean;
   /** Its crop; the whole frame when unset. */
   crop?: Crop;
+  /** On ORIG only: the number the next new version takes; never lowered, so deleted numbers stay retired. */
+  nextNumber?: number;
 }
 
 export interface RawFrame {

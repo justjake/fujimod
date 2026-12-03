@@ -201,23 +201,23 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     expect(host.querySelector('.pb-editor-host')).toBeNull();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
 
-    // Re-open, dial film right (Classic Chrome -> Pro Neg Hi) -> auto-creates film-named look PNH;
-    // + NEW forks PNH 2; D-pad inside LOOKS & RAW switches looks without touch; Q exits with zero nag
+    // Re-open, dial film right (Classic Chrome -> Pro Neg Hi) -> auto-creates numbered look 1 PNH;
+    // + NEW forks 2 PNH; D-pad inside LOOKS & RAW switches looks without touch; Q exits with zero nag
     press('q');
-    press('right'); // dials to Pro Neg Hi -> auto-creates PNH
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('PNH');
+    press('right'); // dials to Pro Neg Hi -> auto-creates 1 PNH
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('1 PNH');
     expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('+ NEW');
-    // Fork a second look from PNH -> PNH 2
+    // Fork a second look from 1 PNH -> 2 PNH
     const newVerBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-ed-verbar button')].find(
       (b) => b.textContent?.includes('+ NEW'),
     );
     expect(newVerBtn).toBeTruthy();
     newVerBtn?.click();
     flush();
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('PNH 2');
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('2 PNH');
 
     // Verify D-pad access to looks inside LOOKS & RAW (FRONT dial jumps to raw -> Look Choice strip)
-    // Navigate up to LOOKS & RAW heading, expand, move to Look strip, step left back to PNH, then right to PNH 2
+    // Navigate up to LOOKS & RAW heading, expand, move to Look strip, step left back to 1 PNH, then right to 2 PNH
     press('up'); // FILM SIMULATION heading
     press('up'); // CUSTOM SETTINGS heading
     press('up'); // CROP heading
@@ -225,20 +225,20 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('ok'); // expand LOOKS & RAW
     press('down'); // focus Look Choice strip
     expect(host.querySelector('.pb-hint [data-h="lr"] span')?.textContent).toBe('Switch variant');
-    press('left'); // switch via D-pad from PNH 2 -> PNH
-    press('right'); // switch back to PNH 2
+    press('left'); // switch via D-pad from 2 PNH -> 1 PNH
+    press('right'); // switch back to 2 PNH
 
     // Q exits immediately without any "UNSAVED EDITS" confirmation modal and creates EDIT · 2 stack (default Add to group mode)
     press('q');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('EDIT · 2');
-    expect(host.querySelector('.pb-screen')?.textContent).toContain('PNH 2');
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('2 PNH');
 
-    // Re-opening Q reloads the full saved looks (ORIG, PNH, PNH 2)
+    // Re-opening Q reloads the full saved looks (ORIG, 1 PNH, 2 PNH)
     press('q');
     expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('ORIG');
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('PNH');
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('PNH 2');
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('1 PNH');
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('2 PNH');
     press('q');
 
     // Step right to the 5-frame otter burst, pick 1 frame -> Q opens with ALL (5) & PICKED (1) batch controls
@@ -252,7 +252,7 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     expect(burstEd?.textContent).toContain('PICKED (1)');
     // Editing auto-creates film-named look and Q exits cleanly without modal
     press('right');
-    expect(burstEd?.textContent).toContain('PNH');
+    expect(burstEd?.textContent).toContain('1 PNH');
     press('q');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
 
@@ -308,7 +308,7 @@ test('Promote to gallery never orphans a standalone photo when forking a 2nd loo
     recipe: { shiftR: 0, shiftB: 0 },
     filmOnly: false,
   };
-  const v1 = { ...v0, id: 'edit-1', label: 'PNH', filmId: 'pro-neg-hi' };
+  const v1 = { ...v0, id: 'edit-1', label: '1 PNH', filmId: 'pro-neg-hi' };
   const promoted1 = engine.applyPhotoVersion(burstFrame, {
     versions: [v0, v1],
     activeVersion: 1,
@@ -323,7 +323,7 @@ test('Promote to gallery never orphans a standalone photo when forking a 2nd loo
   expect(engine.navList().length).toBe(navBefore + 1);
 
   // 2nd look forked from the promoted photo -> upgrades promoted1 into EDIT · 2 stack (still +1 nav item, ZERO orphans, burst untouched!)
-  const v2 = { ...v0, id: 'edit-2', label: 'ACROS', filmId: 'acros' };
+  const v2 = { ...v0, id: 'edit-2', label: '2 ACROS', filmId: 'acros' };
   const promoted2 = engine.applyPhotoVersion(promoted1, {
     versions: [v0, v1, v2],
     activeVersion: 2,
@@ -352,8 +352,8 @@ test('Add to group (ingroup) mode creates EDIT stack on standalone still, append
     recipe: { shiftR: 0, shiftB: 0 },
     filmOnly: false,
   };
-  const v1 = { ...v0, id: 'edit-1', label: 'PNH', filmId: 'pro-neg-hi' };
-  const v2 = { ...v0, id: 'edit-2', label: 'ACROS', filmId: 'acros' };
+  const v1 = { ...v0, id: 'edit-1', label: '1 PNH', filmId: 'pro-neg-hi' };
+  const v2 = { ...v0, id: 'edit-2', label: '2 ACROS', filmId: 'acros' };
 
   // 1) Standalone still -> creates 2-frame EDIT group with latest look picked & set as key
   const standalone = engine.st.photo!;
@@ -466,8 +466,8 @@ test('Erasing an edited copy prunes its look without touching RAW; erasing origi
     recipe: { shiftR: 0, shiftB: 0 },
     filmOnly: false,
   };
-  const v1 = { ...v0, id: 'edit-1', label: 'CC', filmId: 'classic-chrome' };
-  const v2 = { ...v0, id: 'edit-2', label: 'ACROS', filmId: 'acros' };
+  const v1 = { ...v0, id: 'edit-1', label: '1 CC', filmId: 'classic-chrome' };
+  const v2 = { ...v0, id: 'edit-2', label: '2 ACROS', filmId: 'acros' };
 
   const edit1 = engine.applyPhotoVersion(orig, {
     versions: [v0, v1],
@@ -527,7 +527,7 @@ test('Erasing an edited copy prunes its look without touching RAW; erasing origi
   expect(edit2?.jpeg).toBe(true);
   expect(edit2?.raw).toBe(false);
   expect(edit2?.developedUrl).toBe('data:image/jpeg;base64,edit2');
-  expect(edit2?.versionLabel).toBe('ACROS');
+  expect(edit2?.versionLabel).toBe('2 ACROS');
   expect(edit2?.sourcePhotoNo).toBeUndefined();
   expect(edit2?.versions).toBeUndefined();
 
@@ -544,7 +544,7 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
   flush();
 
   try {
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('0/8');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('0/9');
     expect(host.querySelector('.pb-tour-bar')).toBeTruthy();
     // Opening on single photo 100-0378: step 1 highlights ▶ to reach the otter burst
     expect(host.querySelectorAll('.pb-controls button.tour-target').length).toBe(1);
@@ -573,14 +573,14 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     expect(host.querySelector('.pb-controls button[data-k="right"]')?.className).toContain(
       'tour-target',
     );
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('1/8');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('1/9');
 
-    // Clicking AF-L hint opens Compare and advances tour progress to 2/8
+    // Clicking AF-L hint opens Compare and advances tour progress to 2/9
     const aflHint = host.querySelector<HTMLButtonElement>('.pb-hint button[data-h="afl"]');
     aflHint?.click();
     flush();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('COMPARE');
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('2/8');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('2/9');
     expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Side-by-side compare');
 
     // First soft-reject shows one-time contextual toast
@@ -588,7 +588,7 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     eraseBtn?.click();
     flush();
     expect(host.querySelector('.pb-screen .toast')?.textContent).toContain('SOFT-REJECTED');
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('3/8');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('3/9');
     expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Safe soft-rejects');
 
     // Dismissing the tour collapses the bar while keeping header toggle
