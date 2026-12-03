@@ -107,7 +107,7 @@ index 33600c06..a752cbd4 100644
      bool EmitTimedReadCall(A64EmitContext&, IR::Inst*, size_t, bool, int, int) { return false; }
      template<std::size_t bitsize, auto callback>
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp b/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
-index 450b16d0..1e9180dd 100644
+index 450b16d0..14bb14c3 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
 +++ b/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
 @@ -19,6 +19,7 @@
@@ -315,10 +315,11 @@ index 450b16d0..1e9180dd 100644
      if (conf.fastmem_exclusive_access) {
          EmitExclusiveWriteMemoryInline<128, &A64::UserCallbacks::MemoryWriteExclusive128>(ctx, inst);
      } else {
-@@ -407,6 +534,69 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory128(A64EmitContext& ctx, IR::Inst* i
+@@ -407,7 +534,70 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory128(A64EmitContext& ctx, IR::Inst* i
      }
  }
  
+-void A64EmitX64::EmitCheckMemoryAbort(A64EmitContext&, IR::Inst* inst, Xbyak::Label* end) {
 +// After a direct store to a writable page, compare the shared watch revision
 +// with the revision the installed page slots describe. When another core
 +// watched a page since, report the completed store so its watcher sees it.
@@ -382,10 +383,11 @@ index 450b16d0..1e9180dd 100644
 +    code.pop(rax);
 +}
 +
- void A64EmitX64::EmitCheckMemoryAbort(A64EmitContext&, IR::Inst* inst, Xbyak::Label* end) {
++void A64EmitX64::EmitCheckMemoryAbort(A64EmitContext& ctx, IR::Inst* inst, Xbyak::Label* end) {
      if (!conf.check_halt_on_memory_access) {
          return;
-@@ -416,7 +606,10 @@ void A64EmitX64::EmitCheckMemoryAbort(A64EmitContext&, IR::Inst* inst, Xbyak::La
+     }
+@@ -416,12 +606,24 @@ void A64EmitX64::EmitCheckMemoryAbort(A64EmitContext&, IR::Inst* inst, Xbyak::La
  
      const A64::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
  
@@ -397,6 +399,20 @@ index 450b16d0..1e9180dd 100644
      if (end) {
          code.jz(*end, code.T_NEAR);
      } else {
+         code.jz(skip, code.T_NEAR);
+     }
++    if (conf.enable_cycle_counting) {
++        // Ticks are charged at block end: charge the instructions before the
++        // aborting access, which retire, but not the access itself.
++        const A64::LocationDescriptor start{ctx.block.Location()};
++        const u64 prefix = (current_location.PC() - start.PC()) / 4;
++        if (prefix != 0) {
++            code.sub(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], static_cast<u32>(prefix));
++        }
++    }
+     code.mov(rax, current_location.PC());
+     code.mov(qword[r15 + offsetof(A64JitState, pc)], rax);
+     code.ForceReturnFromRunCode();
 diff --git a/src/dynarmic/backend/x64/a64_interface.cpp b/src/dynarmic/backend/x64/a64_interface.cpp
 index 7125a6b0..e2b1f56f 100644
 --- a/src/dynarmic/backend/x64/a64_interface.cpp
