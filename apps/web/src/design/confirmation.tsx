@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js';
 
-import { designLook } from './looks';
+import { designLook, isMenuLook } from './looks';
 import { VALUE } from './materials';
 
 export interface ConfirmationAction {
@@ -20,7 +20,7 @@ export function Confirmation(props: {
   onSelect: (index: number) => void;
   onCancel?: () => void;
 }) {
-  const camera = () => !props.dark && designLook().look === 'fujimod';
+  const camera = () => !props.dark && isMenuLook(designLook().look);
   return (
     <div
       class="absolute inset-0 z-40 flex items-center justify-center"
