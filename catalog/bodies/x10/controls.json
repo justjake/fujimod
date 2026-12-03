@@ -30,6 +30,15 @@
       102
     ]
   },
+  "boot": {
+    "firmware_update": {
+      "hold": [
+        {
+          "id": "disp_back_button"
+        }
+      ]
+    }
+  },
   "controls": {
     "ae_button": {
       "name": "AE (autoexposure) button",
