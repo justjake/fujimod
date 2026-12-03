@@ -31,6 +31,7 @@ pub(crate) fn build(
         storage_strict_backing,
         storage_erased_ranges,
         standalone_dma,
+        xp4_dotlcd,
         storage_dma_routes,
         spi_inputs,
         control_requests,
@@ -145,6 +146,9 @@ pub(crate) fn build(
         }
         None => None,
     };
+    if xp4_dotlcd.is_some() && storage_jedec.is_none() {
+        return Err("Dot-LCD requires the XP4 storage DMA".into());
+    }
     if standalone_dma.is_some() && (storage_jedec.is_some() || xpp_storage.is_some()) {
         return Err("Standalone XP4 DMA cannot be combined with a storage controller".into());
     }
@@ -209,6 +213,7 @@ pub(crate) fn build(
             storage_erased_ranges,
             storage_dma_audio,
             storage_dma_linked,
+            xp4_dotlcd,
         )?;
         Some(devices)
     } else if let Some(storage) = xpp_storage {

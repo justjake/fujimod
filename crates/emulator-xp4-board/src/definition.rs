@@ -99,6 +99,8 @@ pub struct Definition {
     #[serde(default)]
     pub standalone_dma: Option<StandaloneDma>,
     #[serde(default)]
+    pub xp4_dotlcd: Option<fujimod_emulator_xp4_storage::dotlcd::Config>,
+    #[serde(default)]
     pub storage_dma_routes: Vec<u32>,
     #[serde(default)]
     pub spi_inputs: Vec<(u64, bool)>,
