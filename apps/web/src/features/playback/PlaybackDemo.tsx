@@ -655,6 +655,13 @@ export function PlaybackDemo() {
             recipe: { ...initEd.recipe, highlight: Math.max(0, (initEd.recipe.highlight ?? 4) - 2) },
           });
         }
+        if (params.get('raw') === '1') {
+          initEd = {
+            ...initEd,
+            collapsed: { ...initEd.collapsed, raw: false },
+            focus: { kind: 'raw', item: initEd.versioned ? 'version' : 'strip' },
+          };
+        }
         latestEditor = initEd;
         setEditorState(initEd);
         const devIdx = TOUR_STEPS.findIndex((s) => s.id === 'develop');

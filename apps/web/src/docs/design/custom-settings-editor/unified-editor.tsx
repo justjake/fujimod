@@ -299,6 +299,23 @@ function RowIconView(props: { icon: RowIcon; color: string }) {
   );
 }
 
+function LooksRowIcon(props: { color: string }) {
+  return (
+    <svg
+      viewBox="0 0 45 30"
+      class="h-[24px] w-[36px] shrink-0"
+      style={{ color: props.color }}
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path
+        fill-rule="evenodd"
+        d="M3 0H41C42.66 0 44 1.34 44 3V27C44 28.66 42.66 30 41 30H3C1.34 30 0 28.66 0 27V3C0 1.34 1.34 0 3 0ZM6.5 20.5V5C6.5 4.17 7.17 3.5 8 3.5H30C30.83 3.5 31.5 4.17 31.5 5V6.8H9.8V20.5ZM13.6 9H35.9C36.78 9 37.5 9.72 37.5 10.6V24.9C37.5 25.78 36.78 26.5 35.9 26.5H13.6C12.72 26.5 12 25.78 12 24.9V10.6C12 9.72 12.72 9 13.6 9ZM14.6 11.6H34.9V22.2L29.6 17.2L26.8 19.9L22.0 15.3L14.6 22.6ZM17.4 12.9A1.5 1.5 0 1 1 17.4 15.9A1.5 1.5 0 1 1 17.4 12.9Z"
+      />
+    </svg>
+  );
+}
+
 /* ---- Section heading: its rail icon, a small title, a status and the disclosure arrow --- */
 
 function SectionHeading(props: {
@@ -1888,9 +1905,8 @@ export function UnifiedEditor(props: {
                           style={{ width: `${ICON_COL}px` }}
                           onClick={() => update({ ...s(), focus: { kind: 'raw', item: 'version' } })}
                         >
-                          <Wordmark
-                            word="Look"
-                            color={isRawFocused('version') ? '#fff' : 'rgb(255 255 255 / 0.7)'}
+                          <LooksRowIcon
+                            color={isRawFocused('version') ? '#fff' : 'rgb(255 255 255 / 0.72)'}
                           />
                         </div>
                         <Choice
@@ -1899,7 +1915,7 @@ export function UnifiedEditor(props: {
                           width={controlWidth()}
                           height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
                           focused={isRawFocused('version')}
-                          changed={(s().activeVersion ?? 0) > 0}
+                          changed={!flush() && (s().activeVersion ?? 0) > 0}
                           bare={flush()}
                           pick={(idx) => props.onSelectVersion?.(idx)}
                           onFocus={() => update({ ...s(), focus: { kind: 'raw', item: 'version' } })}
