@@ -5,6 +5,9 @@ import { expect, test } from 'vite-plus/test';
 import { PlaybackDemo } from './PlaybackDemo';
 import { PlaybackEngine } from './engine';
 
+/** The engine mounts its first screen once the page has settled. */
+const settled = () => new Promise<void>((done) => queueMicrotask(done));
+
 test('PlaybackEngine keeps fullscreen and library order aligned in BOTTOM and TOP modes', () => {
   const engine = new PlaybackEngine(96);
   expect(engine.M.length).toBe(4);
@@ -80,10 +83,13 @@ test('PlaybackEngine down toggles overlaid histogram on stills, up starts and do
   engine.press('down');
   expect(engine.st.histOverlay).toBe(true);
   expect(engine.currentHints().ud).toBe('▼ Hide hist');
-  expect(engine.initialHtml()).toContain('RGB HISTOGRAM');
+  const screen = document.createElement('div');
+  engine.mount(screen);
+  expect(screen.innerHTML).toContain('RGB HISTOGRAM');
   engine.setOption('histOverlayMode', 'channels');
-  expect(engine.initialHtml()).toContain('Y / R / G / B HISTOGRAM');
-  expect(engine.initialHtml()).toContain('hist-lanes');
+  expect(screen.innerHTML).toContain('Y / R / G / B HISTOGRAM');
+  expect(screen.innerHTML).toContain('hist-lanes');
+  engine.unmount();
   engine.press('down');
   expect(engine.st.histOverlay).toBe(false);
 
@@ -105,11 +111,12 @@ test('PlaybackEngine down toggles overlaid histogram on stills, up starts and do
   expect(engine.currentHints().ud).toBe('▲ Play');
 });
 
-test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and disposes cleanly', () => {
+test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and disposes cleanly', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PlaybackDemo />, host);
   flush();
+  await settled();
 
   try {
     expect(host.querySelector('h1')?.textContent).toBe('Fujimod Playback Demo');
@@ -140,11 +147,12 @@ test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and dispos
   expect(host.childNodes.length).toBe(0);
 });
 
-test('Q launches integrated Custom Settings Editor with real photo, themes, A|B compare, and clean exit', () => {
+test('Q launches integrated Custom Settings Editor with real photo, themes, A|B compare, and clean exit', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PlaybackDemo />, host);
   flush();
+  await settled();
   const press = (k: string) => {
     host.querySelector<HTMLButtonElement>(`.pb-controls button[data-k="${k}"]`)?.click();
     flush();
@@ -550,11 +558,12 @@ test('Erasing an edited copy prunes its look without touching RAW; erasing origi
   expect(editorOpened).toBe(false);
 });
 
-test('Clickable hint bar and guided tour drive controls, pulse buttons, and track progress', () => {
+test('Clickable hint bar and guided tour drive controls, pulse buttons, and track progress', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PlaybackDemo />, host);
   flush();
+  await settled();
 
   try {
     expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('0/9');
@@ -618,11 +627,12 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
   }
 });
 
-test('Guided tour moves on to the next unfinished step after leaving a finished one', () => {
+test('Guided tour moves on to the next unfinished step after leaving a finished one', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <PlaybackDemo />, host);
   flush();
+  await settled();
   const press = (k: string) => {
     host.querySelector<HTMLButtonElement>(`.pb-controls button[data-k="${k}"]`)?.click();
     flush();

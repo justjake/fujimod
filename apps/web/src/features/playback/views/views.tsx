@@ -8,11 +8,13 @@ import { render } from '@solidjs/web';
 import { ActionsView, type ActionsModel } from './actions';
 import { CompareView, type CompareModel } from './compare';
 import { EraseView, type EraseModel } from './erase';
+import { LibView, type LibModel } from './lib';
 import { PickerView, type PickerModel } from './picker';
 import { PurgeView, type PurgeModel } from './purge';
 import { QPageView, type QPageModel } from './qpage';
 import { RejectsView, type RejectsModel } from './rejects';
 import { SlotPickView, type SlotPickModel } from './slotpick';
+import { SingleView, type SingleModel } from './single';
 import { StackView, type StackModel } from './stack';
 import { ZoomView, type ZoomModel } from './zoom';
 
@@ -27,23 +29,10 @@ export type ViewModel =
   | SlotPickModel
   | StackModel
   | ActionsModel
-  | ZoomModel;
+  | ZoomModel
+  | SingleModel
+  | LibModel;
 export type ComponentView = ViewModel['view'];
-
-const COMPONENT_VIEWS: readonly string[] = [
-  'compare',
-  'erase',
-  'picker',
-  'rejects',
-  'purge',
-  'qpage',
-  'slotpick',
-  'stack',
-  'actions',
-  'zoom',
-] satisfies ComponentView[];
-export const isComponentView = (view: string): view is ComponentView =>
-  COMPONENT_VIEWS.includes(view);
 
 const as = <V extends ComponentView>(model: ViewModel, view: V) =>
   model.view === view ? (model as Extract<ViewModel, { view: V }>) : undefined;
@@ -61,6 +50,8 @@ function ViewFor(props: { model: ViewModel }) {
       <Match when={as(props.model, 'stack')}>{(m) => <StackView model={m()} />}</Match>
       <Match when={as(props.model, 'actions')}>{(m) => <ActionsView model={m()} />}</Match>
       <Match when={as(props.model, 'zoom')}>{(m) => <ZoomView model={m()} />}</Match>
+      <Match when={as(props.model, 'single')}>{(m) => <SingleView model={m()} />}</Match>
+      <Match when={as(props.model, 'lib')}>{(m) => <LibView model={m()} />}</Match>
     </Switch>
   );
 }
