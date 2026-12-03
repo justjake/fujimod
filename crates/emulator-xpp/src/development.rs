@@ -123,14 +123,16 @@ fn still_offset(x70: u64) -> Option<u64> {
 }
 
 /// Still YCbCr-unit word of each X70 film-stage word the still development
-/// reads from the unit 0xfffad000: the Q10 chroma pair (0xfffad224/0x228) and
-/// the luma band bounds and bands (0xfffad260..0x274). For a shot they hold
-/// the color unit's +0x504/+0x508 and +0x540..+0x554 words; RAW conversion
-/// programs them without reprogramming the color unit, and ACROS clears the
-/// chroma pair.
+/// reads from the unit 0xfffad000: the Q10 chroma pair (0xfffad224/0x228), the
+/// chroma toning scale, pair and fade (0xfffad248/0x24c/0x25c) and the luma
+/// band bounds and bands (0xfffad260..0x274). For a shot the chroma pair and
+/// bands hold the color unit's +0x504/+0x508 and +0x540..+0x554 words; RAW
+/// conversion programs them without reprogramming the color unit, ACROS
+/// clears the chroma pair and SEPIA clears it and sets the toning (scale
+/// 0x200, pair 0x1f940069: Cb -108, Cr 105).
 fn ycbcr_offset(x70: u64) -> Option<u64> {
     match x70 {
-        0x604 | 0x608 | 0x640..=0x654 => Some(x70 - 0x3e0),
+        0x604 | 0x608 | 0x628 | 0x62c | 0x63c | 0x640..=0x654 => Some(x70 - 0x3e0),
         _ => None,
     }
 }
@@ -2262,6 +2264,8 @@ pub(crate) mod tests {
     fn the_still_ycbcr_unit_holds_the_chroma_pair_and_luma_bands() {
         assert_eq!(ycbcr_offset(0x604), Some(0x224));
         assert_eq!(ycbcr_offset(0x608), Some(0x228));
+        assert_eq!(ycbcr_offset(0x62c), Some(0x24c));
+        assert_eq!(ycbcr_offset(0x63c), Some(0x25c));
         assert_eq!(ycbcr_offset(0x640), Some(0x260));
         assert_eq!(ycbcr_offset(0x654), Some(0x274));
         assert_eq!(ycbcr_offset(0x500), None);
@@ -2288,6 +2292,15 @@ pub(crate) mod tests {
             .unwrap()
             .develop(input);
         assert_eq!(&acros[1..], &[128, 128], "{acros:?}");
+        // SEPIA's toning, as RAW conversion programs it, warms the neutral
+        // still: Cb below and Cr above neutral.
+        ycbcr.insert(0x248, 0x200);
+        ycbcr.insert(0x24c, 0x1f94_0069);
+        ycbcr.insert(0x25c, 0x0010_0010);
+        let sepia = still_film(Some(&stock), Some(&ycbcr), &live)
+            .unwrap()
+            .develop(input);
+        assert!(sepia[1] < 120 && sepia[2] > 136, "{sepia:?}");
         assert!(still_film(Some(&stock), Some(&BTreeMap::new()), &live).is_err());
     }
 
