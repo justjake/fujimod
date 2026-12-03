@@ -10,6 +10,15 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The control bit the firmware's pulse counters set on their channel. GFX100RF 1.14 at the
+/// shooting screen: the four dial channels (1, 2, 5, 6, loaded 0x80000000) and the focus
+/// position channel (8, loaded 0x8000) all read control 0x1000. A channel the board declares as
+/// externally counted holds its loaded word only with this bit set: with control 0 the same
+/// channel is a free 48 MHz down-counter, as in the boot-setup stage's microsecond delay, which
+/// clears channel 1's control, loads 0xffffffff and waits for the count to fall (GFX100RF 1.14
+/// stage 0xff801234..0xff80129c).
+const EXTERNAL_COUNT_CONTROL: u32 = 0x1000;
+
 const HZ: u128 = 48_000_000;
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -119,10 +128,12 @@ impl TimerFastView {
                 return None;
             }
             // Dial detents typed into a running session are added by the device read.
-            if w == 0 && self.external_count >> n & 1 != 0 && crate::live_input::active() {
+            let external =
+                self.external_count >> n & 1 != 0 && g.control & EXTERNAL_COUNT_CONTROL != 0;
+            if w == 0 && external && crate::live_input::active() {
                 return None;
             }
-            if w == 0 && g.count.enabled && self.external_count >> n & 1 == 0 {
+            if w == 0 && g.count.enabled && !external {
                 return Some(g.count.current(Duration::from_nanos(now)));
             }
             return Some(g.words[w]);
@@ -348,7 +359,9 @@ impl Timer {
             .map_or(0, |pins| pins.lock().unwrap().focus_position)
     }
     fn counts_externally(&self, n: usize) -> bool {
-        n < 16 && self.external_count >> n & 1 != 0
+        n < 16
+            && self.external_count >> n & 1 != 0
+            && self.general[n].control & EXTERNAL_COUNT_CONTROL != 0
     }
     pub fn with_focus_capture(
         mut self,
@@ -1112,8 +1125,15 @@ mod tests {
             })
             .collect();
         let mut h = Host::default();
-        // Load general channels 3 (an external count) and 8 (the focus position), run both.
-        for (o, v) in [(0x130, 0x8000u64), (0x180, 0x8000), (0x00, 0x0108_0108)] {
+        // Load general channels 3 (an external count) and 8 (the focus position) as the
+        // firmware's pulse counters do (control 0x1000), run both.
+        for (o, v) in [
+            (0x1c, 0x1000u64),
+            (0x30, 0x1000),
+            (0x130, 0x8000),
+            (0x180, 0x8000),
+            (0x00, 0x0108_0108),
+        ] {
             timer.write(&mut Cx::new(&mut h, 0, 0, 0), base + o, 4, v);
         }
         h.now = Duration::from_millis(1);
@@ -1122,6 +1142,12 @@ mod tests {
         assert_eq!(held, 0x8000);
         assert_eq!(fast[&0x130](now), Some(0x8000));
         assert_eq!(fast[&0x180](now), None);
+        // With its control cleared the same channel is a free 48 MHz down-counter (the boot-setup
+        // stage's delay): the read is the live count, which has left the loaded word.
+        timer.write(&mut Cx::new(&mut h, 0, 0, 0), base + 0x1c, 4, 0x10000);
+        let live = timer.read(&mut Cx::new(&mut h, 0, 0, 0), base + 0x130, 4);
+        assert_ne!(live, 0x8000);
+        assert_eq!(fast[&0x130](now), Some(live as u32));
     }
     #[test]
     fn fast_reads_match_device_read_and_decline_focus_capture() {

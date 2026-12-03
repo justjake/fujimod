@@ -678,6 +678,18 @@ impl RunHost {
             inputs.hdmi_cable(session, true)?;
             *hdmi_connect_at = None;
         }
+        // A card start's configured patches wait until a core has left the boot SRAM for the
+        // firmware image in DRAM: the card's loader has then read and checked the image.
+        if patches.image_pending()
+            && (0..4).any(|core| {
+                session
+                    .board
+                    .read_register(core, fujimod_emulator_cpu::Register::Pc)
+                    .is_ok_and(|pc| pc < 0x8000_0000)
+            })
+        {
+            patches.image_entered();
+        }
         let next_patch = patches.advance(&session.board, now, *start, *ticks_per_second)?;
         if let Some(loaded) = fujimod.as_mut() {
             loaded.attach_if_ready(&mod_loader::BoardMachine(&session.board), now)?;

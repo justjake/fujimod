@@ -102,6 +102,11 @@ fn check_range(ranges: &[Range<u64>], address: u64, length: u64) -> Result<(), S
 #[derive(Default)]
 pub struct Schedule {
     patches: VecDeque<Patch>,
+    /// A configured patch found its site empty: the run began with no firmware image in RAM (a
+    /// ROM or SD card start). Its patches wait until the image runs.
+    image_pending: bool,
+    /// A processor has started to run the firmware image in RAM.
+    image_entered: bool,
 }
 
 impl Schedule {
@@ -109,6 +114,7 @@ impl Schedule {
         match path {
             Some(path) => Ok(Self {
                 patches: load(path, allowed)?.into(),
+                ..Self::default()
             }),
             None => Ok(Self::default()),
         }
@@ -130,6 +136,19 @@ impl Schedule {
             .make_contiguous()
             .sort_by_key(|patch| patch.at_ms);
         Ok(())
+    }
+
+    /// Whether the patches wait for the firmware image to run. A card's loader reads the image
+    /// into RAM and checks it (the SD boot v1 loader computes a CRC over what it read) before it
+    /// branches there, so a patch written when its stock bytes appear would fail that check.
+    pub fn image_pending(&self) -> bool {
+        self.image_pending
+    }
+
+    /// A processor runs the firmware image in RAM: the waiting patches apply at this boundary.
+    pub fn image_entered(&mut self) {
+        self.image_pending = false;
+        self.image_entered = true;
     }
 
     /// Add a RAM overlay, applied at the first boundary of the run (after a snapshot is loaded),
@@ -156,6 +175,13 @@ impl Schedule {
             let at = deadline(patch);
             if now < at {
                 return Ok(Some(at));
+            }
+            if !self.image_entered && patch.site_is_empty(memory)? {
+                self.image_pending = true;
+            }
+            if self.image_pending {
+                // Look again a guest millisecond later.
+                return Ok(Some(now.saturating_add((ticks_per_second / 1000).max(1))));
             }
             patch.apply(memory, now)?;
             self.patches.pop_front();
@@ -299,6 +325,19 @@ impl Patch {
     pub(crate) fn at_ticks(&self, ticks_per_second: u64) -> u64 {
         (u128::from(self.at_ms) * u128::from(ticks_per_second) / 1000).min(u128::from(u64::MAX))
             as u64
+    }
+
+    /// Whether a configured patch's site is all zero while its stock bytes are not: the
+    /// firmware image is not in RAM yet, as at the first boundary of a ROM or SD card start.
+    fn site_is_empty(&self, memory: &dyn Memory) -> Result<bool, String> {
+        if !self.may_be_applied || self.original.iter().all(|byte| *byte == 0) {
+            return Ok(false);
+        }
+        let mut current = vec![0u8; self.original.len()];
+        memory
+            .read(self.address, &mut current)
+            .map_err(|e| format!("patch at {:#x}: {e}", self.address))?;
+        Ok(current.iter().all(|byte| *byte == 0))
     }
 
     pub(crate) fn apply(&self, memory: &dyn Memory, now: u64) -> Result<(), String> {

@@ -1,0 +1,62 @@
+# Firmware entry after the mask ROM loads the SD card startup stage.
+#
+# First record for the GFX100RF 1.14. The entry, stack, slot and stage bound are the X-T5 and
+# X-H2 values: the mask ROM is the same capture on the three bodies (the GFX100RF's dump has the
+# same SHA-256). The power-controller words are those two bodies' scripted answers, not read on
+# a GFX100RF.
+#
+# The firmware record names the boot ROM, so an SD card start of this firmware runs the ROM and
+# takes only the stage windows below from this record. Run that way with the SD boot v1 files
+# (stock stage plus loader in marble_init.bin, RAM image in ffboot.bin) the start reached the
+# shooting screen at about 6.6 guest seconds. The ROM parks cores 1 to 3 itself (wfi at
+# 0xfff02128, then a branch to RAM 0 on the reset stage's SGI), which the reset stage's worker
+# hand-shake on [0x13980] needs; a hand-off without the ROM has no such cores and is not offered.
+pc = 0xff800000
+sp = 0xff83c000
+slot = 0xff9b0000
+stage_max_bytes = 0x3c000
+
+[power_controller_registers]
+"0" = 0x8202
+"10" = 0x0002
+
+# Memory-controller status. The stock setup in the stage file writes 0xfaf07680 = 0x97100005
+# (0xff800c9c..0xff800cac) and polls 0xfaf07780 until it reads non-zero (0xff800cb8..0xff800cc0),
+# then takes the low byte of 0xfaf07784 as a result code (0xff800cc4). It never writes 0x780, so
+# the shared fragment's answer-after-a-write stub reads 0 for ever: a run stayed in that poll for
+# 1.7 guest seconds. The constant is the X-T5 record's scripted answer, not a model. Channel 0 is
+# read from the stage; channels 1 to 3 get the same answer by symmetry, as on the X-T5.
+#
+# The result code is not a status on this stage: 0xff800ce0..0xff800cf8 accepts only 0xff and 0x13
+# (nothing more to load) or 1 and 5 (a second table, 0xff800a58, through 0xff817804), and any other
+# value, 0 included, returns -0xff, which the caller answers with the endless loop at 0xff800228
+# (seen with the shared fragment's 0). The accepted values read like LPDDR4 mode register 5
+# manufacturer codes (a guess: 0x01 Samsung, 0x05 Nanya, 0x13 CXMT, 0xff Micron) and the stage
+# keeps the byte at 0xfa209164. Which one a GFX100RF answers is not measured; 0xff is scripted.
+[[device]]
+base = 0xfaf07000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }, { offset = 0x784, mode = "constant", value = 0xff }]
+
+[[device]]
+base = 0xfaf17000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]
+
+[[device]]
+base = 0xfaf27000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]
+
+[[device]]
+base = 0xfaf37000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]

@@ -255,5 +255,12 @@
         ]
       }
     }
+  },
+  "boot_rom": {
+    "content": {
+      "size": 65536,
+      "sha256": "41d68e8cf37b5fb6ba14238fe678eb106cf7c471075ec8e71e8d838afab859eb"
+    },
+    "address": 4293918720
   }
 }

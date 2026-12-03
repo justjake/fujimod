@@ -149,6 +149,12 @@ impl Handoff {
                 ))
                 .map_err(|error| format!("card-handoff.toml: {error}")),
             ),
+            "gfx100rf-114" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/gfx100rf/1.14/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
             _ => None,
         }
     }
