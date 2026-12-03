@@ -45,6 +45,43 @@ fn run(cpu: &Core, budget: usize) -> Result<Exit, ExecutionError> {
 }
 
 #[test]
+fn explicit_poll_option_is_per_instance_and_controls_a64_loop_proofs() {
+    let make = || {
+        let cpu = cpu();
+        // SUBS x1,x1,#1; B.NE back. Both modes retire the same 1000 entries.
+        code(&cpu, &[0xf1000421, 0x54ffffe1]);
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.set_loop_mode(loops::LoopMode::Accelerate).unwrap();
+        cpu
+    };
+    let ordinary = make();
+    let accelerated = make();
+    ordinary.set_poll_loops(false).unwrap();
+    let execute = |cpu: &Core| {
+        cpu.write_register(Register::X(1), &10000u64.to_le_bytes())
+            .unwrap();
+        cpu.set_loop_window(true).unwrap();
+        run(cpu, 1000).unwrap();
+        assert_eq!(cpu.instruction_progress(), Some(1000));
+        [Register::Pc, Register::X(1), Register::Pstate].map(|r| value(cpu, r))
+    };
+    assert_eq!(execute(&ordinary), execute(&accelerated));
+    assert_eq!(ordinary.execution.proofs.accelerated_instructions.get(), 0);
+    assert!(accelerated.execution.proofs.accelerated_instructions.get() > 0);
+    ordinary.set_poll_loops(true).unwrap();
+    assert_eq!(execute(&ordinary), execute(&accelerated));
+    assert!(ordinary.execution.proofs.accelerated_instructions.get() > 0);
+    let before = accelerated.execution.proofs.accelerated_instructions.get();
+    accelerated.set_poll_loops(false).unwrap();
+    assert_eq!(execute(&ordinary), execute(&accelerated));
+    assert_eq!(
+        accelerated.execution.proofs.accelerated_instructions.get(),
+        before
+    );
+}
+
+#[test]
 fn modeled_register_instructions_preserve_every_exact_boundary() {
     let mrs = |encoding: u32, rt| 0xd5200000 | encoding << 5 | rt;
     let msr = |encoding: u32, rt| 0xd5000000 | encoding << 5 | rt;

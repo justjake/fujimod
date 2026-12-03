@@ -597,6 +597,13 @@ impl Core {
     }
 }
 impl Cpu for Core {
+    fn set_poll_loops(&self, enabled: bool) -> Result<(), String> {
+        if self.running.get() {
+            return Err("poll-loop configuration requires a stopped processor".into());
+        }
+        self.rpc(Op::PollLoops(enabled))?;
+        Ok(())
+    }
     fn configure_aarch64_model(&self, config: arm64::cortex_a53::Config) -> Result<(), String> {
         if self.running.get() || self.execution_policy.get() != ExecutionPolicy::Exact {
             return Err("AArch64 model configuration requires a stopped Exact processor".into());
