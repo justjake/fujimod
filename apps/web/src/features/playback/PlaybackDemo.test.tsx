@@ -336,6 +336,111 @@ test('Promote to gallery never orphans a standalone photo when forking a 2nd loo
   expect(engine.navList().length).toBe(navBefore + 1);
 });
 
+test('Add to group (ingroup) mode creates EDIT stack on standalone still, appends inside burst, and supports GO TO ORIGINAL', () => {
+  const engine = new PlaybackEngine(96);
+  engine.setOption('groupEditMode', 'ingroup');
+  const v0 = {
+    id: 'as-shot',
+    label: 'ORIG',
+    filmId: 'classic-chrome',
+    film: {} as never,
+    recipeName: 'KODACHROME 64',
+    slot: 'C3',
+    recipe: { shiftR: 0, shiftB: 0 },
+    filmOnly: false,
+  };
+  const v1 = { ...v0, id: 'edit-1', label: 'PNH', filmId: 'pro-neg-hi' };
+  const v2 = { ...v0, id: 'edit-2', label: 'ACROS', filmId: 'acros' };
+
+  // 1) Standalone still -> creates 2-frame EDIT group with latest look picked & set as key
+  const standalone = engine.st.photo!;
+  expect(standalone.group).toBeNull();
+  const navBeforeStandalone = engine.navList().length;
+  const sEdit1 = engine.applyPhotoVersion(standalone, {
+    versions: [v0, v1],
+    activeVersion: 1,
+    recipeName: 'Kodachrome 64',
+    film: 'CLASSIC CHROME',
+    slot: 'C3',
+    summary: {},
+  });
+  expect(sEdit1?.group?.kind).toBe('edit');
+  expect(sEdit1?.group?.frames.length).toBe(2);
+  expect(sEdit1?.picked).toBe(true);
+  expect(sEdit1?.group?.key).toBe(sEdit1);
+  expect(engine.navList().length).toBe(navBeforeStandalone);
+
+  // Fork 2nd look on that EDIT group -> 3 frames, latest look becomes key
+  const sEdit2 = engine.applyPhotoVersion(sEdit1, {
+    versions: [v0, v1, v2],
+    activeVersion: 2,
+    recipeName: 'Tri-X 400',
+    film: 'ACROS',
+    slot: 'C1',
+    summary: {},
+  });
+  expect(sEdit2?.group).toBe(sEdit1?.group);
+  expect(sEdit2?.group?.frames.length).toBe(3);
+  expect(sEdit2?.group?.key).toBe(sEdit2);
+
+  // 2) Already-grouped burst -> adds edited version directly into that same burst (N -> N+1 -> N+2)
+  engine.press('right');
+  const burst = engine.st.photo?.group;
+  expect(burst?.kind).toBe('burst');
+  const burstFrame = engine.st.photo!;
+  const burstCountBefore = burst!.frames.length;
+  const navBeforeBurst = engine.navList().length;
+
+  const bEdit1 = engine.applyPhotoVersion(burstFrame, {
+    versions: [v0, v1],
+    activeVersion: 1,
+    recipeName: 'Kodachrome 64',
+    film: 'CLASSIC CHROME',
+    slot: 'C3',
+    summary: {},
+  });
+  expect(bEdit1?.group).toBe(burst);
+  expect(burst!.frames.length).toBe(burstCountBefore + 1);
+  expect(bEdit1?.picked).toBe(true);
+  expect(burst!.key).toBe(bEdit1);
+  expect(engine.navList().length).toBe(navBeforeBurst);
+
+  // Fork 2nd look -> adds into same burst (N+2); re-editing same look updates in place (stays N+2)
+  const bEdit2 = engine.applyPhotoVersion(bEdit1, {
+    versions: [v0, v1, v2],
+    activeVersion: 2,
+    recipeName: 'Tri-X 400',
+    film: 'ACROS',
+    slot: 'C1',
+    summary: {},
+  });
+  expect(bEdit2?.group).toBe(burst);
+  expect(burst!.frames.length).toBe(burstCountBefore + 2);
+  expect(burst!.key).toBe(bEdit2);
+
+  engine.applyPhotoVersion(bEdit2, {
+    versions: [v0, v1, v2],
+    activeVersion: 2,
+    recipeName: 'Tri-X 400',
+    film: 'ACROS',
+    slot: 'C1',
+    summary: {},
+  });
+  expect(burst!.frames.length).toBe(burstCountBefore + 2);
+
+  // 3) Opening MENU/OK on the edited burst cover exposes GO TO ORIGINAL and jumps straight to burstFrame
+  engine.press('ok');
+  expect(engine.st.view).toBe('actions');
+  // Navigate down to GO TO ORIGINAL (RATING=0, PROTECT=1, RAW CONVERSION=2, GO TO ORIGINAL=3)
+  engine.press('down');
+  engine.press('down');
+  engine.press('down');
+  engine.press('ok');
+  expect(engine.st.view).toBe('single');
+  expect(engine.st.photo).toBe(burstFrame);
+  expect(engine.st.inGroup).toBe(burst);
+});
+
 test('Clickable hint bar and guided tour drive controls, pulse buttons, and track progress', () => {
   const host = document.createElement('div');
   document.body.append(host);

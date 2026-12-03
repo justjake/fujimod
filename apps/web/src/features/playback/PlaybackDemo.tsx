@@ -106,8 +106,9 @@ const HIST_OVERLAY_OPTIONS: readonly { readonly v: HistOverlayMode; readonly lab
 ];
 
 const GROUP_EDIT_OPTIONS: readonly { readonly v: GroupEditMode; readonly label: string }[] = [
-  { v: 'inplace', label: 'In-place (versions in editor)' },
+  { v: 'inplace', label: 'In-place' },
   { v: 'promote', label: 'Promote to gallery' },
+  { v: 'ingroup', label: 'Add to group' },
 ];
 
 const SIZE_OPTIONS: readonly { readonly v: ScreenSizeMode; readonly label: string }[] = [
@@ -618,8 +619,9 @@ export function PlaybackDemo() {
       if (params.get('histmode') === 'channels') {
         engine.OPT.histOverlayMode = 'channels';
       }
-      if (params.get('editmode') === 'promote') {
-        engine.OPT.groupEditMode = 'promote';
+      const qEditMode = params.get('editmode');
+      if (qEditMode === 'promote' || qEditMode === 'ingroup' || qEditMode === 'inplace') {
+        engine.OPT.groupEditMode = qEditMode;
       }
       const qEditor = params.get('editor');
       if (qEditor === '1' || qEditor === 'raw' || qEditor === 'live') {
