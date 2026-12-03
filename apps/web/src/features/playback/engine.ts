@@ -1,5 +1,12 @@
 import { histChannelsSvg, histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
 import {
+  isComponentView,
+  mountView,
+  type ComponentView,
+  type EraseModel,
+  type ViewModel,
+} from './views/views';
+import {
   buildSampleCard,
   dateOf,
   dayLabel,
@@ -193,6 +200,8 @@ export class PlaybackEngine {
 
   private screenEl: HTMLDivElement | null = null;
   private viewEl: HTMLDivElement | null = null;
+  /** Each mounted screen component's unmount, by its view. */
+  private mounted = new Map<HTMLElement, () => void>();
   private toastEl: HTMLDivElement | null = null;
   private onChange: ((snap: UiSnapshot) => void) | null = null;
   private onOpenEditor: ((req: OpenEditorRequest) => void) | null = null;
@@ -305,7 +314,8 @@ export class PlaybackEngine {
 
   /** Render initial view HTML string (usable during SSR before mount). */
   initialHtml(): string {
-    return this.renderViewHtml(this.st.view);
+    const view = this.st.view;
+    return isComponentView(view) ? '' : this.renderViewHtml(view);
   }
 
   snapshot(): UiSnapshot {
@@ -605,6 +615,8 @@ export class PlaybackEngine {
     this.cleanups = [];
     this.ptrs.clear();
     this.G = null;
+    this.mounted.forEach((unmount) => unmount());
+    this.mounted.clear();
     this.screenEl = null;
     this.viewEl = null;
     this.toastEl = null;
@@ -2350,7 +2362,15 @@ export class PlaybackEngine {
 
   /* ---------- view renderers ---------- */
 
-  private renderViewHtml(view: ViewName): string {
+  /** The model of a screen drawn by a component. */
+  private viewModel(view: ComponentView): ViewModel {
+    switch (view) {
+      case 'erase':
+        return this.eraseModel();
+    }
+  }
+
+  private renderViewHtml(view: Exclude<ViewName, ComponentView>): string {
     switch (view) {
       case 'single':
         return this.renderSingle();
@@ -2370,8 +2390,6 @@ export class PlaybackEngine {
         return this.renderQPage();
       case 'slotpick':
         return this.renderSlotPick();
-      case 'erase':
-        return this.renderErase();
       case 'purge':
         return this.renderPurge();
       case 'rejects':
@@ -3343,12 +3361,12 @@ export class PlaybackEngine {
       </div>`;
   }
 
-  private renderErase(): string {
+  private eraseModel(): EraseModel {
     const e = this.st.er;
     const p = e.p;
-    const rs = this.eraseRows(e);
-    e.cur = Math.min(e.cur, rs.length - 1);
-    const bg =
+    const rows = this.eraseRows(e);
+    e.cur = Math.min(e.cur, rows.length - 1);
+    const behind =
       e.from === 'lib'
         ? this.libBg()
         : e.from === 'stack'
@@ -3359,13 +3377,7 @@ export class PlaybackEngine {
       : e.g
         ? `${e.g.label} · ${this.gFrames(e.g).length} FRAMES`
         : '';
-    const top = Math.max(18, 228 - (48 + rs.length * 57 + 44) / 2);
-    return `${bg}<div class="abs shade" data-t="out" style="inset:0;background:rgba(0,0,0,.55)"></div>
-      <div class="abs panel popup" style="left:96px;top:${top}px;width:528px;background:#1b1b1b;border:1px solid #3a3a3a;border-radius:6px;overflow:hidden">
-        <div class="title" style="position:relative"><div class="t">ERASE</div><span style="font-size:18px;color:#a0a0a0">${info}</span></div>
-        ${this.rowsHtml(rs, e.cur, 23)}
-        <div style="height:44px;display:flex;align-items:center;gap:22px;padding:0 20px;font-size:18px;color:#ccc"><div><span class="k">OK</span>CONFIRM</div><div style="margin-left:auto"><span class="k">BACK</span>CANCEL</div></div></div>
-      <div class="abs ov ov-sm" style="left:40px;top:444px;width:640px;font-size:17px;color:#e4e4e4;text-align:center">Short ERASE marks a reject · ERASE REJECTS deletes them.</div>`;
+    return { view: 'erase', behind, info, rows, cur: e.cur, slide: this.rowBarAnim };
   }
 
   private renderPurge(): string {
@@ -4793,10 +4805,17 @@ export class PlaybackEngine {
     return '';
   }
 
+  /** Removes a screen's view, unmounting its component if it has one. */
+  private retire(el: HTMLElement): void {
+    this.mounted.get(el)?.();
+    this.mounted.delete(el);
+    el.remove();
+  }
+
   private dropOld(): void {
     this.oldTimers.forEach((t) => clearTimeout(t));
     this.oldTimers = [];
-    this.olds.forEach((o) => o.remove());
+    this.olds.forEach((o) => this.retire(o));
     this.olds = [];
   }
 
@@ -4818,7 +4837,9 @@ export class PlaybackEngine {
     const isOut = Boolean(anim && anim.startsWith('o-'));
     const nv = document.createElement('div');
     nv.className = `view${anim && !isOut ? ` ${anim}` : ''}`;
-    nv.innerHTML = this.renderViewHtml(this.st.view);
+    const view = this.st.view;
+    if (isComponentView(view)) this.mounted.set(nv, mountView(nv, this.viewModel(view)));
+    else nv.innerHTML = this.renderViewHtml(view);
     this.dropOld();
     if (isOut) {
       const o = this.viewEl;
@@ -4828,7 +4849,7 @@ export class PlaybackEngine {
       this.oldTimers.push(
         setTimeout(() => {
           this.olds = this.olds.filter((x) => x !== o);
-          o.remove();
+          this.retire(o);
         }, 190),
       );
     } else if (anim) {
@@ -4839,11 +4860,12 @@ export class PlaybackEngine {
       this.oldTimers.push(
         setTimeout(() => {
           this.olds = this.olds.filter((x) => x !== o);
-          o.remove();
+          this.retire(o);
         }, 220),
       );
     } else {
       screen.replaceChild(nv, this.viewEl);
+      this.retire(this.viewEl);
     }
     this.viewEl = nv;
 
