@@ -75,7 +75,11 @@
       "default_function": "Lock focus and exposure by default; its role can be assigned through FUNCTION (Fn) SETTING.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "AEAF_LOCK"
+        }
       }
     },
     "battery_chamber_cover_latch": {
@@ -114,7 +118,11 @@
       "default_function": "Control display information or go back; press for Bluetooth settings in shooting mode, or hold DISP/BACK during playback to open Bluetooth settings.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
       }
     },
     "drive_delete_button": {
@@ -127,7 +135,11 @@
       "default_function": "Display the drive-mode menu during shooting; delete pictures during playback.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DRIVE"
+        }
       }
     },
     "film_simulation_dial": {
@@ -264,10 +276,22 @@
       "behavior": {
         "kind": "pad",
         "directions": {
-          "up": null,
-          "down": null,
-          "left": null,
-          "right": null
+          "up": {
+            "kind": "debug_key",
+            "name": "8DIR_U"
+          },
+          "down": {
+            "kind": "debug_key",
+            "name": "8DIR_D"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "8DIR_L"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "8DIR_R"
+          }
         }
       }
     },
@@ -310,7 +334,11 @@
       "default_function": "Display menus and select or confirm the highlighted item.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "EXE_M"
+        }
       }
     },
     "mode_dial": {
@@ -440,7 +468,11 @@
       "default_function": "Start playback to view pictures.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_PLAY"
+        }
       }
     },
     "power_switch": {
@@ -484,7 +516,11 @@
       "default_function": "Display the quick menu by default; its role can be assigned through FUNCTION (Fn) SETTING.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_Q"
+        }
       }
     },
     "rear_command_dial": {
@@ -532,5 +568,110 @@
         "kind": "touch"
       }
     }
-  }
+  },
+  "ladders": [
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 1
+      },
+      "levels": 4096,
+      "basis": "The firmware caches ADC channel 1 at 0x227b440 + 2 * channel (the refresh loop at 0x1517940 stores one 12-bit sample per channel, and an emulator run shows channel 0 holding the run's battery sample) and reads it as a 12-bit value. No released level is established here: it is the run's ADC sample for this channel.",
+      "rungs": [
+        {
+          "control_id": "drive_delete_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "Band 2618..3066, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x3853 low, 0x3851 high); callback 0x1516b5c accepts this band for the DRIVE key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        },
+        {
+          "control_id": "playback_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Band 3067..3750, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x3857 low, 0x3855 high); callback 0x1516b5c accepts this band for the K_PLAY key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 2
+      },
+      "levels": 4096,
+      "basis": "The firmware caches ADC channel 2 at 0x227b440 + 2 * channel (the refresh loop at 0x1517940 stores one 12-bit sample per channel, and an emulator run shows channel 0 holding the run's battery sample) and reads it as a 12-bit value. No released level is established here: it is the run's ADC sample for this channel.",
+      "rungs": [
+        {
+          "control_id": "menu_ok_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "Band 2618..3066, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x38bf low, 0x38bd high); callback 0x1516a48 accepts this band for the EXE_M key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        },
+        {
+          "control_id": "disp_back_bluetooth_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Band 3067..3750, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x38c3 low, 0x38c1 high); callback 0x1516a48 accepts this band for the DISP_B key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 3
+      },
+      "levels": 4096,
+      "basis": "The firmware caches ADC channel 3 at 0x227b440 + 2 * channel (the refresh loop at 0x1517940 stores one 12-bit sample per channel, and an emulator run shows channel 0 holding the run's battery sample) and reads it as a 12-bit value. No released level is established here: it is the run's ADC sample for this channel.",
+      "rungs": [
+        {
+          "control_id": "ael_afl_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Band 3067..3750, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x389b low, 0x3899 high); callback 0x1516c3c accepts this band for the AEAF_LOCK key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 14
+      },
+      "levels": 4096,
+      "basis": "The firmware caches ADC channel 14 at 0x227b440 + 2 * channel (the refresh loop at 0x1517940 stores one 12-bit sample per channel, and an emulator run shows channel 0 holding the run's battery sample) and reads it as a 12-bit value. No released level is established here: it is the run's ADC sample for this channel.",
+      "rungs": [
+        {
+          "control_id": "focus_stick.down",
+          "band_low": 1443,
+          "band_high": 1766,
+          "sample": 1604,
+          "basis": "Band 1443..1766, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x387f low, 0x387d high); scanner rows of table 0x1e25040 (kind 1, source 14) for 8DIR_D. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.left",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "Band 2102..2325, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x387b low, 0x3879 high); scanner rows of table 0x1e25040 (kind 1, source 14) for 8DIR_L. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.right",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "Band 2618..3066, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x3873 low, 0x3871 high); scanner rows of table 0x1e25040 (kind 1, source 14) for 8DIR_R. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.up",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Band 3067..3750, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x386b low, 0x3869 high); scanner rows of table 0x1e25040 (kind 1, source 14) for 8DIR_U. The sample is the band midpoint."
+        }
+      ]
+    }
+  ]
 }

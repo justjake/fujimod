@@ -2549,7 +2549,8 @@
       "event": 44,
       "debug_key": "K_Q",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "quick_menu_button"
       },
       "scanner": {
         "index": 45,
@@ -2587,7 +2588,8 @@
       "event": 18,
       "debug_key": "DRIVE",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_delete_button"
       },
       "scanner": {
         "index": 47,
@@ -2606,7 +2608,8 @@
       "event": 10,
       "debug_key": "K_PLAY",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "playback_button"
       },
       "scanner": {
         "index": 48,
@@ -2625,7 +2628,8 @@
       "event": 8231,
       "debug_key": "AEAF_LOCK",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "ael_afl_button"
       },
       "scanner": {
         "index": 49,
@@ -2663,7 +2667,8 @@
       "event": 64,
       "debug_key": "8DIR_D",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.down"
       },
       "scanner": {
         "index": 51,
@@ -2682,7 +2687,8 @@
       "event": 66,
       "debug_key": "8DIR_L",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.left"
       },
       "scanner": {
         "index": 52,
@@ -2720,7 +2726,8 @@
       "event": 62,
       "debug_key": "8DIR_R",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.right"
       },
       "scanner": {
         "index": 54,
@@ -2758,7 +2765,8 @@
       "event": 60,
       "debug_key": "8DIR_U",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.up"
       },
       "scanner": {
         "index": 56,
@@ -2815,7 +2823,8 @@
       "event": 1,
       "debug_key": "EXE_M",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "menu_ok_button"
       },
       "scanner": {
         "index": 59,
@@ -2834,7 +2843,8 @@
       "event": 9,
       "debug_key": "DISP_B",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "disp_back_bluetooth_button"
       },
       "scanner": {
         "index": 60,
