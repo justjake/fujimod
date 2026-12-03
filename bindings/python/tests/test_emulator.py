@@ -216,9 +216,11 @@ def test_board_from_inputs_validates_configuration_and_paths_first() -> None:
 
 
 @pytest.mark.parametrize("cpu_backend", [None, "unicorn", "dynarmic"])
-def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
+@pytest.mark.parametrize("execution_policy", [None, "interactive"])
+def test_board_from_inputs_forwards_catalog_boot_options(
     monkeypatch: pytest.MonkeyPatch,
     cpu_backend: Literal["unicorn", "dynarmic"] | None,
+    execution_policy: ExecutionPolicy | None,
 ) -> None:
     calls: list[dict[str, object]] = []
 
@@ -242,6 +244,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
         boot_rom="boot.rom",
         flash_seeds=((0x4000, "seed.dat"),),
         cpu_backend=cpu_backend,
+        execution_policy=execution_policy,
     )
     assert calls == [
         {
@@ -266,6 +269,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
             "flash_seeds": [(0x4000, "seed.dat")],
             "engine": None,
             "cpu_backend": cpu_backend,
+            "execution_policy": execution_policy,
             "manifest": None,
             "application_plan": None,
             "discovery": False,
@@ -274,6 +278,24 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
         }
     ]
     board.close()
+
+
+def test_native_from_inputs_rejects_unknown_policy_before_opening() -> None:
+    with pytest.raises(native.NativeError, match="unknown CPU execution policy"):
+        native.Board.from_inputs(
+            configuration_id="xt5-431",
+            update="missing-update.dat",
+            execution_policy="fast",
+        )
+
+
+def test_board_from_inputs_rejects_execution_policy_on_non_xp5() -> None:
+    with pytest.raises(native.NativeError, match="execution_policy requires an XP5"):
+        Board.from_inputs(
+            configuration_id="x70-110-rec",
+            update="missing-update.dat",
+            execution_policy="interactive",
+        )
 
 
 def test_board_from_inputs_rejects_duplicate_overlays_before_native() -> None:

@@ -83,6 +83,7 @@ class emulator:
             flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = ...,
             engine: str | None = None,
             cpu_backend: str | None = None,
+            execution_policy: str | None = None,
             manifest: str | PathLike[str] | None = None,
             application_plan: str | PathLike[str] | None = None,
             discovery: bool = False,

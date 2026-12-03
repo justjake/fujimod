@@ -1,6 +1,7 @@
 //! What the emulator bindings call to prepare and boot catalog runs. The extension module
 //! implements it and installs it, so the emulator bindings depend on no catalog crate and do not
 //! wait for the boot assembly to rebuild.
+use fujimod_emulator_cpu::ExecutionPolicy;
 use fujimod_emulator_session::Session;
 use pyo3::{exceptions::PyRuntimeError, prelude::*};
 use std::{path::PathBuf, sync::OnceLock};
@@ -19,6 +20,7 @@ pub struct Inputs {
     pub scene: Option<PathBuf>,
     pub engine: Option<String>,
     pub cpu_backend: Option<String>,
+    pub execution_policy: Option<ExecutionPolicy>,
     pub manifest: Option<PathBuf>,
     pub application_plan: Option<PathBuf>,
     pub discovery: bool,
