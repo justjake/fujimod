@@ -672,7 +672,7 @@ export class PlaybackEngine {
 
   reset(): void {
     this.stopMovie();
-    this.OPT.theme = 'fuji';
+    this.OPT.theme = 'playback-fuji';
     this.OPT.layout = 'tabs';
     this.OPT.railHide = false;
     this.OPT.hudStyle = 'soft';

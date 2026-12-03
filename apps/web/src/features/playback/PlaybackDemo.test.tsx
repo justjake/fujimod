@@ -167,6 +167,7 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     const edHost = host.querySelector('.pb-editor-host');
     expect(edHost).toBeTruthy();
     expect(edHost?.className).toContain('theme-fuji');
+    expect(host.querySelector('.pb-screen')?.className).toContain('k-theme-playback-fuji');
     expect(edHost?.textContent).toContain('DSCF0378');
     // Q is now clean symmetric toggle back to Playback (with hold for Look Actions); AF-L owns A|B compare
     expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('Playback / hold');
@@ -179,6 +180,7 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     glassBtn?.click();
     flush();
     expect(host.querySelector('.pb-editor-host')?.className).toContain('theme-glass');
+    expect(host.querySelector('.pb-screen')?.className).toContain('k-theme-playback-glass');
 
     // AF-L toggles A|B compare inside editor
     press('afl');
