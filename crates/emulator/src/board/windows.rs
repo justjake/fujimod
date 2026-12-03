@@ -593,7 +593,6 @@ impl Board {
         #[cfg(not(target_os = "emscripten"))] early: &mut Option<EarlyRuns<'_>>,
         #[cfg(not(target_os = "emscripten"))] isolate_clocked_polls: bool,
     ) -> Result<bool, String> {
-        #[cfg(not(target_os = "emscripten"))]
         let sole_processor = {
             let state = self.state.borrow();
             state
