@@ -440,7 +440,9 @@ fn a7_remap_keeps_unrelated_mmu_translation_until_guest_disables_the_mmu() {
         cpu.rprofile = None;
         cpu.registers[0].1 = 0x80000000 + core as u64 * 0x100;
     }
+    eprintln!("extended A7 graph ready");
     let (mut b, _) = board_from_graph(graph, None);
+    eprintln!("extended A7 board built");
     for core in 0..2 {
         b.configure_armv7a(
             core,
@@ -491,6 +493,9 @@ fn a7_remap_keeps_unrelated_mmu_translation_until_guest_disables_the_mmu() {
     cpu.coprocessor(dacr, Some(3)).unwrap();
     let control = cpu.coprocessor(sctlr, None).unwrap();
     cpu.coprocessor(sctlr, Some(control | 1)).unwrap();
+    eprintln!("extended A7 before first run");
+    b.run_for_instructions(2, 1).unwrap();
+    eprintln!("extended A7 after first run: {:?}", b.instruction_counts());
     b.run_for_instructions(100, 1).unwrap();
     assert_eq!(b.state()["memory_decoders"]["choices"], json!([1]));
     assert_eq!(b.read_register(0, arm::CORE[2]).unwrap(), 42);
