@@ -89,12 +89,19 @@ pub fn register_all(
         }),
         gates,
     );
-    // Frame timing of the decoded sensor readout (sensor::FrameTiming).
+    // Frame timing of the decoded sensor readout (sensor::FrameTiming or sensor::GeneratorTiming).
     let sensor = match sensor_window {
-        Some(w)
-            if w.options.contains_key("frame_timing_readout")
-                || w.options.contains_key("frame_timing_line_ns") =>
-        {
+        Some(w) => {
+            let has_frame_timing = w.options.contains_key("frame_timing_readout")
+                || w.options.contains_key("frame_timing_line_ns");
+            let has_generator_timing = w.options.contains_key("generator_timing_readout")
+                || w.options.contains_key("generator_timing_shutter")
+                || w.options.contains_key("generator_timing_clock_hz");
+            if has_frame_timing && has_generator_timing {
+                return Err(
+                    "imaging-sensor cannot combine frame_timing and generator_timing".into(),
+                );
+            }
             let number = |key: &str, max: u64| {
                 w.options
                     .get(key)
@@ -105,12 +112,23 @@ pub fn register_all(
                         format!("imaging-sensor {key} must be a positive bounded integer")
                     })
             };
-            sensor.with_frame_timing(sensor::FrameTiming {
-                readout: number("frame_timing_readout", 0xff)? as u8,
-                line_ticks: number("frame_timing_line_ns", 1_000_000)?,
-            })
+            if has_frame_timing {
+                sensor.with_frame_timing(sensor::FrameTiming {
+                    readout: number("frame_timing_readout", 0xff)? as u8,
+                    line_ticks: number("frame_timing_line_ns", 1_000_000)?,
+                })
+            } else if has_generator_timing {
+                sensor.with_generator_timing(sensor::GeneratorTiming {
+                    readout: number("generator_timing_readout", 0xff)? as u8,
+                    shutter: number("generator_timing_shutter", 0xffff)? as u16,
+                    clock_hz: number("generator_timing_clock_hz", 1_000_000_000)?,
+                    ticks_per_second: 1_000_000_000,
+                })
+            } else {
+                sensor
+            }
         }
-        _ => sensor,
+        None => sensor,
     };
     // XT5_STILL_PATH=real: the modelled still data path (sensor RAW -> RIFP -> RESZ), see
     // fujimod_emulator_xp5_imaging::imaging::still. A host input.

@@ -2316,13 +2316,15 @@ fn block_window(
                                 read_gate,
                                 standby_gate,
                                 fast_readout,
+                                generator_timing,
                                 ..
                             },
-                    } => Some((read_gate, standby_gate, fast_readout)),
+                    } => Some((read_gate, standby_gate, fast_readout, generator_timing)),
                     _ => None,
                 })
                 .collect();
-            let [(read_gate, standby_gate, fast_readout)] = sensors.as_slice() else {
+            let [(read_gate, standby_gate, fast_readout, generator_timing)] = sensors.as_slice()
+            else {
                 return Err(format!(
                     "block {}: body {} installs {} image-sensor parts; the sensor command \
                      interface needs exactly one",
@@ -2345,6 +2347,17 @@ fn block_window(
                     integer(u64::from(readout.readout)),
                 );
                 options.insert("frame_timing_line_ns".into(), integer(readout.line_ns));
+            }
+            if let Some(timing) = generator_timing {
+                options.insert(
+                    "generator_timing_readout".into(),
+                    integer(u64::from(timing.readout)),
+                );
+                options.insert(
+                    "generator_timing_shutter".into(),
+                    integer(u64::from(timing.shutter_register)),
+                );
+                options.insert("generator_timing_clock_hz".into(), integer(timing.clock_hz));
             }
             "imaging-sensor"
         }
@@ -3390,6 +3403,18 @@ mod image_sensor_tests {
         assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
         assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
         assert!(!options.contains_key("frame_timing_readout"));
+        // The X-S20's X-Trans CMOS 4 drives fast AF (reg 0x01 = 17) from the timing generator.
+        let options = sensor(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
+        assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
+        assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
+        assert_eq!(
+            (
+                options["generator_timing_readout"].as_integer(),
+                options["generator_timing_shutter"].as_integer(),
+                options["generator_timing_clock_hz"].as_integer(),
+            ),
+            (Some(17), Some(24), Some(72_000_000))
+        );
     }
 
     #[test]
