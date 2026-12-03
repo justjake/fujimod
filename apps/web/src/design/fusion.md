@@ -321,7 +321,10 @@ Where the two differ:
 - **MENU/OK** is this document's: it always raises THIS FRAME, drawn as
   1079 draws it; the front dial turns it to the burst.
 - **Looks:** playback keeps 1079's look and themes. Only the editor takes
-  this document's look.
+  this document's look. Playback's screens are still drawn with the kit's
+  components: 1079's three themes are theme tables of their own (playback,
+  playback fuji, playback glass), and in them the components draw exactly
+  as 1079's screens do, checked by comparing screenshots before and after.
 - **The guided tour** is 1079's. Its steps follow the keys above, and it
   gains steps for CROP and CUSTOM SETTINGS.
 - **Controls:** the camera back under the screen is this document's, the
