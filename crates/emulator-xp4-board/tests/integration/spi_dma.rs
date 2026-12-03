@@ -438,3 +438,251 @@ fn owned_spi_peers_refuse_duplicate_or_invalid_controllers() {
         "{err}"
     );
 }
+
+struct TimedPeer(XorPeer);
+impl fujimod_emulator_xp4_io::spi::Input for TimedPeer {
+    fn timed_dma(&self) -> bool {
+        true
+    }
+    fn exchange(&mut self, b: u32, t: u16, k: u64) -> Result<u16, String> {
+        if b == 16 {
+            self.0.0.lock().unwrap().push((t, k));
+            Ok(t ^ 0xa5)
+        } else {
+            self.0.exchange(b, t, k)
+        }
+    }
+    fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        self.0.checkpoint()
+    }
+    fn validate_checkpoint(
+        &self,
+        c: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        self.0.validate_checkpoint(c)
+    }
+    fn restore_checkpoint(
+        &mut self,
+        c: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        self.0.restore_checkpoint(c)
+    }
+    fn save(&self) -> Value {
+        self.0.save()
+    }
+    fn restore(&mut self, v: &Value) -> Result<(), String> {
+        self.0.restore(v)
+    }
+}
+#[test]
+fn timed_board_terminal_restore_pretransaction() {
+    let mut def = input(false);
+    def["spi_inputs"] = json!([]);
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let b = owned_board(
+        def,
+        vec![(u64::from(SPI2), Box::new(TimedPeer(XorPeer(calls.clone()))))],
+    )
+    .unwrap();
+    b.write(TX_BUFFER, &[0x12, 0x34, 0x56, 0x78]).unwrap();
+    b.write(RX_BUFFER, &[0xaa; 4]).unwrap();
+    open(&b, 3);
+    prepare(&b, 3);
+    program(&b, RX, 4, DATA, RX_BUFFER as u32, false);
+    program(&b, TX, 4, TX_BUFFER as u32, DATA, true);
+    let prior_state = b.device_state_json();
+    let prior = b.checkpoint().unwrap();
+    let prior_tick = b.now();
+    ww(&b, RX + 0x18, 0x400000);
+    try_start(&b, RX).unwrap();
+    try_start(&b, TX).unwrap();
+    let (start, _) = exchange(&b);
+    let e = b.run_until(start + WORD_TICKS).unwrap_err();
+    assert!(b.failure().is_some(), "{e}");
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    let again = b.run_until(start + 2 * WORD_TICKS);
+    assert!(again.is_err());
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    b.restore(&prior).unwrap();
+    assert_eq!(b.now(), prior_tick);
+    assert_eq!(b.device_state_json(), prior_state);
+    assert!(b.failure().is_none());
+    assert!(calls.lock().unwrap().is_empty());
+    try_start(&b, RX).unwrap();
+    try_start(&b, TX).unwrap();
+    let (_, end) = exchange(&b);
+    b.run_until(end).unwrap();
+    assert_eq!(bytes(&b, RX_BUFFER), [0xb7, 0x91, 0xf3, 0xdd]);
+    assert_eq!(calls.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn timed_board_reads_changed_source_at_word_boundary() {
+    let mut def = input(false);
+    def["spi_inputs"] = json!([]);
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let b = owned_board(
+        def,
+        vec![(u64::from(SPI2), Box::new(TimedPeer(XorPeer(calls.clone()))))],
+    )
+    .unwrap();
+    b.write(TX_BUFFER, &[0x12, 0x34, 0x56, 0x78]).unwrap();
+    b.write(RX_BUFFER, &[0xaa; 4]).unwrap();
+    open(&b, 3);
+    frame(&b);
+    let (start, end) = exchange(&b);
+    b.run_until(start + WORD_TICKS).unwrap();
+    assert_eq!(bytes(&b, RX_BUFFER), [0xb7, 0xaa, 0xaa, 0xaa]);
+    b.write(TX_BUFFER + 1, &[0x77]).unwrap();
+    b.run_until(end).unwrap();
+    assert_eq!(bytes(&b, RX_BUFFER), [0xb7, 0xd2, 0xf3, 0xdd]);
+    assert_eq!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|x| x.0)
+            .collect::<Vec<_>>(),
+        [0x12, 0x77, 0x56, 0x78]
+    );
+}
+
+struct TiePeer(std::sync::Arc<std::sync::Mutex<(Option<u64>, Vec<(u64, bool)>)>>);
+impl fujimod_emulator_xp4_io::spi::Input for TiePeer {
+    fn timed_dma(&self) -> bool {
+        true
+    }
+    fn next_deadline(&self) -> Option<u64> {
+        self.0.lock().unwrap().0
+    }
+    fn advance(&mut self, t: u64) {
+        let mut s = self.0.lock().unwrap();
+        if s.0.is_some_and(|d| d <= t) {
+            s.0 = None;
+            s.1.push((t, true));
+        }
+    }
+    fn exchange(&mut self, _: u32, _: u16, t: u64) -> Result<u16, String> {
+        let mut s = self.0.lock().unwrap();
+        let due = s.0.is_none();
+        s.1.push((t, due));
+        Ok(if due { 0x5a } else { 0x33 })
+    }
+    fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        fujimod_emulator_devices::checkpoint::Checkpoint::encode("tie", &*self.0.lock().unwrap())
+    }
+    fn validate_checkpoint(
+        &self,
+        c: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        c.decode::<(Option<u64>, Vec<(u64, bool)>)>("tie")
+            .map(|_| ())
+    }
+    fn restore_checkpoint(
+        &mut self,
+        c: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        *self.0.lock().unwrap() = c.decode("tie")?;
+        Ok(())
+    }
+    fn save(&self) -> Value {
+        json!({"kind":"tie"})
+    }
+    fn restore(&mut self, _: &Value) -> Result<(), String> {
+        Err("checkpoint only".into())
+    }
+}
+#[test]
+fn timed_board_peer_deadline_at_word_boundary() {
+    let mut def = input(false);
+    def["spi_inputs"] = json!([]);
+    let state = std::sync::Arc::new(std::sync::Mutex::new((None, Vec::new())));
+    let b = owned_board(
+        def,
+        vec![(u64::from(SPI2), Box::new(TiePeer(state.clone())))],
+    )
+    .unwrap();
+    b.write(TX_BUFFER, &[1, 2, 3, 4]).unwrap();
+    open(&b, 3);
+    frame(&b);
+    let (start, end) = exchange(&b);
+    state.lock().unwrap().0 = Some(start + WORD_TICKS);
+    b.run_until(end).unwrap();
+    assert_eq!(
+        state.lock().unwrap().1[0..2],
+        [(start + WORD_TICKS, true), (start + WORD_TICKS, true)]
+    );
+    assert_eq!(bytes(&b, RX_BUFFER), [0x5a; 4]);
+}
+
+#[test]
+fn timed_board_mid_exchange_checkpoint_restore() {
+    let mut def = input(false);
+    def["spi_inputs"] = json!([]);
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let b = owned_board(
+        def,
+        vec![(u64::from(SPI2), Box::new(TimedPeer(XorPeer(calls.clone()))))],
+    )
+    .unwrap();
+    b.write(TX_BUFFER, &[0x12, 0x34, 0x56, 0x78]).unwrap();
+    open(&b, 3);
+    frame(&b);
+    let (start, end) = exchange(&b);
+    b.run_until(start + WORD_TICKS).unwrap();
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    let saved = b.checkpoint().unwrap();
+    b.run_until(end).unwrap();
+    let expected = bytes(&b, RX_BUFFER);
+    b.restore(&saved).unwrap();
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    b.run_until(end).unwrap();
+    assert_eq!(bytes(&b, RX_BUFFER), expected);
+    assert_eq!(calls.lock().unwrap().len(), 4);
+    let words = records(&b, "XP4 SPI DMA word");
+    assert_eq!(words.len(), 4);
+    for (i, r) in words.iter().enumerate() {
+        assert_eq!(field(r, "tick"), start + (i as u64 + 1) * WORD_TICKS);
+        assert_eq!(field(r, "tx"), [0x12, 0x34, 0x56, 0x78][i]);
+    }
+}
+
+#[test]
+fn timed_board_sixteen_bit_mid_exchange_restore() {
+    let mut def = input(false);
+    def["spi_inputs"] = json!([]);
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let b = owned_board(
+        def,
+        vec![(u64::from(SPI2), Box::new(TimedPeer(XorPeer(calls.clone()))))],
+    )
+    .unwrap();
+    b.write(TX_BUFFER, &[0x12, 0x34, 0x56, 0x78]).unwrap();
+    open(&b, 3);
+    ww(&b, SPI2, 0xcf);
+    prepare(&b, 3);
+    program(&b, RX, 4, DATA, RX_BUFFER as u32, false);
+    program(&b, TX, 4, TX_BUFFER as u32, DATA, true);
+    for (channel, src, dst) in [(RX, 0x10004, 0x10000), (TX, 0x10000, 0x10004)] {
+        ww(&b, channel + 0x1c, src);
+        ww(&b, channel + 0x20, dst);
+    }
+    try_start(&b, RX).unwrap();
+    try_start(&b, TX).unwrap();
+    let begun = records(&b, "XP4 SPI DMA exchange start").pop().unwrap();
+    assert_eq!(field(&begun, "word_ticks"), 2 * WORD_TICKS);
+    let (start, end) = (field(&begun, "tick"), field(&begun, "end"));
+    b.run_until(start + 2 * WORD_TICKS).unwrap();
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        [(0x3412, start + 2 * WORD_TICKS)]
+    );
+    let saved = b.checkpoint().unwrap();
+    b.run_until(end).unwrap();
+    let result = bytes(&b, RX_BUFFER);
+    b.restore(&saved).unwrap();
+    b.run_until(end).unwrap();
+    assert_eq!(bytes(&b, RX_BUFFER), result);
+    assert_eq!(result, [0xb7, 0x34, 0xf3, 0x78]);
+    assert_eq!(calls.lock().unwrap().len(), 2);
+}
