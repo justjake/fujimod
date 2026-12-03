@@ -20,6 +20,15 @@ fn main() {
         "xp5_sd_loader.rs",
         &[],
     );
+    // X-H2 boot-speed build: the default build plus the speed options (speed.h), selected
+    // only by `fujimod-sd-card ... --speed-loader`; off unless a post-processor sets them.
+    loader(
+        &root,
+        &out,
+        "sd-boot-v1-xp5-speed-loader",
+        "xp5_speed_loader.rs",
+        &["setup_sd_speed"],
+    );
     loader(
         &root,
         &out,
