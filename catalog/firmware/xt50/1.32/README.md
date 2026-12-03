@@ -614,3 +614,41 @@ also supplies a PAF completion fix for MENU/Q/PLAY. A local opt-in trial on
 X-T50 did not resolve MENU: its PAF registers remained untouched in both
 MF and AF-S. That trial is excluded; its similar symptom does not establish
 the same cause. Shooting-menu navigation remains unverified.
+
+### Diagnostic artifact size and export cost
+
+The retained 128 MiB flash image previously expanded into a 2,795,291,230-byte
+`board-state.json`. Native board artifacts now put large buffers in an adjacent
+binary file, with path/offset/length/encoding references in the JSON. The format
+and selective reader API are documented in the
+[emulator README](../../../../crates/emulator/README.md#diagnostic-board-artifacts).
+This changes diagnostic output, not device checkpoints or guest execution.
+
+A four-second strict cold boot using the retained flash/header/RTC, captured
+SD card, normal stabilizer feedback and default scheduler reaches the shooting
+screen without setup actions. This run uses the explicit camera input
+`"picture": "bars"`. Its artifact sizes are:
+
+- `board-state.json`: 9,823,309 bytes.
+- Referenced binary file: 136,681,360 bytes.
+- Combined size: 146,504,669 bytes, about 95% smaller than the earlier JSON.
+
+All 32,768 exported flash pages compare byte for byte with the supplied 128 MiB
+image. Exported RGBA bytes match the final PNG; the language byte remains 1,
+and the saved JPEG retains the size and SHA-256 above. The artifact includes
+all 20 companion-domain devices and has no remaining large inline scalar
+buffers or strict failure. The guest stops at its requested time limit.
+
+Measured time from the runner's end marker to the first post-mortem dump is
+0.47 seconds. That includes output/card finalization as well as artifact
+export; it is not an isolated serialization benchmark. Total wall time is
+153.94 seconds for four guest seconds. Removing the large JSON allocation
+does not resolve the runtime cost of emulation.
+
+The affected boot, CLI, device, display and storage suites pass 368 tests;
+the emulator core passes 424 tests with two ignored and the existing A53/M4
+quiescence assertion failing in both ordinary and single-test-thread suite
+runs. Its earlier baseline failures are recorded above. Final-build stock
+X-T5 4.31 and X100VI 1.31 startup checks reach their language screens in three
+and five guest seconds respectively, with no strict failures or frontier.
+Those checks validate startup and diagnostic export, not capture on those bodies.

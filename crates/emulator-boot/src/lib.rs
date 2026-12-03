@@ -18,6 +18,8 @@ pub mod output;
 pub mod patch;
 #[cfg(feature = "xp5-loader")]
 mod png_writer;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod state_artifact;
 use fujimod_emulator_board_graph as graph;
 mod exr2;
 mod exr2_rom_handoff;

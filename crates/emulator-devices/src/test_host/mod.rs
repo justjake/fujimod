@@ -2,6 +2,7 @@
 pub mod bus;
 pub mod ram;
 pub mod recording;
+pub mod state_export;
 use crate::{Cx, Device, Host, Record};
 
 /// The values of a clocked fast read, without the tick each holds until.

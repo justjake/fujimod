@@ -561,6 +561,16 @@ impl Service {
         self.read_domain(Domain::state)
             .unwrap_or_else(|error| serde_json::json!({"error": error}))
     }
+    pub(super) fn export_state(
+        &self,
+        sink: &mut dyn fujimod_emulator_devices::state::export::Sink,
+    ) -> Result<Value, String> {
+        self.read_domain(|domain| {
+            let mut state = domain.runtime_state();
+            state["bus"] = domain.bus.export_state(sink)?;
+            Ok(state)
+        })?
+    }
 
     pub(super) fn complete_host_request(
         &mut self,
@@ -1675,6 +1685,47 @@ mod tests {
         let (_shared, seed, slots) = seed("m4", buses).unwrap();
         assert_eq!(slots.len(), 1);
         Domain::new(seed.unwrap(), 1, 0, Ratio::new(1, 1).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn exporting_a_domain_preserves_deadlines_and_payloads() {
+        use fujimod_emulator_devices::state::export;
+        struct Payload;
+        impl Device for Payload {
+            fn name(&self) -> &'static str {
+                "payload"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                panic!("export read")
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {
+                panic!("export write")
+            }
+            fn save(&self) -> Value {
+                panic!("large legacy allocation")
+            }
+            fn export_state(&self, sink: &mut dyn export::Sink) -> Result<Value, String> {
+                export::bytes(sink, &[45; 512])
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                Some(50)
+            }
+        }
+        let mut graph = DeviceGraph::new();
+        graph.register(0x1000, 0x10, Box::new(Payload)).unwrap();
+        graph.assign_domain(0x1000, 0x10, "m4").unwrap();
+        let (_, seed, _) = seed("m4", Bus::from_graph(Mode::Strict, graph).unwrap()).unwrap();
+        let domain = Domain::new(seed.unwrap(), 1, 0, Ratio::new(1, 1).unwrap()).unwrap();
+        let service = Service::Inline(Box::new(domain));
+        let before = service.runtime_state();
+        let mut sink = fujimod_emulator_devices::test_host::state_export::Memory::default();
+        let exported = service.export_state(&mut sink).unwrap();
+        assert_eq!(sink.0, vec![45; 512]);
+        assert_eq!(
+            sink.expand(exported)["bus"]["devices"][0]["state"],
+            serde_json::json!(vec![45; 512])
+        );
+        assert_eq!(service.runtime_state(), before);
     }
 
     #[test]
