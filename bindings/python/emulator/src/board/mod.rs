@@ -361,6 +361,20 @@ impl Board {
     fn execution_policy(&self) -> PyResult<&'static str> {
         Ok(self.board()?.execution_policy().name())
     }
+    /// Explicit Exact-only A53 cache/control model. Omission selects the
+    /// documented virtual reference geometry, not a physical camera measurement.
+    #[pyo3(signature = (core, model=None))]
+    fn configure_aarch64_model(&mut self, core: usize, model: Option<&str>) -> PyResult<String> {
+        let config = match model {
+            Some(model) => json::<fujimod_emulator_cpu::arm64::cortex_a53::Config>(model)?,
+            None => fujimod_emulator_cpu::arm64::cortex_a53::Config::reference(),
+        };
+        let encoded = serde_json::to_string(&config).map_err(|e| error(e.to_string()))?;
+        self.board_mut()?
+            .configure_aarch64_model(core, config)
+            .map_err(error)?;
+        Ok(encoded)
+    }
     #[staticmethod]
     #[pyo3(signature=(definition, storage_image=None, card_files=Vec::new(), card_media=Vec::new()))]
     fn from_xp4(

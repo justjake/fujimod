@@ -112,6 +112,7 @@ pub struct Core {
     parked: Cell<bool>,
     instruction_hook: Cell<bool>,
     execution_policy: Cell<ExecutionPolicy>,
+    aarch64_model: Cell<Option<arm64::cortex_a53::Config>>,
     _owner: PhantomData<Rc<()>>,
 }
 struct State {
@@ -184,6 +185,7 @@ impl Core {
                     parked: Cell::new(false),
                     instruction_hook: Cell::new(false),
                     execution_policy: Cell::new(ExecutionPolicy::Exact),
+                    aarch64_model: Cell::new(None),
                     _owner: PhantomData,
                 })
             }
@@ -595,12 +597,23 @@ impl Core {
     }
 }
 impl Cpu for Core {
+    fn configure_aarch64_model(&self, config: arm64::cortex_a53::Config) -> Result<(), String> {
+        if self.running.get() || self.execution_policy.get() != ExecutionPolicy::Exact {
+            return Err("AArch64 model configuration requires a stopped Exact processor".into());
+        }
+        self.rpc(Op::ConfigureAarch64Model(config))?;
+        self.aarch64_model.set(Some(config));
+        Ok(())
+    }
     fn set_execution_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {
         if self.running.get() {
             return Err("execution policy requires a stopped processor".into());
         }
         if policy == ExecutionPolicy::Interactive && self.has_instruction_hooks() {
             return Err("interactive execution cannot observe instructions".into());
+        }
+        if policy == ExecutionPolicy::Interactive && self.aarch64_model.get().is_some() {
+            return Err("configured AArch64 model requires Exact execution on HVF".into());
         }
         self.execution_policy.set(policy);
         // Published reads bypass the owner only in interactive runs; exact
@@ -1151,9 +1164,11 @@ impl Cpu for Core {
         Ok(())
     }
     fn import_snapshot(&self, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
+        let registers = worker::Registers::import(bytes)?;
+        registers.validate_model(self.aarch64_model.get())?;
         Ok(Box::new(State {
             owner: self.identity,
-            registers: worker::Registers::import(bytes)?,
+            registers,
         }))
     }
     unsafe fn install_hook(&self, hook: Hook) -> Result<HookId, String> {
