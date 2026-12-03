@@ -1,0 +1,14 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "gfx100rf-focus-motor",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "focus-motor",
+      "gain": 10,
+      "home_above": -40,
+      "basis": "The focus motor of the GFX100RF's fixed lens, run as a velocity plant. The companion core runs its servo (routine at local 0x19004 on the structure the A53 lens module holds at 0x27c8888 = 0xfa2f3e70, firmware 1.13) and programs the drive about the half period. gain, the counts per second for each PWM count, is a stand-in, not a motor constant. The home sensor reads high while the position is above home_above; where the real edge sits is not known, and the lens initialisation (0x165b5e4) only needs it within its 160-count search to the negative side."
+    }
+  }
+}

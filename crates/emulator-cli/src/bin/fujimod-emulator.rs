@@ -48,7 +48,8 @@ Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction
 --mod MANIFEST...,\n\
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic, and for XP5\n\
 --manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...], --dump ADDR:LEN[;...],\n\
---hash ADDR:LEN[;...].\n\
+--hash ADDR:LEN[;...], --ram-overlay FILE... (a mod build's ram-overlay.json, written at the\n\
+run's first boundary, after a loaded snapshot).\n\
 --gui opens the desktop window connected to the session.\n\
 boot prints a JSON report; it exits 0 at REC (EXR II, XP5) or at the end of the run, 2 at a stopped\n\
 frontier.\n\n\
@@ -141,6 +142,7 @@ struct RunFlags {
     quantum: Option<usize>,
     mods: Vec<String>,
     patch: Option<String>,
+    ram_overlays: Vec<String>,
     stubs: Vec<String>,
     discovery: bool,
     manifest: Option<String>,
@@ -172,7 +174,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 27] = [
+const VALUED: [&str; 28] = [
     "--camera",
     "--actions",
     "--picture",
@@ -193,6 +195,7 @@ const VALUED: [&str; 27] = [
     "--quantum",
     "--mod",
     "--patch",
+    "--ram-overlay",
     "--stub",
     "--manifest",
     "--watch-pcs",
@@ -265,14 +268,14 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
                     return Err(format!("duplicate option: {key}"));
                 }
             }
-            "--mod" | "--stub" => {
+            "--mod" | "--stub" | "--ram-overlay" => {
                 let text = value
                     .into_string()
                     .map_err(|_| format!("{key} must be UTF-8"))?;
-                if key == "--mod" {
-                    run.mods.push(text);
-                } else {
-                    run.stubs.push(text);
+                match key.as_str() {
+                    "--mod" => run.mods.push(text),
+                    "--stub" => run.stubs.push(text),
+                    _ => run.ram_overlays.push(text),
                 }
             }
             _ => {
@@ -826,6 +829,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             ("hash", run.hash.is_some()),
             ("save_nor", run.save_nor.is_some()),
             ("save_card", run.save_card.is_some()),
+            ("ram_overlay", !run.ram_overlays.is_empty()),
         ],
     )?;
     boot_options.actions.refuse("EXR II", false, false, false)?;
@@ -1075,6 +1079,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         discovery: run_options.discovery,
         stubs: run_options.stubs.clone(),
         patch_file: boot_options.path(&run_options.patch),
+        ram_overlays: run_options.ram_overlays.iter().map(PathBuf::from).collect(),
         mods: boot_options.mods(),
         scene: boot_options.scene.clone(),
         scene_start: boot_options.scene_start.clone(),
@@ -1123,6 +1128,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             ("watch_writes", run.watch_writes.is_some()),
             ("dump", run.dump.is_some()),
             ("hash", run.hash.is_some()),
+            ("ram_overlay", !run.ram_overlays.is_empty()),
         ],
     )?;
     options

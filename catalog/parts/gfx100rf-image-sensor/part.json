@@ -1,0 +1,16 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "gfx100rf-image-sensor",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "image-sensor",
+      "standby_gate": {
+        "register": 0,
+        "mask": 1
+      },
+      "basis": "The 102 MP sensor of the GFX100RF. Its register map is not decoded. The still sequence reads sensor registers with register 0x59 unwritten (seen in a run: a full shutter press with a card stopped on it), as the X-H2S does, so the X-Trans CMOS 5 HR read gate does not apply. The standby gate is the X-Trans CMOS 5 HR's, which the GFX100RF 1.12, 1.13 and 1.14 boots ran with to the first-start screen; it is not measured on this sensor. Its fast readout is not decoded."
+    }
+  }
+}

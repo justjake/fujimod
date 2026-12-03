@@ -1171,6 +1171,8 @@ class BodyHardware(TypedDict, total=False):
     bus_byte_times: NotRequired[list[RunBusByteTime]]
     bus_drain: NotRequired[list[BusDrain]]
     card_slots: NotRequired[list[CardSlotWiring]]
+    dial_counters: NotRequired[DialCounters | None]
+    focus_servo: NotRequired[FocusServo | None]
     gpio_feedback: NotRequired[list[GpioFeedback]]
     idle_status_blocks: NotRequired[list[str]]
     inputs: NotRequired[RunInputs | None]
@@ -2746,6 +2748,11 @@ class DeviceNode(TypedDict, total=False):
     refs: Required[dict[str, str]]
 
 
+class DialCounters(TypedDict, total=False):
+    basis: Required[str]
+    channels: Required[list[int]]
+
+
 class DisplayAssembly(TypedDict, total=False):
     connection_id: Required[str]
     part_id: Required[str]
@@ -3650,6 +3657,16 @@ class FocusAxis(TypedDict, total=False):
     infinity_position: Required[int]
     output: Required[OpticalQuantity]
     steps_per_mm: Required[int]
+
+
+class FocusServo(TypedDict, total=False):
+    basis: Required[str]
+    drive_channel: Required[int]
+    drive_connection_ids: Required[list[str]]
+    home_connection_id: Required[str]
+    part_id: Required[str]
+    position_channel: Required[int]
+    position_inverted: Required[bool]
 
 
 class GeneratedSceneAsset(TypedDict, total=False):
@@ -5066,6 +5083,8 @@ type PeripheralPart = (
     | PeripheralPartVariant20
     | PeripheralPartVariant21
     | PeripheralPartVariant22
+    | PeripheralPartVariant23
+    | PeripheralPartVariant24
 )
 
 
@@ -5123,10 +5142,7 @@ class PeripheralPartVariant18(TypedDict, total=False):
 
 
 class PeripheralPartVariant19(TypedDict, total=False):
-    commands: Required[list[StabilizerCommand]]
-    kind: Required[Literal["stabilizer"]]
-    status: Required[int]
-    telemetry: Required[int]
+    kind: Required[Literal["touch-panel"]]
 
 
 class PeripheralPartVariant2(TypedDict, total=False):
@@ -5134,13 +5150,27 @@ class PeripheralPartVariant2(TypedDict, total=False):
 
 
 class PeripheralPartVariant20(TypedDict, total=False):
+    basis: Required[str]
+    gain: Required[int]
+    home_above: Required[int]
+    kind: Required[Literal["focus-motor"]]
+
+
+class PeripheralPartVariant21(TypedDict, total=False):
+    commands: Required[list[StabilizerCommand]]
+    kind: Required[Literal["stabilizer"]]
+    status: Required[int]
+    telemetry: Required[int]
+
+
+class PeripheralPartVariant22(TypedDict, total=False):
     command_prefix: Required[int]
     data_prefix: Required[int]
     kind: Required[Literal["command-data-output"]]
     payload_bytes: Required[int]
 
 
-class PeripheralPartVariant21(TypedDict, total=False):
+class PeripheralPartVariant23(TypedDict, total=False):
     erase_bytes: NotRequired[int | None]
     jedec_id: NotRequired[int | None]
     kind: Required[Literal["serial-nor-flash"]]
@@ -5148,7 +5178,7 @@ class PeripheralPartVariant21(TypedDict, total=False):
     sampling: NotRequired[NorSampling | None]
 
 
-class PeripheralPartVariant22(TypedDict, total=False):
+class PeripheralPartVariant24(TypedDict, total=False):
     jedec_id: NotRequired[int | None]
     kind: Required[Literal["serial-nand-flash"]]
     page_bytes: NotRequired[int | None]
