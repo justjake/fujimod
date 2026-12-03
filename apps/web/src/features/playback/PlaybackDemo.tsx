@@ -8,9 +8,9 @@ import {
   type RawFrame,
   type SavedRecipe,
   type UnifiedState,
-} from '../../docs/design/custom-settings-editor/model';
-import { developFrameToDataUrl } from '../../docs/design/custom-settings-editor/picture';
-import { UnifiedEditor } from '../../docs/design/custom-settings-editor/unified-editor';
+} from './editor/model';
+import { developFrameToDataUrl } from './editor/picture';
+import { UnifiedEditor } from './editor/unified-editor';
 import {
   DEFAULT_EDITOR_AUX,
   activePromptOptions,

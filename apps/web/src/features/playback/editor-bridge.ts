@@ -28,7 +28,7 @@ import {
   type RecipeValues,
   type SavedRecipe,
   type UnifiedState,
-} from '../../docs/design/custom-settings-editor/model';
+} from './editor/model';
 import type { CameraKey } from '../../design/screen';
 import {
   CUSTOM_SLOTS,
