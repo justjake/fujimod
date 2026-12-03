@@ -1,0 +1,17 @@
+{
+  "$schema": "https://fujimod.com/schemas/emulator-run-configuration.schema.json",
+  "schema": 1,
+  "id": "x100f-212",
+  "purpose": "rom_boot",
+  "body_id": "x100f",
+  "firmware_id": "x100f-212",
+  "start": {
+    "kind": "loader"
+  },
+  "execution": null,
+  "scene": null,
+  "overlays": [],
+  "preset": {
+    "factory_options": {}
+  }
+}
