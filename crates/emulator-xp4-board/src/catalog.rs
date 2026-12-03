@@ -461,6 +461,13 @@ impl Catalog {
                         json!({"enable": alarm["enable"], "seconds": alarm["seconds"]}),
                     );
                 }
+                if let Some(rules) = power.get("rules") {
+                    let mut rules = rules.clone();
+                    if let Some(rules) = rules.as_object_mut() {
+                        rules.remove("basis");
+                    }
+                    out.insert("checksum_power_rules".into(), rules);
+                }
             } else {
                 plain.push(json!([block.base(), high]));
             }
@@ -1648,20 +1655,46 @@ mod tests {
         );
     }
 
-    /// A body without a declared alarm keeps the device graph it had before
-    /// alarms existed, so its saved snapshots still match.
+    /// The physical X-S10 3.11 SD startup with USB attached (2026-12-01): the
+    /// stock writes back register 14 after reading it and stores 0x0097 in
+    /// register 18 before power-off. Without these rules the peer refuses both
+    /// writes and the emulated startup stops there.
+    #[test]
+    fn xs10_checksum_power_peer_carries_its_observed_write_backs() {
+        let resolved = ResolvedConfiguration::bundled("xs10-311").unwrap();
+        let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+        assert_eq!(
+            fields["checksum_power_rules"],
+            json!({"echo_input_writes": [14], "stored_registers": [18]})
+        );
+        let peer = &fields["checksum_power_spi"];
+        let inputs = peer
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|field| field.as_object().filter(|map| map.contains_key("25")))
+            .expect("X-S10 power peer inputs");
+        for (register, value) in [("3", 0x01be), ("4", 0x02c6), ("14", 0x0011), ("25", 0x0018)] {
+            assert_eq!(inputs[register], json!(value), "register {register}");
+        }
+    }
+
+    /// A body without a declared alarm or write-back rules keeps the device
+    /// graph it had before those existed, so its saved snapshots still match.
     #[test]
     fn checksum_power_peers_without_an_alarm_keep_their_definition() {
         let mut peers = 0;
         for (id, resolved) in xp4_configurations() {
-            if id == "xe4-201-handoff" {
-                continue;
-            }
             let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
             if let Some(peer) = fields.get("checksum_power_spi") {
                 peers += 1;
                 assert_eq!(peer.as_array().unwrap().len(), 9, "{id}");
-                assert!(!fields.contains_key("checksum_power_alarm"), "{id}");
+                if id != "xe4-201-handoff" {
+                    assert!(!fields.contains_key("checksum_power_alarm"), "{id}");
+                }
+                if !id.starts_with("xs10-") {
+                    assert!(!fields.contains_key("checksum_power_rules"), "{id}");
+                }
             }
         }
         assert!(peers > 0);
