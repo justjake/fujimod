@@ -3,6 +3,16 @@ import { SiteFrame } from '../../ui/SiteFrame';
 /** Prototypes of camera screens, drawn with the design library in src/design. */
 const PROTOTYPES = [
   {
+    path: '/docs/design/kit/',
+    name: 'Design kit',
+    summary: 'Each term a screen declares, drawn by each theme.',
+  },
+  {
+    path: '/features/photos/',
+    name: 'Photos',
+    summary: 'Playback, with RAW CONVERSION opening the custom settings editor on a frame.',
+  },
+  {
     path: '/docs/design/custom-settings-editor/',
     name: 'Custom settings editor',
     summary: 'Edit a custom setting over live view, with the film editor over it.',

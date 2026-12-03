@@ -1,0 +1,1225 @@
+/* The kit's pieces. Every value comes from the theme's table (themes.ts) as a
+   --k-* variable; no drawing sets a color or a size of its own. */
+
+.k-screen {
+  position: relative;
+  width: 720px;
+  height: 480px;
+  overflow: hidden;
+  background: #000;
+  color: var(--k-ink);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.k-pane {
+  position: relative;
+  overflow: hidden;
+  background: var(--k-page);
+  color: var(--k-ink);
+}
+
+.k-square.fm-screen *:not(.rounded-full):not(.fm-round):not(.k-round) {
+  border-radius: 0 !important;
+}
+
+.k-square.fm-screen rect {
+  rx: 0;
+  ry: 0;
+}
+
+/* ---- layers: a page, and what is presented over it ---- */
+.k-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.k-page {
+  position: absolute;
+  inset: 0;
+  /* What a page draws stays under what is presented over it. */
+  isolation: isolate;
+  transform-origin: 100% 50%;
+  transition:
+    transform 500ms cubic-bezier(0.32, 0.72, 0, 1),
+    filter 500ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* Under a sheet, the page shrinks back and dims. */
+.k-page.k-under-sheet {
+  transform: translateX(-28px) scale(0.92);
+  filter: brightness(0.6);
+}
+
+.k-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--k-scrim);
+  animation: k-fade 220ms ease-out;
+}
+
+.k-sheet {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  left: 100px;
+  background: var(--k-page);
+  box-shadow: var(--k-panel-edge);
+  animation: k-from-right 500ms cubic-bezier(0.32, 0.72, 0, 1);
+  overflow: hidden;
+}
+
+.k-dialog {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  animation: k-rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.k-panel {
+  background: var(--k-panel);
+  box-shadow: var(--k-panel-edge);
+  border-radius: var(--k-radius);
+  overflow: hidden;
+}
+
+@keyframes k-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes k-from-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes k-from-bottom {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+/* ---- a drawer: tools risen from the bottom edge ---- */
+.k-drawer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--k-page);
+  box-shadow: var(--k-panel-edge);
+  animation: k-from-bottom 400ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.k-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 42px;
+  padding: 0 20px;
+}
+
+.k-drawer-head .k-title-text {
+  font-size: 17px;
+  letter-spacing: 3px;
+  color: var(--k-ink-muted);
+}
+
+.k-drawer-tools,
+.k-drawer-stars {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  height: 92px;
+  padding: 0 10px;
+}
+
+.k-drawer-tool {
+  flex: 1;
+  max-width: 88px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--k-radius);
+  background: none;
+  color: var(--k-ink-muted);
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+}
+
+.k-drawer-tool[data-focus] {
+  background: var(--k-focus-plate);
+  box-shadow: var(--k-focus-plate-edge), var(--k-row-ring);
+  color: var(--k-ink);
+}
+
+.k-drawer-tool[data-icon='pick'][data-on] svg {
+  color: var(--k-pick);
+}
+
+.k-drawer-tool[data-icon='reject'][data-on] svg {
+  color: var(--k-reject);
+}
+
+.k-drawer-tool[data-icon='protect'][data-on] svg {
+  color: var(--k-ink);
+}
+
+.k-drawer-tool:disabled {
+  opacity: 0.35;
+}
+
+.k-drawer-label {
+  white-space: nowrap;
+}
+
+.k-drawer-stars {
+  align-items: center;
+  gap: 14px;
+}
+
+.k-drawer-star {
+  border: 0;
+  background: none;
+  padding: 6px;
+  color: var(--k-ink-muted);
+  cursor: pointer;
+}
+
+.k-drawer-star[data-on] {
+  color: var(--k-ink);
+}
+
+@keyframes k-rise {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* ---- a menu ---- */
+.k-menu {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--k-page);
+}
+
+.k-title {
+  position: relative;
+  flex: none;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 20px;
+  background: var(--k-title);
+  box-shadow: var(--k-title-edge);
+  color: var(--k-title-ink, inherit);
+  z-index: 1;
+}
+
+.k-title-text {
+  font-size: 21px;
+  letter-spacing: 4px;
+  white-space: nowrap;
+}
+
+.k-counter {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.k-counter b {
+  font-size: 24px;
+  font-weight: 400;
+}
+
+.k-counter i {
+  font-style: normal;
+  font-size: 16px;
+  color: var(--k-ink-muted);
+}
+
+.k-scope {
+  display: flex;
+  gap: 4px;
+  font-size: 17px;
+  letter-spacing: 1px;
+}
+
+.k-scope span {
+  padding: 2px 10px;
+  border-radius: var(--k-radius);
+  color: var(--k-ink-muted);
+}
+
+.k-scope span[data-on] {
+  background: var(--k-ink);
+  color: #000;
+}
+
+.k-rows {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+}
+
+.k-rows-inner {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.k-section {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 22px;
+  font-size: 17px;
+  letter-spacing: 0.5px;
+  color: var(--k-section-ink);
+  background: var(--k-section);
+}
+
+.k-row {
+  position: relative;
+  height: 57px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px 0 22px;
+  font-size: 25px;
+  white-space: nowrap;
+  background: var(--k-plate);
+  box-shadow: var(--k-plate-edge);
+}
+
+.k-row[data-focus] {
+  background: var(--k-focus-plate);
+  box-shadow: var(--k-focus-plate-edge), var(--k-row-ring);
+}
+
+.k-row[data-focus]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--k-stripe);
+  height: 100%;
+  background: var(--k-accent);
+}
+
+.k-row[data-dim] {
+  color: var(--k-ink-dim);
+}
+
+.k-row[data-destroys] .k-row-label {
+  color: var(--k-danger);
+}
+
+.k-row[data-fact] {
+  font-size: 22px;
+}
+
+.k-row[data-fact] .k-row-label {
+  color: var(--k-ink-muted);
+}
+
+/* GLASS: rows are cards inset from the column, on the same 57 px pitch. */
+.k-theme-glass .k-row {
+  height: 53px;
+  margin: 0 8px 4px;
+  border-radius: var(--k-radius);
+}
+
+.k-theme-glass .k-section {
+  padding: 0 30px;
+}
+
+.k-row-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.k-row-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 23px;
+  color: var(--k-ink-muted);
+}
+
+.k-row[data-focus] .k-row-value {
+  color: var(--k-ink);
+}
+
+.k-edited {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--k-amber);
+  flex: none;
+}
+
+/* ---- the legend ---- */
+.k-legend {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 18px;
+  font-size: 18px;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  color: var(--k-ink-muted);
+  background: var(--k-legend);
+  box-shadow: var(--k-legend-edge);
+  z-index: 1;
+}
+
+.k-legend-entry {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.k-legend-entry:last-child:not(:first-child):not(:nth-child(2)) {
+  margin-left: auto;
+}
+
+.k-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  background: var(--k-keycap);
+  color: var(--k-keycap-ink);
+}
+
+/* Chips at a corner over a picture. */
+.k-chips {
+  position: absolute;
+  display: flex;
+  gap: 8px;
+}
+
+.k-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 8px 0 4px;
+  font-size: 17px;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  color: var(--k-ink);
+  background: var(--k-chip);
+  box-shadow: var(--k-chip-edge);
+  border-radius: var(--k-radius);
+  border: 0;
+  font-family: inherit;
+}
+
+/* ---- a question ---- */
+.k-question {
+  width: 480px;
+  box-shadow: 0 10px 28px 14px rgb(0 0 0 / 0.96);
+  --k-question-band: var(--k-accent);
+}
+
+.k-question[data-destroys] {
+  --k-question-band: #ff0000;
+}
+
+.k-question-title {
+  height: 52px;
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  font-size: 28px;
+  background: var(--k-question-band);
+  color: #fff;
+}
+
+.k-question-message {
+  padding: 18px 20px 16px;
+  font-size: 30px;
+  line-height: 40px;
+  white-space: pre-line;
+  background: var(--k-message);
+  color: var(--k-message-ink);
+  box-shadow: inset 0 0 0 2px var(--k-question-band);
+}
+
+.k-answers {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: #bfbfbf;
+}
+
+.k-answer {
+  position: relative;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30px;
+  background: #141414;
+  color: #fff;
+}
+
+.k-answer[data-focus] {
+  background: #3c3c3e;
+  box-shadow: var(--k-row-ring);
+}
+
+.k-answer[data-focus]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--k-question-band);
+}
+
+.k-answer[data-dim] {
+  color: #6c6c6c;
+}
+
+.k-theme-glass .k-question {
+  border-radius: var(--k-radius);
+  overflow: hidden;
+}
+
+.k-theme-glass .k-question-title {
+  background: color-mix(in srgb, var(--k-question-band) 85%, transparent);
+}
+
+.k-theme-glass .k-answers {
+  background: rgb(40 40 44 / 0.72);
+  backdrop-filter: blur(22px) saturate(1.4);
+}
+
+.k-theme-glass .k-answer {
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.1);
+}
+
+.k-theme-glass .k-answer[data-focus] {
+  background: rgb(255 255 255 / 0.28);
+}
+
+/* ---- a notice ---- */
+.k-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 64px;
+  translate: -50% 0;
+  max-width: 600px;
+  padding: 10px 18px;
+  font-size: 20px;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  color: var(--k-ink);
+  background: var(--k-panel);
+  box-shadow: var(--k-panel-edge);
+  border-radius: var(--k-radius);
+  animation: k-rise 180ms ease-out;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* ---- text over a picture ---- */
+.k-over {
+  color: #fff;
+  text-shadow: var(--k-over-text);
+}
+
+.k-theme-high-contrast .k-over {
+  text-shadow: none;
+  background: rgb(0 0 0 / 0.85);
+  padding: 0 4px;
+}
+
+/* ---- marks ---- */
+.k-mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.55),
+    inset 0 0 0 1px rgb(255 255 255 / 0.22);
+}
+
+.k-mark[data-mark='pick'] {
+  background: var(--k-pick);
+}
+
+.k-mark[data-mark='reject'] {
+  background: var(--k-reject);
+}
+
+.k-ring {
+  position: absolute;
+  inset: -5px;
+  border: 3px solid #fff;
+  box-shadow:
+    0 0 0 2px #000,
+    inset 0 0 0 2px #000;
+  pointer-events: none;
+}
+
+.k-menu-fit {
+  position: relative;
+  inset: auto;
+}
+
+.k-menu-fit .k-rows {
+  flex: none;
+}
+
+.k-title-note {
+  margin-left: auto;
+  font-size: 18px;
+  color: var(--k-ink-muted);
+  white-space: nowrap;
+}
+
+.k-check {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--k-check);
+}
+
+/* GLASS panels blur what is under them, so rows below never show through. */
+.k-theme-glass .k-sheet,
+.k-theme-glass .k-drawer,
+.k-theme-glass .k-panel,
+.k-theme-glass .k-menu {
+  backdrop-filter: blur(22px) saturate(1.4);
+}
+
+/* ---- focus on a row with artwork or a control: the ring, never the stripe ---- */
+.k-row[data-ring][data-focus] {
+  box-shadow: var(--k-focus-plate-edge), var(--k-ring);
+}
+
+.k-row[data-ring][data-focus]::before {
+  content: none;
+}
+
+.k-row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 30px;
+}
+
+.k-row-icon > * {
+  width: 100%;
+  height: 100%;
+}
+
+.k-row-number {
+  flex: none;
+  width: 46px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the narrow column beside a picture: the smaller tier ---- */
+.k-column {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 360px;
+  display: flex;
+  z-index: 2;
+}
+
+.k-column > .k-menu {
+  position: relative;
+  inset: auto;
+  flex: 1;
+  min-width: 0;
+}
+
+.k-room-column .k-title {
+  height: 40px;
+  padding: 0 12px;
+  gap: 10px;
+}
+
+.k-room-column .k-title-text {
+  font-size: 17px;
+  letter-spacing: 3px;
+}
+
+.k-room-column .k-title-note,
+.k-room-column .k-scope {
+  font-size: 15px;
+}
+
+.k-room-column .k-section {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.k-room-column .k-row {
+  height: 50px;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+  font-size: 19px;
+}
+
+.k-room-column .k-row-value {
+  font-size: 18px;
+  min-width: 0;
+}
+
+.k-room-column .k-row[data-control] .k-row-value {
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.k-room-column .k-legend {
+  height: 36px;
+  gap: 10px;
+  padding: 0 10px;
+  font-size: 15px;
+}
+
+.k-room-column .k-keycap {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 4px;
+  font-size: 13px;
+}
+
+.k-theme-glass .k-room-column .k-row {
+  height: 47px;
+  margin: 0 6px 3px;
+}
+
+/* ---- a slider ---- */
+.k-slider {
+  position: relative;
+  flex: 1;
+  min-width: 60px;
+  height: 38px;
+  touch-action: pan-y;
+}
+
+.k-slider-track {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 50%;
+  height: var(--k-slider-track-h);
+  translate: 0 -50%;
+  background: var(--k-slider-track);
+  box-shadow: var(--k-slider-track-edge);
+  border-radius: var(--k-slider-track-radius);
+}
+
+.k-slider-stop {
+  position: absolute;
+  top: calc(100% + 4px);
+  width: 2px;
+  height: 4px;
+  translate: -50% 0;
+  background: var(--k-slider-stop);
+}
+
+.k-slider-stop[data-zero] {
+  height: 7px;
+}
+
+.k-slider-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--k-slider-fill);
+  border-radius: inherit;
+  transition:
+    left 120ms ease-out,
+    right 120ms ease-out;
+}
+
+.k-slider-thumb {
+  position: absolute;
+  top: 50%;
+  width: var(--k-slider-thumb-w);
+  height: var(--k-slider-thumb-h);
+  translate: -50% -50%;
+  background: var(--k-slider-thumb);
+  box-shadow: var(--k-slider-thumb-edge);
+  border-radius: var(--k-slider-thumb-radius);
+  transition: left 120ms ease-out;
+}
+
+.k-row[data-focus] .k-slider-fill {
+  background: var(--k-slider-fill-on);
+}
+
+.k-row[data-focus] .k-slider-thumb {
+  background: var(--k-slider-thumb-on, var(--k-slider-thumb));
+}
+
+.k-slider[data-held] .k-slider-fill,
+.k-slider[data-held] .k-slider-thumb {
+  transition: none;
+}
+
+/* ---- a strip of choices ---- */
+.k-strip {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  overflow: hidden;
+}
+
+.k-strip-cells {
+  display: flex;
+  gap: 4px;
+  width: max-content;
+  height: 100%;
+  transition: transform 160ms ease-out;
+}
+
+.k-strip-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0 8px;
+  font-size: 17px;
+  color: var(--k-ink-muted);
+  border-radius: var(--k-radius);
+}
+
+.k-strip[data-art] .k-strip-cell {
+  width: 46px;
+  padding: 4px;
+}
+
+.k-strip-cell > * {
+  width: 100%;
+  height: 100%;
+}
+
+.k-strip-cell[data-chosen] {
+  background: var(--k-chosen);
+  color: var(--k-chosen-ink);
+  box-shadow: var(--k-chosen-edge);
+}
+
+.k-strip[data-art] .k-strip-cell[data-chosen] {
+  background: var(--k-chosen-art);
+  color: var(--k-chosen-art-ink);
+  box-shadow: var(--k-chosen-art-edge);
+}
+
+.k-strip-more {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  pointer-events: none;
+}
+
+.k-strip-more::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  border: 5px solid transparent;
+  translate: 0 -50%;
+}
+
+.k-strip-before {
+  left: 0;
+}
+
+.k-strip-before::after {
+  left: -3px;
+  border-right-color: var(--k-ink);
+}
+
+.k-strip-after {
+  right: 0;
+}
+
+.k-strip-after::after {
+  right: -3px;
+  border-left-color: var(--k-ink);
+}
+
+/* ---- places as a rail ---- */
+.k-rail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 52px;
+  background: var(--k-rail);
+  box-shadow: var(--k-rail-edge);
+}
+
+.k-rail-place {
+  position: relative;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--k-ink-muted);
+  font-family: inherit;
+}
+
+.k-rail-place > :first-child {
+  width: 28px;
+  height: 28px;
+}
+
+.k-rail-place[data-on] {
+  background: var(--k-focus-plate);
+  box-shadow: var(--k-focus-plate-edge);
+  color: var(--k-ink);
+}
+
+.k-rail-edited {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+}
+
+.k-rail-edited .k-edited {
+  width: 7px;
+  height: 7px;
+}
+
+.k-rail-word {
+  font-size: 11px;
+  letter-spacing: 0.5px;
+}
+
+.k-theme-glass .k-column {
+  backdrop-filter: blur(22px) saturate(1.4);
+}
+
+/* ---- an Editor's row: its drawing, its name at the top ---- */
+.k-row-figure {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.k-figure-name {
+  font-size: 14px;
+  letter-spacing: 1.5px;
+  color: var(--k-section-ink);
+}
+
+.k-figure {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.k-row-figure[data-inside] {
+  box-shadow: var(--k-focus-plate-edge), var(--k-ring);
+  background: var(--k-plate);
+}
+
+/* ---- a picture's facts over the photo ---- */
+.k-picture {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: #fff;
+}
+
+/* A shadow theme darkens the top and bottom edges a little. */
+.k-picture::before,
+.k-picture::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 110px;
+}
+
+.k-picture::before {
+  top: 0;
+  background: linear-gradient(rgb(0 0 0 / 0.42), transparent);
+}
+
+.k-picture::after {
+  bottom: 0;
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.42));
+}
+
+.k-theme-high-contrast .k-picture::before,
+.k-theme-high-contrast .k-picture::after {
+  display: none;
+}
+
+/* A tap on what the picture belongs to opens it. */
+.k-picture [data-part] {
+  pointer-events: auto;
+}
+
+.k-picture-top,
+.k-picture-bottom {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  display: flex;
+  justify-content: space-between;
+  z-index: 1;
+}
+
+.k-picture-top {
+  top: 14px;
+  align-items: flex-start;
+}
+
+.k-picture-bottom {
+  bottom: 14px;
+  align-items: center;
+}
+
+.k-picture-what {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.k-picture-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.k-picture-marks {
+  gap: 11px;
+}
+
+.k-picture-title {
+  font-size: 26px;
+  letter-spacing: 1px;
+}
+
+.k-picture-when {
+  font-size: 16.5px;
+  letter-spacing: 0.35px;
+}
+
+.k-picture-file {
+  font-size: 19px;
+}
+
+.k-picture-exposure {
+  font-size: 25px;
+}
+
+.k-picture-bottom .k-picture-line:first-child {
+  gap: 20px;
+}
+
+.k-picture-look {
+  font-size: 23px;
+}
+
+.k-picture-size {
+  font-size: 21px;
+  color: #ddd;
+}
+
+/* ---- a badge: a group, a custom settings slot ---- */
+.k-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  font-size: 17px;
+  letter-spacing: 0.6px;
+  color: #fff;
+  background: var(--k-chip);
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.85);
+  border-radius: var(--k-radius);
+  white-space: nowrap;
+}
+
+/* ---- places at the side of a full screen, or as tabs across the top ---- */
+.k-rail-full {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 76px;
+  align-items: center;
+  gap: 12px;
+  padding-top: 12px;
+}
+
+.k-rail-full .k-rail-place {
+  width: 56px;
+  height: 50px;
+  border-radius: var(--k-radius);
+}
+
+.k-places-apart {
+  flex: none;
+  background: var(--k-separator, rgb(255 255 255 / 0.2));
+}
+
+.k-rail .k-places-apart {
+  width: 44px;
+  height: 1px;
+  align-self: center;
+}
+
+.k-tabs {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  height: 48px;
+  display: flex;
+  align-items: stretch;
+  background: var(--k-title);
+  box-shadow: var(--k-title-edge);
+  color: var(--k-title-ink, var(--k-ink));
+  z-index: 1;
+}
+
+.k-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 18px;
+  border: 0;
+  background: none;
+  color: var(--k-ink-muted);
+  font-family: inherit;
+}
+
+.k-tab > :first-child {
+  width: 24px;
+  height: 24px;
+}
+
+.k-tab > :first-child svg,
+.k-rail-place > :first-child svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.k-tab[data-on] {
+  color: var(--k-ink);
+}
+
+/* The current tab is underlined; with the keys on the tabs it sits on the
+   focus plate and the line takes the accent. */
+.k-tab[data-on]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: currentColor;
+}
+
+.k-tabs[data-focus] .k-tab[data-on] {
+  background: var(--k-focus-plate);
+}
+
+.k-tabs[data-focus] .k-tab[data-on]::after {
+  background: var(--k-accent);
+}
+
+.k-rail[data-focus] .k-rail-place[data-on] {
+  box-shadow:
+    var(--k-focus-plate-edge),
+    inset 0 0 0 3px var(--k-accent);
+}
+
+.k-tabs .k-places-apart {
+  width: 1px;
+  margin: 11px 4px;
+}
+
+.k-tabs-note {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-right: 18px;
+  font-size: 17px;
+  color: var(--k-ink-muted);
+  white-space: nowrap;
+}
