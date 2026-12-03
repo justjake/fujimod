@@ -1,9 +1,19 @@
 import { For, Show } from 'solid-js';
 import { fluidKitPagePath } from './fluid-kit-pages';
-import type { FocalApiDeclaration, FocalComponent } from './sdk-data';
+import { focalComponents, type FocalApiDeclaration, type FocalComponent } from './sdk-data';
 import { componentHref } from './sdk-routes';
 import FocalUIPreview from './FocalUIPreview';
 import { Markdown, highlightC } from './Markdown';
+
+const isType = (declaration: FocalApiDeclaration) =>
+  declaration.kind === 'struct' || declaration.kind === 'enum' || declaration.kind === 'typedef';
+const typePages = new Map<string, string>();
+for (const component of focalComponents) {
+  for (const declaration of component.declarations.filter(isType)) {
+    typePages.set(declaration.name, componentHref(component) + '#' + declaration.name);
+  }
+}
+const typeHref = (name: string) => typePages.get(name);
 
 function Members(props: { declaration: FocalApiDeclaration }) {
   return (
@@ -15,11 +25,11 @@ function Members(props: { declaration: FocalApiDeclaration }) {
               <dt>
                 <code>{member.name}</code>
                 <Show when={member.type}>
-                  <span class="sdk-member-type">{member.type}</span>
+                  <span class="sdk-member-type">{highlightC(member.type, typeHref)}</span>
                 </Show>
               </dt>
               <dd>
-                <Markdown text={member.comment} inline />
+                <Markdown typeHref={typeHref} text={member.comment} inline />
               </dd>
             </div>
           )}
@@ -29,7 +39,10 @@ function Members(props: { declaration: FocalApiDeclaration }) {
   );
 }
 
-export function ComponentReference(props: { component: FocalComponent; breadcrumbs: { title: string; href: string }[] }) {
+export function ComponentReference(props: {
+  component: FocalComponent;
+  breadcrumbs: { title: string; href: string }[];
+}) {
   const path = () => componentHref(props.component);
   return (
     <article class="sdk-component">
@@ -53,7 +66,7 @@ export function ComponentReference(props: { component: FocalComponent; breadcrum
       </Show>
       <Show when={props.component.summary}>
         <div class="sdk-summary">
-          <Markdown text={props.component.summary} />
+          <Markdown typeHref={typeHref} text={props.component.summary} />
         </div>
       </Show>
       <Show when={props.component.previews.length}>
@@ -67,15 +80,25 @@ export function ComponentReference(props: { component: FocalComponent; breadcrum
         <section id="api" aria-label="API reference">
           <For each={props.component.declarations}>
             {(declaration) => (
-              <section class="sdk-declaration" id={declaration.name}>
+              <section
+                class="sdk-declaration"
+                id={
+                  !isType(declaration) &&
+                  typeHref(declaration.name) === path() + '#' + declaration.name
+                    ? declaration.name + '-' + declaration.kind
+                    : declaration.name
+                }
+              >
                 <h2>{declaration.name}</h2>
                 <pre>
-                  <code>{highlightC(declaration.signature)}</code>
+                  <code>{highlightC(declaration.signature, typeHref)}</code>
                 </pre>
                 <Show when={declaration.comment}>
-                  <Markdown text={declaration.comment} />
+                  <Markdown typeHref={typeHref} text={declaration.comment} />
                 </Show>
-                <Members declaration={declaration} />
+                <Show when={declaration.kind !== 'struct' || !declaration.signature.includes('{')}>
+                  <Members declaration={declaration} />
+                </Show>
               </section>
             )}
           </For>

@@ -23,6 +23,10 @@ const root = resolve(process.argv[2] || 'dist/client');
 const errorRoutes: string[] = Object.values(errorPages);
 const routes = siteRoutes(root).filter((route) => !errorRoutes.includes(route));
 const sdk = readSdkDocs(resolve(root, sdkDocsPath));
+const references = new Map(sdk?.components.map((component) => [componentHref(component), component]));
+const typeTargets = new Map(sdk?.components.flatMap((component) =>
+  component.declarations.filter((d) => ['struct', 'enum', 'typedef'].includes(d.kind))
+    .map((d) => [d.name, componentHref(component) + '#' + d.name] as const)));
 const chapters = manualChapters();
 const manualPage = chapters[0]?.pages[0];
 assert.ok(manualPage, 'Expected a generated manual page');
@@ -101,6 +105,28 @@ try {
       for (const route of routes) {
         const page = await noJs.newPage();
         assert.equal((await page.goto(base + route))?.status(), 200, `Prerender route: ${route}`);
+        const component = references.get(route);
+        if (component) {
+          const declarations = await page.locator('.sdk-declaration').evaluateAll((sections) =>
+            sections.map((section) => ({
+              id: section.id,
+              code: section.querySelector('pre code')?.textContent,
+              links: [...section.querySelectorAll('a.sdk-type-link')].map((a) => [a.textContent, a.getAttribute('href')]),
+            })));
+          assert.equal(new Set(declarations.map((d) => d.id)).size, component.declarations.length);
+          for (const [i, symbol] of component.declarations.entries()) {
+            const { id, code, links } = declarations[i];
+            assert.equal(code, symbol.signature, route + '#' + id);
+            if (typeTargets.get(symbol.name) === route + '#' + symbol.name && symbol.kind !== 'function')
+              assert.equal(id, symbol.name);
+            for (const [name, href] of links) assert.equal(href, typeTargets.get(name!), name!);
+            for (const member of symbol.members) {
+              for (const name of member.type.match(/[A-Za-z_]\w*/g) ?? []) {
+                if (typeTargets.has(name)) assert.ok(links.some(([text]) => text === name), symbol.name + ' references ' + name);
+              }
+            }
+          }
+        }
         const header = page.locator('.site-header');
         assert.equal(await header.count(), 1);
         if (route === fluidKitPlayground) {
