@@ -949,7 +949,8 @@
             ],
             "model": {
               "kind": "nand",
-              "medium": "nand"
+              "medium": "nand",
+              "clock_gate": "clocks"
             }
           },
           {

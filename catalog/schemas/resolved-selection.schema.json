@@ -8111,6 +8111,13 @@
           "additionalProperties": false,
           "description": "nand hardware.",
           "properties": {
+            "clock_gate": {
+              "description": "Clock block whose NAND enable (FFF88030 bit 0x800) must be set for\nregister access.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "nand",
               "type": "string"
