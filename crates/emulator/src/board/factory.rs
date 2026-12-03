@@ -607,7 +607,7 @@ impl Engines {
                     )?));
                 }
                 Model::ArmV8A => {
-                    return Ok(Box::new(worker::spawn_aprofile(
+                    return Ok(Box::new(worker::spawn_board_aprofile(
                         core_index,
                         translation_cache_size_bytes,
                         memory.shared(),
@@ -632,7 +632,7 @@ impl Engines {
             // AArch64 exclusives use the board monitor, so the scheduler can
             // end a slice after a store-exclusive succeeds.
             let core = if model == Model::ArmV8A {
-                core.with_board_exclusives(false)?
+                core.with_board_exclusives(true)?
             } else {
                 core
             };
