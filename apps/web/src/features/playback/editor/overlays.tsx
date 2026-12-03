@@ -13,6 +13,7 @@ import {
   keyCaps,
   stateRaws,
   switchModalOptions,
+  switchRawFrame,
   typeKey,
   type KeyCap,
   type Typing,
@@ -144,9 +145,7 @@ export function RawStrip(props: {
                 class="flex flex-col items-center gap-[3px]"
                 onClick={() =>
                   props.update({
-                    ...s(),
-                    crop: i() + 1,
-                    created: 0,
+                    ...switchRawFrame(s(), i() + 1),
                     focus: { kind: 'raw', item: 'strip' },
                   })
                 }

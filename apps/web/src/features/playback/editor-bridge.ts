@@ -21,6 +21,7 @@ import {
   sectionOfFocus,
   settingValueName,
   stateRaws,
+  switchRawFrame,
   turnFrontDialOnCrop,
   visibleRailIds,
   type EditVersion,
@@ -429,7 +430,9 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
   }
 
   const rawFrames = next.rawFrames
-    ? next.rawFrames.map((f, i) => (i === next.crop - 1 ? { ...f, versions, activeVersion } : f))
+    ? next.rawFrames.map((f, i) =>
+        i === next.crop - 1 ? { ...f, versions, activeVersion, edited: true } : f,
+      )
     : undefined;
 
   return {
@@ -451,7 +454,7 @@ export function selectVersion(s: UnifiedState, index: number): UnifiedState {
   if (!target) return s;
   const rawFrames = s.rawFrames
     ? s.rawFrames.map((f, i) =>
-        i === s.crop - 1 ? { ...f, versions: s.versions, activeVersion: clamped } : f,
+        i === s.crop - 1 ? { ...f, versions: s.versions, activeVersion: clamped, edited: true } : f,
       )
     : undefined;
   return {
@@ -486,7 +489,9 @@ export function forkNewVersion(s: UnifiedState): UnifiedState {
   const versions = [...s.versions, created];
   const activeVersion = versions.length - 1;
   const rawFrames = s.rawFrames
-    ? s.rawFrames.map((f, i) => (i === s.crop - 1 ? { ...f, versions, activeVersion } : f))
+    ? s.rawFrames.map((f, i) =>
+        i === s.crop - 1 ? { ...f, versions, activeVersion, edited: true } : f,
+      )
     : undefined;
   return {
     ...s,
@@ -815,7 +820,7 @@ export function dispatchEditorKey(
     const raws = stateRaws(s);
     if (s.mode === 'raw' && raws.length > 1) {
       const nextCrop = ((s.crop - 1 + step + raws.length) % raws.length) + 1;
-      return { state: { ...s, crop: nextCrop, created: 0 }, aux };
+      return { state: switchRawFrame(s, nextCrop), aux };
     }
     // 3) Otherwise -> jump between sections
     const ids = visibleRailIds(s);

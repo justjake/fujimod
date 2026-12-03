@@ -1134,6 +1134,8 @@ export interface RawFrame {
   recipe?: RecipeValues;
   versions?: EditVersion[];
   activeVersion?: number;
+  /** Its variants changed in this editor session, to be saved on leaving. */
+  edited?: boolean;
 }
 
 export const RAWS: RawFrame[] = [
@@ -1513,6 +1515,34 @@ export function stateRaws(s: UnifiedState): RawFrame[] {
 export function activeRawFrame(s: UnifiedState): RawFrame {
   const list = stateRaws(s);
   return list[Math.max(0, Math.min(list.length - 1, s.crop - 1))] ?? list[0];
+}
+
+/** Another frame of the burst, by its number. With variants, the frame
+ * brings its own: the one it shows, that variant's look and crop, and its
+ * original for comparing. Without them, every frame shares one look. */
+export function switchRawFrame(s: UnifiedState, frame: number): UnifiedState {
+  const raws = stateRaws(s);
+  const at = Math.max(1, Math.min(raws.length, frame));
+  if (at === s.crop) return s;
+  const moved = { ...s, crop: at, created: 0 };
+  const versions = raws[at - 1].versions;
+  if (!s.versioned || !versions?.length) return moved;
+  const activeVersion = Math.max(0, Math.min(versions.length - 1, raws[at - 1].activeVersion ?? 0));
+  const shown = versions[activeVersion];
+  return {
+    ...moved,
+    versions,
+    activeVersion,
+    filmId: shown.filmId,
+    film: cloneFilm(shown.film),
+    recipeName: shown.recipeName,
+    slot: shown.slot,
+    recipe: { ...shown.recipe },
+    filmOnly: shown.filmOnly,
+    shotCrop: shown.crop ?? FULL_CROP,
+    savedRecipe: { ...versions[0].recipe },
+    savedFilmId: versions[0].filmId,
+  };
 }
 
 export function stateSavedRecipes(s: UnifiedState): SavedRecipe[] {
@@ -2642,7 +2672,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
          the edit's actions from the row. */
       if (s.frame) return s;
       if (key === 'ok') return { ...s, focus: { kind: 'raw', item: 'create' } };
-      return { ...s, crop: Math.max(1, Math.min(stateRaws(s).length, s.crop + step)), created: 0 };
+      return switchRawFrame(s, s.crop + step);
     }
     if (key === 'left' || key === 'right') return { ...s, focus: gridSide(s, f, step) };
     if (key !== 'ok') return s;
