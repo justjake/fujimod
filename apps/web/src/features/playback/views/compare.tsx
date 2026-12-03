@@ -1,8 +1,10 @@
 /* COMPARE: two frames side by side at the same zoom. */
 import { For, Show } from 'solid-js';
 
+import { LegendBar, PhotoMark, TitleBar } from '../../../design/kit/pieces';
+import type { Legend } from '../../../design/kit/terms';
 import { ICONS } from '../icons';
-import { Bar, Canvas, Html } from './parts';
+import { Canvas, Html } from './parts';
 
 export interface ComparePane {
   /** The frame's picture at the zoom and center, as the engine draws it. */
@@ -21,7 +23,7 @@ export interface CompareBody {
   panes: readonly [ComparePane, ComparePane];
   /** The pane OK moves in. */
   active: 0 | 1;
-  bar: readonly (readonly [string, string])[];
+  legend: Legend;
 }
 
 export interface CompareModel {
@@ -29,50 +31,24 @@ export interface CompareModel {
   body: CompareBody | null;
 }
 
-function Mark(props: { pane: ComparePane }) {
-  const cls = (name: string) => `${name}${props.pane.pop ? ' bpop' : ''}`;
-  return (
-    <Show when={props.pane.mark !== 'none'} fallback={<div class="open k-round" />}>
-      <Show
-        when={props.pane.mark === 'reject'}
-        fallback={
-          <span class={cls('pick k-round')} aria-label="Picked" innerHTML={ICONS.check()} />
-        }
-      >
-        <span class={cls('rej k-round')} aria-label="Reject" innerHTML={ICONS.x()} />
-      </Show>
-    </Show>
-  );
-}
-
 export function CompareView(props: { model: CompareModel }) {
   return (
     <Show when={props.model.body} fallback={<Canvas />}>
       {(b) => (
         <>
-          <div class="abs" style={{ inset: '0', background: '#000' }} />
-          <div class="title" style={{ height: '44px' }}>
-            <div class="t">COMPARE</div>
-            <div
-              style={{
-                display: 'flex',
-                'align-items': 'center',
-                gap: '8px',
-                'font-size': '18px',
-                color: '#ccc',
-              }}
-            >
-              <Html html={ICONS.zoom} />
-              <span>{`${b().zoom} · ${b().linked ? 'LINKED' : 'UNLINKED'}`}</span>
-            </div>
+          <div class="abs" style={{ inset: '0', background: 'var(--k-backdrop)' }} />
+          <div class="abs" style={{ left: 0, top: 0, width: '720px' }}>
+            <TitleBar title="COMPARE">
+              {`${b().zoom} · ${b().linked ? 'LINKED' : 'UNLINKED'}`}
+            </TitleBar>
           </div>
           <div
             style={{
               position: 'absolute',
               left: '0',
-              top: '44px',
+              top: '48px',
               width: '720px',
-              height: '392px',
+              height: '388px',
               display: 'flex',
               gap: '4px',
             }}
@@ -82,37 +58,30 @@ export function CompareView(props: { model: CompareModel }) {
                 <div
                   class="cpane"
                   data-side={side()}
-                  style={{
-                    position: 'relative',
-                    flex: '1 1 0',
-                    overflow: 'hidden',
-                    background: '#000',
-                  }}
+                  data-active={b().active === side() ? '' : undefined}
                 >
                   <Html html={p.scene} />
-                  <div
-                    class="badge"
-                    style={{ position: 'absolute', left: '12px', top: '12px', 'font-size': '17px' }}
-                    innerHTML={`${p.key ? `${ICONS.key()} ` : ''}${p.label}`}
-                  />
+                  <span class="k-badge pb-pane-label">
+                    <Show when={p.key}>
+                      <Html html={ICONS.key()} />
+                    </Show>
+                    {p.label}
+                  </span>
                   <div style={{ position: 'absolute', right: '12px', top: '12px' }}>
-                    <Mark pane={p} />
+                    <Show
+                      when={p.mark !== 'none' && p.mark}
+                      fallback={<div class="open k-round" />}
+                    >
+                      {(mark) => <PhotoMark mark={mark()} pop={p.pop} />}
+                    </Show>
                   </div>
-                  <Show when={b().active === side()}>
-                    <div
-                      style={{
-                        position: 'absolute',
-                        inset: '0',
-                        border: '3px solid #fff',
-                        'pointer-events': 'none',
-                      }}
-                    />
-                  </Show>
                 </div>
               )}
             </For>
           </div>
-          <Bar items={b().bar} />
+          <div class="abs" style={{ left: 0, bottom: 0, width: '720px' }}>
+            <LegendBar legend={b().legend} />
+          </div>
         </>
       )}
     </Show>

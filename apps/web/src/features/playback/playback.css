@@ -776,40 +776,6 @@
 .pb-screen .scene > div {
   position: absolute;
 }
-.pb-screen .title {
-  position: relative;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
-  box-sizing: border-box;
-  background: var(--k-title);
-  box-shadow: var(--k-title-edge);
-}
-.pb-screen .title .t {
-  font-size: 21px;
-  letter-spacing: 4px;
-  color: var(--k-title-ink, var(--k-ink));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.pb-screen .pg {
-  display: flex;
-  align-items: baseline;
-  gap: 2px;
-  white-space: nowrap;
-}
-.pb-screen .pg b {
-  font-size: 24px;
-  font-weight: 400;
-}
-.pb-screen .pg i {
-  font-style: normal;
-  font-size: 16px;
-  color: var(--k-ink-muted);
-}
 .pb-screen .sec {
   height: 34px;
   display: flex;
@@ -881,36 +847,24 @@
   letter-spacing: 0.4px;
   white-space: nowrap;
 }
-.pb-screen .panel {
-  padding: 0;
-  border-left: 0;
-  background: var(--k-panel);
-  box-shadow: var(--k-panel-edge);
-  backdrop-filter: var(--k-blur);
-  border-radius: var(--k-radius);
-  text-shadow: var(--k-plate-text);
+/* ---- a Menu or a Question presented over the screen it came from ---- */
+.pb-screen .pb-sheet {
+  position: absolute;
+  right: 0;
+  top: 0;
+  height: 480px;
 }
-.pb-screen .panel.side {
-  border-radius: 0;
-}
-.pb-screen .chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: auto;
-  padding: 2px 10px;
-  border: 1.5px solid rgba(255, 255, 255, 0.9);
-  border-radius: calc(var(--k-radius) / 2);
-  font-size: 20px;
-  font-weight: 400;
-  letter-spacing: 1px;
-  white-space: nowrap;
+.pb-screen .pb-modal {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
 }
 .pb-screen .pick {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: #21a66e;
+  background: var(--k-pick);
   box-shadow:
     0 1px 3px rgba(0, 0, 0, 0.55),
     inset 0 0 0 1px rgba(255, 255, 255, 0.22);
@@ -923,7 +877,7 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: #d63a44;
+  background: var(--k-reject);
   box-shadow:
     0 1px 3px rgba(0, 0, 0, 0.55),
     inset 0 0 0 1px rgba(255, 255, 255, 0.22);
@@ -953,69 +907,6 @@
     0 0 0 1.5px rgb(0 0 0 / 0.7);
   border-radius: calc(var(--k-radius) / 3);
   pointer-events: none;
-}
-.pb-screen .bar {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 720px;
-  height: 44px;
-  background: var(--k-legend);
-  box-shadow: var(--k-legend-edge);
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding: 0 20px;
-  box-sizing: border-box;
-  font-size: 18px;
-  color: var(--k-ink-muted);
-  letter-spacing: 0.4px;
-  white-space: nowrap;
-}
-.pb-screen .bar .end {
-  margin-left: auto;
-}
-.pb-screen .k {
-  padding: 0 6px;
-  background: var(--k-keycap);
-  color: var(--k-keycap-ink);
-  border-radius: calc(var(--k-radius) / 3);
-  font-size: 16px;
-  font-weight: 500;
-  margin-right: 7px;
-}
-.pb-screen .rail {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 76px;
-  height: 480px;
-  background: var(--k-rail);
-  box-shadow: var(--k-rail-edge);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding-top: 12px;
-  box-sizing: border-box;
-}
-.pb-screen .tab {
-  width: 56px;
-  height: 50px;
-  border-radius: var(--k-radius);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  color: var(--k-ink-muted);
-}
-.pb-screen .tab.on {
-  color: var(--k-ink);
-}
-.pb-screen .sep {
-  width: 44px;
-  height: 1px;
-  background: var(--k-track);
 }
 .pb-screen .main {
   position: absolute;
@@ -1070,22 +961,6 @@
   opacity: 1;
   transform: translate(-50%, 0);
 }
-.pb-screen .scrimT {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 720px;
-  height: 100px;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0));
-}
-.pb-screen .scrimB {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 720px;
-  height: 180px;
-  background: linear-gradient(0deg, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0));
-}
 
 /* ---- THIS FRAME: the kit's drawer over the screen it rose from ---- */
 .pb-screen .pb-frame {
@@ -1124,29 +999,6 @@
 .pb-screen .tabbody {
   position: absolute;
   inset: 0;
-}
-.pb-screen .pill {
-  position: absolute;
-  left: 10px;
-  width: 56px;
-  height: 50px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--k-radius);
-  background: var(--k-focus-plate);
-  box-shadow: var(--k-focus-plate-edge);
-}
-.pb-screen .pill.focus {
-  box-shadow:
-    var(--k-focus-plate-edge),
-    inset 0 0 0 3px var(--k-accent);
-}
-.pb-screen .pill.mv {
-  animation: pb-pillMove 0.15s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.pb-screen .rail .tab {
-  position: relative;
-  z-index: 1;
 }
 .pb-screen .scrolly {
   animation: pb-scrollY 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -1292,11 +1144,6 @@
     transform: translateY(var(--dy));
   }
 }
-@keyframes pb-pillMove {
-  from {
-    transform: translateY(var(--pd));
-  }
-}
 @keyframes pb-tlineMove {
   from {
     transform: translateX(var(--td)) scaleX(var(--ts));
@@ -1376,13 +1223,13 @@
 .pb-screen .a-sheet .shade {
   animation: pb-fadeIn 0.14s ease-out;
 }
-.pb-screen .a-sheet .panel {
+.pb-screen .a-sheet .pb-modal {
   animation: pb-upIn 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .pb-screen .a-sheet .pb-frame {
   animation: pb-upIn 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.pb-screen .a-sheet .panel.side {
+.pb-screen .a-sheet .pb-sheet {
   animation: pb-sheetR 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .pb-screen .a-sheet .gcard {
@@ -1405,8 +1252,8 @@
   animation: pb-infoSwap 0.11s ease-out;
 }
 
-.pb-screen .view.o-sheet > :not(.shade):not(.panel):not(.gcard):not(.ov):not(.pb-frame),
-.pb-screen .view.o-modal > :not(.shade):not(.panel):not(.ov) {
+.pb-screen .view.o-sheet > :not(.shade):not(.pb-sheet):not(.gcard):not(.ov):not(.pb-frame),
+.pb-screen .view.o-modal > :not(.shade):not(.pb-modal):not(.ov) {
   display: none;
 }
 .pb-screen .view.o-sheet .shade,
@@ -1416,13 +1263,13 @@
 .pb-screen .view.o-modal .ov {
   animation: pb-fadeOut 0.14s ease-out forwards;
 }
-.pb-screen .view.o-sheet .panel.side {
+.pb-screen .view.o-sheet .pb-sheet {
   animation: pb-sheetOutR 0.15s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 .pb-screen .view.o-sheet .pb-frame {
   animation: pb-downOut 0.14s ease-in forwards;
 }
-.pb-screen .view.o-modal .panel {
+.pb-screen .view.o-modal .pb-modal {
   animation: pb-downOut 0.14s ease-in forwards;
 }
 .pb-screen .view.o-strip > :not(.strip) {
@@ -1493,17 +1340,7 @@
     0 0 8px rgba(0, 0, 0, 0.8);
 }
 
-/* ---- photo HUD styles ---- */
-.pb-screen.novig .scrimT,
-.pb-screen.novig .scrimB,
-.pb-screen.hud-soft .scrimT,
-.pb-screen.hud-soft .scrimB,
-.pb-screen.hud-outline .scrimT,
-.pb-screen.hud-outline .scrimB,
-.pb-screen.hud-pills .scrimT,
-.pb-screen.hud-pills .scrimB {
-  display: none;
-}
+/* ---- text over a picture: the HUD style decides what keeps it legible ---- */
 .pb-screen.hud-soft .ov {
   text-shadow:
     0 0 1.5px rgba(0, 0, 0, 0.8),
@@ -1532,16 +1369,6 @@
 .pb-screen.hud-outline .ov .rej svg {
   filter: none;
 }
-.pb-screen.hud-soft .cslot {
-  border-color: rgba(255, 255, 255, 0.85);
-  background: rgba(0, 0, 0, 0.24);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
-}
-.pb-screen.hud-soft .chip {
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
-  background: rgba(0, 0, 0, 0.3);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
-}
 .pb-screen.hud-outline .ov {
   text-shadow:
     -1px -1px 0 rgba(0, 0, 0, 0.88),
@@ -1567,18 +1394,8 @@
     0.65px 0.65px 0 rgba(0, 0, 0, 0.82),
     0 1px 2px rgba(0, 0, 0, 0.5);
 }
-.pb-screen.hud-outline .chip {
-  background: rgba(0, 0, 0, 0.36);
-  border-color: rgba(255, 255, 255, 0.85);
-}
 .pb-screen.hud-outline .ov svg {
   filter: drop-shadow(0 0 1.4px rgba(0, 0, 0, 0.9));
-}
-.pb-screen.hud-pills .hudpill {
-  background: var(--k-chip);
-  box-shadow: var(--k-chip-edge);
-  padding: 3px 10px;
-  border-radius: calc(var(--k-radius) / 2);
 }
 .pb-screen.hud-pills .ov,
 .pb-screen.hud-pills .ov .ov-md,
@@ -1587,81 +1404,219 @@
   text-shadow: none;
 }
 
-/* ---- top tabs & rail ---- */
-.pb-screen .rail.float {
-  z-index: 5;
-  box-shadow: 6px 0 18px rgba(0, 0, 0, 0.6);
+/* The picture's facts, in the kit's Picture drawing: the theme's own text
+   shadow or plate is the default; soft, outline and pills restyle it, and a
+   HIGH CONTRAST screen keeps its plates. The scrim is the edge gradient. */
+.pb-screen.novig .k-picture::before,
+.pb-screen.novig .k-picture::after {
+  display: none;
 }
-.pb-screen .rail.slide {
-  animation: pb-railIn 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+.pb-screen:not(.novig):not(.k-theme-high-contrast) .k-picture::before {
+  height: 100px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0));
 }
-.pb-screen .tbar {
+.pb-screen:not(.novig):not(.k-theme-high-contrast) .k-picture::after {
+  height: 180px;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0));
+}
+.pb-screen:not(.novig) .pb-hud[data-tall] .k-picture::after {
+  height: 220px;
+}
+.pb-screen.hud-soft:not(.k-theme-high-contrast) .k-picture .k-over {
+  text-shadow:
+    0 0 1.5px rgba(0, 0, 0, 0.8),
+    0 1px 3px rgba(0, 0, 0, 0.78),
+    0 0 10px rgba(0, 0, 0, 0.42);
+}
+.pb-screen.hud-soft:not(.k-theme-high-contrast) .k-picture :is(.k-picture-when, .k-picture-file) {
+  text-shadow:
+    0 0 0.7px rgba(0, 0, 0, 0.7),
+    0 0.8px 1.6px rgba(0, 0, 0, 0.78),
+    0 0 4px rgba(0, 0, 0, 0.3);
+}
+.pb-screen.hud-soft:not(.k-theme-high-contrast) .k-picture svg {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 4px rgba(0, 0, 0, 0.4));
+}
+.pb-screen.hud-soft .k-picture .k-mark svg,
+.pb-screen.hud-outline .k-picture .k-mark svg {
+  filter: none;
+}
+.pb-screen.hud-soft .k-picture .k-badge {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.3);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+.pb-screen.hud-outline:not(.k-theme-high-contrast) .k-picture .k-over {
+  text-shadow:
+    -1px -1px 0 rgba(0, 0, 0, 0.88),
+    1px -1px 0 rgba(0, 0, 0, 0.88),
+    -1px 1px 0 rgba(0, 0, 0, 0.88),
+    1px 1px 0 rgba(0, 0, 0, 0.88),
+    0 2px 4px rgba(0, 0, 0, 0.65);
+}
+.pb-screen.hud-outline:not(.k-theme-high-contrast)
+  .k-picture
+  :is(.k-picture-when, .k-picture-file) {
+  text-shadow:
+    -0.65px -0.65px 0 rgba(0, 0, 0, 0.82),
+    0.65px -0.65px 0 rgba(0, 0, 0, 0.82),
+    -0.65px 0.65px 0 rgba(0, 0, 0, 0.82),
+    0.65px 0.65px 0 rgba(0, 0, 0, 0.82),
+    0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.pb-screen.hud-outline .k-picture .k-badge {
+  background: rgba(0, 0, 0, 0.36);
+}
+.pb-screen.hud-outline:not(.k-theme-high-contrast) .k-picture svg {
+  filter: drop-shadow(0 0 1.4px rgba(0, 0, 0, 0.9));
+}
+.pb-screen.hud-pills
+  .k-picture
+  :is(.k-picture-what, .k-picture-marks, .k-picture-bottom .k-picture-line):not(:empty) {
+  background: var(--k-chip);
+  box-shadow: var(--k-chip-edge);
+  padding: 3px 10px;
+  border-radius: calc(var(--k-radius) / 2);
+}
+.pb-screen.hud-pills .k-picture .k-over {
+  text-shadow: none;
+  background: none;
+  padding: 0;
+}
+.pb-screen .k-picture .k-picture-bottom .k-picture-line:empty {
+  display: none;
+}
+
+/* A movie's progress bar, over the picture. */
+.pb-movie-track {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--k-chip);
+  box-shadow: var(--k-chip-edge);
+}
+.pb-movie-fill {
   position: absolute;
   left: 0;
   top: 0;
-  width: 720px;
-  height: 48px;
-  background: var(--k-title);
-  box-shadow: var(--k-title-edge);
+  height: 6px;
+  border-radius: 3px;
+  background: var(--k-slider-fill-on);
+}
+.pb-movie-thumb {
+  position: absolute;
+  top: -5px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--k-slider-thumb-on);
+}
+
+/* The information page: the exposure under the histogram, the pages of
+   facts under the picture. */
+.pb-info-exposure {
   display: flex;
-  align-items: stretch;
-  box-sizing: border-box;
-  z-index: 5;
-}
-.pb-screen .tbar.float {
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
-}
-.pb-screen .tbar.slide {
-  animation: pb-barDown 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.pb-screen .ttab {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 18px;
-  color: var(--k-ink-muted);
-  cursor: pointer;
-}
-.pb-screen .ttab svg {
-  width: 24px;
-  height: 24px;
-}
-.pb-screen .ttab.on {
+  gap: 14px;
+  white-space: nowrap;
   color: var(--k-ink);
 }
-.pb-screen .tline {
+.pb-info-column {
+  row-gap: 2px;
+}
+.pb-info-column .k-fact {
+  font-size: 16.5px;
+}
+.pb-info-stars {
+  display: inline-flex;
+  color: var(--k-ink);
+}
+.pb-info-sec .k-tabs {
+  position: relative;
+  height: 34px;
+}
+.pb-info-sec .k-facts {
+  padding: 8px 20px 0;
+}
+.pb-info-recipe {
+  color: var(--k-ink);
+  font-size: 18px;
+}
+
+/* Compare's two frames: the one OK moves in carries the theme's ring. */
+.pb-screen .cpane {
+  position: relative;
+  flex: 1 1 0;
+  overflow: hidden;
+  background: var(--k-backdrop);
+}
+.pb-screen .cpane[data-active]::after {
+  content: '';
   position: absolute;
-  bottom: 0;
-  height: 3px;
-  background: var(--k-ink);
-  transform-origin: 0 0;
+  inset: 0;
+  box-shadow: var(--k-ring);
   pointer-events: none;
 }
-.pb-screen .tline.mv {
+.pb-pane-label {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  font-size: 17px;
+}
+
+/* Zoom's loupe: where the magnified view sits in the frame. */
+.pb-loupe {
+  right: 20px;
+  bottom: 60px;
+  width: 120px;
+  height: 80px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1.5px var(--k-ink);
+  border-radius: calc(var(--k-radius) / 3);
+}
+.pb-loupe-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--k-ink);
+  background: color-mix(in srgb, var(--k-ink) 25%, transparent);
+}
+
+/* ---- the library's places: the kit's tabs or rail, which can float ---- */
+.pb-screen .pb-places {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+}
+.pb-screen .pb-places-rail {
+  width: 76px;
+  height: 480px;
+}
+.pb-screen .pb-places-tabs {
+  width: 720px;
+  height: 48px;
+}
+.pb-screen .pb-places-rail.float {
+  box-shadow: 6px 0 18px rgba(0, 0, 0, 0.6);
+}
+.pb-screen .pb-places-rail.slide {
+  animation: pb-railIn 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.pb-screen .pb-places-tabs.float {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
+}
+.pb-screen .pb-places-tabs.slide {
+  animation: pb-barDown 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* The current tab's line slides from the tab it left. */
+.pb-screen .k-tab.mv::after {
+  transform-origin: 0 0;
   animation: pb-tlineMove 0.15s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.pb-screen .tbar.focus .ttab.on {
-  background: var(--k-focus-plate);
-  box-shadow: var(--k-focus-plate-edge);
-}
-.pb-screen .tbar.focus .tline {
-  background: var(--k-accent);
-}
-.pb-screen .tbar .cnt {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  padding-right: 18px;
-  font-size: 17px;
-  color: var(--k-ink-muted);
-  white-space: nowrap;
-}
-.pb-screen .tbar .tsep {
-  width: 1px;
-  align-self: stretch;
-  margin: 11px 4px;
-  background: var(--k-track);
+/* The cursor's bar on a menu row slides in from the row it left. */
+.pb-screen .k-menu[data-moved] .k-row[data-focus]::before {
+  animation: pb-barIn 0.11s ease-out;
+  transform-origin: 50% 50%;
 }
 .pb-screen .ov {
   text-shadow:
@@ -1686,11 +1641,12 @@
   border-radius: 3px;
 }
 .pb-screen .daynum.has {
-  color: #fff;
-  background: rgba(0, 0, 0, 0.62);
+  color: var(--k-ink);
+  background: var(--k-chip);
+  box-shadow: var(--k-chip-edge);
 }
 .pb-screen .daynum.empty {
-  color: #8c8c8c;
+  color: var(--k-ink-dim);
 }
 .pb-screen .blink {
   position: absolute;
@@ -1717,10 +1673,6 @@
   border-radius: var(--k-radius);
   text-shadow: var(--k-plate-text);
 }
-.pb-screen .pfoot {
-  background: var(--k-legend);
-  box-shadow: var(--k-legend-edge);
-}
 .pb-screen .histbox {
   background: var(--k-well);
   box-shadow: var(--k-well-edge);
@@ -1728,9 +1680,6 @@
 }
 .pb-screen .histbox svg rect {
   fill: transparent;
-}
-.pb-screen .info-sec {
-  border-top: 1px solid var(--k-track);
 }
 .pb-screen .info-side {
   border-right: 1px solid var(--k-track);
@@ -1740,18 +1689,6 @@
 }
 .pb-screen .rth {
   border-radius: calc(var(--k-radius) / 3);
-}
-
-/* GLASS draws the info sections as cards inset from the screen. */
-.pb-screen.k-theme-glass .info-sec {
-  left: 18px !important;
-  width: 684px !important;
-  border-top: 0 !important;
-  background: var(--k-plate);
-  border-radius: var(--k-radius);
-  padding: 8px 14px 7px !important;
-  box-sizing: border-box;
-  box-shadow: var(--k-plate-edge);
 }
 
 /* Overlaid RGB / Luma histogram toggled with ▼ on a normal still */

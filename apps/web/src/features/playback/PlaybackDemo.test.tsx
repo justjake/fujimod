@@ -131,7 +131,7 @@ test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and dispos
     expect(rlButton).toBeTruthy();
     rlButton?.click();
     flush();
-    expect(host.querySelector('.pb-screen .tbar')).toBeTruthy();
+    expect(host.querySelector('.pb-screen .k-tabs')).toBeTruthy();
     expect(host.querySelector('.pb-hint [data-h="rd"] span')?.textContent).toBe('Grid size');
 
     // Switch layout to Filmstrip -> auto-hide switch disables
