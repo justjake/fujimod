@@ -501,6 +501,14 @@ impl Service {
         match self {
             Self::Inline(domain) => domain.checkpoint(previous),
             Self::Thread(remote) => {
+                // Run boundaries relay worker effects before stopping. Refuse
+                // owner-side work that has arrived but has not been applied.
+                if !remote.pending.is_empty()
+                    || !remote.wakes.is_empty()
+                    || !remote.written.is_empty()
+                {
+                    return Err("device domain checkpoint requires delivered worker effects".into());
+                }
                 let domain = remote.take()?;
                 let checkpoint = domain.checkpoint(previous);
                 remote.give(domain)?;
@@ -1208,7 +1216,14 @@ impl Domain {
         {
             return Err("domain deadline geometry differs".into());
         }
-        Timeline::restore(&saved.timeline)?.validate_targets(self.bus.len(), 0)?;
+        let timeline = Timeline::restore(&saved.timeline)?;
+        if timeline.ratio() != self.timeline.ratio() {
+            return Err("domain snapshot clock ratio differs".into());
+        }
+        timeline.validate_targets(self.bus.len(), 0)?;
+        if timeline.has_target(Target::DomainEvent) {
+            return Err("domain snapshot queue contains a board proxy".into());
+        }
         Ok(())
     }
 
@@ -1947,6 +1962,99 @@ mod tests {
         );
         assert_eq!(restored_board.next_event().unwrap().at, 50);
         assert_eq!(domain.timeline.now(), 0);
+    }
+
+    #[test]
+    fn portable_domain_checkpoint_refuses_invalid_layout_and_scheduler_state() {
+        let domain = domain_at(50);
+        let before = domain.state();
+        let saved = domain.checkpoint(None).unwrap();
+        let encoded = saved.export().unwrap();
+        assert!(domain.import_checkpoint(&encoded).is_ok());
+        for malformed in [
+            encoded.clone().with_children(Vec::new()),
+            encoded.clone().with_blobs(vec![Arc::from([0u8])]),
+        ] {
+            assert_eq!(
+                domain.import_checkpoint(&malformed).err().as_deref(),
+                Some("domain snapshot has an unexpected layout")
+            );
+        }
+
+        let mut wrong_clock = saved.clone();
+        wrong_clock.timeline = Timeline::new(Ratio::new(2, 1).unwrap(), 0).unwrap().save();
+        assert_eq!(
+            domain
+                .import_checkpoint(&wrong_clock.export().unwrap())
+                .err()
+                .as_deref(),
+            Some("domain snapshot clock ratio differs")
+        );
+
+        for (target, error) in [
+            (
+                Target::DeviceEvent(1),
+                "timeline snapshot targets an absent device/processor",
+            ),
+            (
+                Target::DomainEvent,
+                "domain snapshot queue contains a board proxy",
+            ),
+        ] {
+            let mut bad_event = saved.clone();
+            let mut timeline = Timeline::restore(&bad_event.timeline).unwrap();
+            timeline.schedule(target, 51, 0).unwrap();
+            bad_event.timeline = timeline.save();
+            assert_eq!(
+                domain
+                    .import_checkpoint(&bad_event.export().unwrap())
+                    .err()
+                    .as_deref(),
+                Some(error)
+            );
+        }
+        assert_eq!(domain.state(), before);
+    }
+
+    #[test]
+    fn portable_domain_checkpoint_refuses_undelivered_effects() {
+        let mut domain = domain_at(50);
+        domain.pending.push(PendingEffect::Pause);
+        let point = domain.checkpoint(None).unwrap();
+        assert_eq!(
+            point.export().err().as_deref(),
+            Some("portable snapshots cannot carry undelivered domain effects")
+        );
+    }
+
+    #[test]
+    fn threaded_domain_checkpoint_refuses_unapplied_worker_reports() {
+        use fujimod_emulator_cpu::domain::DomainReport;
+
+        let domain = domain_at(50);
+        for report in [
+            DomainReport {
+                effects: vec![Box::new(PendingEffect::Pause)],
+                ..DomainReport::default()
+            },
+            DomainReport {
+                wakes: vec![0],
+                ..DomainReport::default()
+            },
+            DomainReport {
+                written: vec![(0x1000, 4)],
+                ..DomainReport::default()
+            },
+        ] {
+            let (sender, _) = std::sync::mpsc::channel();
+            let mut remote = Remote::new(RemoteMeta::of(&domain), Box::new(Threaded(sender)));
+            remote.absorb_report(report);
+            let service = Service::Thread(Box::new(remote));
+            assert_eq!(
+                service.checkpoint(None).err().as_deref(),
+                Some("device domain checkpoint requires delivered worker effects")
+            );
+        }
     }
 
     struct FastDevice(Arc<AtomicU32>);

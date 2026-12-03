@@ -242,6 +242,9 @@ impl Timeline {
     pub fn next_event(&self) -> Option<Event> {
         self.queue.first().copied()
     }
+    pub fn has_target(&self, target: Target) -> bool {
+        self.queue.iter().any(|event| event.target == target)
+    }
     /// Explicit model events available to a worker for an access within this window.
     pub fn device_events_through(&self, end: u64) -> Vec<Event> {
         self.queue
