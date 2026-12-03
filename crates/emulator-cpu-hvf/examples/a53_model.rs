@@ -240,8 +240,94 @@ fn main() -> Result<(), String> {
             })
             .is_err()
     );
+    // A prefetch has no modeled store footprint. DC ZVA invalidates only
+    // reservations overlapping its native, naturally aligned zero block.
+    let reserved = vm.cpu(Model::ArmV8A)?;
+    let writer = vm.cpu(Model::ArmV8A)?;
+    reserved.map_zeroed(0x40000, 0x44000, 7)?;
+    reserved.write_memory(0x80000, &0x401_u64.to_le_bytes())?;
+    reserved.write_memory(0x80008, &0x401_u64.to_le_bytes())?; // VA alias of the same block.
+    for (core, affinity) in [(&reserved, 0), (&writer, 1)] {
+        set(core, system(0xc005), affinity)?;
+        core.configure_aarch64_model(Config::reference())?;
+        set(core, system(0xc100), 0x80000)?; // TTBR0_EL1: identity 1 GiB block.
+        set(core, system(0xc102), 32)?; // TCR_EL1.
+        set(core, system(0xc510), 0xff)?; // MAIR_EL1: Normal WB memory.
+        set(core, system(0xc080), 0x30d0_0805)?;
+    }
+    for (index, word) in [0x885f_7c20_u32, 0x8802_7c20].into_iter().enumerate() {
+        reserved.write_memory(0x10400 + index as u64 * 4, &word.to_le_bytes())?;
+    }
+    writer.write_memory(0x10430, &mrs(0xd807, 15).to_le_bytes())?;
+    run(&writer, 0x10430, 1)?;
+    let dczid = get(&writer, Register::X(15))?;
+    assert_eq!(dczid & 16, 0, "native DC ZVA must be available");
+    let zero_bytes = 4_usize << (dczid & 15);
+    assert!(zero_bytes <= 0x10000);
+    let mut failures = Vec::new();
+    for (name, word, address, should_fail) in [
+        ("PRFM literal", 0xd800_0000_u32, 0x60000, false),
+        ("PRFM immediate", 0xf980_0020, 0x60000, false),
+        ("PRFUM unscaled", 0xf880_0020, 0x60000, false),
+        ("PRFM register", 0xf8a2_6820, 0x60000, false),
+        ("DC ZVA disjoint", 0xd50b_7421, 0x60003, false),
+        ("DC ZVA overlapping", 0xd50b_7421, 0x40003, true),
+        ("DC ZVA disjoint alias", 0xd50b_7421, 0x4006_0003, false),
+        ("DC ZVA overlapping alias", 0xd50b_7421, 0x4004_0003, true),
+        ("STR disjoint", 0xb900_0020, 0x60000, false),
+        ("STR overlapping", 0xb900_0020, 0x40000, true),
+    ] {
+        writer.write_memory(0x10420, &word.to_le_bytes())?;
+        writer.write_memory(0x40000, &vec![0xa5; zero_bytes + 16])?;
+        writer.write_memory(0x60000, &vec![0xa5; zero_bytes + 16])?;
+        set(&reserved, Register::X(1), 0x40000)?;
+        set(&writer, Register::X(1), address)?;
+        set(&writer, Register::X(2), 0)?;
+        set(&writer, Register::X(0), 99)?;
+        run(&reserved, 0x10400, 1)?;
+        run(&writer, 0x10420, 1)?;
+        assert_eq!(get(&writer, Register::Pc)?, 0x10424);
+        if word == 0xd50b_7421 {
+            let mut actual = vec![0xff; zero_bytes + 16];
+            writer.read_virtual(
+                address & !(zero_bytes as u64 - 1),
+                Access::Read,
+                &mut actual,
+            )?;
+            assert!(
+                actual[..zero_bytes].iter().all(|&byte| byte == 0),
+                "{name} did not zero its block"
+            );
+            assert_eq!(
+                &actual[zero_bytes..],
+                &[0xa5; 16],
+                "{name} exceeded its block"
+            );
+        }
+        set(&reserved, Register::X(0), 42)?;
+        run(&reserved, 0x10404, 1)?;
+        let status = get(&reserved, Register::X(2))?;
+        if status != u64::from(should_fail) {
+            failures.push(format!(
+                "{name}: STXR status {status}, expected {}",
+                u8::from(should_fail)
+            ));
+        } else {
+            let mut actual = [0; 4];
+            reserved.read_memory(0x40000, &mut actual)?;
+            let expected = if !should_fail {
+                42
+            } else if word == 0xd50b_7421 {
+                0
+            } else {
+                99
+            };
+            assert_eq!(u32::from_le_bytes(actual), expected, "{name} memory result");
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("; "));
     println!(
-        "PASS: Exact A53 identity/affinity, SCTLR projection, cache loop, before-entry timer/hints and portable restore"
+        "PASS: Exact A53 identity/affinity, SCTLR projection, cache loop, before-entry timer/hints, reservation footprints and portable restore"
     );
     Ok(())
 }

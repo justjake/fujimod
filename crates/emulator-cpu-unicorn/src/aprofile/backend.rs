@@ -239,6 +239,16 @@ impl Cpu for Core {
         }
         Ok(())
     }
+    fn set_poll_loops(&self, enabled: bool) -> Result<(), String> {
+        let e = &self.execution;
+        e.memory.require_stopped()?;
+        if e.poll_loops.get() != enabled {
+            // The permission changes which loop branches need observation.
+            e.cpu.invalidate_code(None)?;
+            e.poll_loops.set(enabled);
+        }
+        Ok(())
+    }
     fn set_loop_mode(&self, mode: loops::LoopMode) -> Result<(), String> {
         let e = &self.execution;
         e.memory.require_stopped()?;
@@ -494,16 +504,8 @@ impl Cpu for Core {
             e.require_model_el1()?;
         }
         let _guest_tick = crate::GuestClockTickScope::new(e.policy.get());
-        // `FUJIMOD_A64_LOOP_PROOFS=0` is a host-only measurement switch: it
-        // runs the same code with the prover off, so a benchmark can compare
-        // the two without a second build.
-        // Read once per process: runs are too frequent for a getenv each.
-        static PROOFS_ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let proofs_allowed = *PROOFS_ALLOWED
-            .get_or_init(|| std::env::var("FUJIMOD_A64_LOOP_PROOFS").as_deref() != Ok("0"));
         e.prove_loops.set(
             e.loop_window.replace(false)
-                && proofs_allowed
                 && e.can_prove_loops()
                 && request.until.is_none()
                 && request.instructions.is_some(),
@@ -511,7 +513,8 @@ impl Cpu for Core {
         #[cfg(not(target_os = "emscripten"))]
         if let Some(polls) = &e.clocked_polls {
             polls.begin(
-                e.policy.get() == ExecutionPolicy::Interactive
+                e.poll_loops.get()
+                    && e.policy.get() == ExecutionPolicy::Interactive
                     && request.until.is_none()
                     && request.instructions.is_some(),
             );

@@ -57,6 +57,7 @@ struct Execution {
     aarch64_model: RefCell<Option<arm64::cortex_a53::State>>,
     interrupt_registers: RefCell<Option<Arc<dyn InterruptRegisterPort>>>,
     window_events: RefCell<Option<(Arc<events::WindowEvents>, usize)>>,
+    poll_loops: Cell<bool>,
     loop_mode: Cell<loops::LoopMode>,
     loop_window: Cell<bool>,
     prove_loops: Cell<bool>,
@@ -204,6 +205,7 @@ impl Core {
             aarch64_model: RefCell::new(None),
             interrupt_registers: RefCell::new(None),
             window_events: RefCell::new(None),
+            poll_loops: Cell::new(true),
             // AArch64 loop proofs are off until an owner asks for them: on
             // xt5-431 to REC their candidate observation cost 8% of the run
             // (39.5 s against 36.5 s for two guest seconds) and fast-forwarded
@@ -217,9 +219,9 @@ impl Core {
             prove_loops: Cell::new(false),
             proofs: a64::Proofs::default(),
             #[cfg(not(target_os = "emscripten"))]
-            clocked_polls: (pending_interrupts.is_some()
-                && std::env::var_os("FUJIMOD_POLL_LOOPS").is_none_or(|value| value != "0"))
-            .then(clocked_poll::Polls::default),
+            clocked_polls: pending_interrupts
+                .is_some()
+                .then(clocked_poll::Polls::default),
             ring: UnsafeCell::new(Box::new([0; 64])),
             owned: RefCell::new(vec![]),
             count: Cell::new(0),
@@ -596,7 +598,9 @@ impl Execution {
     /// Interactive mode with the mode's permission. Whether the current run
     /// is in a stable window is `prove_loops`, fixed when the run begins.
     fn can_prove_loops(&self) -> bool {
-        self.coarse() && self.loop_mode.get() == loops::LoopMode::Accelerate
+        self.poll_loops.get()
+            && self.coarse()
+            && self.loop_mode.get() == loops::LoopMode::Accelerate
     }
 
     /// Whether the running window may fast-forward a loop right now.

@@ -1241,6 +1241,12 @@ pub trait Cpu {
     fn select_armv7a_affinity_policy(&self, _policy: ExecutionPolicy) -> Result<(), String> {
         Ok(())
     }
+    /// Allow instruction-proven polling acceleration for this processor.
+    /// The execution owner supplies and checkpoints this choice. Backends
+    /// without polling acceleration have nothing to configure.
+    fn set_poll_loops(&self, _enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
     /// Configure instruction-proven loops; statistics remain observational.
     fn set_loop_mode(&self, mode: loops::LoopMode) -> Result<(), String> {
         if mode == loops::LoopMode::Disabled {

@@ -905,37 +905,55 @@ fn main() -> Result<(), String> {
         cpu.invalidate_code(Some((0x10320, 0x1032c)))?;
         set(&cpu, Register::X(1), 0x8900000);
         cpu.set_execution_policy(ExecutionPolicy::Interactive)?;
-        cpu.set_guest_clock(Clock {
-            now: 1_000_000,
-            phase: 0,
-            ratio: timeline::Ratio::new(1, 1)?,
-        })?;
-        let before = io.reads.len();
-        let held_run = cpu
-            .start_run(Run {
-                begin: 0x10320,
-                until: None,
-                watchdog_us: 2_000_000,
-                instructions: Some(20_000_000),
-            })
-            .map_err(|e| e.to_string())?;
-        loop {
-            match cpu.poll_run(held_run).map_err(|e| e.to_string())? {
-                RunStatus::Running => thread::yield_now(),
-                RunStatus::CallbackPending => cpu
-                    .service_pending_callback(held_run)
-                    .map_err(|e| e.to_string())?,
-                RunStatus::Complete(result) => {
-                    result.map_err(|e| e.to_string())?;
-                    break;
+        for enabled in [false, true] {
+            cpu.set_poll_loops(enabled)?;
+            // A different processor's choice must not overwrite this one.
+            peer.set_poll_loops(!enabled)?;
+            calls.store(0, Ordering::Relaxed);
+            cpu.set_guest_clock(Clock {
+                now: 1_000_000,
+                phase: 0,
+                ratio: timeline::Ratio::new(1, 1)?,
+            })?;
+            let before = io.reads.len();
+            let held_run = cpu
+                .start_run(Run {
+                    begin: 0x10320,
+                    until: None,
+                    watchdog_us: 2_000_000,
+                    instructions: Some(20_000_000),
+                })
+                .map_err(|e| e.to_string())?;
+            if enabled {
+                assert!(cpu.set_poll_loops(!enabled).is_err());
+            }
+            loop {
+                match cpu.poll_run(held_run).map_err(|e| e.to_string())? {
+                    RunStatus::Running => thread::yield_now(),
+                    RunStatus::CallbackPending => cpu
+                        .service_pending_callback(held_run)
+                        .map_err(|e| e.to_string())?,
+                    RunStatus::Complete(result) => {
+                        result.map_err(|e| e.to_string())?;
+                        break;
+                    }
                 }
             }
+            assert_eq!(io.reads.split_off(before), vec![(0xc, 4)]);
+            // Enabled: record, repeat (trace), repeat (skip), then expiry.
+            // Disabled: the processor executes the intervening poll rounds.
+            let reads = calls.load(Ordering::Relaxed);
+            if enabled {
+                assert_eq!(reads, 4);
+            } else {
+                assert!(
+                    reads > 4,
+                    "disabled polling still skipped the held interval: {reads} reads"
+                );
+            }
+            assert_eq!(get(&cpu, Register::Pc), 0x10328);
         }
-        assert_eq!(io.reads.split_off(before), vec![(0xc, 4)]);
-        // Record, repeat (trace), repeat (skip), then the read at the tick:
-        // the three guest milliseconds between were not spent in rounds.
-        assert_eq!(calls.load(Ordering::Relaxed), 4);
-        assert_eq!(get(&cpu, Register::Pc), 0x10328);
+        peer.set_poll_loops(true)?;
         cpu.set_execution_policy(ExecutionPolicy::Exact)?;
         cpu.unmap(0x8900000, 0x1000)?;
         set(&cpu, Register::X(1), 0x8000000);
