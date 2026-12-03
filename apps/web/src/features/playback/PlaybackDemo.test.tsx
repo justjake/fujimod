@@ -172,7 +172,7 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     // AF-L toggles A|B compare inside editor
     press('afl');
     expect(host.querySelector('.pb-hint [data-h="afl"] span')?.textContent).toBe('Exit A|B');
-    expect(host.querySelector('.pb-hint [data-h="fd"] span')?.textContent).toBe('Swap B look');
+    expect(host.querySelector('.pb-hint [data-h="fd"] span')?.textContent).toBe('Swap B variant');
     press('afl');
 
     // AE-L peeks full-screen photo; BACK restores panel
@@ -223,7 +223,7 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('up'); // LOOKS & RAW heading
     press('ok'); // expand LOOKS & RAW
     press('down'); // focus Look Choice strip
-    expect(host.querySelector('.pb-hint [data-h="lr"] span')?.textContent).toBe('Switch look');
+    expect(host.querySelector('.pb-hint [data-h="lr"] span')?.textContent).toBe('Switch variant');
     press('left'); // switch via D-pad from PNH 2 -> PNH
     press('right'); // switch back to PNH 2
 
@@ -268,11 +268,11 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('left');
     press('q');
     press('right'); // auto-creates film-named look
-    // Hold Q (Shift+Q on keyboard) -> opens LOOK ACTIONS menu with NEW LOOK, SAVE TO C3, REVERT TO ORIG
+    // Hold Q (Shift+Q on keyboard) -> opens VARIANT ACTIONS menu with NEW VARIANT, SAVE TO C3, REVERT TO ORIG
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Q', shiftKey: true, bubbles: true }));
     flush();
-    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('LOOK ACTIONS');
-    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('NEW LOOK (FORK)');
+    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('VARIANT ACTIONS');
+    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('NEW VARIANT (FORK)');
     expect(host.querySelector('.pb-editor-host')?.textContent).toContain('REVERT TO ORIG');
     press('back'); // close LOOK ACTIONS
     press('q'); // exits -> stacks [ORIG, look] into EDIT · 2 with the new look on top!

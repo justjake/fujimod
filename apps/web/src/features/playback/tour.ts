@@ -89,7 +89,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
         return 'Press Q on any RAW photo (just like stock Fuji) to open the Custom Settings & Film Editor.';
       }
       if (s.editorCompare) {
-        return 'A|B split active — turn FRONT to swap the B look, drag the divider, or press Q / PLAY to return.';
+        return 'A|B split active — turn FRONT to swap the B variant, drag the divider, or press Q / PLAY to return.';
       }
       if (s.editorFilmExpanded) {
         return 'Film tools expanded — tweak Tone Curve, Chroma, Color Mix, or press AF-L for A|B compare.';
