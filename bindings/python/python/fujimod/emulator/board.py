@@ -821,6 +821,24 @@ class Board:
             raise ValueError("execution policy must be 'exact' or 'interactive'")
         self._native.set_execution_policy(policy)
 
+    def configure_aarch64_model(
+        self, core: int, model: Mapping[str, object] | None = None
+    ) -> dict[str, object]:
+        """Select an explicit A53 cache/control model before any guest executes.
+
+        Requires Exact AArch64 EL1 execution. The reference configuration uses
+        32 KiB instruction/data L1 caches and a 1 MiB unified L2, with 64-byte
+        lines. These are virtual inputs, not measurements of a camera. Supply a
+        model to select other supported geometry. The returned configuration is
+        suitable for recording alongside run inputs. Checkpoints retain it and
+        its register state; changing to Interactive is refused.
+        """
+        self._ensure_open()
+        encoded = None if model is None else json.dumps(dict(model))
+        return _json_object(
+            json.loads(self._native.configure_aarch64_model(core, encoded))
+        )
+
     @property
     def native(self) -> _native.Board:
         self._ensure_open()

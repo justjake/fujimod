@@ -93,15 +93,6 @@ impl State {
     pub fn vectors(&self) -> &[[u8; 16]; 32] {
         &self.vectors
     }
-    /// A captured system register by its encoding, from [`SYSTEM`] or the extras.
-    pub fn system_register(&self, encoding: u16) -> Option<u64> {
-        SYSTEM
-            .iter()
-            .position(|&known| known == encoding)
-            .map(|index| self.system[index])
-            .or_else(|| self.extra_system.get(&encoding).copied())
-    }
-
     /// Encode for a different execution engine of the same board: the magic,
     /// then the fields as JSON. Engines own their native snapshot formats; this
     /// one exists so an engine switch never parses another engine's format.
@@ -120,6 +111,18 @@ impl State {
             .map_err(|error| format!("portable ARMv8-A snapshot: {error}"))?;
         check_level(state.pstate)?;
         Ok(Some(state))
+    }
+
+    /// Inspect saved architectural state without reading or restoring a CPU.
+    pub fn system_register(&self, encoding: u16) -> Option<u64> {
+        if encoding == MIDR {
+            return Some(u64::from(self.midr));
+        }
+        SYSTEM
+            .iter()
+            .position(|&register| register == encoding)
+            .map(|index| self.system[index])
+            .or_else(|| self.extra_system.get(&encoding).copied())
     }
 
     pub fn set_extra_system(&mut self, registers: BTreeMap<u16, u64>) {
@@ -235,5 +238,30 @@ mod tests {
         let mut forged = PORTABLE_MAGIC.to_vec();
         serde_json::to_writer(&mut forged, &el3).unwrap();
         assert!(State::decode_portable(&forged).is_err());
+    }
+
+    #[test]
+    fn saved_register_inspection_is_observational() {
+        let state = State {
+            midr: 0x410f_d034,
+            pstate: 5,
+            registers: [0; 31],
+            sp: 0,
+            pc: 0,
+            fpcr: 0,
+            fpsr: 0,
+            vectors: [[0; 16]; 32],
+            system: std::array::from_fn(|index| 0x1000 + index as u64),
+            extra_system: BTreeMap::from([(0xc281, 0x1234)]),
+            interrupt_pins: None,
+        };
+        let before = state.clone();
+        assert_eq!(state.system_register(MIDR), Some(0x410f_d034));
+        for (index, &encoding) in SYSTEM.iter().enumerate() {
+            assert_eq!(state.system_register(encoding), Some(0x1000 + index as u64));
+        }
+        assert_eq!(state.system_register(0xc281), Some(0x1234));
+        assert_eq!(state.system_register(0xd807), None);
+        assert_eq!(state, before);
     }
 }

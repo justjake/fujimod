@@ -33,6 +33,8 @@ mod translation_attributes;
 mod translation_attributes_tests;
 pub use coherent_cpu::{CoherenceDomain, CoherenceOptions};
 #[cfg(test)]
+mod model_tests;
+#[cfg(test)]
 mod tests;
 
 struct Observer {
@@ -52,6 +54,7 @@ struct Execution {
     turn: RefCell<Option<RunTurn>>,
     clock: Cell<Option<Clock>>,
     fast_counters: Cell<Option<FastCounters>>,
+    aarch64_model: RefCell<Option<arm64::cortex_a53::State>>,
     interrupt_registers: RefCell<Option<Arc<dyn InterruptRegisterPort>>>,
     window_events: RefCell<Option<(Arc<events::WindowEvents>, usize)>>,
     loop_mode: Cell<loops::LoopMode>,
@@ -72,6 +75,7 @@ struct Execution {
     thumb: Cell<Option<u64>>,
     thumb_retry: Cell<Option<u64>>,
     active: Cell<bool>,
+    has_executed: Cell<bool>,
     at_block: Cell<bool>,
     #[cfg(test)]
     block_callbacks: Cell<u64>,
@@ -197,6 +201,7 @@ impl Core {
             turn: RefCell::new(None),
             clock: Cell::new(None),
             fast_counters: Cell::new(None),
+            aarch64_model: RefCell::new(None),
             interrupt_registers: RefCell::new(None),
             window_events: RefCell::new(None),
             // AArch64 loop proofs are off until an owner asks for them: on
@@ -225,6 +230,7 @@ impl Core {
             thumb: Cell::new(None),
             thumb_retry: Cell::new(None),
             active: Cell::new(false),
+            has_executed: Cell::new(false),
             at_block: Cell::new(false),
             #[cfg(test)]
             block_callbacks: Cell::new(0),
@@ -948,7 +954,8 @@ impl Execution {
         };
         Ok(Translation {
             instruction,
-            observe_block: wide_exact
+            observe_block: self.aarch64_model.borrow().is_some()
+                || wide_exact
                 || (coarse && !matches!(instruction, InstructionDisposition::Execute))
                 || !self.index.borrow().blocks.at(address).is_empty(),
         })
@@ -960,7 +967,110 @@ impl Execution {
                 || (self.exclusive_exits.get() && armv7a::exclusive_instruction(word))
         } else {
             arm64::framework_instruction(word)
+                || self.aarch64_model.borrow().is_some()
+                    && word & 0xffd0_0000 == 0xd510_0000
+                    && arm64::cortex_a53::State::register((word >> 5) as u16)
         }
+    }
+
+    fn require_model_el1(&self) -> Result<(), String> {
+        if self.scalar(Register::Pstate)? & 0x1c != 4 {
+            return Err("declared AArch64 model requires AArch64 EL1".into());
+        }
+        Ok(())
+    }
+
+    /// Retire a declared architectural access without exposing the native CPU's identity.
+    fn access_aarch64_model(&self, address: u64, word: u32) -> Result<bool, String> {
+        if self.a32 || word & 0xffd0_0000 != 0xd510_0000 {
+            return Ok(false);
+        }
+        let encoding = (word >> 5) as u16;
+        if !arm64::cortex_a53::State::register(encoding) || self.aarch64_model.borrow().is_none() {
+            return Ok(false);
+        }
+        self.require_model_el1()?;
+        let read = word & (1 << 21) != 0;
+        let rt = (word & 31) as u8;
+        let value = if read {
+            None
+        } else {
+            Some(if rt == 31 {
+                0
+            } else {
+                self.scalar(Register::X(rt))?
+            })
+        };
+        let value = self
+            .model_access(encoding, value)?
+            .ok_or("missing AArch64 model register")?;
+        if read && rt != 31 {
+            self.cpu
+                .write_register(Register::X(rt), &value.to_le_bytes())?;
+        }
+        self.cpu.check(unsafe {
+            crate::ffi::uc_embedder_retire_a64_replacement(self.cpu.raw, address)
+        })?;
+        Ok(true)
+    }
+
+    fn model_access(&self, encoding: u16, value: Option<u64>) -> Result<Option<u64>, String> {
+        let mut model = self.aarch64_model.borrow_mut();
+        let Some(current) = model.as_ref() else {
+            return Ok(None);
+        };
+        let mut next = current.clone();
+        let answer = next.access(encoding, value)?;
+        if answer.is_some() && value.is_some() {
+            if encoding == 0xc080 && next.sctlr() != current.sctlr() {
+                self.write_model_sctlr(next.sctlr())?;
+            }
+            *model = Some(next);
+        }
+        Ok(answer)
+    }
+
+    fn write_model_sctlr(&self, value: u64) -> Result<(), String> {
+        self.cpu.write_register(
+            Register::Arm64System(arm::SystemRegister::from_encoding(0xc080)),
+            &value.to_le_bytes(),
+        )?;
+        // CP_REG host writes use raw_writefn, bypassing SCTLR's architectural
+        // write handler. Flush translation lookups and translated blocks too.
+        self.cpu
+            .check(unsafe { (self.cpu.api.uc_ctl)(self.cpu.raw, crate::ffi::ctl(11, 0, 1)) })
+    }
+
+    fn validate_model_snapshot(
+        &self,
+        saved: Option<&arm64::cortex_a53::State>,
+    ) -> Result<(), String> {
+        let current = self.aarch64_model.borrow();
+        if current.as_ref().map(|model| model.config()) != saved.map(|model| model.config()) {
+            return Err("AArch64 snapshot model configuration differs".into());
+        }
+        if let Some(saved) = saved {
+            saved.validate()?;
+        }
+        Ok(())
+    }
+
+    fn validate_model_native_snapshot(
+        &self,
+        saved: Option<&arm64::cortex_a53::State>,
+        raw: &dyn Snapshot,
+    ) -> Result<(), String> {
+        self.validate_model_snapshot(saved)?;
+        if let Some(model) = saved {
+            let state = crate::durable::aarch64_state(raw)?;
+            if state.pstate() & 0x1c != 4 {
+                return Err("declared AArch64 model snapshot requires AArch64 EL1".into());
+            }
+            if state.system_register(0xc080) != Some(model.sctlr()) {
+                return Err("AArch64 snapshot native SCTLR differs from model".into());
+            }
+        }
+        Ok(())
     }
     fn publish(&self) -> Result<(), String> {
         for (access, address, size, value) in std::mem::take(&mut *self.stores.borrow_mut()) {
@@ -976,6 +1086,9 @@ impl Execution {
         #[cfg(test)]
         self.block_callbacks.set(self.block_callbacks.get() + 1);
         self.settle(0, true)?;
+        if self.aarch64_model.borrow().is_some() {
+            self.require_model_el1()?;
+        }
         self.update_guest_tick()?;
         self.publish()?;
         self.at_block.set(true);
@@ -1154,6 +1267,8 @@ impl Execution {
                     self.exit.set(Some(Exit::Hint(hint)));
                     self.cpu.stop()?;
                 }
+            } else if self.access_aarch64_model(address, word)? {
+                // The modeled instruction has retired, including its native SCTLR effect.
             } else if self.framework(word)
                 && !self.read_fast_counter(word)?
                 && !self.access_interrupt_register(address, word)?

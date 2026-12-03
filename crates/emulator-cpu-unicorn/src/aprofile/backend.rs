@@ -68,6 +68,16 @@ struct Saved {
     irq: bool,
     fiq: bool,
     reservation: Option<exclusive::Saved>,
+    model: Option<arm64::cortex_a53::State>,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModeledSnapshot {
+    raw: Vec<u8>,
+    irq: bool,
+    fiq: bool,
+    reservation: Option<Vec<u8>>,
+    model: arm64::cortex_a53::State,
 }
 impl Snapshot for Saved {
     fn owner(&self) -> Identity {
@@ -78,6 +88,15 @@ impl Snapshot for Saved {
     }
     fn export(&self) -> Result<Vec<u8>, String> {
         let raw = self.raw.export()?;
+        if let Some(model) = &self.model {
+            return crate::durable::encode(&ModeledSnapshot {
+                raw,
+                irq: self.irq,
+                fiq: self.fiq,
+                reservation: self.reservation.map(|saved| saved.to_bytes().to_vec()),
+                model: model.clone(),
+            });
+        }
         if let Some(reservation) = self.reservation {
             crate::durable::encode(&(raw, self.irq, self.fiq, reservation.to_bytes().to_vec()))
         } else {
@@ -89,15 +108,85 @@ impl Cpu for Core {
     forward! {
         fn identity(&self)->Identity;
         fn model(&self)->Model;
-        fn read_register(&self,r:Register,out:&mut [u8])->Result<usize,String>;
-        fn read_scalars(&self,registers:&[Register],values:&mut [u64])->Result<(),String>;
-        fn write_register(&self,r:Register,bytes:&[u8])->Result<(),String>;
         fn coprocessor(&self,r:arm::Coprocessor,value:Option<u64>)->Result<u64,String>;
         fn read_memory(&self,address:u64,bytes:&mut [u8])->Result<(),String>;
         fn translate(&self,address:u64,access:Access)->Result<u64,String>;
         fn read_virtual(&self,address:u64,access:Access,bytes:&mut [u8])->Result<(),String>;
         fn memory_regions(&self)->Result<Vec<MemoryRegion>,String>;
         fn protect(&self,address:u64,bytes:usize,permissions:u32)->Result<(),String>;
+    }
+    fn configure_aarch64_model(&self, config: arm64::cortex_a53::Config) -> Result<(), String> {
+        let e = &self.execution;
+        e.memory.require_stopped()?;
+        if e.a32 || e.policy.get() != ExecutionPolicy::Exact || e.active.get() {
+            return Err("declared AArch64 model requires stopped Exact AArch64 execution".into());
+        }
+        if e.aarch64_model.borrow().is_some() {
+            return Err("AArch64 model is already configured".into());
+        }
+        if e.has_executed.get() {
+            return Err("AArch64 model must be configured before execution".into());
+        }
+        e.require_model_el1()?;
+        let sctlr = e.scalar(Register::Arm64System(arm::SystemRegister::from_encoding(
+            0xc080,
+        )))?;
+        let model = arm64::cortex_a53::State::new(config, sctlr)?;
+        e.write_model_sctlr(model.sctlr())?;
+        e.cpu.invalidate_code(None)?;
+        *e.aarch64_model.borrow_mut() = Some(model);
+        Ok(())
+    }
+    fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String> {
+        if let Register::Arm64System(system) = register {
+            let encoding = system.encoding()?;
+            if self.execution.aarch64_model.borrow().is_some()
+                && arm64::cortex_a53::State::register(encoding)
+            {
+                if out.len() < 8 {
+                    return Err("AArch64 model register requires eight bytes".into());
+                }
+                let value = self
+                    .execution
+                    .model_access(encoding, None)?
+                    .ok_or("missing model register")?;
+                out[..8].copy_from_slice(&value.to_le_bytes());
+                return Ok(8);
+            }
+        }
+        self.execution.cpu.read_register(register, out)
+    }
+    fn read_scalars(&self, registers: &[Register], values: &mut [u64]) -> Result<(), String> {
+        if self.execution.aarch64_model.borrow().is_none() {
+            return self.execution.cpu.read_scalars(registers, values);
+        }
+        if registers.len() != values.len() {
+            return Err("register and value counts differ".into());
+        }
+        for (&register, value) in registers.iter().zip(values) {
+            let mut bytes = [0; 8];
+            if !matches!(self.read_register(register, &mut bytes)?, 4 | 8) {
+                return Err("invalid scalar register width".into());
+            }
+            *value = u64::from_le_bytes(bytes);
+        }
+        Ok(())
+    }
+    fn write_register(&self, register: Register, bytes: &[u8]) -> Result<(), String> {
+        if let Register::Arm64System(system) = register {
+            let encoding = system.encoding()?;
+            if self.execution.aarch64_model.borrow().is_some()
+                && arm64::cortex_a53::State::register(encoding)
+            {
+                let raw: [u8; 8] = bytes
+                    .try_into()
+                    .map_err(|_| "AArch64 model register requires eight bytes")?;
+                self.execution
+                    .model_access(encoding, Some(u64::from_le_bytes(raw)))?;
+                return Ok(());
+            }
+        }
+        self.execution.cpu.write_register(register, bytes)
     }
     fn features(&self) -> Features {
         Features {
@@ -126,6 +215,9 @@ impl Cpu for Core {
     fn set_execution_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {
         let e = &self.execution;
         e.memory.require_stopped()?;
+        if e.aarch64_model.borrow().is_some() && policy != ExecutionPolicy::Exact {
+            return Err("declared AArch64 model requires Exact execution".into());
+        }
         if e.policy.get() != policy {
             e.cpu.set_execution_policy(policy)?;
             if !e.a32 {
@@ -395,6 +487,9 @@ impl Cpu for Core {
         if e.active.get() {
             return Err("nested A-profile execution is refused".into());
         }
+        if e.aarch64_model.borrow().is_some() {
+            e.require_model_el1()?;
+        }
         let _guest_tick = crate::GuestClockTickScope::new(e.policy.get());
         // `FUJIMOD_A64_LOOP_PROOFS=0` is a host-only measurement switch: it
         // runs the same code with the prover off, so a benchmark can compare
@@ -479,6 +574,7 @@ impl Cpu for Core {
                 }
             }
             e.memory.start(e.id.get())?;
+            e.has_executed.set(true);
             e.active.set(true);
             let result = e.cpu.run(Run {
                 begin,
@@ -496,6 +592,9 @@ impl Cpu for Core {
                 e.restore_processor_view()?;
             }
             settlement?;
+            if e.aarch64_model.borrow().is_some() {
+                e.require_model_el1()?;
+            }
             if let Some(error) = e.failure.borrow_mut().take() {
                 return Err(error.into());
             }
@@ -623,6 +722,24 @@ impl Cpu for Core {
         Ok(self.execution.memory.backings(self.execution.id.get()))
     }
     fn import_snapshot(&self, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
+        if self.execution.aarch64_model.borrow().is_some() {
+            let saved: ModeledSnapshot = crate::durable::decode(bytes)?;
+            self.execution.validate_model_snapshot(Some(&saved.model))?;
+            let raw = self.execution.cpu.import_snapshot(&saved.raw)?;
+            self.execution
+                .validate_model_native_snapshot(Some(&saved.model), &*raw)?;
+            return Ok(Box::new(Saved {
+                raw,
+                irq: saved.irq,
+                fiq: saved.fiq,
+                reservation: saved
+                    .reservation
+                    .as_deref()
+                    .map(exclusive::Saved::from_bytes)
+                    .transpose()?,
+                model: Some(saved.model),
+            }));
+        }
         let (raw, irq, fiq, reservation) =
             match crate::durable::decode::<(Vec<u8>, bool, bool, Vec<u8>)>(bytes) {
                 Ok((raw, irq, fiq, saved)) => {
@@ -638,6 +755,7 @@ impl Cpu for Core {
             irq,
             fiq,
             reservation,
+            model: None,
         }))
     }
     fn snapshot(&self, previous: Option<&dyn Snapshot>) -> Result<Box<dyn Snapshot>, String> {
@@ -660,11 +778,15 @@ impl Cpu for Core {
             })
             .transpose()?;
         let (irq, fiq) = e.interrupt_levels();
+        let model = e.aarch64_model.borrow().clone();
+        let raw = e.cpu.snapshot(previous)?;
+        e.validate_model_native_snapshot(model.as_ref(), &*raw)?;
         Ok(Box::new(Saved {
-            raw: e.cpu.snapshot(previous)?,
+            raw,
             irq,
             fiq,
             reservation,
+            model,
         }))
     }
     fn restore(&self, snapshot: &dyn Snapshot) -> Result<(), String> {
@@ -673,7 +795,12 @@ impl Cpu for Core {
             .as_any()
             .downcast_ref::<Saved>()
             .ok_or("snapshot is not A-profile")?;
+        e.validate_model_native_snapshot(s.model.as_ref(), &*s.raw)?;
         e.cpu.restore(&*s.raw)?;
+        if let Some(model) = &s.model {
+            e.write_model_sctlr(model.sctlr())?;
+        }
+        *e.aarch64_model.borrow_mut() = s.model.clone();
         if let Some(owner) = e.a64_monitor.get() {
             let mut monitors = e
                 .memory

@@ -1276,6 +1276,13 @@ pub trait Cpu {
             }
         }
     }
+    /// Opt into shared Cortex-A53 cache/control registers before execution.
+    /// Implementations support this bounded model only with Exact execution
+    /// at AArch64 EL1 and retain its configuration and state in checkpoints.
+    /// Other processor identity and instruction features remain backend-defined.
+    fn configure_aarch64_model(&self, _config: arm64::cortex_a53::Config) -> Result<(), String> {
+        Err("processor backend does not support the explicit AArch64 cache/control model".into())
+    }
     /// How many hooks are installed on this processor, when the backend
     /// installs each one natively. An owner uses it to see observers it did
     /// not install itself.

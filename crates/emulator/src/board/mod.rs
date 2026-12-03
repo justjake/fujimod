@@ -1,5 +1,7 @@
 //! Board execution and device scheduling above the CPU backend boundary.
 #[cfg(test)]
+mod a53_model_tests;
+#[cfg(test)]
 mod accounting_equivalence_tests;
 pub mod aprofile;
 pub mod armv7a;
@@ -1902,6 +1904,35 @@ impl Board {
         state.blocks[core] = Some(Default::default());
         Ok(())
     }
+    /// Select explicit AArch64 cache/control semantics before the board executes.
+    /// The backend retains this configuration and its mutable register state in
+    /// checkpoints. Native Interactive execution cannot honor this model.
+    pub fn configure_aarch64_model(
+        &mut self,
+        core: usize,
+        config: arm64::cortex_a53::Config,
+    ) -> Result<(), String> {
+        let state = self
+            .state
+            .try_borrow()
+            .map_err(|_| "AArch64 model requires a stopped board")?;
+        if state.active_slice.is_some()
+            || state.parallel.is_some()
+            || state.memory_access
+            || state.instructions.iter().any(|count| *count != 0)
+        {
+            return Err("AArch64 model must be selected before board execution".into());
+        }
+        if state.execution_policy != ExecutionPolicy::Exact {
+            return Err("AArch64 cache/control model requires Exact execution".into());
+        }
+        let cpu = self.cpu(core)?;
+        if cpu.model() != Model::ArmV8A {
+            return Err("AArch64 cache/control model requires an AArch64 processor".into());
+        }
+        cpu.configure_aarch64_model(config)
+    }
+
     pub fn configure_aprofile(
         &mut self,
         core: usize,
