@@ -613,7 +613,65 @@ The public X100VI [PR #1066](https://github.com/justjake/fujimod/pull/1066)
 also supplies a PAF completion fix for MENU/Q/PLAY. A local opt-in trial on
 X-T50 did not resolve MENU: its PAF registers remained untouched in both
 MF and AF-S. That trial is excluded; its similar symptom does not establish
-the same cause. Shooting-menu navigation remains unverified.
+the same cause. The raised-flash input identified below explains why those
+MENU probes did not establish menu entry.
+
+### SD card-detect contact
+
+Scanner row 2 at `0x1d4cc10` identifies `KEY_CODE_CARD_DET` (physical key
+`0x08`). Its type-2 GPIO selector is `0x000b000c`, with asserted level zero.
+The scanner at `0x14f7fe4..0x14f7ff8` compares that level with the GPIO read;
+helper `0x1474f18` uses the selector's high halfword as the port and low
+halfword as the pin. This establishes GPIO 11.12 active low.
+
+The body now connects that contact to `sd-host-0` through `hardware.card_slots`.
+Previously the host reported a present card while the scanner's detect pad
+remained high. With the same fresh virtual card, port 11's external input
+changes from `0xffef` to `0xefef`. The existing SD host assembly supplies this
+level from the caller's card-presence input; no firmware state drives it.
+
+The catalog-to-host regression now checks X-T50 as well as X-E5, and the
+existing contact test covers present/absent media and active-low polarity.
+Both tests pass, together with the catalog slot validation, canonical catalog
+format, TypeScript source policy and Rust formatting checks. Clippy with
+`-D warnings` currently stops on five existing lints in unchanged
+`catalog-bulk`, `catalog-controls` and `emulator-devices` code.
+
+This contact correction alone did not resolve shooting-menu entry. A strict
+eight-second Hypervisor/Unicorn cold boot restores the saved flash/header/RTC,
+keeps the normal stabilizer and default scheduler, selects P/S/A/M and MF at
+time zero, and presses MENU for 500 ms at both 4000 and 6500 ms. It reaches
+the shooting screen without failures or unmodeled accesses, but neither press
+opens the menu. At the end, current UI `0x28d96a8` is REC (`3`), pending UI
+`0x28d96b4` is zero, and menu node `0x2530aa8` and active flag `0x25326b0`
+are zero. These are observations, not inputs to the device model.
+An otherwise identical first attempt stalled at the known native startup
+barrier `0x15b9374`, before releasing the M4; it supplies no menu evidence.
+
+### Closed-flash input and shooting-menu entry
+
+Scanner row 69 at `0x1d4d688` identifies `KEY_CODE_FLASH_POPUP` (physical key
+`0x4e`). Its type-2 GPIO selector is `0x000d0005`, asserted high. The previous
+pulled-high default therefore reported a raised built-in flash. The body now
+declares that contact and supplies GPIO 13.5 low for a closed flash at startup.
+This is an external switch input, not a firmware-mode override.
+
+A six-second comparison keeps the retained flash/header/RTC, fresh SD card,
+normal stabilizer, P/S/A/M and MF inputs, and the 500 ms MENU press at 4000 ms.
+Adding only a time-zero GPIO 13.5-low action opens the stock **IMAGE QUALITY
+SETTING** menu. Scanner row 69 becomes inactive; menu active `0x25326b0`
+becomes 1 and menu node `0x2530aa8` becomes `0x1972040`. Current UI remains
+REC (`3`): opening this shooting menu does not change it to SETUP_REC.
+The run is strict, ends at six guest seconds, and has no failure or unmodeled
+access. The closed-flash input removes the menu blocker in this scenario;
+raised-flash operation and the flash charging path remain unqualified.
+
+The [shooting-menu actions](../../../../examples/xt50/shooting-menu.actions.json)
+exercise MENU, focus-stick down and BACK after a retained-settings cold start.
+Use the saved flash/header/RTC recipe above, a fresh present SD card and
+`picture: "bars"`, with `--actions examples/xt50/shooting-menu.actions.json
+--seconds 10 --wall-seconds 720 --quantum 1000`. The body supplies the closed
+flash by default, so this script needs no GPIO override or firmware write.
 
 ### Diagnostic artifact size and export cost
 
