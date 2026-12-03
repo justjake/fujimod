@@ -947,6 +947,7 @@ impl Board {
     /// the next frame reads. Without one the models show the flat stand-in.
     /// A host input: no fingerprint, keyframe or checkpoint holds it.
     pub fn install_host_scene(&mut self, scene: fujimod_emulator_devices::HostSceneSlot) {
+        #[cfg(not(target_os = "emscripten"))]
         self.window_services.set_host_scene(scene.clone());
         self.state.borrow_mut().host_scene = Some(scene);
     }
