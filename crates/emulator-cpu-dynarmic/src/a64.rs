@@ -674,7 +674,7 @@ impl Core {
         let pointer = state
             .pages
             .native_write_pointer(address)
-            .expect("completed native write");
+            .unwrap_or_else(|| panic!("completed native write at {address:#x} ({bytes} bytes)"));
         // The native store has already committed to shared RAM.
         state.report_store(pointer, bytes as usize);
         state.pages.sync_write_revision(&state.tracker);
@@ -1521,12 +1521,18 @@ mod tests {
     }
 
     fn mapped_el1() -> Core {
+        mapped_el1_with_ram(0x2000)
+    }
+
+    /// EL1 with the MMU on: virtual 0..2 MiB maps to physical 0x20_0000, and
+    /// `size` bytes of RAM back the start of it.
+    fn mapped_el1_with_ram(size: usize) -> Core {
         let core = Core::new(CodeTracker::default(), Arc::default()).unwrap();
         core.map_zeroed(0x8000, 0x2000, 3).unwrap();
-        let ram = Rc::new(Backing::aligned_zeros(0x2000, 0x1000).unwrap());
+        let ram = Rc::new(Backing::aligned_zeros(size, 0x1000).unwrap());
         core.map(
             0x20_0000,
-            0x2000,
+            size,
             Region::Ram {
                 pointer: NonNull::new(ram.as_ptr()).unwrap(),
                 physical: 0x20_0000,
@@ -1550,6 +1556,27 @@ mod tests {
 
     /// Random SIMD and floating-point data-processing instructions on random
     /// register state give the same registers, flags and FPSR as Unicorn.
+    #[test]
+    fn an_unaligned_store_across_a_page_boundary_writes_both_pages() {
+        let core = mapped_el1_with_ram(0x4000);
+        // STR W0, [X1]; STR S0, [X2]; WFI.
+        code(&core, 0x20_0400, &[0xb900_0020, 0xbd00_0040, 0xd503_207f]);
+        write(&core, Register::X(0), 0x1122_3344);
+        write(&core, Register::X(1), 0x1ffe);
+        write(&core, Register::X(2), 0x2ffd);
+        core.write_register(Register::V(0), &0x5566_7788_u128.to_le_bytes())
+            .unwrap();
+        assert!(matches!(
+            run(&core, 0x400, 8),
+            Exit::Hint(Hint::WaitForInterrupt)
+        ));
+        let mut bytes = [0; 4];
+        core.read_memory(0x20_1ffe, &mut bytes).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes), 0x1122_3344);
+        core.read_memory(0x20_2ffd, &mut bytes).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes), 0x5566_7788);
+    }
+
     #[test]
     #[ignore = "exploration"]
     fn simd_and_fp_instructions_match_unicorn() {
@@ -1626,7 +1653,7 @@ mod tests {
             0x0000_0000_0000_0001,
             0x4330_0000_0000_0000,
         ];
-        let mut lane = |next: &mut dyn FnMut() -> u64| -> u64 {
+        let lane = |next: &mut dyn FnMut() -> u64| -> u64 {
             let r = next();
             match r % 6 {
                 0 => {
@@ -1645,6 +1672,36 @@ mod tests {
                 _ => next(),
             }
         };
+        // A64_DIFF_WORDS names a file of hex instruction words (first column),
+        // each run A64_DIFF_REPEAT times on fresh random state.
+        let listed: Vec<u32> = std::env::var("A64_DIFF_WORDS")
+            .map(|path| {
+                std::fs::read_to_string(path)
+                    .unwrap()
+                    .lines()
+                    .filter_map(|line| line.split_whitespace().next())
+                    .filter_map(|word| u32::from_str_radix(word, 16).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let repeat: u64 = std::env::var("A64_DIFF_REPEAT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1);
+        let count = if listed.is_empty() {
+            count
+        } else {
+            listed.len() as u64 * repeat
+        };
+        let limit: usize = std::env::var("A64_DIFF_LIMIT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(400);
+        // A64_DIFF_MEMORY=1 points every general register into a data window
+        // around a page boundary and also compares the window afterwards.
+        let memory = std::env::var("A64_DIFF_MEMORY").as_deref() == Ok("1");
+        const DATA: u64 = 0x10_0000;
+        const DATA_SIZE: u64 = 0x1_0000;
         let mut mismatches = Vec::new();
         let mut executed = 0u64;
         for i in 0..count {
@@ -1655,6 +1712,9 @@ mod tests {
                 } else {
                     0xf << 25
                 };
+            if !listed.is_empty() {
+                word = listed[(i / repeat) as usize];
+            }
             let slot = (i % (SLOTS / 2)) * 8;
             let address = 0x1000 + slot;
             let code_words = [word, 0xd503_207f];
@@ -1684,7 +1744,23 @@ mod tests {
                 state.push((Register::V(n), b.to_vec()));
             }
             for n in 0..31u8 {
-                state.push((Register::X(n), lane(&mut next).to_le_bytes().to_vec()));
+                let value = if memory {
+                    // Addresses around a page boundary in the data window,
+                    // mostly 16-byte aligned so MMU-off Unicorn accepts them.
+                    let offset = (next() % 0x200) & if next() % 4 == 0 { !0 } else { !15 };
+                    DATA + 0x8000 - 0x100 + offset
+                } else {
+                    lane(&mut next)
+                };
+                state.push((Register::X(n), value.to_le_bytes().to_vec()));
+            }
+            if memory {
+                let fill: Vec<u8> = (0..DATA_SIZE / 8)
+                    .flat_map(|_| next().to_le_bytes())
+                    .collect();
+                core.write_memory(0x20_0000 + DATA, &fill).unwrap();
+                unicorn.write_memory(DATA, &fill).unwrap();
+                state.push((Register::Sp, (DATA + 0x8000).to_le_bytes().to_vec()));
             }
             for (register, bytes) in &state {
                 core.write_register(*register, bytes).unwrap();
@@ -1699,6 +1775,9 @@ mod tests {
                     .unwrap();
                 cpu.write_register(Register::Pc, &address.to_le_bytes())
                     .unwrap();
+            }
+            if std::env::var_os("A64_DIFF_TRACE").is_some() {
+                eprintln!("run {word:#010x}");
             }
             let dyn_exit = core.run(Run {
                 begin: address,
@@ -1718,7 +1797,7 @@ mod tests {
             unicorn.read_register(Register::Pc, &mut pc).unwrap();
             let uc_ok = uc_exit.is_ok() && u64::from_le_bytes(pc) == address + 4;
             if !dyn_ok || !uc_ok {
-                if dyn_ok != uc_ok && mismatches.len() < 400 {
+                if dyn_ok != uc_ok && mismatches.len() < limit {
                     mismatches.push(format!(
                         "{word:#010x}: retired dynarmic {dyn_ok} unicorn {uc_ok} ({dyn_exit:?})"
                     ));
@@ -1731,6 +1810,20 @@ mod tests {
             registers.extend((0..31).map(Register::X));
             registers.push(Register::Fpsr);
             registers.push(Register::Pstate);
+            if memory {
+                let mut a = vec![0u8; DATA_SIZE as usize];
+                let mut b = vec![0u8; DATA_SIZE as usize];
+                core.read_memory(0x20_0000 + DATA, &mut a).unwrap();
+                unicorn.read_memory(DATA, &mut b).unwrap();
+                if let Some(at) = (0..a.len()).find(|&i| a[i] != b[i]) {
+                    differences.push(format!(
+                        "memory {:#x} dynarmic {:02x} unicorn {:02x}",
+                        DATA + at as u64,
+                        a[at],
+                        b[at]
+                    ));
+                }
+            }
             for register in registers {
                 let mut a = [0u8; 16];
                 let mut b = [0u8; 16];
@@ -1753,7 +1846,7 @@ mod tests {
                     ));
                 }
             }
-            if !differences.is_empty() && mismatches.len() < 400 {
+            if !differences.is_empty() && mismatches.len() < limit {
                 let inputs: Vec<String> = state
                     .iter()
                     .take(4)
