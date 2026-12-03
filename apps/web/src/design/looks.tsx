@@ -34,6 +34,31 @@ const LOOKS = {
     --m-well: #000; --m-well-edge: inset 0 0 0 1px rgb(255 255 255 / 0.4); --m-mark: #ffd60a; --m-mark-plate: #ffd60a; --m-mark-ink: #000;
     --m-subpanel: #0d0d10; --m-subpanel-edge: inset 0 2px 0 rgb(255 255 255 / 0.65), inset 0 -2px 0 rgb(255 255 255 / 0.65); --m-rail-capsule-edge: inset 0 0 0 1.5px rgb(255 255 255 / 0.6);
     --m-key: #3a3a3c; --m-key-special: #1c1c1e; --m-key-edge: inset 0 0 0 1px rgb(255 255 255 / 0.5); --m-key-focus: inset 0 0 0 4px #ffd60a;`,
+  /* Flat: a pure black page, rows parted by hairlines, the focus a slightly lifted plate
+     in a ring, and the condensed face. */
+  black: `
+    --m-popup: #060606; --m-popup-edge: inset 0 0 0 1px #2c2c2c; --m-cursor: #1f1f1f; --m-cursor-edge: inset 0 0 0 0 transparent; --m-separator: #1c1c1c; --m-check: #3ec7b5;
+    --m-column: #000; --m-column-edge: inset -1px 0 0 #1e1e1e;
+    --m-rail: #000; --m-rail-edge: inset -1px 0 0 #1e1e1e;
+    --m-panel: #060606;
+    --m-group: transparent; --m-group-edge: none; --m-group-gap: 0px; --m-group-margin: -6px; --m-group-margin-end: -4px;
+    --m-cell: transparent; --m-cell-edge: inset 0 -1px 0 #1c1c1c;
+    --m-chip: #0a0a0a; --m-chip-edge: inset 0 0 0 1px #2c2c2c;
+    --m-track: transparent; --m-track-edge: none;
+    --m-focus: #1f1f1f; --m-focus-edge: inset 0 0 0 2px #fff;
+    --m-divider: inset 0 1px 0 #1c1c1c;
+    --m-well: transparent; --m-well-edge: none;
+    --m-subpanel: #0b0b0b; --m-subpanel-edge: inset 0 1px 0 #222, inset 0 -1px 0 #222; --m-rail-capsule-edge: inset 0 0 0 1px #222;
+    --m-subcell: transparent; --m-subcell-edge: inset 0 -1px 0 #222;
+    --m-subdivider: inset 0 1px 0 #222;
+    --m-mark: #e01520; --m-mark-plate: #e01520; --m-mark-ink: #fff;
+    --m-edit: #ffb224;
+    --m-accent: #e01520; --m-confirm: #e01520;
+    --m-title: #050505; --m-text-area: #000; --m-tray: #050505;
+    --m-key: #1f1f1f; --m-key-special: #0d0d0d;
+    --m-key-edge: inset 0 0 0 1px #2c2c2c;
+    --m-key-focus: inset 0 0 0 2px #fff;
+    font-family: 'Roboto Condensed Variable', 'Arial Narrow', 'Inter Variable', system-ui, sans-serif;`,
   /* After Focalized UI's grouped menu (appearance_style.h / raised_1.png):
      rgb(8,8,8) page, full-bleed rgb(22,22,22) raised rows with 1px rgb(40,40,40)
      top hairline and 2px black bottom shadow, plus beveled picker dials. */
@@ -61,10 +86,13 @@ const LOOKS = {
     --m-key-focus: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 0 0 2px #fff;`,
 };
 type Look = keyof typeof LOOKS;
+/** The looks that draw a row as one plate the width of its column. */
+export const isMenuLook = (look: Look) => look === 'fujimod' || look === 'black';
 const LOOK_NAMES: [Look, string][] = [
   ['glass', 'Glass'],
   ['contrast', 'High contrast'],
   ['fujimod', 'Fujimod menu'],
+  ['black', 'Black'],
 ];
 
 /* Glass has three dials: OPACITY (how much of the photo shows through),
@@ -116,6 +144,8 @@ ${(Object.keys(LOOKS) as Look[])
   .join('\n')}
 .fm-look-fujimod .fm-screen *:not(.rounded-full):not(.fm-round) { border-radius: 0 !important; }
 .fm-look-fujimod .fm-screen rect { rx: 0; ry: 0; }
+.fm-look-black .fm-screen *:not(.rounded-full):not(.fm-round) { border-radius: 0 !important; }
+.fm-look-black .fm-screen rect { rx: 0; ry: 0; }
 .fm-square .fm-screen *:not(.rounded-full):not(.fm-round) { border-radius: 0 !important; }
 .fm-square .fm-screen rect { rx: 0; ry: 0; }
 .fm-upper .fm-screen { text-transform: uppercase; }
@@ -169,6 +199,15 @@ export function designLook() {
 
 export function DesignFrame(props: { title: string; children: JSX.Element }) {
   onSettled(loadCalibration);
+  /* A link can name the look it opens in: ?look=black. */
+  onSettled(() => {
+    const named = new URLSearchParams(window.location.search).get('look');
+    const match = LOOK_NAMES.find(([value]) => value === named);
+    if (match) {
+      setLook(match[0]);
+      if (isMenuLook(match[0])) setUpper(true);
+    }
+  });
   return (
     <div
       class={`design-frame touch-manipulation bg-[#111] px-[12px] py-[16px] font-sans text-[15px] text-[#ddd] ${rounded() ? '' : 'fm-square'} ${upper() ? 'fm-upper' : ''} ${markChosen() ? 'fm-mark-chosen' : ''} fm-look-${look()}`}
@@ -192,7 +231,7 @@ export function DesignFrame(props: { title: string; children: JSX.Element }) {
               }
               onClick={() => {
                 setLook(value);
-                if (value === 'fujimod') setUpper(true);
+                if (isMenuLook(value)) setUpper(true);
               }}
             >
               {label}
