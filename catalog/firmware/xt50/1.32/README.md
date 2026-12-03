@@ -683,6 +683,27 @@ node alone does not establish an open menu. GPIO scanner rows confirm a
 present card and closed flash. This verifies menu entry, one cursor movement
 and return to shooting; it does not qualify every menu item or setting write.
 
+### Fresh setup and the REC system-mode word
+
+A fourteen-second strict boot also reaches the shooting overlay from fresh
+storage. Use the stock update, a fresh present SD card, `picture: "bars"`,
+the Hypervisor engine, interactive execution and quantum 1000. Prepend the
+time-zero AUTO `manual` and focus `MF` positions from the shooting-menu
+actions to the [setup actions](../../../../examples/xt50/setup.actions.json).
+This run supplies no retained flash image or handoff header.
+
+At fourteen guest seconds, current UI `0x028d96a8` and the 32-bit system-mode
+word `0x029ad140` both read `3`. Pending UI `0x028d96b4` and menu active
+`0x025326b0` read `0`. The final LCD publication is nonblack, 960-by-640,
+sequence 183, and shows the shooting overlay. The run has no failure, discovery callee stubs
+or unmodeled system operation; every status sample has empty frontier and
+unmodeled lists. These are emulator observations, not physical-camera reads.
+
+The stock getter at `0x015e5810` loads the system-mode word. Its twelve bytes
+have SHA-256
+`71cbf9063a19f311b70d522d3902431ef84a3aeeeb0d2738e1f20a98b079fa88`.
+REC validation for this fresh setup path therefore expects system mode `3`.
+
 ### Diagnostic artifact size and export cost
 
 The retained 128 MiB flash image previously expanded into a 2,795,291,230-byte
