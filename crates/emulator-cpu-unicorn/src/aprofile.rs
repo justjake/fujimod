@@ -1133,6 +1133,16 @@ impl Execution {
             self.reset();
             return self.cpu.stop();
         }
+        // The preceding instruction may have unmasked a pending IRQ. Exact
+        // A64 runs stop at their budget before entering the next exception,
+        // even though exception entry itself consumes no instruction.
+        if !self.a32
+            && self.policy.get() == ExecutionPolicy::Exact
+            && self.count.get() >= self.cap.get()
+        {
+            self.reset();
+            return self.cpu.stop();
+        }
         if self.deliver_interrupt()? {
             self.reset();
             return self.cpu.stop();
