@@ -42,6 +42,25 @@ pub struct Session {
     writes: Vec<WriteOperation>,
 }
 impl Session {
+    fn export_state(
+        &self,
+        sink: &mut dyn fujimod_emulator_devices::state::export::Sink,
+    ) -> Result<Value, String> {
+        use fujimod_emulator_devices::state::export;
+        let pages = self
+            .pages
+            .iter()
+            .map(|(page, data)| export::bytes(sink, data).map(|data| (page.to_string(), data)))
+            .collect::<Result<serde_json::Map<_, _>, String>>()?;
+        export::compact(
+            serde_json::json!({
+                "pages": pages, "write_enable": self.write_enable,
+                "program_mode": self.program_mode, "controller_complete": self.controller_complete,
+                "aperture_fault": self.aperture_fault, "reads": self.reads, "writes": self.writes,
+            }),
+            sink,
+        )
+    }
     fn validate(&self) -> Result<(), String> {
         let pages = SIZE / PAGE as u64;
         if self.pages.keys().any(|&index| index >= pages)
@@ -338,6 +357,17 @@ impl Device for Aperture {
             }),
         }
     }
+    fn export_state(
+        &self,
+        sink: &mut dyn fujimod_emulator_devices::state::export::Sink,
+    ) -> Result<Value, String> {
+        match &self.0 {
+            Medium::Nor(s) => Ok(serde_json::json!({
+                "medium": "nor", "session": s.lock().unwrap().session.export_state(sink)?,
+            })),
+            Medium::Nand(_) => fujimod_emulator_devices::state::export::compact(self.save(), sink),
+        }
+    }
     fn restore(&mut self, v: &Value) -> Result<(), String> {
         let medium = v
             .get("medium")
@@ -417,6 +447,29 @@ impl Aperture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostic_export_preserves_sparse_pages_and_never_changes_flash() {
+        let storage = Arc::new(Mutex::new(Storage::new(vec![0x55; PAGE * 4]).unwrap()));
+        let aperture = Aperture(Medium::Nor(storage.clone()));
+        {
+            let mut s = storage.lock().unwrap();
+            s.seed_bytes(PAGE as u64, &vec![0x89; PAGE]).unwrap();
+            s.seed_bytes((PAGE * 3) as u64, &vec![0xab; PAGE]).unwrap();
+            s.session.write_enable = true;
+            s.session.program_mode = true;
+            s.session.controller_complete = true;
+            s.read_device(0, 16).unwrap();
+        }
+        let before = aperture.checkpoint().unwrap();
+        let dirty = storage.lock().unwrap().dirty.clone();
+        let mut sink = fujimod_emulator_devices::test_host::state_export::Memory::default();
+        let exported = aperture.export_state(&mut sink).unwrap();
+        assert_eq!(sink.0.len(), 2 * PAGE);
+        assert!(serde_json::to_vec(&exported).unwrap().len() < 2000);
+        assert_eq!(sink.expand(exported), aperture.save());
+        assert_eq!(aperture.checkpoint().unwrap(), before);
+        assert_eq!(storage.lock().unwrap().dirty, dirty);
+    }
     #[test]
     fn journal_records_only_successful_guest_writes_and_survives_checkpoints() {
         let storage = Arc::new(Mutex::new(Storage::new(vec![]).unwrap()));

@@ -637,6 +637,15 @@ pub trait Device: Send + std::any::Any {
     fn diagnostic_state(&self) -> serde_json::Value {
         self.save()
     }
+    /// Lossless diagnostic artifact with large buffers in caller-owned binary
+    /// storage. Override to export large owned buffers before building JSON.
+    /// Observation must not advance time or mutate the emulated device.
+    fn export_state(
+        &self,
+        sink: &mut dyn crate::state::export::Sink,
+    ) -> Result<serde_json::Value, String> {
+        crate::state::export::compact(self.save(), sink)
+    }
     /// Read an owned buffer without encoding binary data as JSON integers.
     /// This observation must not advance time or change device behavior.
     fn diagnostic_buffer(&self, name: &str) -> Result<&[u8], String> {
