@@ -3,7 +3,20 @@
    CSS variables on .fm-screen: the kit reads the --k-* names, the custom
    settings editor's materials the --m-* names. */
 
-export type ThemeId = 'embossed' | 'black' | 'high-contrast' | 'glass';
+export type ThemeId =
+  | 'embossed'
+  | 'black'
+  | 'high-contrast'
+  | 'glass'
+  | 'playback'
+  | 'playback-fuji'
+  | 'playback-glass';
+
+/** The themes playback's screens are drawn in. */
+export type PlaybackThemeId = Extract<ThemeId, 'playback' | 'playback-fuji' | 'playback-glass'>;
+
+/** The themes the editor's theme switch offers. */
+export type EditorThemeId = Exclude<ThemeId, PlaybackThemeId>;
 
 export interface Theme {
   id: ThemeId;
@@ -21,6 +34,11 @@ export interface Theme {
   plates: boolean;
   /** Square corners on every plate. */
   square: boolean;
+  /** The accent a screen drawn in this theme uses when its caller names none:
+   * the red of playback's focus bar. */
+  accent?: string;
+  /** The typeface, when it is not the kit's. */
+  typeface?: string;
   /** The kit's values. */
   kit: Record<string, string>;
   /** The custom settings editor's materials. */
@@ -66,6 +84,258 @@ const MARKS = {
   reject: '#d63a44',
   check: '#3ec7b5',
   danger: '#ff8a80',
+};
+
+/** The typeface of playback's screens. */
+export const PLAYBACK_TYPEFACE =
+  "'Roboto Condensed', 'Arial Narrow', 'Inter Variable', system-ui, sans-serif";
+
+/* Playback's three looks, read by playback.css from a .pb-screen. Its focus
+   is a red bar (3.5 to 4px) on a gray row, drawn over the camera's own
+   plates: the default theme is those plates, FUJI DARK is black with thin
+   hairlines, and GLASS is alpha over the photo with specular edges. */
+const PLAYBACK_KIT = {
+  screen: '#000',
+  page: '#1b1b1b',
+  ink: '#fff',
+  title: '#1b1b1b',
+  'title-rule': '1px solid #2c2c2c',
+  'title-edge': 'none',
+  'title-ink': '#ddd',
+  'title-tracking': '4px',
+  rail: '#111',
+  'rail-line': 'none',
+  tbar: '#111',
+  'tbar-line': '1px solid #2c2c2c',
+  bar: '#111',
+  'bar-line': 'none',
+  'bar-edge': 'none',
+  pill: '#e6e6e6',
+  'pill-radius': '8px',
+  'pill-edge': 'none',
+  'pill-focus': '#e6e6e6',
+  'pill-focus-edge': '0 0 0 3px var(--k-accent)',
+  'tab-on': '#111',
+  'tab-on-focus': '#111',
+  'ttab-on': '#fff',
+  'ttab-focus': '#3c3c3c',
+  'ttab-focus-ink': '#fff',
+  'ttab-focus-edge': 'none',
+  tline: '#fff',
+  'tline-focus': 'var(--k-accent)',
+  sep: '#444',
+  tsep: '#383838',
+  section: 'transparent',
+  'section-line': '#2c2c2c',
+  'section-ink': '#a0a0a0',
+  'row-line': '#2c2c2c',
+  'focus-plate': '#3c3c3c',
+  'focus-plate-edge': 'none',
+  stripe: '4px',
+  toast: 'rgba(20, 20, 22, 0.97)',
+  'toast-line': '1px solid #3c3c3c',
+  'toast-radius': '5px',
+  'toast-edge': 'none',
+  key: 'transparent',
+  'key-ink': 'inherit',
+  'key-line': '1.5px solid #ccc',
+  'key-radius': '4px',
+  'key-edge': 'none',
+  cap: 'rgba(0, 0, 0, 0.62)',
+  'cap-ink': '#e2e2e2',
+  'cap-line': 'none',
+  'cap-radius': '4px',
+  'cap-pad': '3px 10px',
+  'cap-edge': 'none',
+  badge: 'rgba(0, 0, 0, 0.74)',
+  'badge-radius': '3px',
+  'badge-edge': 'none',
+  hist: 'transparent',
+  'hist-line': 'none',
+  'hist-radius': '0px',
+  'hist-edge': 'none',
+  'hist-ov': 'rgba(8, 8, 10, 0.52)',
+  'hist-ov-line': '1px solid rgba(255, 255, 255, 0.22)',
+  'hist-ov-radius': '4px',
+  'hist-ov-edge': '0 6px 18px rgba(0, 0, 0, 0.36)',
+  'hist-ov-box': 'rgba(0, 0, 0, 0.24)',
+  'hist-ov-box-line': '1px solid rgba(255, 255, 255, 0.14)',
+  'hist-ov-box-radius': '0px',
+  'hist-ov-box-edge': 'none',
+};
+
+const PLAYBACK_FUJI_KIT = {
+  ...PLAYBACK_KIT,
+  screen: '#000',
+  page: '#000',
+  title: '#050505',
+  'title-rule': '1px solid #242424',
+  'title-ink': '#f0f0f0',
+  'title-tracking': '3.5px',
+  rail: '#080808',
+  'rail-line': '1px solid #222',
+  tbar: '#080808',
+  'tbar-line': '1px solid #222',
+  bar: '#080808',
+  'bar-line': '1px solid #222',
+  pill: '#f2f2f2',
+  'pill-radius': '3px',
+  'pill-focus': '#f2f2f2',
+  'pill-focus-edge': '0 0 0 2.5px var(--k-accent)',
+  'ttab-focus': '#1e1e1e',
+  sep: '#262626',
+  tsep: '#262626',
+  section: '#0b0b0b',
+  'section-line': '#202020',
+  'section-ink': '#8c8c8c',
+  'row-line': '#1c1c1c',
+  'focus-plate': '#1f1f1f',
+  'focus-plate-edge': 'inset 0 1px 0 #2d2d2d, inset 0 -1px 0 #2d2d2d',
+  stripe: '3.5px',
+  toast: 'rgba(6, 6, 6, 0.95)',
+  'toast-line': '1px solid #363636',
+  'toast-radius': '3px',
+  key: '#111',
+  'key-ink': '#eee',
+  'key-line': '1.5px solid #999',
+  'key-radius': '2px',
+  cap: 'rgba(0, 0, 0, 0.82)',
+  'cap-ink': '#eee',
+  'cap-line': '1px solid #2b2b2b',
+  'cap-radius': '2px',
+  badge: 'rgba(0, 0, 0, 0.86)',
+  'badge-radius': '2px',
+  hist: '#070707',
+  'hist-line': '1px solid #222',
+  'hist-fill': '#070707',
+  'hist-ov': 'rgba(6, 6, 6, 0.58)',
+  'hist-ov-line': '1px solid rgba(255, 255, 255, 0.2)',
+  'hist-ov-radius': '2px',
+  'chip-radius': '2px',
+  'chip-line': 'rgba(255, 255, 255, 0.88)',
+  panel: '#060606',
+  'panel-line': '#2c2c2c',
+  'panel-radius': '3px',
+  side: 'rgba(5, 5, 5, 0.96)',
+  'side-line': '1px solid #2a2a2a',
+  gcard: 'rgba(6, 6, 6, 0.92)',
+  'gcard-line': '#2e2e2e',
+  'gcard-radius': '3px',
+  shade: 'rgba(0, 0, 0, 0.62)',
+  'info-line': '#222',
+  'info-row-line': '#191919',
+  'info-side-line': '#222',
+};
+
+const PLAYBACK_GLASS_PLATE =
+  'inset 0 1px 0 rgba(255, 255, 255, 0.43), inset 0 0 0 1px rgba(255, 255, 255, 0.155)';
+
+const PLAYBACK_GLASS_KIT = {
+  ...PLAYBACK_KIT,
+  screen: '#111113',
+  page: '#131315',
+  title: 'rgba(0, 0, 0, 0.643)',
+  'title-rule': '0',
+  'title-edge': 'inset 0 -1px 0 rgba(255, 255, 255, 0.241)',
+  'title-ink': '#f5f5f7',
+  rail: 'rgba(19, 19, 21, 0.604)',
+  'rail-edge': 'inset -1px 0 0 rgba(255, 255, 255, 0.344)',
+  tbar: 'rgba(19, 19, 21, 0.76)',
+  'tbar-line': '0',
+  'tbar-edge': 'inset 0 -1px 0 rgba(255, 255, 255, 0.344)',
+  bar: 'rgba(26, 26, 28, 0.81)',
+  'bar-line': '0',
+  'bar-edge': 'inset 0 1px 0 rgba(255, 255, 255, 0.241)',
+  pill: 'rgba(44, 44, 46, 0.92)',
+  'pill-radius': '10px',
+  'pill-edge': PLAYBACK_GLASS_PLATE,
+  'pill-focus': 'rgba(255, 255, 255, 0.216)',
+  'pill-focus-edge': 'inset 0 0 0 2px rgba(255, 255, 255, 0.95)',
+  'tab-on': '#ff9f0a',
+  'tab-on-focus': '#fff',
+  'ttab-on': '#ff9f0a',
+  'ttab-focus': 'rgba(255, 255, 255, 0.216)',
+  'ttab-focus-edge': 'inset 0 0 0 2px rgba(255, 255, 255, 0.95)',
+  tline: '#ff9f0a',
+  'tline-focus': 'rgba(255, 255, 255, 0.95)',
+  sep: 'rgba(255, 255, 255, 0.241)',
+  tsep: 'rgba(255, 255, 255, 0.241)',
+  section: 'rgba(255, 255, 255, 0.04)',
+  'section-line': 'rgba(255, 255, 255, 0.16)',
+  'section-ink': 'rgba(235, 235, 240, 0.66)',
+  'row-line': 'rgba(255, 255, 255, 0.14)',
+  'focus-plate': 'rgba(255, 255, 255, 0.216)',
+  'focus-plate-edge': 'inset 0 0 0 2px rgba(255, 255, 255, 0.95)',
+  stripe: '0px',
+  toast: 'rgba(20, 20, 22, 0.78)',
+  'toast-line': '0',
+  'toast-radius': '10px',
+  'toast-edge': `${PLAYBACK_GLASS_PLATE}, 0 6px 20px rgba(0, 0, 0, 0.45)`,
+  key: 'rgba(255, 255, 255, 0.142)',
+  'key-line': '0',
+  'key-radius': '5px',
+  'key-edge': 'inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.2)',
+  cap: 'rgba(20, 20, 22, 0.619)',
+  'cap-ink': '#f5f5f7',
+  'cap-line': '0',
+  'cap-radius': '7px',
+  'cap-pad': '3px 11px',
+  'cap-edge': PLAYBACK_GLASS_PLATE,
+  badge: 'rgba(20, 20, 22, 0.68)',
+  'badge-radius': '5px',
+  'badge-edge':
+    'inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.155)',
+  hist: 'rgba(0, 0, 0, 0.35)',
+  'hist-line': '0',
+  'hist-radius': '7px',
+  'hist-edge': 'inset 0 1px 0 rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.155)',
+  'hist-fill': 'transparent',
+  'hist-ov': 'rgba(18, 18, 20, 0.44)',
+  'hist-ov-line': '0',
+  'hist-ov-radius': '8px',
+  'hist-ov-edge':
+    'inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 8px 22px rgba(0, 0, 0, 0.34)',
+  'hist-ov-box': 'rgba(0, 0, 0, 0.2)',
+  'hist-ov-box-line': '0',
+  'hist-ov-box-radius': '5px',
+  'hist-ov-box-edge': 'inset 0 0 0 1px rgba(255, 255, 255, 0.14)',
+  'chip-radius': '7px',
+  chip: 'rgba(20, 20, 22, 0.619)',
+  'chip-edge': PLAYBACK_GLASS_PLATE,
+  shade: 'rgba(0, 0, 0, 0.22)',
+  side: 'rgba(19, 19, 21, 0.68)',
+  'side-edge': 'inset 1px 0 0 rgba(255, 255, 255, 0.344)',
+  'side-title': 'rgba(0, 0, 0, 0.46)',
+  'side-text': '0 1px 2px rgba(0, 0, 0, 0.72)',
+  popup: '#1e1e20',
+  'popup-radius': '8px',
+  'popup-edge': 'inset 0 0 0 1px #3e3e42, 0 12px 32px rgba(0, 0, 0, 0.6)',
+  'popup-side-edge': 'inset 1px 0 0 #3e3e42',
+  'popup-title-edge': 'inset 0 -1px 0 #323235',
+  'popup-row-line': '#323235',
+  'popup-focus': '#3a3a3c',
+  'popup-foot': '#161618',
+  'popup-foot-edge': 'inset 0 1px 0 #323235',
+  gcard: 'rgba(20, 20, 22, 0.619)',
+  'gcard-radius': '8px',
+  'gcard-edge': PLAYBACK_GLASS_PLATE,
+  'gcard-text': '0 1px 2px rgba(0, 0, 0, 0.65)',
+  'gcard-popup-edge': 'inset 0 0 0 1px #3e3e42, 0 8px 24px rgba(0, 0, 0, 0.55)',
+  'info-thumb-radius': '7px',
+  'info-sec-radius': '8px',
+  'info-sec-edge': PLAYBACK_GLASS_PLATE,
+  'info-thumb-edge': '0 0 0 1px rgba(255, 255, 255, 0.18)',
+  'info-sec': 'rgba(20, 20, 22, 0.619)',
+  'info-row-line': 'rgba(255, 255, 255, 0.12)',
+  'info-side-line': 'rgba(255, 255, 255, 0.241)',
+  'rth-radius': '4px',
+  'rth-cur-edge': '0 0 0 2px rgba(255, 255, 255, 0.95)',
+  'ring-line': '2px solid rgba(255, 255, 255, 0.95)',
+  'ring-edge': '0 0 0 1px rgba(0, 0, 0, 0.6)',
+  'ring-radius': '4px',
+  hudpill: 'rgba(20, 20, 22, 0.619)',
+  'hudpill-edge': PLAYBACK_GLASS_PLATE,
+  'hudpill-radius': '7px',
 };
 
 const BLACK_KIT = {
@@ -355,9 +625,55 @@ export const THEMES: Record<ThemeId, Theme> = {
     /* Drawn from its three dials: glassEditor. */
     editor: '',
   },
+  playback: {
+    id: 'playback',
+    name: 'Focal',
+    rowFocus: 'stripe',
+    places: 'rail',
+    overPicture: 'shadow',
+    plates: true,
+    square: false,
+    accent: '#d0101e',
+    typeface: PLAYBACK_TYPEFACE,
+    kit: PLAYBACK_KIT,
+    editor: '',
+  },
+  'playback-fuji': {
+    id: 'playback-fuji',
+    name: 'Fuji dark',
+    rowFocus: 'stripe',
+    places: 'rail',
+    overPicture: 'shadow',
+    plates: true,
+    square: false,
+    accent: '#e01520',
+    typeface: PLAYBACK_TYPEFACE,
+    kit: PLAYBACK_FUJI_KIT,
+    editor: '',
+  },
+  'playback-glass': {
+    id: 'playback-glass',
+    name: 'Glass',
+    rowFocus: 'stripe',
+    places: 'rail',
+    overPicture: 'shadow',
+    plates: false,
+    square: false,
+    accent: '#d0101e',
+    typeface: PLAYBACK_TYPEFACE,
+    kit: PLAYBACK_GLASS_KIT,
+    editor: '',
+  },
 };
 
-export const THEME_ORDER: ThemeId[] = ['embossed', 'black', 'high-contrast', 'glass'];
+export const THEME_ORDER: EditorThemeId[] = ['embossed', 'black', 'high-contrast', 'glass'];
+
+/** The themes of playback's Display card, in its order. */
+export const PLAYBACK_THEME_ORDER: PlaybackThemeId[] = [
+  'playback-fuji',
+  'playback',
+  'playback-glass',
+];
 
 /** GLASS's three dials: OPACITY (how much of the photo shows through),
  * CONTRAST (how bright edges, focus and dividers are) and LIGHTNESS (how
@@ -411,7 +727,7 @@ export function glassEditor({ opacity, contrast, lightness }: GlassDials): strin
  * editor's materials, the accent of the mode in use, and the typeface. */
 export function themeDeclarations(
   id: ThemeId,
-  accent: string,
+  accent: string | undefined,
   glass: GlassDials = GLASS_DEFAULT,
 ): string {
   const theme = THEMES[id];
@@ -419,7 +735,7 @@ export function themeDeclarations(
     .map(([name, value]) => `--k-${name}: ${value};`)
     .join(' ');
   const editor = id === 'glass' ? glassEditor(glass) : theme.editor;
-  return `--k-accent: ${accent}; ${kit} ${editor} font-family: ${TYPEFACE};`;
+  return `--k-accent: ${accent ?? theme.accent}; ${kit} ${editor} font-family: ${theme.typeface ?? TYPEFACE};`;
 }
 
 /** Rules that square every plate's corners in a square theme; round marks

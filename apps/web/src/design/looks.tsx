@@ -9,7 +9,7 @@ import {
   THEME_ORDER,
   squareCorners,
   themeDeclarations,
-  type ThemeId,
+  type EditorThemeId,
 } from './themes';
 import type { JSX } from '@solidjs/web';
 
@@ -17,7 +17,7 @@ import type { JSX } from '@solidjs/web';
    (themes.ts) is one table of values on .fm-screen, which the materials in
    materials.ts and the kit read. */
 
-type Look = ThemeId;
+type Look = EditorThemeId;
 /** The themes that draw a row as one plate the width of its column. */
 export const isMenuLook = (look: Look) => THEMES[look].plates;
 

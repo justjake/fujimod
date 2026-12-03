@@ -2,6 +2,13 @@ import { createSignal, For, onSettled, Show } from 'solid-js';
 import { getRequestEvent } from '@solidjs/web';
 import { Confirmation } from '../../design/confirmation';
 import {
+  GLASS_DEFAULT,
+  PLAYBACK_THEME_ORDER,
+  THEMES,
+  themeDeclarations,
+  type PlaybackThemeId,
+} from '../../design/themes';
+import {
   SPLIT,
   activeRawFrame,
   stateRaws,
@@ -57,7 +64,6 @@ import {
   type OrderMode,
   type Photo,
   type ScreenSizeMode,
-  type ThemeMode,
   type ThumbAspect,
   type ThumbInfoMode,
   type UiSnapshot,
@@ -95,11 +101,23 @@ const LAYOUT_OPTIONS: readonly { readonly v: LayoutMode; readonly label: string 
   { v: 'film', label: 'Filmstrip' },
 ];
 
-const THEME_OPTIONS: readonly { readonly v: ThemeMode; readonly label: string }[] = [
-  { v: 'fuji', label: 'Fuji dark' },
-  { v: 'default', label: 'Focal' },
-  { v: 'glass', label: 'Glass' },
-];
+/** The theme names a URL's ?theme= may use besides the theme ids. */
+const THEME_ALIASES: Readonly<Record<string, PlaybackThemeId>> = {
+  fuji: 'playback-fuji',
+  default: 'playback',
+  focal: 'playback',
+  glass: 'playback-glass',
+};
+
+const urlTheme = (name: string): PlaybackThemeId | undefined =>
+  THEME_ALIASES[name] ?? PLAYBACK_THEME_ORDER.find((id) => id === name);
+
+/** The editor's own look for a playback theme. */
+const EDITOR_LOOKS: Readonly<Record<PlaybackThemeId, string>> = {
+  'playback-fuji': 'theme-fuji',
+  playback: 'theme-focal',
+  'playback-glass': 'theme-glass',
+};
 
 const HUD_OPTIONS: readonly { readonly v: HudStyleMode; readonly label: string }[] = [
   { v: 'soft', label: 'Soft shadow' },
@@ -659,8 +677,8 @@ export function PlaybackDemo() {
     try {
       const params = new URL(initUrl).searchParams;
       const qTheme = params.get('theme');
-      if (qTheme === 'fuji' || qTheme === 'glass') engine.OPT.theme = qTheme;
-      else if (qTheme === 'focal' || qTheme === 'default') engine.OPT.theme = 'default';
+      const themed = qTheme ? urlTheme(qTheme) : undefined;
+      if (themed) engine.OPT.theme = themed;
       const qScene = params.get('scene');
       if (qScene) {
         const match = engine.photos.find(
@@ -785,9 +803,7 @@ export function PlaybackDemo() {
 
   const screenClass = () => {
     const o = snap().options;
-    const classes = ['pb-screen'];
-    if (o.theme === 'fuji') classes.push('theme-fuji');
-    if (o.theme === 'glass') classes.push('theme-glass');
+    const classes = ['pb-screen', `k-theme-${o.theme}`];
     if (o.hudStyle !== 'scrim') classes.push('novig');
     if (o.hudStyle === 'soft') classes.push('hud-soft');
     if (o.hudStyle === 'outline') classes.push('hud-outline');
@@ -795,10 +811,14 @@ export function PlaybackDemo() {
     return classes.join(' ');
   };
 
+  const screenStyle = () => {
+    const theme = snap().options.theme;
+    const hidden = editorState() ? ' visibility: hidden;' : '';
+    return `${themeDeclarations(theme, THEMES[theme].accent, GLASS_DEFAULT)} transform: scale(${scale()});${hidden}`;
+  };
+
   const editorHostClass = () => {
-    const t = snap().options.theme;
-    const themeCls = t === 'fuji' ? 'theme-fuji' : t === 'glass' ? 'theme-glass' : 'theme-focal';
-    return `fm-screen pb-editor-host ${themeCls}`;
+    return `fm-screen pb-editor-host ${EDITOR_LOOKS[snap().options.theme]}`;
   };
 
   const actualSize = () => {
@@ -1235,32 +1255,32 @@ export function PlaybackDemo() {
         step(2100, () => {
           engine.setOption('hudStyle', prevHud);
           setTourCaption('Custom Settings Editor — Fuji dark theme.');
-          engine.setOption('theme', 'fuji');
+          engine.setOption('theme', 'playback-fuji');
           pressKey('q', true, true);
         });
         step(2300, () => {
           setTourCaption('Custom Settings Editor — Focal theme.');
-          engine.setOption('theme', 'default');
+          engine.setOption('theme', 'playback');
         });
         step(2300, () => {
           setTourCaption('Custom Settings Editor — Glass theme (OpenVG alpha + hairlines).');
-          engine.setOption('theme', 'glass');
+          engine.setOption('theme', 'playback-glass');
         });
         step(2400, () => {
           closeEditor();
         });
         step(1000, () => {
           setTourCaption('Library grid — Fuji dark theme.');
-          engine.setOption('theme', 'fuji');
+          engine.setOption('theme', 'playback-fuji');
           pressKey('rl', true, true);
         });
         step(2300, () => {
           setTourCaption('Library grid — Focal theme.');
-          engine.setOption('theme', 'default');
+          engine.setOption('theme', 'playback');
         });
         step(2300, () => {
           setTourCaption('Library grid — Glass theme.');
-          engine.setOption('theme', 'glass');
+          engine.setOption('theme', 'playback-glass');
         });
         step(2500, () => {
           setTourCaption('Restoring your original theme and HUD.');
@@ -1398,10 +1418,7 @@ export function PlaybackDemo() {
                 ref={(el) => (screenEl = el)}
                 role="img"
                 aria-label="Camera screen"
-                style={{
-                  transform: `scale(${scale()})`,
-                  visibility: editorState() ? 'hidden' : undefined,
-                }}
+                style={screenStyle()}
               />
               <Show when={editorState()}>
                 {(ed) => (
@@ -1410,8 +1427,8 @@ export function PlaybackDemo() {
                       s={ed()}
                       set={updateEditorState}
                       embedded
-                      flushRows={snap().options.theme !== 'glass'}
-                      opaquePanel={snap().options.theme !== 'glass'}
+                      flushRows={snap().options.theme !== 'playback-glass'}
+                      opaquePanel={snap().options.theme !== 'playback-glass'}
                       stepped={editorStepped()}
                       panelHidden={editorAux().panelHidden}
                       previewZoom={editorAux().previewZoom}
@@ -1464,7 +1481,7 @@ export function PlaybackDemo() {
                             }
                             actions={opts().map((o) => ({ label: o.label }))}
                             focused={prompt().focus}
-                            dark={snap().options.theme !== 'glass'}
+                            dark={snap().options.theme !== 'playback-glass'}
                             onSelect={(i) => {
                               const chosen = opts()[i];
                               if (chosen) runExitAction(ed(), chosen.id, isQuick());
@@ -1601,14 +1618,14 @@ export function PlaybackDemo() {
           <div class="opt-row">
             <span class="lbl">Theme</span>
             <span class="seg">
-              <For each={THEME_OPTIONS}>
-                {(item) => (
+              <For each={PLAYBACK_THEME_ORDER}>
+                {(id) => (
                   <button
                     type="button"
-                    aria-pressed={snap().options.theme === item.v ? 'true' : 'false'}
-                    onClick={(e) => blurAnd(e, () => engine.setOption('theme', item.v))}
+                    aria-pressed={snap().options.theme === id ? 'true' : 'false'}
+                    onClick={(e) => blurAnd(e, () => engine.setOption('theme', id))}
                   >
-                    {item.label}
+                    {THEMES[id].name}
                   </button>
                 )}
               </For>
