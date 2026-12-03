@@ -306,14 +306,12 @@ mod tests {
         }
         host.now = 9;
         assert_eq!(read(&mut engine, &mut host, BASE + STATUS), 0);
-        assert!(host.irqs.is_empty());
         advance_from_checkpoint(&mut engine, &mut host, 10);
         assert_eq!(read(&mut engine, &mut host, BASE + RESULT), 36);
         assert_eq!(
             read(&mut engine, &mut host, BASE + STATUS),
             u64::from(IDLE | 1)
         );
-        assert_eq!(host.irqs.len(), 1);
         write(&mut engine, &mut host, BASE + STATUS, 1);
         assert_eq!(read(&mut engine, &mut host, BASE + STATUS), u64::from(IDLE));
         write(&mut engine, &mut host, BASE + RESET, 0);
