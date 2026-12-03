@@ -1,6 +1,9 @@
 /* ERASE: what OK erases for the photo or group, over the screen it came
  * from. */
-import { Html, KeyAction, Rows, type ViewRow } from './parts';
+import type { Legend } from '../../../design/kit/terms';
+
+import { ListMenu, menuOf, plain } from './lists';
+import { Html, type ViewRow } from './parts';
 
 export interface EraseModel {
   view: 'erase';
@@ -11,6 +14,11 @@ export interface EraseModel {
   cur: number;
   slide: boolean;
 }
+
+const LEGEND: Legend = [
+  { cap: 'ok', label: 'CONFIRM' },
+  { cap: 'back', label: 'CANCEL' },
+];
 
 export function EraseView(props: { model: EraseModel }) {
   const m = () => props.model;
@@ -29,29 +37,17 @@ export function EraseView(props: { model: EraseModel }) {
           border: '1px solid #3a3a3a',
           'border-radius': '6px',
           overflow: 'hidden',
+          '--pb-row': '23px',
         }}
       >
-        <div class="title" style={{ position: 'relative' }}>
-          <div class="t">ERASE</div>
-          <span style={{ 'font-size': '18px', color: '#a0a0a0' }}>{m().info}</span>
-        </div>
-        <Rows rows={m().rows} cur={m().cur} size={23} slide={m().slide} />
-        <div
-          style={{
-            height: '44px',
-            display: 'flex',
-            'align-items': 'center',
-            gap: '22px',
-            padding: '0 20px',
-            'font-size': '18px',
-            color: '#ccc',
-          }}
-        >
-          <KeyAction cap="OK">CONFIRM</KeyAction>
-          <KeyAction cap="BACK" end>
-            CANCEL
-          </KeyAction>
-        </div>
+        <ListMenu
+          menu={menuOf('ERASE', plain(m().rows))}
+          cur={m().cur}
+          slide={m().slide}
+          legend={LEGEND}
+          note={m().info}
+          fit
+        />
       </div>
       <div
         class="abs ov ov-sm"

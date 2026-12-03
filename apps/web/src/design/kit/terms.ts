@@ -68,6 +68,12 @@ export interface Action {
   follows?: 'opens' | 'destroys' | 'done';
   /** The choice in effect, in a list of choices. */
   checked?: boolean;
+  /** The detail recedes: a value that is none, or the default. */
+  quiet?: boolean;
+  /** The detail is what is in effect now. */
+  current?: boolean;
+  /** The detail warns: what is about to be lost. */
+  warns?: boolean;
   disabled?: boolean;
   run: () => void;
 }
@@ -77,6 +83,8 @@ export interface Fact {
   term: 'fact';
   label: string;
   value: string;
+  /** The value is the default or none, and recedes. */
+  dim?: boolean;
 }
 
 export type Item = Setting | Action | Fact;
@@ -91,6 +99,8 @@ export interface Section {
 /** A titled list of sections and items. */
 export interface Menu {
   title: string;
+  /** A badge before the title: the key that opened it. */
+  badge?: string;
   sections: Section[];
   /** What the menu acts on, where that can change: FRAME or GROUP. Front
    * dial switches it. */
@@ -100,6 +110,10 @@ export interface Menu {
 /** An answer to a Question. */
 export interface Answer {
   label: string;
+  /** A value or a count shown with it. */
+  detail?: string;
+  /** It opens something (a chevron). */
+  opens?: boolean;
   /** Destroys or replaces something. */
   destroys?: boolean;
   run: () => void;
@@ -109,6 +123,8 @@ export interface Answer {
  * focus when it opens. */
 export interface Question {
   title: string;
+  /** At the title's right: what the question is about. */
+  note?: string;
   message: string;
   answers: Answer[];
   /** The index of the safe answer. */
@@ -147,9 +163,15 @@ export interface Picture {
   when?: string;
   /** What it belongs to: its group, or that it is a movie. */
   belongs?: { text: string; group: boolean };
+  /** The version of the shot it is, beside what it belongs to. */
+  version?: string;
+  /** What it belongs to is closed, and the up key opens it. */
+  opens?: boolean;
   rating?: number;
   protected?: boolean;
   mark?: 'pick' | 'reject' | null;
+  /** The mark was just set. */
+  markPop?: boolean;
   /** The files it is: F+RAW, or a movie's format. */
   file: string;
   /** How it was exposed: shutter speed, aperture, ISO, compensation. */
@@ -157,6 +179,11 @@ export interface Picture {
   /** How it was developed: the recipe, and the custom settings slot that
    * holds it. */
   look?: { recipe: string; slot?: string; size: string };
+  /** How the facts are set: `neutral` in smaller type with the look in
+   * plain white, `colored` with the look in its own color and its slot. */
+  tone?: 'neutral' | 'colored';
+  /** Frames sit under the picture, so its bottom edge is shaded taller. */
+  tall?: boolean;
 }
 
 /** Whether OK can act on an item. */

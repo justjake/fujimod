@@ -1,7 +1,10 @@
-/* ERASE REJECTS: the rejected frames and what erasing them does. */
+/* ERASE REJECTS: the rejected frames and the answers to erasing them. */
 import { For, Show } from 'solid-js';
 
-import { Html, Rows, Title, type ViewRow } from './parts';
+import { QuestionView } from '../../../design/kit/question';
+import type { Question } from '../../../design/kit/terms';
+
+import { Html, type ViewRow } from './parts';
 
 export interface PurgeModel {
   view: 'purge';
@@ -11,14 +14,30 @@ export interface PurgeModel {
   thumbs: readonly string[];
   /** How many rejects have no thumbnail. */
   more: number;
+  /** The answers, CANCEL first. */
   rows: readonly ViewRow[];
   cur: number;
   slide: boolean;
 }
 
+const nothing = () => {};
+
 export function PurgeView(props: { model: PurgeModel }) {
   const m = () => props.model;
   const top = () => Math.max(24, 240 - (48 + 56 + m().rows.length * 57 + 44) / 2);
+  const question = (): Question => ({
+    title: 'ERASE REJECTS',
+    note: m().size,
+    message: 'Protected frames are kept.',
+    answers: m().rows.map((row) => ({
+      label: row.label,
+      detail: row.value || undefined,
+      opens: !row.noChev,
+      destroys: row.cls === 'danger',
+      run: nothing,
+    })),
+    safe: 0,
+  });
   return (
     <>
       <div class="abs shade" data-t="out" style={{ inset: 0, background: 'rgba(14,14,14,.86)' }} />
@@ -34,29 +53,32 @@ export function PurgeView(props: { model: PurgeModel }) {
           overflow: 'hidden',
         }}
       >
-        <Title right={<span style={{ 'font-size': '18px', color: '#a0a0a0' }}>{m().size}</span>}>
-          ERASE REJECTS
-        </Title>
-        <div style={{ display: 'flex', gap: '6px', padding: '14px 20px', 'flex-wrap': 'wrap' }}>
-          <For each={m().thumbs}>
-            {(t) => (
-              <div
-                style={{ position: 'relative', width: '40px', height: '27px', overflow: 'hidden' }}
-              >
-                <Html html={t} />
-              </div>
-            )}
-          </For>
-          <Show when={m().more > 0}>
-            <span style={{ 'font-size': '18px', color: '#aaa', 'align-self': 'center' }}>
-              +{m().more}
-            </span>
-          </Show>
-        </div>
-        <Rows rows={m().rows} cur={m().cur} slide={m().slide} />
-        <div style={{ padding: '12px 20px', 'font-size': '17px', color: '#aaa' }}>
-          Protected frames are kept.
-        </div>
+        <QuestionView
+          question={question()}
+          focus={m().cur}
+          moved={m().slide}
+          detail={
+            <>
+              <For each={m().thumbs}>
+                {(t) => (
+                  <div
+                    style={{
+                      position: 'relative',
+                      width: '40px',
+                      height: '27px',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <Html html={t} />
+                  </div>
+                )}
+              </For>
+              <Show when={m().more > 0}>
+                <span>+{m().more}</span>
+              </Show>
+            </>
+          }
+        />
       </div>
     </>
   );

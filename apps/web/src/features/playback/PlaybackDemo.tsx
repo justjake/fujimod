@@ -68,6 +68,7 @@ import {
   type ThumbInfoMode,
   type UiSnapshot,
 } from './types';
+import '../../design/kit/kit.css';
 import './playback.css';
 import './editor-theme.css';
 
@@ -691,6 +692,9 @@ export function PlaybackDemo() {
       }
       if (params.get('histmode') === 'channels') {
         engine.OPT.histOverlayMode = 'channels';
+      }
+      if (params.get('daysview') === 'sessions') {
+        engine.OPT.daysView = 'sessions';
       }
       const qEditMode = params.get('editmode');
       if (qEditMode === 'promote' || qEditMode === 'ingroup' || qEditMode === 'inplace') {

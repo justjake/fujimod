@@ -55,8 +55,10 @@ export function keyOf(event: KeyboardEvent): Key | undefined {
 export type Keycap =
   | 'left-right'
   | 'up-down'
+  | 'pad'
   | 'ok'
   | 'back'
+  | 'left-back'
   | 'disp'
   | 'rear'
   | 'rear-push'
@@ -70,8 +72,10 @@ export type Keycap =
 export const KEYCAP_GLYPHS: Record<Keycap, string> = {
   'left-right': '◀ ▶',
   'up-down': '▲ ▼',
+  pad: '▲▼◀▶',
   ok: 'OK',
   back: 'BACK',
+  'left-back': '◀ / BACK',
   disp: 'DISP',
   rear: 'REAR',
   'rear-push': 'PUSH',
@@ -87,6 +91,7 @@ export const KEYCAP_GLYPHS: Record<Keycap, string> = {
 export const KEYCAP_KEY: Partial<Record<Keycap, Key>> = {
   ok: 'ok',
   back: 'back',
+  'left-back': 'back',
   disp: 'back',
   'rear-push': 'rear-push',
   q: 'q',

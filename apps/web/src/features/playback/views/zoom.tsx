@@ -1,8 +1,10 @@
 /* ZOOM: the photo magnified, with a thumbnail of where the view is. */
 import { Show } from 'solid-js';
 
+import { LegendBar, PhotoMark } from '../../../design/kit/pieces';
+import type { Legend } from '../../../design/kit/terms';
 import { ICONS } from '../icons';
-import { Bar, Canvas, Html } from './parts';
+import { Canvas, Html } from './parts';
 
 export interface ZoomBody {
   /** The magnified picture, as the engine draws it. */
@@ -11,8 +13,9 @@ export interface ZoomBody {
   level: number;
   /** 100 % pixels are on screen. */
   full: boolean;
-  /** The mark on the frame, as the engine draws it. */
-  marks: string;
+  /** The mark on the frame, and whether it was just set. */
+  mark: 'pick' | 'reject' | null;
+  markPop: boolean;
   fno: string;
   /** The thumbnail's picture, as the engine draws it. */
   thumb: string;
@@ -26,12 +29,12 @@ export interface ZoomModel {
   body: ZoomBody | null;
 }
 
-const ZOOM_BAR = [
-  ['REAR', 'ZOOM · FIT'],
-  ['▲▼◀▶', 'PAN'],
-  ['FRONT', 'NEXT'],
-  ['AE-L', 'PICK'],
-] as const;
+const ZOOM_LEGEND: Legend = [
+  { cap: 'rear', label: 'ZOOM · FIT' },
+  { cap: 'pad', label: 'PAN' },
+  { cap: 'front', label: 'NEXT' },
+  { cap: 'ael', label: 'PICK' },
+];
 
 export function ZoomView(props: { model: ZoomModel }) {
   return (
@@ -64,7 +67,7 @@ export function ZoomView(props: { model: ZoomModel }) {
               class="ov-md"
               style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'font-size': '20px' }}
             >
-              <Html html={b().marks} />
+              <PhotoMark mark={b().mark} pop={b().markPop} />
               <span>{b().fno}</span>
             </div>
           </div>
@@ -93,7 +96,7 @@ export function ZoomView(props: { model: ZoomModel }) {
               }}
             />
           </div>
-          <Bar items={ZOOM_BAR} />
+          <LegendBar foot legend={ZOOM_LEGEND} />
         </>
       )}
     </Show>

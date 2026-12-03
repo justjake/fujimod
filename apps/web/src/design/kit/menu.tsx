@@ -134,7 +134,15 @@ function RowValue(props: { item: Item; room: Room }) {
         {(action) => (
           <>
             <Show when={action().detail}>
-              <span>{action().detail}</span>
+              <span
+                class="k-detail"
+                data-quiet={action().quiet ? '' : undefined}
+                data-current={action().current ? '' : undefined}
+                data-warns={action().warns ? '' : undefined}
+              >
+                {action().detail}
+                {action().current ? ' ✓' : ''}
+              </span>
             </Show>
             <Show when={action().checked}>
               <span class="k-check k-round">
@@ -196,6 +204,8 @@ function FigureRow(props: {
 
 function Row(props: {
   item: Item;
+  /** Its place among the menu's items, for touch to find it by. */
+  index: number;
   room: Room;
   focused: boolean;
   tap?: () => void;
@@ -208,6 +218,7 @@ function Row(props: {
     <div
       class="k-row"
       aria-label={props.item.label}
+      data-i={props.index}
       data-focus={props.focused ? '' : undefined}
       data-ring={ringed(props.item, props.room) ? '' : undefined}
       data-control={drawing(props.item, props.room) !== 'words' ? '' : undefined}
@@ -305,6 +316,14 @@ export function MenuView(props: {
   room?: Room;
   /** The Editor the keys are inside. */
   inside?: string | null;
+  /** How far the rows moved since the last drawing, for a theme to ease. */
+  eased?: number;
+  /** The focus moved from another row. */
+  moved?: boolean;
+  /** The screen draws the title bar itself. */
+  untitled?: boolean;
+  /** The screen's own touch handling scrolls the rows; no drag here. */
+  still?: boolean;
 }) {
   const room = () => props.room ?? 'full';
   const laid = () => layout(props.menu, room());
@@ -314,47 +333,67 @@ export function MenuView(props: {
     () => laid().height,
   );
   return (
-    <div class={`k-menu k-room-${room()} ${props.fit ? 'k-menu-fit' : ''}`}>
-      <div class="k-title">
-        <span class="k-title-text">{props.menu.title}</span>
-        <Show when={props.note}>
-          <span class="k-title-note">{props.note}</span>
-        </Show>
-        <Show
-          when={props.menu.scope}
-          fallback={
-            <Show when={props.counter}>
-              {(counter) => (
-                <span class="k-counter">
-                  <b>{counter()[0]}</b>
-                  <i>/{counter()[1]}</i>
-                </span>
-              )}
-            </Show>
-          }
-        >
-          {(scope) => (
-            <span class="k-scope">
-              <For each={scope().names}>
-                {(name, i) => (
-                  <span
-                    data-on={i() === scope().index ? '' : undefined}
-                    onClick={() => props.tapScope?.(i())}
-                  >
-                    {name}
+    <div
+      class={`k-menu k-room-${room()} ${props.fit ? 'k-menu-fit' : ''}`}
+      data-moved={props.moved ? '' : undefined}
+    >
+      <Show when={!props.untitled}>
+        <div class="k-title">
+          <span class="k-title-lead">
+            <span class="k-title-group">
+              <Show when={props.menu.badge}>
+                <span class="k-title-badge">{props.menu.badge}</span>
+              </Show>
+              <span class="k-title-text">{props.menu.title}</span>
+              <Show when={props.menu.scope}>
+                {(scope) => (
+                  <span class="k-scope">
+                    <For each={scope().names}>
+                      {(name, i) => (
+                        <span
+                          data-scope={i()}
+                          data-on={i() === scope().index ? '' : undefined}
+                          onClick={() => props.tapScope?.(i())}
+                        >
+                          {name}
+                        </span>
+                      )}
+                    </For>
                   </span>
                 )}
-              </For>
+              </Show>
             </span>
-          )}
-        </Show>
-      </div>
+          </span>
+          <Show when={props.note}>
+            <span class="k-title-note">{props.note}</span>
+          </Show>
+          <Show when={props.counter}>
+            {(counter) => (
+              <span class="k-counter">
+                <b>{counter()[0]}</b>
+                <i>/{counter()[1]}</i>
+              </span>
+            )}
+          </Show>
+        </div>
+      </Show>
       <div
         class="k-rows"
         style={props.fit ? { height: `${laid().height}px` } : undefined}
-        ref={drag.attach}
+        ref={(el) => {
+          if (!props.still) drag.attach(el);
+        }}
       >
-        <div class="k-rows-inner" style={{ transform: `translateY(${-drag.scroll()}px)` }}>
+        <div
+          class="k-rows-inner"
+          data-scroll=""
+          data-eased={props.eased ? '' : undefined}
+          style={{
+            transform: `translateY(${-drag.scroll()}px)`,
+            '--k-scroll': `${drag.scroll()}px`,
+            ...(props.eased ? { '--dy': `${props.eased}px` } : {}),
+          }}
+        >
           <For each={props.menu.sections}>
             {(section) => (
               <>
@@ -371,6 +410,7 @@ export function MenuView(props: {
                       fallback={
                         <Row
                           item={item}
+                          index={laid().rows.findIndex((r) => itemId(r.item) === itemId(item))}
                           room={room()}
                           focused={itemId(item) === props.focus}
                           tap={focusable(item) ? () => props.tap?.(itemId(item)) : undefined}
@@ -403,7 +443,9 @@ export function MenuView(props: {
           </div>
         </Show>
       </div>
-      <LegendBar legend={props.legend} send={props.send} />
+      <Show when={props.legend.length}>
+        <LegendBar legend={props.legend} send={props.send} />
+      </Show>
     </div>
   );
 }

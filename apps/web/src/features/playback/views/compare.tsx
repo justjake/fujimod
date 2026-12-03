@@ -1,8 +1,10 @@
 /* COMPARE: two frames side by side at the same zoom. */
 import { For, Show } from 'solid-js';
 
+import { Badge, LegendBar, PhotoMark, TitleBar } from '../../../design/kit/pieces';
+import type { Legend } from '../../../design/kit/terms';
 import { ICONS } from '../icons';
-import { Bar, Canvas, Html } from './parts';
+import { Canvas, Html } from './parts';
 
 export interface ComparePane {
   /** The frame's picture at the zoom and center, as the engine draws it. */
@@ -21,7 +23,7 @@ export interface CompareBody {
   panes: readonly [ComparePane, ComparePane];
   /** The pane OK moves in. */
   active: 0 | 1;
-  bar: readonly (readonly [string, string])[];
+  legend: Legend;
 }
 
 export interface CompareModel {
@@ -30,15 +32,9 @@ export interface CompareModel {
 }
 
 function Mark(props: { pane: ComparePane }) {
-  const cls = (name: string) => `${name}${props.pane.pop ? ' bpop' : ''}`;
   return (
     <Show when={props.pane.mark !== 'none'} fallback={<div class="open" />}>
-      <Show
-        when={props.pane.mark === 'reject'}
-        fallback={<span class={cls('pick')} aria-label="Picked" innerHTML={ICONS.check()} />}
-      >
-        <span class={cls('rej')} aria-label="Reject" innerHTML={ICONS.x()} />
-      </Show>
+      <PhotoMark mark={props.pane.mark === 'reject' ? 'reject' : 'pick'} pop={props.pane.pop} />
     </Show>
   );
 }
@@ -49,8 +45,7 @@ export function CompareView(props: { model: CompareModel }) {
       {(b) => (
         <>
           <div class="abs" style={{ inset: '0', background: '#000' }} />
-          <div class="title" style={{ height: '44px' }}>
-            <div class="t">COMPARE</div>
+          <TitleBar title="COMPARE" style={{ height: '44px' }}>
             <div
               style={{
                 display: 'flex',
@@ -63,7 +58,7 @@ export function CompareView(props: { model: CompareModel }) {
               <Html html={ICONS.zoom} />
               <span>{`${b().zoom} · ${b().linked ? 'LINKED' : 'UNLINKED'}`}</span>
             </div>
-          </div>
+          </TitleBar>
           <div
             style={{
               position: 'absolute',
@@ -88,11 +83,14 @@ export function CompareView(props: { model: CompareModel }) {
                   }}
                 >
                   <Html html={p.scene} />
-                  <div
-                    class="badge"
+                  <Badge
                     style={{ position: 'absolute', left: '12px', top: '12px', 'font-size': '17px' }}
-                    innerHTML={`${p.key ? `${ICONS.key()} ` : ''}${p.label}`}
-                  />
+                  >
+                    <Show when={p.key}>
+                      <Html html={ICONS.key()} />
+                    </Show>
+                    {p.label}
+                  </Badge>
                   <div style={{ position: 'absolute', right: '12px', top: '12px' }}>
                     <Mark pane={p} />
                   </div>
@@ -110,7 +108,7 @@ export function CompareView(props: { model: CompareModel }) {
               )}
             </For>
           </div>
-          <Bar items={b().bar} />
+          <LegendBar foot legend={b().legend} />
         </>
       )}
     </Show>
