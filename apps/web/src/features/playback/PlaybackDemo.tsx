@@ -27,6 +27,7 @@ import {
   syncVersionAfterEdit,
   titleCaseRecipe,
   toPhotoEditVersions,
+  uniqueLookLabel,
   type EditorAuxState,
   type ExitPromptAction,
 } from './editor-bridge';
@@ -450,16 +451,22 @@ export function PlaybackDemo() {
           );
           const nextNum =
             baseVers.reduce((m, v) => {
-              const hit = /^V(\d+)$/i.exec(v.label);
+              const hit = /^edit-(\d+)$/i.exec(v.id);
               return hit ? Math.max(m, Number(hit[1])) : m;
             }, 0) + 1;
           const activeIdx =
             (frame.activeVersion ?? 0) > 0 && (frame.activeVersion ?? 0) < baseVers.length
               ? (frame.activeVersion as number)
               : baseVers.length;
+          const lbl = uniqueLookLabel(
+            ed.filmId,
+            baseVers,
+            ed.films,
+            activeIdx < baseVers.length ? activeIdx : -1,
+          );
           const nextVer = {
-            id: activeIdx < baseVers.length ? baseVers[activeIdx].id : `v${nextNum}`,
-            label: activeIdx < baseVers.length ? baseVers[activeIdx].label : `V${nextNum}`,
+            id: activeIdx < baseVers.length ? baseVers[activeIdx].id : `edit-${nextNum}`,
+            label: lbl,
             filmId: ed.filmId,
             film: ed.film,
             recipeName: ed.recipeName,
@@ -1273,20 +1280,20 @@ export function PlaybackDemo() {
                       onCreateBatch={(frames, label) => handleCreateBatch(ed(), frames, label)}
                       onSelectVersion={(idx) => {
                         const nextEd = selectVersion(ed(), idx);
-                        const lbl = nextEd.versions?.[idx]?.label ?? 'AS SHOT';
+                        const lbl = nextEd.versions?.[idx]?.label ?? 'ORIG';
                         setEditorSync(nextEd);
                         setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                        flashEditorToast(`VERSION · ${lbl}`, 1400);
+                        flashEditorToast(`LOOK · ${lbl === 'ORIG' ? 'ORIGINAL' : lbl}`, 1400);
                       }}
                       onNewVersion={() => {
                         const prevLbl =
-                          ed().versions?.[ed().activeVersion ?? 0]?.label ?? 'AS SHOT';
+                          ed().versions?.[ed().activeVersion ?? 0]?.label ?? 'ORIG';
                         const nextEd = forkNewVersion(ed());
                         const nextLbl =
-                          nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'V2';
+                          nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'LOOK';
                         setEditorSync(nextEd);
                         setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                        flashEditorToast(`NEW ${nextLbl} · FROM ${prevLbl}`, 1800);
+                        flashEditorToast(`NEW LOOK · ${nextLbl} (FROM ${prevLbl})`, 1800);
                       }}
                     />
                     <Show when={editorAux().exitPrompt}>

@@ -1198,7 +1198,15 @@ export type RecipeItem =
   | 'share';
 /** A film's file rows. */
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
-type RawItem = 'strip' | 'reflect' | 'create' | 'createAll' | 'createPicked' | 'newVersion' | number;
+type RawItem =
+  | 'version'
+  | 'strip'
+  | 'reflect'
+  | 'create'
+  | 'createAll'
+  | 'createPicked'
+  | 'newVersion'
+  | number;
 
 /* Grids of menu rows, as they are laid out: LEFT and RIGHT move along a row, UP and DOWN
    between rows, and only OK changes anything. */
@@ -1228,7 +1236,9 @@ export const RAW_GRID: RawItem[][] = [['strip'], [0, 1], [2, 3], [4, 5], ['refle
 export function rawGridFor(s: UnifiedState): RawItem[][] {
   const raws = stateRaws(s);
   const base: RawItem[][] = s.versioned
-    ? [['strip'], [0, 1], [2, 3], [4, 5], ['reflect', 'newVersion']]
+    ? raws.length > 1
+      ? [['version'], ['strip'], [0, 1], [2, 3], [4, 5], ['reflect', 'newVersion']]
+      : [['version'], [0, 1], [2, 3], [4, 5], ['reflect', 'newVersion']]
     : RAW_GRID;
   if (raws.length <= 1) return base;
   const pickedCount = raws.filter((r) => r.picked).length;
@@ -2061,7 +2071,7 @@ export function enterSection(s: UnifiedState, id: RailId): UnifiedState {
     return {
       ...s,
       collapsed: { ...s.collapsed, raw: false },
-      focus: { kind: 'raw', item: 'strip' },
+      focus: { kind: 'raw', item: s.versioned ? 'version' : 'strip' },
       scrollTo: undefined,
     };
   if (id === 'recipe')
