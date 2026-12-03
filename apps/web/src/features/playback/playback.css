@@ -379,159 +379,6 @@
   margin-right: 5px;
 }
 
-.playback-page .pb-controls {
-  flex: 0 1 330px;
-  min-width: 0;
-  background: var(--pb-panel);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 16px;
-  padding: 22px 20px;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-
-.playback-page .ctl-row {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-
-.playback-page .ctl-label {
-  font-family: var(--pb-f-screen);
-  font-size: 12px;
-  letter-spacing: 1.5px;
-  color: var(--pb-muted);
-  text-align: center;
-  margin-top: 6px;
-}
-
-.playback-page .dial {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.playback-page .dial-face {
-  display: flex;
-  border-radius: 999px;
-  background: repeating-linear-gradient(90deg, #303236 0 3px, #26282b 3px 6px);
-  box-shadow: 0 0 0 1px var(--pb-edge);
-  overflow: hidden;
-}
-
-.playback-page .dial-face button {
-  width: 46px;
-  height: 40px;
-  border: 0;
-  background: transparent;
-  color: var(--pb-fg);
-  font-size: 18px;
-  cursor: pointer;
-  font-family: var(--pb-f-screen);
-}
-
-.playback-page .dial-face button.push {
-  width: 56px;
-  font-size: 12px;
-  letter-spacing: 1px;
-  background: #1a1b1d;
-  border-inline: 1px solid var(--pb-edge);
-}
-
-.playback-page .key {
-  width: 54px;
-  height: 54px;
-  border-radius: 50%;
-  border: 0;
-  background: radial-gradient(circle at 40% 35%, #3a3c40, #222326);
-  color: var(--pb-fg);
-  box-shadow:
-    0 2px 0 #000,
-    0 0 0 1px var(--pb-edge);
-  cursor: pointer;
-  font-family: var(--pb-f-screen);
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  line-height: 1.05;
-}
-
-.playback-page .key.small {
-  width: 46px;
-  height: 46px;
-  font-size: 12.5px;
-}
-
-.playback-page .key.red {
-  color: #ff6b6b;
-}
-
-.playback-page .pad {
-  position: relative;
-  width: 168px;
-  height: 168px;
-  margin: 0 auto;
-  border-radius: 50%;
-  background: radial-gradient(circle, #2a2c30 0 40%, #222326 41%);
-  box-shadow: 0 0 0 1px var(--pb-edge);
-}
-
-.playback-page .pad button {
-  position: absolute;
-  border: 0;
-  background: transparent;
-  color: var(--pb-fg);
-  cursor: pointer;
-  font-size: 16px;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.playback-page .pad .u {
-  left: 64px;
-  top: 3px;
-}
-.playback-page .pad .d {
-  left: 64px;
-  bottom: 3px;
-}
-.playback-page .pad .l {
-  left: 3px;
-  top: 64px;
-}
-.playback-page .pad .r {
-  right: 3px;
-  top: 64px;
-}
-.playback-page .pad .ok {
-  left: 46px;
-  top: 46px;
-  width: 76px;
-  height: 76px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 40% 35%, #3a3c40, #1d1e21);
-  box-shadow:
-    0 2px 0 #000,
-    0 0 0 1px var(--pb-edge);
-  font-family: var(--pb-f-screen);
-  font-size: 13px;
-  letter-spacing: 1px;
-  line-height: 1.2;
-}
-
 .playback-page button:focus-visible {
   outline: 2px solid var(--pb-teal);
   outline-offset: 2px;
@@ -556,69 +403,24 @@
     flex: 1 1 100%;
     padding: 8px;
   }
-  .playback-page .pb-controls {
+  .playback-page .pb-back {
     order: 2;
     flex: 1 1 100%;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas:
-      'pad top'
-      'pad rear'
-      'pad qfn'
-      'pad bottom';
-    align-items: center;
-    gap: 6px 10px;
-    padding: 12px;
-    border-radius: 12px;
+    position: static;
   }
   .playback-page .pb-hint {
     order: 3;
     flex: 1 1 100%;
   }
-  .playback-page .pb-controls > :nth-child(1) {
-    grid-area: top;
-  }
-  .playback-page .pb-controls > :nth-child(2) {
-    grid-area: rear;
-  }
-  .playback-page .pb-controls > :nth-child(3) {
-    grid-area: qfn;
-  }
-  .playback-page .pb-controls > .pad {
-    grid-area: pad;
-    zoom: 0.8;
-  }
-  .playback-page .pb-controls > :nth-child(5) {
-    grid-area: bottom;
-  }
-  .playback-page .pb-controls .ctl-row {
-    flex-wrap: nowrap;
-    justify-content: center !important;
-    gap: 8px !important;
-  }
-  .playback-page .pb-controls .key,
-  .playback-page .pb-controls .key.small {
-    width: 42px;
-    height: 42px;
-    font-size: 11px;
-  }
-  .playback-page .pb-controls .dial-face button {
-    width: 34px;
-    height: 32px;
-    font-size: 15px;
-  }
-  .playback-page .pb-controls .dial-face button.push {
-    width: 44px;
-    font-size: 10px;
-  }
-  .playback-page .pb-controls .ctl-label {
-    font-size: 9.5px;
-    letter-spacing: 1px;
-    margin-top: 3px;
-  }
-  .playback-page .pb-controls .ctl-row:first-child .dial:not(:first-child) .ctl-label {
-    display: none;
-  }
+}
+
+/* The body's back beside the screen, and under it on phones. */
+.playback-page .pb-back {
+  flex: 1 1 300px;
+  min-width: 0;
+  max-width: 420px;
+  position: sticky;
+  top: 16px;
 }
 
 @keyframes pbTourGlow {
@@ -635,12 +437,17 @@
   }
 }
 
-.playback-page .pb-controls button.tour-target {
+.playback-page .camera-back .tour-target,
+.playback-page .camera-back .is-pulsed {
+  border-radius: 12px;
+}
+
+.playback-page .camera-back .tour-target {
   animation: pbTourGlow 1.9s ease-in-out infinite;
   color: #e6fffb;
 }
 
-.playback-page .pb-controls button.is-pulsed {
+.playback-page .camera-back .is-pulsed {
   animation: none;
   box-shadow:
     0 0 0 2px var(--pb-teal),
@@ -650,7 +457,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .playback-page .pb-controls button.tour-target {
+  .playback-page .camera-back .tour-target {
     animation: none;
     box-shadow: 0 0 0 2px rgba(62, 199, 181, 0.78);
   }

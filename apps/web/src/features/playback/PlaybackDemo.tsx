@@ -34,6 +34,10 @@ import {
   type EditorAuxState,
   type ExitPromptAction,
 } from './editor-bridge';
+import { CameraBack, type Binding } from '../../design/camera-back';
+import * as x70 from '../../../devices/x70';
+import x70Controls from '../../../../../catalog/bodies/x70/controls.json';
+import type { PhysicalControls } from 'fujimod';
 import { PlaybackEngine } from './engine';
 import { followTour, hintSlotKey, TOUR_STEPS, type TourStepId } from './tour';
 import {
@@ -159,15 +163,31 @@ const ORDER_OPTIONS: readonly { readonly v: OrderMode; readonly label: string }[
   { v: 'TOP', label: 'Top' },
 ];
 
+/** The X70's back, and what each of its controls sends here. The front dial
+ * and AF-L have no key on the back; the legend and keyboard reach them. */
+const BACK = x70.panel.layout.filter((node) => node.className === 'back');
+const BINDINGS: Readonly<Record<string, Binding<KeyCode>>> = {
+  'selector.up': { key: 'up' },
+  'selector.down': { key: 'down' },
+  'selector.left': { key: 'left' },
+  'selector.right': { key: 'right' },
+  menu_ok_button: { key: 'ok' },
+  'command_control.decrease': { key: 'rl' },
+  'command_control.increase': { key: 'rr' },
+  'command_control.press': { key: 'rp' },
+  disp_back_button: { key: 'back' },
+  playback_button: { key: 'play' },
+  delete_button: { key: 'erase', hold: 'eraseLong' },
+  quick_menu_button: { key: 'q', hold: 'qLong' },
+  af_ae_lock_button: { key: 'ael' },
+  wifi_button: { key: 'fn' },
+};
+
 export function PlaybackDemo() {
   let boxEl: HTMLDivElement | undefined;
   let screenEl: HTMLDivElement | undefined;
-  let eraseHoldTimer: ReturnType<typeof setTimeout> | undefined;
-  let eraseLongFired = false;
   let hintEraseHoldTimer: ReturnType<typeof setTimeout> | undefined;
   let hintEraseLongFired = false;
-  let qHoldTimer: ReturnType<typeof setTimeout> | undefined;
-  let qLongFired = false;
   let hintQHoldTimer: ReturnType<typeof setTimeout> | undefined;
   let hintQLongFired = false;
   let pulseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -745,9 +765,7 @@ export function PlaybackDemo() {
     return () => {
       gone = true;
       observer?.disconnect();
-      if (eraseHoldTimer) clearTimeout(eraseHoldTimer);
       if (hintEraseHoldTimer) clearTimeout(hintEraseHoldTimer);
-      if (qHoldTimer) clearTimeout(qHoldTimer);
       if (hintQHoldTimer) clearTimeout(hintQHoldTimer);
       if (pulseTimer) clearTimeout(pulseTimer);
       if (editorToastTimer) clearTimeout(editorToastTimer);
@@ -828,24 +846,10 @@ export function PlaybackDemo() {
     engine.press(k);
   };
 
-  const clearEraseHold = () => {
-    if (eraseHoldTimer) {
-      clearTimeout(eraseHoldTimer);
-      eraseHoldTimer = undefined;
-    }
-  };
-
   const clearHintEraseHold = () => {
     if (hintEraseHoldTimer) {
       clearTimeout(hintEraseHoldTimer);
       hintEraseHoldTimer = undefined;
-    }
-  };
-
-  const clearQHold = () => {
-    if (qHoldTimer) {
-      clearTimeout(qHoldTimer);
-      qHoldTimer = undefined;
     }
   };
 
@@ -854,6 +858,11 @@ export function PlaybackDemo() {
       clearTimeout(hintQHoldTimer);
       hintQHoldTimer = undefined;
     }
+  };
+
+  const sendBackKey = (k: KeyCode) => {
+    if (k === 'qLong' && !latestEditor) pressKey('q', true);
+    else pressKey(k, true);
   };
 
   const blurAnd = (event: MouseEvent, fn: () => void) => {
@@ -1523,226 +1532,14 @@ export function PlaybackDemo() {
             </For>
           </div>
         </div>
-
-        <div class="pb-controls" role="group" aria-label="Camera controls">
-          <div class="ctl-row">
-            <div class="dial">
-              <div class="dial-face">
-                <button
-                  type="button"
-                  class={ctlClass('', 'fl')}
-                  data-k="fl"
-                  aria-label="Front dial left"
-                  onClick={() => pressKey('fl')}
-                >
-                  ‹
-                </button>
-                <button
-                  type="button"
-                  class={ctlClass('', 'fr')}
-                  data-k="fr"
-                  aria-label="Front dial right"
-                  onClick={() => pressKey('fr')}
-                >
-                  ›
-                </button>
-              </div>
-              <div class="ctl-label">FRONT DIAL</div>
-            </div>
-            <div class="dial">
-              <button
-                type="button"
-                class={ctlClass('key small', 'afl')}
-                data-k="afl"
-                onClick={() => pressKey('afl')}
-              >
-                AF-L
-              </button>
-              <div class="ctl-label">&nbsp;</div>
-            </div>
-            <div class="dial">
-              <button
-                type="button"
-                class={ctlClass('key small', 'ael')}
-                data-k="ael"
-                onClick={() => pressKey('ael')}
-              >
-                AE-L
-              </button>
-              <div class="ctl-label">&nbsp;</div>
-            </div>
-          </div>
-
-          <div class="ctl-row" style={{ 'justify-content': 'center' }}>
-            <div class="dial">
-              <div class="dial-face">
-                <button
-                  type="button"
-                  class={ctlClass('', 'rl')}
-                  data-k="rl"
-                  aria-label="Rear dial left"
-                  onClick={() => pressKey('rl')}
-                >
-                  ‹
-                </button>
-                <button
-                  type="button"
-                  class={ctlClass('push', 'rp')}
-                  data-k="rp"
-                  aria-label="Rear dial push"
-                  onClick={() => pressKey('rp')}
-                >
-                  PUSH
-                </button>
-                <button
-                  type="button"
-                  class={ctlClass('', 'rr')}
-                  data-k="rr"
-                  aria-label="Rear dial right"
-                  onClick={() => pressKey('rr')}
-                >
-                  ›
-                </button>
-              </div>
-              <div class="ctl-label">REAR DIAL</div>
-            </div>
-          </div>
-
-          <div class="ctl-row" style={{ 'justify-content': 'center', gap: '28px' }}>
-            <button
-              type="button"
-              class={ctlClass('key', 'q')}
-              data-k="q"
-              onPointerDown={() => {
-                if (!latestEditor) return;
-                qLongFired = false;
-                clearQHold();
-                qHoldTimer = setTimeout(() => {
-                  qLongFired = true;
-                  pressKey('qLong', true);
-                }, 450);
-              }}
-              onPointerUp={clearQHold}
-              onPointerLeave={clearQHold}
-              onPointerCancel={clearQHold}
-              onContextMenu={(e) => e.preventDefault()}
-              onClick={() => {
-                if (qLongFired) {
-                  qLongFired = false;
-                  return;
-                }
-                pressKey('q');
-              }}
-            >
-              Q
-            </button>
-            <button
-              type="button"
-              class={ctlClass('key', 'fn')}
-              data-k="fn"
-              onClick={() => pressKey('fn')}
-            >
-              Fn
-            </button>
-          </div>
-
-          <div class="pad">
-            <button
-              type="button"
-              class={ctlClass('u', 'up')}
-              data-k="up"
-              aria-label="Up"
-              onClick={() => pressKey('up')}
-            >
-              ▲
-            </button>
-            <button
-              type="button"
-              class={ctlClass('l', 'left')}
-              data-k="left"
-              aria-label="Left"
-              onClick={() => pressKey('left')}
-            >
-              ◀
-            </button>
-            <button
-              type="button"
-              class={ctlClass('ok', 'ok')}
-              data-k="ok"
-              onClick={() => pressKey('ok')}
-            >
-              MENU
-              <br />
-              OK
-            </button>
-            <button
-              type="button"
-              class={ctlClass('r', 'right')}
-              data-k="right"
-              aria-label="Right"
-              onClick={() => pressKey('right')}
-            >
-              ▶
-            </button>
-            <button
-              type="button"
-              class={ctlClass('d', 'down')}
-              data-k="down"
-              aria-label="Down"
-              onClick={() => pressKey('down')}
-            >
-              ▼
-            </button>
-          </div>
-
-          <div class="ctl-row" style={{ 'justify-content': 'center', gap: '22px' }}>
-            <button
-              type="button"
-              class={ctlClass('key', 'play')}
-              data-k="play"
-              aria-label="Playback"
-              onClick={() => pressKey('play')}
-            >
-              ▶︎
-            </button>
-            <button
-              type="button"
-              class={ctlClass('key red', 'erase')}
-              data-k="erase"
-              aria-label="Erase"
-              onPointerDown={() => {
-                eraseLongFired = false;
-                clearEraseHold();
-                eraseHoldTimer = setTimeout(() => {
-                  eraseLongFired = true;
-                  pressKey('eraseLong');
-                }, 550);
-              }}
-              onPointerUp={clearEraseHold}
-              onPointerLeave={clearEraseHold}
-              onPointerCancel={clearEraseHold}
-              onContextMenu={(e) => e.preventDefault()}
-              onClick={() => {
-                if (eraseLongFired) {
-                  eraseLongFired = false;
-                  return;
-                }
-                pressKey('erase');
-              }}
-            >
-              ERASE
-            </button>
-            <button
-              type="button"
-              class={ctlClass('key', 'back')}
-              data-k="back"
-              onClick={() => pressKey('back')}
-            >
-              DISP
-              <br />
-              BACK
-            </button>
-          </div>
+        <div class="pb-back" role="group" aria-label="Camera controls">
+          <CameraBack
+            layout={BACK}
+            controls={x70Controls as PhysicalControls}
+            bindings={BINDINGS}
+            mark={(k) => ctlClass('', k) || undefined}
+            send={sendBackKey}
+          />
         </div>
       </div>
 

@@ -25,6 +25,8 @@ interface BackProps<K extends string> {
   /** Panel input ids (`selector.up`, `delete_button`) to what they send. */
   bindings: Readonly<Record<string, Binding<K>>>;
   send: (key: K) => void;
+  /** An extra class for the part bound to a key, such as a highlight. */
+  mark?: (key: K) => string | undefined;
 }
 
 /** One pressable part: a tap sends its key, a hold its held key. */
@@ -33,6 +35,7 @@ function Press<K extends string>(props: {
   label: string;
   class: string;
   send: (key: K) => void;
+  mark?: (key: K) => string | undefined;
   children: JSX.Element;
 }) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -40,7 +43,8 @@ function Press<K extends string>(props: {
   return (
     <button
       type="button"
-      class={props.class}
+      class={[props.class, props.mark?.(props.binding.key)].filter(Boolean).join(' ')}
+      data-key={props.binding.key}
       aria-label={props.label}
       onPointerDown={() => {
         held = false;
@@ -99,6 +103,7 @@ function SlotKey<K extends string>(
           label={`${controlName(props.controls, id()!)} ${props.action}`}
           class={props.class}
           send={props.send}
+          mark={props.mark}
         >
           {props.children}
         </Press>
@@ -163,6 +168,7 @@ function BackNode<K extends string>(props: BackProps<K> & { node: ControlNode })
               label={label(id())}
               class="camera-back-key"
               send={props.send}
+              mark={props.mark}
             >
               <KeyFace
                 part={{ kind: 'key', marking: panelMarking(props.controls, id(), props.node) }}
