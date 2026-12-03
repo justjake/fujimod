@@ -18,6 +18,7 @@ pub type MmioUpdates = arrayvec::ArrayVec<(Register, u64), 4>;
 
 pub enum Op {
     ConfigureAarch64Model(arm64::cortex_a53::Config),
+    PollLoops(bool),
     Read(Register),
     Write(Register, Vec<u8>),
     Translate(u64, Access),
@@ -191,6 +192,22 @@ fn fast_counter_read(
         _ => return None,
     };
     Some((((syndrome >> 5) & 31) as u32, value))
+}
+
+/// Allocated A64 prefetch forms have no modeled memory write. Keep this
+/// narrower than the load/store decoder's rejection set: reserved encodings
+/// and unsupported store families must retain conservative invalidation.
+fn is_prefetch(word: u32) -> bool {
+    word & 0xff00_0000 == 0xd800_0000 // PRFM literal.
+        || word & 0xffc0_0000 == 0xf980_0000 // PRFM unsigned immediate.
+        || word & 0xffe0_0c00 == 0xf880_0000 // PRFUM unscaled immediate.
+        || word & 0xffe0_4c00 == 0xf8a0_4800 // PRFM register, option<1> = 1.
+}
+
+fn zero_block(address: u64, dczid: u64) -> (u64, usize) {
+    // DCZID.BS encodes log2(block size in 32-bit words).
+    let bytes = 4_usize << (dczid & 15);
+    (address & !(bytes as u64 - 1), bytes)
 }
 
 pub fn base_register(r: u8) -> Register {
@@ -828,6 +845,8 @@ fn guest_to_host_wait_ns(guest_ns: u64, scale: u64) -> u64 {
 
 struct Processor {
     cpu: u64,
+    /// Native DC ZVA geometry from the configuration that created this vCPU.
+    dczid: u64,
     monitor: fujimod_emulator_cpu::exclusive::Owner,
     exit: *const ffi::Exit,
     vm: Arc<Machine>,
@@ -842,8 +861,7 @@ struct Processor {
     /// Host-only diagnostic: with `FUJIMOD_ACCESS_HISTOGRAM` set, device
     /// reads served in place, by physical address and PC.
     fast_read_histogram: std::cell::RefCell<Option<std::collections::HashMap<(u64, u64), u64>>>,
-    /// Poll rounds of an interactive run (`PollRound`); `FUJIMOD_POLL_LOOPS=0`
-    /// turns them off.
+    /// Caller-selected permission to accelerate proven Interactive poll rounds.
     poll_rounds: bool,
     poll: Option<PollRound>,
     /// Counters: rounds skipped to a device change or the end of a run, and
@@ -894,11 +912,24 @@ impl Processor {
         }
         let mut cpu = 0;
         let mut exit = std::ptr::null();
+        let mut dczid = 0;
         unsafe {
-            ffi::check(
-                ffi::hv_vcpu_create(&mut cpu, &mut exit, std::ptr::null()),
-                "create vCPU",
-            )?;
+            let config = ffi::hv_vcpu_config_create();
+            if config.is_null() {
+                return Err("HVF create vCPU configuration returned null".into());
+            }
+            let configured = ffi::check(
+                ffi::hv_vcpu_config_get_feature_reg(config, ffi::FEATURE_DCZID_EL0, &mut dczid),
+                "read configured DCZID_EL0",
+            )
+            .and_then(|()| {
+                ffi::check(
+                    ffi::hv_vcpu_create(&mut cpu, &mut exit, config),
+                    "create vCPU",
+                )
+            });
+            ffi::os_release(config);
+            configured?;
         }
         let monitor = vm
             .monitors
@@ -916,6 +947,7 @@ impl Processor {
         };
         let p = Self {
             cpu,
+            dczid,
             monitor,
             exit,
             vm,
@@ -929,7 +961,7 @@ impl Processor {
             fast_read_histogram: std::cell::RefCell::new(
                 std::env::var_os("FUJIMOD_ACCESS_HISTOGRAM").map(|_| Default::default()),
             ),
-            poll_rounds: std::env::var_os("FUJIMOD_POLL_LOOPS").is_none_or(|v| v != "0"),
+            poll_rounds: true,
             poll: None,
             poll_skips: 0,
             poll_skipped_ns: 0,
@@ -1306,11 +1338,23 @@ impl Processor {
         self.set_reg(ffi::PC, pc.wrapping_add(4))?;
         Ok(event)
     }
+    fn native_write_range(&self, mut address: u64, mut bytes: usize) -> Result<(), String> {
+        while bytes != 0 {
+            let n = bytes.min(0x1000 - (address & 0xfff) as usize);
+            match self.translate(address, Access::Write) {
+                Ok(pa) => self.vm.written(Some((pa, n)))?,
+                Err(_) => self.vm.written(None)?,
+            }
+            address = address.wrapping_add(n as u64);
+            bytes -= n;
+        }
+        Ok(())
+    }
     fn observe_native_write(&self, word: u32, pc: u64) -> Result<(), String> {
         if !self.vm.has_exclusive() {
             return Ok(());
         }
-        if word & 0x0a00_0000 == 0x0800_0000 {
+        if word & 0x0a00_0000 == 0x0800_0000 && !is_prefetch(word) {
             // Decode known scalar/SIMD/pair transfers. Unsupported memory
             // families conservatively lose every reservation before entry.
             match arm64::decode_load_store(word, pc, |r| {
@@ -1322,17 +1366,7 @@ impl Processor {
             }) {
                 Ok(d) if !d.load => {
                     for t in d.transfers {
-                        let mut at = t.address;
-                        let mut left = t.size as usize;
-                        while left != 0 {
-                            let n = left.min(0x1000 - (at & 0xfff) as usize);
-                            match self.translate(at, Access::Write) {
-                                Ok(pa) => self.vm.written(Some((pa, n)))?,
-                                Err(_) => self.vm.written(None)?,
-                            }
-                            at = at.wrapping_add(n as u64);
-                            left -= n;
-                        }
+                        self.native_write_range(t.address, t.size as usize)?;
                     }
                 }
                 Ok(_) => (),
@@ -1340,7 +1374,10 @@ impl Processor {
             }
         }
         if word & 0xffff_ffe0 == 0xd50b_7420 {
-            self.vm.written(None)?;
+            let rt = word & 31;
+            let address = if rt == 31 { 0 } else { self.reg(rt)? };
+            let (address, bytes) = zero_block(address, self.dczid);
+            self.native_write_range(address, bytes)?;
         } // DC ZVA
         if word == 0xd69f_03e0 || word & 0xff00_0000 == 0xd400_0000 {
             self.vm.clear_exclusive(self.monitor); // ERET / synchronous exception
@@ -2499,6 +2536,11 @@ impl Processor {
     }
     fn execute(&mut self, op: Op) -> Result<Value, String> {
         match op {
+            Op::PollLoops(enabled) => {
+                self.poll_rounds = enabled;
+                self.poll = None;
+                Ok(Value::Empty)
+            }
             Op::ConfigureAarch64Model(config) => {
                 self.configure_model(config)?;
                 Ok(Value::Empty)
@@ -2620,6 +2662,45 @@ pub fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_zero_footprint_uses_dczid_and_aligns_the_whole_block() {
+        assert_eq!(zero_block(0x123f, 4), (0x1200, 64));
+        assert_eq!(zero_block(0x127f, 5), (0x1200, 128));
+        assert_eq!(zero_block(0x1803, 9), (0x1800, 2048));
+        assert_eq!(zero_block(0x3ffff, 15), (0x20000, 131072));
+        assert_eq!(zero_block(u64::MAX, 4), (u64::MAX - 63, 64));
+    }
+
+    #[test]
+    fn prefetch_recognition_excludes_stores_reserved_modes_and_simd() {
+        for word in [
+            0xd800_0000,
+            0xd8ff_ffff, // Literal, both ends of imm19/prfop.
+            0xf980_0000,
+            0xf9bf_ffff, // Unsigned immediate.
+            0xf880_0000,
+            0xf89f_f3ff, // Unscaled immediate.
+            0xf8a0_4800,
+            0xf8bf_fbff, // Register, legal extend options.
+        ] {
+            assert!(is_prefetch(word), "{word:#010x}");
+        }
+        for word in [
+            0xdc00_0000, // Reserved SIMD literal.
+            0xfd80_0000, // SIMD store.
+            0xf900_0000, // STR X0, [X0].
+            0xf840_0000, // LDUR X0, [X0].
+            0xf880_0400,
+            0xf880_0800,
+            0xf880_0c00, // Unallocated prefetch modes.
+            0xf8a0_0800,
+            0xf8a0_2800, // Reserved register extend options.
+            0xf8a0_0000, // Atomic memory family.
+        ] {
+            assert!(!is_prefetch(word), "{word:#010x}");
+        }
+    }
 
     #[test]
     fn scaled_progress_and_wait_preserve_deadlines_and_unbounded_runs() {
