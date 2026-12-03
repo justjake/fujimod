@@ -2571,6 +2571,17 @@
             }
           ],
           "description": "Declared rtc."
+        },
+        "rules": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPowerPeerRules"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared stock write-back rules."
         }
       },
       "required": [
@@ -2579,6 +2590,38 @@
         "disable_writes",
         "inputs",
         "retained_registers"
+      ],
+      "type": "object"
+    },
+    "ResetPowerPeerRules": {
+      "additionalProperties": false,
+      "description": "Declared stock write-backs a checksum power peer accepts. None of them\nchanges another register or supplies a power effect.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "echo_input_writes": {
+          "description": "Fixed inputs that accept a write of exactly their declared value.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "stored_registers": {
+          "description": "Plain words outside the retained commit: a write stores, a read returns it.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis"
       ],
       "type": "object"
     },
@@ -2726,6 +2769,16 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "initial_staged_word": {
+          "description": "Initial value of each staging register; defaults to zero.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "read_high": {
           "description": "Declared read high.",
