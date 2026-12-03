@@ -704,6 +704,21 @@ have SHA-256
 `71cbf9063a19f311b70d522d3902431ef84a3aeeeb0d2738e1f20a98b079fa88`.
 REC validation for this fresh setup path therefore expects system mode `3`.
 
+A second fresh boot adds MENU at 14500 ms (500 ms hold), focus-stick down at
+17000 ms (100 ms), and BACK at 18000 ms (100 ms), then ends at nineteen guest
+seconds. Saved LCD frames show IMAGE SIZE selected, then IMAGE QUALITY,
+then the shooting overlay. System mode and current UI remain `3`; pending
+UI and menu active are `0`, and the cursor is `1`. Failure, frontier and
+unmodeled-operation lists are empty. Both stock identity checks match:
+
+- `0x015840a8`, 36 bytes: SHA-256
+  `a10d520501f6679b3979c786c7808491d5583ff68d3f3ff90651bf49eb8d8645`.
+- `0x0314f398`, 180 bytes: SHA-256
+  `4e3b8783cc2fcdaec72a28adb604409af1ccd18f4c3ad945d250cb7502c4c5a3`.
+
+This confirms physical menu input after fresh setup as well as the retained
+settings path above. USB remote-menu control remains unqualified.
+
 ### Diagnostic artifact size and export cost
 
 The retained 128 MiB flash image previously expanded into a 2,795,291,230-byte
