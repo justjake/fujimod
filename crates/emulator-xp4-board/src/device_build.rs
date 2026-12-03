@@ -33,6 +33,7 @@ pub(crate) fn build(
         standalone_dma,
         storage_dma_routes,
         spi_inputs,
+        unknown_spi_inputs,
         control_requests,
         bank_command_registers,
         request_acknowledgment_ticks,
@@ -651,6 +652,11 @@ pub(crate) fn build(
         devices
             .get_or_insert_with(devices::Devices::empty)
             .spi(base, miso)?;
+    }
+    for base in unknown_spi_inputs {
+        devices
+            .get_or_insert_with(devices::Devices::empty)
+            .spi_input(base, Box::new(fujimod_emulator_xp4_io::spi::UnmodeledPeer))?;
     }
     for (base, input) in spi_inputs_owned {
         devices
