@@ -259,8 +259,16 @@ pub fn build_with_spi_inputs(
             });
         }
     }
-    let (mut devices, mut nodes) = match built.devices {
-        Some(devices) => devices.into_graph()?,
+    let (mut devices, mut nodes, card_contacts) = match built.devices {
+        Some(mut devices) => {
+            let mut contacts = devices.take_card_contacts();
+            let (graph, names) = devices.into_graph()?;
+            let contacts = names
+                .iter()
+                .filter_map(|(name, id)| contacts.remove(id).map(|contact| (name.clone(), contact)))
+                .collect();
+            (graph, names, contacts)
+        }
         None => Default::default(),
     };
     if let Some((base, size, timers)) = timer {
@@ -317,7 +325,7 @@ pub fn build_with_spi_inputs(
         contact_driver: None,
         resources: fujimod_emulator_exr2_resources::Resources::default(),
         nodes,
-        contacts: Default::default(),
+        contacts: card_contacts,
         power_cycle: None,
         window_action: None,
         recording_frames: Default::default(),
