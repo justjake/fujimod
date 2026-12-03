@@ -358,10 +358,7 @@ export function clampPreviewPan(
   const maxCx = 1 - (W - vcx) / pw;
   const minCy = H / 2 / ph;
   const maxCy = 1 - minCy;
-  return [
-    Math.max(minCx, Math.min(maxCx, pan[0])),
-    Math.max(minCy, Math.min(maxCy, pan[1])),
-  ];
+  return [Math.max(minCx, Math.min(maxCx, pan[0])), Math.max(minCy, Math.min(maxCy, pan[1]))];
 }
 
 export function previewTransformMetrics(

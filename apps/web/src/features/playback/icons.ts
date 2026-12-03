@@ -325,7 +325,9 @@ export function histChannelsSvg(p: Photo, rw: number, laneH: number): string {
   ];
   return `<div class="hist-lanes" style="display:flex;flex-direction:column;gap:4px">${lanes
     .map(
-      (ch) => `<div class="histbox" style="position:relative;width:${rw}px;height:${laneH}px;box-sizing:border-box">
+      (
+        ch,
+      ) => `<div class="histbox" style="position:relative;width:${rw}px;height:${laneH}px;box-sizing:border-box">
         <svg width="${rw}" height="${laneH}" viewBox="0 0 330 104" preserveAspectRatio="none" role="img" aria-label="${ch.label} channel histogram">
           <rect width="330" height="104" fill="#111"/>
           <path d="M82 0V104M165 0V104M247 0V104" stroke="rgba(255,255,255,.12)"/>
