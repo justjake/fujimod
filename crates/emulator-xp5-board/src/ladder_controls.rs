@@ -214,8 +214,24 @@ fn extension(
         "xh2" => xh2_extension(options),
         "xh2s" => xh2s_extension(options, adc_sample(inputs, 3)?),
         "xs20" => xs20_extension(options, adc_sample(inputs, 8)?),
+        "xm5" => xm5_extension(options),
         _ => Ok(()),
     }
+}
+
+const XM5_GPIO: &str = "X-M5 1.30 scanner row 45 (physical key 89, K_Q): kind 2, source 13 = port 0 pin 13, \
+pressed level 0 (the row's upper field), as for the X-S20's GPIO rows; control-ids.generated.json";
+
+/// The X-M5's Q key is a push contact on a GPIO pad: its scanner row has a pin
+/// source, not an ADC channel or a callback.
+fn xm5_extension(options: &mut ladders::Options) -> Result<(), String> {
+    options.gpio_keys = vec![ladders::GpioKey {
+        key: Key::Quick,
+        pin: Pin { port: 0, pin: 13 },
+        active_high: false,
+        basis: XM5_GPIO.into(),
+    }];
+    Ok(())
 }
 
 const XS20_GPIO: &str = "X-S20 3.30 scanner row with a GPIO source (kind 2, source = port << 16 | pin, \
@@ -769,6 +785,10 @@ fn extension_ids(
     &'static [(&'static str, &'static str)],
 ) {
     match body {
+        "xm5" => (
+            &[(Key::Quick, "quick_menu_button", "Q (quick menu) button")],
+            &[],
+        ),
         "xs20" => (
             &[
                 (
@@ -1209,6 +1229,42 @@ mod tests {
                 (Key::Quick, 5, 8, false)
             ]
         );
+    }
+
+    #[test]
+    fn xm5_ladders_become_the_ladder_wiring() {
+        let options = ladders(&ResolvedConfiguration::bundled("xm5-130").unwrap())
+            .unwrap()
+            .unwrap();
+        let channels: Vec<_> = options.ladders.iter().map(|ladder| ladder.wire).collect();
+        assert_eq!(
+            channels,
+            [1, 2, 3, 14].map(|channel| ladders::Wire::Adc { channel })
+        );
+        let rung = |key: Key| {
+            options
+                .ladders
+                .iter()
+                .flat_map(|ladder| &ladder.rungs)
+                .find(|rung| rung.key == key)
+                .map(|rung| (rung.band_low, rung.band_high, rung.sample))
+                .unwrap()
+        };
+        assert_eq!(rung(Key::Delete), (2618, 3066, 2842));
+        assert_eq!(rung(Key::Play), (3067, 3750, 3408));
+        assert_eq!(rung(Key::Menu), (2618, 3066, 2842));
+        assert_eq!(rung(Key::Back), (3067, 3750, 3408));
+        assert_eq!(rung(Key::AeLock), (3067, 3750, 3408));
+        assert_eq!(rung(Key::StickDown), (1443, 1766, 1604));
+        assert_eq!(rung(Key::StickLeft), (2102, 2325, 2213));
+        assert_eq!(rung(Key::StickRight), (2618, 3066, 2842));
+        assert_eq!(rung(Key::StickUp), (3067, 3750, 3408));
+        let pins: Vec<_> = options
+            .gpio_keys
+            .iter()
+            .map(|gpio| (gpio.key, gpio.pin.port, gpio.pin.pin, gpio.active_high))
+            .collect();
+        assert_eq!(pins, [(Key::Quick, 0, 13, false)]);
     }
 
     #[test]
