@@ -240,6 +240,12 @@
         ],
         "basis": "X-T50 1.32 cache/bus barrier at 0x15b92d4 brackets discarded reads through loader helper 0x9ed88. Flag bits 1, 2 and 3 select 0x68000000, 0x80000000 and 0x1c0000000 respectively. Strict A53 execution reaches the 0x68000000 read during startup; these are drain endpoints, not evidence of installed DRAM capacity."
       }
+    ],
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      }
     ]
   },
   "storage_slots": [
@@ -249,6 +255,31 @@
     }
   ],
   "connections": [
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 12,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt50-132"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt50-132",
+            "address": 30723088,
+            "space": "data"
+          }
+        ]
+      }
+    },
     {
       "id": "power-controller-bus",
       "kind": "power-control"
