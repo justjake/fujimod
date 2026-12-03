@@ -107,7 +107,7 @@ index 33600c06..a752cbd4 100644
      bool EmitTimedReadCall(A64EmitContext&, IR::Inst*, size_t, bool, int, int) { return false; }
      template<std::size_t bitsize, auto callback>
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp b/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
-index 450b16d0..aec5bd62 100644
+index 450b16d0..1e9180dd 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
 +++ b/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
 @@ -19,6 +19,7 @@
@@ -315,7 +315,7 @@ index 450b16d0..aec5bd62 100644
      if (conf.fastmem_exclusive_access) {
          EmitExclusiveWriteMemoryInline<128, &A64::UserCallbacks::MemoryWriteExclusive128>(ctx, inst);
      } else {
-@@ -407,6 +534,66 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory128(A64EmitContext& ctx, IR::Inst* i
+@@ -407,6 +534,69 @@ void A64EmitX64::EmitA64ExclusiveWriteMemory128(A64EmitContext& ctx, IR::Inst* i
      }
  }
  
@@ -346,6 +346,8 @@ index 450b16d0..aec5bd62 100644
 +    code.jne(*observed, code.T_NEAR);
 +    ctx.deferred_emits.emplace_back([=, this] {
 +        code.L(*observed);
++        // The push helper expects a function entry's alignment, as after a call.
++        code.sub(rsp, 8);
 +        ABI_PushCallerSaveRegistersAndAdjustStack(code);
 +        code.mov(rax, vaddr);
 +        Devirtualize<&A64::UserCallbacks::MemoryWriteObserved>(conf.callbacks).EmitCall(code, [&](RegList param) {
@@ -353,6 +355,7 @@ index 450b16d0..aec5bd62 100644
 +            code.mov(param[1].cvt32(), static_cast<u32>(bitsize / 8));
 +        });
 +        ABI_PopCallerSaveRegistersAndAdjustStack(code);
++        code.add(rsp, 8);
 +        code.jmp(*end, code.T_NEAR);
 +    });
 +}
@@ -382,7 +385,7 @@ index 450b16d0..aec5bd62 100644
  void A64EmitX64::EmitCheckMemoryAbort(A64EmitContext&, IR::Inst* inst, Xbyak::Label* end) {
      if (!conf.check_halt_on_memory_access) {
          return;
-@@ -416,7 +603,10 @@ void A64EmitX64::EmitCheckMemoryAbort(A64EmitContext&, IR::Inst* inst, Xbyak::La
+@@ -416,7 +606,10 @@ void A64EmitX64::EmitCheckMemoryAbort(A64EmitContext&, IR::Inst* inst, Xbyak::La
  
      const A64::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
  
@@ -515,7 +518,7 @@ index 0929e81e..ebd64f3b 100644
      // Exclusive state
      static constexpr u64 RESERVATION_GRANULE_MASK = 0xFFFF'FFFF'FFFF'FFF0ull;
 diff --git a/src/dynarmic/backend/x64/block_of_code.cpp b/src/dynarmic/backend/x64/block_of_code.cpp
-index 78a1c55b..20cc7121 100644
+index 78a1c55b..ae2d4c62 100644
 --- a/src/dynarmic/backend/x64/block_of_code.cpp
 +++ b/src/dynarmic/backend/x64/block_of_code.cpp
 @@ -419,7 +419,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
@@ -527,20 +530,22 @@ index 78a1c55b..20cc7121 100644
      jne(return_to_caller_mxcsr_already_exited, T_NEAR);
  
      switch_mxcsr(true);
-@@ -439,10 +439,10 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+@@ -439,10 +439,12 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
  
      rcp(*this);
  
 -    cmp(dword[r15 + jsi.offsetof_halt_reason], 0);
-+    cmp(HaltWord(rax), 0);
++    const Xbyak::Address step_halt = HaltWord(rax);
++    cmp(step_halt, 0);
      jne(return_to_caller_mxcsr_already_exited, T_NEAR);
++    // The pointer load must precede the lock prefix.
      lock();
 -    or_(dword[r15 + jsi.offsetof_halt_reason], static_cast<u32>(HaltReason::Step));
-+    or_(HaltWord(rax), static_cast<u32>(HaltReason::Step));
++    or_(step_halt, static_cast<u32>(HaltReason::Step));
  
      switch_mxcsr(true);
      jmp(ABI_PARAM2);
-@@ -452,7 +452,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+@@ -452,7 +454,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      align();
      return_from_run_code[0] = getCurr<const void*>();
  
@@ -549,7 +554,7 @@ index 78a1c55b..20cc7121 100644
      jne(return_to_caller, T_NEAR);
      if (cb.enable_cycle_counting) {
          cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
-@@ -463,7 +463,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+@@ -463,7 +465,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      align();
      return_from_run_code[MXCSR_ALREADY_EXITED] = getCurr<const void*>();
  
@@ -558,16 +563,19 @@ index 78a1c55b..20cc7121 100644
      jne(return_to_caller_mxcsr_already_exited, T_NEAR);
      if (cb.enable_cycle_counting) {
          cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
-@@ -490,7 +490,7 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+@@ -488,9 +490,10 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+         });
+     }
  
++    const Xbyak::Address exit_halt = HaltWord(rcx);
      xor_(eax, eax);
      lock();
 -    xchg(dword[r15 + jsi.offsetof_halt_reason], eax);
-+    xchg(HaltWord(rcx), eax);
++    xchg(exit_halt, eax);
  
      ABI_PopCalleeSaveRegistersAndAdjustStack(*this, sizeof(StackLayout));
      ret();
-@@ -498,6 +498,14 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
+@@ -498,6 +501,14 @@ void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
      PerfMapRegister(run_code, getCurr(), "dynarmic_dispatcher");
  }
  
