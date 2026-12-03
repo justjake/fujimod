@@ -3235,14 +3235,33 @@ impl Board {
         self.state_with_bus(bus)
     }
     fn state_with_bus(&self, bus: Value) -> Value {
+        let domain = self.state.borrow().domain.as_ref().map(|d| d.state());
+        self.state_with_parts(bus, domain)
+    }
+    /// Lossless stopped-board diagnostics. Binary storage is supplied by the
+    /// caller; device checkpoints and runtime observation APIs are unchanged.
+    pub fn export_state(
+        &self,
+        sink: &mut dyn fujimod_emulator_devices::state::export::Sink,
+    ) -> Result<Value, String> {
+        let s = self.state.try_borrow().map_err(|_| "board is executing")?;
+        let bus = s.bus.export_state(sink)?;
+        let domain = s
+            .domain
+            .as_ref()
+            .map(|d| d.export_state(sink))
+            .transpose()?;
+        fujimod_emulator_devices::state::export::compact(self.state_with_parts(bus, domain), sink)
+    }
+    fn state_with_parts(&self, bus: Value, domain: Option<Value>) -> Value {
         let s = self.state.borrow();
         self.track_all_devices(&s.bus);
         let mut value = json!({"execution_mode":s.bus.mode().name(),"execution_policy":s.execution_policy.name(),"counts_as_boot":s.bus.mode()==bus::Mode::Strict,
             "timeline":s.timeline.save(),"instructions":s.instructions,"epoch_instructions":s.epoch_instructions,"power_off":s.power_off,"released":s.released,"waiting":s.waiting,"waiting_event":s.waiting_event,"events":s.events,"next_core":self.next_core.get(),"slice_left":self.slice_left.get(),"quantum":self.quantum.get(),"failure":s.error,
             "memory_decoders":s.decoders.state(),"dma_mappings":s.memory.state(),"gic":s.interrupts.as_ref().map(|g|g.gic.save()),"core_interrupt_devices":s.core_interrupts.iter().map(|c|c.as_ref().map(|c|c.device)).collect::<Vec<_>>(),"outputs":s.outputs,"implementation_cluster":s.implementation_cluster,"unmodeled_system":s.unmodeled_system.iter().map(|(&(core,register,pc),&(reads,writes))|json!({"core":core,"register":register,"pc":pc,"reads":reads,"writes":writes})).collect::<Vec<_>>(),"armv7a":s.armv7a,"aprofile":s.aprofile.iter().map(|p|p.as_ref().map(|p|p.state(s.timeline.now()).unwrap_or_else(|e|json!({"error":e})))).collect::<Vec<_>>(),"mprofile":s.mprofile.iter().map(|p|p.as_ref().map(|p|p.lock().state(s.timeline.now()))).collect::<Vec<_>>()});
         value["bus"] = bus;
-        if let Some(domain) = &s.domain {
-            value["domain"] = domain.state();
+        if let Some(domain) = domain {
+            value["domain"] = domain;
         }
         value["discovery_callee_stubs"] = self.discovery_callee_stubs();
         value

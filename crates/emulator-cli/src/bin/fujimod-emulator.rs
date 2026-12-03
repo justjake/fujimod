@@ -1050,9 +1050,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     let report = report?;
     if let Some(directory) = directory {
         let path = directory.join("board-state.json");
-        let state =
-            serde_json::to_vec_pretty(&session.board.state()).map_err(|error| error.to_string())?;
-        std::fs::write(&path, state).map_err(|error| format!("{}: {error}", path.display()))?;
+        boot::state_artifact::write_board(&path, &session.board)?;
     }
     if let Some(path) = boot_options.path(&run.save_snapshot) {
         boot::save_snapshot(&session, &path)?;
@@ -1440,10 +1438,8 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     }
     state["cpu_backend"] = serde_json::json!(cpu_backend);
     if let Some(output) = output {
+        let state = boot::state_artifact::write_value(&output.join("board-state.json"), state)?;
         let report = serde_json::to_string_pretty(&state).map_err(|error| error.to_string())?;
-        std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
-        std::fs::write(output.join("board-state.json"), &report)
-            .map_err(|error| error.to_string())?;
         println!("{report}");
     } else {
         let mut stdout = io::BufWriter::new(io::stdout().lock());

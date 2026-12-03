@@ -19,6 +19,8 @@ pub mod patch;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 mod png_writer;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod state_artifact;
 use fujimod_emulator_board_graph as graph;
 mod exr2;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
