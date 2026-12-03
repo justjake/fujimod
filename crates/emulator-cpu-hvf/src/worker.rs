@@ -11,11 +11,13 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 mod portable;
+const SCTLR_NATIVE_RES1: u64 = (1 << 7) | (1 << 8);
 
 /// Two loaded registers, optional base writeback, and the next PC.
 pub type MmioUpdates = arrayvec::ArrayVec<(Register, u64), 4>;
 
 pub enum Op {
+    ConfigureAarch64Model(arm64::cortex_a53::Config),
     Read(Register),
     Write(Register, Vec<u8>),
     Translate(u64, Access),
@@ -226,6 +228,33 @@ pub struct Registers {
     system: Vec<(u16, u64)>,
     interrupts: [bool; 2],
     exclusive: fujimod_emulator_cpu::exclusive::Saved,
+    model: Option<arm64::cortex_a53::State>,
+}
+impl Registers {
+    pub(super) fn validate_model(
+        &self,
+        expected: Option<arm64::cortex_a53::Config>,
+    ) -> Result<(), String> {
+        if self.model.as_ref().map(|model| model.config()) != expected {
+            return Err("HVF snapshot AArch64 model configuration differs".into());
+        }
+        if let Some(model) = &self.model {
+            model.validate()?;
+            if !matches!(self.core[ffi::PSTATE as usize] & 0x1f, 4 | 5) {
+                return Err("HVF modeled snapshot requires AArch64 EL1 state".into());
+            }
+            for &register in &[ffi::SCTLR, 0xd000] {
+                let mut saved = model.clone();
+                let value = saved
+                    .access(register, None)?
+                    .ok_or("missing modeled register")?;
+                if !self.system.contains(&(register, value)) {
+                    return Err("HVF snapshot modeled register state differs".into());
+                }
+            }
+        }
+        Ok(())
+    }
 }
 // Architecturally writable EL1 state. Excludes device/GIC acknowledgments,
 // read-only feature registers and the backend's debug instrumentation.
@@ -815,6 +844,8 @@ struct Processor {
     /// the guest nanoseconds they charged.
     poll_skips: u64,
     poll_skipped_ns: u64,
+    model: std::cell::RefCell<Option<arm64::cortex_a53::State>>,
+    has_executed: std::cell::Cell<bool>,
 }
 /// A device read served in place: the load's PC and physical address, the
 /// value and the first tick at which a scheduled device event may change it.
@@ -896,6 +927,8 @@ impl Processor {
             poll: None,
             poll_skips: 0,
             poll_skipped_ns: 0,
+            model: Default::default(),
+            has_executed: Default::default(),
         };
         unsafe {
             ffi::check(
@@ -944,6 +977,73 @@ impl Processor {
             )
         }
     }
+    fn model_el1(&self) -> Result<(), String> {
+        if !matches!(self.reg(ffi::PSTATE)? & 0x1f, 4 | 5) {
+            return Err("configured AArch64 model supports AArch64 EL1 execution only".into());
+        }
+        Ok(())
+    }
+    fn configure_model(&self, config: arm64::cortex_a53::Config) -> Result<(), String> {
+        if self.has_executed.get() || self.model.borrow().is_some() {
+            return Err("AArch64 model must be configured once before execution".into());
+        }
+        self.model_el1()?;
+        let model = arm64::cortex_a53::State::new(config, self.sys(ffi::SCTLR)?)?;
+        self.set_sys(ffi::SCTLR, model.sctlr() | SCTLR_NATIVE_RES1)?;
+        *self.model.borrow_mut() = Some(model);
+        Ok(())
+    }
+    /// ITD/SED control AArch32 EL0, which this bounded model cannot execute.
+    /// Native hosts without AArch32 force these bits to one. Preserve guest
+    /// state separately and project only those inert bits to the native CPU.
+    fn model_access(&self, register: u16, value: Option<u64>) -> Result<Option<u64>, String> {
+        let Some(mut next) = self.model.borrow().clone() else {
+            return Ok(None);
+        };
+        let result = next.access(register, value)?;
+        if result.is_some() && value.is_some() {
+            if register == ffi::SCTLR {
+                self.set_sys(ffi::SCTLR, next.sctlr() | SCTLR_NATIVE_RES1)?;
+            }
+            *self.model.borrow_mut() = Some(next);
+        }
+        Ok(result)
+    }
+    fn check_native_model(&self) -> Result<(), String> {
+        if let Some(model) = self.model.borrow().as_ref() {
+            self.model_el1()?;
+            if (self.sys(ffi::SCTLR)? ^ model.sctlr()) & !SCTLR_NATIVE_RES1 != 0 {
+                return Err("native SCTLR differs from the configured AArch64 model".into());
+            }
+        }
+        Ok(())
+    }
+    fn model_instruction(&self, word: u32, pc: u64) -> Result<bool, String> {
+        if word & 0xffd0_0000 != 0xd510_0000 || self.model.borrow().is_none() {
+            return Ok(false);
+        }
+        let register = (word >> 5) as u16;
+        if !arm64::cortex_a53::State::register(register) {
+            return Ok(false);
+        }
+        self.model_el1()?;
+        let rt = word & 31;
+        let read = word & (1 << 21) != 0;
+        let value = if read {
+            None
+        } else {
+            Some(if rt == 31 { 0 } else { self.reg(rt)? })
+        };
+        let result = self
+            .model_access(register, value)?
+            .ok_or("missing AArch64 model register")?;
+        if read && rt != 31 {
+            self.set_reg(rt, result)?;
+        }
+        self.set_reg(ffi::PC, pc.wrapping_add(4))?;
+        self.shared.progress.fetch_add(1, Ordering::Relaxed);
+        Ok(true)
+    }
     #[inline]
     fn run_vcpu(&self, operation: &'static str) -> Result<(), String> {
         let _native = self
@@ -956,8 +1056,10 @@ impl Processor {
 
     #[inline]
     fn run_native(&self, operation: &'static str) -> Result<(), String> {
+        self.has_executed.set(true);
         let Some(counters) = self.shared.execution_counters.as_ref() else {
-            return unsafe { ffi::check(ffi::hv_vcpu_run(self.cpu), operation) };
+            unsafe { ffi::check(ffi::hv_vcpu_run(self.cpu), operation)? };
+            return self.check_native_model();
         };
 
         // This interval brackets only hv_vcpu_run, including time spent executing guest code.
@@ -966,6 +1068,7 @@ impl Processor {
         let elapsed_ns = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
         counters.elapsed_ns.fetch_add(elapsed_ns, Ordering::Relaxed);
         ffi::check(result, operation)?;
+        self.check_native_model()?;
         let reason = unsafe { (*self.exit).reason };
         let exception_class = if reason == 1 {
             Some(((unsafe { (*self.exit).exception.syndrome } >> 26) & 0x3f) as u8)
@@ -1031,6 +1134,9 @@ impl Processor {
             Register::Sp => Ok(self.sys(self.sp()?)?.to_le_bytes().to_vec()),
             Register::Arm64System(r) => {
                 let id = r.encoding()?;
+                if let Some(value) = self.model_access(id, None)? {
+                    return Ok(value.to_le_bytes().to_vec());
+                }
                 if id == ffi::MDSCR {
                     return Ok(0u64.to_le_bytes().to_vec());
                 }
@@ -1079,6 +1185,9 @@ impl Processor {
             Register::Sp => self.set_sys(self.sp()?, value),
             Register::Arm64System(r) => {
                 let id = r.encoding()?;
+                if self.model_access(id, Some(value))?.is_some() {
+                    return Ok(());
+                }
                 if id == ffi::MDSCR {
                     return if value == 0 {
                         Ok(())
@@ -1236,6 +1345,7 @@ impl Processor {
             system: Vec::new(),
             interrupts: [irq, fiq],
             exclusive: self.vm.save_exclusive(self.monitor),
+            model: self.model.borrow().clone(),
         };
         for (r, v) in out.core.iter_mut().enumerate() {
             *v = self.reg(r as u32)?;
@@ -1250,11 +1360,18 @@ impl Processor {
             }
         }
         for &r in SYSTEM {
-            out.system.push((r, self.sys(r)?));
+            out.system.push((
+                r,
+                match self.model_access(r, None)? {
+                    Some(value) => value,
+                    None => self.sys(r)?,
+                },
+            ));
         }
         Ok(out)
     }
     fn restore(&mut self, state: Registers) -> Result<(), String> {
+        state.validate_model(self.model.borrow().as_ref().map(|model| model.config()))?;
         for (r, v) in state.core.iter().enumerate() {
             self.set_reg(r as u32, *v)?;
         }
@@ -1267,8 +1384,16 @@ impl Processor {
             }
         }
         for (r, v) in state.system {
-            self.set_sys(r, v)?;
+            self.set_sys(
+                r,
+                if r == ffi::SCTLR && state.model.is_some() {
+                    v | SCTLR_NATIVE_RES1
+                } else {
+                    v
+                },
+            )?;
         }
+        *self.model.borrow_mut() = state.model;
         self.interrupts = state.interrupts;
         if self.shared.interrupt_registers.get().is_some() {
             self.shared
@@ -1360,6 +1485,15 @@ impl Processor {
         events: &mpsc::SyncSender<Event>,
         commands: &mpsc::Receiver<Op>,
     ) -> Result<Exit, ExecutionError> {
+        if self.model.borrow().is_some() {
+            if policy != ExecutionPolicy::Exact {
+                return Err("configured AArch64 model requires Exact execution on HVF".into());
+            }
+            self.model_el1()?;
+        }
+        if request.instructions != Some(0) {
+            self.has_executed.set(true);
+        }
         match policy {
             ExecutionPolicy::Exact => {
                 let mdscr = self.sys(ffi::MDSCR)?;
@@ -1729,6 +1863,9 @@ impl Processor {
                     continue;
                 }
             }
+            if self.model.borrow().is_some() {
+                self.model_el1()?;
+            }
             // Clock/PMU and ICC accesses belong to the framework. Decode them
             // before native entry so host clocks or a host GIC cannot leak in.
             let mut bytes = [0; 4];
@@ -1746,6 +1883,9 @@ impl Processor {
                     message,
                 })?;
             let word = u32::from_le_bytes(bytes);
+            if self.model_instruction(word, pc)? {
+                continue;
+            }
             let hint = match word {
                 0xd503207f => Some(fujimod_emulator_cpu::Hint::WaitForInterrupt),
                 0xd503205f => Some(fujimod_emulator_cpu::Hint::WaitForEvent),
@@ -2352,6 +2492,10 @@ impl Processor {
     }
     fn execute(&mut self, op: Op) -> Result<Value, String> {
         match op {
+            Op::ConfigureAarch64Model(config) => {
+                self.configure_model(config)?;
+                Ok(Value::Empty)
+            }
             Op::Read(r) => Ok(Value::Bytes(self.read(r)?)),
             Op::Write(r, b) => {
                 self.write(r, &b)?;
