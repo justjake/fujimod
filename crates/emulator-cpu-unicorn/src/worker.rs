@@ -1794,7 +1794,6 @@ fn serve(
                 } else {
                     (raw, None)
                 };
-                let concurrent = pins.is_some();
                 let cpu = aprofile::Core::new_parallel_worker(
                     raw,
                     memory.processor(),
@@ -1802,7 +1801,9 @@ fn serve(
                     pins,
                 )?;
                 Engine::Aprofile(if board_exclusives {
-                    cpu.with_board_exclusives(concurrent)?
+                    // Serialized peers can also write between LDXR and STXR.
+                    // Value comparison alone misses same-value and ABA stores.
+                    cpu.with_board_exclusives(true)?
                 } else {
                     cpu
                 })
