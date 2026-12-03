@@ -496,7 +496,12 @@ fn a7_remap_keeps_unrelated_mmu_translation_until_guest_disables_the_mmu() {
     eprintln!("extended A7 before first run");
     b.run_for_instructions(2, 1).unwrap();
     eprintln!("extended A7 after first run: {:?}", b.instruction_counts());
-    b.run_for_instructions(100, 1).unwrap();
+    for step in 0..8 {
+        eprintln!("extended A7 step {step}: {:?} pc0={:08x} pc1={:08x}",
+            b.instruction_counts(), b.read_register(0, arm::CORE[15]).unwrap(),
+            b.read_register(1, arm::CORE[15]).unwrap());
+        b.run_for_instructions(1, 1).unwrap();
+    }
     assert_eq!(b.state()["memory_decoders"]["choices"], json!([1]));
     assert_eq!(b.read_register(0, arm::CORE[2]).unwrap(), 42);
     assert_eq!(b.cpu(0).unwrap().coprocessor(sctlr, None).unwrap() & 1, 0);
