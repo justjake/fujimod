@@ -144,26 +144,44 @@ pub(super) fn open_startup(
         if second_card.is_some() {
             return Err("a card in SD slot 2 needs the loader start".into());
         }
-        if !first_card.present || first_card.write_protected {
-            return Err(
-                "a ROM, SD card or setup start always has a writable card in slot 1".into(),
-            );
+        if first_card.write_protected || (start != RunStart::Setup && !first_card.present) {
+            return Err("a ROM or SD card start always has a writable card in slot 1".into());
         }
         let mut setup_handoff = false;
         let start = match (rom_path, start) {
             (None, RunStart::Setup) => {
                 setup_handoff = true;
-                loader.extend(loader_card::LoaderCard::load(
-                    loader_card::SLOT,
-                    first_card.image.as_deref(),
-                    &first_card.files,
-                )?);
-                for card in &loader {
-                    card.apply(&mut state)?;
+                if first_card.present {
+                    loader.extend(loader_card::LoaderCard::load(
+                        loader_card::SLOT,
+                        first_card.image.as_deref(),
+                        &first_card.files,
+                    )?);
+                    for card in &loader {
+                        card.apply(&mut state)?;
+                    }
                 }
                 let handoff = rom_start::SetupHandoff::for_firmware(&firmware_id)
                     .ok_or("this firmware declares no setup-stage start")??;
                 rom_start::RomStart::from_setup_handoff(handoff)?
+            }
+            (Some(rom), RunStart::Setup) => {
+                setup_handoff = true;
+                let has_slot1_card = cards.get(&1).is_some_and(|card| card.present);
+                if has_slot1_card {
+                    loader.extend(loader_card::LoaderCard::insert(
+                        loader_card::SLOT,
+                        &first_card,
+                    )?);
+                    for card in &loader {
+                        card.apply(&mut state)?;
+                    }
+                }
+                let mut rom_start =
+                    rom_start::RomStart::load(rom, false, Vec::new(), has_slot1_card)?
+                        .with_setup_windows_of(&firmware_id)?;
+                rom_start.use_loader_card = true;
+                rom_start
             }
             (Some(rom), _) => rom_start::RomStart::load(rom, true, card_files, true)?
                 .with_setup_windows_of(&firmware_id)?,
