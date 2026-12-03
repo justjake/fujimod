@@ -220,6 +220,7 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     // Navigate up to LOOKS & RAW heading, expand, move to Look strip, step left back to PNH, then right to PNH 2
     press('up'); // FILM SIMULATION heading
     press('up'); // CUSTOM SETTINGS heading
+    press('up'); // CROP heading
     press('up'); // LOOKS & RAW heading
     press('ok'); // expand LOOKS & RAW
     press('down'); // focus Look Choice strip

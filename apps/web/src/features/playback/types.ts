@@ -1,3 +1,4 @@
+import type { Crop } from './editor/crop';
 import type { Film, RecipeValues } from './editor/model';
 
 export type SceneKind = 'sunset' | 'sea' | 'street' | 'cafe' | 'forest' | 'night' | 'snow';
@@ -118,6 +119,8 @@ export interface PhotoEditVersion {
   slot: string;
   recipe: RecipeValues;
   filmOnly: boolean;
+  /** Its crop; the whole frame when unset. */
+  crop?: Crop;
   developedUrl?: string;
   summary?: Record<string, string>;
 }

@@ -1,6 +1,7 @@
 import PHOTO from '../../../engine/assets/default-scene.png';
 import { Show, createEffect, createSignal } from 'solid-js';
 import type { JSX } from '@solidjs/web';
+import { cropView, isFullFrame, type Crop } from './crop';
 
 import {
   CLARITY_STEPS,
@@ -432,6 +433,8 @@ export function Picture(props: {
   /** Full-screen peek mode (affects zoom anchor & pan bounds). */
   panelHidden?: boolean;
   compare?: { film: Film; recipe: RecipeValues; split: number };
+  /** The version's crop, drawn as it cuts the photo. */
+  crop?: Crop;
 }) {
   const previewSrc = () => props.shot.photo;
   const metrics = () =>
@@ -470,31 +473,76 @@ export function Picture(props: {
           ...stageStyle(),
         }}
       >
-        <img
-          src={previewSrc()}
-          alt=""
-          draggable={false}
-          class="pointer-events-none absolute inset-0 h-full w-full object-cover"
-        />
-        <Canvas
-          film={props.film}
-          recipe={props.recipe}
-          filmOnly={props.filmOnly}
-          shot={props.shot}
-        />
+        <Cropped crop={props.crop}>
+          <img
+            src={previewSrc()}
+            alt=""
+            draggable={false}
+            class="pointer-events-none absolute inset-0 h-full w-full object-cover"
+          />
+          <Canvas
+            film={props.film}
+            recipe={props.recipe}
+            filmOnly={props.filmOnly}
+            shot={props.shot}
+          />
+        </Cropped>
         <Show when={props.compare}>
           {(c) => (
-            <Canvas
-              film={c().film}
-              recipe={c().recipe}
-              filmOnly={props.filmOnly}
-              shot={props.shot}
+            <div
+              class="absolute inset-0"
               style={{ 'clip-path': `inset(0 0 0 ${compareClipX(c().split)}px)` }}
-            />
+            >
+              <Cropped crop={props.crop}>
+                <Canvas
+                  film={c().film}
+                  recipe={c().recipe}
+                  filmOnly={props.filmOnly}
+                  shot={props.shot}
+                />
+              </Cropped>
+            </div>
           )}
         </Show>
       </div>
     </div>
+  );
+}
+
+/** The photo's 720 by 480 frame as its crop shows it, fitted to the same
+ * frame: straightened, cut, turned and mirrored. */
+function Cropped(props: { crop?: Crop; children: JSX.Element }) {
+  const view = () => (props.crop && !isFullFrame(props.crop) ? props.crop : undefined);
+  return (
+    <Show when={view()} fallback={props.children}>
+      {(crop) => {
+        const g = () => cropView(crop(), W, H);
+        return (
+          <div
+            class="absolute overflow-hidden"
+            style={{
+              width: `${g().w}px`,
+              height: `${g().h}px`,
+              left: `${(W - g().w) / 2}px`,
+              top: `${(H - g().h) / 2}px`,
+              transform: `rotate(${crop().turns * 90}deg) scaleX(${crop().flip ? -1 : 1})`,
+            }}
+          >
+            <div
+              class="absolute top-0 left-0"
+              style={{
+                width: `${W}px`,
+                height: `${H}px`,
+                'transform-origin': `${W / 2}px ${H / 2}px`,
+                transform: `translate(${g().tx}px, ${g().ty}px) scale(${g().k}) rotate(${crop().angle}deg)`,
+              }}
+            >
+              {props.children}
+            </div>
+          </div>
+        );
+      }}
+    </Show>
   );
 }
 
