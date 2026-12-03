@@ -69,6 +69,11 @@
               "port": 11,
               "pin": 4,
               "high": false
+            },
+            {
+              "port": 13,
+              "pin": 5,
+              "high": false
             }
           ]
         }
@@ -255,6 +260,31 @@
     }
   ],
   "connections": [
+    {
+      "id": "flash-pop-up-detect",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 13,
+          "pin": 5,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt50-132"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt50-132",
+            "address": 30725768,
+            "space": "data"
+          }
+        ]
+      }
+    },
     {
       "id": "sd-card-detect",
       "kind": "sd-card",
