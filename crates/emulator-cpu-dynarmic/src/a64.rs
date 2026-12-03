@@ -1601,6 +1601,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_arch = "x86_64",
+        ignore = "Dynarmic's x64 backend does not run local blocks yet"
+    )]
     fn a_local_grant_stops_before_a_linked_shared_memory_access() {
         let core = mapped_el1();
         // ADD X0, X0, #1; B next; ADD X0, X0, #1; B next; STR W0, [X1]; WFI.
