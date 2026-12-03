@@ -136,6 +136,9 @@ pub enum SerialEndpoint {
     Fixed {
         options: serde_json::Value,
     },
+    WordRegisters {
+        options: serde_json::Value,
+    },
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
