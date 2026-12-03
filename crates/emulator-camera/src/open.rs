@@ -900,12 +900,8 @@ pub(crate) fn construct(
         }
         None => RunEngine::Unicorn,
     };
-    let read_rom = match boot_rom {
-        BootRomUse::Required => true,
-        BootRomUse::Optional => resolved.reference.firmware.boot_rom.is_some(),
-        BootRomUse::Unused => false,
-    };
-    let files = firmware_files(library, &firmware, &request.files, read_rom)?;
+    let rom = rom_read(boot_rom, resolved.reference.firmware.boot_rom.is_some());
+    let files = firmware_files(library, &firmware, &request.files, rom)?;
     let camera_directory = settings_camera(library, &resolved)?;
     let first = request.cards.first();
     // EXR II formats its card after the board opens, so the open puts the
@@ -1030,29 +1026,64 @@ pub(crate) fn construct(
     })
 }
 
+/// Whether a start reads the boot ROM file, and whether it can start without one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RomRead {
+    /// The start does not read the boot ROM.
+    Skip,
+    /// The start runs the boot ROM when the caller names one or the library
+    /// holds it, and a catalog hand-off otherwise.
+    WhenAvailable,
+    /// The start runs the boot ROM, so a missing file refuses the open.
+    Required,
+}
+
+/// How a start reads the boot ROM file, given its use of the ROM and whether
+/// the catalog declares one for the firmware. A declared record alone does not
+/// make an optional ROM required: the start runs the ROM when a file is given
+/// and its catalog hand-off otherwise.
+pub fn rom_read(boot_rom: BootRomUse, declared: bool) -> RomRead {
+    match boot_rom {
+        BootRomUse::Required => RomRead::Required,
+        BootRomUse::Optional if declared => RomRead::WhenAvailable,
+        BootRomUse::Optional | BootRomUse::Unused => RomRead::Skip,
+    }
+}
+
+/// The boot ROM file a caller-named input contributes to a start.
+fn named_rom<'a>(
+    rom: RomRead,
+    named: Option<&'a Path>,
+    firmware: &str,
+) -> Result<Option<&'a Path>, OpenError> {
+    match (rom, named) {
+        (RomRead::Required | RomRead::WhenAvailable, Some(path)) => Ok(Some(path)),
+        (RomRead::Required, None) => Err(OpenError::at(
+            Stage::BootRom,
+            format!("firmware {firmware} starts from the boot ROM; name its file"),
+        )),
+        (RomRead::WhenAvailable, None) | (RomRead::Skip, _) => Ok(None),
+    }
+}
+
 /// The catalog-named files a request's firmware resolves to, hashed once.
 fn firmware_files(
     library: &Library,
     firmware: &str,
     input: &FirmwareInput,
-    boot_rom: bool,
+    rom: RomRead,
 ) -> Result<FirmwareFiles, OpenError> {
     match input {
-        FirmwareInput::Library => Ok(library.files(firmware, boot_rom)?),
+        FirmwareInput::Library => Ok(match rom {
+            RomRead::Skip => library.files(firmware, false)?,
+            RomRead::WhenAvailable => library.files_with_available_rom(firmware)?,
+            RomRead::Required => library.files(firmware, true)?,
+        }),
         FirmwareInput::Files {
             update,
             boot_rom: named,
         } => {
-            let rom = match (boot_rom, named) {
-                (true, Some(path)) => Some(path.as_path()),
-                (true, None) => {
-                    return Err(OpenError::at(
-                        Stage::BootRom,
-                        format!("firmware {firmware} starts from the boot ROM; name its file"),
-                    ));
-                }
-                (false, _) => None,
-            };
+            let rom = named_rom(rom, named.as_deref(), firmware)?;
             Ok(library.files_from(firmware, update, rom)?)
         }
     }
@@ -1434,4 +1465,35 @@ pub fn remote_options(
         frame_counter_kind: "display-timing".into(),
         frame_counter_pointer: "/0/banks/1/frames".into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_declared_boot_rom_does_not_make_an_optional_one_required() {
+        assert_eq!(rom_read(BootRomUse::Optional, true), RomRead::WhenAvailable);
+        assert_eq!(rom_read(BootRomUse::Optional, false), RomRead::Skip);
+        assert_eq!(rom_read(BootRomUse::Required, false), RomRead::Required);
+        assert_eq!(rom_read(BootRomUse::Required, true), RomRead::Required);
+        assert_eq!(rom_read(BootRomUse::Unused, true), RomRead::Skip);
+    }
+
+    #[test]
+    fn an_optional_boot_rom_starts_without_a_file_and_a_required_one_refuses() {
+        let file = Path::new("rom.bin");
+        assert_eq!(named_rom(RomRead::WhenAvailable, None, "fw").unwrap(), None);
+        assert_eq!(
+            named_rom(RomRead::WhenAvailable, Some(file), "fw").unwrap(),
+            Some(file)
+        );
+        assert_eq!(
+            named_rom(RomRead::Required, Some(file), "fw").unwrap(),
+            Some(file)
+        );
+        assert_eq!(named_rom(RomRead::Skip, Some(file), "fw").unwrap(), None);
+        let refused = named_rom(RomRead::Required, None, "fw").unwrap_err();
+        assert!(refused.detail.contains("name its file"), "{refused:?}");
+    }
 }
