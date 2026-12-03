@@ -148,6 +148,7 @@ export function DrawerView(props: {
               <For each={scope().names}>
                 {(name, i) => (
                   <span
+                    data-scope={i()}
                     data-on={i() === scope().index ? '' : undefined}
                     onClick={() => props.tapScope?.(i())}
                   >
@@ -170,6 +171,7 @@ export function DrawerView(props: {
                   role="radio"
                   aria-checked={n === props.rating ? 'true' : 'false'}
                   aria-label={`${n} of 5`}
+                  data-star={n}
                   data-on={n <= (props.rating ?? 0) ? '' : undefined}
                   onClick={() => props.tapStar(n)}
                 >
@@ -195,6 +197,7 @@ export function DrawerView(props: {
                   class="k-drawer-tool"
                   role="menuitem"
                   aria-label={tool.label}
+                  data-i={i()}
                   data-icon={tool.icon}
                   data-focus={i() === props.focus ? '' : undefined}
                   data-on={tool.on ? '' : undefined}

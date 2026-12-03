@@ -338,10 +338,10 @@ data, and mounts the component into the view, unmounting it when the view
 leaves. The components keep 1079's markup classes, styles and data
 attributes and draw pixel for pixel as its HTML did, checked by comparing
 screenshots of the same keys before and after. A popup takes the screen
-behind it as markup rendered from that screen's model. Next the screens move
+behind it as markup rendered from that screen's model. MENU/OK's THIS FRAME
+is the kit's drawer, in place of 1079's frame list. The other screens move
 onto the kit's pieces and 1079's styles into the theme tables, a look change
-reviewed screen by screen; MENU/OK's THIS FRAME replaces the actions popup
-at that step.
+reviewed screen by screen.
 
 ## Order of work
 
