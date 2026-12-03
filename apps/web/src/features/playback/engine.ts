@@ -10,6 +10,8 @@ import type {
   LibChrome,
   LibFlip,
   LibGridEntry,
+  LibHead,
+  LibMenuEntry,
   LibModel,
   LibOverlay,
   LibRing,
@@ -23,10 +25,10 @@ import type { FrameModel } from './views/frame';
 import type { RejectsModel } from './views/rejects';
 import type { SlotPickModel } from './views/slotpick';
 import type {
-  SingleChip,
   SingleHist,
   SingleHud,
   SingleInfoBody,
+  SingleMarks,
   SingleModel,
   SinglePhotoBody,
   SingleStrip,
@@ -172,6 +174,9 @@ const MULTI_KEYS: readonly CardSettingKey[] = [
   'heads',
   'order',
 ];
+
+/** The screens drawn as the kit's Menu or Question, whose legends take taps. */
+const LISTS: ReadonlySet<ViewName> = new Set(['erase', 'purge', 'picker', 'slotpick', 'actions']);
 
 const EASE = 'transform .18s cubic-bezier(.2,.8,.2,1)';
 
@@ -824,34 +829,19 @@ export class PlaybackEngine {
 
   /* ---------- shared HTML render helpers ---------- */
 
-  private titleHtml(t: string, right = ''): string {
-    return `<div class="title"><div class="t">${t}</div>${right}</div>`;
-  }
-
-  private pgHtml(a: number, b: number): string {
-    return `<div class="pg"><b>${a}</b><i>/${b}</i></div>`;
-  }
-
   private fCls(on: boolean): string {
     return on ? (this.rowBarAnim ? ' f bmv' : ' f') : '';
   }
 
-  private rowsHtml(list: readonly ListRow[], cur: number, size?: number): string {
-    return list
-      .map(
-        (r, i) =>
-          `<div data-i="${i}" class="row${this.fCls(i === cur)}${r.dim ? ' dim' : ''}" style="${size ? `font-size:${size}px` : ''}"><span>${r.label}</span><span class="val"><span class="${r.cls ?? ''}">${r.value ?? ''}</span>${r.noChev ? '' : ICONS.chev}</span></div>`,
-      )
-      .join('');
-  }
-
-  private barHtml(items: readonly (readonly [string, string])[]): string {
-    return `<div class="bar">${items
-      .map(
-        ([k, t], i) =>
-          `<div class="${i === items.length - 1 && items.length > 2 ? 'end' : ''}"><span class="k">${k}</span>${t}</div>`,
-      )
-      .join('')}</div>`;
+  /** What the owner has marked a frame with, for the screens that show it. */
+  private frameMarks(p: Photo, stack: string | null): SingleMarks {
+    return {
+      stack,
+      rating: p.rating || 0,
+      protect: Boolean(p.protect),
+      mark: p.rejected ? 'reject' : p.picked ? 'pick' : null,
+      markPop: p === this.badgePopPhoto,
+    };
   }
 
   private marksHtml(p: Photo): string {
@@ -945,6 +935,13 @@ export class PlaybackEngine {
 
   private canvasBg(): string {
     return '<div class="abs bgcanvas" style="inset:0"></div>';
+  }
+
+  /** The scroll that keeps a row of a Menu in view, within its `total`
+   * height; a Menu's rows have 388 px between its title and its legend. */
+  private listScroll(y: number, h: number, scroll: number, total: number): number {
+    const room = 388;
+    return Math.max(0, Math.min(Math.max(0, total - room), this.scrollFor(y, h, scroll, room)));
   }
 
   private scrollFor(y: number, h: number, scroll: number, view: number): number {
@@ -1876,7 +1873,7 @@ export class PlaybackEngine {
       0,
       sp.opts.findIndex((o) => o.v === curVal),
     );
-    this.st.pick = { k, cur: i };
+    this.st.pick = { k, cur: i, scroll: 0 };
     this.st.view = 'picker';
   }
 
@@ -2157,7 +2154,7 @@ export class PlaybackEngine {
   private menuItems(): ListRow[] {
     const r = this.rejects();
     return [
-      { label: '', sec: 'CARD' },
+      { label: '', sec: 'SD CARD' },
       {
         label: 'ERASE REJECTS',
         value: r.length ? `${r.length} · ${mb(r)} MB` : 'NONE',
@@ -2395,23 +2392,21 @@ export class PlaybackEngine {
     }
     let hud: SingleHud | null = null;
     if (!clean) {
-      const chip: SingleChip = {
-        stack: null,
-        version: p.versionLabel ?? null,
-        open: false,
-        tag: null,
-      };
+      let stack: string | null = null;
+      let open = false;
+      let tag: string | null = null;
       if (this.st.inGroup) {
         const fr = this.gFrames(this.st.inGroup);
-        chip.stack = `${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}`;
+        stack = `${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}`;
       } else if (g) {
-        chip.stack = `${g.short} · ${this.gFrames(g).length}`;
-        chip.open = true;
-      } else if (!chip.version) {
-        chip.tag = p.developedUrl ? 'DEV' : movie ? 'MOV' : null;
+        stack = `${g.short} · ${this.gFrames(g).length}`;
+        open = true;
+      } else if (!p.versionLabel) {
+        tag = p.developedUrl ? 'DEV' : movie ? 'MOV' : null;
       }
       const neutral = this.OPT.recipeStyle === 'neutral';
       hud = {
+        ...this.frameMarks(p, stack),
         tall: Boolean(this.st.inGroup),
         movie: movie
           ? {
@@ -2422,18 +2417,14 @@ export class PlaybackEngine {
               vol: m.vol,
             }
           : null,
-        neutral,
         no: fno(p),
-        chip,
+        version: p.versionLabel ?? null,
+        open,
+        tag,
         date: dateOf(p),
-        stars: p.rating ? this.starsHtml(p.rating) : '',
-        lock: p.protect ? ICONS.lock() : '',
-        marks: this.marksHtml(p),
         slot: !neutral && p.c ? p.c : null,
         quality: movie ? '4K 30P' : this.qualityOf(p),
-        exposure: movie
-          ? null
-          : { ss: p.ss, f: p.f, iso: p.iso, ev: p.ev, recipe: p.recipe, purple: Boolean(p.c) },
+        exposure: movie ? null : { ss: p.ss, f: p.f, iso: p.iso, ev: p.ev, recipe: p.recipe },
       };
     }
     return {
@@ -2548,7 +2539,6 @@ export class PlaybackEngine {
       },
     ];
     const defaults = new Set(['0', 'OFF', 'AUTO', 'DR100', 'PROVIA', 'NO', '—', 'SINGLE']);
-    const valColor = (v: string) => (defaults.has(v) ? '#888' : '#eee');
     const G = this.st.inGroup && p.type !== 'movie' ? this.st.inGroup : null;
     const gk = p.group && this.gOn(p.group) ? p.group : null;
     const gfr = G ? this.gFrames(G) : null;
@@ -2562,7 +2552,7 @@ export class PlaybackEngine {
     const th = G ? 168 : 220;
     const rx = G ? 288 : 370;
     const rw = 700 - rx;
-    const hh = G ? 74 : 104;
+    const hh = G ? 66 : 100;
     const showAf = this.OPT.blinkies ? Boolean(p.fp || p.person) : p.person;
     let af: SingleInfoBody['af'] = null;
     if (showAf) {
@@ -2575,10 +2565,8 @@ export class PlaybackEngine {
       view: 'single',
       body: {
         kind: 'info',
+        ...this.frameMarks(p, stack),
         no: fno(p),
-        stack,
-        lock: p.protect ? ICONS.lock() : '',
-        marks: this.marksHtml(p),
         date: dateOf(p),
         roll: G && gfr ? this.groupRoll(gfr, gfr.indexOf(p), this.keyOf(G), 232, 54, 36, 60) : null,
         scene: sceneHtml(p, 'inset:0'),
@@ -2596,13 +2584,12 @@ export class PlaybackEngine {
         mode: p.mode,
         quality: this.qualityOf(p),
         drive: p.drive,
-        stars: p.rating ? this.starsHtml(p.rating) : '',
         secTop: G ? 290 : 294,
         tabs: pages.map((x) => x.name),
         page,
         recipe: page === 0 ? p.recipe : null,
         slotTag: page === 0 && slotNow ? slotNow : null,
-        rows: pages[page].rows.map(([k, v]) => ({ k, v, color: valColor(v) })),
+        rows: pages[page].rows.map(([k, v]) => ({ k, v, dim: defaults.has(v) })),
       },
     };
   }
@@ -2638,7 +2625,7 @@ export class PlaybackEngine {
                   icon: ICONS.check('#38d18f', 12),
                   span: String(np),
                 }
-              : { pos: `right:${g.layers ? 6 : 18}px;top:5px`, dot: '#26ba7b' },
+              : { pos: `right:${g.layers ? 6 : 18}px;top:5px`, dot: 'var(--k-pick)' },
           );
         }
       } else {
@@ -2653,8 +2640,8 @@ export class PlaybackEngine {
           overlays.push({ pos: 'left:5px;bottom:5px', badge: true, text: 'UNPICKED' });
         }
         if (g.small || info === 'MARKS') {
-          if (p.rejected) overlays.push({ pos: 'right:5px;top:5px', dot: '#e0444e' });
-          else if (p.picked) overlays.push({ pos: 'right:5px;top:5px', dot: '#26ba7b' });
+          if (p.rejected) overlays.push({ pos: 'right:5px;top:5px', dot: 'var(--k-reject)' });
+          else if (p.picked) overlays.push({ pos: 'right:5px;top:5px', dot: 'var(--k-pick)' });
         } else {
           const m = this.marksHtml(p);
           if (m) overlays.push({ pos: 'right:5px;top:5px', marks: m });
@@ -2667,7 +2654,7 @@ export class PlaybackEngine {
     } else if (g.tiny && info !== 'OFF' && !it.stack && (p.picked || p.rejected)) {
       overlays.push({
         pos: 'right:3px;top:3px;transform:scale(.8)',
-        dot: p.rejected ? '#e0444e' : '#26ba7b',
+        dot: p.rejected ? 'var(--k-reject)' : 'var(--k-pick)',
       });
     }
     return {
@@ -2921,37 +2908,36 @@ export class PlaybackEngine {
     };
   }
 
-  private tabHead(tab: number): [string, string] {
+  private tabHead(tab: number): LibHead {
     const L = this.st.lib;
-    const cnt = (t: string) => `<span style="font-size:18px;color:#aaa">${t}</span>`;
+    const head = (title: string, count: string, extra?: Partial<LibHead>): LibHead => ({
+      title,
+      count,
+      stack: null,
+      position: null,
+      ...extra,
+    });
     if (tab === 0) {
       const n = this.libFlat().length;
-      const gpill =
-        this.OPT.groupToggle === 'fn'
-          ? `<span data-t="grp" style="display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border:1px solid ${this.S.grouped ? '#666' : '#ddd'};border-radius:4px;font-size:14px;color:${this.S.grouped ? '#ccc' : '#fff'};margin-right:10px;letter-spacing:.6px;cursor:pointer">${ICONS.stack(this.S.grouped ? '#ccc' : '#fff', 13)}${this.S.grouped ? 'STACKED' : 'FLAT'}</span>`
-          : '';
-      return [
-        'PLAYBACK · ALL',
-        `<span style="display:inline-flex;align-items:center">${gpill}${cnt(`${n} ITEMS · ${this.live().length} FRAMES`)}</span>`,
-      ];
+      return head('PLAYBACK · ALL', `${n} ITEMS · ${this.live().length} FRAMES`, {
+        stack: this.OPT.groupToggle === 'fn' ? (this.S.grouped ? 'STACKED' : 'FLAT') : null,
+      });
     }
-    if (tab === 1) return ['PICKS', cnt(`${this.live().filter((p) => p.picked).length} FRAMES`)];
+    if (tab === 1) return head('PICKS', `${this.live().filter((p) => p.picked).length} FRAMES`);
     if (tab === 2) {
       if (this.OPT.daysView === 'sessions') {
-        return [
+        return head(
           'SESSIONS & DAYS',
-          cnt(`${this.M.length} SESSIONS · ${this.daysWithPhotos().length} DAYS`),
-        ];
+          `${this.M.length} SESSIONS · ${this.daysWithPhotos().length} DAYS`,
+        );
       }
-      return [
+      return head(
         'NOVEMBER 2026',
-        cnt(
-          `${this.OPT.layout === 'tabs' ? 'NOVEMBER 2026 · ' : ''}${this.daysWithPhotos().length} DAYS`,
-        ),
-      ];
+        `${this.OPT.layout === 'tabs' ? 'NOVEMBER 2026 · ' : ''}${this.daysWithPhotos().length} DAYS`,
+      );
     }
     const n = this.menuItems().filter((x) => !x.sec).length;
-    return ['PLAYBACK MENU', this.pgHtml(Math.min(L.scur, n - 1) + 1, n)];
+    return head('PLAYBACK MENU', '', { position: [Math.min(L.scur, n - 1) + 1, n] });
   }
 
   private chromeModel(tab: number): LibChrome | null {
@@ -2959,16 +2945,9 @@ export class PlaybackEngine {
     if (this.hideTabs() && !L.rail) return null;
     const float = this.hideTabs() ? (L.prail ? 'float' : 'float slide') : '';
     if (this.OPT.layout === 'tabs') {
-      return { kind: 'tbar', active: tab, focus: L.rail, float, count: this.tabHead(tab)[1] };
+      return { kind: 'tbar', active: tab, focus: L.rail, float, head: this.tabHead(tab) };
     }
-    const top = (i: number) => 12 + i * 62 + (i >= 3 ? 13 : 0);
-    return {
-      kind: 'rail',
-      active: tab,
-      focus: L.rail,
-      float,
-      pill: { top: top(tab), d: top(L.ptab) - top(tab) },
-    };
+    return { kind: 'rail', active: tab, focus: L.rail, float };
   }
 
   private calMove(days: readonly number[], cur: number, k: KeyCode): number {
@@ -2997,7 +2976,6 @@ export class PlaybackEngine {
     const L = this.st.lib;
     const tab = L.tab;
     const A = this.geo();
-    const [t, r] = A.title ? this.tabHead(tab) : ['', ''];
     let body: LibBody;
     const area = (): LibArea => ({ top: A.top, width: A.w, height: A.h });
 
@@ -3012,10 +2990,7 @@ export class PlaybackEngine {
           kind: 'empty',
           top: A.top,
           width: A.w,
-          lines:
-            tab === 1
-              ? ['No picks yet.', 'Press AE-L on a frame to pick it.']
-              : ['No images on the card.'],
+          lines: tab === 1 ? ['No picks yet.'] : ['No images on the SD card.'],
         };
       } else if (this.filmOn(tab)) {
         body = this.filmBody(secs, cur, A, tab);
@@ -3102,15 +3077,26 @@ export class PlaybackEngine {
       let y = 0;
       let fy = 0;
       let si = 0;
-      const entries: SecEntry[] = [];
+      const entries: LibMenuEntry[] = [];
       items.forEach((it) => {
         if (it.sec) {
-          entries.push({ sec: it.sec, y });
+          entries.push({ sec: it.sec });
           y += 34;
           return;
         }
         if (si === L.scur && !L.rail) fy = y;
-        entries.push({ row: it, i: si, y });
+        const onoff = it.value === 'ON' || it.value === 'OFF';
+        entries.push({
+          row: {
+            label: it.label,
+            value: it.value,
+            cls: it.cls,
+            dim: it.dim,
+            noChev: it.noChev,
+            setting: it.k ? (onoff ? 'on-off' : 'choices') : undefined,
+          },
+          i: si,
+        });
         si++;
         y += 57;
       });
@@ -3130,7 +3116,7 @@ export class PlaybackEngine {
       view: 'lib',
       left: A.x,
       width: A.w,
-      title: A.title ? { t, r } : null,
+      title: A.title ? this.tabHead(tab) : null,
       body,
       chrome: this.chromeModel(tab),
     };
@@ -3212,7 +3198,7 @@ export class PlaybackEngine {
       si++;
       y += 57;
     }
-    return { scroll: this.scrollFor(fy, 57, scrollOld, 432), entries };
+    return { scroll: this.listScroll(fy, 57, scrollOld, y), entries };
   }
 
   private pickerModel(): PickerModel {
@@ -3225,13 +3211,14 @@ export class PlaybackEngine {
     const curVal = this.S[pk.k] as string | number;
     const rows: ViewRow[] = opts.map((o) => ({
       label: o.label,
-      icon: o.v === curVal ? ICONS.check('#3ec7b5', 16) : '',
+      check: o.v === curVal,
       noChev: true,
     }));
+    pk.scroll = this.listScroll(pk.cur * 57, 57, pk.scroll, rows.length * 57);
     return {
       view: 'picker',
       behind,
-      drawer: { title: sp.title, rows, cur: pk.cur, slide: this.rowBarAnim },
+      drawer: { title: sp.title, rows, cur: pk.cur, scroll: pk.scroll },
     };
   }
 
@@ -3294,31 +3281,24 @@ export class PlaybackEngine {
           : a.from === 'stack'
             ? this.stackBg()
             : this.singleBg(this.st.inGroup ? this.st.photo : key);
-      const old = a.scroll || 0;
-      const list = this.secLayout(items, a.cur, old);
+      const list = this.secLayout(items, a.cur, a.scroll || 0);
       a.scroll = list.scroll;
-      const overText = a.from === 'single' && this.st.disp === 2;
       return {
         view: 'actions',
         body: {
           layout: 'drawer',
           behind,
           fno: a.from === 'single' && this.st.disp !== 2 ? fno(key) : null,
-          opaque: overText,
           aboveBar: a.from === 'stack',
           hasSwitch: Boolean(a.frame || (a.from === 'single' && this.st.inGroup)),
           group,
           cur: a.cur,
-          count: rs.length,
           entries: list.entries,
           scroll: list.scroll,
-          dy: this.scrollDy(old, list.scroll),
-          slide: this.rowBarAnim,
         },
       };
     }
-    const old = a.scroll || 0;
-    a.scroll = this.scrollFor(a.cur * 57, 57, old, 432);
+    a.scroll = this.listScroll(a.cur * 57, 57, a.scroll || 0, rs.length * 57);
     return {
       view: 'actions',
       body: {
@@ -3329,8 +3309,6 @@ export class PlaybackEngine {
         rows: rs,
         cur: a.cur,
         scroll: a.scroll,
-        dy: this.scrollDy(old, a.scroll),
-        slide: this.rowBarAnim,
       },
     };
   }
@@ -3357,7 +3335,7 @@ export class PlaybackEngine {
     const pane = (p: Photo, side: 0 | 1): ComparePane => {
       const center = side === 1 && !c.linked ? c.c2 : c.c;
       return {
-        scene: this.zoomedHtml(p, 358, 392, c.z, center),
+        scene: this.zoomedHtml(p, 358, 388, c.z, center),
         key: Boolean(c.g && p === this.keyOf(c.g)),
         label: `${String(p.no).padStart(4, '0')} · ${p.ss} · ${p.iso}${p.ev !== '±0' ? ` · ${p.ev}` : ''}${same && side === 1 ? ' · SAME' : ''}`,
         mark: p.rejected ? 'reject' : p.picked ? 'pick' : 'none',
@@ -3371,12 +3349,12 @@ export class PlaybackEngine {
         linked: c.linked,
         panes: [pane(c.a, 0), pane(c.b, 1)],
         active: c.active,
-        bar: [
-          [c.z === 1 ? '◀ ▶' : '▲▼◀▶', c.z === 1 ? 'FRAME' : 'PAN'],
-          ['OK', 'SIDE'],
-          ['REAR', 'ZOOM'],
-          ['AE-L', 'PICK'],
-          ['AF-L', c.linked ? 'UNLINK' : 'LINK'],
+        legend: [
+          { cap: c.z === 1 ? 'left-right' : 'arrows', label: c.z === 1 ? 'FRAME' : 'PAN' },
+          { cap: 'ok', label: 'SIDE' },
+          { cap: 'rear', label: 'ZOOM' },
+          { cap: 'ael', label: 'PICK' },
+          { cap: 'afl', label: c.linked ? 'UNLINK' : 'LINK' },
         ],
       },
     };
@@ -3394,7 +3372,7 @@ export class PlaybackEngine {
         scene: this.zoomedHtml(p, 720, 480, z.z, z.c),
         level: z.z,
         full: z.z >= 8,
-        marks: this.marksHtml(p),
+        mark: p.rejected ? 'reject' : p.picked ? 'pick' : null,
         fno: fno(p),
         thumb: sceneHtml(p, 'inset:0;opacity:.75'),
         box: {
@@ -3498,8 +3476,7 @@ export class PlaybackEngine {
         noChev: true,
       };
     });
-    const old = s.scroll || 0;
-    s.scroll = this.scrollFor(s.cur * 57, 57, old, 388);
+    s.scroll = this.listScroll(s.cur * 57, 57, s.scroll || 0, rows.length * 57);
     return {
       view: 'slotpick',
       behind,
@@ -3508,8 +3485,6 @@ export class PlaybackEngine {
         rows,
         cur: s.cur,
         scroll: s.scroll,
-        dy: this.scrollDy(old, s.scroll),
-        slide: this.rowBarAnim,
       },
     };
   }
@@ -3530,21 +3505,31 @@ export class PlaybackEngine {
       : e.g
         ? `${e.g.label} · ${this.gFrames(e.g).length} FRAMES`
         : '';
-    return { view: 'erase', behind, info, rows, cur: e.cur, slide: this.rowBarAnim };
+    return { view: 'erase', behind, info, rows, cur: e.cur };
   }
 
   private purgeModel(): PurgeModel {
     const r = this.rejects();
     const rows = this.purgeRows(r);
     this.st.purge = Math.min(this.st.purge, rows.length - 1);
+    const from = this.safeView(this.st.purgeFrom ?? 'lib');
+    const behind =
+      from === 'lib'
+        ? this.libBg()
+        : from === 'stack'
+          ? this.stackBg()
+          : from === 'single'
+            ? this.singleBg(this.st.photo)
+            : this.canvasBg();
     return {
       view: 'purge',
+      behind,
+      count: r.length,
       size: `${mb(r)} MB`,
       thumbs: r.slice(0, 10).map((p) => sceneHtml(p, 'inset:0')),
       more: Math.max(0, r.length - 10),
       rows,
       cur: this.st.purge,
-      slide: this.rowBarAnim,
     };
   }
 
@@ -4873,11 +4858,6 @@ export class PlaybackEngine {
       if (L.tab === 3) return `lib:3:${L.scur}`;
       return '';
     }
-    if (v === 'actions') return `actions:${this.st.act.cur}`;
-    if (v === 'picker' && this.st.pick) return `picker:${this.st.pick.cur}`;
-    if (v === 'slotpick' && this.st.slot) return `slotpick:${this.st.slot.cur}`;
-    if (v === 'erase') return `erase:${this.st.er.cur}`;
-    if (v === 'purge') return `purge:${this.st.purge}`;
     return '';
   }
 
@@ -4962,8 +4942,8 @@ export class PlaybackEngine {
       this.OPT.layout === 'tabs' &&
       this.st.lib.ptab !== this.st.lib.tab
     ) {
-      const ot = this.viewEl.querySelector<HTMLElement>('.tbar .ttab.on');
-      if (ot) prevTab = { l: ot.offsetLeft + 12, w: Math.max(1, ot.offsetWidth - 24) };
+      const ot = this.viewEl.querySelector<HTMLElement>('.k-tabs .k-tab[data-on]');
+      if (ot) prevTab = { l: ot.offsetLeft, w: Math.max(1, ot.offsetWidth) };
     }
     const isOut = Boolean(anim && anim.startsWith('o-'));
     const nv = document.createElement('div');
@@ -4998,17 +4978,14 @@ export class PlaybackEngine {
     }
     this.viewEl = nv;
 
-    const nt = nv.querySelector<HTMLElement>('.tbar .ttab.on');
-    const tl = nv.querySelector<HTMLElement>('.tbar .tline');
-    if (nt && tl) {
-      const l = nt.offsetLeft + 12;
-      const w = Math.max(1, nt.offsetWidth - 24);
-      tl.style.left = `${l}px`;
-      tl.style.width = `${w}px`;
+    const nt = nv.querySelector<HTMLElement>('.k-tabs .k-tab[data-on]');
+    if (nt) {
+      const l = nt.offsetLeft;
+      const w = Math.max(1, nt.offsetWidth);
       if (this.st.view === 'lib' && prevTab && (prevTab.l !== l || prevTab.w !== w)) {
-        tl.style.setProperty('--td', `${prevTab.l - l}px`);
-        tl.style.setProperty('--ts', String(prevTab.w / w));
-        tl.classList.add('mv');
+        nt.style.setProperty('--td', `${prevTab.l - l}px`);
+        nt.style.setProperty('--ts', String(prevTab.w / w));
+        nt.classList.add('mv');
       }
     }
 
@@ -5125,6 +5102,14 @@ export class PlaybackEngine {
         },
       };
     }
+    if (v === 'picker' && this.st.pick) {
+      const pk = this.st.pick;
+      return { pitch: 57, get: () => pk.scroll, set: (s) => (pk.scroll = s) };
+    }
+    if (v === 'slotpick' && this.st.slot) {
+      const sl = this.st.slot;
+      return { pitch: 57, get: () => sl.scroll, set: (s) => (sl.scroll = s) };
+    }
     return null;
   }
 
@@ -5160,10 +5145,12 @@ export class PlaybackEngine {
         .filter((_, i) => c.linked || i === c.active)
         .map((el) => el.querySelector<HTMLElement>('.zs'))
         .filter((el): el is HTMLElement => el !== null);
-    } else if (!horiz && this.scrollRef() && this.viewEl.querySelector('.sc')) {
+    } else if (!horiz && this.scrollRef() && this.viewEl.querySelector('.sc, .k-rows')) {
+      /* The rows follow the finger: 1079's scrolling list, or the kit's rows. */
       this.G.kind = 'scroll';
-      this.G.sc = this.viewEl.querySelector<HTMLElement>('.sc') ?? undefined;
+      this.G.sc = this.viewEl.querySelector<HTMLElement>('.sc, .k-rows-inner') ?? undefined;
       this.G.sc?.classList.remove('scrolly');
+      this.G.sc?.removeAttribute('data-eased');
     } else {
       this.G.kind = 'flick';
     }
@@ -5181,7 +5168,7 @@ export class PlaybackEngine {
     } else if ((this.G.kind === 'pan' || this.G.kind === 'cpan') && this.G.els) {
       for (const el of this.G.els) el.style.transform = `translate(${dx}px,${dy}px)`;
     } else if (this.G.kind === 'scroll' && this.G.sc) {
-      this.G.sc.style.transform = `translateY(${dy}px)`;
+      this.G.sc.style.translate = `0 ${dy}px`;
     }
   }
 
@@ -5422,6 +5409,15 @@ export class PlaybackEngine {
       return raw !== undefined ? Number(raw) : null;
     };
 
+    if (v === 'single' || v === 'stack' || v === 'compare' || v === 'zoom') {
+      const cap = hit('[data-cap]')?.dataset.cap as Keycap | undefined;
+      if (cap) {
+        if (this.tapTimer) clearTimeout(this.tapTimer);
+        const capKey = KEYCAP_KEY[cap];
+        if (capKey) this.press(KEY_CODES[capKey]);
+        return;
+      }
+    }
     if (v === 'zoom') {
       if (dbl) this.press('rp');
       return;
@@ -5444,12 +5440,12 @@ export class PlaybackEngine {
         if (fr[j]) this.act(() => (this.st.photo = fr[j]));
         return;
       }
-      const ip = num('[data-infopage]', 'infopage');
+      const ip = num('[data-place]', 'place');
       if (ip !== null && this.st.disp === 2) {
         this.act(() => (this.st.infoPage = ip));
         return;
       }
-      if (hit('[data-t="chip"]')) {
+      if (hit('[data-part="belongs"]')) {
         const p = this.st.photo;
         const g = this.st.inGroup ?? (p?.group && this.gOn(p.group) ? p.group : null);
         if (g && p) {
@@ -5474,6 +5470,14 @@ export class PlaybackEngine {
       }, 300);
       return;
     }
+    if (v === 'frame' || v === 'rejects' || LISTS.has(v)) {
+      const cap = hit('[data-cap]')?.dataset.cap as Keycap | undefined;
+      const capKey = cap ? KEYCAP_KEY[cap] : undefined;
+      if (capKey) {
+        this.press(KEY_CODES[capKey]);
+        return;
+      }
+    }
     if (v === 'frame') {
       if (hit('[data-t="lower"]')) {
         this.act(() => this.lowerFrame());
@@ -5487,12 +5491,6 @@ export class PlaybackEngine {
         });
         return;
       }
-      const cap = hit('[data-cap]')?.dataset.cap as Keycap | undefined;
-      const capKey = cap ? KEYCAP_KEY[cap] : undefined;
-      if (capKey) {
-        this.press(KEY_CODES[capKey]);
-        return;
-      }
       const scope = num('[data-scope]', 'scope');
       if (scope !== null) {
         if (scope === 1) this.press('fn');
@@ -5503,15 +5501,15 @@ export class PlaybackEngine {
       this.press('back');
       return;
     }
-    const qs = hit('[data-qscope]');
-    if (qs && v === 'actions') {
-      if (qs.dataset.qscope === 'frame') this.press('fr');
+    const scope = num('[data-scope]', 'scope');
+    if (scope !== null && v === 'actions') {
+      if (scope === 0) this.press('fr');
       return;
     }
     const i = num('[data-i]', 'i');
     if (v === 'lib') {
       const L = this.st.lib;
-      const tab = num('[data-tab]', 'tab');
+      const tab = num('[data-place]', 'place');
       if (hit('[data-t="grp"]')) {
         const flat = this.libFlat();
         const it = flat[L.cur];

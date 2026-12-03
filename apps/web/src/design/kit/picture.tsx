@@ -4,43 +4,8 @@
    a shadow, or a plate behind each. */
 import { For, Show } from 'solid-js';
 
-import { PhotoMark, Stars } from './pieces';
+import { GroupGlyph, LockGlyph, PhotoMark, Stars } from './pieces';
 import type { Picture } from './terms';
-
-function GroupGlyph() {
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.7"
-      aria-hidden="true"
-    >
-      <rect x="2" y="6" width="12" height="11" rx="1" />
-      <path d="M5 3.5h11.5v11" />
-    </svg>
-  );
-}
-
-function LockGlyph() {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.8"
-      role="img"
-      aria-label="Protected"
-    >
-      <rect x="4" y="9" width="12" height="9" rx="1" />
-      <path d="M7 9V6a3 3 0 0 1 6 0v3" />
-    </svg>
-  );
-}
 
 export function PictureView(props: { picture: Picture }) {
   const p = () => props.picture;
@@ -78,7 +43,7 @@ export function PictureView(props: { picture: Picture }) {
               <LockGlyph />
             </span>
           </Show>
-          <PhotoMark mark={p().mark ?? null} />
+          <PhotoMark mark={p().mark ?? null} pop={p().markPop} />
           <span class="k-over k-picture-file">{p().file}</span>
         </div>
       </div>

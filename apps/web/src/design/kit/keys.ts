@@ -56,6 +56,7 @@ export type Keycap =
   | 'left-right'
   | 'up'
   | 'up-down'
+  | 'arrows'
   | 'ok'
   | 'back'
   | 'disp'
@@ -72,6 +73,7 @@ export const KEYCAP_GLYPHS: Record<Keycap, string> = {
   'left-right': '◀ ▶',
   up: '▲',
   'up-down': '▲ ▼',
+  arrows: '▲▼◀▶',
   ok: 'OK',
   back: 'BACK',
   disp: 'DISP',

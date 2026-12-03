@@ -1,76 +1,50 @@
 /* SAVE "<recipe>": choose the custom slot a recipe is saved to. */
 import { Show } from 'solid-js';
 
-import { Html, KeyAction, Pg, Rows, ScrollPane, Title, type ViewRow } from './parts';
+import type { Legend } from '../../../design/kit/terms';
+
+import { ListMenu, menuOf, plain } from './lists';
+import { Html, type ViewRow } from './parts';
 
 export interface SlotPickModel {
   view: 'slotpick';
   /** The screen behind, as the engine draws it. */
   behind: string;
-  /** The panel; absent when there is no recipe to save. */
+  /** The sheet; absent when there is no recipe to save. */
   panel: {
     recipe: string;
+    /** A slot that holds the recipe already carries `check`. */
     rows: readonly ViewRow[];
     cur: number;
     scroll: number;
-    /** How far the list moved since the last frame. */
-    dy: number;
-    slide: boolean;
   } | null;
 }
+
+const LEGEND: Legend = [
+  { cap: 'ok', label: 'SAVE TO SLOT' },
+  { cap: 'back', label: 'CANCEL' },
+];
 
 export function SlotPickView(props: { model: SlotPickModel }) {
   return (
     <>
       <Html html={props.model.behind} />
-      <Show when={props.model.panel}>{(m) => <SlotPanel m={m()} />}</Show>
-    </>
-  );
-}
-
-function SlotPanel(props: { m: NonNullable<SlotPickModel['panel']> }) {
-  const m = () => props.m;
-  return (
-    <>
-      <div class="abs shade" data-t="out" style={{ inset: 0 }} />
-      <div
-        class="abs panel side popup"
-        style={{
-          right: 0,
-          top: 0,
-          width: '440px',
-          height: '480px',
-        }}
-      >
-        <Title right={<Pg a={m().cur + 1} b={m().rows.length} />}>
-          {`SAVE "${m().recipe.toUpperCase()}"`}
-        </Title>
-        <ScrollPane width={440} height={388} scroll={m().scroll} dy={m().dy}>
-          <Rows rows={m().rows} cur={m().cur} size={22} slide={m().slide} />
-        </ScrollPane>
-        <div
-          class="pfoot"
-          style={{
-            position: 'absolute',
-            left: 0,
-            bottom: 0,
-            width: '440px',
-            height: '44px',
-            display: 'flex',
-            'align-items': 'center',
-            gap: '18px',
-            padding: '0 18px',
-            'box-sizing': 'border-box',
-            'font-size': '17px',
-            color: 'var(--k-ink-muted)',
-          }}
-        >
-          <KeyAction cap="OK">SAVE TO SLOT</KeyAction>
-          <KeyAction cap="◀ / BACK" end>
-            CANCEL
-          </KeyAction>
-        </div>
-      </div>
+      <Show when={props.model.panel}>
+        {(m) => (
+          <>
+            <div class="abs shade" data-t="out" style={{ inset: 0 }} />
+            <div class="abs pb-sheet" style={{ width: '440px' }}>
+              <ListMenu
+                menu={menuOf(`SAVE "${m().recipe.toUpperCase()}"`, plain(m().rows))}
+                cur={m().cur}
+                scroll={m().scroll}
+                legend={LEGEND}
+                counter
+              />
+            </div>
+          </>
+        )}
+      </Show>
     </>
   );
 }
