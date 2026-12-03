@@ -32,12 +32,14 @@ export interface CompareModel {
 function Mark(props: { pane: ComparePane }) {
   const cls = (name: string) => `${name}${props.pane.pop ? ' bpop' : ''}`;
   return (
-    <Show when={props.pane.mark !== 'none'} fallback={<div class="open" />}>
+    <Show when={props.pane.mark !== 'none'} fallback={<div class="open k-round" />}>
       <Show
         when={props.pane.mark === 'reject'}
-        fallback={<span class={cls('pick')} aria-label="Picked" innerHTML={ICONS.check()} />}
+        fallback={
+          <span class={cls('pick k-round')} aria-label="Picked" innerHTML={ICONS.check()} />
+        }
       >
-        <span class={cls('rej')} aria-label="Reject" innerHTML={ICONS.x()} />
+        <span class={cls('rej k-round')} aria-label="Reject" innerHTML={ICONS.x()} />
       </Show>
     </Show>
   );

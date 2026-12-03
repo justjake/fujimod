@@ -1,7 +1,6 @@
-/* Native visual integration of the Custom Settings Editor into Playback's
-   three camera themes (Fuji dark, Focal, Glass). Keeps the editor's full
-   ergonomics while matching Playback's typography, surfaces, focus rings,
-   accents, and OpenVG-feasible glass hairlines. */
+/* The Custom Settings Editor inside Playback. The theme's table supplies its
+   materials (--m-*) and the kit's values (--k-*); this file holds only the
+   host's layout, motion and the pills over the photo. */
 
 .pb-editor-host {
   position: absolute;
@@ -11,9 +10,8 @@
   height: 480px;
   transform-origin: 0 0;
   overflow: hidden;
-  background: #000;
-  color: #fff;
-  font-family: var(--pb-f-screen);
+  background: var(--k-backdrop);
+  color: var(--k-ink);
   text-transform: uppercase;
   -webkit-user-select: none;
   user-select: none;
@@ -22,7 +20,7 @@
 
 /* Choreographed entry transition when opening Custom Settings from Playback:
    - Left column slides smoothly in from the left edge
-   - In opaque themes (Fuji / Focal), the photo glides continuously from full-screen
+   - In opaque themes, the photo glides continuously from full-screen
      720x480 into the 360x240 right preview pane (fill-mode: backwards so subsequent
      zoom/peek inline transforms animate freely)
    - Right-pane HUD & action pills settle in right behind */
@@ -82,7 +80,7 @@
 .pb-editor-host button {
   font: revert-layer;
   color: revert-layer;
-  font-family: var(--pb-f-screen);
+  font-family: inherit;
 }
 
 /* Compact Playback-native status & exit pills over the right photo preview */
@@ -92,18 +90,31 @@
   gap: 5px;
   height: 28px;
   padding: 0 10px;
-  font-family: var(--pb-f-screen);
+  font-family: inherit;
   font-size: 14.5px;
   font-weight: 600;
   letter-spacing: 0.7px;
-  color: #f0f0f0;
+  color: var(--k-ink);
   white-space: nowrap;
   border: 0;
+  background: var(--m-chip);
+  box-shadow: var(--m-chip-edge);
+  border-radius: calc(var(--k-radius) / 2);
+  text-shadow: var(--k-plate-text);
 }
 
 .pb-editor-host .pb-ed-pill-btn {
   cursor: pointer;
   transition: background-color 0.12s;
+}
+
+.pb-editor-host .pb-ed-pill-btn:hover {
+  background: var(--m-focus);
+}
+
+.pb-editor-host .pb-ed-pill-accent {
+  background: color-mix(in srgb, var(--m-accent) 30%, transparent);
+  box-shadow: inset 0 0 0 1px var(--m-accent);
 }
 
 .pb-editor-host .pb-ed-ver-chip {
@@ -133,7 +144,7 @@
   line-height: 1;
   color: #0b0b0c;
   background: rgba(255, 255, 255, 0.9);
-  border-radius: var(--m-radius-btn, 3px);
+  border-radius: calc(var(--k-radius) / 3);
 }
 
 .pb-editor-host .pb-ed-toast {
@@ -142,279 +153,16 @@
   bottom: 46px;
   z-index: 60;
   padding: 7px 14px;
-  font-family: var(--pb-f-screen);
+  font-family: inherit;
   font-size: 15.5px;
   font-weight: 600;
   letter-spacing: 0.7px;
-  color: #f5f5f7;
-  background: rgba(12, 12, 14, 0.94);
-  border: 1px solid #36363a;
-  border-radius: 3px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  color: var(--k-ink);
+  background: var(--m-popup);
+  border-radius: calc(var(--k-radius) / 2);
+  box-shadow:
+    var(--m-popup-edge),
+    0 6px 20px rgba(0, 0, 0, 0.55);
+  text-shadow: var(--k-plate-text);
   pointer-events: none;
-}
-
-.pb-editor-host.theme-glass .pb-ed-toast {
-  background: rgba(20, 20, 22, 0.82);
-  border: 0;
-  border-radius: 8px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.43),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
-    0 6px 20px rgba(0, 0, 0, 0.45);
-}
-
-/* ---- 1. Fuji dark theme (pure black, sharp 2-3px corners, #e01520 Fuji red focus stripe) ---- */
-.pb-editor-host.theme-fuji {
-  --m-radius-card: 2px;
-  --m-radius-cell: 0px;
-  --m-radius-plate: 2px;
-  --m-radius-btn: 2px;
-  --m-radius-rail: 3px;
-  --m-radius-thumb: 2px;
-  --m-column: #080808;
-  --m-column-edge: inset -1px 0 0 #222;
-  --m-column-blur: none;
-  --m-rail: #050505;
-  --m-rail-edge: inset -1px 0 0 #1e1e1e;
-  --m-panel: #060606;
-  --m-popup: #060606;
-  --m-popup-edge: inset 0 0 0 1px #2c2c2c;
-  --m-cursor: #1f1f1f;
-  --m-cursor-edge: inset 3.5px 0 0 #e01520, inset 0 1px 0 #2d2d2d, inset 0 -1px 0 #2d2d2d;
-  --m-separator: #1e1e1e;
-  --m-check: #e01520;
-  --m-group: transparent;
-  --m-group-edge: none;
-  --m-group-gap: 0px;
-  --m-group-margin: -6px;
-  --m-group-margin-end: -4px;
-  --m-cell: #0f0f0f;
-  --m-cell-edge: inset 0 -1px 0 #1c1c1c, inset -1px 0 0 #161616;
-  --m-subcell: #151515;
-  --m-subcell-edge: inset 0 -1px 0 #222;
-  --m-chip: rgba(6, 6, 6, 0.92);
-  --m-chip-edge: inset 0 0 0 1px #2e2e2e;
-  --m-track: #121212;
-  --m-track-edge: inset 0 0 0 1px #262626;
-  --m-focus: #1f1f1f;
-  --m-focus-edge: inset 3.5px 0 0 #e01520, inset 0 1px 0 #2d2d2d, inset 0 -1px 0 #2d2d2d;
-  --m-focus-ring: inset 0 0 0 2px #e01520;
-  --m-divider: inset 0 1px 0 #202020;
-  --m-subdivider: inset 0 1px 0 #222;
-  --m-well: #050505;
-  --m-well-edge: inset 0 0 0 1px #1e1e1e;
-  --m-subpanel: #0b0b0b;
-  --m-subpanel-edge: inset 0 1px 0 #202020, inset 0 -1px 0 #202020;
-  --m-rail-capsule-edge: inset 0 0 0 1px #262626;
-  --m-selected: #1b1b1b;
-  --m-chosen: #242426;
-  --m-chosen-ink: #ff4a54;
-  --m-mark: #e01520;
-  --m-mark-plate: #e01520;
-  --m-mark-ink: #fff;
-  --m-edit: #ffb224;
-  --m-accent: #e01520;
-  --m-confirm: #c8141e;
-  --m-title: #050505;
-  --m-text-area: rgba(0, 0, 0, 0.9);
-  --m-tray: #080808;
-  --m-key: #1b1b1b;
-  --m-key-special: #111;
-  --m-key-edge: inset 0 0 0 1px #2b2b2b;
-  --m-key-focus: inset 0 0 0 2px #e01520;
-}
-
-.pb-editor-host.theme-fuji *:not(.rounded-full):not(.fm-round) {
-  border-radius: 2px !important;
-}
-
-.pb-editor-host.theme-fuji .pb-ed-pill {
-  background: rgba(6, 6, 6, 0.9);
-  border: 1px solid #2e2e2e;
-  border-radius: 2px;
-}
-
-.pb-editor-host.theme-fuji .pb-ed-pill-btn:hover {
-  background: #1f1f1f;
-  border-color: #4a4a4a;
-}
-
-.pb-editor-host.theme-fuji .pb-ed-pill-accent {
-  background: rgba(224, 21, 32, 0.88);
-  border-color: #ff4a54;
-  color: #fff;
-}
-
-/* ---- 2. Focal theme (dark charcoal, subtle bevels, crisp white focus outline, teal accent) ---- */
-.pb-editor-host.theme-focal {
-  --m-radius-card: 5px;
-  --m-radius-cell: 4px;
-  --m-radius-plate: 4px;
-  --m-radius-btn: 4px;
-  --m-radius-rail: 5px;
-  --m-radius-thumb: 3px;
-  --m-column: #111113;
-  --m-column-edge: inset -1px 0 0 #2a2a2e;
-  --m-column-blur: none;
-  --m-rail: #0b0b0d;
-  --m-rail-edge: inset -1px 0 0 #242428;
-  --m-panel: #161618;
-  --m-popup: #1b1b1d;
-  --m-popup-edge: inset 0 0 0 1px #38383c;
-  --m-cursor: #323236;
-  --m-cursor-edge: inset 0 0 0 2px #f2f2f2;
-  --m-separator: #2a2a2e;
-  --m-check: #3ec7b5;
-  --m-group: transparent;
-  --m-group-edge: none;
-  --m-group-gap: 0px;
-  --m-group-margin: -6px;
-  --m-group-margin-end: -4px;
-  --m-cell: #18181b;
-  --m-cell-edge: inset 0 1px 0 #242428, inset 0 -1px 0 #0a0a0c, inset -1px 0 0 #0e0e10;
-  --m-subcell: #202024;
-  --m-subcell-edge: inset 0 1px 0 #2e2e33, inset 0 -1px 0 #0c0c0e;
-  --m-chip: rgba(22, 22, 24, 0.9);
-  --m-chip-edge: inset 0 0 0 1px #3a3a40;
-  --m-track: #1c1c20;
-  --m-track-edge: inset 0 0 0 1px #303036;
-  --m-focus: #2e2e32;
-  --m-focus-edge: inset 0 0 0 2px #f2f2f2;
-  --m-focus-ring: inset 0 0 0 2px #f2f2f2;
-  --m-divider: inset 0 1px 0 #26262a;
-  --m-subdivider: inset 0 1px 0 #2a2a2e;
-  --m-well: #0c0c0e;
-  --m-well-edge: inset 0 1px 2px rgba(0, 0, 0, 0.7), inset 0 -1px 0 rgba(255, 255, 255, 0.08);
-  --m-subpanel: #151518;
-  --m-subpanel-edge: inset 0 1px 0 #28282c, inset 0 -1px 0 #28282c;
-  --m-rail-capsule-edge: inset 0 0 0 1px #2e2e34;
-  --m-selected: #28282c;
-  --m-chosen: #26282c;
-  --m-chosen-ink: #3ec7b5;
-  --m-mark: #3ec7b5;
-  --m-mark-plate: #3ec7b5;
-  --m-mark-ink: #081614;
-  --m-edit: #ffb224;
-  --m-accent: #2f9e62;
-  --m-confirm: #2a7fff;
-  --m-title: #141416;
-  --m-text-area: rgba(12, 12, 14, 0.9);
-  --m-tray: #101012;
-  --m-key: #2c2c30;
-  --m-key-special: #1c1c20;
-  --m-key-edge: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.6);
-  --m-key-focus: inset 0 0 0 2px #fff;
-}
-
-.pb-editor-host.theme-focal *:not(.rounded-full):not(.fm-round) {
-  border-radius: 4px !important;
-}
-
-.pb-editor-host.theme-focal .pb-ed-pill {
-  background: rgba(22, 22, 24, 0.9);
-  border: 1px solid #3a3a40;
-  border-radius: 4px;
-}
-
-.pb-editor-host.theme-focal .pb-ed-pill-btn:hover {
-  background: #2e2e32;
-  border-color: #5a5a62;
-}
-
-.pb-editor-host.theme-focal .pb-ed-pill-accent {
-  background: rgba(62, 199, 181, 0.24);
-  border-color: #3ec7b5;
-  color: #ccf5ee;
-}
-
-/* ---- 3. Glass theme (OpenVG-feasible pure alpha + specular hairlines, no CSS blur, #ff9f0a amber) ---- */
-.pb-editor-host.theme-glass {
-  --m-radius-card: 11px;
-  --m-radius-cell: 10px;
-  --m-radius-plate: 8px;
-  --m-radius-btn: 7px;
-  --m-radius-rail: 10px;
-  --m-radius-thumb: 4px;
-  --m-column: rgba(19, 19, 21, 0.68);
-  --m-column-edge: inset -1px 0 0 rgba(255, 255, 255, 0.344);
-  --m-column-blur: none;
-  --m-rail: rgba(19, 19, 21, 0.604);
-  --m-rail-edge: inset -1px 0 0 rgba(255, 255, 255, 0.344);
-  --m-panel: rgba(20, 20, 22, 0.78);
-  --m-popup: #1e1e20;
-  --m-popup-edge: inset 0 0 0 1px #3e3e42, 0 12px 32px rgba(0, 0, 0, 0.6);
-  --m-cursor: #3a3a3c;
-  --m-cursor-edge: inset 0 0 0 2px rgba(255, 255, 255, 0.95);
-  --m-separator: #323235;
-  --m-check: #ff9f0a;
-  --m-group: transparent;
-  --m-group-edge: none;
-  --m-group-gap: 4px;
-  --m-group-margin: 0px;
-  --m-group-margin-end: 0px;
-  --m-cell: rgba(20, 20, 22, 0.619);
-  --m-cell-edge:
-    inset 0 1px 0 rgba(255, 255, 255, 0.43), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
-  --m-subcell: rgba(26, 26, 28, 0.72);
-  --m-subcell-edge:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
-  --m-chip: rgba(20, 20, 22, 0.619);
-  --m-chip-edge:
-    inset 0 1px 0 rgba(255, 255, 255, 0.43), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
-  --m-track: rgba(20, 20, 22, 0.619);
-  --m-track-edge:
-    inset 0 1px 0 rgba(255, 255, 255, 0.43), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
-  --m-focus: rgba(255, 255, 255, 0.216);
-  --m-focus-edge: inset 0 0 0 2px rgba(255, 255, 255, 0.95);
-  --m-focus-ring: inset 0 0 0 2px rgba(255, 255, 255, 0.95);
-  --m-divider: inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  --m-subdivider: inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  --m-well: rgba(0, 0, 0, 0.34);
-  --m-well-edge: inset 0 1px 0 rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  --m-subpanel: rgba(0, 0, 0, 0.4);
-  --m-subpanel-edge:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(255, 255, 255, 0.14);
-  --m-rail-capsule-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
-  --m-selected: rgba(44, 44, 46, 0.92);
-  --m-chosen: rgba(44, 44, 46, 0.92);
-  --m-chosen-ink: #ff9f0a;
-  --m-mark: #ff9f0a;
-  --m-mark-plate: rgba(44, 44, 46, 0.92);
-  --m-mark-ink: #ff9f0a;
-  --m-edit: #ff9f0a;
-  --m-accent: #ff9f0a;
-  --m-confirm: #2a7fff;
-  --m-title: rgba(0, 0, 0, 0.643);
-  --m-text-area: rgba(19, 19, 21, 0.72);
-  --m-tray: rgba(20, 20, 22, 0.84);
-  --m-key: rgba(255, 255, 255, 0.22);
-  --m-key-special: rgba(255, 255, 255, 0.1);
-  --m-key-edge: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.15);
-  --m-key-focus: inset 0 0 0 2px rgba(255, 255, 255, 0.95);
-}
-
-.pb-editor-host.theme-glass button,
-.pb-editor-host.theme-glass span {
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.68);
-}
-
-.pb-editor-host.theme-glass .pb-ed-pill {
-  background: rgba(20, 20, 22, 0.68);
-  border-radius: 7px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.43),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.155);
-}
-
-.pb-editor-host.theme-glass .pb-ed-pill-btn:hover {
-  background: rgba(255, 255, 255, 0.18);
-}
-
-.pb-editor-host.theme-glass .pb-ed-pill-accent {
-  background: rgba(255, 159, 10, 0.26);
-  color: #ffd38a;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 210, 140, 0.5),
-    inset 0 0 0 1px rgba(255, 159, 10, 0.55);
 }

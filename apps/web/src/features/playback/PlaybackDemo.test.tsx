@@ -2,6 +2,7 @@
 import { flush } from 'solid-js';
 import { render } from '@solidjs/web';
 import { expect, test } from 'vite-plus/test';
+import { THEMES, THEME_ORDER } from '../../design/themes';
 import { PlaybackDemo } from './PlaybackDemo';
 import { PlaybackEngine } from './engine';
 
@@ -164,23 +165,23 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
   };
 
   try {
-    // Press Q on single photo 100-0378 -> opens Custom Settings Editor in Fuji dark theme
+    // Press Q on single photo 100-0378 -> opens Custom Settings Editor in the BLACK theme
     press('q');
     const edHost = host.querySelector('.pb-editor-host');
     expect(edHost).toBeTruthy();
-    expect(edHost?.className).toContain('theme-fuji');
+    expect(edHost?.className).toContain('k-theme-black');
     expect(edHost?.textContent).toContain('DSCF0378');
     // Q is now clean symmetric toggle back to Playback (with hold for Look Actions); AF-L owns A|B compare
     expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('Playback / hold');
     expect(host.querySelector('.pb-hint [data-h="afl"] span')?.textContent).toBe('A|B compare');
 
-    // Switch theme to Glass -> editor switches live to theme-glass
+    // Switch theme to Glass -> editor switches live to k-theme-glass
     const glassBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
-      (b) => b.textContent === 'Glass',
+      (b) => b.textContent === 'GLASS',
     );
     glassBtn?.click();
     flush();
-    expect(host.querySelector('.pb-editor-host')?.className).toContain('theme-glass');
+    expect(host.querySelector('.pb-editor-host')?.className).toContain('k-theme-glass');
 
     // AF-L toggles A|B compare inside editor
     press('afl');
@@ -748,4 +749,35 @@ test('THIS FRAME is raised by OK in the burst grid and by OK or Q on a movie', (
   expect(engine.st.frame.from).toBe('stack');
   engine.press('up');
   expect(engine.st.view).toBe('stack');
+});
+
+test('the screen carries the kit theme of the Display switch, BLACK first', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <PlaybackDemo />, host);
+  flush();
+  await settled();
+  try {
+    const screen = () => host.querySelector<HTMLElement>('.pb-screen');
+    expect(screen()?.className).toContain('k-theme-black');
+    expect(screen()?.className).toContain('k-square');
+    expect(screen()?.getAttribute('style')).toContain('--k-ink:');
+
+    const labels = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts .seg button')]
+      .map((b) => b.textContent)
+      .filter((t) => THEME_ORDER.some((id) => THEMES[id].name === t));
+    expect(labels).toEqual(THEME_ORDER.map((id) => THEMES[id].name));
+
+    const glass = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
+      (b) => b.textContent === 'GLASS',
+    );
+    glass?.click();
+    flush();
+    expect(screen()?.className).toContain('k-theme-glass');
+    expect(screen()?.className).not.toContain('k-square');
+    expect(screen()?.getAttribute('style')).toContain('--k-blur: blur(22px)');
+  } finally {
+    dispose();
+    host.remove();
+  }
 });
