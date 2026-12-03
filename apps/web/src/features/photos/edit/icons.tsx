@@ -60,7 +60,7 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
       </Show>
       <Show when={props.id === 'luma'}>
         <path d="M7 24v-4M12 24v-9M17 24v-13M22 24v-7M27 24v-3" {...stroke()} />
-        <path d="M5 28h24" {...stroke()} stroke-opacity="0.5" />
+        <path d="M5 28h24" {...stroke()} />
       </Show>
       {/* LIGHT: the sun, half lit, eight even rays clear of its disc. */}
       <Show when={props.id === 'light'}>
