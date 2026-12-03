@@ -163,8 +163,8 @@ pub(super) fn assemble(
         if ticks == 0 {
             return Err("RAW readback requires positive virtual transfer ticks".into());
         }
-        node_named(&mut nodes, "image-input", &selection.body.id)?["model"]["options"]
-            ["readback_ticks"] = json!(ticks);
+        node_named(&mut nodes, "image-input", &selection.body.id)?["model"]["options"]["readback_ticks"] =
+            json!(ticks);
     }
     if let Some(profile) =
         preset.and_then(|preset| preset.factory_options.audio_input_profile.as_ref())
