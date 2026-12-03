@@ -327,6 +327,23 @@ Where the two differ:
 - **Controls:** the camera back under the screen is this document's, the
   body's real rear controls; tapping a key in a legend presses it, as in 1079.
 
+### Playback's screens as components
+
+1079's playback engine builds each screen as HTML and swaps the screen's
+view with its own slide and fade transitions, swipe ghosts and touch
+handling, which find rows and the shade outside a popup by data attributes.
+The engine keeps all of that. Each screen in turn becomes a component in
+`features/playback/views/`: the engine builds the screen's model, plain
+data, and mounts the component into the view it would have filled with
+HTML, unmounting it when the view leaves. A converted screen keeps the
+markup's classes, styles and data attributes, and draws pixel for pixel as
+before, checked by comparing screenshots of the same keys before and after.
+Popups first, then the pictures (single photo, library, stack, zoom), whose
+markup the popups still take from the engine as the screen behind them.
+Once every screen is a component, the screens move onto the kit's pieces and
+1079's styles into the theme tables, a look change reviewed screen by
+screen; MENU/OK's THIS FRAME replaces the actions popup at that step.
+
 ## Order of work
 
 1. Each theme as one table, and the typeface.
