@@ -1649,6 +1649,7 @@ fn nodes(
                     "frame_period": readout_frames,
                 })),
                 "sensor_frame": reset.sensor_frame.as_ref().map(|frame| &frame.profile),
+                "tile_phase": reset.sensor_frame.as_ref().map(|frame| frame.tile_phase),
                 "sensor_image": inputs.sensor_image.map(|image| json!({
                     "width": image.width, "height": image.height,
                     "rgb": image.rgb.iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
@@ -2567,6 +2568,7 @@ mod tests {
         reset.sensor_frame = Some(SensorFrame {
             profile: fujimod_emulator_xpp::imaging::SENSOR_PROFILE.into(),
             basis: "test".into(),
+            tile_phase: (2, 0),
         });
         let short = SensorImage {
             width: 2,
@@ -2801,6 +2803,7 @@ mod tests {
         reset.sensor_frame = Some(SensorFrame {
             basis: "test".into(),
             profile: "declared".into(),
+            tile_phase: (3, 1),
         });
         let (starts, assets) = (starts(), assets());
         let inputs = Inputs {
@@ -2820,6 +2823,7 @@ mod tests {
         .unwrap();
         let imaging = nodes.iter().find(|node| node["name"] == "imaging").unwrap();
         assert_eq!(imaging["model"]["sensor_frame"], "declared");
+        assert_eq!(imaging["model"]["tile_phase"], json!([3, 1]));
         let mut maps = maps.clone();
         maps.imaging_control.as_mut().unwrap().readout = None;
         assert_eq!(

@@ -379,6 +379,10 @@ pub enum Model {
         /// Profile of the declared sensor frame the readout writes.
         #[serde(default)]
         sensor_frame: Option<String>,
+        /// X-Trans site (line, sample) the sensor frame has at the readout
+        /// buffer origin; required with a sensor frame.
+        #[serde(default)]
+        tile_phase: Option<(u8, u8)>,
         /// Caller-owned host RGB image the sensor frame writes instead of
         /// the virtual scene.
         #[serde(default)]
@@ -1458,6 +1462,7 @@ pub fn build(
                 hole,
                 readout,
                 sensor_frame,
+                tile_phase,
                 sensor_image,
                 write_log,
                 integration,
@@ -1486,7 +1491,9 @@ pub fn build(
                             control = control.with_readout(r)?;
                         }
                         if let Some(profile) = sensor_frame {
-                            control = control.with_sensor_frame(&profile)?;
+                            let tile_phase =
+                                tile_phase.ok_or("A sensor frame needs its X-Trans tile phase")?;
+                            control = control.with_sensor_frame(&profile, tile_phase)?;
                             if let Some(port) = &readout_port {
                                 control = control.with_readout_port(port.clone());
                             }

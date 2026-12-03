@@ -1342,6 +1342,8 @@ pub struct SensorFrame {
     pub basis: String,
     /// Profile of the declared sensor response.
     pub profile: String,
+    /// X-Trans site (line, sample) the read-out writes at its buffer origin.
+    pub tile_phase: (u8, u8),
 }
 
 /// Declared still development: the register blocks that develop the
