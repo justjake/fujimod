@@ -16,4 +16,3 @@ pub mod spi;
 pub mod spi_registers;
 pub mod tmd2772;
 pub mod usb_endpoint;
-pub mod word_registers;

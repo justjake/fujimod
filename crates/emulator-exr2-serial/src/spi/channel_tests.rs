@@ -108,7 +108,7 @@ fn channels_sit_on_the_four_stride_0x40_bases() {
 }
 
 fn word_channel() -> SerialChannel {
-    use fujimod_emulator_parts_io::word_registers::{WordRegisterOptions, WordRegisters};
+    use fujimod_emulator_parts_word_registers::{WordRegisterOptions, WordRegisters};
     let mut device = channel();
     device.wiring.endpoint = Box::new(
         WordRegisters::new(WordRegisterOptions {

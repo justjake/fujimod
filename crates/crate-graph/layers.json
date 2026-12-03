@@ -38,6 +38,7 @@
       "fujimod-emulator-parts-wifi",
       "fujimod-emulator-parts-lens",
       "fujimod-emulator-parts-sensor",
+      "fujimod-emulator-parts-word-registers",
       "fujimod-emulator-sensor-input",
       "fujimod-emulator-xp4-display",
       "fujimod-emulator-xp4-io",

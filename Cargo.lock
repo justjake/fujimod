@@ -2854,6 +2854,7 @@ dependencies = [
  "fujimod-emulator-exr2-resources",
  "fujimod-emulator-parts-io",
  "fujimod-emulator-parts-lens",
+ "fujimod-emulator-parts-word-registers",
  "fujimod-workspace-hack",
  "serde",
  "serde_json",
@@ -3197,6 +3198,17 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "smoltcp",
+]
+
+[[package]]
+name = "fujimod-emulator-parts-word-registers"
+version = "0.1.0"
+dependencies = [
+ "fujimod-emulator-devices",
+ "fujimod-emulator-parts-io",
+ "fujimod-workspace-hack",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
