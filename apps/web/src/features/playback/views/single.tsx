@@ -204,6 +204,7 @@ function MovieBar(props: { m: SingleMovieBar }) {
           }}
         />
         <div
+          class="k-round"
           style={{
             position: 'absolute',
             left: `calc(${props.m.pct}% - 8px)`,
@@ -412,7 +413,7 @@ function PhotoBody(props: { b: SinglePhotoBody }) {
       <Show when={b().button}>
         {(btn) => (
           <div
-            class="abs mbtn"
+            class="abs mbtn k-round"
             style={{
               left: '315px',
               top: '195px',
@@ -614,7 +615,6 @@ function InfoBody(props: { b: SingleInfoBody }) {
           left: '20px',
           top: `${b().secTop}px`,
           width: '680px',
-          'border-top': '1px solid #2c2c2c',
           'padding-top': '8px',
         }}
       >
@@ -687,7 +687,7 @@ function InfoBody(props: { b: SingleInfoBody }) {
                   display: 'flex',
                   'justify-content': 'space-between',
                   'font-size': '17.5px',
-                  'border-bottom': '1px solid #262626',
+                  'border-bottom': '1px solid var(--k-track)',
                   'padding-bottom': '3px',
                 }}
               >

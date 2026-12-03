@@ -186,6 +186,7 @@ export interface LibModel {
 function Dot(props: { color: string }) {
   return (
     <span
+      class="k-round"
       style={`display:inline-block;width:9px;height:9px;border-radius:50%;background:${props.color};box-shadow:0 1px 2px rgba(0,0,0,.65),inset 0 0 0 1px rgba(255,255,255,.22)`}
     />
   );
@@ -229,7 +230,7 @@ function Cell(props: { cell: LibCell }) {
             <Show when={o.dot}>{(color) => <Dot color={color()} />}</Show>
             <Show when={o.marks}>{(m) => <Html html={m()} />}</Show>
             <Show when={o.open}>
-              <div class="open" />
+              <div class="open k-round" />
             </Show>
           </div>
         )}

@@ -69,7 +69,7 @@ export interface ActionsModel {
 function Pick(props: { size?: number; check: string }) {
   return (
     <span
-      class="pick"
+      class="pick k-round"
       style={props.size ? { width: `${props.size}px`, height: `${props.size}px` } : undefined}
       innerHTML={props.check}
     />
@@ -79,7 +79,7 @@ function Pick(props: { size?: number; check: string }) {
 function Rej(props: { size?: number; x: string }) {
   return (
     <span
-      class="rej"
+      class="rej k-round"
       style={props.size ? { width: `${props.size}px`, height: `${props.size}px` } : undefined}
       innerHTML={props.x}
     />
@@ -91,7 +91,7 @@ function Drawer(props: { d: ActionsDrawer }) {
   return (
     <>
       <Html html={d().behind} />
-      <div class="abs shade" data-t="out" style={{ inset: 0, background: 'rgba(0,0,0,.42)' }} />
+      <div class="abs shade" data-t="out" style={{ inset: 0 }} />
       <Show when={d().fno}>
         <div class="abs ov" style={{ left: '20px', top: '14px', 'font-size': '22px' }}>
           {d().fno}
@@ -103,9 +103,6 @@ function Drawer(props: { d: ActionsDrawer }) {
           left: '16px',
           bottom: `${d().aboveBar ? 54 : 18}px`,
           width: '248px',
-          background: d().opaque ? '#181818' : 'rgba(18,18,18,.88)',
-          border: '1px solid #3a3a3a',
-          'border-radius': '6px',
           padding: '12px 14px',
           'box-sizing': 'border-box',
           display: 'flex',
@@ -141,8 +138,6 @@ function Drawer(props: { d: ActionsDrawer }) {
           top: 0,
           width: '440px',
           height: '480px',
-          background: d().opaque ? '#1b1b1b' : 'rgba(27,27,27,.95)',
-          'border-left': '1px solid #2c2c2c',
         }}
       >
         <Title right={<Pg a={d().cur + 1} b={d().count} />}>
@@ -169,7 +164,6 @@ function Page(props: { p: ActionsPage }) {
           top: '48px',
           width: '260px',
           height: '432px',
-          'border-right': '1px solid #2c2c2c',
           padding: '18px 18px 0 20px',
           'box-sizing': 'border-box',
           display: 'flex',

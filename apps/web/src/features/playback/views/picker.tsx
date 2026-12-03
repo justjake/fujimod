@@ -29,7 +29,7 @@ function PickerDrawer(props: { d: NonNullable<PickerModel['drawer']> }) {
   const d = () => props.d;
   return (
     <>
-      <div class="abs shade" data-t="out" style={{ inset: 0, background: 'rgba(0,0,0,.42)' }} />
+      <div class="abs shade" data-t="out" style={{ inset: 0 }} />
       <div
         class="abs panel side popup"
         style={{
@@ -37,8 +37,6 @@ function PickerDrawer(props: { d: NonNullable<PickerModel['drawer']> }) {
           top: 0,
           width: '360px',
           height: '480px',
-          background: 'rgba(27,27,27,.97)',
-          'border-left': '1px solid #2c2c2c',
         }}
       >
         <Title right={<Pg a={d().cur + 1} b={d().rows.length} />}>{d().title}</Title>
@@ -62,14 +60,13 @@ function PickerDrawer(props: { d: NonNullable<PickerModel['drawer']> }) {
             bottom: 0,
             width: '360px',
             height: '44px',
-            background: '#111',
             display: 'flex',
             'align-items': 'center',
             gap: '18px',
             padding: '0 18px',
             'box-sizing': 'border-box',
             'font-size': '17px',
-            color: '#ccc',
+            color: 'var(--k-ink-muted)',
           }}
         >
           <KeyAction cap="OK">SET</KeyAction>

@@ -693,7 +693,7 @@ export class PlaybackEngine {
 
   reset(): void {
     this.stopMovie();
-    this.OPT.theme = 'fuji';
+    this.OPT.theme = 'black';
     this.OPT.layout = 'tabs';
     this.OPT.railHide = false;
     this.OPT.hudStyle = 'soft';
@@ -856,8 +856,10 @@ export class PlaybackEngine {
 
   private marksHtml(p: Photo): string {
     const pop = p === this.badgePopPhoto ? ' bpop' : '';
-    if (p.rejected) return `<span class="rej${pop}" aria-label="Reject">${ICONS.x()}</span>`;
-    if (p.picked) return `<span class="pick${pop}" aria-label="Picked">${ICONS.check()}</span>`;
+    if (p.rejected)
+      return `<span class="rej k-round${pop}" aria-label="Reject">${ICONS.x()}</span>`;
+    if (p.picked)
+      return `<span class="pick k-round${pop}" aria-label="Picked">${ICONS.check()}</span>`;
     return '';
   }
 
@@ -935,14 +937,14 @@ export class PlaybackEngine {
     const inner = fr
       .map(
         (f, j) =>
-          `<div data-j="${j}" class="rth${j === i ? ' cur' : ''}" style="left:${xs[j]}px;width:${W}px;height:${H}px">${sceneHtml(f, 'inset:0')}${f.picked ? '<div style="position:absolute;right:2px;top:2px;width:7px;height:7px;border-radius:50%;background:#26ba7b;box-shadow:0 0 0 1px rgba(0,0,0,.65)"></div>' : ''}${f.rejected ? '<div style="position:absolute;right:2px;top:2px;width:7px;height:7px;border-radius:50%;background:#e0444e;box-shadow:0 0 0 1px rgba(0,0,0,.65)"></div>' : ''}${f === key ? `<div style="position:absolute;left:2px;top:1px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.85))">${ICONS.key(11)}</div>` : ''}</div>`,
+          `<div data-j="${j}" class="rth${j === i ? ' cur' : ''}" style="left:${xs[j]}px;width:${W}px;height:${H}px">${sceneHtml(f, 'inset:0')}${f.picked ? '<div class="k-round" style="position:absolute;right:2px;top:2px;width:7px;height:7px;border-radius:50%;background:#26ba7b;box-shadow:0 0 0 1px rgba(0,0,0,.65)"></div>' : ''}${f.rejected ? '<div class="k-round" style="position:absolute;right:2px;top:2px;width:7px;height:7px;border-radius:50%;background:#e0444e;box-shadow:0 0 0 1px rgba(0,0,0,.65)"></div>' : ''}${f === key ? `<div style="position:absolute;left:2px;top:1px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.85))">${ICONS.key(11)}</div>` : ''}</div>`,
       )
       .join('');
     return `<div class="abs strip rollbox" style="left:0;top:${top}px;width:720px;height:${H + 16}px">${this.rollStrip('group', this.st.inGroup, xs, i, 360 - W / 2, inner)}</div>`;
   }
 
   private canvasBg(): string {
-    return '<div class="abs bgcanvas" style="inset:0;background:#1b1b1b"></div>';
+    return '<div class="abs bgcanvas" style="inset:0"></div>';
   }
 
   private scrollFor(y: number, h: number, scroll: number, view: number): number {
@@ -3450,7 +3452,14 @@ export class PlaybackEngine {
     const f = this.st.frame;
     const p = this.st.photo;
     if (!p) {
-      return { view: 'frame', behind: this.canvasBg(), title: 'THIS FRAME', tools: [], focus: 0 };
+      return {
+        view: 'frame',
+        theme: this.OPT.theme,
+        behind: this.canvasBg(),
+        title: 'THIS FRAME',
+        tools: [],
+        focus: 0,
+      };
     }
     const tools = this.frameTools(p);
     f.focus = Math.max(0, Math.min(f.focus, tools.length - 1));
@@ -3458,6 +3467,7 @@ export class PlaybackEngine {
       f.from === 'lib' ? this.libBg() : f.from === 'stack' ? this.stackBg() : this.singleBg(p);
     return {
       view: 'frame',
+      theme: this.OPT.theme,
       behind,
       title: p.type === 'movie' ? 'THIS CLIP' : 'THIS FRAME',
       tools,

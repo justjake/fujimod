@@ -111,12 +111,12 @@ export function StackView(props: { model: StackModel }) {
                         </div>
                       </Show>
                       <div style={{ position: 'absolute', right: '6px', top: '6px' }}>
-                        <Show when={f.mark !== 'none'} fallback={<div class="open" />}>
+                        <Show when={f.mark !== 'none'} fallback={<div class="open k-round" />}>
                           <Show
                             when={f.mark === 'reject'}
-                            fallback={<span class="pick" innerHTML={ICONS.check()} />}
+                            fallback={<span class="pick k-round" innerHTML={ICONS.check()} />}
                           >
-                            <span class="rej" innerHTML={ICONS.x()} />
+                            <span class="rej k-round" innerHTML={ICONS.x()} />
                           </Show>
                         </Show>
                       </div>

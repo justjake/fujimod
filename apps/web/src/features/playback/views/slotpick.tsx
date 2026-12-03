@@ -32,7 +32,7 @@ function SlotPanel(props: { m: NonNullable<SlotPickModel['panel']> }) {
   const m = () => props.m;
   return (
     <>
-      <div class="abs shade" data-t="out" style={{ inset: 0, background: 'rgba(0,0,0,.45)' }} />
+      <div class="abs shade" data-t="out" style={{ inset: 0 }} />
       <div
         class="abs panel side popup"
         style={{
@@ -40,8 +40,6 @@ function SlotPanel(props: { m: NonNullable<SlotPickModel['panel']> }) {
           top: 0,
           width: '440px',
           height: '480px',
-          background: 'rgba(27,27,27,.97)',
-          'border-left': '1px solid #2c2c2c',
         }}
       >
         <Title right={<Pg a={m().cur + 1} b={m().rows.length} />}>
@@ -58,14 +56,13 @@ function SlotPanel(props: { m: NonNullable<SlotPickModel['panel']> }) {
             bottom: 0,
             width: '440px',
             height: '44px',
-            background: '#111',
             display: 'flex',
             'align-items': 'center',
             gap: '18px',
             padding: '0 18px',
             'box-sizing': 'border-box',
             'font-size': '17px',
-            color: '#ccc',
+            color: 'var(--k-ink-muted)',
           }}
         >
           <KeyAction cap="OK">SAVE TO SLOT</KeyAction>

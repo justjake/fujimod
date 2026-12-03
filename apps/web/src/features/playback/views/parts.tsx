@@ -230,7 +230,7 @@ export function QScope(props: { active: 'frame' | 'group'; hasSwitch: boolean; l
 
 /** The plain backdrop a screen is drawn on. */
 export function Canvas() {
-  return <div class="abs bgcanvas" style={{ inset: 0, background: '#1b1b1b' }} />;
+  return <div class="abs bgcanvas" style={{ inset: 0 }} />;
 }
 
 /** The key legend along the foot of a screen: each key and what it does. */
