@@ -1,10 +1,7 @@
 import {
   BASES,
   BASE_RECIPE,
-  CLARITY_STEPS,
-  LEVELS,
   NEUTRAL_RECIPE,
-  NR_LEVELS,
   RECIPE_SETTINGS,
   SPLIT,
   activeFilmEntry,
@@ -27,13 +24,12 @@ import {
   type EditVersion,
   type FilmEntry,
   type RawFrame,
-  type RecipeValues,
   type SavedRecipe,
   type UnifiedState,
 } from './editor/model';
 import type { CameraKey } from '../../design/screen';
 import { FULL_CROP, isFree } from './editor/crop';
-import { fno } from './sample-card';
+import { RECIPE_PRESETS, fno, type RecipePreset } from './sample-card';
 import {
   CUSTOM_SLOTS,
   type CustomSlot,
@@ -44,131 +40,6 @@ import {
   type Photo,
   type PhotoEditVersion,
 } from './types';
-
-const lv = (n: number) => LEVELS.indexOf(n);
-const cl = (n: number) => CLARITY_STEPS.indexOf(n);
-const nr = (n: number | string) => NR_LEVELS.indexOf(n);
-
-interface RecipePreset {
-  filmId: string;
-  author: string;
-  recipe: RecipeValues;
-}
-
-const RECIPE_PRESETS: Record<string, RecipePreset> = {
-  'Kodachrome 64': {
-    filmId: 'classic-chrome',
-    author: 'FujiXWeekly',
-    recipe: {
-      ...BASE_RECIPE,
-      dr: 2,
-      highlight: lv(-1),
-      shadow: lv(1),
-      color: lv(1),
-      chrome: 2,
-      sharp: lv(1),
-      clarity: cl(1),
-      nr: nr(-2),
-      grain: 1,
-      shiftR: 2,
-      shiftB: -4,
-    },
-  },
-  'Velvia Sunset': {
-    filmId: 'velvia',
-    author: 'Fujimod',
-    recipe: {
-      ...NEUTRAL_RECIPE,
-      dr: 2,
-      highlight: lv(0),
-      shadow: lv(1),
-      color: lv(2),
-      chrome: 2,
-      fxblue: 1,
-      sharp: lv(1),
-      shiftR: 3,
-      shiftB: -2,
-    },
-  },
-  'Portra 400': {
-    filmId: 'pro-neg-std',
-    author: 'FujiXWeekly',
-    recipe: {
-      ...NEUTRAL_RECIPE,
-      dr: 3,
-      highlight: lv(-2),
-      shadow: lv(-1),
-      color: lv(1),
-      chrome: 1,
-      sharp: lv(-1),
-      grain: 1,
-      halation: 1,
-      shiftR: 2,
-      shiftB: -4,
-    },
-  },
-  'Nostalgic Neg.': {
-    filmId: 'leica-x',
-    author: 'Fujimod',
-    recipe: {
-      ...BASE_RECIPE,
-      dr: 2,
-      highlight: lv(-1),
-      shadow: lv(1),
-      color: lv(1),
-      chrome: 1,
-      grain: 1,
-      shiftR: 3,
-      shiftB: -3,
-    },
-  },
-  'Night Neutral': {
-    filmId: 'pro-neg-hi',
-    author: 'Fujimod',
-    recipe: {
-      ...NEUTRAL_RECIPE,
-      dr: 2,
-      highlight: lv(-1),
-      shadow: lv(-1),
-      color: lv(0),
-      nr: nr(-1),
-      halation: 1,
-      shiftR: 0,
-      shiftB: 1,
-    },
-  },
-  'Tri-X 400': {
-    filmId: 'acros',
-    author: 'FujiXWeekly',
-    recipe: {
-      ...NEUTRAL_RECIPE,
-      dr: 2,
-      highlight: lv(1),
-      shadow: lv(2),
-      sharp: lv(1),
-      clarity: cl(2),
-      grain: 2,
-      grainSize: 1,
-      shiftR: 0,
-      shiftB: 0,
-    },
-  },
-  'PROVIA/STANDARD': {
-    filmId: 'provia',
-    author: 'FUJIFILM',
-    recipe: { ...NEUTRAL_RECIPE },
-  },
-  'Velvia/VIVID': {
-    filmId: 'velvia',
-    author: 'FUJIFILM',
-    recipe: { ...NEUTRAL_RECIPE },
-  },
-  ACROS: {
-    filmId: 'acros',
-    author: 'FUJIFILM',
-    recipe: { ...NEUTRAL_RECIPE, grain: 1 },
-  },
-};
 
 function filmIdFromSim(sim: FilmSim): string {
   switch (sim) {
