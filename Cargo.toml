@@ -90,6 +90,7 @@ members = [
   "crates/emulator-parts-wifi",
   "crates/emulator-parts-controls",
   "crates/emulator-parts-sensor",
+  "crates/emulator-parts-word-registers",
   "crates/emulator-parts-lens",
   "crates/emulator-storage",
   "crates/emulator-preparation",
@@ -222,6 +223,7 @@ fujimod-emulator-parts-io = { path = "crates/emulator-parts-io", version = "0.1.
 fujimod-emulator-parts-wifi = { path = "crates/emulator-parts-wifi", version = "0.1.0" }
 fujimod-emulator-parts-controls = { path = "crates/emulator-parts-controls", version = "0.1.0" }
 fujimod-emulator-parts-sensor = { path = "crates/emulator-parts-sensor", version = "0.1.0" }
+fujimod-emulator-parts-word-registers = { path = "crates/emulator-parts-word-registers", version = "0.1.0" }
 fujimod-emulator-parts-lens = { path = "crates/emulator-parts-lens", version = "0.1.0" }
 fujimod-emulator-storage = { path = "crates/emulator-storage", version = "0.1.0" }
 fujimod-emulator-preparation = { path = "crates/emulator-preparation", version = "0.1.0" }

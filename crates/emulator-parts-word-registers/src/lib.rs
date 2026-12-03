@@ -10,8 +10,8 @@
 //! the part performs but this model does not: ready bits always read as set
 //! (a lock or completion flag), and command bits read back clear once written
 //! (the operation they start has finished).
-use crate::spi::{Endpoint, Shift};
 use fujimod_emulator_devices::Cx;
+use fujimod_emulator_parts_io::spi::{Endpoint, Shift};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
