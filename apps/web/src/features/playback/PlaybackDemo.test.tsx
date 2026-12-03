@@ -126,7 +126,7 @@ test('PlaybackDemo mounts, drives controls, updates fixed hint slots, and dispos
     expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
 
     // Open library with rear dial left button
-    const rlButton = host.querySelector<HTMLButtonElement>('button[data-k="rl"]');
+    const rlButton = host.querySelector<HTMLButtonElement>('.camera-back button[data-key="rl"]');
     expect(rlButton).toBeTruthy();
     rlButton?.click();
     flush();
@@ -156,7 +156,10 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
   flush();
   await settled();
   const press = (k: string) => {
-    host.querySelector<HTMLButtonElement>(`.pb-controls button[data-k="${k}"]`)?.click();
+    // AF-L has no key on the back; the legend reaches it
+    const sel =
+      k === 'afl' ? '.pb-hint button[data-h="afl"]' : `.camera-back button[data-key="${k}"]`;
+    host.querySelector<HTMLButtonElement>(sel)?.click();
     flush();
   };
 
@@ -573,8 +576,8 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('0/9');
     expect(host.querySelector('.pb-tour-bar')).toBeTruthy();
     // Opening on single photo 100-0378: step 1 highlights ▶ to reach the otter burst
-    expect(host.querySelectorAll('.pb-controls button.tour-target').length).toBe(1);
-    expect(host.querySelector('.pb-controls button[data-k="right"]')?.className).toContain(
+    expect(host.querySelectorAll('.camera-back .tour-target').length).toBe(1);
+    expect(host.querySelector('.camera-back button[data-key="right"]')?.className).toContain(
       'tour-target',
     );
 
@@ -582,7 +585,7 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     const lrHint = host.querySelector<HTMLButtonElement>('.pb-hint button[data-h="lr"]');
     lrHint?.click();
     flush();
-    expect(host.querySelector('.pb-controls button[data-k="up"]')?.className).toContain(
+    expect(host.querySelector('.camera-back button[data-key="up"]')?.className).toContain(
       'tour-target',
     );
 
@@ -592,11 +595,11 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     udHint?.click();
     flush();
     expect(host.querySelector('.pb-screen .strip')?.textContent).toContain('AF-L COMPARE');
-    expect(host.querySelector('.pb-controls button[data-k="up"]')?.className).toContain(
+    expect(host.querySelector('.camera-back button[data-key="up"]')?.className).toContain(
       'is-pulsed',
     );
     expect(host.querySelector('.pb-tour-prompt')?.textContent).toContain('Strip open');
-    expect(host.querySelector('.pb-controls button[data-k="right"]')?.className).toContain(
+    expect(host.querySelector('.camera-back button[data-key="right"]')?.className).toContain(
       'tour-target',
     );
     expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('1/9');
@@ -610,7 +613,7 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Side-by-side compare');
 
     // First soft-reject shows one-time contextual toast
-    const eraseBtn = host.querySelector<HTMLButtonElement>('.pb-controls button[data-k="erase"]');
+    const eraseBtn = host.querySelector<HTMLButtonElement>('.camera-back button[data-key="erase"]');
     eraseBtn?.click();
     flush();
     expect(host.querySelector('.pb-screen .toast')?.textContent).toContain('SOFT-REJECTED');
@@ -638,7 +641,7 @@ test('Guided tour moves on to the next unfinished step after leaving a finished 
   flush();
   await settled();
   const press = (k: string) => {
-    host.querySelector<HTMLButtonElement>(`.pb-controls button[data-k="${k}"]`)?.click();
+    host.querySelector<HTMLButtonElement>(`.camera-back button[data-key="${k}"]`)?.click();
     flush();
   };
   const title = () => host.querySelector('.pb-tour-title')?.textContent;
@@ -653,13 +656,12 @@ test('Guided tour moves on to the next unfinished step after leaving a finished 
     press('down');
     // Closing the strip leaves step 1, so the bar shows step 2 and its target
     expect(title()).toBe('Side-by-side compare');
-    expect(host.querySelector('.pb-controls button[data-k="afl"]')?.className).toContain(
-      'tour-target',
-    );
+    // AF-L has no key on the back; the legend and keyboard reach it
+    expect(host.querySelector('.camera-back .tour-target')).toBeNull();
     // Entering the Library out of order shows that step, not the stale step 2 prompt
     press('rl');
     expect(title()).toBe('Library & Calendar');
-    expect(host.querySelector('.pb-controls button[data-k="up"]')?.className).not.toContain(
+    expect(host.querySelector('.camera-back button[data-key="up"]')?.className).not.toContain(
       'tour-target',
     );
   } finally {
