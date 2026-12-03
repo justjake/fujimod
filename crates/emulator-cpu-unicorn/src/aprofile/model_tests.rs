@@ -306,6 +306,91 @@ fn modeled_eret_cannot_execute_the_following_el0_instruction() {
 }
 
 #[test]
+fn exact_irq_entry_waits_for_budget_after_the_last_unmasking_instruction() {
+    for modeled in [false, true] {
+        // DAIFClr #2; MSR DAIF,x0; ERET to unmasked EL1h; NOP stays masked.
+        for instruction in [0xd50342ffu32, 0xd51b4220, 0xd69f03e0, 0xd503201f] {
+            for asserted in [false, true] {
+                let cpu = cpu();
+                cpu.write_register(Register::Pstate, &0x3c5u64.to_le_bytes())
+                    .unwrap();
+                if modeled {
+                    cpu.configure_aarch64_model(Config::reference()).unwrap();
+                }
+                code(&cpu, &[instruction, 0x91000529]); // ADD x9,x9,#1.
+                cpu.write_memory(0x1100, &0x91000529u32.to_le_bytes())
+                    .unwrap();
+                cpu.write_memory(0x2280, &0x9100054au32.to_le_bytes())
+                    .unwrap(); // IRQ handler: ADD x10,x10,#1.
+                for (register, initial) in [
+                    (Register::Pc, 0x1000u64),
+                    (Register::X(0), 0x340),
+                    (system(0xc600), 0x2000), // VBAR_EL1.
+                    (system(0xc200), 0x345),  // SPSR_EL1.
+                    (system(0xc201), 0x1100), // ELR_EL1.
+                ] {
+                    cpu.write_register(register, &initial.to_le_bytes())
+                        .unwrap();
+                }
+                cpu.set_interrupt(Interrupt::Irq, asserted).unwrap();
+                let context =
+                    format!("modeled={modeled} instruction={instruction:#x} irq={asserted}");
+                let step = |begin, budget| {
+                    cpu.run(Run {
+                        begin,
+                        until: None,
+                        instructions: Some(budget),
+                        watchdog_us: 0,
+                    })
+                    .unwrap();
+                };
+                step(0x1000, 0);
+                assert_eq!(value(&cpu, Register::Pc), 0x1000, "{context}");
+                assert_eq!(value(&cpu, Register::Pstate), 0x3c5, "{context}");
+                step(0x1000, 1);
+                let next = if instruction == 0xd69f03e0 {
+                    0x1100
+                } else {
+                    0x1004
+                };
+                let pstate = if instruction == 0xd503201f {
+                    0x3c5
+                } else {
+                    0x345
+                };
+                assert_eq!(cpu.instruction_progress(), Some(1), "{context}");
+                assert_eq!(value(&cpu, Register::Pc), next, "{context}");
+                assert_eq!(value(&cpu, Register::Pstate), pstate, "{context}");
+                assert_eq!(value(&cpu, system(0xc201)), 0x1100, "{context}");
+                assert_eq!(value(&cpu, system(0xc200)), 0x345, "{context}");
+                assert_eq!(value(&cpu, Register::X(9)), 0, "{context}");
+                assert_eq!(value(&cpu, Register::X(10)), 0, "{context}");
+                // A zero budget must not deliver a pending, unmasked IRQ.
+                step(next, 0);
+                assert_eq!(cpu.instruction_progress(), Some(0), "{context}");
+                assert_eq!(value(&cpu, Register::Pc), next, "{context}");
+                assert_eq!(value(&cpu, Register::Pstate), pstate, "{context}");
+                step(next, 1);
+                if asserted && pstate & 0x80 == 0 {
+                    // Entry itself is uncounted and returns control to the owner.
+                    assert_eq!(cpu.instruction_progress(), Some(0), "{context}");
+                    assert_eq!(value(&cpu, Register::Pc), 0x2280, "{context}");
+                    assert_eq!(value(&cpu, system(0xc201)), next, "{context}");
+                    assert_eq!(value(&cpu, system(0xc200)), 0x345, "{context}");
+                    step(0x2280, 1);
+                    assert_eq!(value(&cpu, Register::X(10)), 1, "{context}");
+                    assert_eq!(value(&cpu, Register::X(9)), 0, "{context}");
+                } else {
+                    assert_eq!(value(&cpu, Register::X(9)), 1, "{context}");
+                    assert_eq!(value(&cpu, Register::X(10)), 0, "{context}");
+                }
+                assert_eq!(cpu.instruction_progress(), Some(1), "{context}");
+            }
+        }
+    }
+}
+
+#[test]
 fn modeled_sctlr_writes_change_native_address_translation() {
     let cpu = cpu();
     cpu.configure_aarch64_model(Config::reference()).unwrap();
