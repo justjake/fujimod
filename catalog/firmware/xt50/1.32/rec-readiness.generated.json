@@ -1,0 +1,38 @@
+{
+  "$schema": "https://fujimod.com/schemas/rec-readiness.generated.schema.json",
+  "schema": 1,
+  "id": "xt50-132-rec-readiness",
+  "firmware_id": "xt50-132",
+  "firmware_sha256": "2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212",
+  "ui_mode": {
+    "address": 42833576,
+    "bytes": 4
+  },
+  "pending_mode": {
+    "address": 42833588,
+    "bytes": 4
+  },
+  "system_mode": {
+    "address": 43700544,
+    "bytes": 4
+  },
+  "menu_active": {
+    "address": 39003824,
+    "bytes": 4
+  },
+  "rec_ui_mode": 3,
+  "rec_system_mode": 3,
+  "settle_milliseconds": 2000,
+  "identity_checks": [
+    {
+      "address": 22560936,
+      "size": 36,
+      "sha256": "a10d520501f6679b3979c786c7808491d5583ff68d3f3ff90651bf49eb8d8645"
+    },
+    {
+      "address": 51704728,
+      "size": 180,
+      "sha256": "4e3b8783cc2fcdaec72a28adb604409af1ccd18f4c3ad945d250cb7502c4c5a3"
+    }
+  ]
+}
