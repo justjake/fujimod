@@ -241,6 +241,23 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     expect(burstEd?.textContent).toContain('V1');
     press('q');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
+
+    // Switch to Promote to gallery mode -> editing a single still immediately stacks [AS SHOT, V1] as EDIT · 2
+    const promoteBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
+      (b) => b.textContent === 'Promote to gallery',
+    );
+    expect(promoteBtn).toBeTruthy();
+    promoteBtn?.click();
+    flush();
+    // Exit burst strip and step left to an unedited single photo (left of otter burst is 100-0378, go left once more)
+    press('back');
+    press('left');
+    press('left');
+    press('q');
+    press('right'); // auto-creates V1
+    press('q'); // exits -> stacks [AS SHOT, V1] into EDIT · 2 with V1 on top!
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('EDIT · 2');
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('V1');
   } finally {
     dispose();
     host.remove();
