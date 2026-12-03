@@ -263,11 +263,14 @@ pub fn validate_engine(
 }
 
 pub(super) struct Engines {
-    #[cfg(all(
-        target_arch = "aarch64",
-        any(
-            all(target_os = "linux", feature = "dynarmic"),
-            all(target_os = "macos", feature = "dynarmic-a64")
+    #[cfg(any(
+        all(target_arch = "x86_64", target_os = "linux", feature = "dynarmic"),
+        all(
+            target_arch = "aarch64",
+            any(
+                all(target_os = "linux", feature = "dynarmic"),
+                all(target_os = "macos", feature = "dynarmic-a64")
+            )
         )
     ))]
     a64_cluster: Option<fujimod_emulator_cpu_dynarmic::a64::Cluster>,
@@ -363,11 +366,14 @@ impl Engines {
             return Err("Hypervisor engine requires macOS ARM64".into());
         }
         Ok(Self {
-            #[cfg(all(
-                target_arch = "aarch64",
-                any(
-                    all(target_os = "linux", feature = "dynarmic"),
-                    all(target_os = "macos", feature = "dynarmic-a64")
+            #[cfg(any(
+                all(target_arch = "x86_64", target_os = "linux", feature = "dynarmic"),
+                all(
+                    target_arch = "aarch64",
+                    any(
+                        all(target_os = "linux", feature = "dynarmic"),
+                        all(target_os = "macos", feature = "dynarmic-a64")
+                    )
                 )
             ))]
             a64_cluster: options.dynarmic_a64.then(|| {
@@ -399,11 +405,14 @@ impl Engines {
         _owns_domain: bool,
     ) -> Result<Box<dyn Cpu>, String> {
         let model = processor.model;
-        #[cfg(all(
-            target_arch = "aarch64",
-            any(
-                all(target_os = "linux", feature = "dynarmic"),
-                all(target_os = "macos", feature = "dynarmic-a64")
+        #[cfg(any(
+            all(target_arch = "x86_64", target_os = "linux", feature = "dynarmic"),
+            all(
+                target_arch = "aarch64",
+                any(
+                    all(target_os = "linux", feature = "dynarmic"),
+                    all(target_os = "macos", feature = "dynarmic-a64")
+                )
             )
         ))]
         if let Some(cluster) = self.a64_cluster.as_ref().filter(|_| model == Model::ArmV8A) {
@@ -632,13 +641,21 @@ pub const fn dynarmic_available() -> bool {
     ))
 }
 
-/// ARM64 Linux builds with Dynarmic include A64 system execution.
+/// Linux builds with Dynarmic include A64 system execution, as do macOS ARM64
+/// builds with dynarmic-a64.
 pub const fn dynarmic_a64_available() -> bool {
-    cfg!(all(
-        target_arch = "aarch64",
-        any(
-            all(target_os = "linux", feature = "dynarmic"),
-            all(target_os = "macos", feature = "dynarmic-a64")
+    cfg!(any(
+        all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            feature = "dynarmic"
+        ),
+        all(
+            target_arch = "aarch64",
+            any(
+                all(target_os = "linux", feature = "dynarmic"),
+                all(target_os = "macos", feature = "dynarmic-a64")
+            )
         )
     ))
 }
