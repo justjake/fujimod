@@ -26,7 +26,10 @@ pub struct Dma {
 impl Dma {
     pub fn new(medium: Medium) -> Self {
         Self {
-            state: State::default(),
+            state: State {
+                enabled: 0xff,
+                ..State::default()
+            },
             medium,
         }
     }
@@ -64,18 +67,17 @@ impl Dma {
         }
     }
     fn copy(&mut self, cx: &mut Cx<'_>, n: usize) -> Result<(), String> {
-        // +0x2c is 3 on channel 0 and 5 elsewhere where a driver programs it (the NOR loader, the
-        // NAND stage's channel 2 fill). The boot-setup stage's own flash read channel never writes
-        // it, so its reset value 0 is accepted on either medium: the X-E5 1.12 stage reads its
-        // serial NOR through channel 0 that way (the identical stage reads serial NAND on the X-M5).
-        let programmed = if n == 0 { 3 } else { 5 };
-        let reset_mode_accepted = true;
+        // +0x2c is 3 or 5 on channel 0 (the NOR loader uses 3; the mask ROM's
+        // `rom_flash_dma_copy` at 0xfff07458 writes 5) and 5 elsewhere where a driver programs it.
+        // The boot-setup stage's own flash read channel never writes it, so its reset value 0 is
+        // accepted on either medium.
         let r = &mut self.state.channels[n];
-        if r[0] != 0
-            || r[12] != 2
-            || r[13] != 0
-            || !(r[11] == programmed || (reset_mode_accepted && r[11] == 0))
-        {
+        let mode_ok = match (n, r[11]) {
+            (0, 0 | 3 | 5) => true,
+            (_, 0 | 5) => true,
+            _ => false,
+        };
+        if r[0] != 0 || r[12] != 2 || r[13] != 0 || !mode_ok {
             return Err(format!(
                 "unsupported DMA channel mode: channel {n} word0 {:#x} mode {:#x} word12 {:#x} word13 {:#x}",
                 r[0], r[11], r[12], r[13]
@@ -226,6 +228,7 @@ impl Device for Dma {
                 let generation = self.state.generation;
                 self.state = State {
                     generation,
+                    enabled: 0xff,
                     ..State::default()
                 };
                 self.irq(cx);

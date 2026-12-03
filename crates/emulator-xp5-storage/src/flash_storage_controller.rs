@@ -35,6 +35,9 @@ pub struct ApertureRead {
     pub opcode: u8,
     pub address_bytes: u8,
     pub dummy_cycles: u8,
+    /// True when the part requires its volatile dummy-cycle register (0x81) to select
+    /// `dummy_cycles` before this opcode is issued; false for power-on single-SPI reads.
+    pub needs_volatile: bool,
 }
 impl Part {
     pub fn from_jedec(jedec: u32) -> Result<Self, String> {
@@ -79,7 +82,11 @@ impl Part {
     /// (address 1) and the 20-cycle setting of its aperture reads are modeled.
     fn volatile_dummy_cycles(self, address: u32, value: u8) -> Result<u8, String> {
         let reads = self.aperture_reads().unwrap_or(&[]);
-        if address == 1 && reads.iter().any(|r| r.dummy_cycles == value) {
+        if address == 1
+            && reads
+                .iter()
+                .any(|r| r.needs_volatile && r.dummy_cycles == value)
+        {
             Ok(value)
         } else {
             Err(format!(
@@ -92,17 +99,26 @@ impl Part {
     pub fn aperture_reads(self) -> Option<&'static [ApertureRead]> {
         match self {
             Self::Quad20bb20 => None,
-            // Octal-I/O and octal-output 4-byte fast reads with 20 dummy cycles.
+            // Power-on 1-1-1 3-byte fast read (0x0b, 8 dummy cycles, used by the mask ROM),
+            // plus octal-I/O and octal-output 4-byte fast reads with 20 dummy cycles.
             Self::MicronMt35xu01g => Some(&[
+                ApertureRead {
+                    opcode: 0x0b,
+                    address_bytes: 3,
+                    dummy_cycles: 8,
+                    needs_volatile: false,
+                },
                 ApertureRead {
                     opcode: 0xfd,
                     address_bytes: 4,
                     dummy_cycles: 20,
+                    needs_volatile: true,
                 },
                 ApertureRead {
                     opcode: 0xcc,
                     address_bytes: 4,
                     dummy_cycles: 20,
+                    needs_volatile: true,
                 },
             ]),
         }
@@ -161,23 +177,22 @@ impl Controller {
         };
         let opcode = self.state.regs[0x44 / 4] as u8;
         let dummy = self.state.regs[0x74 / 4];
-        if self.state.volatile_dummy_cycles.map(u32::from) != Some(dummy) {
+        let Some(read) = reads
+            .iter()
+            .find(|r| r.opcode == opcode && u32::from(r.dummy_cycles) == dummy)
+        else {
+            return Err(format!(
+                "serial NOR part {:#08x} has no aperture read {opcode:#x} with {dummy} dummy cycles",
+                self.part.jedec()
+            ));
+        };
+        if read.needs_volatile && self.state.volatile_dummy_cycles.map(u32::from) != Some(dummy) {
             return Err(format!(
                 "serial NOR part {:#08x} aperture read {opcode:#x} with {dummy} dummy cycles before its volatile dummy-cycle register selects them",
                 self.part.jedec()
             ));
         }
-        if reads
-            .iter()
-            .any(|r| r.opcode == opcode && u32::from(r.dummy_cycles) == dummy)
-        {
-            Ok(())
-        } else {
-            Err(format!(
-                "serial NOR part {:#08x} has no aperture read {opcode:#x} with {dummy} dummy cycles",
-                self.part.jedec()
-            ))
-        }
+        Ok(())
     }
     fn known(o: u64) -> bool {
         matches!(
