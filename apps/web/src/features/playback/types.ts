@@ -30,7 +30,7 @@ export type HudStyleMode = 'soft' | 'outline' | 'pills' | 'scrim';
 
 export type HistOverlayMode = 'combined' | 'channels';
 
-export type GroupEditMode = 'inplace' | 'promote';
+export type GroupEditMode = 'inplace' | 'promote' | 'ingroup';
 
 export type ScreenSizeMode = 'fit' | 'native' | 'actual';
 

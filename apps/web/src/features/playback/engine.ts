@@ -1355,6 +1355,7 @@ export class PlaybackEngine {
     const active = versions[opts.activeVersion] ?? versions[0];
 
     const promoteMode = this.OPT.groupEditMode === 'promote';
+    const inGroupMode = this.OPT.groupEditMode === 'ingroup';
     const srcNo = base.sourcePhotoNo ?? base.no;
     const sourceOrigin = this.photos.find((x) => !x.erased && x.no === srcNo);
     const isBurstFrame = Boolean(base.group && base.group.kind !== 'edit');
@@ -1362,10 +1363,11 @@ export class PlaybackEngine {
 
     // Reverted to ORIG (version 0)
     if (opts.activeVersion <= 0) {
-      if (promoteMode && originInBurst && sourceOrigin) {
+      if ((promoteMode || inGroupMode) && originInBurst && sourceOrigin) {
         sourceOrigin.versions = versions;
         sourceOrigin.activeVersion = 0;
         if (!opts.silent) {
+          if (inGroupMode && sourceOrigin.group) sourceOrigin.group.key = sourceOrigin;
           this.st.inGroup = sourceOrigin.group ?? null;
           this.st.photo = sourceOrigin;
           this.toast('SHOWING ORIGINAL');
@@ -1373,7 +1375,7 @@ export class PlaybackEngine {
         this.render('');
         return sourceOrigin;
       }
-      if (promoteMode && base.group?.kind === 'edit') {
+      if ((promoteMode || inGroupMode) && base.group?.kind === 'edit') {
         const origin =
           base.group.frames.find((x) => !x.erased && x.no === srcNo) ??
           base.group.frames.find((x) => !x.erased && !x.versionLabel) ??
@@ -1381,9 +1383,11 @@ export class PlaybackEngine {
         for (const f of base.group.frames) f.versions = versions;
         origin.activeVersion = 0;
         base.group.key = origin;
-        this.st.photo = origin;
+        if (!opts.silent) {
+          this.st.photo = origin;
+          this.toast('SHOWING ORIGINAL');
+        }
         this.render('');
-        if (!opts.silent) this.toast('SHOWING ORIGINAL');
         return origin;
       }
       base.versions = versions;
@@ -1591,6 +1595,118 @@ export class PlaybackEngine {
       return verPhoto;
     }
 
+    // Option C — Add to group: standalone photo creates an EDIT group (latest look picked & key);
+    // already-grouped photo adds the new version directly into that same group (5 -> 6 frames).
+    if (inGroupMode) {
+      const origin = sourceOrigin ?? base;
+      let targetGroup: PhotoGroup | null = origin.group ?? base.group ?? null;
+      let createdNewGroup = false;
+      if (!targetGroup) {
+        targetGroup = {
+          kind: 'edit',
+          short: 'EDIT',
+          label: `EDITS · DSCF${String(srcNo).padStart(4, '0')}`,
+          setting: 'bursts',
+          frames: [origin],
+          key: null,
+          ungrouped: false,
+        };
+        origin.group = targetGroup;
+        origin.activeVersion = 0;
+        origin.versionId = undefined;
+        origin.versionLabel = undefined;
+        origin.developedUrl = undefined;
+        this.groups.push(targetGroup);
+        createdNewGroup = true;
+      }
+
+      origin.versions = versions;
+      origin.activeVersion = 0;
+
+      const syncSiblings = () => {
+        for (const f of targetGroup!.frames) {
+          if (f === origin || f.sourcePhotoNo === srcNo) f.versions = versions;
+        }
+      };
+
+      const existingVer = targetGroup.frames.find(
+        (x) =>
+          !x.erased &&
+          x.sourcePhotoNo === srcNo &&
+          (x.versionId === active.id || x.versionLabel === active.label),
+      );
+      if (existingVer) {
+        existingVer.versions = versions;
+        existingVer.activeVersion = opts.activeVersion;
+        existingVer.versionId = active.id;
+        existingVer.versionLabel = active.label;
+        existingVer.developedUrl = opts.dataUrl ?? existingVer.developedUrl;
+        existingVer.developedSummary = opts.summary;
+        existingVer.recipe = opts.recipeName;
+        existingVer.film = opts.film;
+        existingVer.c = opts.slot;
+        existingVer.picked = true;
+        existingVer.rejected = false;
+        syncSiblings();
+        targetGroup.key = existingVer;
+        this.refresh();
+        if (!opts.silent) {
+          this.st.photo = existingVer;
+          this.toast(`UPDATED ${active.label} · ${targetGroup.short} (${targetGroup.frames.length})`);
+        }
+        this.render('');
+        return existingVer;
+      }
+
+      const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+      const siblingsInGroup = targetGroup.frames.filter(
+        (x) => !x.erased && x.sourcePhotoNo === srcNo,
+      );
+      const insertAfter = siblingsInGroup.at(-1) ?? origin;
+      const verPhoto: Photo = {
+        ...origin,
+        no: maxNo + 1,
+        abs: insertAfter.abs,
+        developedUrl: opts.dataUrl,
+        developedSummary: opts.summary,
+        versions,
+        activeVersion: opts.activeVersion,
+        versionId: active.id,
+        versionLabel: active.label,
+        sourcePhotoNo: srcNo,
+        film: opts.film,
+        recipe: opts.recipeName,
+        c: opts.slot,
+        drive: targetGroup.kind === 'edit' ? 'EDIT' : origin.drive,
+        group: targetGroup,
+        picked: true,
+        rejected: false,
+        jpeg: true,
+        raw: false,
+      };
+      const pIdx = this.photos.indexOf(insertAfter);
+      if (pIdx >= 0) this.photos.splice(pIdx + 1, 0, verPhoto);
+      else this.photos.push(verPhoto);
+      const gIdx = targetGroup.frames.indexOf(insertAfter);
+      if (gIdx >= 0) targetGroup.frames.splice(gIdx + 1, 0, verPhoto);
+      else targetGroup.frames.push(verPhoto);
+      targetGroup.key = verPhoto;
+      syncSiblings();
+      this.refresh();
+      if (!opts.silent) {
+        this.st.photo = verPhoto;
+        this.st.view = 'single';
+        this.st.disp = 0;
+        this.toast(
+          createdNewGroup
+            ? `SAVED ${active.label} · NEW EDIT GROUP (${targetGroup.frames.length})`
+            : `SAVED ${active.label} · ADDED TO ${targetGroup.short} (${targetGroup.frames.length})`,
+        );
+      }
+      this.render('');
+      return verPhoto;
+    }
+
     base.versions = versions;
     base.activeVersion = opts.activeVersion;
     base.versionId = active.id;
@@ -1618,11 +1734,23 @@ export class PlaybackEngine {
       f.raw || Boolean(f.versions?.length || f.sourcePhotoNo !== undefined);
     // An 'edit' version stack edits the selected photo's own version history directly
     const groupForEditor = g && g.kind === 'edit' ? null : g;
-    const candidates = groupForEditor
-      ? this.gFrames(groupForEditor).filter(isEditable)
-      : p && isEditable(p)
-        ? [p]
-        : [];
+    let candidates: Photo[];
+    if (groupForEditor) {
+      const groupAll = this.gFrames(groupForEditor);
+      const baseRaws = groupAll.filter((f) => f.raw && f.sourcePhotoNo === undefined);
+      if (baseRaws.length > 0) {
+        candidates = [...baseRaws];
+        if (p && p.sourcePhotoNo !== undefined) {
+          const origIdx = candidates.findIndex((f) => f.no === p.sourcePhotoNo);
+          if (origIdx >= 0) candidates[origIdx] = p;
+          else if (isEditable(p)) candidates.push(p);
+        }
+      } else {
+        candidates = groupAll.filter(isEditable);
+      }
+    } else {
+      candidates = p && isEditable(p) ? [p] : [];
+    }
     if (!candidates.length) {
       this.toast(g ? 'No RAW files in this group' : 'This frame has no RAW file');
       return;
@@ -1640,6 +1768,25 @@ export class PlaybackEngine {
           : `Opens Custom Settings Editor with ${target.recipe}`,
       );
     }
+  }
+
+  /** Resolve the source original photo for an edited version copy, if it exists. */
+  private originOf(p: Photo | null): Photo | null {
+    if (!p || p.sourcePhotoNo === undefined || p.sourcePhotoNo === p.no) return null;
+    return this.photos.find((x) => !x.erased && x.no === p.sourcePhotoNo) ?? null;
+  }
+
+  /** Jump directly to the original frame for an edited version copy. */
+  private jumpToOriginal(p: Photo | null): boolean {
+    const orig = this.originOf(p);
+    if (!orig) return false;
+    this.st.view = 'single';
+    this.st.photo = orig;
+    this.st.inGroup = orig.group && this.gOn(orig.group) ? orig.group : null;
+    this.st.zoom = null;
+    this.st.disp = 0;
+    this.toast(`ORIGINAL · ${fno(orig)}`);
+    return true;
   }
 
   /** Build an OpenEditorRequest for the currently selected photo/group (used by external UI triggers). */
@@ -1946,6 +2093,11 @@ export class PlaybackEngine {
       noChev: nc,
     };
     const keySlot = this.liveSlotOf(key.recipe);
+    const activeFrame = this.st.inGroup ? this.st.photo : key;
+    const origForActive = this.originOf(activeFrame);
+    const gotoOrigRows: ListRow[] = origForActive
+      ? [{ label: 'GO TO ORIGINAL', value: fno(origForActive), a: 'gotoOrig' }]
+      : [];
     if (this.OPT.qStack === 'drawer') {
       return [
         ...(this.OPT.groupToggle === 'qtop' ? [gRow] : []),
@@ -1958,6 +2110,7 @@ export class PlaybackEngine {
           a: 'raw',
           dim: !hasRaw,
         },
+        ...gotoOrigRows,
         {
           label: 'LOAD RECIPE TO SHOOT',
           value: key.c ? (keySlot ? `IN ${keySlot}` : 'CHOOSE SLOT') : '',
@@ -1993,6 +2146,7 @@ export class PlaybackEngine {
         a: 'raw',
         dim: !hasRaw,
       },
+      ...gotoOrigRows,
       { label: 'COMPARE PICKS', value: String(fr.filter((f) => f.picked).length), a: 'cmp' },
       { label: this.gOn(g) ? 'UNGROUP THIS' : 'STACK AGAIN', value: '', a: 'ungroup' },
       ...(this.OPT.groupToggle === 'fn' ? [] : [gRow]),
@@ -2032,6 +2186,8 @@ export class PlaybackEngine {
       { label: 'MARK REJECT', value: p.rejected ? 'ON' : 'OFF', a: 'reject', noChev: nc },
     ];
     const slotNow = this.liveSlotOf(p.recipe);
+    const canRaw = p.raw || Boolean(p.versions?.length || p.sourcePhotoNo !== undefined);
+    const origPhoto = this.originOf(p);
     const tail: ListRow[] =
       p.type === 'movie'
         ? [
@@ -2042,11 +2198,14 @@ export class PlaybackEngine {
         : [
             {
               label: 'RAW CONVERSION',
-              value: p.raw ? p.recipe : 'NO RAW',
-              cls: p.raw ? '' : 'muted',
+              value: canRaw ? p.recipe : 'NO RAW',
+              cls: canRaw ? '' : 'muted',
               a: 'raw',
-              dim: !p.raw,
+              dim: !canRaw,
             },
+            ...(origPhoto
+              ? [{ label: 'GO TO ORIGINAL', value: fno(origPhoto), a: 'gotoOrig' }]
+              : []),
             { label: 'CROP', value: '', a: 'stock' },
             { label: 'RESIZE', value: '', a: 'stock' },
             {
@@ -2954,7 +3113,7 @@ export class PlaybackEngine {
       const x = (i % 4) * 173;
       const yy = Math.floor(i / 4) * 119;
       h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}${f.rejected ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.45)"></div>' : ''}</div>
-        <div class="fnum">${String(f.no).padStart(4, '0')}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}</div>
+        <div class="fnum">${String(f.no).padStart(4, '0')}${f.versionLabel ? ` · ${f.versionLabel}` : ''}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}</div>
         ${f === key ? `<div style="position:absolute;left:6px;top:6px" class="badge">${ICONS.key()}<span>KEY</span></div>` : ''}
         <div style="position:absolute;right:6px;top:6px">${f.rejected ? `<span class="rej">${ICONS.x()}</span>` : f.picked ? `<span class="pick">${ICONS.check()}</span>` : '<div class="open"></div>'}</div>
         </div>`;
@@ -3892,6 +4051,8 @@ export class PlaybackEngine {
     } else if (r.a === 'raw') {
       this.st.view = a.from;
       this.triggerEditor(this.st.inGroup ? this.st.photo : this.keyOf(g), g);
+    } else if (r.a === 'gotoOrig') {
+      this.jumpToOriginal(this.st.inGroup ? this.st.photo : this.keyOf(g));
     } else if (r.a === 'menu') {
       this.openLib(3);
       this.st.lib.scur = 0;
@@ -4075,6 +4236,9 @@ export class PlaybackEngine {
     } else if (r.a === 'raw') {
       close();
       this.triggerEditor(p, grp);
+    } else if (r.a === 'gotoOrig') {
+      close();
+      this.jumpToOriginal(p);
     } else if (r.a === 'menu') {
       close();
       this.openLib(3);
