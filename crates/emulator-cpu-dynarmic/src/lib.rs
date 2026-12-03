@@ -2805,7 +2805,10 @@ impl Core {
                 monitors.settle_store_guard(&self.shared.store_guard);
             }
         }
-        if cfg!(all(target_arch = "aarch64", target_os = "linux")) {
+        if cfg!(all(
+            any(target_arch = "aarch64", target_arch = "x86_64"),
+            target_os = "linux"
+        )) {
             unsafe { ffi::dynarmic_enable_thumb_access_fusion(self.inst) };
         }
     }
@@ -2966,6 +2969,9 @@ impl Core {
             return Err("failed to create Dynarmic JIT instance".into());
         }
         shared.inst.set(inst);
+        if thumb_only && cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
+            unsafe { ffi::dynarmic_enable_thumb_access_fusion(inst) };
+        }
         unsafe { ffi::dynarmic_set_store_guard(inst, shared.store_guard.as_ptr()) };
         shared
             .direct_pages
@@ -5524,7 +5530,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     fn fused_thumb_access_replays_after_retiring_the_mixed_width_prefix() {
         let cpu = Core::new(Model::CortexM4).unwrap();
         cpu.map_zeroed(0x1000, 4096, 7).unwrap();
@@ -5559,7 +5565,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     fn thumb_halfword_reads_use_the_entry_tick_and_fall_back_at_the_deadline() {
         unsafe fn fallback(_: u64, _: u32, _: *mut c_void) -> u64 {
             0xabcd
