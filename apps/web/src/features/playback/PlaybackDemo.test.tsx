@@ -227,10 +227,10 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('left'); // switch via D-pad from PNH 2 -> PNH
     press('right'); // switch back to PNH 2
 
-    // Q exits immediately without any "UNSAVED EDITS" confirmation modal and persists PNH 2 badge
+    // Q exits immediately without any "UNSAVED EDITS" confirmation modal and creates EDIT · 2 stack (default Add to group mode)
     press('q');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
-    expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('EDIT · 2');
     expect(host.querySelector('.pb-screen')?.textContent).toContain('PNH 2');
 
     // Re-opening Q reloads the full saved looks (ORIG, PNH, PNH 2)
@@ -439,6 +439,99 @@ test('Add to group (ingroup) mode creates EDIT stack on standalone still, append
   expect(engine.st.view).toBe('single');
   expect(engine.st.photo).toBe(burstFrame);
   expect(engine.st.inGroup).toBe(burst);
+});
+
+test('Erasing an edited copy prunes its look without touching RAW; erasing original JPEG+RAW keeps edits as plain JPEGs', () => {
+  let editorOpened = false;
+  const engine = new PlaybackEngine(96, undefined, {
+    onOpenEditor: () => {
+      editorOpened = true;
+    },
+  });
+  expect(engine.OPT.groupEditMode).toBe('ingroup');
+  const orig = engine.st.photo!;
+  expect(orig.raw).toBe(true);
+  expect(orig.jpeg).toBe(true);
+
+  const v0 = {
+    id: 'as-shot',
+    label: 'ORIG',
+    filmId: 'classic-chrome',
+    film: {} as never,
+    recipeName: 'KODACHROME 64',
+    slot: 'C3',
+    recipe: { shiftR: 0, shiftB: 0 },
+    filmOnly: false,
+  };
+  const v1 = { ...v0, id: 'edit-1', label: 'CC', filmId: 'classic-chrome' };
+  const v2 = { ...v0, id: 'edit-2', label: 'ACROS', filmId: 'acros' };
+
+  const edit1 = engine.applyPhotoVersion(orig, {
+    versions: [v0, v1],
+    activeVersion: 1,
+    dataUrl: 'data:image/jpeg;base64,edit1',
+    recipeName: 'Kodachrome 64',
+    film: 'CLASSIC CHROME',
+    slot: 'C3',
+    summary: {},
+  });
+  const edit2 = engine.applyPhotoVersion(edit1, {
+    versions: [v0, v1, v2],
+    activeVersion: 2,
+    dataUrl: 'data:image/jpeg;base64,edit2',
+    recipeName: 'Tri-X 400',
+    film: 'ACROS',
+    slot: 'C1',
+    summary: {},
+  });
+  expect(edit1?.raw).toBe(false);
+  expect(edit2?.raw).toBe(false);
+  expect(orig.versions?.length).toBe(3);
+
+  // 1) Erasing edit1 deletes only its JPEG and prunes edit-1 from orig & edit2 without touching orig.raw
+  // (Erase dialog defaults focus to CANCEL at bottom; step up to row 0 = ERASE THIS FRAME)
+  engine.st.inGroup = orig.group;
+  engine.st.photo = edit1;
+  engine.press('eraseLong');
+  expect(engine.st.view).toBe('erase');
+  for (let i = 0; i < 5; i++) engine.press('up');
+  engine.press('ok'); // ERASE THIS FRAME
+  expect(edit1?.erased).toBe(true);
+  expect(orig.erased).toBe(false);
+  expect(orig.raw).toBe(true);
+  expect(orig.versions?.map((v) => v.id)).toEqual(['as-shot', 'edit-2']);
+  expect(edit2?.versions?.map((v) => v.id)).toEqual(['as-shot', 'edit-2']);
+  expect(edit2?.activeVersion).toBe(1);
+
+  // 2) ERASE JPEG ONLY on orig keeps RAW so edit2 remains linked and editable
+  engine.st.photo = orig;
+  engine.press('eraseLong');
+  for (let i = 0; i < 6; i++) engine.press('up');
+  engine.press('down'); // row 1 = ERASE JPEG ONLY
+  engine.press('ok');
+  expect(orig.erased).toBe(false);
+  expect(orig.jpeg).toBe(false);
+  expect(orig.raw).toBe(true);
+  expect(edit2?.sourcePhotoNo).toBe(orig.no);
+
+  // 3) Erasing orig (RAW) detaches surviving edit2 into a standalone rendered JPEG (no RAW link)
+  engine.st.photo = orig;
+  engine.press('eraseLong');
+  for (let i = 0; i < 6; i++) engine.press('up');
+  engine.press('ok'); // row 0 = ERASE THIS FRAME (RAW)
+  expect(orig.erased).toBe(true);
+  expect(edit2?.erased).toBe(false);
+  expect(edit2?.jpeg).toBe(true);
+  expect(edit2?.raw).toBe(false);
+  expect(edit2?.developedUrl).toBe('data:image/jpeg;base64,edit2');
+  expect(edit2?.versionLabel).toBe('ACROS');
+  expect(edit2?.sourcePhotoNo).toBeUndefined();
+  expect(edit2?.versions).toBeUndefined();
+
+  // Pressing Q on the surviving JPEG-only edit does not open RAW editor
+  engine.st.photo = edit2!;
+  engine.press('q');
+  expect(editorOpened).toBe(false);
 });
 
 test('Clickable hint bar and guided tour drive controls, pulse buttons, and track progress', () => {
