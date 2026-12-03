@@ -174,8 +174,8 @@ try {
             );
             assert.equal(await example.getByRole('heading', { name: title }).count(), 1);
             assert.equal(
-              new URL((await example.getByRole('link').getAttribute('href')) ?? '').hash,
-              '#' + upstream,
+              await example.getByRole('link', { name: 'Open in playground' }).getAttribute('href'),
+              fluidKitPlayground + '#' + upstream,
             );
           }
         }
@@ -191,8 +191,8 @@ try {
             );
             assert.equal(await example.getByRole('heading', { name: title }).count(), 1);
             assert.equal(
-              new URL((await example.getByRole('link').getAttribute('href')) ?? '').hash,
-              '#' + anchor,
+              await example.getByRole('link', { name: 'Open in playground' }).getAttribute('href'),
+              fluidKitPlayground + '#' + anchor,
             );
           }
         }
@@ -306,8 +306,8 @@ try {
               '/docs/sdk/focal/fluid-layout/' + preview + '/preview.html',
             );
             assert.equal(
-              new URL((await example.getByRole('link').getAttribute('href')) ?? '').hash,
-              '#' + anchor,
+              await example.getByRole('link', { name: 'Open in playground' }).getAttribute('href'),
+              fluidKitPlayground + '#' + anchor,
             );
           }
         }
