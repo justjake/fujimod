@@ -1548,6 +1548,235 @@ mod tests {
         core
     }
 
+    /// Random SIMD and floating-point data-processing instructions on random
+    /// register state give the same registers, flags and FPSR as Unicorn.
+    #[test]
+    #[ignore = "exploration"]
+    fn simd_and_fp_instructions_match_unicorn() {
+        const SLOTS: u64 = 0x1_0000;
+        let core = Core::new(CodeTracker::default(), Arc::default()).unwrap();
+        core.map_zeroed(0x8000, 0x2000, 3).unwrap();
+        let ram = Rc::new(Backing::aligned_zeros(0x20_0000, 0x1000).unwrap());
+        core.map(
+            0x20_0000,
+            0x20_0000,
+            Region::Ram {
+                pointer: NonNull::new(ram.as_ptr()).unwrap(),
+                physical: 0x20_0000,
+                permissions: 7,
+                _allocation: Some(ram),
+            },
+        )
+        .unwrap();
+        core.write_memory(0x8000, &0x9003_u64.to_le_bytes())
+            .unwrap();
+        core.write_memory(0x9000, &0x20_0405_u64.to_le_bytes())
+            .unwrap();
+        write(&core, Register::Pstate, 4);
+        write(&core, sys(TTBR0), 0x8000);
+        write(&core, sys(TCR), 0x1a59c251c);
+        write(&core, sys(MAIR), 0xff44);
+        write(&core, sys(SCTLR), 1);
+        write(&core, sys(0xc082), 3 << 20);
+        write(&core, sys(0xc600), 0x1f_0000);
+
+        let unicorn = fujimod_emulator_cpu_unicorn::Library::linked()
+            .unwrap()
+            .open(Model::ArmV8A, 1 << 24)
+            .unwrap();
+        unicorn.map_zeroed(0, 0x20_0000, 7).unwrap();
+        let _ = unicorn.write_register(sys(0xc082), &(3u64 << 20).to_le_bytes());
+        let _ = unicorn.write_register(sys(0xc600), &0x1f_0000u64.to_le_bytes());
+
+        let mut seed = std::env::var("A64_DIFF_SEED")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0x9e37_79b9_7f4a_7c15u64);
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let count: u64 = std::env::var("A64_DIFF_COUNT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(20_000);
+        const SPECIAL32: [u32; 12] = [
+            0,
+            0x8000_0000,
+            0x3f80_0000,
+            0xbf80_0000,
+            0x7f80_0000,
+            0xff80_0000,
+            0x7fc0_0000,
+            0x7f80_0001,
+            0x0000_0001,
+            0x807f_ffff,
+            0x3f00_0000,
+            0x4b00_0000,
+        ];
+        const SPECIAL64: [u64; 8] = [
+            0,
+            0x8000_0000_0000_0000,
+            0x3ff0_0000_0000_0000,
+            0x7ff0_0000_0000_0000,
+            0x7ff8_0000_0000_0000,
+            0x7ff0_0000_0000_0001,
+            0x0000_0000_0000_0001,
+            0x4330_0000_0000_0000,
+        ];
+        let mut lane = |next: &mut dyn FnMut() -> u64| -> u64 {
+            let r = next();
+            match r % 6 {
+                0 => {
+                    let a = SPECIAL32[(r >> 8) as usize % 12] as u64;
+                    let b = SPECIAL32[(r >> 16) as usize % 12] as u64;
+                    a | b << 32
+                }
+                1 => SPECIAL64[(r >> 8) as usize % 8],
+                2 => {
+                    // Floats of moderate magnitude, as coordinates.
+                    let f = ((r >> 8) % 4_000_000) as f32 / 1000.0 - 2000.0;
+                    let g = ((r >> 32) % 4_000_000) as f32 / 1000.0 - 2000.0;
+                    f.to_bits() as u64 | (g.to_bits() as u64) << 32
+                }
+                3 => (((r >> 8) % 4_000_000) as f64 / 997.0 - 2000.0).to_bits(),
+                _ => next(),
+            }
+        };
+        let mut mismatches = Vec::new();
+        let mut executed = 0u64;
+        for i in 0..count {
+            let mut word = next() as u32;
+            word = (word & !(0xf << 25))
+                | if next() & 1 == 0 {
+                    0x7 << 25
+                } else {
+                    0xf << 25
+                };
+            let slot = (i % (SLOTS / 2)) * 8;
+            let address = 0x1000 + slot;
+            let code_words = [word, 0xd503_207f];
+            let bytes: Vec<u8> = code_words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            if i != 0 && slot == 0 {
+                unsafe { ffi::dynarmic_a64_clear_cache(core.state.jit()) };
+            }
+            core.write_memory(0x20_0000 + address, &bytes).unwrap();
+            unicorn.write_memory(address, &bytes).unwrap();
+            let nzcv = (next() & 0xf) << 28;
+            let fpcr = [
+                0u64,
+                1 << 24,
+                1 << 25,
+                3 << 24,
+                1 << 22,
+                2 << 22,
+                3 << 22,
+                1 << 19,
+            ][(next() % 8) as usize];
+            let mut state = Vec::new();
+            for n in 0..32u8 {
+                let v = [lane(&mut next), lane(&mut next)];
+                let mut b = [0u8; 16];
+                b[..8].copy_from_slice(&v[0].to_le_bytes());
+                b[8..].copy_from_slice(&v[1].to_le_bytes());
+                state.push((Register::V(n), b.to_vec()));
+            }
+            for n in 0..31u8 {
+                state.push((Register::X(n), lane(&mut next).to_le_bytes().to_vec()));
+            }
+            for (register, bytes) in &state {
+                core.write_register(*register, bytes).unwrap();
+                unicorn.write_register(*register, bytes).unwrap();
+            }
+            for cpu in [&core as &dyn Cpu, &unicorn as &dyn Cpu] {
+                cpu.write_register(Register::Pstate, &(nzcv | 0x3c4).to_le_bytes())
+                    .unwrap();
+                cpu.write_register(Register::Fpcr, &fpcr.to_le_bytes())
+                    .unwrap();
+                cpu.write_register(Register::Fpsr, &0u64.to_le_bytes())
+                    .unwrap();
+                cpu.write_register(Register::Pc, &address.to_le_bytes())
+                    .unwrap();
+            }
+            let dyn_exit = core.run(Run {
+                begin: address,
+                instructions: Some(4),
+                watchdog_us: 0,
+                until: None,
+            });
+            let dyn_ok = matches!(dyn_exit, Ok(Exit::Hint(Hint::WaitForInterrupt)))
+                && matches!(read(&core, Register::Pc), pc if pc == address + 4 || pc == address + 8);
+            let uc_exit = unicorn.run(Run {
+                begin: address,
+                instructions: Some(2),
+                watchdog_us: 0,
+                until: Some(address + 4),
+            });
+            let mut pc = [0u8; 8];
+            unicorn.read_register(Register::Pc, &mut pc).unwrap();
+            let uc_ok = uc_exit.is_ok() && u64::from_le_bytes(pc) == address + 4;
+            if !dyn_ok || !uc_ok {
+                if dyn_ok != uc_ok && mismatches.len() < 400 {
+                    mismatches.push(format!(
+                        "{word:#010x}: retired dynarmic {dyn_ok} unicorn {uc_ok} ({dyn_exit:?})"
+                    ));
+                }
+                continue;
+            }
+            executed += 1;
+            let mut differences = Vec::new();
+            let mut registers: Vec<Register> = (0..32).map(Register::V).collect();
+            registers.extend((0..31).map(Register::X));
+            registers.push(Register::Fpsr);
+            registers.push(Register::Pstate);
+            for register in registers {
+                let mut a = [0u8; 16];
+                let mut b = [0u8; 16];
+                let na = core.read_register(register, &mut a).unwrap();
+                let nb = unicorn.read_register(register, &mut b).unwrap();
+                let (mut a, mut b) = (a[..na].to_vec(), b[..nb].to_vec());
+                if register == Register::Pstate {
+                    a = vec![a[3] & 0xf0];
+                    b = vec![b[3] & 0xf0];
+                }
+                if a != b {
+                    let before = state
+                        .iter()
+                        .find(|(r, _)| *r == register)
+                        .map(|(_, v)| hex(v));
+                    differences.push(format!(
+                        "{register:?} dynarmic {} unicorn {} before {before:?}",
+                        hex(&a),
+                        hex(&b)
+                    ));
+                }
+            }
+            if !differences.is_empty() && mismatches.len() < 400 {
+                let inputs: Vec<String> = state
+                    .iter()
+                    .take(4)
+                    .map(|(r, v)| format!("{r:?}={}", hex(v)))
+                    .collect();
+                mismatches.push(format!(
+                    "{word:#010x} fpcr {fpcr:#x} nzcv {:#x}: {} | inputs {}",
+                    nzcv >> 28,
+                    differences.join("; "),
+                    inputs.join(" ")
+                ));
+            }
+        }
+        fn hex(bytes: &[u8]) -> String {
+            bytes.iter().rev().map(|b| format!("{b:02x}")).collect()
+        }
+        eprintln!("executed {executed} of {count}");
+        for m in &mismatches {
+            eprintln!("{m}");
+        }
+        assert!(mismatches.is_empty(), "{} mismatches", mismatches.len());
+    }
+
     #[test]
     fn portable_a64_checkpoint_restores_banked_and_vector_state() {
         let source = mapped_el1();
