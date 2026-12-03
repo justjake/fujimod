@@ -1897,17 +1897,11 @@ impl Processor {
             if self.model_instruction(word, pc)? {
                 continue;
             }
-            let hint = match word {
-                0xd503207f => Some(fujimod_emulator_cpu::Hint::WaitForInterrupt),
-                0xd503205f => Some(fujimod_emulator_cpu::Hint::WaitForEvent),
-                0xd503209f => Some(fujimod_emulator_cpu::Hint::SendEvent),
-                0xd50320bf => Some(fujimod_emulator_cpu::Hint::SendEventLocal),
-                _ => None,
-            };
-            if let Some(hint) = hint {
-                self.set_reg(ffi::PC, pc.wrapping_add(4))?;
-                self.shared.progress.fetch_add(1, Ordering::Relaxed);
-                return Ok(Exit::Hint(hint));
+            if arm64::framework_instruction(word) {
+                // The owner must observe clocks and wake peers at this
+                // instruction's entry, before accounting it. Leave both PC
+                // and progress unchanged; the owner completes and charges it.
+                return Ok(Exit::BeforeInstruction(word));
             }
             if let Some(d) =
                 arm64::decode_exclusive(word).map_err(ExecutionError::InvalidInstruction)?
@@ -1927,29 +1921,31 @@ impl Processor {
                 self.shared.progress.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            {
-                if word & 0xffd00000 == 0xd5100000 && Self::framework_register((word >> 5) as u16) {
-                    let syndrome = (0x18 << 26)
-                        | (1 << 25)
-                        | ((((word >> 19) & 3) as u64) << 20)
-                        | ((((word >> 5) & 7) as u64) << 17)
-                        | ((((word >> 16) & 7) as u64) << 14)
-                        | ((((word >> 12) & 15) as u64) << 10)
-                        | (((word & 31) as u64) << 5)
-                        | ((((word >> 8) & 15) as u64) << 1)
-                        | ((word >> 21) & 1) as u64;
-                    self.shared.progress.fetch_add(1, Ordering::Relaxed);
-                    let trap = Trap {
-                        syndrome,
-                        virtual_address: 0,
-                        physical_address: 0,
-                    };
-                    self.send_event(events, Event::Trap, "HVF trap owner disconnected")?;
-                    if !self.paused(commands)? {
-                        return Ok(Exit::Trap(trap));
-                    }
-                    continue;
+            // Additional host-input registers (for example AMU and RNG) are
+            // deliberately trapped, but the framework does not emulate them.
+            // Preserve that rejection path rather than returning an instruction
+            // the owner could neither complete nor advance.
+            if word & 0xffd00000 == 0xd5100000 && Self::framework_register((word >> 5) as u16) {
+                let syndrome = (0x18 << 26)
+                    | (1 << 25)
+                    | ((((word >> 19) & 3) as u64) << 20)
+                    | ((((word >> 5) & 7) as u64) << 17)
+                    | ((((word >> 16) & 7) as u64) << 14)
+                    | ((((word >> 12) & 15) as u64) << 10)
+                    | (((word & 31) as u64) << 5)
+                    | ((((word >> 8) & 15) as u64) << 1)
+                    | ((word >> 21) & 1) as u64;
+                self.shared.progress.fetch_add(1, Ordering::Relaxed);
+                let trap = Trap {
+                    syndrome,
+                    virtual_address: 0,
+                    physical_address: 0,
+                };
+                self.send_event(events, Event::Trap, "HVF trap owner disconnected")?;
+                if !self.paused(commands)? {
+                    return Ok(Exit::Trap(trap));
                 }
+                continue;
             }
             self.observe_native_write(word, pc)?;
             let exit = loop {
