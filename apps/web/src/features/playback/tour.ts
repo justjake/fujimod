@@ -6,6 +6,7 @@ export type TourStepId =
   | 'qgroup'
   | 'develop'
   | 'crop'
+  | 'slots'
   | 'recipe'
   | 'library'
   | 'rejects'
@@ -128,6 +129,24 @@ export const TOUR_STEPS: readonly TourStep[] = [
       return s.editorCropped ? ['back'] : ['right'];
     },
     done: (s) => Boolean(s.editorOpen && s.editorCropped),
+  },
+  {
+    id: 'slots',
+    title: 'Custom settings',
+    prompt: (s) => {
+      if (!s.editorOpen) {
+        return 'Press Q on a RAW photo, then open CUSTOM SETTINGS.';
+      }
+      if (s.editorSlotApplied) {
+        return "Applied as a new variant. SAVE TO C… keeps the shot's look in a slot.";
+      }
+      return 'In CUSTOM SETTINGS, pick C1–C7 and press OK to apply it.';
+    },
+    targets: (s) => {
+      if (!s.editorOpen) return ['q'];
+      return s.editorSlotApplied ? ['back'] : ['up'];
+    },
+    done: (s) => Boolean(s.editorOpen && s.editorSlotApplied),
   },
   {
     id: 'recipe',
