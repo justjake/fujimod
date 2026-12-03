@@ -578,7 +578,7 @@ impl Engines {
                     )?));
                 }
                 Model::ArmV8A => {
-                    return Ok(Box::new(worker::spawn_aprofile(
+                    return Ok(Box::new(worker::spawn_board_aprofile(
                         translation_cache_size_bytes,
                         memory.shared(),
                     )?));
@@ -599,6 +599,11 @@ impl Engines {
             || model == Model::CortexA7 && std::env::var_os("FUJIMOD_A7_PER_INSTRUCTION").is_none()
         {
             let core = fujimod_emulator_cpu_unicorn::aprofile::Core::new(raw, memory.clone())?;
+            let core = if model == Model::ArmV8A {
+                core.with_board_exclusives(true)?
+            } else {
+                core
+            };
             if let Some(domain) = coherence {
                 core.set_coherence(Some(domain))?;
             }
