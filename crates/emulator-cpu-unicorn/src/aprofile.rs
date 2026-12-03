@@ -1049,6 +1049,9 @@ impl Execution {
         if current.as_ref().map(|model| model.config()) != saved.map(|model| model.config()) {
             return Err("AArch64 snapshot model configuration differs".into());
         }
+        if current.as_ref().map(|model| model.mpidr()) != saved.map(|model| model.mpidr()) {
+            return Err("AArch64 snapshot model affinity differs".into());
+        }
         if let Some(saved) = saved {
             saved.validate()?;
         }

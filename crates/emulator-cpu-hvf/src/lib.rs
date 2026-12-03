@@ -1166,6 +1166,16 @@ impl Cpu for Core {
     fn import_snapshot(&self, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
         let registers = worker::Registers::import(bytes)?;
         registers.validate_model(self.aarch64_model.get())?;
+        let affinity = self
+            .aarch64_model
+            .get()
+            .map(|_| {
+                self.scalar(Register::Arm64System(arm::SystemRegister::from_encoding(
+                    arm64::cortex_a53::MPIDR_EL1,
+                )))
+            })
+            .transpose()?;
+        registers.validate_affinity(affinity)?;
         Ok(Box::new(State {
             owner: self.identity,
             registers,
