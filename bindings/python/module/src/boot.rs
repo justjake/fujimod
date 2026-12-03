@@ -21,13 +21,9 @@ impl Boot for CatalogBoot {
         if !inputs.flash_seeds.is_empty() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
             return Err("flash seeds require an XP5 run configuration".into());
         }
-        let execution_policy = inputs
-            .execution_policy
-            .as_deref()
-            .map(fujimod_emulator_cpu::ExecutionPolicy::parse)
-            .transpose()?;
+        let execution_policy = inputs.execution_policy;
         if execution_policy.is_some() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
-            return Err("an opening execution policy requires an XP5 run configuration".into());
+            return Err("execution_policy requires an XP5 run configuration".into());
         }
         if let Some(engine) = &inputs.engine {
             resolved.override_engine(
@@ -145,6 +141,11 @@ impl Boot for CatalogBoot {
                     handover: None,
                 },
             )?;
+            // Startup configures the worker topology. Apply the policy to the live board as well.
+            camera
+                .session
+                .board
+                .set_execution_policy(execution_policy.unwrap_or_default())?;
             let inputs = camera.take_xp5_inputs()?;
             let latest_inputs = camera.take_xp5_latest_inputs();
             let read_limit = camera.read_limit;
