@@ -573,7 +573,7 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
   await settled();
 
   try {
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('0/9');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('0/10');
     expect(host.querySelector('.pb-tour-bar')).toBeTruthy();
     // Opening on single photo 100-0378: step 1 highlights ▶ to reach the otter burst
     expect(host.querySelectorAll('.camera-back .tour-target').length).toBe(1);
@@ -602,14 +602,14 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     expect(host.querySelector('.camera-back button[data-key="right"]')?.className).toContain(
       'tour-target',
     );
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('1/9');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('1/10');
 
-    // Clicking AF-L hint opens Compare and advances tour progress to 2/9
+    // Clicking AF-L hint opens Compare and advances tour progress to 2/10
     const aflHint = host.querySelector<HTMLButtonElement>('.pb-hint button[data-h="afl"]');
     aflHint?.click();
     flush();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('COMPARE');
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('2/9');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('2/10');
     expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Side-by-side compare');
 
     // First soft-reject shows one-time contextual toast
@@ -617,7 +617,7 @@ test('Clickable hint bar and guided tour drive controls, pulse buttons, and trac
     eraseBtn?.click();
     flush();
     expect(host.querySelector('.pb-screen .toast')?.textContent).toContain('SOFT-REJECTED');
-    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('3/9');
+    expect(host.querySelector('.pb-tour-toggle')?.textContent).toContain('3/10');
     expect(host.querySelector('.pb-tour-title')?.textContent).toBe('Safe soft-rejects');
 
     // Dismissing the tour collapses the bar while keeping header toggle

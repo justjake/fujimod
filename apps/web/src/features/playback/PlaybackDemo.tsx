@@ -5,6 +5,7 @@ import {
   SPLIT,
   activeRawFrame,
   stateRaws,
+  stateSavedRecipes,
   switchRawFrame,
   type RawFrame,
   type SavedRecipe,
@@ -242,6 +243,12 @@ export function PlaybackDemo() {
     setTourCaption(null);
   };
 
+  const slotApplied = (ed: UnifiedState): boolean => {
+    const orig = ed.versions?.[0];
+    if (!ed.slot || !orig || ed.slot === orig.slot) return false;
+    return stateSavedRecipes(ed).some((r) => r.slot === ed.slot && r.name === ed.recipeName);
+  };
+
   const buildCombinedSnapshot = (
     base: UiSnapshot,
     ed: UnifiedState | null,
@@ -255,6 +262,7 @@ export function PlaybackDemo() {
         editorCompare: false,
         editorFilmExpanded: false,
         editorCropped: false,
+        editorSlotApplied: false,
         editorCreated: false,
       };
     }
@@ -266,6 +274,7 @@ export function PlaybackDemo() {
       editorCompare: Boolean(ed.compare),
       editorFilmExpanded: !ed.collapsed.film,
       editorCropped: Boolean(ed.shotCrop && !isFullFrame(ed.shotCrop)),
+      editorSlotApplied: slotApplied(ed),
       editorCreated: ed.created > 0,
     };
   };
@@ -1107,6 +1116,19 @@ export function PlaybackDemo() {
         key(1200, 'left');
         key(1100, 'back', 'Press DISP/BACK when done.');
         key(1200, 'q', 'Press Q to return — the crop is saved with the photo.');
+        scrollBackHome(800);
+        break;
+      case 'slots':
+        tourCleanup = restoreStart;
+        scrollToScene('iv', 'Scrolling to the sunset interval stack for custom settings…');
+        key(950, 'q', 'Press Q to open the editor on this RAW.');
+        key(1500, 'up', 'Move up to CUSTOM SETTINGS…');
+        key(700, 'up');
+        key(900, 'ok', '…and press OK to open it.');
+        key(1100, 'down', 'Pick a custom setting, C1 to C7, with ▲ ▼.');
+        key(1200, 'ok', 'Press OK to apply it to the photo as a new variant.');
+        key(1500, 'back', 'Press DISP/BACK when done.');
+        key(1200, 'q', 'Press Q to return — the new variant is saved with the photo.');
         scrollBackHome(800);
         break;
       case 'recipe':

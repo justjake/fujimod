@@ -366,5 +366,7 @@ export interface UiSnapshot {
   editorFilmExpanded?: boolean;
   /** The shot's crop is not the full frame. */
   editorCropped?: boolean;
+  /** The editor's look is a custom setting other than the shot's original one. */
+  editorSlotApplied?: boolean;
   editorCreated?: boolean;
 }
