@@ -1,6 +1,5 @@
 import type { Crop } from './editor/crop';
 import type { Film, RecipeValues } from './editor/model';
-import type { ThemeId } from '../../design/themes';
 
 export type SceneKind = 'sunset' | 'sea' | 'street' | 'cafe' | 'forest' | 'night' | 'snow';
 
@@ -23,6 +22,8 @@ export type ThumbInfoMode = 'ALL' | 'MARKS' | 'OFF';
 export type GridHeadsMode = 'SESSION' | 'DAY' | 'OFF';
 
 export type OrderMode = 'BOTTOM' | 'TOP';
+
+export type ThemeMode = 'fuji' | 'default' | 'glass';
 
 export type LayoutMode = 'tabs' | 'rail' | 'film';
 
@@ -214,7 +215,7 @@ export interface CardSettings {
 export type CardSettingKey = keyof CardSettings;
 
 export interface DemoOptions {
-  theme: ThemeId;
+  theme: ThemeMode;
   layout: LayoutMode;
   railHide: boolean;
   header: boolean;

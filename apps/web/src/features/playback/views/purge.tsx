@@ -21,13 +21,16 @@ export function PurgeView(props: { model: PurgeModel }) {
   const top = () => Math.max(24, 240 - (48 + 56 + m().rows.length * 57 + 44) / 2);
   return (
     <>
-      <div class="abs shade" data-t="out" style={{ inset: 0 }} />
+      <div class="abs shade" data-t="out" style={{ inset: 0, background: 'rgba(14,14,14,.86)' }} />
       <div
         class="abs panel popup"
         style={{
           left: '110px',
           top: `${top()}px`,
           width: '500px',
+          background: '#1b1b1b',
+          border: '1px solid #3a3a3a',
+          'border-radius': '6px',
           overflow: 'hidden',
         }}
       >

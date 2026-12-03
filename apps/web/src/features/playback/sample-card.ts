@@ -66,7 +66,7 @@ export function defaultSettings(): CardSettings {
 
 export function defaultOptions(cssPpi = 96): DemoOptions {
   return {
-    theme: 'black',
+    theme: 'fuji',
     layout: 'tabs',
     railHide: false,
     header: true,

@@ -18,13 +18,16 @@ export function EraseView(props: { model: EraseModel }) {
   return (
     <>
       <Html html={m().behind} />
-      <div class="abs shade" data-t="out" style={{ inset: 0 }} />
+      <div class="abs shade" data-t="out" style={{ inset: 0, background: 'rgba(0,0,0,.55)' }} />
       <div
         class="abs panel popup"
         style={{
           left: '96px',
           top: `${top()}px`,
           width: '528px',
+          background: '#1b1b1b',
+          border: '1px solid #3a3a3a',
+          'border-radius': '6px',
           overflow: 'hidden',
         }}
       >
@@ -41,7 +44,7 @@ export function EraseView(props: { model: EraseModel }) {
             gap: '22px',
             padding: '0 20px',
             'font-size': '18px',
-            color: 'var(--k-ink-muted)',
+            color: '#ccc',
           }}
         >
           <KeyAction cap="OK">CONFIRM</KeyAction>

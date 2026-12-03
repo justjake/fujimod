@@ -335,7 +335,7 @@ export function histChannelsSvg(p: Photo, rw: number, laneH: number): string {
           <path d="${histPath(ch.bins, false)}" fill="none" stroke="${ch.stroke}" stroke-width="1.6" stroke-opacity=".95"/>
         </svg>
         <span class="hist-ch-tag" style="color:${ch.stroke}">${ch.label}</span>
-        ${ch.clip ? `<span class="hist-ch-clip k-round" style="background:${ch.stroke}"></span>` : ''}
+        ${ch.clip ? `<span class="hist-ch-clip" style="background:${ch.stroke}"></span>` : ''}
       </div>`,
     )
     .join('')}</div>`;

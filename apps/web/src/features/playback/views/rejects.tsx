@@ -97,7 +97,7 @@ export function RejectsView(props: { model: RejectsModel }) {
                   </div>
                   <div class="fnum">{t.no}</div>
                   <div style={{ position: 'absolute', right: '6px', top: '6px' }}>
-                    <span class="rej k-round" innerHTML={ICONS.x()} />
+                    <span class="rej" innerHTML={ICONS.x()} />
                   </div>
                 </div>
               )}

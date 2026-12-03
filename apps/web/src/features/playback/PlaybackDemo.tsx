@@ -2,15 +2,6 @@ import { createSignal, For, onSettled, Show } from 'solid-js';
 import { getRequestEvent } from '@solidjs/web';
 import { Confirmation } from '../../design/confirmation';
 import {
-  DEFAULT_ACCENTS,
-  GLASS_DEFAULT,
-  SWATCHES,
-  THEMES,
-  THEME_ORDER,
-  themeDeclarations,
-  type ThemeId,
-} from '../../design/themes';
-import {
   SPLIT,
   activeRawFrame,
   stateRaws,
@@ -66,6 +57,7 @@ import {
   type OrderMode,
   type Photo,
   type ScreenSizeMode,
+  type ThemeMode,
   type ThumbAspect,
   type ThumbInfoMode,
   type UiSnapshot,
@@ -103,22 +95,11 @@ const LAYOUT_OPTIONS: readonly { readonly v: LayoutMode; readonly label: string 
   { v: 'film', label: 'Filmstrip' },
 ];
 
-const THEME_OPTIONS: readonly { readonly v: ThemeId; readonly label: string }[] = THEME_ORDER.map(
-  (id) => ({ v: id, label: THEMES[id].name }),
-);
-
-/** The theme's table as the screen and the editor host carry it. */
-const PLAY_ACCENT = SWATCHES[DEFAULT_ACCENTS.play];
-const themeClass = (id: ThemeId) =>
-  `fm-screen k-theme-${id}${THEMES[id].square ? ' k-square' : ''}`;
-const themeStyle = (id: ThemeId) => themeDeclarations(id, PLAY_ACCENT, GLASS_DEFAULT);
-
-/** A `?theme=` value as a theme: the kit's ids, and the demo's old names. */
-function themeFromQuery(value: string | null): ThemeId | undefined {
-  if (value === 'fuji') return 'embossed';
-  if (value === 'default' || value === 'focal') return 'black';
-  return THEME_ORDER.find((id) => id === value);
-}
+const THEME_OPTIONS: readonly { readonly v: ThemeMode; readonly label: string }[] = [
+  { v: 'fuji', label: 'Fuji dark' },
+  { v: 'default', label: 'Focal' },
+  { v: 'glass', label: 'Glass' },
+];
 
 const HUD_OPTIONS: readonly { readonly v: HudStyleMode; readonly label: string }[] = [
   { v: 'soft', label: 'Soft shadow' },
@@ -678,8 +659,8 @@ export function PlaybackDemo() {
     try {
       const params = new URL(initUrl).searchParams;
       const qTheme = params.get('theme');
-      const themeId = themeFromQuery(qTheme);
-      if (themeId) engine.OPT.theme = themeId;
+      if (qTheme === 'fuji' || qTheme === 'glass') engine.OPT.theme = qTheme;
+      else if (qTheme === 'focal' || qTheme === 'default') engine.OPT.theme = 'default';
       const qScene = params.get('scene');
       if (qScene) {
         const match = engine.photos.find(
@@ -804,7 +785,9 @@ export function PlaybackDemo() {
 
   const screenClass = () => {
     const o = snap().options;
-    const classes = ['pb-screen', themeClass(o.theme)];
+    const classes = ['pb-screen'];
+    if (o.theme === 'fuji') classes.push('theme-fuji');
+    if (o.theme === 'glass') classes.push('theme-glass');
     if (o.hudStyle !== 'scrim') classes.push('novig');
     if (o.hudStyle === 'soft') classes.push('hud-soft');
     if (o.hudStyle === 'outline') classes.push('hud-outline');
@@ -813,7 +796,9 @@ export function PlaybackDemo() {
   };
 
   const editorHostClass = () => {
-    return `pb-editor-host ${themeClass(snap().options.theme)}`;
+    const t = snap().options.theme;
+    const themeCls = t === 'fuji' ? 'theme-fuji' : t === 'glass' ? 'theme-glass' : 'theme-focal';
+    return `fm-screen pb-editor-host ${themeCls}`;
   };
 
   const actualSize = () => {
@@ -1252,23 +1237,35 @@ export function PlaybackDemo() {
           setTourCaption('Photo HUD — Gradient scrim.');
           engine.setOption('hudStyle', 'scrim');
         });
-        THEME_ORDER.forEach((id, i) => {
-          step(i === 0 ? 2100 : 2300, () => {
-            if (i === 0) engine.setOption('hudStyle', prevHud);
-            setTourCaption(`Custom Settings Editor — ${THEMES[id].name} theme.`);
-            engine.setOption('theme', id);
-            if (i === 0) pressKey('q', true, true);
-          });
+        step(2100, () => {
+          engine.setOption('hudStyle', prevHud);
+          setTourCaption('Custom Settings Editor — Fuji dark theme.');
+          engine.setOption('theme', 'fuji');
+          pressKey('q', true, true);
+        });
+        step(2300, () => {
+          setTourCaption('Custom Settings Editor — Focal theme.');
+          engine.setOption('theme', 'default');
+        });
+        step(2300, () => {
+          setTourCaption('Custom Settings Editor — Glass theme (OpenVG alpha + hairlines).');
+          engine.setOption('theme', 'glass');
         });
         step(2400, () => {
           closeEditor();
         });
-        THEME_ORDER.forEach((id, i) => {
-          step(i === 0 ? 1000 : 2300, () => {
-            setTourCaption(`Library grid — ${THEMES[id].name} theme.`);
-            engine.setOption('theme', id);
-            if (i === 0) pressKey('rl', true, true);
-          });
+        step(1000, () => {
+          setTourCaption('Library grid — Fuji dark theme.');
+          engine.setOption('theme', 'fuji');
+          pressKey('rl', true, true);
+        });
+        step(2300, () => {
+          setTourCaption('Library grid — Focal theme.');
+          engine.setOption('theme', 'default');
+        });
+        step(2300, () => {
+          setTourCaption('Library grid — Glass theme.');
+          engine.setOption('theme', 'glass');
         });
         step(2500, () => {
           setTourCaption('Restoring your original theme and HUD.');
@@ -1406,14 +1403,14 @@ export function PlaybackDemo() {
                 ref={(el) => (screenEl = el)}
                 role="img"
                 aria-label="Camera screen"
-                style={`${themeStyle(snap().options.theme)} transform: scale(${scale()});${editorState() ? ' visibility: hidden;' : ''}`}
+                style={{
+                  transform: `scale(${scale()})`,
+                  visibility: editorState() ? 'hidden' : undefined,
+                }}
               />
               <Show when={editorState()}>
                 {(ed) => (
-                  <div
-                    class={editorHostClass()}
-                    style={`${themeStyle(snap().options.theme)} transform: scale(${scale()});`}
-                  >
+                  <div class={editorHostClass()} style={{ transform: `scale(${scale()})` }}>
                     <UnifiedEditor
                       s={ed()}
                       set={updateEditorState}
@@ -1930,9 +1927,9 @@ export function PlaybackDemo() {
               rescue any keepers before clearing them.
             </li>
             <li>
-              <strong>Themes &amp; HUD:</strong> Switch between <em>EMBOSSED</em>, <em>BLACK</em>,
-              <em>HIGH CONTRAST</em> and <em>GLASS</em> under Display — the chosen theme styles both
-              Playback and the Custom Settings Editor together.
+              <strong>Themes &amp; HUD:</strong> Switch between <em>Fuji dark</em>, <em>Focal</em>,
+              and <em>Glass</em> under Display — the chosen theme styles both Playback and the
+              Custom Settings Editor together.
             </li>
           </ol>
         </section>

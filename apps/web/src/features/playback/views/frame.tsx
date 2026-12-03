@@ -5,14 +5,12 @@
 import { DrawerView, type Tool } from '../../../design/kit/drawer';
 import type { Legend, Menu } from '../../../design/kit/terms';
 import { ThemedScreen } from '../../../design/kit/theme';
-import { DEFAULT_ACCENTS, SWATCHES, type ThemeId } from '../../../design/themes';
+import { DEFAULT_ACCENTS, SWATCHES } from '../../../design/themes';
 
 import { Html } from './parts';
 
 export interface FrameModel {
   view: 'frame';
-  /** The theme the screen is drawn in. */
-  theme: ThemeId;
   /** The screen behind, as the engine draws it. */
   behind: string;
   /** THIS FRAME, or THIS CLIP on a movie. */
@@ -47,11 +45,7 @@ export function FrameView(props: { model: FrameModel }) {
     <>
       <Html html={props.model.behind} />
       <div class="abs" data-t="lower" style={{ inset: 0 }} />
-      <ThemedScreen
-        theme={props.model.theme}
-        accent={SWATCHES[DEFAULT_ACCENTS.play]}
-        class="pb-frame"
-      >
+      <ThemedScreen theme="black" accent={SWATCHES[DEFAULT_ACCENTS.play]} class="pb-frame">
         <DrawerView
           title={props.model.title}
           scope={props.model.scope}

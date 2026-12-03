@@ -70,8 +70,6 @@ const MARKS = {
 
 const BLACK_KIT = {
   page: '#000',
-  /* What shows through a translucent page. */
-  backdrop: '#000',
   ink: '#f0f0f0',
   'ink-dim': '#777',
   'ink-muted': '#9a9a9a',
@@ -84,7 +82,7 @@ const BLACK_KIT = {
   'focus-plate': '#1f1f1f',
   'focus-plate-edge': 'inset 0 1px 0 #2d2d2d, inset 0 -1px 0 #2d2d2d',
   ring: 'inset 0 0 0 2px #fff',
-  'row-ring': 'inset 0 0 0 0 transparent',
+  'row-ring': 'none',
   stripe: '3.5px',
   panel: '#060606',
   'panel-edge': 'inset 0 0 0 1px #2c2c2c',
@@ -103,11 +101,7 @@ const BLACK_KIT = {
   message: '#e6e6e6',
   'message-ink': '#000',
   radius: '0px',
-  /* What blurs the picture under a panel or a plate. */
-  blur: 'none',
   'over-text': '0 1px 2px rgb(0 0 0 / 0.9), 0 0 6px rgb(0 0 0 / 0.6)',
-  /* The shadow of text on a plate that lets the picture through. */
-  'plate-text': 'none',
   /* A slider: a hairline, a thin bar for the thumb. */
   'slider-track': '#3a3a3a',
   'slider-track-h': '2px',
@@ -235,9 +229,6 @@ const GLASS_KIT = {
   well: 'rgb(0 0 0 / 0.3)',
   'well-edge': 'inset 0 1px 0 rgb(0 0 0 / 0.3)',
   radius: '12px',
-  backdrop: '#131315',
-  blur: 'blur(22px) saturate(1.4)',
-  'plate-text': '0 1px 2px rgb(0 0 0 / 0.68)',
   /* A slider: a translucent pill, a round thumb. */
   'slider-track': 'rgb(255 255 255 / 0.18)',
   'slider-track-h': '6px',
