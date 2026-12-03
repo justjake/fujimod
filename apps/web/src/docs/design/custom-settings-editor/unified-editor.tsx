@@ -1134,7 +1134,7 @@ export function UnifiedEditor(props: {
       case 'header':
         return RAIL_SECTION_NAMES[f.section];
       case 'raw':
-        return 'RAW CONVERSION';
+        return f.item === 'version' ? 'PHOTO LOOKS' : s().versioned ? 'LOOKS & RAW' : 'RAW CONVERSION';
       case 'setting':
         return focusedSetting()?.name;
       case 'recipe':
@@ -1167,6 +1167,11 @@ export function UnifiedEditor(props: {
       case 'rail':
         return 'OK / ▶ TO ENTER';
       case 'raw':
+        if (f.item === 'version') {
+          const av = activeVersionObj();
+          if (!av || (s().activeVersion ?? 0) === 0) return 'ORIGINAL · OK FOR NEW';
+          return `${activeFilm().name} (${av.label})`;
+        }
         return activeRawFrame(s()).name;
       case 'setting': {
         const setting = focusedSetting();
@@ -1212,17 +1217,19 @@ export function UnifiedEditor(props: {
       case 'raw':
         return typeof f.item === 'number'
           ? 'LIST'
-          : f.item === 'reflect'
-            ? 'REFLECT'
-            : f.item === 'create'
-              ? 'CREATE'
-              : f.item === 'newVersion'
-                ? 'NEW VERSION'
-                : f.item === 'createAll'
-                  ? 'APPLY ALL'
-                  : f.item === 'createPicked'
-                    ? 'APPLY PICKED'
-                    : undefined;
+          : f.item === 'version'
+            ? 'NEW LOOK'
+            : f.item === 'reflect'
+              ? 'REFLECT'
+              : f.item === 'create'
+                ? 'CREATE'
+                : f.item === 'newVersion'
+                  ? 'NEW LOOK'
+                  : f.item === 'createAll'
+                    ? 'APPLY ALL'
+                    : f.item === 'createPicked'
+                      ? 'APPLY PICKED'
+                      : undefined;
       case 'film-tiles':
         return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
       case 'recipe':
@@ -1275,7 +1282,15 @@ export function UnifiedEditor(props: {
     return f.kind === 'rail' && f.id === id;
   };
   const isRawFocused = (
-    item: 'strip' | 'reflect' | 'create' | 'createAll' | 'createPicked' | 'newVersion' | number,
+    item:
+      | 'version'
+      | 'strip'
+      | 'reflect'
+      | 'create'
+      | 'createAll'
+      | 'createPicked'
+      | 'newVersion'
+      | number,
   ) => {
     const f = s().focus;
     return f.kind === 'raw' && f.item === item;
@@ -1616,7 +1631,7 @@ export function UnifiedEditor(props: {
             const bLabel = () =>
               c().b === 'opened'
                 ? s().versioned
-                  ? 'AS SHOT'
+                  ? 'ORIG'
                   : 'SAVED'
                 : BASES[c().b as number].name;
             const bSameAsA = () =>
@@ -1836,7 +1851,7 @@ export function UnifiedEditor(props: {
               <section ref={(el) => (sectionRefs.raw = el)} class="pt-[5px] pb-[6px]">
                 <SectionHeading
                   icon="raw"
-                  title={s().versioned ? 'VERSIONS & RAW' : 'RAW CONVERSION'}
+                  title={s().versioned ? 'LOOKS & RAW' : 'RAW CONVERSION'}
                   collapsed={s().collapsed.raw}
                   focused={isHeadingFocused('raw')}
                   onToggle={() => toggleSection('raw')}
@@ -1858,26 +1873,61 @@ export function UnifiedEditor(props: {
                     class="flex flex-col"
                     style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}
                   >
-                    <div
-                      class="flex h-[46px] items-center gap-[8px] px-[10px]"
-                      data-focused={isRawFocused('strip') ? '' : undefined}
-                      style={CELL(isRawFocused('strip'))}
-                      onPointerDown={() =>
-                        update({ ...s(), focus: { kind: 'raw', item: 'strip' } })
-                      }
-                    >
-                      <div class="flex min-w-0 grow flex-col gap-[2px]">
-                        <span class="truncate text-[18px] leading-none font-semibold text-white">
-                          {activeRawFrame(s()).name}
-                        </span>
-                        <span class="truncate text-[13px] leading-none text-white/60 tabular-nums">
-                          {activeRawFrame(s()).info}
+                    <Show when={s().versioned && s().versions?.length}>
+                      <div
+                        data-focused={isRawFocused('version') ? '' : undefined}
+                        class="relative flex items-center"
+                        style={{
+                          height: `${ROW_H}px`,
+                          'padding-right': `${ROW_INSET.right}px`,
+                          ...(flush() ? CELL(isRawFocused('version')) : {}),
+                        }}
+                      >
+                        <div
+                          class="flex shrink-0 items-center justify-center self-stretch"
+                          style={{ width: `${ICON_COL}px` }}
+                          onClick={() => update({ ...s(), focus: { kind: 'raw', item: 'version' } })}
+                        >
+                          <Wordmark
+                            word="Look"
+                            color={isRawFocused('version') ? '#fff' : 'rgb(255 255 255 / 0.7)'}
+                          />
+                        </div>
+                        <Choice
+                          items={(s().versions ?? []).map((v) => v.label)}
+                          value={s().activeVersion ?? 0}
+                          width={controlWidth()}
+                          height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
+                          focused={isRawFocused('version')}
+                          changed={(s().activeVersion ?? 0) > 0}
+                          bare={flush()}
+                          pick={(idx) => props.onSelectVersion?.(idx)}
+                          onFocus={() => update({ ...s(), focus: { kind: 'raw', item: 'version' } })}
+                        />
+                      </div>
+                    </Show>
+                    <Show when={!s().versioned || rawList().length > 1}>
+                      <div
+                        class="flex h-[46px] items-center gap-[8px] px-[10px]"
+                        data-focused={isRawFocused('strip') ? '' : undefined}
+                        style={CELL(isRawFocused('strip'))}
+                        onPointerDown={() =>
+                          update({ ...s(), focus: { kind: 'raw', item: 'strip' } })
+                        }
+                      >
+                        <div class="flex min-w-0 grow flex-col gap-[2px]">
+                          <span class="truncate text-[18px] leading-none font-semibold text-white">
+                            {activeRawFrame(s()).name}
+                          </span>
+                          <span class="truncate text-[13px] leading-none text-white/60 tabular-nums">
+                            {activeRawFrame(s()).info}
+                          </span>
+                        </div>
+                        <span class="shrink-0 text-[16px] leading-none text-white/70 tabular-nums">
+                          {s().crop}/{rawList().length}
                         </span>
                       </div>
-                      <span class="shrink-0 text-[16px] leading-none text-white/70 tabular-nums">
-                        {s().crop}/{rawList().length}
-                      </span>
-                    </div>
+                    </Show>
                     {/* The conversion's settings and actions, as a grid of menu rows: the arrows
                       move among them and OK opens a row's list. */}
                     <div class="grid grid-cols-2" style={{ gap: 'var(--m-group-gap)' }}>
@@ -1931,7 +1981,7 @@ export function UnifiedEditor(props: {
                         }
                       >
                         <MenuTile
-                          value="NEW VERSION"
+                          value="NEW LOOK"
                           focused={isRawFocused('newVersion')}
                           run={() => props.onNewVersion?.()}
                         />

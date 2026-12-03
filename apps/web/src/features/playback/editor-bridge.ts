@@ -219,6 +219,48 @@ export function buildSavedRecipesFromSlots(
   return out;
 }
 
+const FILM_LOOK_TAGS: Record<string, string> = {
+  provia: 'PRO',
+  velvia: 'VEL',
+  astia: 'AST',
+  'classic-chrome': 'CC',
+  'pro-neg-hi': 'PNH',
+  'pro-neg-std': 'PNS',
+  monochrome: 'MONO',
+  acros: 'ACROS',
+  eterna: 'ET',
+  'classic-neg': 'NC',
+  'nostalgic-neg': 'NN',
+  'reala-ace': 'RA',
+  'leica-x': 'LEI',
+};
+
+export function filmLookTag(filmId: string, films?: readonly FilmEntry[]): string {
+  const direct = FILM_LOOK_TAGS[filmId];
+  if (direct) return direct;
+  const entry = films?.find((f) => f.id === filmId);
+  if (entry) return entry.short.replace(/\s+/g, '').slice(0, 5).toUpperCase();
+  return filmId.slice(0, 4).toUpperCase();
+}
+
+export function uniqueLookLabel(
+  filmId: string,
+  versions: readonly EditVersion[],
+  films?: readonly FilmEntry[],
+  excludeIndex = -1,
+): string {
+  const base = filmLookTag(filmId, films);
+  const used = new Set(
+    versions
+      .filter((_, idx) => idx > 0 && idx !== excludeIndex)
+      .map((v) => v.label.toUpperCase()),
+  );
+  if (!used.has(base)) return base;
+  let n = 2;
+  while (used.has(`${base} ${n}`)) n++;
+  return `${base} ${n}`;
+}
+
 export function ensurePhotoVersions(
   p: Photo,
   films: readonly FilmEntry[],
@@ -241,7 +283,7 @@ export function ensurePhotoVersions(
   const entry = films.find((f) => f.id === preset.filmId) ?? films[3];
   const asShot: EditVersion = {
     id: 'as-shot',
-    label: 'AS SHOT',
+    label: 'ORIG',
     filmId: entry.id,
     film: cloneFilm(entry.film),
     recipeName: p.recipe.toUpperCase(),
@@ -326,19 +368,19 @@ export function buildEditorStateFromPlayback(
   });
 }
 
-function nextVersionNumber(versions: readonly EditVersion[]): number {
+function nextEditId(versions: readonly EditVersion[]): string {
   let max = 0;
   for (const v of versions) {
-    const m = /^V(\d+)$/i.exec(v.label);
+    const m = /^edit-(\d+)$/i.exec(v.id);
     if (m) max = Math.max(max, Number(m[1]));
   }
-  return max + 1;
+  return `edit-${max + 1}`;
 }
 
 /** Sync live look edits into the non-destructive version stack:
- *  - Editing while on AS SHOT (index 0) auto-creates a new working version (V1, V2, ...)
- *  - Editing while on Vn updates Vn in-place (zero file/version spam)
- *  - AS SHOT stays immutable */
+ *  - Editing while on ORIG (index 0) auto-creates a new working look named after its Film Sim (e.g. CC, ACROS)
+ *  - Editing while on an edit updates it in-place (re-labeling cleanly if you switch Film Sim)
+ *  - ORIG stays immutable */
 export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): UnifiedState {
   if (!next.versioned || !next.versions?.length) return next;
   const lookChanged =
@@ -352,10 +394,9 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
   let activeVersion = next.activeVersion ?? 0;
 
   if (activeVersion === 0) {
-    const num = nextVersionNumber(versions);
     const created: EditVersion = {
-      id: `v${num}`,
-      label: `V${num}`,
+      id: nextEditId(versions),
+      label: uniqueLookLabel(next.filmId, versions, next.films),
       filmId: next.filmId,
       film: cloneFilm(next.film),
       recipeName: next.recipeName,
@@ -367,8 +408,13 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
     activeVersion = versions.length - 1;
   } else {
     const cur = versions[activeVersion];
+    const nextLabel =
+      next.filmId !== cur.filmId
+        ? uniqueLookLabel(next.filmId, versions, next.films, activeVersion)
+        : cur.label;
     versions[activeVersion] = {
       ...cur,
+      label: nextLabel,
       filmId: next.filmId,
       film: cloneFilm(next.film),
       recipeName: next.recipeName,
@@ -395,7 +441,7 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
   };
 }
 
-/** Switch to an existing version (0 = AS SHOT, 1..n = V1..Vn). */
+/** Switch to an existing look (0 = ORIG, 1..n = film-named edits). */
 export function selectVersion(s: UnifiedState, index: number): UnifiedState {
   if (!s.versions?.length) return s;
   const clamped = Math.max(0, Math.min(s.versions.length - 1, index));
@@ -420,13 +466,12 @@ export function selectVersion(s: UnifiedState, index: number): UnifiedState {
   };
 }
 
-/** Freeze the current version and fork a brand-new version starting from the current look. */
+/** Freeze the current look and fork a brand-new look starting from the current settings. */
 export function forkNewVersion(s: UnifiedState): UnifiedState {
   if (!s.versions?.length) return s;
-  const num = nextVersionNumber(s.versions);
   const created: EditVersion = {
-    id: `v${num}`,
-    label: `V${num}`,
+    id: nextEditId(s.versions),
+    label: uniqueLookLabel(s.filmId, s.versions, s.films),
     filmId: s.filmId,
     film: cloneFilm(s.film),
     recipeName: s.recipeName,
@@ -724,6 +769,25 @@ export function dispatchEditorKey(
     return requestEditorExit(s, aux);
   }
 
+  // D-pad / rear-dial switching on the Photo Looks strip inside VERSIONS & RAW
+  if (
+    s.versioned &&
+    !hasBlockingOverlay(s) &&
+    s.focus.kind === 'raw' &&
+    s.focus.item === 'version'
+  ) {
+    const count = s.versions?.length ?? 1;
+    if (k === 'left' || k === 'right' || k === 'rl' || k === 'rr') {
+      const step = k === 'right' || k === 'rr' ? 1 : -1;
+      const cur = s.activeVersion ?? 0;
+      const nextIdx = Math.max(0, Math.min(count - 1, cur + step));
+      return { state: selectVersion(s, nextIdx), aux };
+    }
+    if (k === 'ok') {
+      return { state: forkNewVersion(s), aux };
+    }
+  }
+
   // Detect CREATE JPEG / CREATE ALL / CREATE PICKED triggered via OK
   const triggeringCreate =
     k === 'ok' &&
@@ -889,14 +953,16 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
         ? s.collapsed.film
           ? 'Film tools'
           : 'Close tools'
-        : f.kind === 'raw' && f.item === 'create'
-          ? 'Create JPEG'
-          : f.kind === 'raw' && f.item === 'newVersion'
-            ? 'New version'
-            : f.kind === 'raw' && f.item === 'createAll'
-              ? `Apply all ${raws.length}`
-              : f.kind === 'raw' && f.item === 'createPicked'
-                ? 'Apply picked'
+        : f.kind === 'raw' && f.item === 'version'
+          ? 'New look'
+          : f.kind === 'raw' && f.item === 'create'
+            ? 'Create JPEG'
+            : f.kind === 'raw' && f.item === 'newVersion'
+              ? 'New look'
+              : f.kind === 'raw' && f.item === 'createAll'
+                ? `Apply all ${raws.length}`
+                : f.kind === 'raw' && f.item === 'createPicked'
+                  ? 'Apply picked'
           : f.kind === 'film-curve' || f.kind === 'film-luma'
             ? 'Edit graph'
             : f.kind === 'setting'
@@ -906,11 +972,16 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
               : 'Select';
 
   return {
-    lr: f.kind === 'recipe' || f.kind === 'film-action' || f.kind === 'raw' ? 'Column' : 'Adjust',
+    lr:
+      f.kind === 'raw' && f.item === 'version'
+        ? 'Switch look'
+        : f.kind === 'recipe' || f.kind === 'film-action' || f.kind === 'raw'
+          ? 'Column'
+          : 'Adjust',
     ud: 'Row',
     ok: okAction,
     disp: 'Rail / Exit',
-    rd: 'Dial value',
+    rd: f.kind === 'raw' && f.item === 'version' ? 'Switch look' : 'Dial value',
     rp: aux.previewZoom > 1 ? `Zoom ${aux.previewZoom}×` : 'Zoom 2×',
     fd: frontLabel,
     q: qExitLabel,
