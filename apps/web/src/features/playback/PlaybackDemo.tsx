@@ -730,7 +730,11 @@ export function PlaybackDemo() {
     if (saved !== engine.OPT.cssPpi) {
       engine.setOption('cssPpi', saved);
     }
-    if (screenEl) engine.mount(screenEl);
+    // A component screen cannot be mounted while the page settles.
+    let gone = false;
+    queueMicrotask(() => {
+      if (!gone && screenEl) engine.mount(screenEl);
+    });
     updateScale();
 
     let observer: ResizeObserver | undefined;
@@ -739,6 +743,7 @@ export function PlaybackDemo() {
       observer.observe(boxEl);
     }
     return () => {
+      gone = true;
       observer?.disconnect();
       if (eraseHoldTimer) clearTimeout(eraseHoldTimer);
       if (hintEraseHoldTimer) clearTimeout(hintEraseHoldTimer);
@@ -1362,11 +1367,6 @@ export function PlaybackDemo() {
                 ref={(el) => (screenEl = el)}
                 role="img"
                 aria-label="Camera screen"
-                innerHTML={
-                  typeof window === 'undefined'
-                    ? `<div class="view">${engine.initialHtml()}</div>`
-                    : undefined
-                }
                 style={{
                   transform: `scale(${scale()})`,
                   visibility: editorState() ? 'hidden' : undefined,
