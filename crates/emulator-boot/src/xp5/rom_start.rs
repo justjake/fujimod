@@ -149,6 +149,12 @@ impl Handoff {
                 ))
                 .map_err(|error| format!("card-handoff.toml: {error}")),
             ),
+            "xe5-112" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xe5/1.12/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
             _ => None,
         }
     }
@@ -376,6 +382,8 @@ mod tests {
         extents.sort_unstable();
         assert!(extents.windows(2).all(|pair| pair[0].1 <= pair[1].0));
         assert!(Handoff::for_firmware("x100vi-131").is_none());
+        let x_e5 = Handoff::for_firmware("xe5-112").unwrap().unwrap();
+        assert_eq!(x_e5.power_controller_registers["10"], 2);
     }
 
     #[test]
