@@ -43,6 +43,16 @@
     ]
   },
   "boot": {
+    "sd": {
+      "hold": [
+        {
+          "id": "front_command_dial.press"
+        },
+        {
+          "id": "rear_command_dial.press"
+        }
+      ]
+    },
     "firmware_update": {
       "hold": [
         {
