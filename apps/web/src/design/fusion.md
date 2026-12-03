@@ -310,12 +310,22 @@ joined app; this branch's copy of playback and this document then retire.
 
 Where the two differ:
 
-- **Versions** are 1079's: ORIG and versions named after their film (CC,
-  ACROS), saved when the editor is left, + NEW to start another. They
-  replace this document's SAVE AS and numbered versions.
+- **Versions** are 1079's: saved when the editor is left, + NEW to start
+  another, editing the shot as taken starts one. They replace this
+  document's SAVE AS. Versions are numbered, and the number only goes up:
+  an erased version's number is never reused. The film's short name follows
+  it where a version is listed (3 CC, 4 AST). File names carry only the
+  number, never the film.
 - **▲▼ in playback** are 1079's: ▼ shows the histogram, and ▲▼ start and
   stop a movie.
 - **MENU/OK** is this document's: it always raises THIS FRAME.
+- **The kit** carries over: 1079's playback screens and editor move onto
+  the terms and the theme tables, view by view, after the editor's
+  sections; 1079's theme styles become values in the tables.
+- **The guided tour** is 1079's. Its steps follow the keys above, and it
+  gains steps for CROP and CUSTOM SETTINGS.
+- **Controls:** the camera back under the screen is this document's, the
+  body's real rear controls; tapping a key in a legend presses it, as in 1079.
 
 ## Order of work
 
