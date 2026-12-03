@@ -43,7 +43,7 @@ export type ViewName =
   | 'actions'
   | 'compare'
   | 'zoom'
-  | 'frame'
+  | 'qpage'
   | 'slotpick'
   | 'erase'
   | 'purge'
@@ -310,16 +310,6 @@ export interface SlotPickState {
   back: ViewName;
 }
 
-/** The drawer raised over a frame: THIS FRAME or THIS CLIP. */
-export interface FrameState {
-  /** The focused tool. */
-  focus: number;
-  /** RATING's stars stand in for the tools. */
-  stars: boolean;
-  /** The screen the drawer rose from, and returns to. */
-  from: ViewName;
-}
-
 export interface MovieState {
   playing: boolean;
   t: number;
@@ -339,7 +329,10 @@ export interface PlaybackState {
   rej: RejectsState;
   cmp: CompareState | null;
   zoom: ZoomState | null;
-  frame: FrameState;
+  q: number;
+  qScroll: number;
+  qFrom: ViewName | null;
+  qGroup: PhotoGroup | null;
   pick: PickerState | null;
   slot: SlotPickState | null;
   menu: number;

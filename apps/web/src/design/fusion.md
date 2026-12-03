@@ -318,10 +318,10 @@ Where the two differ:
   number, never the film.
 - **▲▼ in playback** are 1079's: ▼ shows the histogram, and ▲▼ start and
   stop a movie.
-- **MENU/OK** is this document's: it always raises THIS FRAME.
-- **The kit** carries over: 1079's playback screens and editor move onto
-  the terms and the theme tables, view by view, after the editor's
-  sections; 1079's theme styles become values in the tables.
+- **MENU/OK** is this document's: it always raises THIS FRAME, drawn as
+  1079 draws it; the front dial turns it to the burst.
+- **Looks:** playback keeps 1079's look and themes. Only the editor takes
+  this document's look.
 - **The guided tour** is 1079's. Its steps follow the keys above, and it
   gains steps for CROP and CUSTOM SETTINGS.
 - **Controls:** the camera back under the screen is this document's, the
@@ -338,10 +338,7 @@ data, and mounts the component into the view, unmounting it when the view
 leaves. The components keep 1079's markup classes, styles and data
 attributes and draw pixel for pixel as its HTML did, checked by comparing
 screenshots of the same keys before and after. A popup takes the screen
-behind it as markup rendered from that screen's model. MENU/OK's THIS FRAME
-is the kit's drawer, in place of 1079's frame list. The other screens move
-onto the kit's pieces and 1079's styles into the theme tables, a look change
-reviewed screen by screen.
+behind it as markup rendered from that screen's model.
 
 ## Order of work
 
