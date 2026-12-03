@@ -1009,7 +1009,7 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
             conf.recompile_on_fastmem_failure = true;
         }
     }
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     // The worker serves Thumb callbacks at the recorded instruction position.
     conf.record_access_position = thumb_only;
 #endif
@@ -1072,7 +1072,7 @@ void dynarmic_set_native_loop_acceleration(DynarmicInstance* inst, bool enabled)
 }
 
 void dynarmic_enable_thumb_access_fusion(DynarmicInstance* inst) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     if (inst->thumb_only && !inst->fuse_thumb_scalar_prefix) {
         inst->fuse_thumb_scalar_prefix = true;
         inst->jit->ClearCache();
@@ -1088,7 +1088,7 @@ void dynarmic_observe_stores(DynarmicInstance* inst, bool enabled) {
 }
 
 uint64_t dynarmic_access_ticks_remaining(DynarmicInstance* inst) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__) || defined(_M_X64)
     return inst->jit->AccessTicksRemaining();
 #else
     (void)inst;
