@@ -3180,7 +3180,7 @@ export class PlaybackEngine {
         ['OK', 'OPEN'],
         ['AE-L', 'PICK'],
         ['Fn', 'SET KEY'],
-        ['Q', 'EDIT LOOK'],
+        ['Q', 'EDIT RAW'],
         ['AF-L', 'COMPARE'],
       ])
     );
@@ -4482,7 +4482,7 @@ export class PlaybackEngine {
             rd: this.st.inGroup ? 'Grid / zoom' : 'Library / zoom',
             rp: '100%',
             fd: 'Session',
-            q: 'Edit look (RAW)',
+            q: 'Edit RAW',
             fn: this.st.inGroup
               ? 'Key frame'
               : this.OPT.groupToggle === 'fn'
@@ -4511,7 +4511,7 @@ export class PlaybackEngine {
           rd: this.st.inGroup ? 'Grid / zoom' : 'Library / zoom',
           rp: '100%',
           fd: 'Session',
-          q: 'Edit look (RAW)',
+          q: 'Edit RAW',
           fn: this.st.inGroup
             ? 'Key frame'
             : this.OPT.groupToggle === 'fn'
@@ -4543,7 +4543,7 @@ export class PlaybackEngine {
             ok: 'Open',
             disp: 'Photo',
             fd: 'Switch tab',
-            q: 'Edit look (RAW)',
+            q: 'Edit RAW',
             fn:
               L.tab === 0 && this.OPT.groupToggle === 'fn'
                 ? this.S.grouped
@@ -4563,7 +4563,7 @@ export class PlaybackEngine {
             disp: 'Photo',
             rd: 'Grid size',
             fd: 'Switch tab',
-            q: 'Edit look (RAW)',
+            q: 'Edit RAW',
             fn: this.OPT.groupToggle === 'fn' ? (this.S.grouped ? 'Flat view' : 'Grouped') : '',
             ael: 'Pick',
             afl: 'Compare',
@@ -4578,7 +4578,7 @@ export class PlaybackEngine {
             disp: 'Photo',
             rd: 'Grid size',
             fd: 'Switch tab',
-            q: 'Edit look (RAW)',
+            q: 'Edit RAW',
             ael: 'Unpick',
             afl: 'Compare',
             erase: 'Reject / hold',
@@ -4620,7 +4620,7 @@ export class PlaybackEngine {
           rd: 'Library / open',
           rp: '100%',
           fd: 'Other group',
-          q: 'Edit look (RAW)',
+          q: 'Edit RAW',
           fn: 'Key frame',
           ael: 'Pick',
           afl: 'Compare',
@@ -4637,7 +4637,7 @@ export class PlaybackEngine {
           ok: 'Run',
           disp: 'Close',
           fd: canFrame ? 'Frame / Group' : '',
-          q: 'Edit look (RAW)',
+          q: 'Edit RAW',
         };
       }
       case 'compare': {
@@ -4680,7 +4680,7 @@ export class PlaybackEngine {
           ok: 'Change',
           disp: 'Close',
           fd: grp ? 'Frame / Group' : '',
-          q: 'Edit look (RAW)',
+          q: 'Edit RAW',
         };
       }
       case 'slotpick':

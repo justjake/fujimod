@@ -630,7 +630,7 @@ export function exitPromptOptions(s: UnifiedState): ExitPromptOption[] {
 export function quickMenuOptions(s: UnifiedState): ExitPromptOption[] {
   const opts: ExitPromptOption[] = [];
   if (s.versioned) {
-    opts.push({ id: 'newLook', label: 'NEW LOOK (FORK)' });
+    opts.push({ id: 'newLook', label: 'NEW VARIANT (FORK)' });
   }
   const isCustomSlot = (val: string): val is CustomSlot =>
     (CUSTOM_SLOTS as readonly string[]).includes(val);
@@ -970,7 +970,7 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
   const raws = stateRaws(s);
   const f = s.focus;
   const frontLabel = s.compare
-    ? 'Swap B look'
+    ? 'Swap B variant'
     : s.mode === 'raw' && raws.length > 1
       ? 'RAW frame'
       : 'Jump section';
@@ -1009,11 +1009,11 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
           ? 'Film tools'
           : 'Close tools'
         : f.kind === 'raw' && f.item === 'version'
-          ? 'New look'
+          ? 'New variant'
           : f.kind === 'raw' && f.item === 'create'
             ? 'Create JPEG'
             : f.kind === 'raw' && f.item === 'newVersion'
-              ? 'New look'
+              ? 'New variant'
               : f.kind === 'raw' && f.item === 'createAll'
                 ? `Apply all ${raws.length}`
                 : f.kind === 'raw' && f.item === 'createPicked'
@@ -1029,14 +1029,14 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
   return {
     lr:
       f.kind === 'raw' && f.item === 'version'
-        ? 'Switch look'
+        ? 'Switch variant'
         : f.kind === 'recipe' || f.kind === 'film-action' || f.kind === 'raw'
           ? 'Column'
           : 'Adjust',
     ud: 'Row',
     ok: okAction,
     disp: 'Rail / Exit',
-    rd: f.kind === 'raw' && f.item === 'version' ? 'Switch look' : 'Dial value',
+    rd: f.kind === 'raw' && f.item === 'version' ? 'Switch variant' : 'Dial value',
     rp: aux.previewZoom > 1 ? `Zoom ${aux.previewZoom}×` : 'Zoom 2×',
     fd: frontLabel,
     q: qExitLabel,
