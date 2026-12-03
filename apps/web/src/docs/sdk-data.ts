@@ -28,6 +28,7 @@ export type FocalComponent = {
 };
 export interface FocalSdkDocs {
   schema: 1;
+  sharedAssets?: readonly string[];
   components: readonly FocalComponent[];
 }
 
