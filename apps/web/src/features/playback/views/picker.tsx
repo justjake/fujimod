@@ -1,50 +1,80 @@
-/* A setting's choices in a sheet over the screen it was opened from. */
+/* A setting's choices in a drawer over the screen it was opened from. */
 import { Show } from 'solid-js';
 
-import type { Legend } from '../../../design/kit/terms';
-
-import { ListMenu, menuOf, plain } from './lists';
-import { Html, type ViewRow } from './parts';
+import { Html, KeyAction, Pg, Rows, Title, type ViewRow } from './parts';
 
 export interface PickerModel {
   view: 'picker';
   /** The screen behind, as the engine draws it. */
   behind: string;
-  /** The sheet; absent when the setting has no choices to show. */
+  /** The drawer; absent when the setting has no choices to show. */
   drawer: {
     title: string;
-    /** The choice in effect carries `check`. */
     rows: readonly ViewRow[];
     cur: number;
-    scroll: number;
+    slide: boolean;
   } | null;
 }
-
-const LEGEND: Legend = [
-  { cap: 'ok', label: 'SET' },
-  { cap: 'back', label: 'CANCEL' },
-];
 
 export function PickerView(props: { model: PickerModel }) {
   return (
     <>
       <Html html={props.model.behind} />
-      <Show when={props.model.drawer}>
-        {(d) => (
-          <>
-            <div class="abs shade" data-t="out" style={{ inset: 0 }} />
-            <div class="abs pb-sheet" style={{ width: '360px' }}>
-              <ListMenu
-                menu={menuOf(d().title, plain(d().rows))}
-                cur={d().cur}
-                scroll={d().scroll}
-                legend={LEGEND}
-                counter
-              />
-            </div>
-          </>
-        )}
-      </Show>
+      <Show when={props.model.drawer}>{(d) => <PickerDrawer d={d()} />}</Show>
+    </>
+  );
+}
+
+function PickerDrawer(props: { d: NonNullable<PickerModel['drawer']> }) {
+  const d = () => props.d;
+  return (
+    <>
+      <div class="abs shade" data-t="out" style={{ inset: 0 }} />
+      <div
+        class="abs panel side popup"
+        style={{
+          right: 0,
+          top: 0,
+          width: '360px',
+          height: '480px',
+        }}
+      >
+        <Title right={<Pg a={d().cur + 1} b={d().rows.length} />}>{d().title}</Title>
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: '48px',
+            width: '360px',
+            height: '388px',
+            overflow: 'hidden',
+          }}
+        >
+          <Rows rows={d().rows} cur={d().cur} size={24} slide={d().slide} />
+        </div>
+        <div
+          class="pfoot"
+          style={{
+            position: 'absolute',
+            left: 0,
+            bottom: 0,
+            width: '360px',
+            height: '44px',
+            display: 'flex',
+            'align-items': 'center',
+            gap: '18px',
+            padding: '0 18px',
+            'box-sizing': 'border-box',
+            'font-size': '17px',
+            color: 'var(--k-ink-muted)',
+          }}
+        >
+          <KeyAction cap="OK">SET</KeyAction>
+          <KeyAction cap="◀ / BACK" end>
+            CANCEL
+          </KeyAction>
+        </div>
+      </div>
     </>
   );
 }

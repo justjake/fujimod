@@ -3,15 +3,12 @@
    the title's color, and the answers stacked as full-width buttons. The safe
    answer has the focus when it opens. */
 import { For, createSignal } from 'solid-js';
-import type { JSX } from '@solidjs/web';
 
 import type { Screen, Screens } from './screens';
 import type { Question } from './terms';
 
 export function QuestionView(props: {
   question: Question;
-  /** What the message is about, drawn under it: the frames to be erased. */
-  detail?: JSX.Element;
   focus: number;
   /** A tap on an answer. */
   tap?: (index: number) => void;
@@ -23,13 +20,11 @@ export function QuestionView(props: {
     <div class="k-question" data-destroys={destroys() ? '' : undefined}>
       <div class="k-question-title">{props.question.title}</div>
       <div class="k-question-message">{props.question.message}</div>
-      {props.detail ? <div class="k-question-detail">{props.detail}</div> : null}
       <div class="k-answers">
         <For each={props.question.answers}>
           {(answer, i) => (
             <div
               class="k-answer"
-              data-i={i()}
               data-focus={i() === props.focus ? '' : undefined}
               data-dim={props.dim?.(i()) ? '' : undefined}
               onClick={() => props.tap?.(i())}

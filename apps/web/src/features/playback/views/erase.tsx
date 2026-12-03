@@ -1,9 +1,6 @@
 /* ERASE: what OK erases for the photo or group, over the screen it came
  * from. */
-import type { Legend } from '../../../design/kit/terms';
-
-import { ListMenu, menuOf, plain } from './lists';
-import { Html, type ViewRow } from './parts';
+import { Html, KeyAction, Rows, type ViewRow } from './parts';
 
 export interface EraseModel {
   view: 'erase';
@@ -12,28 +9,59 @@ export interface EraseModel {
   info: string;
   rows: readonly ViewRow[];
   cur: number;
+  slide: boolean;
 }
-
-const LEGEND: Legend = [
-  { cap: 'ok', label: 'CONFIRM' },
-  { cap: 'back', label: 'CANCEL' },
-];
 
 export function EraseView(props: { model: EraseModel }) {
   const m = () => props.model;
+  const top = () => Math.max(18, 228 - (48 + m().rows.length * 57 + 44) / 2);
   return (
     <>
       <Html html={m().behind} />
       <div class="abs shade" data-t="out" style={{ inset: 0 }} />
-      <div class="abs pb-modal" style={{ width: '528px' }}>
-        <ListMenu
-          menu={menuOf('ERASE', plain(m().rows))}
-          cur={m().cur}
-          scroll={0}
-          legend={LEGEND}
-          note={m().info}
-          fit
-        />
+      <div
+        class="abs panel popup"
+        style={{
+          left: '96px',
+          top: `${top()}px`,
+          width: '528px',
+          overflow: 'hidden',
+        }}
+      >
+        <div class="title" style={{ position: 'relative' }}>
+          <div class="t">ERASE</div>
+          <span style={{ 'font-size': '18px', color: '#a0a0a0' }}>{m().info}</span>
+        </div>
+        <Rows rows={m().rows} cur={m().cur} size={23} slide={m().slide} />
+        <div
+          style={{
+            height: '44px',
+            display: 'flex',
+            'align-items': 'center',
+            gap: '22px',
+            padding: '0 20px',
+            'font-size': '18px',
+            color: 'var(--k-ink-muted)',
+          }}
+        >
+          <KeyAction cap="OK">CONFIRM</KeyAction>
+          <KeyAction cap="BACK" end>
+            CANCEL
+          </KeyAction>
+        </div>
+      </div>
+      <div
+        class="abs ov ov-sm"
+        style={{
+          left: '40px',
+          top: '444px',
+          width: '640px',
+          'font-size': '17px',
+          color: '#e4e4e4',
+          'text-align': 'center',
+        }}
+      >
+        Short ERASE marks a reject · ERASE REJECTS deletes them.
       </div>
     </>
   );
