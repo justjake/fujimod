@@ -279,7 +279,9 @@ fn main() -> Result<(), String> {
                     board.run_until(150, quantum)?;
                     assert_eq!(get(board.cpu(0)?, Register::X(3)), 1);
                     assert_eq!(get(board.cpu(0)?, Register::X(13)), line);
-                    assert_eq!(get(board.cpu(0)?, Register::X(2)), 106);
+                    // IRQ at tick100, five handler entries, then the counter
+                    // observes its own entry tick before it is charged.
+                    assert_eq!(get(board.cpu(0)?, Register::X(2)), 105);
                     assert_eq!(board.state()["instructions"], serde_json::json!([10]));
                     assert_eq!(board.state()["timeline"]["now"], 150);
                     assert_eq!(board.state()["waiting"], serde_json::json!([true]));
@@ -616,11 +618,14 @@ fn main() -> Result<(), String> {
         let x0 = get(&cpu, Register::X(0));
         cpu.set_interrupt(pin, true)?;
         match run(&cpu, 0x10200, 1).unwrap() {
-            Exit::Trap(t) => assert_eq!(t.syndrome >> 26, 0x18),
-            other => panic!("GIC acknowledge did not trap: {other:?}"),
+            Exit::BeforeInstruction(word) => {
+                assert_eq!(word, 0xd5200000 | ((iar as u32) << 5) | 13);
+            }
+            other => panic!("GIC acknowledge did not stop before entry: {other:?}"),
         }
         assert_eq!(entries, vec![vector]);
-        assert_eq!(cpu.instruction_progress(), Some(1));
+        assert_eq!(cpu.instruction_progress(), Some(0));
+        assert_eq!(get(&cpu, Register::Pc), vector);
         assert_eq!(get(&cpu, sys(0xc201)), 0x10200);
         assert_eq!(get(&cpu, sys(0xc200)), pstate);
         assert_eq!(get(&cpu, Register::X(0)), x0);
@@ -630,9 +635,13 @@ fn main() -> Result<(), String> {
         set(&cpu, Register::X(13), id);
         cpu.set_interrupt(pin, false)?;
         match run(&cpu, vector + 4, 1).unwrap() {
-            Exit::Trap(t) => assert_eq!((t.syndrome >> 26, t.syndrome & 1), (0x18, 0)),
-            other => panic!("GIC EOI did not trap: {other:?}"),
+            Exit::BeforeInstruction(word) => {
+                assert_eq!(word, 0xd5000000 | ((eoir as u32) << 5) | 13);
+            }
+            other => panic!("GIC EOI did not stop before entry: {other:?}"),
         }
+        assert_eq!(cpu.instruction_progress(), Some(0));
+        assert_eq!(get(&cpu, Register::Pc), vector + 4);
         gic.set_spi(32, false)?;
         gic.system(0, eoir, Some(get(&cpu, Register::X(13))))?;
         run(&cpu, vector + 8, 1).unwrap();
@@ -649,15 +658,19 @@ fn main() -> Result<(), String> {
         code(&cpu, 0x10200, &[word]);
         let previous = get(&cpu, Register::X(0));
         match run(&cpu, 0x10200, 1).unwrap() {
-            Exit::Trap(t) => {
+            Exit::BeforeInstruction(observed) if arm64::framework_instruction(word) => {
+                assert_eq!(observed, word);
+                assert_eq!(cpu.instruction_progress(), Some(0));
+            }
+            Exit::Trap(t) if !arm64::framework_instruction(word) => {
                 assert_eq!(t.syndrome >> 26, 0x18);
                 assert_eq!(t.syndrome & 1, 1);
+                assert_eq!(cpu.instruction_progress(), Some(1));
             }
             e => panic!("host input did not trap: {e:?}"),
         }
         assert_eq!(get(&cpu, Register::Pc), 0x10200);
         assert_eq!(get(&cpu, Register::X(0)), previous);
-        assert_eq!(cpu.instruction_progress(), Some(1));
     }
     // MMIO callbacks are guest-only, typed, on the owner thread and reentrant.
     struct Io<'a> {
@@ -1231,11 +1244,11 @@ fn main() -> Result<(), String> {
     cpu.invalidate_code(Some((0x10500, 0x10504)))?;
     run(&cpu, 0x10500, 1).unwrap();
     assert_eq!(get(&cpu, Register::X(0)), x0 + 3);
-    code(&cpu, 0x10600, &[0xd503207f]); // WFI reports a completed architectural hint.
+    code(&cpu, 0x10600, &[0xd503207f]); // The owner completes WFI at its entry tick.
     match run(&cpu, 0x10600, 1).unwrap() {
-        Exit::Hint(fujimod_emulator_cpu::Hint::WaitForInterrupt) => {
-            assert_eq!(get(&cpu, Register::Pc), 0x10604);
-            assert_eq!(cpu.instruction_progress(), Some(1));
+        Exit::BeforeInstruction(0xd503207f) => {
+            assert_eq!(get(&cpu, Register::Pc), 0x10600);
+            assert_eq!(cpu.instruction_progress(), Some(0));
         }
         other => panic!("WFI failed to exit: {other:?}"),
     }

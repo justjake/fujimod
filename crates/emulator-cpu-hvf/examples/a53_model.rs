@@ -153,6 +153,59 @@ fn main() -> Result<(), String> {
     expected[8..16].copy_from_slice(&512_u64.to_le_bytes());
     assert_eq!(observed, expected);
     assert_eq!(get(&cpu, system(0xd000))?, 0);
+    // Framework instructions are unentered exits. The owner observes the
+    // pre-entry clock, completes the instruction, and charges it exactly once.
+    // Exercise a timer read/write and every scheduler hint independently.
+    for word in [
+        mrs(0xdf01, 12), // CNTPCT_EL0.
+        msr(0xdf22, 12), // CNTP_CVAL_EL0.
+        0xd503_205f,     // WFE.
+        0xd503_207f,     // WFI.
+        0xd503_209f,     // SEV.
+        0xd503_20bf,     // SEVL.
+    ] {
+        for (index, instruction) in [0xd503_201f, word, 0x9100_058c].into_iter().enumerate() {
+            cpu.write_memory(0x10300 + index as u64 * 4, &instruction.to_le_bytes())?;
+        }
+        set(&cpu, Register::X(12), 40)?;
+        run(&cpu, 0x10300, 1)?;
+        assert_eq!(get(&cpu, Register::Pc)?, 0x10304);
+        for (begin, expected_progress) in [(0x10300, 1), (0x10304, 0)] {
+            let exit = cpu
+                .run(Run {
+                    begin,
+                    until: None,
+                    watchdog_us: 2_000_000,
+                    instructions: Some(3),
+                })
+                .map_err(|error| error.to_string())?;
+            assert!(
+                matches!(exit, Exit::BeforeInstruction(observed) if observed == word),
+                "framework instruction {word:#010x} entered early: {exit:?}"
+            );
+            assert_eq!(cpu.instruction_progress(), Some(expected_progress));
+            assert_eq!(get(&cpu, Register::Pc)?, 0x10304);
+            assert_eq!(get(&cpu, Register::X(12))?, 40);
+        }
+        // An owner can stop at the entry without consuming or completing it.
+        let exit = cpu
+            .run(Run {
+                begin: 0x10304,
+                until: Some(0x10304),
+                watchdog_us: 2_000_000,
+                instructions: Some(1),
+            })
+            .map_err(|error| error.to_string())?;
+        assert!(matches!(exit, Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(0));
+        assert_eq!(get(&cpu, Register::Pc)?, 0x10304);
+        // Simulate owner completion; resumed native execution must neither
+        // repeat the framework instruction nor charge it in backend progress.
+        set(&cpu, Register::Pc, 0x10308)?;
+        run(&cpu, 0x10308, 1)?;
+        assert_eq!(get(&cpu, Register::Pc)?, 0x1030c);
+        assert_eq!(get(&cpu, Register::X(12))?, 41);
+    }
     let wrong_affinity = vm.cpu(Model::ArmV8A)?;
     set(&wrong_affinity, system(0xc005), 0x0002_0102)?;
     wrong_affinity.configure_aarch64_model(Config::reference())?;
@@ -188,7 +241,7 @@ fn main() -> Result<(), String> {
             .is_err()
     );
     println!(
-        "PASS: Exact A53 identity/affinity, SCTLR projection, 3607-instruction cache loop and portable restore"
+        "PASS: Exact A53 identity/affinity, SCTLR projection, cache loop, before-entry timer/hints and portable restore"
     );
     Ok(())
 }
