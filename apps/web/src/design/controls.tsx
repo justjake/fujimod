@@ -391,13 +391,13 @@ export function Choice(props: {
               const chosen = createMemo(() => Math.abs(i() - dial.shown()) < 0.5);
               const ink = () => (chosen() ? CHOSEN_INK : 'rgb(255 255 255 / 0.72)');
               const art = typeof item === 'string' ? undefined : item.art(ink);
-              const textCompact =
+              const textCompact = () =>
                 typeof item === 'string' &&
                 props.items.length >= 4 &&
                 props.items.every((it) => typeof it === 'string');
               return (
                 <span
-                  class={`relative flex shrink-0 items-center justify-center font-medium tracking-[0.015em] whitespace-nowrap ${textCompact ? 'px-[5px] text-[17px] leading-none' : `${VALUE} ${typeof item === 'string' ? 'px-[7px]' : 'px-[4px]'}`}`}
+                  class={`relative flex shrink-0 items-center justify-center font-medium tracking-[0.015em] whitespace-nowrap ${textCompact() ? 'px-[5px] text-[17px] leading-none' : `${VALUE} ${typeof item === 'string' ? 'px-[7px]' : 'px-[4px]'}`}`}
                   style={{ color: ink() }}
                 >
                   {typeof item === 'string' ? item : art}

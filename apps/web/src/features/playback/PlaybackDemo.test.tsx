@@ -195,36 +195,49 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     flush();
     expect(host.querySelector('button[title="Reset zoom"]')).toBeNull();
 
-    // Unedited: opens on AS SHOT; Q exits cleanly back to Playback
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('AS SHOT');
+    // Unedited: opens on ORIG; Q exits cleanly back to Playback
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('ORIG');
     press('q');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
 
-    // Re-open, make an edit -> auto-creates V1, updates V1 in-place, + NEW forks V2, and Q exits with zero nag modal
+    // Re-open, dial film right (Classic Chrome -> Pro Neg Hi) -> auto-creates film-named look PNH;
+    // + NEW forks PNH 2; D-pad inside LOOKS & RAW switches looks without touch; Q exits with zero nag
     press('q');
-    press('right'); // auto-spawns V1
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('V1');
+    press('right'); // dials to Pro Neg Hi -> auto-creates PNH
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('PNH');
     expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('+ NEW');
-    // Fork V2 from V1
+    // Fork a second look from PNH -> PNH 2
     const newVerBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-ed-verbar button')].find(
       (b) => b.textContent?.includes('+ NEW'),
     );
     expect(newVerBtn).toBeTruthy();
     newVerBtn?.click();
     flush();
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('V2');
-    // Q exits immediately without any "UNSAVED EDITS" confirmation modal and persists V2 badge
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('PNH 2');
+
+    // Verify D-pad access to looks inside LOOKS & RAW (FRONT dial jumps to raw -> Look Choice strip)
+    // Navigate up to LOOKS & RAW heading, expand, move to Look strip, step left back to PNH, then right to PNH 2
+    press('up'); // FILM SIMULATION heading
+    press('up'); // CUSTOM SETTINGS heading
+    press('up'); // LOOKS & RAW heading
+    press('ok'); // expand LOOKS & RAW
+    press('down'); // focus Look Choice strip
+    expect(host.querySelector('.pb-hint [data-h="lr"] span')?.textContent).toBe('Switch look');
+    press('left'); // switch via D-pad from PNH 2 -> PNH
+    press('right'); // switch back to PNH 2
+
+    // Q exits immediately without any "UNSAVED EDITS" confirmation modal and persists PNH 2 badge
     press('q');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
     expect(host.querySelector('.pb-screen')?.textContent).toContain('100-0378');
-    expect(host.querySelector('.pb-screen')?.textContent).toContain('V2');
+    expect(host.querySelector('.pb-screen')?.textContent).toContain('PNH 2');
 
-    // Re-opening Q reloads the full saved version history (AS SHOT, V1, V2)
+    // Re-opening Q reloads the full saved looks (ORIG, PNH, PNH 2)
     press('q');
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('AS SHOT');
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('V1');
-    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('V2');
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('ORIG');
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('PNH');
+    expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('PNH 2');
     press('q');
 
     // Step right to the 5-frame otter burst, pick 1 frame -> Q opens with ALL (5) & PICKED (1) batch controls
@@ -233,31 +246,30 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('ael');
     press('q');
     const burstEd = host.querySelector('.pb-editor-host');
-    expect(burstEd?.textContent).toContain('AS SHOT');
+    expect(burstEd?.textContent).toContain('ORIG');
     expect(burstEd?.textContent).toContain('ALL (5)');
     expect(burstEd?.textContent).toContain('PICKED (1)');
-    // Editing auto-creates V1 and Q exits cleanly without modal
+    // Editing auto-creates film-named look and Q exits cleanly without modal
     press('right');
-    expect(burstEd?.textContent).toContain('V1');
+    expect(burstEd?.textContent).toContain('PNH');
     press('q');
     expect(host.querySelector('.pb-editor-host')).toBeNull();
 
-    // Switch to Promote to gallery mode -> editing a single still immediately stacks [AS SHOT, V1] as EDIT · 2
+    // Switch to Promote to gallery mode -> editing a single still immediately stacks [ORIG, look] as EDIT · 2
     const promoteBtn = [...host.querySelectorAll<HTMLButtonElement>('.pb-opts button')].find(
       (b) => b.textContent === 'Promote to gallery',
     );
     expect(promoteBtn).toBeTruthy();
     promoteBtn?.click();
     flush();
-    // Exit burst strip and step left to an unedited single photo (left of otter burst is 100-0378, go left once more)
+    // Exit burst strip and step left to an unedited single photo
     press('back');
     press('left');
     press('left');
     press('q');
-    press('right'); // auto-creates V1
-    press('q'); // exits -> stacks [AS SHOT, V1] into EDIT · 2 with V1 on top!
+    press('right'); // auto-creates film-named look
+    press('q'); // exits -> stacks [ORIG, look] into EDIT · 2 with the new look on top!
     expect(host.querySelector('.pb-screen')?.textContent).toContain('EDIT · 2');
-    expect(host.querySelector('.pb-screen')?.textContent).toContain('V1');
   } finally {
     dispose();
     host.remove();

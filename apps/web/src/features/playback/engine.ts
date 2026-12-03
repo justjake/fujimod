@@ -1353,7 +1353,7 @@ export class PlaybackEngine {
     const promoteMode = this.OPT.groupEditMode === 'promote';
     const isBurstFrame = Boolean(base.group && base.group.kind !== 'edit');
 
-    // Reverted to AS SHOT (version 0)
+    // Reverted to ORIG (version 0)
     if (opts.activeVersion <= 0) {
       if (promoteMode && base.group?.kind === 'edit') {
         const srcNo = base.sourcePhotoNo ?? base.no;
@@ -1366,19 +1366,20 @@ export class PlaybackEngine {
         base.group.key = origin;
         this.st.photo = origin;
         this.render('');
-        if (!opts.silent) this.toast('SHOWING AS SHOT');
+        if (!opts.silent) this.toast('SHOWING ORIGINAL');
         return origin;
       }
       base.versions = versions;
       base.activeVersion = 0;
       base.developedUrl = undefined;
       base.developedSummary = undefined;
+      base.versionId = undefined;
       base.versionLabel = undefined;
       base.recipe = opts.recipeName;
       base.film = opts.film;
       base.c = opts.slot;
       this.render('');
-      if (!opts.silent) this.toast('REVERTED TO AS SHOT');
+      if (!opts.silent) this.toast('REVERTED TO ORIGINAL');
       return base;
     }
 
@@ -1388,11 +1389,16 @@ export class PlaybackEngine {
       base.versions = versions;
       base.activeVersion = opts.activeVersion;
       const existingPromoted = this.photos.find(
-        (x) => !x.erased && x.sourcePhotoNo === srcNo && x.versionLabel === active.label,
+        (x) =>
+          !x.erased &&
+          x.sourcePhotoNo === srcNo &&
+          (x.versionId === active.id || x.versionLabel === active.label),
       );
       if (existingPromoted) {
         existingPromoted.versions = versions;
         existingPromoted.activeVersion = opts.activeVersion;
+        existingPromoted.versionId = active.id;
+        existingPromoted.versionLabel = active.label;
         existingPromoted.developedUrl = opts.dataUrl ?? existingPromoted.developedUrl;
         existingPromoted.developedSummary = opts.summary;
         existingPromoted.recipe = opts.recipeName;
@@ -1434,6 +1440,7 @@ export class PlaybackEngine {
         developedSummary: opts.summary,
         versions,
         activeVersion: opts.activeVersion,
+        versionId: active.id,
         versionLabel: active.label,
         sourcePhotoNo: srcNo,
         film: opts.film,
@@ -1470,7 +1477,7 @@ export class PlaybackEngine {
       return promoted;
     }
 
-    // Option A on a single still (or existing EDIT stack): keep AS SHOT as frame 1 and stack V1, V2...
+    // Option A on a single still (or existing EDIT stack): keep ORIG as frame 1 and stack looks
     if (promoteMode && !isBurstFrame) {
       const srcNo = base.sourcePhotoNo ?? base.no;
       const origin = this.photos.find((x) => !x.erased && x.no === srcNo) ?? base;
@@ -1492,17 +1499,23 @@ export class PlaybackEngine {
         };
         origin.group = editGroup;
         origin.activeVersion = 0;
+        origin.versionId = undefined;
         origin.versionLabel = undefined;
         origin.developedUrl = undefined;
         this.groups.push(editGroup);
       }
 
       const existingVer = editGroup.frames.find(
-        (x) => !x.erased && x.sourcePhotoNo === srcNo && x.versionLabel === active.label,
+        (x) =>
+          !x.erased &&
+          x.sourcePhotoNo === srcNo &&
+          (x.versionId === active.id || x.versionLabel === active.label),
       );
       if (existingVer) {
         existingVer.versions = versions;
         existingVer.activeVersion = opts.activeVersion;
+        existingVer.versionId = active.id;
+        existingVer.versionLabel = active.label;
         existingVer.developedUrl = opts.dataUrl ?? existingVer.developedUrl;
         existingVer.developedSummary = opts.summary;
         existingVer.recipe = opts.recipeName;
@@ -1529,6 +1542,7 @@ export class PlaybackEngine {
         developedSummary: opts.summary,
         versions,
         activeVersion: opts.activeVersion,
+        versionId: active.id,
         versionLabel: active.label,
         sourcePhotoNo: srcNo,
         film: opts.film,
@@ -1561,6 +1575,7 @@ export class PlaybackEngine {
 
     base.versions = versions;
     base.activeVersion = opts.activeVersion;
+    base.versionId = active.id;
     base.developedUrl = opts.dataUrl ?? base.developedUrl;
     base.developedSummary = opts.summary;
     base.versionLabel = active.label;

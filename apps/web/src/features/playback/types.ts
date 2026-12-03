@@ -130,9 +130,11 @@ export interface Photo {
   developedSummary?: Record<string, string>;
   /** Non-destructive edit versions: index 0 is immutable AS SHOT, 1..n are V1, V2, ... */
   versions?: PhotoEditVersion[];
-  /** Index of the active version currently shown for this photo (0 = AS SHOT). */
+  /** Index of the active version currently shown for this photo (0 = ORIG). */
   activeVersion?: number;
-  /** Short badge label shown in Playback when an edit version is active (e.g. 'V1', 'V2'). */
+  /** Stable id of the active edit version (e.g. 'edit-1') for in-place updates when film label changes. */
+  versionId?: string;
+  /** Short badge label shown in Playback when an edit version is active (e.g. 'CC', 'ACROS'). */
   versionLabel?: string;
   /** Links a promoted gallery version back to its source RAW photo number. */
   sourcePhotoNo?: number;
