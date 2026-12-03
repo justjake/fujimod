@@ -427,10 +427,12 @@ pub fn composite_snapshot(
         let wy = p.work_y as usize;
         let w = width as usize;
         match (p.order, p.alpha) {
-            (PixelOrder::Rgba, Alpha::Straight) => {
+            // Run-length rows are expanded to RGBA when they are captured.
+            (PixelOrder::Rgba | PixelOrder::RunLength, Alpha::Straight) => {
                 composite_unscaled_rgb::<0, false>(s, w, wx, wy, shown, rgba)
             }
-            (PixelOrder::Rgba, Alpha::Premultiplied) => {
+            // Run-length rows are expanded to RGBA when they are captured.
+            (PixelOrder::Rgba | PixelOrder::RunLength, Alpha::Premultiplied) => {
                 composite_unscaled_rgb::<0, true>(s, w, wx, wy, shown, rgba)
             }
             (PixelOrder::Bgra, Alpha::Straight) => {
