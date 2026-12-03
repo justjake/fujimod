@@ -1,11 +1,6 @@
 import { histChannelsSvg, histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
-import {
-  isComponentView,
-  mountView,
-  type ComponentView,
-  type EraseModel,
-  type ViewModel,
-} from './views/views';
+import type { EraseModel } from './views/erase';
+import { isComponentView, mountView, type ComponentView, type ViewModel } from './views/views';
 import {
   buildSampleCard,
   dateOf,
