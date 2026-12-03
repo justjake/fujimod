@@ -1,7 +1,8 @@
 //! Fixed architectural fields; no vCPU IDs, pointers, hooks or host clock state.
 use super::*;
-const MAGIC: &[u8; 8] = b"FMHVF001";
-const LENGTH: usize = 8 + 35 * 8 + 32 * 16 + SYSTEM.len() * 10 + 2 + 40;
+const MAGIC: &[u8; 8] = b"FMHVF002";
+const FIXED_LENGTH: usize = 8 + 35 * 8 + 32 * 16 + SYSTEM.len() * 10 + 2 + 40;
+const MODEL_LIMIT: usize = 4096;
 impl Registers {
     pub fn export(&self) -> Result<Vec<u8>, String> {
         if self
@@ -12,7 +13,12 @@ impl Registers {
         {
             return Err("HVF snapshot system-register layout differs".into());
         }
-        let mut out = Vec::with_capacity(LENGTH);
+        self.validate_model(self.model.as_ref().map(|model| model.config()))?;
+        let model = serde_json::to_vec(&self.model).map_err(|error| error.to_string())?;
+        if model.len() > MODEL_LIMIT {
+            return Err("HVF snapshot AArch64 model extent is too large".into());
+        }
+        let mut out = Vec::with_capacity(FIXED_LENGTH + 4 + model.len());
         out.extend_from_slice(MAGIC);
         for value in self.core {
             out.extend_from_slice(&value.to_le_bytes());
@@ -26,12 +32,22 @@ impl Registers {
         }
         out.extend(self.interrupts.map(u8::from));
         out.extend_from_slice(&self.exclusive.to_bytes());
+        out.extend_from_slice(&(model.len() as u32).to_le_bytes());
+        out.extend_from_slice(&model);
         Ok(out)
     }
     pub fn import(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() != LENGTH || &bytes[..8] != MAGIC {
+        if bytes.len() < FIXED_LENGTH + 4 || &bytes[..8] != MAGIC {
             return Err("invalid HVF CPU snapshot schema/extent".into());
         }
+        let model_length =
+            u32::from_le_bytes(bytes[FIXED_LENGTH..FIXED_LENGTH + 4].try_into().unwrap()) as usize;
+        if model_length > MODEL_LIMIT || bytes.len() != FIXED_LENGTH + 4 + model_length {
+            return Err("invalid HVF CPU snapshot model extent".into());
+        }
+        let model: Option<arm64::cortex_a53::State> =
+            serde_json::from_slice(&bytes[FIXED_LENGTH + 4..])
+                .map_err(|error| format!("invalid HVF CPU snapshot model: {error}"))?;
         let mut cursor = 8;
         let mut core = [0; 35];
         for value in &mut core {
@@ -60,19 +76,77 @@ impl Registers {
             return Err("HVF snapshot interrupt encoding differs".into());
         }
         let interrupts = [bytes[cursor] != 0, bytes[cursor + 1] != 0];
-        let exclusive = exclusive::Saved::from_bytes(&bytes[cursor + 2..])?;
-        Ok(Self {
+        let exclusive = exclusive::Saved::from_bytes(&bytes[cursor + 2..FIXED_LENGTH])?;
+        let saved = Self {
             core,
             vectors,
             system,
             interrupts,
             exclusive,
-        })
+            model,
+        };
+        saved.validate_model(saved.model.as_ref().map(|model| model.config()))?;
+        Ok(saved)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn modeled_checkpoint_preserves_selector_and_controls_and_refuses_inconsistency() {
+        use arm64::cortex_a53::{CSSELR_EL1, Config, SCTLR_EL1, State};
+        let mut model = State::new(Config::reference(), 0x180).unwrap();
+        model.access(CSSELR_EL1, Some(2)).unwrap();
+        let mut monitors = exclusive::Monitors::default();
+        let owner = monitors.register(64).unwrap();
+        let mut core = [0; 35];
+        core[ffi::PSTATE as usize] = 0x3c5;
+        let mut state = Registers {
+            core,
+            vectors: [[0; 16]; 32],
+            system: SYSTEM
+                .iter()
+                .map(|&id| {
+                    (
+                        id,
+                        match id {
+                            SCTLR_EL1 => model.sctlr(),
+                            CSSELR_EL1 => 2,
+                            _ => 0,
+                        },
+                    )
+                })
+                .collect(),
+            interrupts: [false; 2],
+            exclusive: monitors.save(owner),
+            model: Some(model.clone()),
+        };
+        let bytes = state.export().unwrap();
+        let imported = Registers::import(&bytes).unwrap();
+        assert_eq!(imported.model, Some(model));
+        assert_eq!(imported.export().unwrap(), bytes);
+        assert!(imported.validate_model(None).is_err());
+        let mut different = Config::reference();
+        different.l2.sets = 512;
+        assert!(imported.validate_model(Some(different)).is_err());
+        let mut bad = bytes.clone();
+        bad[FIXED_LENGTH..FIXED_LENGTH + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(Registers::import(&bad).is_err());
+        let mut bad = bytes;
+        let slot = SYSTEM.iter().position(|&id| id == CSSELR_EL1).unwrap();
+        bad[8 + 35 * 8 + 32 * 16 + slot * 10 + 2] = 0;
+        assert!(Registers::import(&bad).is_err());
+        state.core[ffi::PSTATE as usize] = 0;
+        assert!(state.export().is_err());
+        state.core[ffi::PSTATE as usize] = 0x3c5;
+        state
+            .system
+            .iter_mut()
+            .find(|(id, _)| *id == SCTLR_EL1)
+            .unwrap()
+            .1 ^= 4;
+        assert!(state.export().is_err());
+    }
     #[test]
     fn architecture_roundtrip_preserves_bits_and_rejects_truncation_unknown_registers_and_debug_state()
      {
@@ -90,6 +164,7 @@ mod tests {
                 .collect(),
             interrupts: [true, false],
             exclusive: monitors.save(owner),
+            model: None,
         };
         let bytes = state.export().unwrap();
         assert_eq!(Registers::import(&bytes).unwrap().export().unwrap(), bytes);

@@ -104,6 +104,8 @@ pub struct Run {
     pub configuration: ResolvedConfiguration,
     pub load_snapshot: Option<PathBuf>,
     pub save_snapshot: Option<PathBuf>,
+    /// A complete saved linear flash image, restored before the first instruction.
+    pub flash_image: Option<PathBuf>,
     /// The original update file.
     pub update: crate::FirmwareFile,
     pub manifest: Option<PathBuf>,
@@ -172,6 +174,7 @@ impl Run {
             configuration,
             load_snapshot: None,
             save_snapshot: None,
+            flash_image: None,
             update: update.into(),
             manifest: None,
             watch_pcs: None,
@@ -288,6 +291,7 @@ impl RunHost {
             mut configuration,
             load_snapshot,
             save_snapshot,
+            flash_image,
             update,
             manifest,
             watch_pcs,
@@ -403,7 +407,7 @@ impl RunHost {
             execution_policy: policy,
             quantum: quantum_override.or_else(|| interactive_quantum(policy)),
             camera_settings,
-            flash_seeds: Vec::new(),
+            flash_seeds: flash_image.into_iter().map(|path| (0, path)).collect(),
         };
         let snapshot = load_snapshot
             .as_deref()
@@ -885,13 +889,12 @@ impl RunHost {
             .try_for_each(|back| back.write(&session));
         let output_finish =
             screenshot.map_or_else(|| outputs.finish(), |path| outputs.screenshot(&path));
-        let state = session.board.state();
-        let state_write = serde_json::to_vec_pretty(&state)
-            .map_err(|error| error.to_string())
-            .and_then(|bytes| {
-                std::fs::write(run_directory.join("board-state.json"), bytes)
-                    .map_err(|error| format!("board-state.json: {error}"))
-            });
+        let state = session.board.status_observation()?;
+        let state_write = crate::state_artifact::write_board(
+            &run_directory.join("board-state.json"),
+            &session.board,
+        )
+        .map(|_| ());
         post_mortem(&session.board, &run_directory, &dumps, &hashes);
         if let Some(loaded) = &fujimod {
             let report = loaded.report(&mod_loader::BoardMachine(&session.board));
@@ -942,7 +945,10 @@ impl RunHost {
 
 /// The board's refusal, with where every core stood, for run records.
 fn stop_error(board: &Board, policy: ExecutionPolicy, error: String) -> String {
-    let state = board.state();
+    let state = match board.status_observation() {
+        Ok(state) => state,
+        Err(observation) => return format!("{error}; status observation: {observation}"),
+    };
     eprintln!(
         "FUJIMOD XP5 stop: {}",
         shared_boot_summary(&state, board, policy)

@@ -73,6 +73,9 @@
       "location": "rear",
       "manual_page": 103,
       "face": "AE-L",
+      "connection_ids": [
+        "controls-adc-2"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "AE LOCK ONLY.",
@@ -99,6 +102,9 @@
       "location": "top",
       "manual_page": 8,
       "short_name": "AUTO",
+      "connection_ids": [
+        "controls-gpio-15-7"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -173,6 +179,9 @@
       "location": "rear",
       "manual_page": 21,
       "face": "DISP/BACK",
+      "connection_ids": [
+        "controls-adc-2"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Control indicator displays and return to the previous screen; press in shooting mode to open the Bluetooth connection menu, or hold during playback to go to Bluetooth connection setup.",
@@ -186,6 +195,9 @@
       "location": "top",
       "manual_page": 7,
       "face": "DRIVE",
+      "connection_ids": [
+        "controls-adc-1"
+      ],
       "assignable": false,
       "pushable": true,
       "positions": [
@@ -468,6 +480,10 @@
       "location": "front",
       "manual_page": 84,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-adc-8",
+        "controls-adc-9"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -506,6 +522,10 @@
       "location": "rear",
       "manual_page": 4,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-adc-2",
+        "controls-adc-14"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Tilt or press to select the focus area and navigate menus.",
@@ -566,6 +586,9 @@
       "location": "rear",
       "manual_page": 26,
       "face": "MENU/OK",
+      "connection_ids": [
+        "controls-adc-2"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Open menus and confirm selections.",
@@ -579,6 +602,9 @@
       "location": "rear",
       "manual_page": 54,
       "icon": "playback",
+      "connection_ids": [
+        "controls-adc-1"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Start playback.",
@@ -592,6 +618,9 @@
       "location": "top",
       "manual_page": 45,
       "face": "ON/OFF",
+      "connection_ids": [
+        "controls-power-controller-00"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -623,6 +652,9 @@
       "location": "rear",
       "manual_page": 339,
       "face": "Q",
+      "connection_ids": [
+        "controls-adc-1"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "QUICK MENU.",
@@ -652,6 +684,10 @@
       "location": "top",
       "manual_page": 53,
       "short_name": "SHUTTER",
+      "connection_ids": [
+        "controls-gpio-0-0",
+        "controls-gpio-0-1"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Half-press to focus and lock focus and exposure; press fully to release the shutter.",
@@ -796,5 +832,114 @@
         }
       }
     }
-  }
+  },
+  "ladders": [
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 1
+      },
+      "levels": 4096,
+      "basis": "X-T50 1.32 scanner and factory configuration identify this 12-bit ADC ladder. The released sample comes from the body ADC input defaults. Only independently identified single-contact bands are declared.",
+      "rungs": [
+        {
+          "control_id": "playback_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "X-T50 1.32 scanner physical key 0x58, identified by the firmware key-name decoder. Factory configuration band 3067..3750; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "drive_delete_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "X-T50 1.32 scanner physical key 0x57, identified by the firmware key-name decoder. Factory configuration band 2618..3066; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "quick_menu_button",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "X-T50 1.32 scanner physical key 0x59, identified by the firmware key-name decoder. Factory configuration band 2102..2325; the midpoint activates only this contact."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 2
+      },
+      "levels": 4096,
+      "basis": "X-T50 1.32 scanner and factory configuration identify this 12-bit ADC ladder. The released sample comes from the body ADC input defaults. Only independently identified single-contact bands are declared.",
+      "rungs": [
+        {
+          "control_id": "menu_ok_button",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "X-T50 1.32 scanner physical key 0x5b, identified by the firmware key-name decoder. Factory configuration band 2102..2325; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "disp_back_bluetooth_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "X-T50 1.32 scanner physical key 0x5c, identified by the firmware key-name decoder. Factory configuration band 3067..3750; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "ae_lock_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "X-T50 1.32 scanner physical key 0x5a, identified by the firmware key-name decoder. Factory configuration band 2618..3066; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "focus_stick",
+          "band_low": 0,
+          "band_high": 788,
+          "sample": 394,
+          "basis": "X-T50 1.32 scanner physical key 0x5d, identified by the firmware key-name decoder. Factory configuration band 0..788; the midpoint activates only this contact."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 14
+      },
+      "levels": 4096,
+      "basis": "X-T50 1.32 scanner and factory configuration identify this 12-bit ADC ladder. The released sample comes from the body ADC input defaults. Only independently identified single-contact bands are declared.",
+      "rungs": [
+        {
+          "control_id": "focus_stick.up",
+          "band_low": 1443,
+          "band_high": 1766,
+          "sample": 1604,
+          "basis": "X-T50 1.32 scanner physical key 0x63, identified by the firmware key-name decoder. Factory configuration band 1443..1766; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "focus_stick.down",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "X-T50 1.32 scanner physical key 0x5e, identified by the firmware key-name decoder. Factory configuration band 3067..3750; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "focus_stick.left",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "X-T50 1.32 scanner physical key 0x5f, identified by the firmware key-name decoder. Factory configuration band 2618..3066; the midpoint activates only this contact."
+        },
+        {
+          "control_id": "focus_stick.right",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "X-T50 1.32 scanner physical key 0x61, identified by the firmware key-name decoder. Factory configuration band 2102..2325; the midpoint activates only this contact."
+        }
+      ]
+    }
+  ]
 }

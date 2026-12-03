@@ -119,6 +119,15 @@ fn main() {
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let use_legacy_archive = target_env != "msvc";
     let mut config = cmake::Config::new(&source);
+    println!("cargo:rerun-if-changed=darwin-cache-info.cmake");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        config.define(
+            "CMAKE_PROJECT_INCLUDE",
+            std::env::current_dir()
+                .unwrap()
+                .join("darwin-cache-info.cmake"),
+        );
+    }
     config
         // A compiler-path change makes CMake discard its cache and rerun
         // configuration without our -D options. Start fresh so the selected

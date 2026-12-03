@@ -21,6 +21,10 @@ impl Boot for CatalogBoot {
         if !inputs.flash_seeds.is_empty() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
             return Err("flash seeds require an XP5 run configuration".into());
         }
+        if inputs.execution_policy.is_some() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_)))
+        {
+            return Err("execution_policy requires an XP5 run configuration".into());
+        }
         if let Some(engine) = &inputs.engine {
             resolved.override_engine(
                 engine
@@ -103,6 +107,7 @@ impl Boot for CatalogBoot {
             {
                 return Err("EXR II startup settings do not apply to XP5".into());
             }
+            let execution_policy = inputs.execution_policy.unwrap_or_default();
             let mut camera = boot::open(
                 resolved,
                 boot::StartupInputs::Xp5(boot::xp5::Startup {
@@ -130,11 +135,16 @@ impl Boot for CatalogBoot {
                     output: None,
                     mode,
                     quantum: inputs.quantum,
-                    execution_policy: Default::default(),
+                    execution_policy,
                     camera_settings: inputs.camera_settings,
                     flash_seeds: inputs.flash_seeds,
                 }),
             )?;
+            // Startup configures the worker topology. Apply the policy to the live board as well.
+            camera
+                .session
+                .board
+                .set_execution_policy(execution_policy)?;
             let inputs = camera.take_xp5_inputs()?;
             let read_limit = camera.read_limit;
             let session = camera.session;

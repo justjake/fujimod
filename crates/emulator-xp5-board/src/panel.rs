@@ -38,7 +38,7 @@ pub struct Nodes {
 /// Catalog identities and labels of the body's controls.
 pub struct Names {
     pub keys: BTreeMap<Key, (String, String)>,
-    /// Latched dials and register switches by model name.
+    /// Latched dials and switches by model name.
     pub positions: BTreeMap<String, (String, String)>,
     /// The shutter button and its half- and full-press pads.
     pub shutter: Option<((String, String), [Pin; 2])>,
@@ -311,6 +311,60 @@ pub fn compile(
         });
         controls.push(control);
     }
+    for selector in &options.analog_selectors {
+        let (id, label) = names
+            .positions
+            .get(&selector.name)
+            .ok_or_else(|| format!("selector {} has no catalog control", selector.name))?;
+        let samples: Vec<_> = selector
+            .channels
+            .iter()
+            .map(|&channel| {
+                idle.adc
+                    .get(usize::from(channel))
+                    .copied()
+                    .ok_or_else(|| format!("missing ADC {channel} for {}", selector.name))
+            })
+            .collect::<Result<_, _>>()?;
+        let initial = selector
+            .positions
+            .iter()
+            .find(|position| position.samples == samples)
+            .ok_or_else(|| {
+                format!(
+                    "{} has no position for initial samples {samples:?}",
+                    selector.name
+                )
+            })?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "switch".into(),
+            positions: selector.positions.iter().map(|p| p.label.clone()).collect(),
+            initial: initial.label.clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: selector
+                .positions
+                .iter()
+                .map(|position| Case {
+                    positions: vec![position.label.clone()],
+                    signals: selector
+                        .channels
+                        .iter()
+                        .zip(&position.samples)
+                        .map(|(&channel, &value)| Signal::Analog {
+                            node: nodes.adc.clone(),
+                            channel: usize::from(channel),
+                            value,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        });
+    }
     for switch in &options.switches {
         let (id, label) = names
             .positions
@@ -353,6 +407,35 @@ pub fn compile(
         pin,
         high,
     };
+    for switch in &options.gpio_switches {
+        let (id, label) = names
+            .positions
+            .get(&switch.name)
+            .ok_or_else(|| format!("switch {} has no catalog control", switch.name))?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "switch".into(),
+            positions: vec![switch.low.clone(), switch.high.clone()],
+            initial: if switch.initial_high {
+                &switch.high
+            } else {
+                &switch.low
+            }
+            .clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: [(&switch.low, false), (&switch.high, true)]
+                .into_iter()
+                .map(|(position, high)| Case {
+                    positions: vec![position.clone()],
+                    signals: vec![gpio(switch.pin, high)],
+                })
+                .collect(),
+        });
+    }
     for key in &options.gpio_keys {
         let (id, label) = named(&names.keys, key.key)?;
         controls.push(button(id, label));
@@ -709,6 +792,136 @@ mod tests {
             channel,
             value,
         }
+    }
+
+    #[test]
+    fn xt50_controls_drive_and_release_their_independent_wires() {
+        let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let mut adc = [4095; 15];
+        adc[9] = 0; // S: ADC 8 high, ADC 9 low.
+        let panel = compile(
+            &options,
+            &names,
+            &Nodes {
+                adc: "adc".into(),
+                gpio: "gpio".into(),
+                power: ("spi".into(), 0),
+                rear_dial: None,
+                front_dial: None,
+            },
+            &Idle {
+                adc: &adc,
+                register: &|_| Ok(0),
+            },
+            1_000_000_000,
+        )
+        .unwrap();
+        let switches = SwitchPanel::new(panel.wiring).unwrap();
+        assert_eq!(switches.positions()["focus_mode_selector"], "S");
+        for (position, samples) in [("S", [4095, 0]), ("C", [0, 0]), ("M", [0, 4095])] {
+            let selected = switches
+                .transition("focus_mode_selector", position)
+                .unwrap();
+            let signals = selected.signals().unwrap();
+            assert!(signals.contains(&analog(8, samples[0])));
+            assert!(signals.contains(&analog(9, samples[1])));
+            assert_eq!(
+                selected
+                    .transition("focus_mode_selector", "S")
+                    .unwrap()
+                    .signals()
+                    .unwrap(),
+                switches.signals().unwrap()
+            );
+        }
+        for (id, channel, sample) in [
+            ("menu_ok_button", 2, 2213),
+            ("disp_back_bluetooth_button", 2, 3408),
+            ("ae_lock_button", 2, 2842),
+            ("focus_stick", 2, 394),
+            ("playback_button", 1, 3408),
+            ("drive_delete_button", 1, 2842),
+            ("quick_menu_button", 1, 2213),
+            ("focus_stick.up", 14, 1604),
+            ("focus_stick.down", 14, 3408),
+            ("focus_stick.left", 14, 2842),
+            ("focus_stick.right", 14, 2213),
+        ] {
+            let pressed = switches.transition(id, "pressed").unwrap();
+            assert!(
+                pressed
+                    .signals()
+                    .unwrap()
+                    .contains(&analog(channel, sample)),
+                "{id}"
+            );
+            let released = pressed.transition(id, "released").unwrap();
+            assert_eq!(
+                released.signals().unwrap(),
+                switches.signals().unwrap(),
+                "{id}"
+            );
+        }
+        // A direction and MENU use separate wires and can be held together.
+        let both = switches
+            .transition("menu_ok_button", "pressed")
+            .unwrap()
+            .transition("focus_stick.up", "pressed")
+            .unwrap();
+        assert!(both.signals().unwrap().contains(&analog(2, 2213)));
+        assert!(both.signals().unwrap().contains(&analog(14, 1604)));
+        for (stage, levels) in [("half", [false, true]), ("full", [false, false])] {
+            let pressed = switches.transition("shutter_button", stage).unwrap();
+            for (pin, high) in levels.into_iter().enumerate() {
+                assert!(pressed.signals().unwrap().contains(&Signal::Gpio {
+                    node: "gpio".into(),
+                    pin: Pin {
+                        port: 0,
+                        pin: pin as u8
+                    },
+                    high,
+                }));
+            }
+            assert_eq!(
+                pressed
+                    .transition("shutter_button", "released")
+                    .unwrap()
+                    .signals()
+                    .unwrap(),
+                switches.signals().unwrap()
+            );
+        }
+        assert_eq!(switches.positions()["power_switch"], "ON");
+        // Scanner keys SR_AUTO / SR_MANUAL are opposite levels on GPIO 15.7.
+        let id = "auto_mode_selector_lever";
+        assert_eq!(switches.positions()[id], "AUTO");
+        let manual = switches.transition(id, "manual").unwrap();
+        assert!(manual.signals().unwrap().contains(&Signal::Gpio {
+            node: "gpio".into(),
+            pin: Pin { port: 15, pin: 7 },
+            high: false,
+        }));
+        assert_eq!(
+            manual.transition(id, "AUTO").unwrap().signals().unwrap(),
+            switches.signals().unwrap()
+        );
+        assert!(switches.transition(id, "P").is_err());
+        assert!(
+            switches
+                .transition("power_switch", "OFF")
+                .unwrap()
+                .signals()
+                .unwrap()
+                .contains(&Signal::SerialStatus {
+                    node: "spi".into(),
+                    route: 0,
+                    register: 0,
+                    mask: 1 << 10,
+                    value: 1 << 10,
+                })
+        );
     }
 
     #[test]

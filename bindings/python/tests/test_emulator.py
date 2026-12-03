@@ -2,6 +2,7 @@
 
 import gc
 import importlib
+import json
 import struct
 import weakref
 from types import SimpleNamespace
@@ -189,6 +190,76 @@ def test_asset_and_image_validate_inputs_before_board_construction() -> None:
         Image("program", 0, core=-1)
 
 
+def test_content_manifest_detects_equal_length_ram_change_and_is_passive() -> None:
+    definition = Definition(
+        execution=_execution_graph(),
+        devices=_device_plan(),
+        assets=(),
+        engine="unicorn",
+    )
+    with make_board(definition, {}) as board:
+        captured = board._native.complete_state()
+        before = json.loads(captured.content_manifest())
+        assert before["kind"] == "session-state"
+        assert before == json.loads(captured.content_manifest())
+        assert captured.diff(board._native.complete_state()) is None
+        assert board.instructions == 0
+        board.write_memory(0x11000, b"\x91")
+        changed = json.loads(board._native.complete_state().content_manifest())
+        memory_before = before["children"][1]["children"][0]
+        memory_changed = changed["children"][1]["children"][0]
+        assert memory_before["kind"] == memory_changed["kind"]
+        assert memory_before["state"] == memory_changed["state"]
+        assert memory_before != memory_changed
+        assert before == json.loads(captured.content_manifest())
+        assert board.read_memory(0x11000, 1) == b"\x91"
+        assert board.instructions == 0
+
+
+def test_native_register_bytes_preserves_all_simd_lanes_without_execution() -> None:
+    execution = _execution_graph()
+    execution["processors"] = [
+        {
+            "model": "armv8a",
+            "registers": [
+                ["Pc", 0x10000],
+                ["Pstate", 0x3C5],
+                [
+                    {"Arm64System": {"op0": 3, "op1": 0, "crn": 1, "crm": 0, "op2": 2}},
+                    3 << 20,
+                ],
+            ],
+            "released": True,
+            "mprofile": None,
+            "rprofile": None,
+        }
+    ]
+    # LDR Q0, PC+16; nonuniform low/high halves catch scalar truncation.
+    vector = bytes(range(16))
+    program = struct.pack("<I", 0x9C000080) + bytes(12) + vector
+    asset = Asset("vector-program", len(program))
+    definition = Definition(
+        execution=execution,
+        devices=_device_plan(),
+        assets=(asset,),
+        images=(Image(asset.id, 0x10000, core=0),),
+        engine="unicorn",
+        quantum=1,
+    )
+    with make_board(definition, {asset.id: program}) as board:
+        board.run(1)
+        captured = board._native.complete_state()
+        assert board._native.reg_read_bytes(0, '{"V":0}') == vector
+        assert board._native.reg_read_bytes(0, '{"V":0}') == vector
+        assert board._native.reg_read_bytes(0, '"Pc"') == (0x10004).to_bytes(
+            8, "little"
+        )
+        assert captured.diff(board._native.complete_state()) is None
+        assert board.instructions == 1
+        with pytest.raises(RuntimeError):
+            board._native.reg_read_bytes(0, '{"V":32}')
+
+
 def test_board_rejects_invalid_execution_limits_before_native_calls() -> None:
     definition = Definition(
         execution=_execution_graph(),
@@ -216,9 +287,11 @@ def test_board_from_inputs_validates_configuration_and_paths_first() -> None:
 
 
 @pytest.mark.parametrize("cpu_backend", [None, "unicorn", "dynarmic"])
-def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
+@pytest.mark.parametrize("execution_policy", [None, "interactive"])
+def test_board_from_inputs_forwards_catalog_boot_options(
     monkeypatch: pytest.MonkeyPatch,
     cpu_backend: Literal["unicorn", "dynarmic"] | None,
+    execution_policy: ExecutionPolicy | None,
 ) -> None:
     calls: list[dict[str, object]] = []
 
@@ -242,6 +315,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
         boot_rom="boot.rom",
         flash_seeds=((0x4000, "seed.dat"),),
         cpu_backend=cpu_backend,
+        execution_policy=execution_policy,
     )
     assert calls == [
         {
@@ -265,6 +339,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
             "flash_seeds": [(0x4000, "seed.dat")],
             "engine": None,
             "cpu_backend": cpu_backend,
+            "execution_policy": execution_policy,
             "manifest": None,
             "application_plan": None,
             "discovery": False,
@@ -273,6 +348,24 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
         }
     ]
     board.close()
+
+
+def test_native_from_inputs_rejects_unknown_policy_before_opening() -> None:
+    with pytest.raises(native.NativeError, match="unknown CPU execution policy"):
+        native.Board.from_inputs(
+            configuration_id="xt5-431",
+            update="missing-update.dat",
+            execution_policy="fast",
+        )
+
+
+def test_board_from_inputs_rejects_execution_policy_on_non_xp5() -> None:
+    with pytest.raises(native.NativeError, match="execution_policy requires an XP5"):
+        Board.from_inputs(
+            configuration_id="x70-110-rec",
+            update="missing-update.dat",
+            execution_policy="interactive",
+        )
 
 
 def test_board_from_inputs_rejects_duplicate_overlays_before_native() -> None:

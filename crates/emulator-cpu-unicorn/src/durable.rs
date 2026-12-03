@@ -48,6 +48,21 @@ impl Imported {
         }
     }
 }
+
+/// Inspect captured architectural state without installing a native context.
+pub(super) fn aarch64_state(snapshot: &dyn Snapshot) -> Result<&aarch64::State, String> {
+    let state = if let Some(context) = snapshot.as_any().downcast_ref::<Context>() {
+        context.durable.as_ref().map_err(Clone::clone)?
+    } else if let Some(imported) = snapshot.as_any().downcast_ref::<Imported>() {
+        &imported.state
+    } else {
+        return Err("CPU snapshot belongs to a different backend".into());
+    };
+    match state {
+        Architecture::ArmV8A(state) => Ok(state),
+        _ => Err("CPU snapshot is not AArch64".into()),
+    }
+}
 pub(super) fn capture(cpu: &Core, context: &Context) -> Result<Architecture, String> {
     match cpu.model {
         Model::CortexR5F => Ok(Architecture::CortexR5f(r5::State::capture(cpu, context)?)),

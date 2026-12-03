@@ -471,14 +471,14 @@ impl Actions {
     fn refuse(
         &self,
         generation: &str,
-        timed_writes: bool,
+        xp5: bool,
         power: bool,
         timed_pictures: bool,
     ) -> Result<(), String> {
-        if !self.positions.is_empty() {
+        if !xp5 && !self.positions.is_empty() {
             return Err(format!("set actions need an XP5 run, not {generation}"));
         }
-        if self.hdmi_at_ms.is_some() {
+        if !xp5 && self.hdmi_at_ms.is_some() {
             return Err(format!(
                 "hdmi actions need an XP5 HDMI transmitter, not {generation}"
             ));
@@ -488,7 +488,7 @@ impl Actions {
                 "power_input actions need an XP4 run, not {generation}"
             ));
         }
-        if !timed_writes
+        if !xp5
             && (self.gpio.iter().any(|gpio| gpio.0 != 0)
                 || self.pokes.iter().any(|poke| poke.0 != 0))
         {
@@ -689,7 +689,6 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         ("boot", camera.boot.is_some()),
         ("hold", camera.hold.is_some()),
         ("loader_image", camera.loader_image.is_some()),
-        ("flash_image", camera.flash_image.is_some()),
         ("run_to_rec", camera.run_to_rec.is_some()),
         ("boot_cache", camera.boot_cache.is_some()),
         ("snapshot", camera.snapshot.is_some()),
@@ -701,7 +700,11 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
             ));
         }
     }
-    let mut request = emulator::description::request(camera, &base)?;
+    // XP5 boot restores its linear flash through the startup medium, before execution.
+    // Keep it out of the higher-level open API, which models EXR II flash images.
+    let mut startup_camera = camera.clone();
+    startup_camera.flash_image = None;
+    let mut request = emulator::description::request(&startup_camera, &base)?;
     command_line_scene(
         &arguments.run,
         &mut request.picture,
@@ -724,6 +727,20 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
     }
     .map_err(|error| error.to_string())?;
     let plan = emulator::plan(&library, &request).map_err(|error| error.to_string())?;
+    if let Some(image) = &camera.flash_image {
+        if plan.path != StartupPath::Xp5 {
+            return Err("boot camera.flash_image currently requires XP5".into());
+        }
+        let path = emulator::description::resolve(&base, image);
+        let size = std::fs::metadata(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .len();
+        if size != 0x0800_0000 {
+            return Err(
+                "an XP5 boot flash_image must contain the complete 128 MiB aperture".into(),
+            );
+        }
+    }
     let read_rom = match plan.boot_rom {
         emulator::BootRomUse::Required => true,
         emulator::BootRomUse::Optional => plan.resolved.reference.firmware.boot_rom.is_some(),
@@ -996,9 +1013,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     let report = report?;
     if let Some(directory) = directory {
         let path = directory.join("board-state.json");
-        let state =
-            serde_json::to_vec_pretty(&session.board.state()).map_err(|error| error.to_string())?;
-        std::fs::write(&path, state).map_err(|error| format!("{}: {error}", path.display()))?;
+        boot::state_artifact::write_board(&path, &session.board)?;
     }
     if let Some(path) = boot_options.path(&run.save_snapshot) {
         boot::save_snapshot(&session, &path)?;
@@ -1051,6 +1066,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         configuration: boot_options.resolved.clone(),
         load_snapshot: boot_options.path(&run_options.load_snapshot),
         save_snapshot: boot_options.path(&run_options.save_snapshot),
+        flash_image: boot_options.camera_path(&boot_options.camera.flash_image),
         manifest: boot_options.path(&run_options.manifest),
         watch_pcs: run_options.watch_pcs.clone(),
         watch_writes: run_options.watch_writes.clone(),
@@ -1339,10 +1355,8 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     }
     state["cpu_backend"] = serde_json::json!(cpu_backend);
     if let Some(output) = output {
+        let state = boot::state_artifact::write_value(&output.join("board-state.json"), state)?;
         let report = serde_json::to_string_pretty(&state).map_err(|error| error.to_string())?;
-        std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
-        std::fs::write(output.join("board-state.json"), &report)
-            .map_err(|error| error.to_string())?;
         println!("{report}");
     } else {
         let mut stdout = io::BufWriter::new(io::stdout().lock());
@@ -1617,6 +1631,27 @@ mod tests {
             .is_err()
         );
         assert!(parse_command(args(&["open", "--camera", "a.json", "--output", "out"])).is_err());
+    }
+
+    #[test]
+    fn xp5_accepts_switch_positions_and_hdmi_but_not_raw_power_inputs() {
+        let actions = Actions {
+            positions: vec!["power=OFF@1000".into()],
+            hdmi_at_ms: Some(500),
+            ..Default::default()
+        };
+        assert!(actions.refuse("XP5", true, false, true).is_ok());
+        assert!(actions.refuse("EXR II", false, false, false).is_err());
+        assert!(
+            actions
+                .refuse("application-profile", false, true, true)
+                .is_err()
+        );
+        let with_raw_power = Actions {
+            power: vec!["1000:0=1024".into()],
+            ..actions
+        };
+        assert!(with_raw_power.refuse("XP5", true, false, true).is_err());
     }
 
     #[test]

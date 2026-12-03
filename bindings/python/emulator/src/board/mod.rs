@@ -361,6 +361,20 @@ impl Board {
     fn execution_policy(&self) -> PyResult<&'static str> {
         Ok(self.board()?.execution_policy().name())
     }
+    /// Explicit Exact-only A53 cache/control model. Omission selects the
+    /// documented virtual reference geometry, not a physical camera measurement.
+    #[pyo3(signature = (core, model=None))]
+    fn configure_aarch64_model(&mut self, core: usize, model: Option<&str>) -> PyResult<String> {
+        let config = match model {
+            Some(model) => json::<fujimod_emulator_cpu::arm64::cortex_a53::Config>(model)?,
+            None => fujimod_emulator_cpu::arm64::cortex_a53::Config::reference(),
+        };
+        let encoded = serde_json::to_string(&config).map_err(|e| error(e.to_string()))?;
+        self.board_mut()?
+            .configure_aarch64_model(core, config)
+            .map_err(error)?;
+        Ok(encoded)
+    }
     #[staticmethod]
     #[pyo3(signature=(definition, storage_image=None, card_files=Vec::new(), card_media=Vec::new()))]
     fn from_xp4(
@@ -1418,6 +1432,26 @@ impl Board {
             .read_register(core, json::<Register>(register)?)
             .map_err(error)
     }
+    /// Passive register bytes in the backend's architectural byte order,
+    /// retaining the complete width of SIMD/vector registers.
+    fn reg_read_bytes<'py>(
+        &self,
+        py: Python<'py>,
+        core: usize,
+        register: &str,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let mut bytes = [0; 16];
+        let count = self
+            .board()?
+            .cpu(core)
+            .map_err(error)?
+            .read_register(json::<Register>(register)?, &mut bytes)
+            .map_err(error)?;
+        let bytes = bytes
+            .get(..count)
+            .ok_or_else(|| error("CPU register exceeds supplied output buffer".into()))?;
+        Ok(PyBytes::new(py, bytes))
+    }
     fn reg_write(&self, core: usize, register: &str, value: u64) -> PyResult<()> {
         self.board()?
             .write_register(core, json::<Register>(register)?, value)
@@ -2039,6 +2073,16 @@ pub struct BoardState {
 }
 #[pymethods]
 impl BoardState {
+    /// Content fingerprints of the captured typed state, without backend
+    /// normalization. The snapshot's existing coverage limits still apply.
+    fn content_manifest(&self) -> PyResult<String> {
+        let manifest = self
+            .state
+            .to_checkpoint()
+            .map_err(error)?
+            .content_manifest();
+        serde_json::to_string(&manifest).map_err(|error| PyValueError::new_err(error.to_string()))
+    }
     fn __eq__(&self, other: PyRef<'_, BoardState>) -> bool {
         self.state == other.state
     }

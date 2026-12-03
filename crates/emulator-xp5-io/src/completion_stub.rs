@@ -371,8 +371,7 @@ impl Device for CompletionStub {
             && self.options.irq_pulse
             && !self.masked()
         {
-            cx.set_irq(irq, true);
-            cx.set_irq(irq, false);
+            cx.pulse_irq(irq);
         }
         self.update_line(cx);
     }
@@ -524,11 +523,13 @@ mod tests {
     }
 
     #[test]
-    fn a_pulse_rises_and_falls_at_the_completion() {
+    fn a_pulse_latches_at_the_completion() {
         let mut s = stub("irq_pulse = true");
         let mut h = RecordingHost::default();
         write(&mut s, &mut h, 0x0, 1);
         fire(&mut s, &mut h);
+        // The edge is latched through `pulse_irq`, not driven as a level.
+        assert_eq!(h.pulses, vec![IRQ]);
         assert_eq!(h.irqs, vec![(IRQ, true), (IRQ, false)]);
         assert!(s.state.pending && !s.state.line);
     }

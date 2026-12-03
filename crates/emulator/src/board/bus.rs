@@ -2173,6 +2173,25 @@ impl Bus {
         state["devices"] = Value::Array(devices);
         state
     }
+    pub(super) fn export_state(
+        &self,
+        sink: &mut dyn fujimod_emulator_devices::state::export::Sink,
+    ) -> Result<Value, String> {
+        let devices = self
+            .windows
+            .iter()
+            .map(|w| {
+                Ok(json!({
+                    "windows": w.mappings, "kind": w.device.name(),
+                    "native_dependencies": w.native_dependencies,
+                    "state": w.device.export_state(sink)?,
+                }))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut state = self.observation();
+        state["devices"] = Value::Array(devices);
+        Ok(state)
+    }
     pub(super) fn clock_faults(&self) -> Vec<Value> {
         self.frontier(Some(UNCLOCKED_MMIO))
     }
@@ -2212,6 +2231,40 @@ impl Bus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn artifact_export_uses_direct_device_buffers_instead_of_legacy_json() {
+        use super::*;
+        use fujimod_emulator_devices::state::export;
+        struct LargeBuffer;
+        impl Device for LargeBuffer {
+            fn name(&self) -> &'static str {
+                "large-buffer"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                panic!("observational export")
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {
+                panic!("observational export")
+            }
+            fn save(&self) -> Value {
+                panic!("must not allocate the legacy JSON buffer")
+            }
+            fn export_state(&self, sink: &mut dyn export::Sink) -> Result<Value, String> {
+                Ok(json!({"bytes":export::bytes(sink, &[0xab; 1024])?}))
+            }
+        }
+        let mut bus = Bus::new(Mode::Strict);
+        bus.register(0x1000, 4, Box::new(LargeBuffer)).unwrap();
+        let before = bus.observation();
+        let mut sink = fujimod_emulator_devices::test_host::state_export::Memory::default();
+        let exported = bus.export_state(&mut sink).unwrap();
+        assert_eq!(sink.0, vec![0xab; 1024]);
+        assert_eq!(
+            sink.expand(exported)["devices"][0]["state"]["bytes"],
+            json!(vec![0xab; 1024])
+        );
+        assert_eq!(bus.observation(), before);
+    }
     #[test]
     fn checkpoints_cannot_reclassify_strict_and_discovery_execution() {
         for (mode, saved_mode) in [
