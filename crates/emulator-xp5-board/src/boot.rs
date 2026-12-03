@@ -3656,6 +3656,10 @@ mod gpio_feedback_tests {
             sd_detect(&resolved("xs20-330")).unwrap(),
             serde_json::json!({"port": 11, "pin": 12, "active_high": false})
         );
+        assert_eq!(
+            sd_detect(&resolved("xt50-132")).unwrap(),
+            serde_json::json!({"port": 11, "pin": 12, "active_high": false})
+        );
         // A body that declares no slot leaves the host without a detect pad.
         assert_eq!(
             sd_detect(&resolved("xt5-431")).unwrap(),
