@@ -5,8 +5,8 @@
   "model": "X-T50",
   "version": "1.32",
   "facts": {
-    "located": 14,
-    "total": 17
+    "located": 16,
+    "total": 19
   },
   "boot_rom": null,
   "tracks": [
@@ -101,9 +101,9 @@
           "label": "Function index built and facts located",
           "stage": "analysis",
           "result": "not-run",
-          "passed": 14,
-          "total": 17,
-          "detail": "14 of 17 facts",
+          "passed": 16,
+          "total": 19,
+          "detail": "16 of 19 facts",
           "milestone": true
         },
         {
@@ -227,7 +227,7 @@
         {
           "id": "menu",
           "title": "Menus respond to remote control",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "stock",
@@ -307,9 +307,9 @@
           "id": "menu",
           "label": "Menus",
           "stage": "menu",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
