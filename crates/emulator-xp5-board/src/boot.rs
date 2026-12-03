@@ -2921,6 +2921,7 @@ pub struct OpenOptions {
     pub resources: xp5_board::Resources,
     pub engine: RunEngine,
     pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
+    pub execution_options: factory::ExecutionOptions,
     pub interrupts: Option<InterruptMap>,
     pub aprofile: Vec<(usize, aprofile::Config)>,
     pub images: Vec<MemoryImage>,
@@ -3035,10 +3036,16 @@ pub fn a53_el1_only(
 /// and session, with the inputs that drive its keys and GPIO pins. Firmware
 /// selection and byte identity policy belong to caller.
 pub fn open(
-    options: OpenOptions,
+    mut options: OpenOptions,
 ) -> Result<(fujimod_emulator_session::Session, crate::session::Inputs), String> {
     let policy = options.execution_policy;
-    let mut factory_options = factory::Options::new(options.engine);
+    if options.execution_options.unicorn_workers && options.engine != RunEngine::Unicorn {
+        return Err("Unicorn workers require the Unicorn engine".into());
+    }
+    options.definition["execution_options"] =
+        serde_json::to_value(options.execution_options).map_err(|error| error.to_string())?;
+    let mut factory_options =
+        factory::Options::new(options.engine).with_execution_options(options.execution_options);
     let hvf = options.engine == RunEngine::Hypervisor;
     // A handover source keeps its A53 cores off Dynarmic A64; its M4 still
     // follows `companion_backend`.

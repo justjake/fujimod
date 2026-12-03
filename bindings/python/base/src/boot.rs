@@ -21,6 +21,8 @@ pub struct Inputs {
     pub engine: Option<String>,
     pub cpu_backend: Option<String>,
     pub execution_policy: Option<ExecutionPolicy>,
+    pub unicorn_workers: Option<bool>,
+    pub poll_loops: Option<bool>,
     pub manifest: Option<PathBuf>,
     pub application_plan: Option<PathBuf>,
     pub discovery: bool,

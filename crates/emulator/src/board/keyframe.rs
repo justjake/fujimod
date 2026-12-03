@@ -61,6 +61,7 @@ pub struct Keyframe {
     next_core: usize,
     slice_left: usize,
     quantum: Option<usize>,
+    poll_loops: bool,
     host_pause: bool,
     isolated_core: Option<usize>,
     hooks: Vec<(usize, Option<HookId>)>,
@@ -351,6 +352,7 @@ impl Board {
             next_core: self.next_core.get(),
             slice_left: self.slice_left.get(),
             quantum: self.quantum.get(),
+            poll_loops: self.poll_loops.get(),
             host_pause: self.host_pause.get(),
             isolated_core: self.isolated_core.get(),
             hooks: self.hook_wiring(),
@@ -453,6 +455,7 @@ impl Board {
             for (cpu, saved) in self.cpus.iter().zip(&saved.processors) {
                 cpu.restore(saved.as_ref())?;
             }
+            self.set_poll_loops(saved.poll_loops)?;
             // RAM/TCM restoration can invalidate reservations. The complete
             // physical domain rolls back only after every CPU has restored.
             state
