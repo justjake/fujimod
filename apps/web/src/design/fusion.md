@@ -298,6 +298,25 @@ them.
 - One panel of camera controls beside the screen.
 - One page, with the theme switch.
 
+## Joining the playback pull request
+
+FujiMod pull request 1079 joins the editor to the playback demo on its own
+and is the base going forward. Once it lands, this editor moves into it one
+section at a time, rebuilt into its editor rather than merged: CROP, CUSTOM
+SETTINGS (C1–C7, APPLY, SAVE TO C…, COPY FROM FRAME…), THIS FRAME, the
+column's folding sections, dividers and rail icons, then the theme tables
+and gallery. Each section lands with its tests and a screenshot in the
+joined app; this branch's copy of playback and this document then retire.
+
+Where the two differ:
+
+- **Versions** are 1079's: ORIG and versions named after their film (CC,
+  ACROS), saved when the editor is left, + NEW to start another. They
+  replace this document's SAVE AS and numbered versions.
+- **▲▼ in playback** are 1079's: ▼ shows the histogram, and ▲▼ start and
+  stop a movie.
+- **MENU/OK** is this document's: it always raises THIS FRAME.
+
 ## Order of work
 
 1. Each theme as one table, and the typeface.
