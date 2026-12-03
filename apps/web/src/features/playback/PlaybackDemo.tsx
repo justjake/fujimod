@@ -13,12 +13,12 @@ import { developFrameToDataUrl } from '../../docs/design/custom-settings-editor/
 import { UnifiedEditor } from '../../docs/design/custom-settings-editor/unified-editor';
 import {
   DEFAULT_EDITOR_AUX,
+  activePromptOptions,
   buildEditorStateFromPlayback,
   buildLiveEditorState,
   dispatchEditorKey,
   editorFilmSim,
   editorHints,
-  exitPromptOptions,
   forkNewVersion,
   formatPreviewZoom,
   requestEditorExit,
@@ -162,6 +162,10 @@ export function PlaybackDemo() {
   let eraseLongFired = false;
   let hintEraseHoldTimer: ReturnType<typeof setTimeout> | undefined;
   let hintEraseLongFired = false;
+  let qHoldTimer: ReturnType<typeof setTimeout> | undefined;
+  let qLongFired = false;
+  let hintQHoldTimer: ReturnType<typeof setTimeout> | undefined;
+  let hintQLongFired = false;
   let pulseTimer: ReturnType<typeof setTimeout> | undefined;
   let tourSeqTimers: ReturnType<typeof setTimeout>[] = [];
   let tourCleanup: (() => void) | null = null;
@@ -344,21 +348,45 @@ export function PlaybackDemo() {
     syncTourProgress(prevCombined, combined);
   };
 
-  const runExitAction = (ed: UnifiedState, action: ExitPromptAction) => {
+  const runExitAction = (ed: UnifiedState, action: ExitPromptAction, stayInEditor = false) => {
+    const clearPromptAux: EditorAuxState = { ...latestAux, exitPrompt: null };
     if (action === 'cancel') {
-      const nextAux: EditorAuxState = { ...latestAux, exitPrompt: null };
-      setEditorSync(ed, nextAux);
-      setSnap(buildCombinedSnapshot(engine.snapshot(), ed, nextAux));
+      setEditorSync(ed, clearPromptAux);
+      setSnap(buildCombinedSnapshot(engine.snapshot(), ed, clearPromptAux));
+      return;
+    }
+    if (action === 'newLook') {
+      const prevLbl = ed.versions?.[ed.activeVersion ?? 0]?.label ?? 'ORIG';
+      const nextEd = forkNewVersion(ed);
+      const nextLbl = nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'LOOK';
+      setEditorSync(nextEd, clearPromptAux);
+      setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, clearPromptAux));
+      flashEditorToast(`NEW LOOK · ${nextLbl} (FROM ${prevLbl})`, 1800);
+      return;
+    }
+    if (action === 'revertOrig') {
+      const nextEd = selectVersion(ed, 0);
+      setEditorSync(nextEd, clearPromptAux);
+      setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, clearPromptAux));
+      flashEditorToast('REVERTED TO ORIGINAL', 1600);
       return;
     }
     if (action === 'create') {
       handleCreateJpeg(ed, activeRawFrame(ed));
-      closeEditor();
+      if (!stayInEditor) closeEditor();
+      else {
+        setEditorSync(ed, clearPromptAux);
+        setSnap(buildCombinedSnapshot(engine.snapshot(), ed, clearPromptAux));
+      }
       return;
     }
     if (action === 'createAll') {
       handleCreateBatch(ed, stateRaws(ed), 'ALL');
-      closeEditor();
+      if (!stayInEditor) closeEditor();
+      else {
+        setEditorSync(ed, clearPromptAux);
+        setSnap(buildCombinedSnapshot(engine.snapshot(), ed, clearPromptAux));
+      }
       return;
     }
     if (action === 'createPicked') {
@@ -367,7 +395,11 @@ export function PlaybackDemo() {
         stateRaws(ed).filter((r) => r.picked),
         'PICKED',
       );
-      closeEditor();
+      if (!stayInEditor) closeEditor();
+      else {
+        setEditorSync(ed, clearPromptAux);
+        setSnap(buildCombinedSnapshot(engine.snapshot(), ed, clearPromptAux));
+      }
       return;
     }
     if (action === 'save') {
@@ -376,7 +408,11 @@ export function PlaybackDemo() {
       if (isCustomSlot(ed.slot)) {
         rememberSlotRecipe(ed, ed.slot);
       }
-      closeEditor();
+      if (!stayInEditor) closeEditor();
+      else {
+        setEditorSync(ed, clearPromptAux);
+        setSnap(buildCombinedSnapshot(engine.snapshot(), ed, clearPromptAux));
+      }
       return;
     }
     closeEditor();
@@ -641,7 +677,7 @@ export function PlaybackDemo() {
   };
 
   const pulseButton = (k: KeyCode) => {
-    const visualKey: KeyCode = k === 'eraseLong' ? 'erase' : k;
+    const visualKey: KeyCode = k === 'eraseLong' ? 'erase' : k === 'qLong' ? 'q' : k;
     setPulsedKey(visualKey);
     if (pulseTimer) clearTimeout(pulseTimer);
     pulseTimer = setTimeout(() => {
@@ -667,6 +703,8 @@ export function PlaybackDemo() {
       observer?.disconnect();
       if (eraseHoldTimer) clearTimeout(eraseHoldTimer);
       if (hintEraseHoldTimer) clearTimeout(hintEraseHoldTimer);
+      if (qHoldTimer) clearTimeout(qHoldTimer);
+      if (hintQHoldTimer) clearTimeout(hintQHoldTimer);
       if (pulseTimer) clearTimeout(pulseTimer);
       if (editorToastTimer) clearTimeout(editorToastTimer);
       stopTourPlayback();
@@ -716,7 +754,8 @@ export function PlaybackDemo() {
         return;
       }
       if (res.exitAction) {
-        runExitAction(res.state, res.exitAction);
+        const stayInEditor = latestAux.exitPrompt?.kind === 'quick';
+        runExitAction(res.state, res.exitAction, stayInEditor);
         return;
       }
       if (res.aux.previewZoom !== latestAux.previewZoom) {
@@ -754,6 +793,20 @@ export function PlaybackDemo() {
     if (hintEraseHoldTimer) {
       clearTimeout(hintEraseHoldTimer);
       hintEraseHoldTimer = undefined;
+    }
+  };
+
+  const clearQHold = () => {
+    if (qHoldTimer) {
+      clearTimeout(qHoldTimer);
+      qHoldTimer = undefined;
+    }
+  };
+
+  const clearHintQHold = () => {
+    if (hintQHoldTimer) {
+      clearTimeout(hintQHoldTimer);
+      hintQHoldTimer = undefined;
     }
   };
 
@@ -1298,19 +1351,24 @@ export function PlaybackDemo() {
                     />
                     <Show when={editorAux().exitPrompt}>
                       {(prompt) => {
-                        const opts = () => exitPromptOptions(ed());
+                        const isQuick = () => prompt().kind === 'quick';
+                        const opts = () => activePromptOptions(ed(), prompt());
                         return (
                           <Confirmation
-                            title="UNSAVED EDITS"
-                            message="Export a JPEG, save this recipe to the custom slot, or discard your tweaks before returning to Playback."
+                            title={isQuick() ? 'LOOK ACTIONS' : 'UNSAVED EDITS'}
+                            message={
+                              isQuick()
+                                ? 'Fork a new look, save this recipe to the custom slot, apply across the group, or revert to original.'
+                                : 'Export a JPEG, save this recipe to the custom slot, or discard your tweaks before returning to Playback.'
+                            }
                             actions={opts().map((o) => ({ label: o.label }))}
                             focused={prompt().focus}
                             dark={snap().options.theme !== 'glass'}
                             onSelect={(i) => {
                               const chosen = opts()[i];
-                              if (chosen) runExitAction(ed(), chosen.id);
+                              if (chosen) runExitAction(ed(), chosen.id, isQuick());
                             }}
-                            onCancel={() => runExitAction(ed(), 'cancel')}
+                            onCancel={() => runExitAction(ed(), 'cancel', isQuick())}
                           />
                         );
                       }}
@@ -1333,6 +1391,7 @@ export function PlaybackDemo() {
               {([id, keyLabel]) => {
                 const label = () => snap().hints[id] ?? '';
                 const isErase = id === 'erase';
+                const isQ = id === 'q';
                 return (
                   <button
                     type="button"
@@ -1350,15 +1409,29 @@ export function PlaybackDemo() {
                               pressKey('eraseLong', true);
                             }, 550);
                           }
-                        : undefined
+                        : isQ
+                          ? () => {
+                              if (!label() || !latestEditor) return;
+                              hintQLongFired = false;
+                              clearHintQHold();
+                              hintQHoldTimer = setTimeout(() => {
+                                hintQLongFired = true;
+                                pressKey('qLong', true);
+                              }, 450);
+                            }
+                          : undefined
                     }
-                    onPointerUp={isErase ? clearHintEraseHold : undefined}
-                    onPointerLeave={isErase ? clearHintEraseHold : undefined}
-                    onPointerCancel={isErase ? clearHintEraseHold : undefined}
+                    onPointerUp={isErase ? clearHintEraseHold : isQ ? clearHintQHold : undefined}
+                    onPointerLeave={isErase ? clearHintEraseHold : isQ ? clearHintQHold : undefined}
+                    onPointerCancel={isErase ? clearHintEraseHold : isQ ? clearHintQHold : undefined}
                     onClick={(e) =>
                       blurAnd(e, () => {
                         if (isErase && hintEraseLongFired) {
                           hintEraseLongFired = false;
+                          return;
+                        }
+                        if (isQ && hintQLongFired) {
+                          hintQLongFired = false;
                           return;
                         }
                         triggerHintSlot(id);
@@ -1463,7 +1536,26 @@ export function PlaybackDemo() {
               type="button"
               class={ctlClass('key', 'q')}
               data-k="q"
-              onClick={() => pressKey('q')}
+              onPointerDown={() => {
+                if (!latestEditor) return;
+                qLongFired = false;
+                clearQHold();
+                qHoldTimer = setTimeout(() => {
+                  qLongFired = true;
+                  pressKey('qLong', true);
+                }, 450);
+              }}
+              onPointerUp={clearQHold}
+              onPointerLeave={clearQHold}
+              onPointerCancel={clearQHold}
+              onContextMenu={(e) => e.preventDefault()}
+              onClick={() => {
+                if (qLongFired) {
+                  qLongFired = false;
+                  return;
+                }
+                pressKey('q');
+              }}
             >
               Q
             </button>

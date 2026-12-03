@@ -61,6 +61,7 @@ export type KeyCode =
   | 'fl'
   | 'fr'
   | 'q'
+  | 'qLong'
   | 'fn'
   | 'ael'
   | 'afl'

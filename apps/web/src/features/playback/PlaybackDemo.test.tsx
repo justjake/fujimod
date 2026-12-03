@@ -157,8 +157,8 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     expect(edHost).toBeTruthy();
     expect(edHost?.className).toContain('theme-fuji');
     expect(edHost?.textContent).toContain('DSCF0378');
-    // Q is now clean symmetric toggle back to Playback; AF-L owns A|B compare
-    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('Playback');
+    // Q is now clean symmetric toggle back to Playback (with hold for Look Actions); AF-L owns A|B compare
+    expect(host.querySelector('.pb-hint [data-h="q"] span')?.textContent).toBe('Playback / hold');
     expect(host.querySelector('.pb-hint [data-h="afl"] span')?.textContent).toBe('A|B compare');
 
     // Switch theme to Glass -> editor switches live to theme-glass
@@ -268,12 +268,72 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('left');
     press('q');
     press('right'); // auto-creates film-named look
+    // Hold Q (Shift+Q on keyboard) -> opens LOOK ACTIONS menu with NEW LOOK, SAVE TO C3, REVERT TO ORIG
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Q', shiftKey: true, bubbles: true }));
+    flush();
+    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('LOOK ACTIONS');
+    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('NEW LOOK (FORK)');
+    expect(host.querySelector('.pb-editor-host')?.textContent).toContain('REVERT TO ORIG');
+    press('back'); // close LOOK ACTIONS
     press('q'); // exits -> stacks [ORIG, look] into EDIT · 2 with the new look on top!
     expect(host.querySelector('.pb-screen')?.textContent).toContain('EDIT · 2');
   } finally {
     dispose();
     host.remove();
   }
+});
+
+test('Promote to gallery never orphans a standalone photo when forking a 2nd look on a promoted burst edit', () => {
+  const engine = new PlaybackEngine(96);
+  engine.setOption('groupEditMode', 'promote');
+  // Step onto the 5-frame otter burst
+  engine.press('right');
+  const burst = engine.st.photo?.group;
+  expect(burst?.kind).toBe('burst');
+  const burstFrame = engine.st.photo!;
+  const navBefore = engine.navList().length;
+  const burstCountBefore = burst!.frames.length;
+
+  // 1st edit on burst frame -> promotes 1 standalone photo beside untouched burst (+1 nav item)
+  const v0 = {
+    id: 'as-shot',
+    label: 'ORIG',
+    filmId: 'classic-chrome',
+    film: {} as never,
+    recipeName: 'KODACHROME 64',
+    slot: 'C3',
+    recipe: { shiftR: 0, shiftB: 0 },
+    filmOnly: false,
+  };
+  const v1 = { ...v0, id: 'edit-1', label: 'PNH', filmId: 'pro-neg-hi' };
+  const promoted1 = engine.applyPhotoVersion(burstFrame, {
+    versions: [v0, v1],
+    activeVersion: 1,
+    recipeName: 'Kodachrome 64',
+    film: 'CLASSIC CHROME',
+    slot: 'C3',
+    summary: {},
+  });
+  expect(promoted1).toBeTruthy();
+  expect(promoted1?.group).toBeNull();
+  expect(burst!.frames.length).toBe(burstCountBefore);
+  expect(engine.navList().length).toBe(navBefore + 1);
+
+  // 2nd look forked from the promoted photo -> upgrades promoted1 into EDIT · 2 stack (still +1 nav item, ZERO orphans, burst untouched!)
+  const v2 = { ...v0, id: 'edit-2', label: 'ACROS', filmId: 'acros' };
+  const promoted2 = engine.applyPhotoVersion(promoted1, {
+    versions: [v0, v1, v2],
+    activeVersion: 2,
+    recipeName: 'Tri-X 400',
+    film: 'ACROS',
+    slot: 'C1',
+    summary: {},
+  });
+  expect(promoted2?.group?.kind).toBe('edit');
+  expect(promoted2?.group?.frames.length).toBe(2);
+  expect(promoted1?.group).toBe(promoted2?.group);
+  expect(burst!.frames.length).toBe(burstCountBefore);
+  expect(engine.navList().length).toBe(navBefore + 1);
 });
 
 test('Clickable hint bar and guided tour drive controls, pulse buttons, and track progress', () => {
