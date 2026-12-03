@@ -269,7 +269,9 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     press('q');
     press('right'); // auto-creates film-named look
     // Hold Q (Shift+Q on keyboard) -> opens VARIANT ACTIONS menu with NEW VARIANT, SAVE TO C3, REVERT TO ORIG
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Q', shiftKey: true, bubbles: true }));
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Q', shiftKey: true, bubbles: true }),
+    );
     flush();
     expect(host.querySelector('.pb-editor-host')?.textContent).toContain('VARIANT ACTIONS');
     expect(host.querySelector('.pb-editor-host')?.textContent).toContain('NEW VARIANT (FORK)');

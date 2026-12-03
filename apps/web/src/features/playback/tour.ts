@@ -79,7 +79,8 @@ export const TOUR_STEPS: readonly TourStep[] = [
       if (s.view === 'actions' || s.view === 'qpage') return ['down'];
       return ['ok'];
     },
-    done: (s) => !s.editorOpen && (s.view === 'actions' || s.view === 'qpage' || s.view === 'slotpick'),
+    done: (s) =>
+      !s.editorOpen && (s.view === 'actions' || s.view === 'qpage' || s.view === 'slotpick'),
   },
   {
     id: 'develop',
