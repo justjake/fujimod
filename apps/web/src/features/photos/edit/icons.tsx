@@ -43,7 +43,7 @@ export function RailIcon(props: { id: SectionIconId; color: string; size?: numbe
       {/* TONE CURVE: an S-curve in its box. */}
       <Show when={props.id === 'curve'}>
         <rect x="5" y="5" width="24" height="24" rx="3" {...stroke()} stroke-opacity="0.5" />
-        <path d="M7.5 26.5C14.5 26.5 11.5 17 17 17S19.5 7.5 26.5 7.5" {...stroke()} />
+        <path d="M7.5 26.5C12 26.5 13.5 21 17 17S22 7.5 26.5 7.5" {...stroke()} />
       </Show>
       <Show when={props.id === 'chroma'}>
         <circle cx="17" cy="17" r="10.5" {...stroke()} />
