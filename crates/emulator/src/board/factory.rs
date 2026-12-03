@@ -76,13 +76,29 @@ pub struct Graph {
 /// is a reservation whose pages are committed only as code is generated.
 pub const TRANSLATION_CACHE_BYTES: u32 = 128 << 20;
 
+/// Explicit execution choices for one board, retained by its run definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ExecutionOptions {
+    pub unicorn_workers: bool,
+    pub poll_loops: bool,
+}
+impl Default for ExecutionOptions {
+    fn default() -> Self {
+        Self {
+            unicorn_workers: false,
+            poll_loops: true,
+        }
+    }
+}
+
 pub struct Options {
     pub engine: RunEngine,
     translation_cache_size_bytes: Option<u32>,
     epoch: Option<(u64, Vec<u64>)>,
     ram_fill: Option<u8>,
     coherence: Option<CoherenceOptions>,
-    unicorn_workers: Option<bool>,
+    execution_options: ExecutionOptions,
     mprofile_domain_worker: bool,
     parallel_window_ticks: Option<WindowTicks>,
     dynarmic_a64: bool,
@@ -96,7 +112,7 @@ impl Options {
             epoch: None,
             ram_fill: None,
             coherence: None,
-            unicorn_workers: None,
+            execution_options: ExecutionOptions::default(),
             mprofile_domain_worker: false,
             parallel_window_ticks: None,
             dynarmic_a64: false,
@@ -187,10 +203,15 @@ impl Options {
         self
     }
 
-    /// Run a Unicorn XP5 board's cores on worker threads in concurrent
-    /// windows, instead of `FUJIMOD_UNICORN_WORKERS` deciding.
+    /// Select explicit worker and instruction-proven polling choices.
+    pub fn with_execution_options(mut self, options: ExecutionOptions) -> Self {
+        self.execution_options = options;
+        self
+    }
+
+    /// Run a Unicorn XP5 board's cores on worker threads in concurrent windows.
     pub fn with_unicorn_workers(mut self, on: bool) -> Self {
-        self.unicorn_workers = Some(on);
+        self.execution_options.unicorn_workers = on;
         self
     }
 
@@ -290,7 +311,7 @@ pub(super) struct Engines {
 /// 31.7k inlined, with a 641 us mean window instead of 184 us.
 ///
 /// On the Unicorn engine workers are opt-in, through
-/// [`Options::with_unicorn_workers`] or `FUJIMOD_UNICORN_WORKERS=1`. Their
+/// [`Options::with_unicorn_workers`]. Their
 /// concurrent cohort windows let cores drift up to a whole window apart, so a
 /// lagging core reads devices at a peer's time: on xt5-431 the M4 is never
 /// released. Concurrency is also not a measured win yet: below four hardware
@@ -307,18 +328,7 @@ fn unicorn_workers(graph: &Graph, options: &Options) -> bool {
     if !one_m4_companion || options.engine != RunEngine::Unicorn {
         return false;
     }
-    if let Some(on) = options.unicorn_workers {
-        return on;
-    }
-    match std::env::var("FUJIMOD_UNICORN_WORKERS").ok().as_deref() {
-        Some("0") => false,
-        Some("1") => true,
-        Some(other) => {
-            debug_assert!(false, "unexpected FUJIMOD_UNICORN_WORKERS={other}");
-            false
-        }
-        None => false,
-    }
+    options.execution_options.unicorn_workers
 }
 impl Engines {
     fn new(
@@ -907,6 +917,11 @@ impl Graph {
         domain: Option<DomainAttachment>,
     ) -> Result<Board, String> {
         self.validate()?;
+        if options.execution_options.unicorn_workers && !unicorn_workers(&self, &options) {
+            return Err(
+                "Unicorn workers require the Unicorn engine and an A-profile/M4 graph".into(),
+            );
+        }
         let peripheral_pages = self.peripheral_pages()?;
         let coherence = self.coherence_domain(&options)?;
         // Validate maps before creating a process-wide native VM.
@@ -1040,6 +1055,7 @@ impl Graph {
             previous_instructions,
             options.parallel_window_ticks,
         )?;
+        board.set_poll_loops(options.execution_options.poll_loops)?;
         {
             let mut state = board.state.borrow_mut();
             for (core, processor) in self.processors.iter().enumerate() {
@@ -1222,5 +1238,57 @@ mod peripheral_page_tests {
         graph.peripherals[1].address = 0x24000;
         graph.peripherals[1].physical = 0x30000;
         assert_eq!(graph.peripheral_pages().unwrap().len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod execution_options_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_execution_options_are_independent_and_legacy_defaults_are_stable() {
+        let defaults = ExecutionOptions::default();
+        assert_eq!(defaults, serde_json::from_str("{}").unwrap());
+        assert!(!defaults.unicorn_workers);
+        assert!(defaults.poll_loops);
+        let first = Options::new(RunEngine::Unicorn).with_execution_options(ExecutionOptions {
+            unicorn_workers: true,
+            poll_loops: false,
+        });
+        let second = Options::new(RunEngine::Unicorn);
+        assert!(first.execution_options.unicorn_workers);
+        assert!(!first.execution_options.poll_loops);
+        assert_eq!(second.execution_options, defaults);
+        let graph = Graph {
+            processors: [Model::ArmV8A, Model::CortexM4]
+                .into_iter()
+                .map(|model| Processor {
+                    cpu_backend: Default::default(),
+                    model,
+                    registers: vec![],
+                    released: true,
+                    parked_until_sgi: false,
+                    mprofile: None,
+                    rprofile: None,
+                })
+                .collect(),
+            ram: vec![],
+            dma_mappings: vec![],
+            decoders: vec![],
+            mappings: vec![],
+            peripherals: vec![],
+            instructions_per_tick: Ratio::new(1, 1).unwrap(),
+        };
+        assert!(unicorn_workers(&graph, &first));
+        assert!(!unicorn_workers(&graph, &second));
+        assert!(!unicorn_workers(
+            &graph,
+            &Options::new(RunEngine::Hypervisor).with_execution_options(first.execution_options)
+        ));
+        let restored: ExecutionOptions =
+            serde_json::from_value(serde_json::to_value(first.execution_options).unwrap()).unwrap();
+        assert_eq!(restored, first.execution_options);
+        assert!(serde_json::from_str::<ExecutionOptions>(r#"{"poll_loops": 0}"#).is_err());
+        assert!(serde_json::from_str::<ExecutionOptions>(r#"{"unknown": false}"#).is_err());
     }
 }

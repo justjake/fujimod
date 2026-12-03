@@ -25,6 +25,11 @@ impl Boot for CatalogBoot {
         {
             return Err("execution_policy requires an XP5 run configuration".into());
         }
+        if (inputs.unicorn_workers.is_some() || inputs.poll_loops.is_some())
+            && !matches!(resolved.inputs, Some(RunInputs::Xp5(_)))
+        {
+            return Err("execution options require an XP5 run configuration".into());
+        }
         if let Some(engine) = &inputs.engine {
             resolved.override_engine(
                 engine
@@ -136,6 +141,10 @@ impl Boot for CatalogBoot {
                     mode,
                     quantum: inputs.quantum,
                     execution_policy,
+                    execution_options: fujimod_emulator::board::factory::ExecutionOptions {
+                        unicorn_workers: inputs.unicorn_workers.unwrap_or(false),
+                        poll_loops: inputs.poll_loops.unwrap_or(true),
+                    },
                     camera_settings: inputs.camera_settings,
                     flash_seeds: inputs.flash_seeds,
                 }),

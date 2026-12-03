@@ -34,6 +34,7 @@ pub struct Startup {
     pub output: Option<PathBuf>,
     pub mode: Mode,
     pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
+    pub execution_options: fujimod_emulator::board::factory::ExecutionOptions,
     pub quantum: Option<usize>,
     /// Named camera settings (`setup=done`, `language=en`) the loader start boots with, from
     /// the user profile the firmware's settings layout locates. Empty: the flash as installed.
@@ -89,6 +90,7 @@ pub(super) fn open_startup(
         output: run_directory,
         mode,
         execution_policy,
+        execution_options,
         quantum: quantum_override,
         camera_settings,
         flash_seeds,
@@ -223,6 +225,7 @@ pub(super) fn open_startup(
         run_directory.as_deref(),
         mode,
         execution_policy,
+        execution_options,
         quantum_override,
         rom.as_ref(),
         &loader,

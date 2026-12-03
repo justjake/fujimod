@@ -179,6 +179,12 @@ impl Definition {
         mode: Mode,
         definition: serde_json::Value,
     ) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
+        let execution_options = definition
+            .get("execution_options")
+            .map(|value| serde_json::from_value::<factory::ExecutionOptions>(value.clone()))
+            .transpose()
+            .map_err(|error| error.to_string())?
+            .unwrap_or_default();
         let Self::Xp5 {
             boot_entry: _,
             windows,
@@ -247,6 +253,7 @@ impl Definition {
             resources,
             engine,
             execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
+            execution_options,
             interrupts: interrupts.map(Interrupts::open).transpose()?,
             aprofile,
             images: vec![],
@@ -298,6 +305,45 @@ mod tests {
             "dma_mappings":[{"address":0x10000,"physical":0x10000,"size":0x10000,"permissions":3}],
             "peripherals":[{"core":0,"address":0xff90b000u64,"physical":0xff90b000u64,"size":0x1000}],
             "decoders":[],"instructions_per_tick":[1,1]})).unwrap()
+    }
+
+    #[test]
+    fn execution_options_survive_definition_reopening() {
+        for poll_loops in [false, true] {
+            let spec = specification();
+            let value = json!({"devices": spec, "execution_options": {
+                "unicorn_workers": false, "poll_loops": poll_loops
+            }});
+            let definition: Definition = serde_json::from_value(value["devices"].clone()).unwrap();
+            let (session, _) = definition
+                .open(
+                    graph(),
+                    &BTreeMap::new(),
+                    RunEngine::Unicorn,
+                    Mode::Strict,
+                    value,
+                )
+                .unwrap();
+            assert_eq!(session.board.poll_loops(), poll_loops);
+            let declared = session.definition.clone();
+            drop(session);
+            let definition: Definition =
+                serde_json::from_value(declared["devices"].clone()).unwrap();
+            let (reopened, _) = definition
+                .open(
+                    graph(),
+                    &BTreeMap::new(),
+                    RunEngine::Unicorn,
+                    Mode::Strict,
+                    declared.clone(),
+                )
+                .unwrap();
+            assert_eq!(reopened.board.poll_loops(), poll_loops);
+            assert_eq!(
+                reopened.definition["execution_options"],
+                declared["execution_options"]
+            );
+        }
     }
 
     #[test]
