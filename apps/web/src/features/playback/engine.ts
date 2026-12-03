@@ -1,5 +1,15 @@
 import { histChannelsSvg, histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
+import type { CompareModel, ComparePane } from './views/compare';
 import type { EraseModel } from './views/erase';
+import type { PickerModel } from './views/picker';
+import type { PurgeModel } from './views/purge';
+import type { SecEntry, ViewRow } from './views/parts';
+import type { ActionsModel } from './views/actions';
+import type { QPageModel } from './views/qpage';
+import type { RejectsModel } from './views/rejects';
+import type { SlotPickModel } from './views/slotpick';
+import type { StackModel } from './views/stack';
+import type { ZoomModel } from './views/zoom';
 import { isComponentView, mountView, type ComponentView, type ViewModel } from './views/views';
 import {
   buildSampleCard,
@@ -821,9 +831,16 @@ export class PlaybackEngine {
     return `<span style="display:inline-flex;gap:3px" aria-label="Rated ${n} of 5">${h}</span>`;
   }
 
-  private scrolledAttr(oldTop: number, newTop: number): string {
+  /** How far a scrolled list moved since the last frame, including the
+   * distance carried over from a scroll the user is still making. */
+  private scrollDy(oldTop: number, newTop: number): number {
     const dy = newTop - oldTop + this.scrollCarry;
     this.scrollCarry = 0;
+    return dy;
+  }
+
+  private scrolledAttr(oldTop: number, newTop: number): string {
+    const dy = this.scrollDy(oldTop, newTop);
     return dy ? ` sc scrolly" style="--dy:${dy}px;` : ' sc" style="';
   }
 
@@ -846,7 +863,8 @@ export class PlaybackEngine {
     return `<div style="position:absolute;left:0;top:0;transform:translateX(${cx - (xs[i] ?? 0)}px)"><div class="${d ? 'rollmv' : ''}" style="position:relative;--rx:${d}px">${inner}</div></div>`;
   }
 
-  private ringAt(key: string, ctx: unknown, x: number, y: number, w: number, h: number): string {
+  /** How far a focus ring moves from where it was; records where it is now. */
+  private ringMotion(key: string, ctx: unknown, x: number, y: number): { dx: number; dy: number } {
     const pr = this.ringPrev[key];
     let dx = 0;
     let dy = 0;
@@ -857,6 +875,11 @@ export class PlaybackEngine {
       }
       this.ringPrev[key] = { ctx, x, y };
     }
+    return { dx, dy };
+  }
+
+  private ringAt(key: string, ctx: unknown, x: number, y: number, w: number, h: number): string {
+    const { dx, dy } = this.ringMotion(key, ctx, x, y);
     return `<div class="ring${dx || dy ? ' rmv' : ''}" style="left:${x - 5}px;top:${y - 5}px;right:auto;bottom:auto;width:${w + 10}px;height:${h + 10}px;--fx:${dx}px;--fy:${dy}px;z-index:3"></div>`;
   }
 
@@ -2115,17 +2138,6 @@ export class PlaybackEngine {
     ];
   }
 
-  private qScopeHeader(active: 'frame' | 'group', hasSwitch: boolean, label: string): string {
-    const qBadge =
-      '<span style="width:28px;height:28px;border-radius:4px;border:1.5px solid #ddd;display:inline-flex;align-items:center;justify-content:center;font-size:17px;font-weight:700;letter-spacing:0">Q</span>';
-    if (!hasSwitch) {
-      return `<span style="display:inline-flex;align-items:center;gap:12px">${qBadge}${label}</span>`;
-    }
-    const pill = (id: 'frame' | 'group', txt: string) =>
-      `<span data-qscope="${id}" style="padding:3px 10px;border-radius:4px;font-size:16px;letter-spacing:1.4px;cursor:pointer;${active === id ? 'background:#e6e6e6;color:#111;font-weight:600' : 'color:#aaa;border:1px solid #3c3c3c'}">${txt}</span>`;
-    return `<span style="display:inline-flex;align-items:center;gap:8px">${qBadge}${pill('frame', 'FRAME')}${pill('group', 'GROUP')}</span>`;
-  }
-
   private actionItems(g: PhotoGroup): ListRow[] {
     const fr = this.gFrames(g);
     const keep = fr.filter((f) => !f.rejected);
@@ -2362,6 +2374,24 @@ export class PlaybackEngine {
     switch (view) {
       case 'erase':
         return this.eraseModel();
+      case 'purge':
+        return this.purgeModel();
+      case 'qpage':
+        return this.qPageModel();
+      case 'slotpick':
+        return this.slotPickModel();
+      case 'picker':
+        return this.pickerModel();
+      case 'compare':
+        return this.compareModel();
+      case 'rejects':
+        return this.rejectsModel();
+      case 'stack':
+        return this.stackModel();
+      case 'actions':
+        return this.actionsModel();
+      case 'zoom':
+        return this.zoomModel();
     }
   }
 
@@ -2371,24 +2401,6 @@ export class PlaybackEngine {
         return this.renderSingle();
       case 'lib':
         return this.renderLib();
-      case 'picker':
-        return this.renderPicker();
-      case 'stack':
-        return this.renderStack();
-      case 'actions':
-        return this.renderActions();
-      case 'compare':
-        return this.renderCompare();
-      case 'zoom':
-        return this.renderZoom();
-      case 'qpage':
-        return this.renderQPage();
-      case 'slotpick':
-        return this.renderSlotPick();
-      case 'purge':
-        return this.renderPurge();
-      case 'rejects':
-        return this.renderRejects();
     }
   }
 
@@ -3078,6 +3090,15 @@ export class PlaybackEngine {
     return `<div class="still" style="position:absolute;inset:0">${h}</div>`;
   }
 
+  /** A screen's markup, drawn once from its model. */
+  private modelHtml(model: ViewModel): string {
+    const el = document.createElement('div');
+    const unmount = mountView(el, model);
+    const h = el.innerHTML;
+    unmount();
+    return h;
+  }
+
   private stackBg(): string {
     const c = this.scrollCarry;
     const fz = this.rollFreeze;
@@ -3085,7 +3106,7 @@ export class PlaybackEngine {
     this.rollFreeze = true;
     let h = '';
     try {
-      h = this.renderStack();
+      h = this.modelHtml(this.stackModel());
     } finally {
       this.scrollCarry = c;
       this.rollFreeze = fz;
@@ -3108,143 +3129,149 @@ export class PlaybackEngine {
     return p ? sceneHtml(p, 'left:0;top:0;width:720px;height:480px') : this.canvasBg();
   }
 
-  private renderSecList(
+  /** Places a sectioned list's headings and rows, and scrolls to keep the
+   * focused row `cur` in view. */
+  private secLayout(
     items: readonly ListRow[],
     cur: number,
     scrollOld: number,
-    width: number,
-    size: number,
-  ): { sc: number; html: string } {
+  ): { scroll: number; entries: SecEntry[] } {
     let y = 0;
     let fy = 0;
     let si = 0;
-    let out = '';
-    items.forEach((it) => {
+    const entries: SecEntry[] = [];
+    for (const it of items) {
       if (it.sec) {
-        out += `<div class="sec" style="position:absolute;top:${y}px;width:${width}px">${it.sec}</div>`;
+        entries.push({ sec: it.sec, y });
         y += 34;
-        return;
+        continue;
       }
-      const f = si === cur;
-      if (f) fy = y;
-      out += `<div data-i="${si}" class="row${this.fCls(f)}${it.dim ? ' dim' : ''}" style="position:absolute;top:${y}px;width:${width}px;font-size:${size}px"><span>${it.label}</span><span class="val"><span class="${it.cls ?? ''}">${it.value ?? ''}</span>${it.noChev ? '' : ICONS.chev}</span></div>`;
+      if (si === cur) fy = y;
+      entries.push({ row: it, i: si, y });
       si++;
       y += 57;
-    });
-    const sc = this.scrollFor(fy, 57, scrollOld, 432);
-    return {
-      sc,
-      html: `<div style="position:absolute;left:0;top:48px;width:${width}px;height:432px;overflow:hidden"><div class="${this.scrolledAttr(scrollOld, sc)}position:absolute;left:0;top:${-sc}px;width:${width}px">${out}</div></div>`,
-    };
+    }
+    return { scroll: this.scrollFor(fy, 57, scrollOld, 432), entries };
   }
 
-  private renderPicker(): string {
+  private pickerModel(): PickerModel {
     const pk = this.st.pick;
-    if (!pk) return this.libBg();
-    const sp = this.settingSpec(pk.k);
-    if (!sp) return this.libBg();
+    const behind = this.libBg();
+    const sp = pk ? this.settingSpec(pk.k) : null;
+    if (!pk || !sp) return { view: 'picker', behind, drawer: null };
     const opts = sp.opts;
     pk.cur = Math.max(0, Math.min(pk.cur, opts.length - 1));
     const curVal = this.S[pk.k] as string | number;
-    const list: ListRow[] = opts.map((o) => ({
+    const rows: ViewRow[] = opts.map((o) => ({
       label: o.label,
-      value: o.v === curVal ? ICONS.check('#3ec7b5', 16) : '',
+      icon: o.v === curVal ? ICONS.check('#3ec7b5', 16) : '',
       noChev: true,
     }));
-    return `${this.libBg()}<div class="abs shade" data-t="out" style="inset:0;background:rgba(0,0,0,.42)"></div>
-      <div class="abs panel side popup" style="right:0;top:0;width:360px;height:480px;background:rgba(27,27,27,.97);border-left:1px solid #2c2c2c">
-        ${this.titleHtml(sp.title, this.pgHtml(pk.cur + 1, opts.length))}
-        <div style="position:absolute;left:0;top:48px;width:360px;height:388px;overflow:hidden">${this.rowsHtml(list, pk.cur, 24)}</div>
-        <div class="pfoot" style="position:absolute;left:0;bottom:0;width:360px;height:44px;background:#111;display:flex;align-items:center;gap:18px;padding:0 18px;box-sizing:border-box;font-size:17px;color:#ccc"><div><span class="k">OK</span>SET</div><div style="margin-left:auto"><span class="k">◀ / BACK</span>CANCEL</div></div>
-      </div>`;
+    return {
+      view: 'picker',
+      behind,
+      drawer: { title: sp.title, rows, cur: pk.cur, slide: this.rowBarAnim },
+    };
   }
 
-  private renderStack(): string {
+  private stackModel(): StackModel {
     const s = this.st.stack;
     const g = s.g;
-    if (!g) return this.canvasBg();
+    if (!g) return { view: 'stack', body: null };
     const fr = this.gFrames(g);
     s.cur = Math.min(s.cur, Math.max(0, fr.length - 1));
     const key = this.keyOf(g);
-    let h =
-      this.canvasBg() +
-      this.titleHtml(
-        `<span style="display:inline-flex;align-items:center;gap:10px">${ICONS.stack('#ddd', 22)}${g.label} · ${hm(fr[0].abs)}</span>`,
-        this.pgHtml(s.cur + 1, fr.length),
-      );
-    const r = Math.floor(s.cur / 4);
-    const y = r * 119;
     const oldS = s.scroll;
-    s.scroll = this.scrollFor(y, 107, oldS, 374);
-    h += `<div style="position:absolute;left:0;top:48px;width:720px;height:388px;overflow:hidden"><div class="${this.scrolledAttr(oldS, s.scroll)}position:absolute;left:20px;top:${14 - s.scroll}px;width:680px">`;
-    fr.forEach((f, i) => {
-      const x = (i % 4) * 173;
-      const yy = Math.floor(i / 4) * 119;
-      h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}${f.rejected ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.45)"></div>' : ''}</div>
-        <div class="fnum">${String(f.no).padStart(4, '0')}${f.versionLabel ? ` · ${f.versionLabel}` : ''}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}</div>
-        ${f === key ? `<div style="position:absolute;left:6px;top:6px" class="badge">${ICONS.key()}<span>KEY</span></div>` : ''}
-        <div style="position:absolute;right:6px;top:6px">${f.rejected ? `<span class="rej">${ICONS.x()}</span>` : f.picked ? `<span class="pick">${ICONS.check()}</span>` : '<div class="open"></div>'}</div>
-        </div>`;
-    });
-    if (fr.length) {
-      h += this.ringAt('stack', g, (s.cur % 4) * 173, Math.floor(s.cur / 4) * 119, 161, 107);
-    }
-    h += '</div></div>';
-    return (
-      h +
-      this.barHtml([
-        ['OK', 'OPEN'],
-        ['AE-L', 'PICK'],
-        ['Fn', 'SET KEY'],
-        ['Q', 'EDIT RAW'],
-        ['AF-L', 'COMPARE'],
-      ])
-    );
+    s.scroll = this.scrollFor(Math.floor(s.cur / 4) * 119, 107, oldS, 374);
+    const dy = this.scrollDy(oldS, s.scroll);
+    const frames = fr.map((f, i) => ({
+      x: (i % 4) * 173,
+      y: Math.floor(i / 4) * 119,
+      scene: sceneHtml(f, 'inset:0'),
+      rejected: f.rejected,
+      caption: `${String(f.no).padStart(4, '0')}${f.versionLabel ? ` · ${f.versionLabel}` : ''}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}`,
+      key: f === key,
+      mark: f.rejected ? ('reject' as const) : f.picked ? ('pick' as const) : ('none' as const),
+    }));
+    const x = (s.cur % 4) * 173;
+    const y = Math.floor(s.cur / 4) * 119;
+    return {
+      view: 'stack',
+      body: {
+        label: g.label,
+        time: hm(fr[0].abs),
+        cur: s.cur,
+        count: fr.length,
+        scroll: s.scroll,
+        dy,
+        frames,
+        ring: fr.length ? { x, y, w: 161, h: 107, ...this.ringMotion('stack', g, x, y) } : null,
+      },
+    };
   }
 
-  private renderActions(): string {
+  private actionsModel(): ActionsModel {
     const a = this.st.act;
     const g = a.g;
-    if (!g) return this.canvasBg();
+    if (!g) return { view: 'actions', body: null };
     const fr = this.gFrames(g);
     const key = this.keyOf(g);
     const items = this.actionItems(g);
     const rs = items.filter((x) => !x.sec);
     a.cur = Math.max(0, Math.min(a.cur, rs.length - 1));
-    const np = fr.filter((f) => f.picked).length;
-    const nr = fr.filter((f) => f.rejected).length;
+    const group = {
+      label: g.label,
+      frames: fr.length,
+      time: hms(fr[0].abs),
+      picked: fr.filter((f) => f.picked).length,
+      rejected: fr.filter((f) => f.rejected).length,
+    };
     if (this.OPT.qStack === 'drawer') {
-      const bg =
+      const behind =
         a.from === 'lib'
           ? this.libBg()
           : a.from === 'stack'
             ? this.stackBg()
             : this.singleBg(this.st.inGroup ? this.st.photo : key);
-      const canFrame = Boolean(a.frame || (a.from === 'single' && this.st.inGroup));
-      const list = this.renderSecList(items, a.cur, a.scroll || 0, 440, 24);
-      a.scroll = list.sc;
+      const old = a.scroll || 0;
+      const list = this.secLayout(items, a.cur, old);
+      a.scroll = list.scroll;
       const overText = a.from === 'single' && this.st.disp === 2;
-      const card = `<div class="abs gcard${overText ? ' popup' : ''}" style="left:16px;bottom:${a.from === 'stack' ? 54 : 18}px;width:248px;background:${overText ? '#181818' : 'rgba(18,18,18,.88)'};border:1px solid #3a3a3a;border-radius:6px;padding:12px 14px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;font-size:17px">
-        <div style="display:flex;align-items:center;gap:8px;font-size:19px">${ICONS.stack('#fff', 17)}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${g.label}</span></div>
-        <div class="muted">${fr.length} FRAMES · ${hms(fr[0].abs)}</div>
-        <div style="display:flex;align-items:center;gap:14px;margin-top:2px">
-          <span style="display:inline-flex;align-items:center;gap:6px"><span class="pick" style="width:18px;height:18px">${ICONS.check('#fff', 11)}</span>${np} PICKED</span>
-          <span style="display:inline-flex;align-items:center;gap:6px"><span class="rej" style="width:18px;height:18px">${ICONS.x(10)}</span>${nr} REJ</span>
-        </div></div>`;
-      return `${bg}<div class="abs shade" data-t="out" style="inset:0;background:rgba(0,0,0,.42)"></div>${a.from === 'single' && this.st.disp !== 2 ? `<div class="abs ov" style="left:20px;top:14px;font-size:22px">${fno(key)}</div>` : ''}${card}
-        <div class="abs panel side${overText ? ' popup' : ''}" style="right:0;top:0;width:440px;height:480px;background:${overText ? '#1b1b1b' : 'rgba(27,27,27,.95)'};border-left:1px solid #2c2c2c">${this.titleHtml(this.qScopeHeader('group', canFrame, 'THIS GROUP'), this.pgHtml(a.cur + 1, rs.length))}${list.html}</div>`;
+      return {
+        view: 'actions',
+        body: {
+          layout: 'drawer',
+          behind,
+          fno: a.from === 'single' && this.st.disp !== 2 ? fno(key) : null,
+          opaque: overText,
+          aboveBar: a.from === 'stack',
+          hasSwitch: Boolean(a.frame || (a.from === 'single' && this.st.inGroup)),
+          group,
+          cur: a.cur,
+          count: rs.length,
+          entries: list.entries,
+          scroll: list.scroll,
+          dy: this.scrollDy(old, list.scroll),
+          slide: this.rowBarAnim,
+        },
+      };
     }
     const old = a.scroll || 0;
     a.scroll = this.scrollFor(a.cur * 57, 57, old, 432);
-    let h = this.canvasBg() + this.titleHtml('GROUP ACTIONS', this.pgHtml(a.cur + 1, rs.length));
-    h += `<div class="abs info-side" style="left:0;top:48px;width:260px;height:432px;border-right:1px solid #2c2c2c;padding:18px 18px 0 20px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px">
-      <div style="position:relative;width:222px;height:148px"><div style="position:absolute;left:8px;top:-8px;width:206px;height:148px;background:#3b3b3b"></div><div style="position:absolute;left:4px;top:-4px;width:214px;height:148px;background:#5a5a5a"></div>
-      <div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(key, 'inset:0')}</div><div style="position:absolute;left:6px;top:6px" class="badge">${ICONS.key()}<span>KEY ${String(key.no).padStart(4, '0')}</span></div></div>
-      <div style="display:flex;flex-direction:column;gap:6px;font-size:19px"><div>${g.label}</div><div class="muted">${fr.length} FRAMES · ${hms(fr[0].abs)}</div>
-      <div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span class="pick">${ICONS.check()}</span><span>${np} PICKED</span></div>
-      <div style="display:flex;align-items:center;gap:8px"><span class="rej">${ICONS.x()}</span><span>${nr} REJECTS</span></div></div></div>`;
-    h += `<div class="abs" style="left:260px;top:48px;width:460px;height:432px;overflow:hidden"><div class="${this.scrolledAttr(old, a.scroll)}position:absolute;left:0;top:${-a.scroll}px;width:460px">${this.rowsHtml(rs, a.cur, 24)}</div></div>`;
-    return h;
+    return {
+      view: 'actions',
+      body: {
+        layout: 'page',
+        group,
+        scene: sceneHtml(key, 'inset:0'),
+        keyNo: String(key.no).padStart(4, '0'),
+        rows: rs,
+        cur: a.cur,
+        scroll: a.scroll,
+        dy: this.scrollDy(old, a.scroll),
+        slide: this.rowBarAnim,
+      },
+    };
   }
 
   private zoomedHtml(
@@ -3261,99 +3288,132 @@ export class PlaybackEngine {
     return `<div class="zs">${sceneHtml(p, `left:${W / 2 - cx * w}px;top:${H / 2 - cy * h}px;width:${w}px;height:${h}px`)}</div>`;
   }
 
-  private renderCompare(): string {
+  private compareModel(): CompareModel {
     const c = this.st.cmp;
-    if (!c) return this.canvasBg();
+    if (!c) return { view: 'compare', body: null };
     if (!this.OPT.cmpFit && c.z < 2) c.z = 2;
     const same = c.a === c.b;
-    const pane = (p: Photo, side: 0 | 1) => {
+    const pane = (p: Photo, side: 0 | 1): ComparePane => {
       const center = side === 1 && !c.linked ? c.c2 : c.c;
-      return `<div class="cpane" data-side="${side}" style="position:relative;flex:1 1 0;overflow:hidden;background:#000">${this.zoomedHtml(p, 358, 392, c.z, center)}
-        <div class="badge" style="position:absolute;left:12px;top:12px;font-size:17px">${c.g && p === this.keyOf(c.g) ? `${ICONS.key()} ` : ''}${String(p.no).padStart(4, '0')} · ${p.ss} · ${p.iso}${p.ev !== '±0' ? ` · ${p.ev}` : ''}${same && side === 1 ? ' · SAME' : ''}</div>
-        <div style="position:absolute;right:12px;top:12px">${this.marksHtml(p) || '<div class="open"></div>'}</div>
-        ${c.active === side ? '<div style="position:absolute;inset:0;border:3px solid #fff;pointer-events:none"></div>' : ''}</div>`;
+      return {
+        scene: this.zoomedHtml(p, 358, 392, c.z, center),
+        key: Boolean(c.g && p === this.keyOf(c.g)),
+        label: `${String(p.no).padStart(4, '0')} · ${p.ss} · ${p.iso}${p.ev !== '±0' ? ` · ${p.ev}` : ''}${same && side === 1 ? ' · SAME' : ''}`,
+        mark: p.rejected ? 'reject' : p.picked ? 'pick' : 'none',
+        pop: p === this.badgePopPhoto,
+      };
     };
-    const zLbl = c.z === 1 ? 'FIT (×1)' : `×${c.z}`;
-    return (
-      `<div class="abs" style="inset:0;background:#000"></div>
-      <div class="title" style="height:44px"><div class="t">COMPARE</div><div style="display:flex;align-items:center;gap:8px;font-size:18px;color:#ccc">${ICONS.zoom}<span>${zLbl} · ${c.linked ? 'LINKED' : 'UNLINKED'}</span></div></div>
-      <div style="position:absolute;left:0;top:44px;width:720px;height:392px;display:flex;gap:4px">${pane(c.a, 0)}${pane(c.b, 1)}</div>` +
-      this.barHtml([
-        [c.z === 1 ? '◀ ▶' : '▲▼◀▶', c.z === 1 ? 'FRAME' : 'PAN'],
-        ['OK', 'SIDE'],
-        ['REAR', 'ZOOM'],
-        ['AE-L', 'PICK'],
-        ['AF-L', c.linked ? 'UNLINK' : 'LINK'],
-      ])
-    );
+    return {
+      view: 'compare',
+      body: {
+        zoom: c.z === 1 ? 'FIT (×1)' : `×${c.z}`,
+        linked: c.linked,
+        panes: [pane(c.a, 0), pane(c.b, 1)],
+        active: c.active,
+        bar: [
+          [c.z === 1 ? '◀ ▶' : '▲▼◀▶', c.z === 1 ? 'FRAME' : 'PAN'],
+          ['OK', 'SIDE'],
+          ['REAR', 'ZOOM'],
+          ['AE-L', 'PICK'],
+          ['AF-L', c.linked ? 'UNLINK' : 'LINK'],
+        ],
+      },
+    };
   }
 
-  private renderZoom(): string {
+  private zoomModel(): ZoomModel {
     const z = this.st.zoom;
     const p = this.st.photo;
-    if (!z || !p) return this.canvasBg();
+    if (!z || !p) return { view: 'zoom', body: null };
     const cx = clampC(z.c[0], z.z);
     const cy = clampC(z.c[1], z.z);
-    return (
-      this.zoomedHtml(p, 720, 480, z.z, z.c) +
-      `<div class="scrimT" style="height:70px"></div>
-      <div class="abs ov" style="left:20px;top:14px;width:680px;display:flex;justify-content:space-between;align-items:center"><div style="display:flex;align-items:center;gap:10px;font-size:22px">${ICONS.zoom}<span>×${z.z}</span><span class="ov-md" style="color:#e6e6e6;font-size:18px">${z.z >= 8 ? '· 100 %' : ''}</span></div><div class="ov-md" style="display:flex;align-items:center;gap:10px;font-size:20px">${this.marksHtml(p)}<span>${fno(p)}</span></div></div>
-      <div class="abs" style="right:20px;bottom:60px;width:120px;height:80px;border:1.5px solid rgba(255,255,255,.85);overflow:hidden">${sceneHtml(p, 'inset:0;opacity:.75')}<div style="position:absolute;left:${(cx - 1 / (2 * z.z)) * 120}px;top:${(cy - 1 / (2 * z.z)) * 80}px;width:${120 / z.z}px;height:${80 / z.z}px;border:1.5px solid #fff;background:rgba(255,255,255,.25);box-sizing:border-box"></div></div>` +
-      this.barHtml([
-        ['REAR', 'ZOOM · FIT'],
-        ['▲▼◀▶', 'PAN'],
-        ['FRONT', 'NEXT'],
-        ['AE-L', 'PICK'],
-      ])
-    );
+    return {
+      view: 'zoom',
+      body: {
+        scene: this.zoomedHtml(p, 720, 480, z.z, z.c),
+        level: z.z,
+        full: z.z >= 8,
+        marks: this.marksHtml(p),
+        fno: fno(p),
+        thumb: sceneHtml(p, 'inset:0;opacity:.75'),
+        box: {
+          x: (cx - 1 / (2 * z.z)) * 120,
+          y: (cy - 1 / (2 * z.z)) * 80,
+          w: 120 / z.z,
+          h: 80 / z.z,
+        },
+      },
+    };
   }
 
-  private renderQPage(): string {
+  private qPageModel(): QPageModel {
     const p = this.st.photo;
-    if (!p) return this.canvasBg();
+    if (!p) return { view: 'qpage', behind: this.canvasBg(), panel: null };
     const from = this.st.qFrom ?? 'single';
     const rs = this.qRows(p);
     this.st.q = Math.min(this.st.q, rs.length - 1);
-    const bg = from === 'lib' ? this.libBg() : from === 'stack' ? this.stackBg() : this.singleBg(p);
+    const behind =
+      from === 'lib' ? this.libBg() : from === 'stack' ? this.stackBg() : this.singleBg(p);
     const grp =
       this.OPT.qStack === 'drawer'
         ? (this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
         : null;
-    const list = this.renderSecList(this.qItems(p), this.st.q, this.st.qScroll || 0, 440, 24);
-    this.st.qScroll = list.sc;
-    const overText = from === 'single' && this.st.disp === 2;
-    return `${bg}<div class="abs shade" data-t="out" style="inset:0;background:rgba(0,0,0,.38)"></div>${from === 'single' && this.st.disp !== 2 ? `<div class="abs ov" style="left:20px;top:14px;font-size:22px">${fno(p)}</div>` : ''}
-      <div class="abs panel side${overText ? ' popup' : ''}" style="right:0;top:0;width:440px;height:480px;background:${overText ? '#1b1b1b' : 'rgba(27,27,27,.95)'};border-left:1px solid #2c2c2c">${this.titleHtml(this.qScopeHeader('frame', Boolean(grp), p.type === 'movie' ? 'THIS CLIP' : 'THIS FRAME'), this.pgHtml(this.st.q + 1, rs.length))}${list.html}</div>`;
+    const old = this.st.qScroll || 0;
+    const list = this.secLayout(this.qItems(p), this.st.q, old);
+    this.st.qScroll = list.scroll;
+    return {
+      view: 'qpage',
+      behind,
+      panel: {
+        fno: from === 'single' && this.st.disp !== 2 ? fno(p) : null,
+        opaque: from === 'single' && this.st.disp === 2,
+        hasSwitch: Boolean(grp),
+        label: p.type === 'movie' ? 'THIS CLIP' : 'THIS FRAME',
+        cur: this.st.q,
+        count: rs.length,
+        entries: list.entries,
+        scroll: list.scroll,
+        dy: this.scrollDy(old, list.scroll),
+        slide: this.rowBarAnim,
+      },
+    };
   }
 
-  private renderSlotPick(): string {
+  private slotPickModel(): SlotPickModel {
     const s = this.st.slot;
-    if (!s) return this.canvasBg();
+    if (!s) return { view: 'slotpick', behind: this.canvasBg(), panel: null };
     const from = s.back === 'actions' ? this.st.act.from : (this.st.qFrom ?? 'single');
-    const bg =
+    const behind =
       from === 'lib'
         ? this.libBg()
         : from === 'stack'
           ? this.stackBg()
           : this.singleBg(this.st.photo);
-    const list: ListRow[] = CUSTOM_SLOTS.map((k) => {
+    const rows = CUSTOM_SLOTS.map((k) => {
       const cur = this.liveSlots[k];
       const same = cur === s.recipe;
       return {
         label: k,
-        value: cur ? (same ? `<span style="color:#3ec7b5">${cur} ✓</span>` : cur) : 'EMPTY',
+        value: cur || 'EMPTY',
+        check: Boolean(cur) && same,
         cls: same ? '' : 'muted',
         noChev: true,
       };
     });
     const old = s.scroll || 0;
     s.scroll = this.scrollFor(s.cur * 57, 57, old, 388);
-    return `${bg}<div class="abs shade" data-t="out" style="inset:0;background:rgba(0,0,0,.45)"></div>
-      <div class="abs panel side popup" style="right:0;top:0;width:440px;height:480px;background:rgba(27,27,27,.97);border-left:1px solid #2c2c2c">
-        ${this.titleHtml(`SAVE "${s.recipe.toUpperCase()}"`, this.pgHtml(s.cur + 1, CUSTOM_SLOTS.length))}
-        <div style="position:absolute;left:0;top:48px;width:440px;height:388px;overflow:hidden"><div class="${this.scrolledAttr(old, s.scroll)}position:absolute;left:0;top:${-s.scroll}px;width:440px">${this.rowsHtml(list, s.cur, 22)}</div></div>
-        <div class="pfoot" style="position:absolute;left:0;bottom:0;width:440px;height:44px;background:#111;display:flex;align-items:center;gap:18px;padding:0 18px;box-sizing:border-box;font-size:17px;color:#ccc"><div><span class="k">OK</span>SAVE TO SLOT</div><div style="margin-left:auto"><span class="k">◀ / BACK</span>CANCEL</div></div>
-      </div>`;
+    return {
+      view: 'slotpick',
+      behind,
+      panel: {
+        recipe: s.recipe,
+        rows,
+        cur: s.cur,
+        scroll: s.scroll,
+        dy: this.scrollDy(old, s.scroll),
+        slide: this.rowBarAnim,
+      },
+    };
   }
 
   private eraseModel(): EraseModel {
@@ -3375,70 +3435,38 @@ export class PlaybackEngine {
     return { view: 'erase', behind, info, rows, cur: e.cur, slide: this.rowBarAnim };
   }
 
-  private renderPurge(): string {
+  private purgeModel(): PurgeModel {
     const r = this.rejects();
-    const rs = this.purgeRows(r);
-    this.st.purge = Math.min(this.st.purge, rs.length - 1);
-    const top = Math.max(24, 240 - (48 + 56 + rs.length * 57 + 44) / 2);
-    return `<div class="abs shade" data-t="out" style="inset:0;background:rgba(14,14,14,.86)"></div><div class="abs panel popup" style="left:110px;top:${top}px;width:500px;background:#1b1b1b;border:1px solid #3a3a3a;border-radius:6px;overflow:hidden">
-      <div class="title"><div class="t">ERASE REJECTS</div><span style="font-size:18px;color:#a0a0a0">${mb(r)} MB</span></div>
-      <div style="display:flex;gap:6px;padding:14px 20px;flex-wrap:wrap">${r
-        .slice(0, 10)
-        .map(
-          (p) =>
-            `<div style="position:relative;width:40px;height:27px;overflow:hidden">${sceneHtml(p, 'inset:0')}</div>`,
-        )
-        .join(
-          '',
-        )}${r.length > 10 ? `<span style="font-size:18px;color:#aaa;align-self:center">+${r.length - 10}</span>` : ''}</div>
-      ${this.rowsHtml(rs, this.st.purge)}
-      <div style="padding:12px 20px;font-size:17px;color:#aaa">Protected frames are kept.</div></div>`;
+    const rows = this.purgeRows(r);
+    this.st.purge = Math.min(this.st.purge, rows.length - 1);
+    return {
+      view: 'purge',
+      size: `${mb(r)} MB`,
+      thumbs: r.slice(0, 10).map((p) => sceneHtml(p, 'inset:0')),
+      more: Math.max(0, r.length - 10),
+      rows,
+      cur: this.st.purge,
+      slide: this.rowBarAnim,
+    };
   }
 
-  private renderRejects(): string {
+  private rejectsModel(): RejectsModel {
     const s = this.st.rej;
     const rs = this.rejects();
-    if (!rs.length) {
-      return (
-        this.canvasBg() +
-        this.titleHtml('REJECTS', this.pgHtml(0, 0)) +
-        '<div class="abs" style="left:40px;top:190px;width:640px;text-align:center;font-size:22px;color:#bbb">No rejects left.<br>Press DISP/BACK to return.</div>' +
-        this.barHtml([['BACK', 'CLOSE']])
-      );
-    }
-    s.cur = Math.min(s.cur, rs.length - 1);
-    const r = Math.floor(s.cur / 4);
-    const y = r * 119;
+    s.cur = Math.max(0, Math.min(s.cur, rs.length - 1));
     const oldS = s.scroll;
-    s.scroll = this.scrollFor(y, 107, oldS, 374);
-    let h =
-      this.canvasBg() + this.titleHtml(`REJECTS · ${mb(rs)} MB`, this.pgHtml(s.cur + 1, rs.length));
-    h += `<div style="position:absolute;left:0;top:48px;width:720px;height:388px;overflow:hidden"><div class="${this.scrolledAttr(oldS, s.scroll)}position:absolute;left:20px;top:${14 - s.scroll}px;width:680px">`;
-    rs.forEach((f, i) => {
-      const x = (i % 4) * 173;
-      const yy = Math.floor(i / 4) * 119;
-      h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}<div style="position:absolute;inset:0;background:rgba(0,0,0,.35)"></div></div>
-        <div class="fnum">${String(f.no).padStart(4, '0')}</div>
-        <div style="position:absolute;right:6px;top:6px"><span class="rej">${ICONS.x()}</span></div></div>`;
-    });
-    h += this.ringAt(
-      'rejects',
-      rs.length,
-      (s.cur % 4) * 173,
-      Math.floor(s.cur / 4) * 119,
-      161,
-      107,
-    );
-    h += '</div></div>';
-    return (
-      h +
-      this.barHtml([
-        ['OK', 'INSPECT'],
-        ['ERASE', 'UN-REJECT'],
-        ['AE-L', 'PICK'],
-        ['Q', 'ERASE ALL'],
-      ])
-    );
+    s.scroll = this.scrollFor(Math.floor(s.cur / 4) * 119, 107, oldS, 374);
+    const x = (s.cur % 4) * 173;
+    const y = Math.floor(s.cur / 4) * 119;
+    return {
+      view: 'rejects',
+      tiles: rs.map((f) => ({ no: String(f.no).padStart(4, '0'), scene: sceneHtml(f, 'inset:0') })),
+      mb: mb(rs),
+      cur: s.cur,
+      scroll: s.scroll,
+      dy: rs.length ? this.scrollDy(oldS, s.scroll) : 0,
+      ring: { x, y, ...this.ringMotion('rejects', rs.length, x, y) },
+    };
   }
 
   /* ---------- key handlers ---------- */

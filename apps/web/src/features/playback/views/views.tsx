@@ -5,13 +5,43 @@
 import { Match, Switch } from 'solid-js';
 import { render } from '@solidjs/web';
 
+import { ActionsView, type ActionsModel } from './actions';
+import { CompareView, type CompareModel } from './compare';
 import { EraseView, type EraseModel } from './erase';
+import { PickerView, type PickerModel } from './picker';
+import { PurgeView, type PurgeModel } from './purge';
+import { QPageView, type QPageModel } from './qpage';
+import { RejectsView, type RejectsModel } from './rejects';
+import { SlotPickView, type SlotPickModel } from './slotpick';
+import { StackView, type StackModel } from './stack';
+import { ZoomView, type ZoomModel } from './zoom';
 
 /** A screen the engine can mount as a component. */
-export type ViewModel = EraseModel;
+export type ViewModel =
+  | CompareModel
+  | PickerModel
+  | RejectsModel
+  | EraseModel
+  | PurgeModel
+  | QPageModel
+  | SlotPickModel
+  | StackModel
+  | ActionsModel
+  | ZoomModel;
 export type ComponentView = ViewModel['view'];
 
-const COMPONENT_VIEWS: readonly string[] = ['erase'] satisfies ComponentView[];
+const COMPONENT_VIEWS: readonly string[] = [
+  'compare',
+  'erase',
+  'picker',
+  'rejects',
+  'purge',
+  'qpage',
+  'slotpick',
+  'stack',
+  'actions',
+  'zoom',
+] satisfies ComponentView[];
 export const isComponentView = (view: string): view is ComponentView =>
   COMPONENT_VIEWS.includes(view);
 
@@ -21,7 +51,16 @@ const as = <V extends ComponentView>(model: ViewModel, view: V) =>
 function ViewFor(props: { model: ViewModel }) {
   return (
     <Switch>
+      <Match when={as(props.model, 'compare')}>{(m) => <CompareView model={m()} />}</Match>
+      <Match when={as(props.model, 'picker')}>{(m) => <PickerView model={m()} />}</Match>
+      <Match when={as(props.model, 'rejects')}>{(m) => <RejectsView model={m()} />}</Match>
       <Match when={as(props.model, 'erase')}>{(m) => <EraseView model={m()} />}</Match>
+      <Match when={as(props.model, 'purge')}>{(m) => <PurgeView model={m()} />}</Match>
+      <Match when={as(props.model, 'qpage')}>{(m) => <QPageView model={m()} />}</Match>
+      <Match when={as(props.model, 'slotpick')}>{(m) => <SlotPickView model={m()} />}</Match>
+      <Match when={as(props.model, 'stack')}>{(m) => <StackView model={m()} />}</Match>
+      <Match when={as(props.model, 'actions')}>{(m) => <ActionsView model={m()} />}</Match>
+      <Match when={as(props.model, 'zoom')}>{(m) => <ZoomView model={m()} />}</Match>
     </Switch>
   );
 }
