@@ -1,59 +1,59 @@
 {
   "schema": 1,
-  "image_bytes": 26288,
+  "image_bytes": 28336,
   "prelude_stack_max": 256,
   "board_operations": 32,
   "symbols": {
     "xp5_setup_entry": 0,
-    "xp5_setup_configuration": 19008,
+    "xp5_setup_configuration": 20984,
     "xp5_setup_return_branch": 184,
-    "xp5_setup_stack": 24240,
-    "xp5_setup_stack_top": 26288,
+    "xp5_setup_stack": 26288,
+    "xp5_setup_stack_top": 28336,
     "setup_sd_initialize": 196,
-    "setup_sd_request": 17920,
-    "setup_sd_progress": 23360,
-    "setup_sd_board": 16936,
-    "a64_boot_ready": 24192,
-    "a64_boot_zero_gate": 14328,
-    "setup_sd_card_boot": 18752,
-    "setup_sd_phy_imem": 1944,
-    "setup_sd_phy_dmem": 1952,
-    "setup_sd_layout_marker": 1960,
-    "setup_sd_flash_info": 1972,
-    "setup_sd_runtime": 18968,
-    "setup_sd_firmware_read": 2000,
-    "setup_sd_training_backup": 2732,
-    "setup_sd_firmware_initialize": 2776,
-    "setup_sd_segments": 17960
+    "setup_sd_request": 19896,
+    "setup_sd_progress": 21248,
+    "setup_sd_board": 18912,
+    "a64_boot_ready": 26240,
+    "a64_boot_zero_gate": 16300,
+    "setup_sd_card_boot": 20728,
+    "setup_sd_phy_imem": 4520,
+    "setup_sd_phy_dmem": 4528,
+    "setup_sd_layout_marker": 4536,
+    "setup_sd_flash_info": 4548,
+    "setup_sd_runtime": 20944,
+    "setup_sd_firmware_read": 4576,
+    "setup_sd_training_backup": 4584,
+    "setup_sd_firmware_initialize": 4628,
+    "setup_sd_segments": 19936
   },
   "externals": [
     {
-      "offset": 540,
+      "offset": 528,
       "kind": 283,
       "symbol": "boot_setup_initialize"
     },
     {
-      "offset": 3968,
+      "offset": 4876,
       "kind": 283,
       "symbol": "boot_setup_delay"
     },
     {
-      "offset": 3988,
+      "offset": 4896,
       "kind": 283,
       "symbol": "boot_setup_delay"
     },
     {
-      "offset": 4012,
+      "offset": 4920,
       "kind": 283,
       "symbol": "boot_setup_delay"
     },
     {
-      "offset": 4032,
+      "offset": 4940,
       "kind": 283,
       "symbol": "boot_setup_delay"
     },
     {
-      "offset": 4048,
+      "offset": 5156,
       "kind": 282,
       "symbol": "boot_setup_delay"
     }
