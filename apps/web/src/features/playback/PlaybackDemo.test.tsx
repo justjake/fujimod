@@ -32,8 +32,10 @@ test('PlaybackEngine burst boundaries, zoom ladder, and consistent MENU/OK actio
   expect(engine.st.inGroup).toBeNull();
   expect(engine.st.photo?.group).toBeTruthy();
 
-  // MENU/OK on collapsed burst consistently opens Actions (never burst grid)
+  // MENU/OK on collapsed burst raises THIS FRAME (never the burst grid); Fn turns to the group
   engine.press('ok');
+  expect(engine.st.view).toBe('frame');
+  engine.press('fn');
   expect(engine.st.view).toBe('actions');
   engine.press('back');
   expect(engine.st.view).toBe('single');
@@ -45,9 +47,9 @@ test('PlaybackEngine burst boundaries, zoom ladder, and consistent MENU/OK actio
   engine.press('left');
   expect(engine.st.photo?.no).toBe(firstNo);
 
-  // MENU/OK inside burst also opens Actions (qpage), never jumps to Settings Menu
+  // MENU/OK inside burst also raises THIS FRAME, never jumps to Settings Menu
   engine.press('ok');
-  expect(engine.st.view).toBe('qpage');
+  expect(engine.st.view).toBe('frame');
   engine.press('back');
   expect(engine.st.view).toBe('single');
   expect(engine.st.inGroup).toBeTruthy();
@@ -452,8 +454,10 @@ test('Add to group (ingroup) mode creates EDIT stack on standalone still, append
   });
   expect(burst!.frames.length).toBe(burstCountBefore + 2);
 
-  // 3) Opening MENU/OK on the edited burst cover exposes GO TO ORIGINAL and jumps straight to burstFrame
+  // 3) MENU/OK then Fn on the edited burst cover exposes GO TO ORIGINAL and jumps straight to burstFrame
   engine.press('ok');
+  expect(engine.st.view).toBe('frame');
+  engine.press('fn');
   expect(engine.st.view).toBe('actions');
   // Navigate down to GO TO ORIGINAL (RATING=0, PROTECT=1, RAW CONVERSION=2, GO TO ORIGINAL=3)
   engine.press('down');
@@ -662,4 +666,84 @@ test('Guided tour moves on to the next unfinished step after leaving a finished 
     dispose();
     host.remove();
   }
+});
+
+test('MENU/OK raises THIS FRAME: tools, rating stars, lowering and the front dial', () => {
+  const engine = new PlaybackEngine(96);
+  const photo = engine.st.photo!;
+  expect(photo.type).not.toBe('movie');
+  const picked = photo.picked;
+  const rating = photo.rating;
+
+  engine.press('ok');
+  expect(engine.st.view).toBe('frame');
+  expect(engine.st.frame.from).toBe('single');
+  expect(engine.st.photo).toBe(photo);
+
+  // PICK is the first tool; OK uses it
+  expect(engine.st.frame.focus).toBe(0);
+  engine.press('ok');
+  expect(photo.picked).toBe(!picked);
+  expect(engine.st.view).toBe('frame');
+
+  // ◀▶ move along the tools and stop at the ends
+  engine.press('left');
+  expect(engine.st.frame.focus).toBe(0);
+  engine.press('right');
+  expect(engine.st.frame.focus).toBe(1);
+
+  // OK on RATING opens the stars; ◀▶ and ▲▼ set them; OK puts them away
+  engine.press('ok');
+  expect(engine.st.frame.stars).toBe(true);
+  engine.press('right');
+  engine.press('up');
+  expect(photo.rating).toBe(Math.min(5, rating + 2));
+  engine.press('left');
+  engine.press('down');
+  engine.press('down');
+  expect(photo.rating).toBe(Math.max(0, Math.min(5, rating + 2) - 3));
+  engine.press('ok');
+  expect(engine.st.frame.stars).toBe(false);
+  expect(engine.st.view).toBe('frame');
+
+  // The front dial steps to the next shot with the drawer staying up
+  engine.press('fr');
+  expect(engine.st.view).toBe('frame');
+  expect(engine.st.photo).not.toBe(photo);
+
+  // ▲ lowers the drawer back to the screen it came from
+  engine.press('up');
+  expect(engine.st.view).toBe('single');
+});
+
+test('THIS FRAME is raised by OK in the burst grid and by OK or Q on a movie', () => {
+  const engine = new PlaybackEngine(96);
+  const movie = engine.photos.find((p) => p.type === 'movie' && !p.erased)!;
+  engine.st.photo = movie;
+  engine.press('q');
+  expect(engine.st.view).toBe('frame');
+  engine.press('back');
+  expect(engine.st.view).toBe('single');
+
+  // OK pauses a playing movie and raises THIS CLIP otherwise
+  engine.press('up');
+  expect(engine.st.movie.playing).toBe(true);
+  engine.press('ok');
+  expect(engine.st.movie.playing).toBe(false);
+  expect(engine.st.view).toBe('single');
+  engine.press('ok');
+  expect(engine.st.view).toBe('frame');
+  engine.press('back');
+
+  // OK in a burst's grid raises the drawer for the focused frame
+  const burst = engine.photos.find((p) => p.group && !p.erased)!;
+  engine.st.photo = burst;
+  engine.press('up');
+  engine.press('up');
+  expect(engine.st.view).toBe('stack');
+  engine.press('ok');
+  expect(engine.st.view).toBe('frame');
+  expect(engine.st.frame.from).toBe('stack');
+  engine.press('up');
+  expect(engine.st.view).toBe('stack');
 });

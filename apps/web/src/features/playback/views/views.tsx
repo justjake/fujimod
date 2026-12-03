@@ -8,10 +8,10 @@ import { render } from '@solidjs/web';
 import { ActionsView, type ActionsModel } from './actions';
 import { CompareView, type CompareModel } from './compare';
 import { EraseView, type EraseModel } from './erase';
+import { FrameView, type FrameModel } from './frame';
 import { LibView, type LibModel } from './lib';
 import { PickerView, type PickerModel } from './picker';
 import { PurgeView, type PurgeModel } from './purge';
-import { QPageView, type QPageModel } from './qpage';
 import { RejectsView, type RejectsModel } from './rejects';
 import { SlotPickView, type SlotPickModel } from './slotpick';
 import { SingleView, type SingleModel } from './single';
@@ -25,7 +25,7 @@ export type ViewModel =
   | RejectsModel
   | EraseModel
   | PurgeModel
-  | QPageModel
+  | FrameModel
   | SlotPickModel
   | StackModel
   | ActionsModel
@@ -45,7 +45,7 @@ function ViewFor(props: { model: ViewModel }) {
       <Match when={as(props.model, 'rejects')}>{(m) => <RejectsView model={m()} />}</Match>
       <Match when={as(props.model, 'erase')}>{(m) => <EraseView model={m()} />}</Match>
       <Match when={as(props.model, 'purge')}>{(m) => <PurgeView model={m()} />}</Match>
-      <Match when={as(props.model, 'qpage')}>{(m) => <QPageView model={m()} />}</Match>
+      <Match when={as(props.model, 'frame')}>{(m) => <FrameView model={m()} />}</Match>
       <Match when={as(props.model, 'slotpick')}>{(m) => <SlotPickView model={m()} />}</Match>
       <Match when={as(props.model, 'stack')}>{(m) => <StackView model={m()} />}</Match>
       <Match when={as(props.model, 'actions')}>{(m) => <ActionsView model={m()} />}</Match>

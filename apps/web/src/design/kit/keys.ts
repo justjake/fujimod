@@ -54,6 +54,7 @@ export function keyOf(event: KeyboardEvent): Key | undefined {
 /** A legend's keycaps: one per key or pair of keys it can name. */
 export type Keycap =
   | 'left-right'
+  | 'up'
   | 'up-down'
   | 'ok'
   | 'back'
@@ -69,6 +70,7 @@ export type Keycap =
 
 export const KEYCAP_GLYPHS: Record<Keycap, string> = {
   'left-right': '◀ ▶',
+  up: '▲',
   'up-down': '▲ ▼',
   ok: 'OK',
   back: 'BACK',
@@ -85,6 +87,7 @@ export const KEYCAP_GLYPHS: Record<Keycap, string> = {
 
 /** The key a tap on a legend entry sends, where a single key fits. */
 export const KEYCAP_KEY: Partial<Record<Keycap, Key>> = {
+  up: 'up',
   ok: 'ok',
   back: 'back',
   disp: 'back',
