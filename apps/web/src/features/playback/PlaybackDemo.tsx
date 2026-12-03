@@ -270,7 +270,12 @@ export function PlaybackDemo() {
   const openEditorFromRequest = (req: OpenEditorRequest) => {
     const prevCombined = snap();
     editorSourcePhotos = req.photos;
-    const nextEd = buildEditorStateFromPlayback(req, engine.liveSlots, customSlotRecipes);
+    const nextEd = buildEditorStateFromPlayback(
+      req,
+      engine.liveSlots,
+      engine.photos,
+      customSlotRecipes,
+    );
     const nextAux: EditorAuxState = { ...DEFAULT_EDITOR_AUX };
     setEditorSync(nextEd, nextAux);
     const combined = buildCombinedSnapshot(engine.snapshot(), nextEd, nextAux);
@@ -578,11 +583,15 @@ export function PlaybackDemo() {
         normalized = { ...nextEd, created: 0, createdAll: false };
       }
     }
+    const savedSlot = normalized.savedSlot;
+    if (savedSlot) normalized = { ...normalized, savedSlot: undefined };
     setEditorSync(normalized);
+    if (savedSlot) rememberSlotRecipe(normalized, savedSlot);
     const isCustomSlot = (val: string): val is CustomSlot =>
       (CUSTOM_SLOTS as readonly string[]).includes(val);
     if (
       prevEd &&
+      !normalized.versioned &&
       (normalized.slot !== prevEd.slot ||
         normalized.savedRecipe !== prevEd.savedRecipe ||
         normalized.recipeName !== prevEd.recipeName) &&
@@ -655,6 +664,7 @@ export function PlaybackDemo() {
           initEd = buildEditorStateFromPlayback(
             { photos: editorSourcePhotos, activeIndex: activeIdx, group: g },
             engine.liveSlots,
+            engine.photos,
           );
         }
         if (params.get('compare') === '1') {

@@ -1307,11 +1307,11 @@ const frameRecipeGrid = (s: UnifiedState): RecipeItem[][] => [
   ...CUSTOM_SLOTS.map((slot) => [slot]),
   ['saveto'],
   ['copyframe'],
-  ...(s.frame?.copied ? [['copylast' as const]] : []),
+  ...(s.frame?.copied || s.copiedFrom !== undefined ? [['copylast' as const]] : []),
 ];
 /** CUSTOM SETTINGS' rows: a frame's, or a custom setting's file. */
 const recipeGridOf = (s: UnifiedState): RecipeItem[][] =>
-  s.frame ? frameRecipeGrid(s) : RECIPE_GRID;
+  s.frame || s.versioned ? frameRecipeGrid(s) : RECIPE_GRID;
 export const FILM_GRID: FilmFileItem[][] = [
   ['name'],
   ['author', 'auto'],
@@ -1365,6 +1365,8 @@ export type FocusTarget =
 export type PickerState =
   | { kind: 'copy'; tool: FilmTool; at: number }
   | { kind: 'open-recipe'; at: number }
+  | { kind: 'save-to'; at: number }
+  | { kind: 'copy-frame'; at: number }
   | { kind: 'compare'; at: number }
   | { kind: 'setting-list'; settingId: string; at: number }
   | { kind: 'raw-option'; index: number; at: number }
@@ -1419,9 +1421,25 @@ export interface OpenedFrame {
   copied?: string;
 }
 
+/** A frame on the SD card that COPY FROM FRAME can copy the look of. */
+export interface CopySource {
+  /** Its file number, like "100-0412". */
+  name: string;
+  recipeName: string;
+  filmId: string;
+  film: Film;
+  recipe: RecipeValues;
+}
+
 export interface UnifiedState {
   /** Set when playback opened the editor on a frame. */
   frame?: OpenedFrame;
+  /** Every frame on the SD card, for COPY FROM FRAME. */
+  copySources?: CopySource[];
+  /** The copySources index COPY FROM FRAME copied last. */
+  copiedFrom?: number;
+  /** Set when the look was saved into a custom setting; the host takes it. */
+  savedSlot?: CustomSlot;
   /** The crop of the version being edited; CROP shows while it is set. */
   shotCrop?: Crop;
   /** CROP's framing guideline, as an index of GUIDES; the editor's, not a
@@ -1549,6 +1567,69 @@ export function switchRawFrame(s: UnifiedState, frame: number): UnifiedState {
 
 export function stateSavedRecipes(s: UnifiedState): SavedRecipe[] {
   return s.savedRecipes && s.savedRecipes.length > 0 ? s.savedRecipes : CARD_RECIPES;
+}
+
+/** A look put on the shot keeps the shot's own EXPOSURE, and its crop. */
+function withLook(
+  s: UnifiedState,
+  look: { filmId: string; film: Film; recipe: RecipeValues; recipeName: string; slot: string },
+): UnifiedState {
+  return {
+    ...s,
+    picker: null,
+    filmOnly: false,
+    filmId: look.filmId,
+    film: cloneFilm(look.film),
+    recipe: { ...look.recipe, exposure: s.recipe.exposure },
+    recipeName: look.recipeName,
+    slot: look.slot,
+  };
+}
+
+/** The custom setting saved in a slot, applied to the shot. */
+export function applyCustomSlot(s: UnifiedState, slot: CustomSlot): UnifiedState {
+  const chosen = stateSavedRecipes(s).find((r) => r.slot === slot);
+  if (!chosen) return s;
+  const entry = s.films.find((f) => f.id === chosen.filmId) ?? s.films[0];
+  return withLook(s, {
+    filmId: entry.id,
+    film: entry.film,
+    recipe: chosen.recipe,
+    recipeName: chosen.name,
+    slot,
+  });
+}
+
+/** The look of another frame on the SD card, applied to the shot. */
+export function copyFromSource(s: UnifiedState, index: number): UnifiedState {
+  const from = s.copySources?.[index];
+  if (!from) return { ...s, picker: null };
+  return {
+    ...withLook(s, {
+      filmId: from.filmId,
+      film: from.film,
+      recipe: from.recipe,
+      recipeName: from.recipeName,
+      slot: s.slot,
+    }),
+    copiedFrom: index,
+  };
+}
+
+/** The shot's look saved into a custom setting. */
+export function saveToCustomSlot(s: UnifiedState, slot: CustomSlot): UnifiedState {
+  const saved: SavedRecipe = {
+    slot,
+    name: s.recipeName,
+    author: s.recipeAuthor,
+    filmId: s.filmId,
+    recipe: { ...s.recipe },
+  };
+  const others = stateSavedRecipes(s).filter((r) => r.slot !== slot);
+  const savedRecipes = CUSTOM_SLOTS.flatMap((c) =>
+    c === slot ? [saved] : others.filter((r) => r.slot === c),
+  );
+  return { ...s, picker: null, savedRecipes, slot, savedSlot: slot };
 }
 
 export function isFilmDirty(s: UnifiedState): boolean {
@@ -2416,23 +2497,27 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
         ? copySources(s.film, p.tool).length
         : p.kind === 'open-recipe'
           ? stateSavedRecipes(s).length
-          : p.kind === 'compare'
-            ? BASES.length + 1
-            : p.kind === 'auto-update'
-              ? AUTO_UPDATE.length
-              : p.kind === 'protect'
-                ? PROTECT.length
-                : p.kind === 'move'
-                  ? PLACES.length
-                  : p.kind === 'control'
-                    ? SETTING_CONTROL_CHOICES.length
-                    : p.kind === 'raw-option'
-                      ? (RAW_OPTIONS[p.index]?.values.length ?? 0)
-                      : ((
-                          RECIPE_SETTINGS.find((r) => r.id === p.settingId) as
-                            | ChoiceSetting
-                            | undefined
-                        )?.choices.length ?? 0);
+          : p.kind === 'save-to'
+            ? CUSTOM_SLOTS.length
+            : p.kind === 'copy-frame'
+              ? (s.copySources?.length ?? 0)
+              : p.kind === 'compare'
+                ? BASES.length + 1
+                : p.kind === 'auto-update'
+                  ? AUTO_UPDATE.length
+                  : p.kind === 'protect'
+                    ? PROTECT.length
+                    : p.kind === 'move'
+                      ? PLACES.length
+                      : p.kind === 'control'
+                        ? SETTING_CONTROL_CHOICES.length
+                        : p.kind === 'raw-option'
+                          ? (RAW_OPTIONS[p.index]?.values.length ?? 0)
+                          : ((
+                              RECIPE_SETTINGS.find((r) => r.id === p.settingId) as
+                                | ChoiceSetting
+                                | undefined
+                            )?.choices.length ?? 0);
     const at = pickerStep(p.at, count, key, 1);
     if (at !== undefined) return { ...s, picker: { ...p, at } };
     if (key === 'back') return { ...s, picker: null };
@@ -2455,6 +2540,8 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
           film: cloneFilm(entry.film),
         };
       }
+      if (p.kind === 'save-to') return saveToCustomSlot(s, CUSTOM_SLOTS[p.at]);
+      if (p.kind === 'copy-frame') return copyFromSource(s, p.at);
       if (p.kind === 'compare') {
         return {
           ...s,
@@ -2725,6 +2812,22 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
       case 'share':
         return { ...s, qr: 'recipe' };
       default:
+        if (!s.versioned) return s;
+        if (isCustomSlot(f.item)) return applyCustomSlot(s, f.item);
+        if (f.item === 'saveto') {
+          return {
+            ...s,
+            picker: {
+              kind: 'save-to',
+              at: Math.max(0, CUSTOM_SLOTS.indexOf(s.slot as CustomSlot)),
+            },
+          };
+        }
+        if (f.item === 'copyframe')
+          return { ...s, picker: { kind: 'copy-frame', at: s.copiedFrom ?? 0 } };
+        if (f.item === 'copylast' && s.copiedFrom !== undefined) {
+          return copyFromSource(s, s.copiedFrom);
+        }
         /* A frame's rows act through its editor. */
         return s;
     }

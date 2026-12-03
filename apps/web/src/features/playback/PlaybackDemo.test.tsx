@@ -195,6 +195,19 @@ test('Q launches integrated Custom Settings Editor with real photo, themes, A|B 
     flush();
     expect(host.querySelector('button[title="Reset zoom"]')).toBeNull();
 
+    // CUSTOM SETTINGS lists the camera's custom settings C1 to C7
+    press('up'); // FILM SIMULATION heading
+    press('up'); // CUSTOM SETTINGS heading
+    press('ok');
+    const customText = host.querySelector('.pb-editor-host')?.textContent ?? '';
+    for (const slot of ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'])
+      expect(customText).toContain(slot);
+    expect(customText).toContain('SAVE TO C…');
+    expect(customText).toContain('COPY FROM FRAME…');
+    press('ok');
+    press('down');
+    press('down');
+
     // Unedited: opens on ORIG; Q exits cleanly back to Playback
     expect(host.querySelector('.pb-ed-verbar')?.textContent).toContain('ORIG');
     press('q');

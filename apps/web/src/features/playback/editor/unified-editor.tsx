@@ -116,6 +116,9 @@ import {
   settingValueName,
   stateRaws,
   stateSavedRecipes,
+  applyCustomSlot,
+  copyFromSource,
+  saveToCustomSlot,
   updateCardFilm,
   visibleTopSections,
   type ChoiceSetting,
@@ -950,6 +953,29 @@ export interface CustomControls {
   copyLast: () => void;
 }
 
+/** CUSTOM SETTINGS' rows on the editor's state, for a shot opened from playback. */
+function stateCustomControls(
+  s: () => UnifiedState,
+  update: (s: UnifiedState) => void,
+): CustomControls {
+  return {
+    get saved() {
+      return stateSavedRecipes(s());
+    },
+    apply: (slot) => update(applyCustomSlot(s(), slot)),
+    saveTo: () =>
+      update({
+        ...s(),
+        picker: { kind: 'save-to', at: Math.max(0, CUSTOM_SLOTS.indexOf(s().slot as CustomSlot)) },
+      }),
+    copyFrame: () => update({ ...s(), picker: { kind: 'copy-frame', at: s().copiedFrom ?? 0 } }),
+    copyLast: () => {
+      const from = s().copiedFrom;
+      if (from !== undefined) update(copyFromSource(s(), from));
+    },
+  };
+}
+
 /** ANGLE's value beside its scale: room for "−44.5°". */
 const ANGLE_READOUT = 76;
 export const angleName = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}°`;
@@ -986,9 +1012,13 @@ export function UnifiedEditor(props: {
   custom?: CustomControls;
 }) {
   const s = () => props.s;
-  /** The custom setting saved in a slot. */
-  const customOf = (slot: CustomSlot) => props.custom?.saved.find((r) => r.slot === slot);
   const update = (next: UnifiedState) => props.set(next);
+  /** CUSTOM SETTINGS' rows: the host's, or for a shot opened from playback the
+   * editor's own on its state. */
+  const custom = (): CustomControls | undefined =>
+    props.custom ?? (s().versioned ? stateCustomControls(s, update) : undefined);
+  /** The custom setting saved in a slot. */
+  const customOf = (slot: CustomSlot) => custom()?.saved.find((r) => r.slot === slot);
   /** CROP has the focus: the picture shows the whole frame and the crop. */
   const cropShown = () => {
     const f = s().focus;
@@ -2423,7 +2453,7 @@ export function UnifiedEditor(props: {
                 }
               />
               <Reveal open={!s().collapsed.recipe}>
-                <Show when={props.custom}>
+                <Show when={custom()}>
                   {(custom) => (
                     <MenuGrid>
                       <For each={CUSTOM_SLOTS}>
@@ -2468,7 +2498,9 @@ export function UnifiedEditor(props: {
                           custom().copyFrame();
                         }}
                       />
-                      <Show when={s().frame?.copied}>
+                      <Show
+                        when={s().frame?.copied ?? s().copySources?.[s().copiedFrom ?? -1]?.name}
+                      >
                         {(copied) => (
                           <MenuTile
                             wide
@@ -2485,7 +2517,7 @@ export function UnifiedEditor(props: {
                     </MenuGrid>
                   )}
                 </Show>
-                <Show when={!props.custom}>
+                <Show when={!custom()}>
                   <MenuGrid>
                     <MenuTile
                       wide
@@ -3493,6 +3525,8 @@ export function UnifiedEditor(props: {
             const q = p();
             if (q.kind === 'copy') return `copy-${q.tool}`;
             if (q.kind === 'open-recipe') return 'open-recipe';
+            if (q.kind === 'save-to') return 'custom-saveto';
+            if (q.kind === 'copy-frame') return 'custom-copyframe';
             if (q.kind === 'compare') return 'compare';
             if (q.kind === 'raw-option') return `raw-${q.index}`;
             if (q.kind === 'auto-update') return `${q.of}-auto`;
@@ -3526,6 +3560,14 @@ export function UnifiedEditor(props: {
               ).map((label) => ({ label }));
             if (q.kind === 'open-recipe')
               return stateSavedRecipes(untrack(s)).map((r) => ({ label: `${r.slot} ${r.name}` }));
+            if (q.kind === 'save-to')
+              return CUSTOM_SLOTS.map((slot) => ({
+                label: `${slot}  ${stateSavedRecipes(untrack(s)).find((r) => r.slot === slot)?.name ?? ''}`,
+              }));
+            if (q.kind === 'copy-frame')
+              return (untrack(s).copySources ?? []).map((c) => ({
+                label: `${c.name}  ${c.recipeName}`,
+              }));
             if (q.kind === 'compare')
               return [{ label: 'SAVED' }, ...BASES.map((b) => ({ label: b.name }))];
             if (q.kind === 'raw-option')
@@ -3612,6 +3654,10 @@ export function UnifiedEditor(props: {
                         filmId: entry.id,
                         film: cloneFilm(entry.film),
                       });
+                    } else if (q.kind === 'save-to') {
+                      update(saveToCustomSlot(s(), CUSTOM_SLOTS[idx]));
+                    } else if (q.kind === 'copy-frame') {
+                      update(copyFromSource(s(), idx));
                     } else if (q.kind === 'compare') {
                       update({
                         ...s(),
