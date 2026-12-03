@@ -5,7 +5,7 @@
 @source './';
 @source '../docs/design/';
 @source '../development/focal/';
-@source '../features/photos/';
+@source '../features/playback/editor/';
 @import '@fontsource-variable/inter';
 @import '@fontsource-variable/roboto-condensed';
 
