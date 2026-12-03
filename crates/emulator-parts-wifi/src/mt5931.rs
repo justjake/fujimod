@@ -89,6 +89,42 @@ pub struct Endpoint {
     #[serde(default)]
     next_poll: u64,
     last_command: (u8, u8),
+    /// The most recent accepted host commands, oldest first, bounded to
+    /// COMMAND_HISTORY entries. A refused command fails the run with its
+    /// identity and leaves no state behind.
+    #[serde(default)]
+    history: VecDeque<CommandRecord>,
+}
+
+/// Entries kept in the command history.
+const COMMAND_HISTORY: usize = 32;
+/// Body bytes kept per command history entry.
+const COMMAND_HISTORY_BODY: usize = 16;
+
+/// One host command as the chip received it, or a power-off.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CommandRecord {
+    cid: u8,
+    set: bool,
+    sequence: u8,
+    length: usize,
+    /// The first COMMAND_HISTORY_BODY bytes of the body.
+    body: Vec<u8>,
+    #[serde(default)]
+    power_off: bool,
+}
+
+impl CommandRecord {
+    fn power_off() -> Self {
+        Self {
+            cid: 0,
+            set: false,
+            sequence: 0,
+            length: 0,
+            body: Vec::new(),
+            power_off: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -156,6 +192,7 @@ impl Endpoint {
             "commands": self.commands,
             "ticks": self.ticks,
             "last_command": self.last_command,
+            "history": self.history,
         })
     }
 
@@ -164,8 +201,33 @@ impl Endpoint {
     /// the camera.
     pub fn power_off(&mut self, options: Option<&Options>) {
         let network = std::mem::take(&mut self.network);
+        // The history is the host's view across power cycles; a power-off
+        // entry marks where the chip restarted.
+        let history = std::mem::take(&mut self.history);
         *self = Self::new(options);
         self.network = network;
+        self.history = history;
+        self.push_history(CommandRecord::power_off());
+    }
+
+    /// Append an accepted command packet to the history.
+    fn record(&mut self, packet: &[u8]) {
+        let body = &packet[8..];
+        self.push_history(CommandRecord {
+            cid: packet[4],
+            set: packet[5] == 1,
+            sequence: packet[6],
+            length: body.len(),
+            body: body[..body.len().min(COMMAND_HISTORY_BODY)].to_vec(),
+            power_off: false,
+        });
+    }
+
+    fn push_history(&mut self, record: CommandRecord) {
+        if self.history.len() == COMMAND_HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back(record);
     }
 
     pub fn interrupt(&self) -> bool {
@@ -430,7 +492,9 @@ impl Endpoint {
                     &packet[..8]
                 ));
             }
-            return self.command(&packet[..length], length);
+            let reply = self.command(&packet[..length], length)?;
+            self.record(&packet[..length]);
+            return Ok(reply);
         }
         if packet_type != 0 && packet_type != 3 {
             return Err(format!("MT5931 unsupported HIF packet type {packet_type}"));
@@ -1068,6 +1132,38 @@ mod tests {
 
     fn read(e: &mut Endpoint, address: u32) -> u32 {
         u32::from_le_bytes(transfer(e, address, false, &[], 4).try_into().unwrap())
+    }
+
+    #[test]
+    fn command_history_keeps_recent_commands_and_power_offs() {
+        let mut e = endpoint();
+        for sequence in 0..COMMAND_HISTORY as u8 + 2 {
+            let packet = command(0x15, true, sequence, &[6, 1, 0, 0]);
+            transfer(&mut e, 0x2c, true, &packet, packet.len());
+            read_rx1(&mut e);
+        }
+        let packet = command(0x13, false, 0x50, &[0xaa; 56]);
+        transfer(&mut e, 0x2c, true, &packet, packet.len());
+        read_rx1(&mut e);
+        // A refused command leaves no entry.
+        let packet = command(0x7f, false, 0x51, &[0xaa; 20]);
+        assert!(e.transfer(0x2c, true, &packet, packet.len()).is_err());
+        e.power_off(None);
+        let history = &e.fingerprint()["history"];
+        let entries = history.as_array().unwrap();
+        assert_eq!(entries.len(), COMMAND_HISTORY);
+        assert_eq!(entries[0]["sequence"], 4);
+        let query = &entries[COMMAND_HISTORY - 2];
+        assert_eq!(
+            (query["cid"].as_u64(), query["set"].as_bool()),
+            (Some(0x13), Some(false))
+        );
+        assert_eq!(query["length"], 56);
+        assert_eq!(
+            query["body"].as_array().unwrap().len(),
+            COMMAND_HISTORY_BODY
+        );
+        assert_eq!(entries[COMMAND_HISTORY - 1]["power_off"], true);
     }
 
     #[test]
