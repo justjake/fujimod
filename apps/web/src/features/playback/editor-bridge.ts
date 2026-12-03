@@ -33,6 +33,7 @@ import {
 } from './editor/model';
 import type { CameraKey } from '../../design/screen';
 import { FULL_CROP, isFree } from './editor/crop';
+import { fno } from './sample-card';
 import {
   CUSTOM_SLOTS,
   type CustomSlot,
@@ -346,9 +347,23 @@ export function photoToRawFrame(p: Photo, films?: readonly FilmEntry[]): RawFram
 export function buildEditorStateFromPlayback(
   req: OpenEditorRequest,
   liveSlots: Record<CustomSlot, string>,
+  cardPhotos: readonly Photo[],
   overrides?: Partial<Record<CustomSlot, SavedRecipe>>,
 ): UnifiedState {
   const films = initialFilmCatalog();
+  const copySources = cardPhotos
+    .filter((p) => p.type !== 'movie')
+    .map((p) => {
+      const { versions: all, activeVersion: at } = ensurePhotoVersions(p, films);
+      const shown = all[at] ?? all[0];
+      return {
+        name: fno(p),
+        recipeName: shown.recipeName,
+        filmId: shown.filmId,
+        film: shown.film,
+        recipe: shown.recipe,
+      };
+    });
   const rawFrames = req.photos.map((p) => photoToRawFrame(p, films));
   const activeIdx = Math.max(0, Math.min(rawFrames.length - 1, req.activeIndex));
   const activePhoto = req.photos[activeIdx] ?? req.photos[0];
@@ -367,6 +382,7 @@ export function buildEditorStateFromPlayback(
     crop: activeIdx + 1,
     rawFrames,
     savedRecipes,
+    copySources,
     slot: slotMatch,
     recipeName: current.recipeName,
     recipeAuthor: preset.author,
@@ -909,9 +925,14 @@ export function dispatchEditorKey(
 
   // Detect slot sync (MOVE TO or SAVE on a C1-C7 slot)
   let syncedSlot: { slot: CustomSlot; recipeName: string } | undefined;
+  if (next.savedSlot) {
+    syncedSlot = { slot: next.savedSlot, recipeName: titleCaseRecipe(next.recipeName) };
+    next = { ...next, savedSlot: undefined };
+  }
   const isCustomSlot = (val: string): val is CustomSlot =>
     (CUSTOM_SLOTS as readonly string[]).includes(val);
   if (
+    !next.versioned &&
     (next.slot !== s.slot ||
       next.savedRecipe !== s.savedRecipe ||
       next.recipeName !== s.recipeName) &&
