@@ -359,10 +359,10 @@ export function PlaybackDemo() {
     if (action === 'newLook') {
       const prevLbl = ed.versions?.[ed.activeVersion ?? 0]?.label ?? 'ORIG';
       const nextEd = forkNewVersion(ed);
-      const nextLbl = nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'LOOK';
+      const nextLbl = nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'VARIANT';
       setEditorSync(nextEd, clearPromptAux);
       setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, clearPromptAux));
-      flashEditorToast(`NEW LOOK · ${nextLbl} (FROM ${prevLbl})`, 1800);
+      flashEditorToast(`NEW VARIANT · ${nextLbl} (FROM ${prevLbl})`, 1800);
       return;
     }
     if (action === 'revertOrig') {
@@ -471,7 +471,7 @@ export function PlaybackDemo() {
     const film = editorFilmSim(ed);
     const summary = summarizeDevelopedRecipe(ed);
     const slot = ed.slot;
-    flashEditorToast(`APPLYING LOOK TO ${frames.length} ${label === 'PICKED' ? 'PICKED ' : ''}FRAMES…`, 1800);
+    flashEditorToast(`APPLYING VARIANT TO ${frames.length} ${label === 'PICKED' ? 'PICKED ' : ''}FRAMES…`, 1800);
     void (async () => {
       let count = 0;
       for (let i = 0; i < frames.length; i++) {
@@ -1020,7 +1020,7 @@ export function PlaybackDemo() {
         key(700, 'down');
         key(700, 'down');
         key(1100, 'right', 'Adjust Highlight & Shadow tone in real time.');
-        key(1200, 'afl', 'Press AF-L for live A|B split compare against the original look.');
+        key(1200, 'afl', 'Press AF-L for live A|B split compare against the original.');
         key(1800, 'fr', 'Turn FRONT dial to compare against any base Film Simulation.');
         key(1500, 'afl', 'Press AF-L again to close A|B compare.');
         key(1200, 'ael', 'Press AE-L to hide the panel and inspect the full 720×480 photo…');
@@ -1345,17 +1345,17 @@ export function PlaybackDemo() {
                         const lbl = nextEd.versions?.[idx]?.label ?? 'ORIG';
                         setEditorSync(nextEd);
                         setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                        flashEditorToast(`LOOK · ${lbl === 'ORIG' ? 'ORIGINAL' : lbl}`, 1400);
+                        flashEditorToast(`VARIANT · ${lbl === 'ORIG' ? 'ORIGINAL' : lbl}`, 1400);
                       }}
                       onNewVersion={() => {
                         const prevLbl =
                           ed().versions?.[ed().activeVersion ?? 0]?.label ?? 'ORIG';
                         const nextEd = forkNewVersion(ed());
                         const nextLbl =
-                          nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'LOOK';
+                          nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'VARIANT';
                         setEditorSync(nextEd);
                         setSnap(buildCombinedSnapshot(engine.snapshot(), nextEd, latestAux));
-                        flashEditorToast(`NEW LOOK · ${nextLbl} (FROM ${prevLbl})`, 1800);
+                        flashEditorToast(`NEW VARIANT · ${nextLbl} (FROM ${prevLbl})`, 1800);
                       }}
                     />
                     <Show when={editorAux().exitPrompt}>
@@ -1364,10 +1364,10 @@ export function PlaybackDemo() {
                         const opts = () => activePromptOptions(ed(), prompt());
                         return (
                           <Confirmation
-                            title={isQuick() ? 'LOOK ACTIONS' : 'UNSAVED EDITS'}
+                            title={isQuick() ? 'VARIANT ACTIONS' : 'UNSAVED EDITS'}
                             message={
                               isQuick()
-                                ? 'Fork a new look, save this recipe to the custom slot, apply across the group, or revert to original.'
+                                ? 'Fork a new variant, save this recipe to the custom slot, apply across the group, or revert to original.'
                                 : 'Export a JPEG, save this recipe to the custom slot, or discard your tweaks before returning to Playback.'
                             }
                             actions={opts().map((o) => ({ label: o.label }))}

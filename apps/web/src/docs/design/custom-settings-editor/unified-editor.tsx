@@ -299,7 +299,7 @@ function RowIconView(props: { icon: RowIcon; color: string }) {
   );
 }
 
-function LooksRowIcon(props: { color: string }) {
+function VariantsRowIcon(props: { color: string }) {
   return (
     <svg
       viewBox="0 0 45 30"
@@ -1151,7 +1151,7 @@ export function UnifiedEditor(props: {
       case 'header':
         return RAIL_SECTION_NAMES[f.section];
       case 'raw':
-        return f.item === 'version' ? 'PHOTO LOOKS' : s().versioned ? 'LOOKS & RAW' : 'RAW CONVERSION';
+        return f.item === 'version' ? 'RAW VARIANTS' : s().versioned ? 'RAW VARIANTS' : 'RAW CONVERSION';
       case 'setting':
         return focusedSetting()?.name;
       case 'recipe':
@@ -1235,13 +1235,13 @@ export function UnifiedEditor(props: {
         return typeof f.item === 'number'
           ? 'LIST'
           : f.item === 'version'
-            ? 'NEW LOOK'
+            ? 'NEW VARIANT'
             : f.item === 'reflect'
               ? 'REFLECT'
               : f.item === 'create'
                 ? 'CREATE'
                 : f.item === 'newVersion'
-                  ? 'NEW LOOK'
+                  ? 'NEW VARIANT'
                   : f.item === 'createAll'
                     ? 'APPLY ALL'
                     : f.item === 'createPicked'
@@ -1868,7 +1868,7 @@ export function UnifiedEditor(props: {
               <section ref={(el) => (sectionRefs.raw = el)} class="pt-[5px] pb-[6px]">
                 <SectionHeading
                   icon="raw"
-                  title={s().versioned ? 'LOOKS & RAW' : 'RAW CONVERSION'}
+                  title={s().versioned ? 'RAW VARIANTS' : 'RAW CONVERSION'}
                   collapsed={s().collapsed.raw}
                   focused={isHeadingFocused('raw')}
                   onToggle={() => toggleSection('raw')}
@@ -1905,7 +1905,7 @@ export function UnifiedEditor(props: {
                           style={{ width: `${ICON_COL}px` }}
                           onClick={() => update({ ...s(), focus: { kind: 'raw', item: 'version' } })}
                         >
-                          <LooksRowIcon
+                          <VariantsRowIcon
                             color={isRawFocused('version') ? '#fff' : 'rgb(255 255 255 / 0.72)'}
                           />
                         </div>
@@ -1997,7 +1997,7 @@ export function UnifiedEditor(props: {
                         }
                       >
                         <MenuTile
-                          value="NEW LOOK"
+                          value="NEW VARIANT"
                           focused={isRawFocused('newVersion')}
                           run={() => props.onNewVersion?.()}
                         />
@@ -2818,7 +2818,7 @@ export function UnifiedEditor(props: {
                 <button
                   type="button"
                   class="pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip"
-                  title="Freeze current version and start a new version from these settings"
+                  title="Freeze current variant and start a new variant from these settings"
                   onClick={() => props.onNewVersion?.()}
                 >
                   + NEW
@@ -2870,7 +2870,7 @@ export function UnifiedEditor(props: {
               <button
                 type="button"
                 class="pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip"
-                title="Apply current look to all picked frames in this group"
+                title="Apply current variant to all picked frames in this group"
                 onClick={() => {
                   const frames = pickedRaws();
                   update({ ...s(), created: s().crop, createdAll: true });
@@ -2884,7 +2884,7 @@ export function UnifiedEditor(props: {
               <button
                 type="button"
                 class={`pb-ed-pill pb-ed-pill-btn pb-ed-ver-chip${s().createdAll ? ' pb-ed-pill-accent' : ''}`}
-                title="Apply current look to every frame in this group"
+                title="Apply current variant to every frame in this group"
                 onClick={() => {
                   const frames = rawList();
                   update({ ...s(), created: s().crop, createdAll: true });
