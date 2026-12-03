@@ -139,6 +139,34 @@ fn take_card_end(
     Ok(Some(end))
 }
 
+/// Remove `--transfer-clock-divider N` from the arguments (only `sd-boot-v1-startup` takes it):
+/// the SD clock divider the loader reads the card with, for a stock-selector recipe, in place of
+/// the recipe's. 1 is the loader's own divider.
+fn take_transfer_clock_divider(
+    args: &mut Vec<String>,
+    allowed: bool,
+) -> Result<Option<u8>, Box<dyn std::error::Error>> {
+    let flag = "--transfer-clock-divider";
+    let Some(at) = args.iter().position(|arg| arg == flag) else {
+        return Ok(None);
+    };
+    if !allowed {
+        return Err("--transfer-clock-divider requires sd-boot-v1-startup".into());
+    }
+    let value = args
+        .get(at + 1)
+        .ok_or("Missing --transfer-clock-divider value")?
+        .clone();
+    args.drain(at..=at + 1);
+    if args.iter().any(|arg| arg == flag) {
+        return Err("--transfer-clock-divider was specified twice".into());
+    }
+    let divider: u8 = value
+        .parse()
+        .map_err(|_| "--transfer-clock-divider requires a power of two from 1 to 128")?;
+    Ok(Some(divider))
+}
+
 /// Remove `--ram-patches FILE` from the arguments (only `sd-boot-v1-startup` takes it).
 fn take_ram_patches(
     args: &mut Vec<String>,
@@ -307,6 +335,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|path| fujimod_recovery::image::Overlay::read(&path))
             .transpose()?;
             let card_end = take_card_end(&mut inputs, command == "sd-boot-v1-startup")?;
+            let transfer_clock_divider =
+                take_transfer_clock_divider(&mut inputs, command == "sd-boot-v1-startup")?;
             let ram_patches = take_ram_patches(&mut inputs, command == "sd-boot-v1-startup")?
                 .map(|path| RamPatches::read(&path))
                 .transpose()?;
@@ -342,6 +372,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 prepare_installed_flash,
                 alternate_dram_header,
                 card_end,
+                transfer_clock_divider,
                 ..hold
             };
             let recipe = Recipe::bundled(firmware)?.ok_or("Missing SD card recipe")?;

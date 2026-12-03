@@ -2439,6 +2439,16 @@ mod tests {
         // mov w1, #0x101 becomes mov w1, #0x401.
         assert_eq!(word(own, differing[0]).unwrap(), 0x52802021);
         assert_eq!(word(bound, differing[0]).unwrap(), 0x52808021);
+        // Divider 1 named outright is the loader's own divider: the same files.
+        setup
+            .stock_selector
+            .as_mut()
+            .unwrap()
+            .transfer_clock_divider = Some(1);
+        let named =
+            package_stock_selector(&data, &setup, ram.clone(), 0, StartupStop::Continue, None)
+                .unwrap();
+        assert_eq!(named[0].bytes, *own);
         for divider in [0, 3, 0xff] {
             setup
                 .stock_selector

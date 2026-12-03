@@ -71,6 +71,10 @@ pub struct StartupOptions {
     /// XP5 stock-selector startup only: end the card's RAM image here (see
     /// `xp5::StockSelector::card_end`); `None` keeps the recipe's.
     pub card_end: Option<usize>,
+    /// XP5 stock-selector startup only: the SD clock divider the loader reads the card with
+    /// (see `xp5::StockSelector::transfer_clock_divider`); `None` keeps the recipe's. 1 is the
+    /// loader's own divider.
+    pub transfer_clock_divider: Option<u8>,
 }
 
 impl StartupOptions {
@@ -716,6 +720,20 @@ impl Recipe {
                                 && storage.is_none()),
                         "A card end requires a stock-selector startup",
                     )?;
+                    require(
+                        options.transfer_clock_divider.is_none()
+                            || (!options.internal_flash
+                                && setup.stock_selector.is_some()
+                                && storage.is_none()),
+                        "A transfer clock divider requires a stock-selector startup",
+                    )?;
+                    let mut bound = setup.clone();
+                    if let (Some(divider), Some(stock)) =
+                        (options.transfer_clock_divider, bound.stock_selector.as_mut())
+                    {
+                        stock.transfer_clock_divider = Some(divider);
+                    }
+                    let setup = &bound;
                     if options.internal_flash {
                         xp5::package_internal_flash(
                             &inverted,
