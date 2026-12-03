@@ -5,6 +5,7 @@ export type TourStepId =
   | 'compare'
   | 'qgroup'
   | 'develop'
+  | 'crop'
   | 'recipe'
   | 'library'
   | 'rejects'
@@ -103,6 +104,24 @@ export const TOUR_STEPS: readonly TourStep[] = [
       return ['fr'];
     },
     done: (s) => Boolean(s.editorOpen),
+  },
+  {
+    id: 'crop',
+    title: 'Crop & straighten',
+    prompt: (s) => {
+      if (!s.editorOpen) {
+        return 'Press Q on a RAW photo, then open CROP below the variants.';
+      }
+      if (s.editorCropped) {
+        return 'Cropped. POSITION and SIZE place the frame; RESET CROP undoes it.';
+      }
+      return 'Open CROP and pick a shape with ◀ ▶.';
+    },
+    targets: (s) => {
+      if (!s.editorOpen) return ['q'];
+      return s.editorCropped ? ['back'] : ['right'];
+    },
+    done: (s) => Boolean(s.editorOpen && s.editorCropped),
   },
   {
     id: 'recipe',

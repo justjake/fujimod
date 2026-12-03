@@ -4,9 +4,18 @@ import {
   DEFAULT_EDITOR_AUX,
   buildEditorStateFromPlayback,
   dispatchEditorKey,
+  nextVersionNumber,
   syncVersionAfterEdit,
+  uniqueLookLabel,
+  versionNumber,
 } from './editor-bridge';
-import { cloneFilm, type UnifiedState } from './editor/model';
+import {
+  BASE_RECIPE,
+  cloneFilm,
+  initialFilmCatalog,
+  type EditVersion,
+  type UnifiedState,
+} from './editor/model';
 import { buildSampleCard } from './sample-card';
 
 const card = buildSampleCard();
@@ -48,4 +57,31 @@ test('switching frames in the editor keeps each frame’s own variants', () => {
   expect(back.crop).toBe(1);
   expect(back.filmId).toBe('acros');
   expect(back.versions).toHaveLength(2);
+});
+
+const film = initialFilmCatalog()[0].film;
+const version = (label: string, nextNumber?: number): EditVersion => ({
+  id: label,
+  label,
+  filmId: 'classic-chrome',
+  film: cloneFilm(film),
+  recipeName: 'R',
+  slot: 'C1',
+  recipe: { ...BASE_RECIPE },
+  filmOnly: false,
+  nextNumber,
+});
+
+test('new variants take one above the highest number the photo ever issued', () => {
+  const orig = version('ORIG');
+  expect(uniqueLookLabel('classic-chrome', [orig])).toBe('1 CC');
+  expect(uniqueLookLabel('astia', [orig, version('1 CC'), version('2 PNH')])).toBe('3 AST');
+  /* Erasing the highest variant does not free its number. */
+  expect(nextVersionNumber([version('ORIG', 4), version('1 CC')])).toBe(4);
+});
+
+test('a film change keeps the variant’s number', () => {
+  const versions = [version('ORIG'), version('1 CC'), version('2 AST')];
+  expect(uniqueLookLabel('acros', versions, undefined, 1)).toBe('1 ACROS');
+  expect(versionNumber('ORIG')).toBeUndefined();
 });

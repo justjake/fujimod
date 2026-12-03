@@ -121,6 +121,8 @@ export interface PhotoEditVersion {
   filmOnly: boolean;
   /** Its crop; the whole frame when unset. */
   crop?: Crop;
+  /** On ORIG only: the number the next new version takes; never lowered, so deleted numbers stay retired. */
+  nextNumber?: number;
   developedUrl?: string;
   summary?: Record<string, string>;
 }
@@ -355,5 +357,7 @@ export interface UiSnapshot {
   editorMode?: 'raw' | 'live' | null;
   editorCompare?: boolean;
   editorFilmExpanded?: boolean;
+  /** The shot's crop is not the full frame. */
+  editorCropped?: boolean;
   editorCreated?: boolean;
 }

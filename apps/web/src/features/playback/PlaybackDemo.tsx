@@ -10,6 +10,7 @@ import {
   type SavedRecipe,
   type UnifiedState,
 } from './editor/model';
+import { isFullFrame } from './editor/crop';
 import { developFrameToDataUrl } from './editor/picture';
 import { UnifiedEditor } from './editor/unified-editor';
 import {
@@ -29,6 +30,7 @@ import {
   titleCaseRecipe,
   toPhotoEditVersions,
   uniqueLookLabel,
+  appendNumberedVersion,
   type EditorAuxState,
   type ExitPromptAction,
 } from './editor-bridge';
@@ -232,6 +234,7 @@ export function PlaybackDemo() {
         editorMode: null,
         editorCompare: false,
         editorFilmExpanded: false,
+        editorCropped: false,
         editorCreated: false,
       };
     }
@@ -242,6 +245,7 @@ export function PlaybackDemo() {
       editorMode: ed.mode,
       editorCompare: Boolean(ed.compare),
       editorFilmExpanded: !ed.collapsed.film,
+      editorCropped: Boolean(ed.shotCrop && !isFullFrame(ed.shotCrop)),
       editorCreated: ed.created > 0,
     };
   };
@@ -523,13 +527,14 @@ export function PlaybackDemo() {
             slot: ed.slot,
             recipe: { ...ed.recipe },
             filmOnly: ed.filmOnly,
+            crop: ed.shotCrop,
             developedUrl: dataUrl,
             summary,
           };
           const updatedVers =
             activeIdx < baseVers.length
               ? baseVers.map((v, k) => (k === activeIdx ? nextVer : v))
-              : [...baseVers, nextVer];
+              : appendNumberedVersion(baseVers, nextVer);
           engine.applyPhotoVersion(sourcePhoto, {
             versions: updatedVers,
             activeVersion: activeIdx,
@@ -1051,6 +1056,28 @@ export function PlaybackDemo() {
           'q',
           'Press Q (or PLAY) to return — edits auto-save seamlessly as V1 (no popup).',
         );
+        scrollBackHome(800);
+        break;
+      case 'crop':
+        tourCleanup = restoreStart;
+        scrollToScene('iv', 'Scrolling to the sunset interval stack for cropping…');
+        key(950, 'q', 'Press Q to open the editor on this RAW.');
+        key(1500, 'up', 'Move up to the CROP section…');
+        key(700, 'up');
+        key(700, 'up');
+        key(900, 'ok', '…and press OK to open it.');
+        key(1100, 'down', 'Pick a shape with ◀ ▶.');
+        key(1000, 'right');
+        key(1000, 'right');
+        key(1200, 'down', 'Choose the guideline, then POSITION and SIZE to place the frame.');
+        key(900, 'down');
+        key(1200, 'ok', 'Press OK to open the whole frame — the pad moves the crop.');
+        key(1400, 'left');
+        key(900, 'left');
+        key(1100, 'ok', 'OK toggles resizing.');
+        key(1200, 'left');
+        key(1100, 'back', 'Press DISP/BACK when done.');
+        key(1200, 'q', 'Press Q to return — the crop is saved with the photo.');
         scrollBackHome(800);
         break;
       case 'recipe':
