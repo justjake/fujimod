@@ -1,9 +1,9 @@
 # X-T50 1.32 experimental loader start
 
 This profile starts the unmodified update at the loader's reconstructed EL1
-handoff, completes the stock first-run setup screens, and saves a full-size
-JPEG of the synthetic scene to an emulated SD card in P/S/A/M with manual
-focus. Stock shutdown writes settings that survive a fresh VM start when
+handoff, completes the stock first-run setup screens, navigates the shooting
+menu, and saves a full-size JPEG of the synthetic scene to an emulated SD card
+in P/S/A/M with manual focus. Stock shutdown writes settings that survive a fresh VM start when
 flash, the retained power-controller header and RTC are restored together.
 It remains an experimental bring-up profile and does not establish
 support for installing FujiMod on a camera. No camera flash or boot-ROM capture
@@ -613,8 +613,8 @@ The public X100VI [PR #1066](https://github.com/justjake/fujimod/pull/1066)
 also supplies a PAF completion fix for MENU/Q/PLAY. A local opt-in trial on
 X-T50 did not resolve MENU: its PAF registers remained untouched in both
 MF and AF-S. That trial is excluded; its similar symptom does not establish
-the same cause. The raised-flash input identified below explains why those
-MENU probes did not establish menu entry.
+the same cause. The later closed-flash comparison below establishes menu
+entry without the PAF trial.
 
 ### SD card-detect contact
 
@@ -672,6 +672,16 @@ Use the saved flash/header/RTC recipe above, a fresh present SD card and
 `picture: "bars"`, with `--actions examples/xt50/shooting-menu.actions.json
 --seconds 10 --wall-seconds 720 --quantum 1000`. The body supplies the closed
 flash by default, so this script needs no GPIO override or firmware write.
+
+A final ten-second strict run with the rebuilt body and that script displays
+the Image Quality menu, moves the highlight from IMAGE SIZE to IMAGE QUALITY,
+and returns to the shooting overlay after BACK at 7500 ms. It ends at the
+guest-time limit with no failure or unmodeled access. Current UI is REC (`3`),
+pending UI and menu active are zero, cursor is 1, and the English language byte
+remains 1. The menu node stays cached at `0x1972040` after exit, so a nonzero
+node alone does not establish an open menu. GPIO scanner rows confirm a
+present card and closed flash. This verifies menu entry, one cursor movement
+and return to shooting; it does not qualify every menu item or setting write.
 
 ### Diagnostic artifact size and export cost
 
