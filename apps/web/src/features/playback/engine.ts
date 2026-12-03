@@ -1,4 +1,4 @@
-import { histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
+import { histChannelsSvg, histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
 import {
   buildSampleCard,
   dateOf,
@@ -20,10 +20,13 @@ import {
   type CardSettings,
   type CustomSlot,
   type DemoOptions,
+  type FilmSim,
   type GridItem,
   type HintMap,
   type KeyCode,
+  type OpenEditorRequest,
   type Photo,
+  type PhotoEditVersion,
   type PhotoGroup,
   type PlaybackState,
   type Session,
@@ -92,6 +95,7 @@ interface RenderSnapshot {
   inGroup: PhotoGroup | null;
   tab: number;
   disp: 0 | 1 | 2;
+  histOverlay: boolean;
   infoPage: number;
   z: number | null;
   movie: boolean;
@@ -191,6 +195,8 @@ export class PlaybackEngine {
   private viewEl: HTMLDivElement | null = null;
   private toastEl: HTMLDivElement | null = null;
   private onChange: ((snap: UiSnapshot) => void) | null = null;
+  private onOpenEditor: ((req: OpenEditorRequest) => void) | null = null;
+  private onKeyIntercept: ((k: KeyCode) => boolean) | null = null;
 
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private toastSeq = 0;
@@ -201,10 +207,20 @@ export class PlaybackEngine {
   private ringPrev: Record<string, { ctx: unknown; x: number; y: number }> = {};
   private rollSkip = false;
   private rollFreeze = false;
+  private groupFlip: {
+    focusScreenY: number;
+    byPhoto: Map<Photo, { x: number; y: number }>;
+    byGroup: Map<PhotoGroup, { x: number; y: number }>;
+    heads: number[];
+    expanding: boolean;
+  } | null = null;
   private lastRej: { p: Photo; rejected: boolean; picked: boolean } | null = null;
+  private seenTips = new Set<string>();
   private movieTimer: ReturnType<typeof setInterval> | undefined;
   private olds: HTMLDivElement[] = [];
   private oldTimers: ReturnType<typeof setTimeout>[] = [];
+  private preloaded: HTMLImageElement[] = [];
+  private preloadTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Pointer/gesture state
   private ptrs = new Map<number, { x: number; y: number }>();
@@ -215,9 +231,18 @@ export class PlaybackEngine {
   private eraseHeld = false;
   private cleanups: (() => void)[] = [];
 
-  constructor(initialPpi = 96, onChange?: (snap: UiSnapshot) => void) {
+  constructor(
+    initialPpi = 96,
+    onChange?: (snap: UiSnapshot) => void,
+    hooks?: {
+      onOpenEditor?: (req: OpenEditorRequest) => void;
+      onKeyIntercept?: (k: KeyCode) => boolean;
+    },
+  ) {
     this.OPT = defaultOptions(initialPpi);
     this.onChange = onChange ?? null;
+    this.onOpenEditor = hooks?.onOpenEditor ?? null;
+    this.onKeyIntercept = hooks?.onKeyIntercept ?? null;
     this.build();
   }
 
@@ -231,6 +256,7 @@ export class PlaybackEngine {
     this.st = {
       view: 'single',
       disp: 0,
+      histOverlay: false,
       infoPage: 0,
       photo: null,
       inGroup: null,
@@ -267,10 +293,13 @@ export class PlaybackEngine {
     };
     this.rollPrev = {};
     this.ringPrev = {};
+    this.groupFlip = null;
     this.lastRej = null;
+    this.seenTips.clear();
     this.refresh();
     const last = this.chrono().at(-1);
-    this.st.photo = last ? this.itemPhoto(last) : null;
+    const intro = this.live().find((p) => p.img === 16);
+    this.st.photo = intro ?? (last ? this.itemPhoto(last) : null);
     this.st.lib.pcur = Math.max(0, this.live().filter((p) => p.picked).length - 1);
   }
 
@@ -280,12 +309,86 @@ export class PlaybackEngine {
   }
 
   snapshot(): UiSnapshot {
+    const p = this.st.photo;
     return {
       options: { ...this.OPT },
       settings: { ...this.S },
       hints: this.currentHints(),
       view: this.st.view,
+      inGroup: Boolean(this.st.inGroup),
+      onGroup: Boolean(p?.group && this.gOn(p.group)),
+      disp: this.st.disp,
+      libTab: this.st.lib.tab,
+      rejectCount: this.rejects().length,
+      compareZoom: this.st.cmp?.z ?? 1,
     };
+  }
+
+  /** Jump back to a specific photo in single view (used by guided tour cleanup). */
+  focusPhoto(p: Photo | null): void {
+    this.stopMovie();
+    this.st.view = 'single';
+    this.st.disp = 0;
+    this.st.inGroup = null;
+    if (p && !p.erased) {
+      this.st.photo = p.group && this.gOn(p.group) ? this.keyOf(p.group) : p;
+    } else {
+      this.focusPrimaryBurst();
+      return;
+    }
+    this.render('a-fade');
+  }
+
+  /** Return signed ▶ (+)/◀ (-) step count from current photo to target photo in navList(). */
+  stepsToPhoto(target: Photo | null): number {
+    if (!target || target.erased || !this.st.photo) return 0;
+    const list = this.navList();
+    const fromIdx = this.itemIndexOf(this.st.photo, list);
+    const toIdx = this.itemIndexOf(target, list);
+    if (fromIdx < 0 || toIdx < 0) return 0;
+    return toIdx - fromIdx;
+  }
+
+  /** Return signed ▶ (+)/◀ (-) step count from current photo to a scene prefix in navList(). */
+  stepsToScene(prefix: string): number {
+    const match = this.live().find((p) => String(p.img ?? '').startsWith(prefix));
+    return this.stepsToPhoto(match ?? null);
+  }
+
+  /** Jump to a sample scene/group by image prefix (e.g. 'ot', 'pb', 'iv', 'ol', 'dg'). */
+  focusScene(prefix: string): void {
+    this.stopMovie();
+    const match = this.live().find((p) => String(p.img ?? '').startsWith(prefix));
+    if (!match) {
+      this.focusPrimaryBurst();
+      return;
+    }
+    this.st.view = 'single';
+    this.st.disp = 0;
+    this.st.inGroup = null;
+    this.st.photo = match.group && this.gOn(match.group) ? this.keyOf(match.group) : match;
+    this.render('a-fade');
+  }
+
+  /** Jump back to the primary burst in single view (used by guided tour actions). */
+  focusPrimaryBurst(): void {
+    this.stopMovie();
+    const rev = [...this.groups].reverse();
+    const burst =
+      rev.find((g) => this.gOn(g) && g.kind === 'burst') ?? rev.find((g) => this.gOn(g));
+    this.st.view = 'single';
+    this.st.disp = 0;
+    this.st.inGroup = null;
+    if (burst) {
+      this.st.photo = this.keyOf(burst);
+    }
+    this.render('a-fade');
+  }
+
+  private tipOnce(id: string, msg: string): void {
+    if (this.seenTips.has(id)) return;
+    this.seenTips.add(id);
+    this.toast(msg, 2800);
   }
 
   private emit(): void {
@@ -407,14 +510,20 @@ export class PlaybackEngine {
       if (!k) return;
       if (k === 'ok' && t instanceof HTMLElement && t.tagName === 'BUTTON') return;
       e.preventDefault();
+      if (k === 'q' && e.shiftKey) {
+        if (this.onKeyIntercept?.('qLong')) return;
+        return;
+      }
       if (k === 'erase' && (e.shiftKey || e.repeat)) {
         if (this.eraseHeld) return;
         this.eraseHeld = true;
         if (e.repeat) this.undoLastReject();
+        if (this.onKeyIntercept?.('eraseLong')) return;
         this.press('eraseLong');
         return;
       }
       if (!e.repeat) this.eraseHeld = false;
+      if (this.onKeyIntercept?.(k)) return;
       this.press(k);
     };
     document.addEventListener('keydown', onKeyDown);
@@ -430,12 +539,66 @@ export class PlaybackEngine {
     ];
 
     this.render('');
+    this.preloadImages();
+  }
+
+  private preloadImages(): void {
+    if (typeof Image === 'undefined') return;
+    if (this.preloadTimer) clearTimeout(this.preloadTimer);
+    this.preloaded = [];
+
+    const seen = new Set<string>();
+    const wave1: string[] = [];
+    const wave2: string[] = [];
+
+    const addUrl = (p: Photo | null | undefined, out: string[]) => {
+      if (!p || p.img === undefined) return;
+      const url = `/features/playback/img/${p.img}.webp`;
+      if (seen.has(url)) return;
+      seen.add(url);
+      out.push(url);
+    };
+
+    // Prioritize cover frames radiating outward from the landing photo so scrolling feels instant
+    const items = this.navList();
+    const curIdx = this.st.photo ? Math.max(0, this.itemIndexOf(this.st.photo, items)) : 0;
+    for (let d = 0; d < items.length; d++) {
+      if (curIdx + d < items.length) addUrl(this.itemPhoto(items[curIdx + d]), wave1);
+      if (d > 0 && curIdx - d >= 0) addUrl(this.itemPhoto(items[curIdx - d]), wave1);
+    }
+    // Then warm all remaining burst / interval sibling frames in the background
+    for (const p of this.photos) addUrl(p, wave2);
+
+    const warm = (urls: readonly string[]) => {
+      for (const url of urls) {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = url;
+        if (typeof img.decode === 'function') {
+          void img.decode().catch(() => {
+            /* ignore decode errors in jsdom or cancelled loads */
+          });
+        }
+        this.preloaded.push(img);
+      }
+    };
+
+    warm(wave1);
+    this.preloadTimer = setTimeout(() => {
+      this.preloadTimer = undefined;
+      warm(wave2);
+    }, 250);
   }
 
   unmount(): void {
     this.stopMovie();
     this.clearToast();
     this.dropOld();
+    if (this.preloadTimer) {
+      clearTimeout(this.preloadTimer);
+      this.preloadTimer = undefined;
+    }
+    this.preloaded = [];
     if (this.tapTimer) clearTimeout(this.tapTimer);
     if (this.G?.lp) clearTimeout(this.G.lp);
     this.cleanups.forEach((fn) => fn());
@@ -590,7 +753,7 @@ export class PlaybackEngine {
 
   /* ---------- toast ---------- */
 
-  toast(text: string): void {
+  toast(text: string, ms = 1350): void {
     this.toastSeq++;
     if (!this.toastEl) return;
     this.toastEl.textContent = text;
@@ -598,7 +761,7 @@ export class PlaybackEngine {
     if (this.toastTimer) clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.toastEl?.classList.remove('show');
-    }, 1350);
+    }, ms);
   }
 
   clearToast(): void {
@@ -1025,6 +1188,39 @@ export class PlaybackEngine {
 
   private toggleGrouped(focusPhoto: Photo | null): void {
     const fp = focusPhoto ?? this.st.photo;
+    this.groupFlip = null;
+    if (this.st.view === 'lib' && this.st.lib.tab === 0 && !this.filmOn(0)) {
+      const A = this.geo();
+      const g = this.gm(A.w, this.st.lib.cols);
+      const oldL = this.gridLayout(this.libSections(), g);
+      const oldSc = this.st.lib.scroll[0];
+      const { r: oldR, rows: oldRs } = this.gridPos(oldL, this.st.lib.cur);
+      const focusScreenY = (oldRs[oldR] ? oldRs[oldR].y + g.lift : 0) - oldSc;
+      const byPhoto = new Map<Photo, { x: number; y: number }>();
+      const byGroup = new Map<PhotoGroup, { x: number; y: number }>();
+      const heads: number[] = [];
+      for (const row of oldL.rows) {
+        if (row.head) {
+          heads.push(row.y - oldSc);
+        } else if (row.items) {
+          row.items.forEach((it, j) => {
+            const sx = j * (g.cw + g.gap);
+            const sy = row.y + g.lift - oldSc;
+            const p = this.itemPhoto(it);
+            byPhoto.set(p, { x: sx, y: sy });
+            if (it.stack) byGroup.set(it.stack, { x: sx, y: sy });
+            else if (p.group && !byGroup.has(p.group)) byGroup.set(p.group, { x: sx, y: sy });
+          });
+        }
+      }
+      this.groupFlip = {
+        focusScreenY,
+        byPhoto,
+        byGroup,
+        heads,
+        expanding: this.S.grouped,
+      };
+    }
     this.st.inGroup = null;
     this.S.grouped = !this.S.grouped;
     this.refresh();
@@ -1055,6 +1251,554 @@ export class PlaybackEngine {
       this.st.lib.cur = Math.max(0, i);
     }
     this.st.lib.ptab = this.st.lib.tab;
+    this.tipOnce('lib', 'REAR DIAL RESIZES GRID · Fn STACKED / FLAT');
+  }
+
+  /** Sync a C1-C7 custom slot label from the Custom Settings Editor. */
+  syncSlot(slot: CustomSlot, recipeName: string): void {
+    this.liveSlots[slot] = recipeName;
+    if (this.st.view === 'single' && this.st.disp === 2) this.render('');
+    else this.emit();
+  }
+
+  /** Add a developed JPEG from the Custom Settings Editor back into the card (and group). */
+  addDevelopedPhoto(
+    sourcePhoto: Photo | null,
+    opts: {
+      dataUrl: string;
+      recipeName: string;
+      film: FilmSim;
+      slot: string;
+      summary: Record<string, string>;
+      select?: boolean;
+    },
+  ): Photo {
+    const base = sourcePhoto ?? this.st.photo ?? this.live().at(-1);
+    const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+    const created: Photo = {
+      no: maxNo + 1,
+      abs: base ? base.abs + 1 : 28 * 86400 + 19 * 3600,
+      scene: base?.scene ?? 'sunset',
+      img: base?.img,
+      developedUrl: opts.dataUrl,
+      developedSummary: opts.summary,
+      x: base?.x ?? 50,
+      exp: 1,
+      person: base?.person ?? false,
+      fp: base?.fp,
+      film: opts.film,
+      recipe: opts.recipeName,
+      c: opts.slot,
+      ss: base?.ss ?? '1/250',
+      f: base?.f ?? 'F5.6',
+      iso: base?.iso ?? 'ISO 200',
+      ev: base?.ev ?? '±0',
+      mode: base?.mode ?? 'A · MULTI',
+      lens: base?.lens ?? 'XF35mmF1.4 R',
+      fl: base?.fl ?? '35mm',
+      drive: 'RAW DEV',
+      type: 'still',
+      group: base?.group ?? null,
+      picked: true,
+      rejected: false,
+      rating: 0,
+      protect: false,
+      jpeg: true,
+      raw: false,
+      erased: false,
+      dur: 0,
+    };
+    const srcIdx = base ? this.photos.indexOf(base) : -1;
+    if (srcIdx >= 0) this.photos.splice(srcIdx + 1, 0, created);
+    else this.photos.push(created);
+    if (base?.group) {
+      const gi = base.group.frames.indexOf(base);
+      if (gi >= 0) base.group.frames.splice(gi + 1, 0, created);
+      else base.group.frames.push(created);
+    }
+    this.refresh();
+    if (opts.select !== false) {
+      this.st.photo = created;
+      if (created.group && this.gOn(created.group)) {
+        this.st.inGroup = created.group;
+      }
+      this.st.view = 'single';
+      this.st.disp = 0;
+    }
+    this.render('');
+    return created;
+  }
+
+  /** Apply a non-destructive edit version (from the Lightroom-style editor) to a photo.
+   *  Supports both 'inplace' (updates photo in-place, version history inside editor) and
+   *  'promote' (promotes edited burst keepers to top-level / stacks multi-version singles). */
+  applyPhotoVersion(
+    sourcePhoto: Photo | null,
+    opts: {
+      versions: PhotoEditVersion[];
+      activeVersion: number;
+      dataUrl?: string;
+      recipeName: string;
+      film: FilmSim;
+      slot: string;
+      summary: Record<string, string>;
+      silent?: boolean;
+    },
+  ): Photo | null {
+    const base = sourcePhoto ?? this.st.photo;
+    if (!base) return null;
+    const versions = opts.versions.map((v, idx) =>
+      idx === opts.activeVersion && idx > 0
+        ? { ...v, developedUrl: opts.dataUrl ?? v.developedUrl, summary: opts.summary }
+        : { ...v },
+    );
+    const active = versions[opts.activeVersion] ?? versions[0];
+
+    const promoteMode = this.OPT.groupEditMode === 'promote';
+    const inGroupMode = this.OPT.groupEditMode === 'ingroup';
+    const srcNo = base.sourcePhotoNo ?? base.no;
+    const sourceOrigin = this.photos.find((x) => !x.erased && x.no === srcNo);
+    const isBurstFrame = Boolean(base.group && base.group.kind !== 'edit');
+    const originInBurst = Boolean(sourceOrigin?.group && sourceOrigin.group.kind !== 'edit');
+
+    // Reverted to ORIG (version 0)
+    if (opts.activeVersion <= 0) {
+      if ((promoteMode || inGroupMode) && originInBurst && sourceOrigin) {
+        sourceOrigin.versions = versions;
+        sourceOrigin.activeVersion = 0;
+        if (!opts.silent) {
+          if (inGroupMode && sourceOrigin.group) sourceOrigin.group.key = sourceOrigin;
+          this.st.inGroup = sourceOrigin.group ?? null;
+          this.st.photo = sourceOrigin;
+          this.toast('SHOWING ORIGINAL');
+        }
+        this.render('');
+        return sourceOrigin;
+      }
+      if ((promoteMode || inGroupMode) && base.group?.kind === 'edit') {
+        const origin =
+          base.group.frames.find((x) => !x.erased && x.no === srcNo) ??
+          base.group.frames.find((x) => !x.erased && !x.versionLabel) ??
+          base;
+        for (const f of base.group.frames) f.versions = versions;
+        origin.activeVersion = 0;
+        base.group.key = origin;
+        if (!opts.silent) {
+          this.st.photo = origin;
+          this.toast('SHOWING ORIGINAL');
+        }
+        this.render('');
+        return origin;
+      }
+      base.versions = versions;
+      base.activeVersion = 0;
+      base.developedUrl = undefined;
+      base.developedSummary = undefined;
+      base.versionId = undefined;
+      base.versionLabel = undefined;
+      base.recipe = opts.recipeName;
+      base.film = opts.film;
+      base.c = opts.slot;
+      this.render('');
+      if (!opts.silent) this.toast('REVERTED TO ORIGINAL');
+      return base;
+    }
+
+    // Option A — Promote edited burst frame to top-level right beside the burst (1-level deep).
+    // Handles BOTH launching Q from the burst frame AND re-editing/forking its promoted copy!
+    if (promoteMode && (isBurstFrame || originInBurst)) {
+      const burstOrigin = sourceOrigin ?? base;
+      const burstGroup = burstOrigin.group;
+      burstOrigin.versions = versions;
+      burstOrigin.activeVersion = opts.activeVersion;
+      const siblings = this.photos.filter((x) => !x.erased && x.sourcePhotoNo === srcNo);
+      const existingPromoted = siblings.find(
+        (x) => x.versionId === active.id || x.versionLabel === active.label,
+      );
+      if (existingPromoted) {
+        existingPromoted.versions = versions;
+        existingPromoted.activeVersion = opts.activeVersion;
+        existingPromoted.versionId = active.id;
+        existingPromoted.versionLabel = active.label;
+        existingPromoted.developedUrl = opts.dataUrl ?? existingPromoted.developedUrl;
+        existingPromoted.developedSummary = opts.summary;
+        existingPromoted.recipe = opts.recipeName;
+        existingPromoted.film = opts.film;
+        existingPromoted.c = opts.slot;
+        for (const sib of siblings) sib.versions = versions;
+        if (existingPromoted.group?.kind === 'edit') existingPromoted.group.key = existingPromoted;
+        this.refresh();
+        if (!opts.silent) {
+          this.st.inGroup = null;
+          this.st.photo = existingPromoted;
+          this.toast(`UPDATED ${active.label} · ${opts.recipeName.toUpperCase()}`);
+        }
+        this.render('');
+        return existingPromoted;
+      }
+
+      const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+      let editGroup: PhotoGroup | null =
+        siblings[0]?.group?.kind === 'edit' ? siblings[0].group : null;
+      if (!editGroup && siblings.length >= 1) {
+        editGroup = {
+          kind: 'edit',
+          short: 'EDIT',
+          label: `EDITS · DSCF${String(srcNo).padStart(4, '0')}`,
+          setting: 'bursts',
+          frames: [...siblings],
+          key: null,
+          ungrouped: false,
+        };
+        for (const sib of siblings) sib.group = editGroup;
+        this.groups.push(editGroup);
+      }
+
+      const lastBurstFrame = burstGroup?.frames.at(-1) ?? burstOrigin;
+      const promoted: Photo = {
+        ...burstOrigin,
+        no: maxNo + 1,
+        abs: lastBurstFrame.abs + 1 + siblings.length,
+        developedUrl: opts.dataUrl,
+        developedSummary: opts.summary,
+        versions,
+        activeVersion: opts.activeVersion,
+        versionId: active.id,
+        versionLabel: active.label,
+        sourcePhotoNo: srcNo,
+        film: opts.film,
+        recipe: opts.recipeName,
+        c: opts.slot,
+        drive: 'EDIT',
+        group: editGroup,
+        picked: true,
+        rejected: false,
+        jpeg: true,
+        raw: false,
+      };
+      const insertAfter = siblings.at(-1) ?? lastBurstFrame;
+      const idx = this.photos.indexOf(insertAfter);
+      if (idx >= 0) this.photos.splice(idx + 1, 0, promoted);
+      else this.photos.push(promoted);
+      if (editGroup) {
+        editGroup.frames.push(promoted);
+        editGroup.key = promoted;
+        for (const f of editGroup.frames) f.versions = versions;
+      }
+      this.refresh();
+      if (!opts.silent) {
+        this.st.inGroup = null;
+        this.st.photo = promoted;
+        this.st.view = 'single';
+        this.st.disp = 0;
+        this.toast(
+          editGroup
+            ? `SAVED ${active.label} · EDIT STACK (${editGroup.frames.length})`
+            : `SAVED ${active.label} · PROMOTED TO GALLERY`,
+        );
+      }
+      this.render('');
+      return promoted;
+    }
+
+    // Option A on a standalone single still (or its EDIT stack): keep ORIG as frame 1 and stack looks
+    if (promoteMode && !isBurstFrame && !originInBurst) {
+      const origin = sourceOrigin ?? base;
+      let editGroup: PhotoGroup | null =
+        origin.group?.kind === 'edit'
+          ? origin.group
+          : base.group?.kind === 'edit'
+            ? base.group
+            : null;
+      if (!editGroup) {
+        editGroup = {
+          kind: 'edit',
+          short: 'EDIT',
+          label: `EDITS · DSCF${String(srcNo).padStart(4, '0')}`,
+          setting: 'bursts',
+          frames: [origin],
+          key: null,
+          ungrouped: false,
+        };
+        origin.group = editGroup;
+        origin.activeVersion = 0;
+        origin.versionId = undefined;
+        origin.versionLabel = undefined;
+        origin.developedUrl = undefined;
+        this.groups.push(editGroup);
+      }
+
+      const existingVer = editGroup.frames.find(
+        (x) =>
+          !x.erased &&
+          x.sourcePhotoNo === srcNo &&
+          (x.versionId === active.id || x.versionLabel === active.label),
+      );
+      if (existingVer) {
+        existingVer.versions = versions;
+        existingVer.activeVersion = opts.activeVersion;
+        existingVer.versionId = active.id;
+        existingVer.versionLabel = active.label;
+        existingVer.developedUrl = opts.dataUrl ?? existingVer.developedUrl;
+        existingVer.developedSummary = opts.summary;
+        existingVer.recipe = opts.recipeName;
+        existingVer.film = opts.film;
+        existingVer.c = opts.slot;
+        for (const f of editGroup.frames) f.versions = versions;
+        editGroup.key = existingVer;
+        this.refresh();
+        if (!opts.silent) {
+          this.st.photo = existingVer;
+          this.st.inGroup = null;
+          this.toast(`UPDATED ${active.label} · EDIT STACK (${editGroup.frames.length})`);
+        }
+        this.render('');
+        return existingVer;
+      }
+
+      const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+      const verPhoto: Photo = {
+        ...origin,
+        no: maxNo + 1,
+        abs: origin.abs + editGroup.frames.length,
+        developedUrl: opts.dataUrl,
+        developedSummary: opts.summary,
+        versions,
+        activeVersion: opts.activeVersion,
+        versionId: active.id,
+        versionLabel: active.label,
+        sourcePhotoNo: srcNo,
+        film: opts.film,
+        recipe: opts.recipeName,
+        c: opts.slot,
+        drive: 'EDIT',
+        group: editGroup,
+        picked: true,
+        rejected: false,
+        jpeg: true,
+        raw: false,
+      };
+      const idx = this.photos.indexOf(editGroup.frames.at(-1) ?? origin);
+      if (idx >= 0) this.photos.splice(idx + 1, 0, verPhoto);
+      else this.photos.push(verPhoto);
+      editGroup.frames.push(verPhoto);
+      editGroup.key = verPhoto;
+      for (const f of editGroup.frames) f.versions = versions;
+      this.refresh();
+      if (!opts.silent) {
+        this.st.photo = verPhoto;
+        this.st.inGroup = null;
+        this.st.view = 'single';
+        this.st.disp = 0;
+        this.toast(`SAVED ${active.label} · EDIT STACK (${editGroup.frames.length})`);
+      }
+      this.render('');
+      return verPhoto;
+    }
+
+    // Option C — Add to group: standalone photo creates an EDIT group (latest look picked & key);
+    // already-grouped photo adds the new version directly into that same group (5 -> 6 frames).
+    if (inGroupMode) {
+      const origin = sourceOrigin ?? base;
+      let targetGroup: PhotoGroup | null = origin.group ?? base.group ?? null;
+      let createdNewGroup = false;
+      if (!targetGroup) {
+        targetGroup = {
+          kind: 'edit',
+          short: 'EDIT',
+          label: `EDITS · DSCF${String(srcNo).padStart(4, '0')}`,
+          setting: 'bursts',
+          frames: [origin],
+          key: null,
+          ungrouped: false,
+        };
+        origin.group = targetGroup;
+        origin.activeVersion = 0;
+        origin.versionId = undefined;
+        origin.versionLabel = undefined;
+        origin.developedUrl = undefined;
+        this.groups.push(targetGroup);
+        createdNewGroup = true;
+      }
+
+      origin.versions = versions;
+      origin.activeVersion = 0;
+
+      const syncSiblings = () => {
+        for (const f of targetGroup!.frames) {
+          if (f === origin || f.sourcePhotoNo === srcNo) f.versions = versions;
+        }
+      };
+
+      const existingVer = targetGroup.frames.find(
+        (x) =>
+          !x.erased &&
+          x.sourcePhotoNo === srcNo &&
+          (x.versionId === active.id || x.versionLabel === active.label),
+      );
+      if (existingVer) {
+        existingVer.versions = versions;
+        existingVer.activeVersion = opts.activeVersion;
+        existingVer.versionId = active.id;
+        existingVer.versionLabel = active.label;
+        existingVer.developedUrl = opts.dataUrl ?? existingVer.developedUrl;
+        existingVer.developedSummary = opts.summary;
+        existingVer.recipe = opts.recipeName;
+        existingVer.film = opts.film;
+        existingVer.c = opts.slot;
+        existingVer.picked = true;
+        existingVer.rejected = false;
+        syncSiblings();
+        targetGroup.key = existingVer;
+        this.refresh();
+        if (!opts.silent) {
+          this.st.photo = existingVer;
+          this.toast(
+            `UPDATED ${active.label} · ${targetGroup.short} (${targetGroup.frames.length})`,
+          );
+        }
+        this.render('');
+        return existingVer;
+      }
+
+      const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
+      const siblingsInGroup = targetGroup.frames.filter(
+        (x) => !x.erased && x.sourcePhotoNo === srcNo,
+      );
+      const insertAfter = siblingsInGroup.at(-1) ?? origin;
+      const verPhoto: Photo = {
+        ...origin,
+        no: maxNo + 1,
+        abs: insertAfter.abs,
+        developedUrl: opts.dataUrl,
+        developedSummary: opts.summary,
+        versions,
+        activeVersion: opts.activeVersion,
+        versionId: active.id,
+        versionLabel: active.label,
+        sourcePhotoNo: srcNo,
+        film: opts.film,
+        recipe: opts.recipeName,
+        c: opts.slot,
+        drive: targetGroup.kind === 'edit' ? 'EDIT' : origin.drive,
+        group: targetGroup,
+        picked: true,
+        rejected: false,
+        jpeg: true,
+        raw: false,
+      };
+      const pIdx = this.photos.indexOf(insertAfter);
+      if (pIdx >= 0) this.photos.splice(pIdx + 1, 0, verPhoto);
+      else this.photos.push(verPhoto);
+      const gIdx = targetGroup.frames.indexOf(insertAfter);
+      if (gIdx >= 0) targetGroup.frames.splice(gIdx + 1, 0, verPhoto);
+      else targetGroup.frames.push(verPhoto);
+      targetGroup.key = verPhoto;
+      syncSiblings();
+      this.refresh();
+      if (!opts.silent) {
+        this.st.photo = verPhoto;
+        this.st.view = 'single';
+        this.st.disp = 0;
+        this.toast(
+          createdNewGroup
+            ? `SAVED ${active.label} · NEW EDIT GROUP (${targetGroup.frames.length})`
+            : `SAVED ${active.label} · ADDED TO ${targetGroup.short} (${targetGroup.frames.length})`,
+        );
+      }
+      this.render('');
+      return verPhoto;
+    }
+
+    base.versions = versions;
+    base.activeVersion = opts.activeVersion;
+    base.versionId = active.id;
+    base.developedUrl = opts.dataUrl ?? base.developedUrl;
+    base.developedSummary = opts.summary;
+    base.versionLabel = active.label;
+    base.recipe = opts.recipeName;
+    base.film = opts.film;
+    base.c = opts.slot;
+    this.render('');
+    if (!opts.silent) {
+      this.toast(`SAVED ${active.label} · ${opts.recipeName.toUpperCase()}`);
+    }
+    return base;
+  }
+
+  /** Open the Custom Settings / RAW Editor for a photo or group. */
+  private triggerEditor(p: Photo | null, g: PhotoGroup | null): void {
+    if (!p && !g) return;
+    if (p && p.type === 'movie') {
+      this.toast('RAW development is for still photos');
+      return;
+    }
+    const isEditable = (f: Photo) =>
+      f.raw || Boolean(f.versions?.length || f.sourcePhotoNo !== undefined);
+    // An 'edit' version stack edits the selected photo's own version history directly
+    const groupForEditor = g && g.kind === 'edit' ? null : g;
+    let candidates: Photo[];
+    if (groupForEditor) {
+      const groupAll = this.gFrames(groupForEditor);
+      const baseRaws = groupAll.filter((f) => f.raw && f.sourcePhotoNo === undefined);
+      if (baseRaws.length > 0) {
+        candidates = [...baseRaws];
+        if (p && p.sourcePhotoNo !== undefined) {
+          const origIdx = candidates.findIndex((f) => f.no === p.sourcePhotoNo);
+          if (origIdx >= 0) candidates[origIdx] = p;
+          else if (isEditable(p)) candidates.push(p);
+        }
+      } else {
+        candidates = groupAll.filter(isEditable);
+      }
+    } else {
+      candidates = p && isEditable(p) ? [p] : [];
+    }
+    if (!candidates.length) {
+      this.toast(g ? 'No RAW files in this group' : 'This frame has no RAW file');
+      return;
+    }
+    const target =
+      p && candidates.includes(p) ? p : groupForEditor ? this.keyOf(groupForEditor) : candidates[0];
+    const activeIndex = Math.max(0, candidates.indexOf(target));
+    if (this.onOpenEditor) {
+      this.stopMovie();
+      this.onOpenEditor({ photos: candidates, activeIndex, group: groupForEditor });
+    } else {
+      this.toast(
+        groupForEditor
+          ? `Opens Custom Settings Editor with ${candidates.length} RAWs (${target.recipe})`
+          : `Opens Custom Settings Editor with ${target.recipe}`,
+      );
+    }
+  }
+
+  /** Resolve the source original photo for an edited version copy, if it exists. */
+  private originOf(p: Photo | null): Photo | null {
+    if (!p || p.sourcePhotoNo === undefined || p.sourcePhotoNo === p.no) return null;
+    return this.photos.find((x) => !x.erased && x.no === p.sourcePhotoNo) ?? null;
+  }
+
+  /** Jump directly to the original frame for an edited version copy. */
+  private jumpToOriginal(p: Photo | null): boolean {
+    const orig = this.originOf(p);
+    if (!orig) return false;
+    this.st.view = 'single';
+    this.st.photo = orig;
+    this.st.inGroup = orig.group && this.gOn(orig.group) ? orig.group : null;
+    this.st.zoom = null;
+    this.st.disp = 0;
+    this.toast(`ORIGINAL · ${fno(orig)}`);
+    return true;
+  }
+
+  /** Build an OpenEditorRequest for the currently selected photo/group (used by external UI triggers). */
+  openEditorForCurrent(): boolean {
+    const p = this.st.photo;
+    if (!p || p.type === 'movie') return false;
+    const g = this.st.inGroup ?? (p.group && this.gOn(p.group) ? p.group : null);
+    this.triggerEditor(p, g);
+    return true;
   }
 
   private openPicker(k: CardSettingKey): void {
@@ -1077,6 +1821,9 @@ export class PlaybackEngine {
   private openActions(g: PhotoGroup, from: ViewName, frame: Photo | null = null): void {
     this.st.act = { g, cur: 0, scroll: 0, from, frame };
     this.st.view = 'actions';
+    if (frame || (from === 'single' && this.st.inGroup)) {
+      this.tipOnce('q-scope', 'TURN FRONT DIAL TO SWITCH FRAME / GROUP');
+    }
   }
 
   private focusPoint(p: Photo): [number, number] {
@@ -1161,6 +1908,9 @@ export class PlaybackEngine {
     if (p.rejected) p.picked = false;
     this.badgePopPhoto = p;
     if (p.rejected && p.protect) this.toast('Protected · skipped by Erase Rejects');
+    else if (p.rejected) {
+      this.tipOnce('soft-reject', 'SOFT-REJECTED (NOT DELETED) · HOLD ERASE TO REVIEW');
+    }
   }
 
   private undoLastReject(): void {
@@ -1171,11 +1921,55 @@ export class PlaybackEngine {
     }
   }
 
-  private removePhoto(p: Photo): void {
+  /** Clean up version links after one or more photos are marked erased.
+   *  - Erasing an edited copy prunes its look from the source photo & surviving siblings (never touches the RAW).
+   *  - Erasing an original photo detaches surviving edited copies into standalone rendered JPEGs (no RAW link).
+   *  Returns the count of surviving edited copies detached into plain JPEGs. */
+  private cleanupAfterErase(erased: readonly Photo[]): number {
+    let detachedToJpeg = 0;
+    for (const p of erased) {
+      // 1) Original erased -> surviving edited copies remain as plain rendered JPEGs
+      const derived = this.photos.filter(
+        (x) => !x.erased && x.sourcePhotoNo === p.no && x.no !== p.no,
+      );
+      for (const d of derived) {
+        d.sourcePhotoNo = undefined;
+        d.versions = undefined;
+        d.activeVersion = undefined;
+        d.raw = false;
+        d.jpeg = true;
+        detachedToJpeg++;
+      }
+
+      // 2) Edited copy erased -> prune its look from the original and surviving siblings
+      if (p.sourcePhotoNo !== undefined && p.sourcePhotoNo !== p.no && p.versionId) {
+        const srcNo = p.sourcePhotoNo;
+        const removedId = p.versionId;
+        const related = this.photos.filter(
+          (x) => !x.erased && (x.no === srcNo || x.sourcePhotoNo === srcNo),
+        );
+        for (const r of related) {
+          if (!r.versions?.length) continue;
+          const nextVers = r.versions.filter((v, idx) => idx === 0 || v.id !== removedId);
+          r.versions = nextVers;
+          if (r.versionId) {
+            const foundIdx = nextVers.findIndex((v) => v.id === r.versionId);
+            r.activeVersion = foundIdx >= 0 ? foundIdx : 0;
+          } else {
+            r.activeVersion = Math.min(r.activeVersion ?? 0, nextVers.length - 1);
+          }
+        }
+      }
+    }
+    return detachedToJpeg;
+  }
+
+  private removePhoto(p: Photo): number {
     const wasGroup = this.st.inGroup;
     const list = wasGroup ? this.gFrames(wasGroup) : this.chrono().map((it) => this.itemPhoto(it));
     const i = list.indexOf(p);
     p.erased = true;
+    const detached = this.cleanupAfterErase([p]);
     this.refresh();
     if (this.st.photo === p) {
       if (wasGroup && this.gFrames(wasGroup).length) {
@@ -1188,6 +1982,7 @@ export class PlaybackEngine {
         this.st.photo = l.length ? this.itemPhoto(l[Math.min(Math.max(i, 0), l.length - 1)]) : null;
       }
     }
+    return detached;
   }
 
   private safeView(v: ViewName): ViewName {
@@ -1201,31 +1996,41 @@ export class PlaybackEngine {
     return v;
   }
 
+  private startMovie(): void {
+    const m = this.st.movie;
+    const p = this.st.photo;
+    if (!p || p.type !== 'movie') return;
+    if (m.playing) return;
+    m.playing = true;
+    if (this.movieTimer) clearInterval(this.movieTimer);
+    if (m.t >= p.dur) m.t = 0;
+    this.movieTimer = setInterval(() => {
+      if (!this.st.photo || this.st.photo.type !== 'movie') {
+        this.stopMovie();
+        return;
+      }
+      m.t += 0.2;
+      if (m.t >= this.st.photo.dur) {
+        m.t = this.st.photo.dur;
+        this.stopMovie();
+      }
+      if (this.st.view === 'single') this.render('');
+    }, 200);
+  }
+
   private toggleMovie(): void {
     const m = this.st.movie;
     const p = this.st.photo;
-    if (!p) return;
-    m.playing = !m.playing;
-    if (this.movieTimer) clearInterval(this.movieTimer);
-    if (m.playing) {
-      if (m.t >= p.dur) m.t = 0;
-      this.movieTimer = setInterval(() => {
-        if (!this.st.photo || this.st.photo.type !== 'movie') {
-          this.stopMovie();
-          return;
-        }
-        m.t += 0.2;
-        if (m.t >= this.st.photo.dur) {
-          m.t = this.st.photo.dur;
-          this.stopMovie();
-        }
-        if (this.st.view === 'single') this.render('');
-      }, 200);
-    }
+    if (!p || p.type !== 'movie') return;
+    if (m.playing) this.stopMovie();
+    else this.startMovie();
   }
 
-  private stopMovie(): void {
-    if (this.st) this.st.movie.playing = false;
+  private stopMovie(resetTime = false): void {
+    if (this.st) {
+      this.st.movie.playing = false;
+      if (resetTime) this.st.movie.t = 0;
+    }
     if (this.movieTimer) {
       clearInterval(this.movieTimer);
       this.movieTimer = undefined;
@@ -1336,6 +2141,11 @@ export class PlaybackEngine {
       noChev: nc,
     };
     const keySlot = this.liveSlotOf(key.recipe);
+    const activeFrame = this.st.inGroup ? this.st.photo : key;
+    const origForActive = this.originOf(activeFrame);
+    const gotoOrigRows: ListRow[] = origForActive
+      ? [{ label: 'GO TO ORIGINAL', value: fno(origForActive), a: 'gotoOrig' }]
+      : [];
     if (this.OPT.qStack === 'drawer') {
       return [
         ...(this.OPT.groupToggle === 'qtop' ? [gRow] : []),
@@ -1348,6 +2158,7 @@ export class PlaybackEngine {
           a: 'raw',
           dim: !hasRaw,
         },
+        ...gotoOrigRows,
         {
           label: 'LOAD RECIPE TO SHOOT',
           value: key.c ? (keySlot ? `IN ${keySlot}` : 'CHOOSE SLOT') : '',
@@ -1368,6 +2179,8 @@ export class PlaybackEngine {
         },
         { label: this.gOn(g) ? 'UNGROUP THIS' : 'STACK AGAIN', value: '', a: 'ungroup' },
         ...(this.OPT.groupToggle === 'qview' ? [{ label: '', sec: 'VIEW' }, gRow] : []),
+        { label: '', sec: 'SETTINGS' },
+        { label: 'PLAYBACK SETTINGS', value: '', a: 'menu' },
       ];
     }
     return [
@@ -1381,6 +2194,7 @@ export class PlaybackEngine {
         a: 'raw',
         dim: !hasRaw,
       },
+      ...gotoOrigRows,
       { label: 'COMPARE PICKS', value: String(fr.filter((f) => f.picked).length), a: 'cmp' },
       { label: this.gOn(g) ? 'UNGROUP THIS' : 'STACK AGAIN', value: '', a: 'ungroup' },
       ...(this.OPT.groupToggle === 'fn' ? [] : [gRow]),
@@ -1392,6 +2206,7 @@ export class PlaybackEngine {
         dim: !others.length,
         noChev: true,
       },
+      { label: 'PLAYBACK SETTINGS', value: '', a: 'menu' },
     ];
   }
 
@@ -1419,6 +2234,8 @@ export class PlaybackEngine {
       { label: 'MARK REJECT', value: p.rejected ? 'ON' : 'OFF', a: 'reject', noChev: nc },
     ];
     const slotNow = this.liveSlotOf(p.recipe);
+    const canRaw = p.raw || Boolean(p.versions?.length || p.sourcePhotoNo !== undefined);
+    const origPhoto = this.originOf(p);
     const tail: ListRow[] =
       p.type === 'movie'
         ? [
@@ -1429,11 +2246,14 @@ export class PlaybackEngine {
         : [
             {
               label: 'RAW CONVERSION',
-              value: p.raw ? p.recipe : 'NO RAW',
-              cls: p.raw ? '' : 'muted',
+              value: canRaw ? p.recipe : 'NO RAW',
+              cls: canRaw ? '' : 'muted',
               a: 'raw',
-              dim: !p.raw,
+              dim: !canRaw,
             },
+            ...(origPhoto
+              ? [{ label: 'GO TO ORIGINAL', value: fno(origPhoto), a: 'gotoOrig' }]
+              : []),
             { label: 'CROP', value: '', a: 'stock' },
             { label: 'RESIZE', value: '', a: 'stock' },
             {
@@ -1447,7 +2267,11 @@ export class PlaybackEngine {
           ];
     const viewSec: ListRow[] =
       this.OPT.groupToggle === 'qview' ? [{ label: '', sec: 'VIEW' }, gRow] : [];
-    return [...base, ...tail, ...viewSec];
+    const settingsSec: ListRow[] = [
+      { label: '', sec: 'SETTINGS' },
+      { label: 'PLAYBACK SETTINGS', value: '', a: 'menu' },
+    ];
+    return [...base, ...tail, ...viewSec, ...settingsSec];
   }
 
   private qRows(p: Photo): ListRow[] {
@@ -1460,9 +2284,16 @@ export class PlaybackEngine {
     const r = this.rejects();
     const out: ListRow[] = [];
     if (p) {
+      const derivedCount = this.photos.filter(
+        (x) => !x.erased && x.sourcePhotoNo === p.no && x.no !== p.no,
+      ).length;
       out.push({
         label: 'ERASE THIS FRAME',
-        value: p.protect ? 'PROTECTED' : `${fileKind(p)} · NO UNDO`,
+        value: p.protect
+          ? 'PROTECTED'
+          : derivedCount > 0
+            ? `${fileKind(p)} · ${derivedCount} ${derivedCount === 1 ? 'EDIT' : 'EDITS'} → JPEG`
+            : `${fileKind(p)} · NO UNDO`,
         cls: 'danger',
         a: 'all',
         noChev: true,
@@ -1561,16 +2392,26 @@ export class PlaybackEngine {
       if (p.type === 'movie' && !this.st.movie.playing) {
         h += `<div class="abs mbtn" style="left:315px;top:195px;width:90px;height:90px;border-radius:50%;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center">${ICONS.play()}</div>`;
       }
+      if (this.st.histOverlay && p.type !== 'movie') {
+        h += this.renderHistOverlay(p, false);
+      }
       return h + (this.st.inGroup && p.type !== 'movie' ? this.renderSingleStrip(p, false) : '');
     }
     h += `<div class="scrimT"></div><div class="scrimB"${this.st.inGroup ? ' style="height:220px"' : ''}></div>`;
     if (p.type === 'movie') h += this.renderSingleMovie(p);
     let chip = '';
+    const verChip = p.versionLabel
+      ? `<span class="chip" style="background:rgba(65,199,100,.22);border:1px solid rgba(65,199,100,.65);color:#bdf5ca">${p.versionLabel}</span>`
+      : '';
     if (this.st.inGroup) {
       const fr = this.gFrames(this.st.inGroup);
-      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}</span></span>`;
+      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}</span></span>${verChip}`;
     } else if (g) {
-      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${g.short} · ${this.gFrames(g).length}</span></span><span class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f4f4f4">▲ STEP · OK OPEN</span>`;
+      chip = `<span class="chip" data-t="chip">${ICONS.stack()}<span>${g.short} · ${this.gFrames(g).length}</span></span>${verChip}<span class="ov-sm" style="font-size:16.5px;font-weight:500;color:#f4f4f4">▲ OPEN</span>`;
+    } else if (verChip) {
+      chip = verChip;
+    } else if (p.developedUrl) {
+      chip = '<span class="chip">DEV</span>';
     } else if (p.type === 'movie') {
       chip = '<span class="chip">MOV</span>';
     }
@@ -1590,6 +2431,7 @@ export class PlaybackEngine {
       </div>
       <div class="hudpill" style="display:flex;align-items:center;gap:11px">${p.rating ? this.starsHtml(p.rating) : ''}${p.protect ? ICONS.lock() : ''}${this.marksHtml(p)}${topSlot}<span class="ov-md" style="font-size:19px;font-weight:500;color:#f0f0f0">${qual}</span></div></div>`;
     if (this.st.inGroup && p.type !== 'movie') h += this.renderSingleStrip(p, true);
+    if (this.st.histOverlay && p.type !== 'movie') h += this.renderHistOverlay(p, true);
     if (p.type !== 'movie') {
       const recHtml = neutral
         ? `<div class="hudpill ov-md" style="display:flex;align-items:center;gap:8px;font-size:18px;font-weight:500;color:#f2f2f2"><span>${p.recipe}</span><span style="color:#e0e0e0">· 3:2 L</span></div>`
@@ -1608,17 +2450,34 @@ export class PlaybackEngine {
     const i = fr.indexOf(p);
     const key = this.keyOf(g);
     const hdr = label
-      ? `<div class="abs strip" style="left:20px;top:314px;width:680px;display:flex;justify-content:space-between;align-items:center;font-size:16.5px;letter-spacing:.4px"><span class="stripcap">${g.label} · ${hms(fr[0].abs)}</span><span class="stripcap">${fr.filter((x) => x.picked).length} PICKED · ▼ CLOSE</span></div>`
+      ? `<div class="abs strip" style="left:20px;top:314px;width:680px;display:flex;justify-content:space-between;align-items:center;font-size:16.5px;letter-spacing:.4px"><span class="stripcap">${g.label} · ${hms(fr[0].abs)}</span><span class="stripcap">${fr.filter((x) => x.picked).length} PICKED · ▲ GRID · AF-L COMPARE · ▼/BACK EXIT</span></div>`
       : '';
     return hdr + this.groupRoll(fr, i, key, 344, 60, 40, 66);
+  }
+
+  private renderHistOverlay(p: Photo, withHud: boolean): string {
+    const channels = this.OPT.histOverlayMode === 'channels';
+    const topPos = this.st.inGroup ? 'top:64px' : `bottom:${withHud ? 54 : 18}px`;
+    const title =
+      p.film === 'ACROS'
+        ? 'LUMA HISTOGRAM'
+        : channels
+          ? 'Y / R / G / B HISTOGRAM'
+          : 'RGB HISTOGRAM';
+    const body = channels ? histChannelsSvg(p, 252, 42) : histSvg(p, 252, 96);
+    return `<div class="abs hist-ov${channels ? ' is-channels' : ''}" style="right:20px;${topPos}">
+      <div class="hist-ov-head"><span>${title}</span><span>▼ HIDE</span></div>
+      ${body}
+    </div>`;
   }
 
   private renderSingleMovie(p: Photo): string {
     const m = this.st.movie;
     const pct = (m.t / p.dur) * 100;
+    const cue = m.playing ? '▼ STOP' : '▲ PLAY';
     return `<div class="abs mbtn" style="left:315px;top:195px;width:90px;height:90px;border-radius:50%;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center">${m.playing ? ICONS.pause() : ICONS.play()}</div>
       <div class="abs ov" style="left:20px;top:416px;width:680px;display:flex;align-items:center;gap:14px;font-size:20px">
-        <span>${fmtDur(m.t)}</span><div style="position:relative;flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.35)"><div style="position:absolute;left:0;top:0;height:6px;width:${pct}%;border-radius:3px;background:#fff"></div><div style="position:absolute;left:calc(${pct}% - 8px);top:-5px;width:16px;height:16px;border-radius:50%;background:#fff"></div></div><span style="color:#eee">${fmtDur(p.dur)}</span><span style="color:#ddd;font-size:17px">VOL ${m.vol}</span></div>`;
+        <span>${fmtDur(m.t)}</span><div style="position:relative;flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.35)"><div style="position:absolute;left:0;top:0;height:6px;width:${pct}%;border-radius:3px;background:#fff"></div><div style="position:absolute;left:calc(${pct}% - 8px);top:-5px;width:16px;height:16px;border-radius:50%;background:#fff"></div></div><span style="color:#eee">${fmtDur(p.dur)}</span><span class="ov-sm" style="color:#ddd;font-size:15.5px;letter-spacing:.5px">${cue}</span><span style="color:#ddd;font-size:17px">VOL ${m.vol}</span></div>`;
   }
 
   private renderInfo(p: Photo): string {
@@ -1629,22 +2488,23 @@ export class PlaybackEngine {
     const hasOis = /55-200|100-400/.test(p.lens);
     const isLong = p.ss.includes('"');
     const gAll = p.group ? this.gFrames(p.group) : null;
+    const dev = p.developedSummary;
     const pages: readonly { name: string; rows: readonly (readonly [string, string])[] }[] = [
       {
         name: 'RECIPE',
         rows: [
-          ['FILM', p.film],
-          ['GRAIN', p.c ? 'WEAK' : 'OFF'],
-          ['DR', 'DR200'],
-          ['WB', 'AUTO'],
-          ['WB SHIFT', p.c ? 'R+2 B-5' : '0'],
-          ['COLOR', p.c ? '+2' : '0'],
-          ['HIGHLIGHT', p.c ? '+1' : '0'],
-          ['SHADOW', p.c ? '+1' : '0'],
-          ['SHARP', p.c ? '+1' : '0'],
-          ['NR', p.c ? '-4' : '0'],
-          ['CHROME FX', p.c ? 'STRONG' : 'OFF'],
-          ['CLARITY', p.c ? '+1' : '0'],
+          ['FILM', dev?.FILM ?? p.film],
+          ['GRAIN', dev?.GRAIN ?? (p.c ? 'WEAK' : 'OFF')],
+          ['DR', dev?.DR ?? 'DR200'],
+          ['WB', dev?.WB ?? 'AUTO'],
+          ['WB SHIFT', dev?.['WB SHIFT'] ?? (p.c ? 'R+2 B-5' : '0')],
+          ['COLOR', dev?.COLOR ?? (p.c ? '+2' : '0')],
+          ['HIGHLIGHT', dev?.HIGHLIGHT ?? (p.c ? '+1' : '0')],
+          ['SHADOW', dev?.SHADOW ?? (p.c ? '+1' : '0')],
+          ['SHARP', dev?.SHARP ?? (p.c ? '+1' : '0')],
+          ['NR', dev?.NR ?? (p.c ? '-4' : '0')],
+          ['CHROME FX', dev?.['CHROME FX'] ?? (p.c ? 'STRONG' : 'OFF')],
+          ['CLARITY', dev?.CLARITY ?? (p.c ? '+1' : '0')],
         ],
       },
       {
@@ -1825,16 +2685,27 @@ export class PlaybackEngine {
     const { r, rows: rs } = this.gridPos(L, cur);
     const fy = rs[r] ? rs[r].y : 0;
     const old = this.st.lib.scroll[scrollKey];
-    this.st.lib.scroll[scrollKey] = this.scrollFor(fy + g.lift, g.ch, old, A.h);
-    const sc = this.st.lib.scroll[scrollKey];
-    const iw = A.w - 2 * g.pad;
     const pc = this.st.lib.pcols;
     const zoom = Boolean(pc && pc !== g.cols && !this.rollFreeze);
+    const gf = scrollKey === 0 && !zoom && !this.rollFreeze ? this.groupFlip : null;
     const fx = rs[r] ? (cur - (rs[r].idx0 ?? 0)) * (g.cw + g.gap) : 0;
     const fyy = fy + g.lift;
 
-    let from: Record<number, { x: number; y: number; s: number }> | null = null;
+    if (gf) {
+      const maxSc = Math.max(0, L.height - A.h);
+      this.st.lib.scroll[scrollKey] = Math.max(
+        0,
+        Math.min(maxSc, Math.round(fyy - gf.focusScreenY)),
+      );
+    } else {
+      this.st.lib.scroll[scrollKey] = this.scrollFor(fyy, g.ch, old, A.h);
+    }
+    const sc = this.st.lib.scroll[scrollKey];
+    const iw = A.w - 2 * g.pad;
+
+    let from: Record<number, { x: number; y: number; s: number; cls?: string }> | null = null;
     let heads: number[] | null = null;
+    let headCls = 'flip';
     if (zoom && pc) {
       const og = this.gm(A.w, pc);
       const oL = this.gridLayout(sections, og);
@@ -1856,22 +2727,51 @@ export class PlaybackEngine {
           });
         }
       }
+    } else if (gf) {
+      from = {};
+      heads = gf.heads.map((sy) => sy + sc);
+      headCls = 'flip-grp';
+      for (const row of L.rows) {
+        if (!row.items) continue;
+        const idx0 = row.idx0 ?? 0;
+        row.items.forEach((it, j) => {
+          const p = this.itemPhoto(it);
+          const exact = gf.byPhoto.get(p);
+          const fallback = it.stack
+            ? gf.byGroup.get(it.stack)
+            : p.group
+              ? gf.byGroup.get(p.group)
+              : undefined;
+          const prev = exact ?? fallback;
+          if (prev && from) {
+            const isFan = !exact && gf.expanding;
+            from[idx0 + j] = {
+              x: prev.x,
+              y: prev.y + sc,
+              s: isFan ? 0.88 : 1,
+              cls: isFan ? 'flip-fan' : 'flip-grp',
+            };
+          }
+        });
+      }
     }
 
     const flip = (i: number, x: number, y: number): string => {
       const f = from?.[i];
-      return f
-        ? ` class="flip" style="--fx:${f.x - x}px;--fy:${f.y - y}px;--fs:${f.s};`
-        : ' style="';
+      if (!f) return ' style="';
+      const dx = f.x - x;
+      const dy = f.y - y;
+      if (f.cls === 'flip-grp' && Math.abs(dx) < 1 && Math.abs(dy) < 1) return ' style="';
+      return ` class="${f.cls ?? 'flip'}" style="--fx:${dx}px;--fy:${dy}px;--fs:${f.s};`;
     };
 
-    let out = `<div class="${this.scrolledAttr(zoom || !pc ? sc : old, sc)}position:absolute;left:${g.pad}px;top:${-sc}px;width:${iw}px">`;
+    let out = `<div class="${this.scrolledAttr(zoom || gf || !pc ? sc : old, sc)}position:absolute;left:${g.pad}px;top:${-sc}px;width:${iw}px">`;
     let hi = 0;
     for (const row of L.rows) {
       if (row.head) {
         const hy = heads && heads[hi] !== undefined ? heads[hi] - row.y : 0;
         hi++;
-        out += `<div${hy ? ` class="flip" style="--fx:0px;--fy:${hy}px;--fs:1;` : ' style="'}position:absolute;left:${g.pad ? 0 : 12}px;top:${row.y}px;width:${iw - (g.pad ? 0 : 24)}px;height:40px;display:flex;align-items:center;justify-content:space-between;font-size:17px;color:#a0a0a0;letter-spacing:.5px"><span>${row.head.head}</span><span>${row.head.right}</span></div>`;
+        out += `<div${Math.abs(hy) >= 1 ? ` class="${headCls}" style="--fx:0px;--fy:${hy}px;--fs:1;` : ' style="'}position:absolute;left:${g.pad ? 0 : 12}px;top:${row.y}px;width:${iw - (g.pad ? 0 : 24)}px;height:40px;display:flex;align-items:center;justify-content:space-between;font-size:17px;color:#a0a0a0;letter-spacing:.5px"><span>${row.head.head}</span><span>${row.head.right}</span></div>`;
       } else if (row.items) {
         const idx0 = row.idx0 ?? 0;
         row.items.forEach((it, j) => {
@@ -1893,8 +2793,9 @@ export class PlaybackEngine {
       );
       const f = from?.[cur];
       if (f) {
+        const ringCls = f.cls === 'flip-grp' || f.cls === 'flip-fan' ? 'flip-grp' : 'flip';
         ring = ring
-          .replace('class="ring', 'class="ring flip')
+          .replace('class="ring', `class="ring ${ringCls}`)
           .replace(
             /--fx:[^;]*;--fy:[^;]*;/,
             `transform-origin:5px 5px;--fx:${f.x - fx}px;--fy:${f.y - fyy}px;--fs:${f.s};`,
@@ -2267,7 +3168,7 @@ export class PlaybackEngine {
       const x = (i % 4) * 173;
       const yy = Math.floor(i / 4) * 119;
       h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}${f.rejected ? '<div style="position:absolute;inset:0;background:rgba(0,0,0,.45)"></div>' : ''}</div>
-        <div style="position:absolute;left:6px;bottom:5px;font-size:16px;text-shadow:0 1px 2px #000,0 0 3px #000">${String(f.no).padStart(4, '0')}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}</div>
+        <div class="fnum">${String(f.no).padStart(4, '0')}${f.versionLabel ? ` · ${f.versionLabel}` : ''}${f.ev !== '±0' && g.kind === 'bkt' ? ` · ${f.ev}` : ''}${g.kind === 'bkt' && f.film !== 'CLASSIC CHROME' ? ` · ${f.film}` : ''}</div>
         ${f === key ? `<div style="position:absolute;left:6px;top:6px" class="badge">${ICONS.key()}<span>KEY</span></div>` : ''}
         <div style="position:absolute;right:6px;top:6px">${f.rejected ? `<span class="rej">${ICONS.x()}</span>` : f.picked ? `<span class="pick">${ICONS.check()}</span>` : '<div class="open"></div>'}</div>
         </div>`;
@@ -2282,7 +3183,7 @@ export class PlaybackEngine {
         ['OK', 'OPEN'],
         ['AE-L', 'PICK'],
         ['Fn', 'SET KEY'],
-        ['Q', 'GROUP'],
+        ['Q', 'EDIT RAW'],
         ['AF-L', 'COMPARE'],
       ])
     );
@@ -2510,7 +3411,7 @@ export class PlaybackEngine {
       const x = (i % 4) * 173;
       const yy = Math.floor(i / 4) * 119;
       h += `<div data-i="${i}" style="position:absolute;left:${x}px;top:${yy}px;width:161px;height:107px"><div style="position:absolute;inset:0;overflow:hidden">${sceneHtml(f, 'inset:0')}<div style="position:absolute;inset:0;background:rgba(0,0,0,.35)"></div></div>
-        <div style="position:absolute;left:6px;bottom:5px;font-size:16px;text-shadow:0 1px 2px #000">${String(f.no).padStart(4, '0')}</div>
+        <div class="fnum">${String(f.no).padStart(4, '0')}</div>
         <div style="position:absolute;right:6px;top:6px"><span class="rej">${ICONS.x()}</span></div></div>`;
     });
     h += this.ringAt(
@@ -2609,7 +3510,17 @@ export class PlaybackEngine {
       const d = k === 'right' ? 1 : -1;
       if (this.st.inGroup) {
         const fr = this.gFrames(this.st.inGroup);
-        this.st.photo = fr[(fr.indexOf(p) + d + fr.length) % fr.length];
+        const cur = fr.indexOf(p);
+        const next = cur + d;
+        if (next < 0) {
+          this.toast('FIRST FRAME IN BURST · ▼ OR BACK TO EXIT');
+          return;
+        }
+        if (next >= fr.length) {
+          this.toast('LAST FRAME IN BURST · ▼ OR BACK TO EXIT');
+          return;
+        }
+        this.st.photo = fr[next];
       } else {
         this.st.photo = this.itemPhoto(list[(idx + d + list.length) % list.length]);
       }
@@ -2627,16 +3538,32 @@ export class PlaybackEngine {
       this.toast(sessionHead(ns));
       return;
     }
-    if (isMovie && (k === 'up' || k === 'down')) {
-      this.st.movie.vol = Math.max(0, Math.min(10, this.st.movie.vol + (k === 'up' ? 1 : -1)));
+    if (isMovie && k === 'up') {
+      this.startMovie();
+      return;
+    }
+    if (isMovie && k === 'down') {
+      this.stopMovie(true);
+      return;
+    }
+    if (isMovie && this.st.movie.playing && (k === 'rl' || k === 'rr')) {
+      this.st.movie.vol = Math.max(0, Math.min(10, this.st.movie.vol + (k === 'rr' ? 1 : -1)));
       return;
     }
     if (k === 'up') {
-      if (!this.st.inGroup && g) this.st.inGroup = g;
+      if (this.st.inGroup) {
+        this.openStack(this.st.inGroup, 'single', this.gFrames(this.st.inGroup).indexOf(p));
+      } else if (g) {
+        this.st.inGroup = g;
+      }
       return;
     }
     if (k === 'down') {
-      if (this.st.inGroup) this.st.inGroup = null;
+      if (this.st.inGroup) {
+        this.st.inGroup = null;
+      } else if (this.st.disp !== 2) {
+        this.st.histOverlay = !this.st.histOverlay;
+      }
       return;
     }
     if (k === 'ok') {
@@ -2649,19 +3576,34 @@ export class PlaybackEngine {
         return;
       }
       if (!this.st.inGroup && g) {
-        this.openStack(g, 'single', this.gFrames(g).indexOf(p));
+        this.openActions(g, 'single');
         return;
       }
-      this.openLib(3);
-      this.st.lib.scur = 0;
+      this.stopMovie();
+      this.st.view = 'qpage';
+      this.st.q = 0;
+      this.st.qScroll = 0;
+      this.st.qFrom = 'single';
+      this.st.qGroup = this.st.inGroup;
+      if (this.st.inGroup) {
+        this.tipOnce('q-scope', 'TURN FRONT DIAL TO SWITCH FRAME / GROUP');
+      }
       return;
     }
     if (k === 'back') {
+      if (this.st.inGroup) {
+        this.st.inGroup = null;
+        return;
+      }
       this.st.disp = ((this.st.disp + 1) % 3) as 0 | 1 | 2;
       return;
     }
     if (k === 'rl') {
       this.stopMovie();
+      if (this.st.inGroup) {
+        this.openStack(this.st.inGroup, 'single', this.gFrames(this.st.inGroup).indexOf(p));
+        return;
+      }
       this.openLib(0);
       return;
     }
@@ -2701,14 +3643,16 @@ export class PlaybackEngine {
       return;
     }
     if (k === 'q') {
-      if (!isMovie && !this.st.inGroup && g) {
-        this.openActions(g, 'single');
+      if (isMovie) {
+        this.stopMovie();
+        this.st.view = 'qpage';
+        this.st.q = 0;
+        this.st.qScroll = 0;
+        this.st.qFrom = 'single';
+        this.st.qGroup = null;
         return;
       }
-      this.stopMovie();
-      this.st.view = 'qpage';
-      this.st.q = 0;
-      this.st.qScroll = 0;
+      this.triggerEditor(p, this.st.inGroup ?? g);
       return;
     }
     if (k === 'erase') {
@@ -2872,14 +3816,7 @@ export class PlaybackEngine {
         return;
       }
       if (k === 'q') {
-        if (it.stack) this.openActions(it.stack, 'lib');
-        else {
-          this.st.photo = p;
-          this.st.view = 'qpage';
-          this.st.q = 0;
-          this.st.qScroll = 0;
-          this.st.qFrom = 'lib';
-        }
+        this.triggerEditor(p, it.stack ?? null);
         return;
       }
       if (k === 'ael') {
@@ -3098,7 +4035,7 @@ export class PlaybackEngine {
       if (k === 'rp') this.openZoom(8);
     } else if (k === 'ael') this.togglePick(f);
     else if (k === 'fn') s.g.key = f;
-    else if (k === 'q') this.openActions(s.g, 'stack', f);
+    else if (k === 'q') this.triggerEditor(f, s.g);
     else if (k === 'afl') {
       const key = this.keyOf(s.g);
       this.openCompare(s.g, key, f === key ? fr[(s.cur + 1) % fr.length] : f, 'stack');
@@ -3121,8 +4058,13 @@ export class PlaybackEngine {
       a.cur = Math.max(0, Math.min(rs.length - 1, a.cur + (k === 'down' ? 1 : -1)));
       return;
     }
-    if (k === 'back' || k === 'q') {
+    if (k === 'back') {
       this.st.view = a.from;
+      return;
+    }
+    if (k === 'q') {
+      this.st.view = a.from;
+      this.triggerEditor(this.st.inGroup ? this.st.photo : this.keyOf(g), g);
       return;
     }
     const frameTarget = a.frame ?? (a.from === 'single' && this.st.inGroup ? this.st.photo : null);
@@ -3162,12 +4104,13 @@ export class PlaybackEngine {
       });
       this.toast(on ? 'GROUP PROTECTED' : 'PROTECTION OFF');
     } else if (r.a === 'raw') {
-      const raws = fr.filter((f) => f.raw);
-      this.toast(
-        raws.length
-          ? `Hands ${raws.length} RAW files to the custom settings editor with ${this.keyOf(g).recipe}`
-          : 'No RAW files in this group',
-      );
+      this.st.view = a.from;
+      this.triggerEditor(this.st.inGroup ? this.st.photo : this.keyOf(g), g);
+    } else if (r.a === 'gotoOrig') {
+      this.jumpToOriginal(this.st.inGroup ? this.st.photo : this.keyOf(g));
+    } else if (r.a === 'menu') {
+      this.openLib(3);
+      this.st.lib.scur = 0;
     } else if (r.a === 'load') {
       const key = this.keyOf(g);
       if (!key.c) this.toast('No recipe stored with this group');
@@ -3303,8 +4246,15 @@ export class PlaybackEngine {
       this.st.q = Math.max(0, Math.min(rs.length - 1, this.st.q + (k === 'down' ? 1 : -1)));
       return;
     }
-    if (k === 'back' || k === 'q') {
+    if (k === 'back') {
       close();
+      return;
+    }
+    if (k === 'q') {
+      close();
+      const grpForQ =
+        this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null);
+      this.triggerEditor(p, grpForQ);
       return;
     }
     const grp =
@@ -3339,9 +4289,15 @@ export class PlaybackEngine {
       if (p.rejected) p.picked = false;
       this.badgePopPhoto = p;
     } else if (r.a === 'raw') {
-      this.toast(
-        p.raw ? `Opens the custom settings editor with ${p.recipe}` : 'This frame has no RAW file',
-      );
+      close();
+      this.triggerEditor(p, grp);
+    } else if (r.a === 'gotoOrig') {
+      close();
+      this.jumpToOriginal(p);
+    } else if (r.a === 'menu') {
+      close();
+      this.openLib(3);
+      this.st.lib.scur = 0;
     } else if (r.a === 'stock') this.toast(`Stock ${r.label} screen for ${fno(p)}`);
     else if (r.a === 'load') {
       if (!p.c) this.toast('No recipe stored with this frame');
@@ -3390,8 +4346,12 @@ export class PlaybackEngine {
         this.toast('Frame is protected');
         return;
       }
-      this.removePhoto(p);
-      this.toast('ERASED');
+      const detached = this.removePhoto(p);
+      this.toast(
+        detached > 0
+          ? `ERASED · ${detached} ${detached === 1 ? 'EDIT' : 'EDITS'} KEPT AS JPEG`
+          : 'ERASED',
+      );
       back();
     } else if (a === 'jpeg' && p) {
       if (p.protect) {
@@ -3451,6 +4411,7 @@ export class PlaybackEngine {
         r.forEach((p) => {
           p.erased = true;
         });
+        const detached = this.cleanupAfterErase(r);
         this.refresh();
         if (this.st.photo?.erased) {
           this.st.inGroup = null;
@@ -3458,7 +4419,11 @@ export class PlaybackEngine {
           const last = l.at(-1);
           this.st.photo = last ? this.itemPhoto(last) : null;
         }
-        this.toast(`${n} FRAMES ERASED · ${m} MB FREE`);
+        this.toast(
+          detached > 0
+            ? `${n} FRAMES ERASED · ${detached} ${detached === 1 ? 'EDIT' : 'EDITS'} → JPEG`
+            : `${n} FRAMES ERASED · ${m} MB FREE`,
+        );
       }
       back();
     }
@@ -3502,10 +4467,10 @@ export class PlaybackEngine {
         if (p && p.type === 'movie') {
           return {
             lr: 'Other file',
-            ud: 'Volume',
+            ud: this.st.movie.playing ? '▼ Stop' : '▲ Play',
             ok: this.st.movie.playing ? 'Pause' : 'Play',
             disp: 'Display',
-            rd: 'Library',
+            rd: this.st.movie.playing ? 'Volume' : 'Library',
             q: 'Clip actions',
             erase: 'Reject / hold',
           };
@@ -3513,14 +4478,14 @@ export class PlaybackEngine {
         const g = p?.group && this.gOn(p.group) ? p.group : null;
         if (this.st.disp === 2) {
           return {
-            lr: this.st.inGroup ? 'Group frame' : 'Next',
-            ud: this.st.inGroup ? '▼ Close strip' : g ? '▲ Group strip' : '',
+            lr: this.st.inGroup ? 'Burst frame' : 'Next',
+            ud: this.st.inGroup ? '▲ Grid / ▼ Exit' : g ? '▲ Open burst' : '',
             ok: 'Recipe / Cam / File',
-            disp: 'Photo',
-            rd: 'Library / zoom',
+            disp: this.st.inGroup ? 'Exit burst' : 'Photo',
+            rd: this.st.inGroup ? 'Grid / zoom' : 'Library / zoom',
             rp: '100%',
             fd: 'Session',
-            q: !this.st.inGroup && g ? 'Group Q' : 'Actions',
+            q: 'Edit RAW',
             fn: this.st.inGroup
               ? 'Key frame'
               : this.OPT.groupToggle === 'fn'
@@ -3534,14 +4499,22 @@ export class PlaybackEngine {
           };
         }
         return {
-          lr: this.st.inGroup ? 'Group frame' : 'Next',
-          ud: this.st.inGroup ? '▼ Close strip' : g ? '▲ Group strip' : '',
-          ok: !this.st.inGroup && g ? 'Open group' : 'Menu',
-          disp: 'Display',
-          rd: 'Library / zoom',
+          lr: this.st.inGroup ? 'Burst frame' : 'Next',
+          ud: this.st.inGroup
+            ? '▲ Grid / ▼ Exit'
+            : g
+              ? this.st.histOverlay
+                ? '▲ Burst / ▼ Hide hist'
+                : '▲ Burst / ▼ Hist'
+              : this.st.histOverlay
+                ? '▼ Hide hist'
+                : '▼ Histogram',
+          ok: !this.st.inGroup && g ? 'Group actions' : 'Actions',
+          disp: this.st.inGroup ? 'Exit burst' : 'Display',
+          rd: this.st.inGroup ? 'Grid / zoom' : 'Library / zoom',
           rp: '100%',
           fd: 'Session',
-          q: !this.st.inGroup && g ? 'Group Q' : 'Actions',
+          q: 'Edit RAW',
           fn: this.st.inGroup
             ? 'Key frame'
             : this.OPT.groupToggle === 'fn'
@@ -3573,7 +4546,7 @@ export class PlaybackEngine {
             ok: 'Open',
             disp: 'Photo',
             fd: 'Switch tab',
-            q: 'Actions',
+            q: 'Edit RAW',
             fn:
               L.tab === 0 && this.OPT.groupToggle === 'fn'
                 ? this.S.grouped
@@ -3593,7 +4566,7 @@ export class PlaybackEngine {
             disp: 'Photo',
             rd: 'Grid size',
             fd: 'Switch tab',
-            q: 'Actions',
+            q: 'Edit RAW',
             fn: this.OPT.groupToggle === 'fn' ? (this.S.grouped ? 'Flat view' : 'Grouped') : '',
             ael: 'Pick',
             afl: 'Compare',
@@ -3608,7 +4581,7 @@ export class PlaybackEngine {
             disp: 'Photo',
             rd: 'Grid size',
             fd: 'Switch tab',
-            q: 'Actions',
+            q: 'Edit RAW',
             ael: 'Unpick',
             afl: 'Compare',
             erase: 'Reject / hold',
@@ -3650,7 +4623,7 @@ export class PlaybackEngine {
           rd: 'Library / open',
           rp: '100%',
           fd: 'Other group',
-          q: 'Group Q',
+          q: 'Edit RAW',
           fn: 'Key frame',
           ael: 'Pick',
           afl: 'Compare',
@@ -3667,7 +4640,7 @@ export class PlaybackEngine {
           ok: 'Run',
           disp: 'Close',
           fd: canFrame ? 'Frame / Group' : '',
-          q: 'Close',
+          q: 'Edit RAW',
         };
       }
       case 'compare': {
@@ -3710,7 +4683,7 @@ export class PlaybackEngine {
           ok: 'Change',
           disp: 'Close',
           fd: grp ? 'Frame / Group' : '',
-          q: 'Close',
+          q: 'Edit RAW',
         };
       }
       case 'slotpick':
@@ -3773,6 +4746,7 @@ export class PlaybackEngine {
       inGroup: this.st.inGroup,
       tab: this.st.lib.tab,
       disp: this.st.disp,
+      histOverlay: this.st.histOverlay,
       infoPage: this.st.infoPage,
       z: this.st.zoom ? this.st.zoom.z : null,
       movie: this.st.movie.playing,
@@ -3892,6 +4866,7 @@ export class PlaybackEngine {
     this.st.lib.pcols = this.st.view === 'lib' ? this.st.lib.cols : null;
     this.rollSkip = false;
     this.rowBarAnim = false;
+    this.groupFlip = null;
     this.badgePopPhoto = null;
     this.scrollCarry = 0;
     this.emit();
@@ -3933,7 +4908,9 @@ export class PlaybackEngine {
     if (!p) return null;
     if (this.st.inGroup) {
       const fr = this.gFrames(this.st.inGroup);
-      return fr[(fr.indexOf(p) + d + fr.length) % fr.length];
+      const next = fr.indexOf(p) + d;
+      if (next < 0 || next >= fr.length) return null;
+      return fr[next];
     }
     const list = this.navList();
     const i = this.itemIndexOf(p, list);
@@ -4019,10 +4996,10 @@ export class PlaybackEngine {
       this.stopMovie();
       const prev = this.neighbor(-1);
       const next = this.neighbor(1);
-      if (prev && next) {
+      if (prev || next) {
         this.G.kind = 'swipe';
-        this.G.prev = this.ghost(prev, -720);
-        this.G.next = this.ghost(next, 720);
+        if (prev) this.G.prev = this.ghost(prev, -720);
+        if (next) this.G.next = this.ghost(next, 720);
       }
     } else if (v === 'zoom') {
       this.G.kind = 'pan';
@@ -4053,13 +5030,12 @@ export class PlaybackEngine {
   private moveDrag(): void {
     if (!this.G || !this.viewEl) return;
     const { dx, dy } = this.G;
-    if (this.G.kind === 'swipe' && this.G.prev && this.G.next) {
-      const pairs: readonly (readonly [HTMLElement, number])[] = [
-        [this.viewEl, 0],
-        [this.G.prev, -720],
-        [this.G.next, 720],
-      ];
-      for (const [el, o] of pairs) el.style.transform = `translateX(${o + dx}px)`;
+    if (this.G.kind === 'swipe') {
+      const hasEdge = (dx > 0 && !this.G.prev) || (dx < 0 && !this.G.next);
+      const effDx = hasEdge ? dx * 0.25 : dx;
+      this.viewEl.style.transform = `translateX(${effDx}px)`;
+      if (this.G.prev) this.G.prev.style.transform = `translateX(${-720 + effDx}px)`;
+      if (this.G.next) this.G.next.style.transform = `translateX(${720 + effDx}px)`;
     } else if ((this.G.kind === 'pan' || this.G.kind === 'cpan') && this.G.els) {
       for (const el of this.G.els) el.style.transform = `translate(${dx}px,${dy}px)`;
     } else if (this.G.kind === 'scroll' && this.G.sc) {
@@ -4070,26 +5046,34 @@ export class PlaybackEngine {
   private endDrag(): void {
     if (!this.G || !this.viewEl) return;
     const { dx, dy } = this.G;
-    if (this.G.kind === 'swipe' && this.G.prev && this.G.next) {
+    if (this.G.kind === 'swipe') {
       const fast = Math.abs(this.G.vx) > 0.45 && Math.abs(dx) > 30;
-      const d = Math.abs(dx) > 110 || fast ? (dx < 0 ? 1 : -1) : 0;
+      let d = Math.abs(dx) > 110 || fast ? (dx < 0 ? 1 : -1) : 0;
+      if ((d < 0 && !this.G.prev) || (d > 0 && !this.G.next)) {
+        if (d !== 0 && this.st.inGroup) {
+          this.toast(
+            d < 0
+              ? 'FIRST FRAME IN BURST · ▼ OR BACK TO EXIT'
+              : 'LAST FRAME IN BURST · ▼ OR BACK TO EXIT',
+          );
+        }
+        d = 0;
+      }
       const end = d ? -d * 720 : 0;
       const prevEl = this.G.prev;
       const nextEl = this.G.next;
       const curEl = this.viewEl;
       this.busy = true;
-      const pairs: readonly (readonly [HTMLElement, number])[] = [
-        [curEl, 0],
-        [prevEl, -720],
-        [nextEl, 720],
-      ];
+      const pairs: (readonly [HTMLElement, number])[] = [[curEl, 0]];
+      if (prevEl) pairs.push([prevEl, -720]);
+      if (nextEl) pairs.push([nextEl, 720]);
       for (const [el, o] of pairs) {
         el.style.transition = EASE;
         el.style.transform = `translateX(${o + end}px)`;
       }
       setTimeout(() => {
-        prevEl.remove();
-        nextEl.remove();
+        prevEl?.remove();
+        nextEl?.remove();
         this.busy = false;
         if (d) {
           this.rollSkip = true;
@@ -4327,7 +5311,13 @@ export class PlaybackEngine {
         const p = this.st.photo;
         const g = this.st.inGroup ?? (p?.group && this.gOn(p.group) ? p.group : null);
         if (g && p) {
-          this.act(() => this.openStack(g, 'single', this.gFrames(g).indexOf(p)));
+          if (!this.st.inGroup) {
+            this.act(() => {
+              this.st.inGroup = g;
+            });
+          } else {
+            this.act(() => this.openStack(g, 'single', this.gFrames(g).indexOf(p)));
+          }
           return;
         }
       }

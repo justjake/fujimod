@@ -270,6 +270,9 @@ export default defineConfig(({ mode, command }) => ({
     __FUJIMOD_LOCAL_DAT__:
       (command === 'serve' || mode === 'local-preview') &&
       Boolean(loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_DAT),
+    __FUJIMOD_LOCAL_REVIEW__:
+      (command === 'serve' || mode === 'local-preview') &&
+      Boolean(loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_REVIEW_DIR),
     __FUJIMOD_CATALOG__: JSON.stringify(
       catalogPath(loadEnv(mode, process.cwd(), 'FUJIMOD_')).endsWith('runtime/catalog.json') ||
         loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_RUNTIME

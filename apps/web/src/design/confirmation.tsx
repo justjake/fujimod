@@ -16,10 +16,11 @@ export function Confirmation(props: {
   message?: string;
   actions: readonly ConfirmationAction[];
   focused: number;
+  dark?: boolean;
   onSelect: (index: number) => void;
   onCancel?: () => void;
 }) {
-  const camera = () => designLook().look === 'fujimod';
+  const camera = () => !props.dark && designLook().look === 'fujimod';
   return (
     <div
       class="absolute inset-0 z-40 flex items-center justify-center"

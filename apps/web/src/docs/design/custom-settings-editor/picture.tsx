@@ -7,6 +7,7 @@ import {
   H,
   LEVELS,
   NEUTRAL_KNOTS,
+  PICTURE_LEFT,
   RAWS,
   W,
   ZERO_TILT,
@@ -18,6 +19,7 @@ import {
   handlesOf,
   mixMatrix,
   type Film,
+  type RawFrame,
   type RecipeValues,
 } from './model';
 
@@ -29,26 +31,32 @@ export interface Source {
 
 export const DECODE = Array.from({ length: 256 }, (_, v) => decode(v / 255));
 
-const sources = new Map<number, Promise<Source>>();
+const sources = new Map<string, Promise<Source>>();
 
-/** Crop 0 is live view; crop n is RAWS[n - 1]. */
-export function source(crop = 0): Promise<Source> {
-  const cached = sources.get(crop);
+/** Crop 0 is live view (or custom frame if passed); crop n is frame or RAWS[n - 1]. */
+export function source(crop = 0, frame?: RawFrame): Promise<Source> {
+  const raw = frame ?? (crop > 0 ? RAWS[crop - 1] : undefined);
+  const imgUrl = raw?.src ?? PHOTO;
+  const zoom = raw?.zoom ?? 1;
+  const rx = raw?.x ?? 0.5;
+  const ry = raw?.y ?? 0.5;
+  const key = `${imgUrl}|${zoom}|${rx}|${ry}`;
+  const cached = sources.get(key);
   if (cached) return cached;
   const promise = new Promise<Source>((resolve) => {
     const image = new Image();
+    image.crossOrigin = 'anonymous';
     image.onload = () => {
       const canvas = document.createElement('canvas');
       canvas.width = W;
       canvas.height = H;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('No 2D context');
-      const raw = RAWS[crop - 1];
-      const scale = Math.max(W / image.width, H / image.height) * (raw?.zoom ?? 1);
+      const scale = Math.max(W / image.width, H / image.height) * zoom;
       const w = image.width * scale;
       const h = image.height * scale;
-      const x = raw ? Math.min(0, Math.max(W - w, W / 2 - raw.x * w)) : (W - w) / 2;
-      const y = raw ? Math.min(0, Math.max(H - h, H / 2 - raw.y * h)) : (H - h) / 2;
+      const x = raw?.x !== undefined ? Math.min(0, Math.max(W - w, W / 2 - rx * w)) : (W - w) / 2;
+      const y = raw?.y !== undefined ? Math.min(0, Math.max(H - h, H / 2 - ry * h)) : (H - h) / 2;
       context.drawImage(image, x, y, w, h);
       const pixels = context.getImageData(0, 0, W, H).data;
       const histogram = Array.from({ length: 64 }, () => 0);
@@ -62,10 +70,35 @@ export function source(crop = 0): Promise<Source> {
       const peak = Math.max(1, ...histogram);
       resolve({ pixels, histogram: histogram.map((n) => Math.sqrt(n / peak)) });
     };
-    image.src = PHOTO;
+    image.src = imgUrl;
   });
-  sources.set(crop, promise);
+  sources.set(key, promise);
   return promise;
+}
+
+/** Render a developed 720x480 JPEG data URL for exporting back to Playback. */
+export async function developFrameToDataUrl(
+  film: Film,
+  recipe: RecipeValues,
+  filmOnly: boolean,
+  crop: number,
+  frame?: RawFrame,
+): Promise<string> {
+  const src = await source(crop, frame);
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const context = canvas.getContext('2d');
+  if (!context) return frame?.src ?? PHOTO;
+  const out = context.createImageData(W, H);
+  develop(film, recipe, filmOnly, src, out);
+  context.putImageData(out, 0, 0);
+  drawOverlays(context, recipe, filmOnly);
+  try {
+    return canvas.toDataURL('image/jpeg', 0.92);
+  } catch {
+    return frame?.src ?? PHOTO;
+  }
 }
 
 const NEUTRAL_LUT = (() => {
@@ -248,10 +281,12 @@ function Canvas(props: {
   recipe: RecipeValues;
   filmOnly: boolean;
   crop: number;
+  rawFrame?: RawFrame;
+  previewZoom?: number;
   style?: JSX.CSSProperties;
 }) {
   let canvas: HTMLCanvasElement | undefined;
-  const [src, setSrc] = createSignal<{ crop: number; source: Source }>();
+  const [src, setSrc] = createSignal<{ key: string; source: Source }>();
   let frame = 0;
   /* One output buffer for the canvas's life, and what was last developed into it: moving the
      focus or opening a section changes neither, and develops nothing. */
@@ -259,9 +294,10 @@ function Canvas(props: {
   let last: readonly unknown[] = [];
 
   createEffect(
-    () => props.crop,
-    (crop) => {
-      void source(crop).then((s) => setSrc({ crop, source: s }));
+    () => [props.crop, props.rawFrame] as const,
+    ([crop, rawFrame]) => {
+      const key = `${crop}:${rawFrame?.src ?? ''}:${rawFrame?.name ?? ''}`;
+      void source(crop, rawFrame).then((s) => setSrc({ key, source: s }));
     },
   );
 
@@ -295,35 +331,161 @@ function Canvas(props: {
   );
 }
 
+export function clampPreviewPan(
+  pan: readonly [number, number],
+  zoom: number,
+  paneFit: boolean,
+  panelHidden: boolean,
+): [number, number] {
+  if (zoom <= 1) return [0.5, 0.5];
+  if (paneFit) {
+    const vpWidth = W - PICTURE_LEFT;
+    const scale = 0.5 * zoom;
+    const pw = W * scale;
+    const ph = H * scale;
+    const minCx = pw <= vpWidth ? 0.5 : vpWidth / 2 / pw;
+    const minCy = ph <= H ? 0.5 : H / 2 / ph;
+    return [
+      Math.max(minCx, Math.min(1 - minCx, pan[0])),
+      Math.max(minCy, Math.min(1 - minCy, pan[1])),
+    ];
+  }
+  const vpLeft = panelHidden ? 0 : PICTURE_LEFT;
+  const vcx = vpLeft + (W - vpLeft) / 2;
+  const pw = W * zoom;
+  const ph = H * zoom;
+  const minCx = vcx / pw;
+  const maxCx = 1 - (W - vcx) / pw;
+  const minCy = H / 2 / ph;
+  const maxCy = 1 - minCy;
+  return [Math.max(minCx, Math.min(maxCx, pan[0])), Math.max(minCy, Math.min(maxCy, pan[1]))];
+}
+
+export function previewTransformMetrics(
+  zoom: number,
+  pan: readonly [number, number],
+  paneFit: boolean,
+  paneShiftUp: boolean,
+  panelHidden: boolean,
+): { scale: number; tx: number; ty: number; cx: number; cy: number } {
+  const z = Math.max(1, zoom);
+  const [cx, cy] = clampPreviewPan(pan, z, paneFit, panelHidden);
+  if (paneFit) {
+    if (z <= 1) {
+      return { scale: 0.5, tx: PICTURE_LEFT, ty: paneShiftUp ? 98 : 112, cx: 0.5, cy: 0.5 };
+    }
+    const scale = 0.5 * z;
+    const vcx = PICTURE_LEFT + (W - PICTURE_LEFT) / 2;
+    const vcy = H / 2;
+    return { scale, tx: vcx - cx * W * scale, ty: vcy - cy * H * scale, cx, cy };
+  }
+  if (z <= 1) {
+    return { scale: 1, tx: 0, ty: 0, cx: 0.5, cy: 0.5 };
+  }
+  const vpLeft = panelHidden ? 0 : PICTURE_LEFT;
+  const vcx = vpLeft + (W - vpLeft) / 2;
+  const vcy = H / 2;
+  return { scale: z, tx: vcx - cx * W * z, ty: vcy - cy * H * z, cx, cy };
+}
+
 export function Picture(props: {
   film: Film;
   recipe: RecipeValues;
   filmOnly: boolean;
   crop: number;
+  rawFrame?: RawFrame;
+  previewZoom?: number;
+  previewPan?: readonly [number, number];
+  /** Disable transform easing during active touch pinch/drag for 1:1 responsiveness. */
+  interacting?: boolean;
+  /** Fit the full 3:2 frame inside the visible right preview pane (for opaque sidebars). */
+  paneFit?: boolean;
+  /** Slight upward shift in paneFit when a bottom RAW strip is visible. */
+  paneShiftUp?: boolean;
+  /** Full-screen peek mode (affects zoom anchor & pan bounds). */
+  panelHidden?: boolean;
   compare?: { film: Film; recipe: RecipeValues; split: number };
 }) {
+  const previewSrc = () => props.rawFrame?.src ?? PHOTO;
+  const metrics = () =>
+    previewTransformMetrics(
+      props.previewZoom ?? 1,
+      props.previewPan ?? [0.5, 0.5],
+      Boolean(props.paneFit),
+      Boolean(props.paneShiftUp),
+      Boolean(props.panelHidden),
+    );
+
+  const stageStyle = (): JSX.CSSProperties => {
+    const m = metrics();
+    return {
+      '--stage-tx': `${m.tx}px`,
+      '--stage-ty': `${m.ty}px`,
+      'transform-origin': '0 0',
+      transform: `translate(${m.tx}px, ${m.ty}px) scale(${m.scale})`,
+      transition: props.interacting ? 'none' : 'transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1)',
+    };
+  };
+
+  // Map screen-space compare split X into the stage's 720px coordinate space
+  const compareClipX = (screenSplit: number): number => {
+    const m = metrics();
+    return Math.max(0, Math.min(W, (screenSplit - m.tx) / m.scale));
+  };
+
   return (
-    <>
-      <Canvas film={props.film} recipe={props.recipe} filmOnly={props.filmOnly} crop={props.crop} />
-      <Show when={props.compare}>
-        {(c) => (
-          <Canvas
-            film={c().film}
-            recipe={c().recipe}
-            filmOnly={props.filmOnly}
-            crop={props.crop}
-            style={{ 'clip-path': `inset(0 0 0 ${c().split}px)` }}
-          />
-        )}
-      </Show>
-    </>
+    <div class="absolute inset-0 overflow-hidden bg-black">
+      <div
+        class={`absolute top-0 left-0${props.paneFit ? ' pb-ed-stage-fit' : ''}`}
+        style={{
+          width: `${W}px`,
+          height: `${H}px`,
+          ...stageStyle(),
+        }}
+      >
+        <img
+          src={previewSrc()}
+          alt=""
+          draggable={false}
+          class="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        />
+        <Canvas
+          film={props.film}
+          recipe={props.recipe}
+          filmOnly={props.filmOnly}
+          crop={props.crop}
+          rawFrame={props.rawFrame}
+        />
+        <Show when={props.compare}>
+          {(c) => (
+            <Canvas
+              film={c().film}
+              recipe={c().recipe}
+              filmOnly={props.filmOnly}
+              crop={props.crop}
+              rawFrame={props.rawFrame}
+              style={{ 'clip-path': `inset(0 0 0 ${compareClipX(c().split)}px)` }}
+            />
+          )}
+        </Show>
+      </div>
+    </div>
   );
 }
 
-export function useHistogram() {
+export function useHistogram(getFrame?: () => RawFrame | undefined) {
   const [histogram, setHistogram] = createSignal<number[]>([]);
-  onSettled(() => {
-    void source().then((src) => setHistogram(src.histogram));
-  });
+  if (getFrame) {
+    createEffect(
+      () => getFrame(),
+      (frame) => {
+        void source(frame ? 1 : 0, frame).then((src) => setHistogram(src.histogram));
+      },
+    );
+  } else {
+    onSettled(() => {
+      void source().then((src) => setHistogram(src.histogram));
+    });
+  }
   return histogram;
 }

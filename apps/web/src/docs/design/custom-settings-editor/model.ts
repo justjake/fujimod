@@ -1045,7 +1045,35 @@ export function settingValueName(setting: RecipeSetting, recipe: RecipeValues): 
 
 /* ---- RAW conversion -------------------------------------------------------------- */
 
-export const RAWS = [
+export interface EditVersion {
+  id: string;
+  label: string;
+  filmId: string;
+  film: Film;
+  recipeName: string;
+  slot: string;
+  recipe: RecipeValues;
+  filmOnly: boolean;
+}
+
+export interface RawFrame {
+  name: string;
+  info: string;
+  src?: string;
+  photoNo?: number;
+  picked?: boolean;
+  zoom?: number;
+  x?: number;
+  y?: number;
+  filmId?: string;
+  recipeName?: string;
+  slot?: string;
+  recipe?: RecipeValues;
+  versions?: EditVersion[];
+  activeVersion?: number;
+}
+
+export const RAWS: RawFrame[] = [
   { name: 'DSCF0412.RAF', zoom: 1.8, x: 0.62, y: 0.42, info: 'f/2.8 · 1/500 · ISO 200' },
   { name: 'DSCF0413.RAF', zoom: 2.2, x: 0.18, y: 0.5, info: 'f/4 · 1/250 · ISO 400' },
   { name: 'DSCF0415.RAF', zoom: 1.5, x: 0.4, y: 0.2, info: 'f/5.6 · 1/1000 · ISO 200' },
@@ -1170,7 +1198,15 @@ export type RecipeItem =
   | 'share';
 /** A film's file rows. */
 export type FilmFileItem = 'name' | 'author' | 'auto' | 'update' | 'saveas' | 'reset' | 'share';
-type RawItem = 'strip' | 'reflect' | 'create' | number;
+type RawItem =
+  | 'version'
+  | 'strip'
+  | 'reflect'
+  | 'create'
+  | 'createAll'
+  | 'createPicked'
+  | 'newVersion'
+  | number;
 
 /* Grids of menu rows, as they are laid out: LEFT and RIGHT move along a row, UP and DOWN
    between rows, and only OK changes anything. */
@@ -1189,11 +1225,32 @@ export const FILM_GRID: FilmFileItem[][] = [
   ['update', 'saveas'],
   ['reset', 'share'],
 ];
+export const STOCK_FILM_GRID: FilmFileItem[][] = [
+  ['saveas', 'share'],
+  ['auto', 'reset'],
+];
+export function filmGridFor(s: UnifiedState): FilmFileItem[][] {
+  return activeFilmEntry(s).isCard ? FILM_GRID : STOCK_FILM_GRID;
+}
 export const RAW_GRID: RawItem[][] = [['strip'], [0, 1], [2, 3], [4, 5], ['reflect', 'create']];
+export function rawGridFor(s: UnifiedState): RawItem[][] {
+  const raws = stateRaws(s);
+  const base: RawItem[][] = s.versioned
+    ? raws.length > 1
+      ? [['version'], ['strip'], [0, 1], [2, 3], [4, 5], ['reflect', 'newVersion']]
+      : [['version'], [0, 1], [2, 3], [4, 5], ['reflect', 'newVersion']]
+    : RAW_GRID;
+  if (raws.length <= 1) return base;
+  const pickedCount = raws.filter((r) => r.picked).length;
+  if (pickedCount > 0 && pickedCount < raws.length) {
+    return [...base, ['createPicked', 'createAll']];
+  }
+  return [...base, ['createAll']];
+}
 
 export type FocusTarget =
   | { kind: 'rail'; id: RailId }
-  | { kind: 'raw'; item: 'strip' | 'reflect' | 'create' | number }
+  | { kind: 'raw'; item: RawItem }
   | { kind: 'recipe'; item: RecipeItem }
   | { kind: 'header'; section: TopSection }
   | { kind: 'film-tiles' }
@@ -1251,10 +1308,22 @@ export interface FilmSwitchModalState {
 
 export interface UnifiedState {
   mode: 'live' | 'raw';
-  /** Active RAW frame (1..RAWS.length) when mode === 'raw'. */
+  /** Active RAW frame (1..stateRaws(s).length) when mode === 'raw'. */
   crop: number;
+  /** Optional host-provided RAW frames (e.g. from Playback); defaults to RAWS. */
+  rawFrames?: RawFrame[];
+  /** Optional host-provided saved recipes (e.g. from Playback C1-C7); defaults to CARD_RECIPES. */
+  savedRecipes?: SavedRecipe[];
   raw: number[];
   created: number;
+  /** True after batch CREATE ALL / CREATE PICKED has been run for current edits. */
+  createdAll?: boolean;
+  /** Non-destructive Lightroom-style version history (embedded Playback mode). */
+  versioned?: boolean;
+  versions?: EditVersion[];
+  activeVersion?: number;
+  /** True once at least one version edit has been made in this session (for exit flush). */
+  versionDirty?: boolean;
 
   /** Recipe metadata & values. */
   slot: string;
@@ -1316,6 +1385,19 @@ export interface UnifiedState {
 
 export function activeFilmEntry(s: UnifiedState): FilmEntry {
   return s.films.find((f) => f.id === s.filmId) ?? s.films[0];
+}
+
+export function stateRaws(s: UnifiedState): RawFrame[] {
+  return s.rawFrames && s.rawFrames.length > 0 ? s.rawFrames : RAWS;
+}
+
+export function activeRawFrame(s: UnifiedState): RawFrame {
+  const list = stateRaws(s);
+  return list[Math.max(0, Math.min(list.length - 1, s.crop - 1))] ?? list[0];
+}
+
+export function stateSavedRecipes(s: UnifiedState): SavedRecipe[] {
+  return s.savedRecipes && s.savedRecipes.length > 0 ? s.savedRecipes : CARD_RECIPES;
 }
 
 export function isFilmDirty(s: UnifiedState): boolean {
@@ -1598,22 +1680,54 @@ export function applySwitchModalChoice(
   };
 }
 
+function reflectTarget(s: UnifiedState): {
+  recipe: RecipeValues;
+  filmId: string;
+  film: Film;
+  recipeName: string;
+  slot: string;
+} {
+  const frame = s.mode === 'raw' ? activeRawFrame(s) : undefined;
+  const targetFilmId = frame?.filmId ?? s.filmId;
+  const entry = s.films.find((f) => f.id === targetFilmId) ?? activeFilmEntry(s);
+  return {
+    recipe: frame?.recipe ? { ...frame.recipe } : { ...BASE_RECIPE },
+    filmId: entry.id,
+    film: cloneFilm(entry.film),
+    recipeName: frame?.recipeName ?? s.recipeName,
+    slot: frame?.slot !== undefined ? frame.slot : s.slot,
+  };
+}
+
 export function requestReflectShootingCond(s: UnifiedState): UnifiedState {
   const hasRawEdits = s.raw.some((v, i) => v !== RAW_DEFAULT[i]);
   if (isRecipeDirty(s) || isFilmDirty(s) || hasRawEdits) {
     return { ...s, reflectModal: { focus: 0 } };
   }
-  return { ...s, raw: [...RAW_DEFAULT], recipe: { ...BASE_RECIPE }, reflectModal: null };
+  const target = reflectTarget(s);
+  return {
+    ...s,
+    raw: [...RAW_DEFAULT],
+    recipe: target.recipe,
+    filmId: target.filmId,
+    film: target.film,
+    recipeName: target.recipeName,
+    slot: target.slot,
+    reflectModal: null,
+  };
 }
 
 export function applyReflectModalChoice(s: UnifiedState, replace: boolean): UnifiedState {
   if (!replace) return { ...s, reflectModal: null };
-  const baseEntry = activeFilmEntry(s);
+  const target = reflectTarget(s);
   return {
     ...s,
     raw: [...RAW_DEFAULT],
-    recipe: { ...BASE_RECIPE },
-    film: cloneFilm(baseEntry.film),
+    recipe: target.recipe,
+    filmId: target.filmId,
+    film: target.film,
+    recipeName: target.recipeName,
+    slot: target.slot,
     reflectModal: null,
   };
 }
@@ -1876,7 +1990,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
   const stops: FocusTarget[] = [];
   if (s.mode === 'raw') stops.push({ kind: 'header', section: 'raw' });
   if (s.mode === 'raw' && !s.collapsed.raw) {
-    for (const item of RAW_GRID.flat()) stops.push({ kind: 'raw', item });
+    for (const item of rawGridFor(s).flat()) stops.push({ kind: 'raw', item });
   }
   stops.push({ kind: 'header', section: 'recipe' });
   if (!s.collapsed.recipe) {
@@ -1885,7 +1999,6 @@ function linearStops(s: UnifiedState): FocusTarget[] {
   stops.push({ kind: 'header', section: 'film' });
   stops.push({ kind: 'film-tiles' });
   if (!s.collapsed.film) {
-    for (const action of FILM_GRID.flat()) stops.push({ kind: 'film-action', action });
     stops.push({ kind: 'film-tool-header', tool: 'curve' }, { kind: 'film-curve' });
     stops.push(
       { kind: 'film-tool-header', tool: 'chroma' },
@@ -1902,6 +2015,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
       { kind: 'film-mix', row: 'numbers' },
     );
     stops.push({ kind: 'film-tool-header', tool: 'luma' }, { kind: 'film-luma' });
+    for (const action of filmGridFor(s).flat()) stops.push({ kind: 'film-action', action });
   }
   for (const group of SETTING_GROUPS) {
     stops.push({ kind: 'header', section: group });
@@ -1916,6 +2030,7 @@ function linearStops(s: UnifiedState): FocusTarget[] {
 
 /** The grid of menu rows the focus is in, and where in it. */
 function gridAt(
+  s: UnifiedState,
   focus: FocusTarget,
 ):
   | { rows: unknown[][]; row: number; column: number; focus: (cell: unknown) => FocusTarget }
@@ -1930,17 +2045,18 @@ function gridAt(
       focus: (c: unknown) => make(c as T),
     };
   };
-  if (focus.kind === 'raw') return locate(RAW_GRID, focus.item, (item) => ({ kind: 'raw', item }));
+  if (focus.kind === 'raw')
+    return locate(rawGridFor(s), focus.item, (item) => ({ kind: 'raw', item }));
   if (focus.kind === 'recipe')
     return locate(RECIPE_GRID, focus.item, (item) => ({ kind: 'recipe', item }));
   if (focus.kind === 'film-action')
-    return locate(FILM_GRID, focus.action, (action) => ({ kind: 'film-action', action }));
+    return locate(filmGridFor(s), focus.action, (action) => ({ kind: 'film-action', action }));
   return undefined;
 }
 
 /** LEFT or RIGHT inside a grid of menu rows: the cell beside, in the same row. */
-function gridSide(focus: FocusTarget, step: number): FocusTarget {
-  const grid = gridAt(focus);
+function gridSide(s: UnifiedState, focus: FocusTarget, step: number): FocusTarget {
+  const grid = gridAt(s, focus);
   if (!grid) return focus;
   const row = grid.rows[grid.row];
   return grid.focus(row[Math.max(0, Math.min(row.length - 1, grid.column + step))]);
@@ -1955,7 +2071,7 @@ export function enterSection(s: UnifiedState, id: RailId): UnifiedState {
     return {
       ...s,
       collapsed: { ...s.collapsed, raw: false },
-      focus: { kind: 'raw', item: 'strip' },
+      focus: { kind: 'raw', item: s.versioned ? 'version' : 'strip' },
       scrollTo: undefined,
     };
   if (id === 'recipe')
@@ -2070,7 +2186,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
       p.kind === 'copy'
         ? copySources(s.film, p.tool).length
         : p.kind === 'open-recipe'
-          ? CARD_RECIPES.length
+          ? stateSavedRecipes(s).length
           : p.kind === 'compare'
             ? BASES.length + 1
             : p.kind === 'auto-update'
@@ -2094,7 +2210,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
     if (key === 'ok') {
       if (p.kind === 'copy') return { ...s, picker: null, film: copyChoice(s.film, p.tool, p.at) };
       if (p.kind === 'open-recipe') {
-        const chosen = CARD_RECIPES[p.at];
+        const chosen = stateSavedRecipes(s)[p.at];
         if (!chosen) return { ...s, picker: null };
         const entry = s.films.find((f) => f.id === chosen.filmId) ?? s.films[0];
         return {
@@ -2298,7 +2414,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   /* UP / DOWN moves between vertical focus stops. */
   if (key === 'up' || key === 'down') {
     const stops = linearStops(s);
-    const grid = gridAt(s.focus);
+    const grid = gridAt(s, s.focus);
     if (grid) {
       const row = grid.rows[grid.row + (key === 'up' ? -1 : 1)];
       if (row) {
@@ -2325,12 +2441,16 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   if (f.kind === 'raw') {
     if (f.item === 'strip') {
       if (key === 'ok') return { ...s, focus: { kind: 'raw', item: 'create' } };
-      return { ...s, crop: Math.max(1, Math.min(RAWS.length, s.crop + step)), created: 0 };
+      return { ...s, crop: Math.max(1, Math.min(stateRaws(s).length, s.crop + step)), created: 0 };
     }
-    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(f, step) };
+    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(s, f, step) };
     if (key !== 'ok') return s;
     if (f.item === 'reflect') return requestReflectShootingCond(s);
     if (f.item === 'create') return { ...s, created: s.crop };
+    if (f.item === 'newVersion') return s;
+    if (f.item === 'createAll' || f.item === 'createPicked') {
+      return { ...s, created: s.crop, createdAll: true };
+    }
     if (typeof f.item === 'number') {
       return { ...s, picker: { kind: 'raw-option', index: f.item, at: s.raw[f.item] ?? 0 } };
     }
@@ -2338,7 +2458,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   }
 
   if (f.kind === 'recipe') {
-    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(f, step) };
+    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(s, f, step) };
     if (key !== 'ok') return s;
     switch (f.item) {
       case 'name':
@@ -2394,7 +2514,7 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   }
 
   if (f.kind === 'film-action') {
-    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(f, step) };
+    if (key === 'left' || key === 'right') return { ...s, focus: gridSide(s, f, step) };
     if (key !== 'ok') return s;
     const entry = activeFilmEntry(s);
     switch (f.action) {
