@@ -1,17 +1,11 @@
 /* LIB: the library's tabs: the thumbnail grid or filmstrip of every frame
-   (ALL) and the picked ones, the days, and the playback menu. Its places are
-   the kit's tabs across the top or its rail at the side, and the playback
-   menu is the kit's Menu. The thumbnails, the filmstrip, the sessions and
-   the calendar are 1079's drawings, in the theme's colors. */
+   (ALL) and the picked ones, the days, and the playback menu, with the tab
+   rail or bar beside or above them. */
 import { For, Match, Show, Switch } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
-import { MenuView } from '../../../design/kit/menu';
-import { Counter, GroupGlyph, TitleBar } from '../../../design/kit/pieces';
-import { PlacesRail, PlacesTabs } from '../../../design/kit/places';
-import type { Action, Menu, Places, Section, Setting } from '../../../design/kit/terms';
 import { ICONS, LIBRARY_TABS } from '../icons';
-import { Html, type ViewRow } from './parts';
+import { Html, SecRows, type SecEntry } from './parts';
 
 /** Something drawn over a thumbnail, placed by its inline `pos` style. */
 export interface LibOverlay {
@@ -77,25 +71,6 @@ export interface LibRing {
   /** Set while the ring follows a thumbnail that came from elsewhere. */
   from: { cls: string; fs: number } | null;
 }
-
-/** What heads the library: the tab's name, and at the right a count, how
- * frames are grouped, or the place in the menu. */
-export interface LibHead {
-  title: string;
-  count: string;
-  /** The group badge of the ALL tab. */
-  stack: 'STACKED' | 'FLAT' | null;
-  /** Where the cursor is in the menu: 3 of 15. */
-  position: [number, number] | null;
-}
-
-/** A row of the playback menu: a setting (on or off, or one of a set of
- * values), or what OK does. */
-export interface LibMenuRow extends ViewRow {
-  setting?: 'on-off' | 'choices';
-}
-
-export type LibMenuEntry = { sec: string } | { row: LibMenuRow; i: number };
 
 export interface LibArea {
   top: number;
@@ -184,8 +159,7 @@ export type LibBody =
       area: LibArea;
       scroll: number;
       dy: number;
-      entries: readonly LibMenuEntry[];
-      /** The row the cursor is on; -1 while the keys are on the places. */
+      entries: readonly SecEntry[];
       cur: number;
       slide: boolean;
     };
@@ -196,14 +170,15 @@ export type LibChrome =
       active: number;
       focus: boolean;
       float: string;
+      pill: { top: number; d: number };
     }
-  | { kind: 'tbar'; active: number; focus: boolean; float: string; head: LibHead };
+  | { kind: 'tbar'; active: number; focus: boolean; float: string; count: string };
 
 export interface LibModel {
   view: 'lib';
   left: number;
   width: number;
-  title: LibHead | null;
+  title: { t: string; r: string } | null;
   body: LibBody;
   chrome: LibChrome | null;
 }
@@ -212,7 +187,7 @@ function Dot(props: { color: string }) {
   return (
     <span
       class="k-round"
-      style={`display:inline-block;width:9px;height:9px;border-radius:50%;background:${props.color};box-shadow:0 1px 2px rgb(0 0 0 / .65),inset 0 0 0 1px rgb(255 255 255 / .22)`}
+      style={`display:inline-block;width:9px;height:9px;border-radius:50%;background:${props.color};box-shadow:0 1px 2px rgba(0,0,0,.65),inset 0 0 0 1px rgba(255,255,255,.22)`}
     />
   );
 }
@@ -223,21 +198,21 @@ function Cell(props: { cell: LibCell }) {
     <div style={`position:relative;width:${c().w}px;height:${c().h}px`}>
       <Show when={c().layers}>
         <div
-          style={`position:absolute;left:10px;top:-8px;width:${c().w - 20}px;height:${c().h}px;background:color-mix(in srgb,var(--k-ink) 24%,transparent)`}
+          style={`position:absolute;left:10px;top:-8px;width:${c().w - 20}px;height:${c().h}px;background:#3b3b3b`}
         />
         <div
-          style={`position:absolute;left:5px;top:-4px;width:${c().w - 10}px;height:${c().h}px;background:color-mix(in srgb,var(--k-ink) 38%,transparent)`}
+          style={`position:absolute;left:5px;top:-4px;width:${c().w - 10}px;height:${c().h}px;background:#5a5a5a`}
         />
       </Show>
       <div style="position:absolute;inset:0;overflow:hidden">
         <Html html={c().scene} />
         <Show when={c().dim}>
-          <div style="position:absolute;inset:0;background:var(--k-scrim)" />
+          <div style="position:absolute;inset:0;background:rgba(0,0,0,.52)" />
         </Show>
       </div>
       <Show when={c().fold}>
         <div
-          style={`position:absolute;right:0;top:0;border-style:solid;border-width:0 ${c().fold}px ${c().fold}px 0;border-color:transparent var(--k-ink) transparent transparent;filter:drop-shadow(0 0 1px #000)`}
+          style={`position:absolute;right:0;top:0;border-style:solid;border-width:0 ${c().fold}px ${c().fold}px 0;border-color:transparent #fff transparent transparent;filter:drop-shadow(0 0 1px #000)`}
         />
       </Show>
       <For each={c().overlays}>
@@ -302,7 +277,7 @@ function GridBody(props: { body: Extract<LibBody, { kind: 'grid' }> }) {
             'head' in e ? (
               <div
                 class={e.cls || undefined}
-                style={`${e.cls ? `--fx:0px;--fy:${e.hy}px;--fs:1;` : ''}position:absolute;left:${e.left}px;top:${e.y}px;width:${e.width}px;height:40px;display:flex;align-items:center;justify-content:space-between;font-size:17px;color:var(--k-ink-muted);letter-spacing:.5px`}
+                style={`${e.cls ? `--fx:0px;--fy:${e.hy}px;--fs:1;` : ''}position:absolute;left:${e.left}px;top:${e.y}px;width:${e.width}px;height:40px;display:flex;align-items:center;justify-content:space-between;font-size:17px;color:#a0a0a0;letter-spacing:.5px`}
               >
                 <span>{e.head.text}</span>
                 <span>{e.head.right}</span>
@@ -361,7 +336,7 @@ function FilmBody(props: { body: Extract<LibBody, { kind: 'film' }> }) {
         <Show when={b().info.stars}>{(s) => <Html html={s()} />}</Show>
       </div>
       <div
-        style={`position:absolute;left:20px;top:${b().labelTop}px;width:${b().area.width - 40}px;display:flex;justify-content:space-between;font-size:17px;color:var(--k-ink-muted);letter-spacing:.5px`}
+        style={`position:absolute;left:20px;top:${b().labelTop}px;width:${b().area.width - 40}px;display:flex;justify-content:space-between;font-size:17px;color:#a0a0a0;letter-spacing:.5px`}
       >
         <span>{b().label.head}</span>
         <span>{b().label.pos}</span>
@@ -381,11 +356,11 @@ function FilmBody(props: { body: Extract<LibBody, { kind: 'film' }> }) {
                 >
                   <Html html={t.scene} />
                   <Show when={t.stack}>
-                    <div style="position:absolute;left:0;top:0;right:0;height:3px;background:var(--k-ink);opacity:.85" />
+                    <div style="position:absolute;left:0;top:0;right:0;height:3px;background:#fff;opacity:.85" />
                   </Show>
                   <Show when={t.mark !== 'none'}>
                     <div style="position:absolute;right:3px;top:6px">
-                      <Dot color={t.mark === 'pick' ? 'var(--k-pick)' : 'var(--k-reject)'} />
+                      <Dot color={t.mark === 'pick' ? '#26ba7b' : '#e0444e'} />
                     </div>
                   </Show>
                 </div>
@@ -418,18 +393,18 @@ function SessionsBody(props: { body: Extract<LibBody, { kind: 'sessions' }> }) {
                 <div style="display:flex;gap:4px;width:152px;flex-shrink:0">
                   <For each={e.thumbs}>
                     {(scene) => (
-                      <div style="position:relative;width:48px;height:32px;overflow:hidden;background:var(--k-well);flex-shrink:0">
+                      <div style="position:relative;width:48px;height:32px;overflow:hidden;background:#111;flex-shrink:0">
                         <Html html={scene} />
                       </div>
                     )}
                   </For>
                 </div>
                 <span style="flex:1;min-width:0;font-size:22px">{e.time}</span>
-                <span style="font-size:18px;color:var(--k-ink-muted)">
+                <span style="font-size:18px;color:#a0a0a0">
                   {e.count}
                   <Show when={e.picked}>
                     {' · '}
-                    <span style="color:var(--k-check)">{e.picked} PICK</span>
+                    <span style="color:#3ec7b5">{e.picked} PICK</span>
                   </Show>
                 </span>
                 <Html html={ICONS.chev} />
@@ -450,7 +425,7 @@ function CalendarBody(props: { body: Extract<LibBody, { kind: 'calendar' }> }) {
   return (
     <>
       <div
-        style={`position:absolute;left:12px;top:${b().top}px;width:${cw()}px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;font-size:15px;color:var(--k-ink-muted);text-align:center;letter-spacing:1px`}
+        style={`position:absolute;left:12px;top:${b().top}px;width:${cw()}px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;font-size:15px;color:#9a9a9a;text-align:center;letter-spacing:1px`}
       >
         <For each={WEEKDAYS}>{(d) => <div>{d}</div>}</For>
       </div>
@@ -461,7 +436,7 @@ function CalendarBody(props: { body: Extract<LibBody, { kind: 'calendar' }> }) {
           {(c) => (
             <div
               data-day={c.day ?? undefined}
-              style={`position:relative;height:${b().cellH}px;overflow:hidden;background:${c.inMonth ? 'var(--k-track)' : 'transparent'}`}
+              style={`position:relative;height:${b().cellH}px;overflow:hidden;background:${c.inMonth ? '#242424' : 'transparent'}`}
             >
               <Show when={c.scene}>{(scene) => <Html html={scene()} />}</Show>
               <Show when={c.inMonth}>
@@ -483,69 +458,19 @@ function CalendarBody(props: { body: Extract<LibBody, { kind: 'calendar' }> }) {
   );
 }
 
-const nothing = () => {};
-
-/** The playback menu's rows as a Menu: its settings with their values, and
- * what OK does. A row's id is its index, for touch to find it by. */
-function menuOf(entries: readonly LibMenuEntry[]): Menu {
-  const sections: Section[] = [];
-  let open: Section | undefined;
-  for (const entry of entries) {
-    if ('sec' in entry) {
-      open = { title: entry.sec, items: [] };
-      sections.push(open);
-      continue;
-    }
-    if (!open) {
-      open = { items: [] };
-      sections.push(open);
-    }
-    const { row } = entry;
-    const id = String(entry.i);
-    if (row.setting) {
-      const setting: Setting = {
-        term: 'setting',
-        id,
-        label: row.label,
-        value:
-          row.setting === 'on-off'
-            ? { kind: 'on-off', on: row.value === 'ON' }
-            : { kind: 'choices', choices: [{ name: row.value ?? '' }], index: 0 },
-        disabled: row.dim,
-        set: nothing,
-      };
-      open.items.push(setting);
-      continue;
-    }
-    const action: Action = {
-      term: 'action',
-      id,
-      label: row.label,
-      detail: row.value || undefined,
-      follows: row.cls === 'danger' ? 'destroys' : row.noChev ? 'done' : 'opens',
-      disabled: row.dim,
-      run: nothing,
-    };
-    open.items.push(action);
-  }
-  return { title: '', sections };
-}
-
 function MenuBody(props: { body: Extract<LibBody, { kind: 'menu' }> }) {
   const b = () => props.body;
-  /* One Menu per drawing: the kit finds a row's index by its item. */
-  const menu = menuOf(b().entries);
   return (
     <Area area={b().area}>
-      <MenuView
-        bare
-        menu={menu}
-        focus={b().cur < 0 ? null : String(b().cur)}
-        scroll={b().scroll}
-        eased={b().dy}
-        moved={b().slide}
-        legend={[]}
-      />
+      <Scrolled left={0} width={b().area.width} scroll={b().scroll} dy={b().dy}>
+        <SecRows
+          entries={b().entries}
+          cur={b().cur}
+          width={b().area.width}
+          size={25}
+          slide={b().slide}
+        />
+      </Scrolled>
     </Area>
   );
 }
@@ -559,7 +484,7 @@ function Body(props: { body: LibBody }) {
       <Show when={as('empty')}>
         {(e) => (
           <div
-            style={`position:absolute;left:40px;top:${e().top + 130}px;width:${e().width - 80}px;text-align:center;font-size:22px;color:var(--k-ink-muted);line-height:1.4`}
+            style={`position:absolute;left:40px;top:${e().top + 130}px;width:${e().width - 80}px;text-align:center;font-size:22px;color:#bbb;line-height:1.4`}
           >
             <For each={e().lines}>
               {(line, i) => (
@@ -584,62 +509,68 @@ function Body(props: { body: LibBody }) {
 type RailChrome = Extract<LibChrome, { kind: 'rail' }>;
 type TbarChrome = Extract<LibChrome, { kind: 'tbar' }>;
 
-/** What the heading shows at its right. */
-function HeadNote(props: { head: LibHead }) {
+function Rail(props: { chrome: RailChrome }) {
+  const r = () => props.chrome;
   return (
-    <>
-      <Show when={props.head.stack}>
-        {(stack) => (
-          <span class="k-badge" data-t="grp">
-            <GroupGlyph size={14} />
-            {stack()}
-          </span>
+    <div class={`rail${r().focus ? ' focus' : ''}${r().float ? ` ${r().float}` : ''}`}>
+      <div
+        class={`pill${r().focus ? ' focus' : ''}${r().pill.d ? ' mv' : ''}`}
+        style={`top:${r().pill.top}px;--pd:${r().pill.d}px`}
+      />
+      <For each={LIBRARY_TABS}>
+        {(tab, i) => (
+          <>
+            <Show when={i() === 3}>
+              <div class="sep" />
+            </Show>
+            <div
+              data-tab={i()}
+              class={`tab${i() === r().active ? ' on' : ''}`}
+              aria-label={tab.name}
+              title={tab.name}
+              innerHTML={tab.svg}
+            />
+          </>
         )}
-      </Show>
-      <Show when={props.head.count}>
-        <span>{props.head.count}</span>
-      </Show>
-      <Show when={props.head.position}>
-        {(position) => <Counter at={position()[0]} of={position()[1]} />}
-      </Show>
-    </>
+      </For>
+    </div>
   );
 }
 
-/** The tabs as the kit's Places; a tap is resolved by the engine from the
- * place's `data-place`. */
-function placesOf(active: number): Places {
-  return {
-    places: LIBRARY_TABS.map((tab, i) => ({
-      name: tab.name,
-      icon: () => <span innerHTML={tab.svg} />,
-      apart: i === 3,
-    })),
-    index: active,
-    set: nothing,
-  };
+function Tbar(props: { chrome: TbarChrome }) {
+  const t = () => props.chrome;
+  return (
+    <div class={`tbar${t().focus ? ' focus' : ''}${t().float ? ` ${t().float}` : ''}`}>
+      <For each={LIBRARY_TABS}>
+        {(tab, i) => (
+          <>
+            <Show when={i() === 3}>
+              <div class="tsep" />
+            </Show>
+            <div
+              data-tab={i()}
+              class={`ttab${i() === t().active ? ' on' : ''}`}
+              aria-label={tab.name}
+              title={tab.name}
+              innerHTML={tab.svg}
+            />
+          </>
+        )}
+      </For>
+      <div class="tline" />
+      <div class="cnt" innerHTML={t().count} />
+    </div>
+  );
 }
 
 function Chrome(props: { chrome: LibChrome }) {
   return (
     <Switch>
       <Match when={props.chrome.kind === 'rail' && (props.chrome as RailChrome)}>
-        {(r) => (
-          <div class={`pb-places pb-places-rail${r().float ? ` ${r().float}` : ''}`}>
-            <PlacesRail places={placesOf(r().active)} room="full" focus={r().focus} />
-          </div>
-        )}
+        {(r) => <Rail chrome={r()} />}
       </Match>
       <Match when={props.chrome.kind === 'tbar' && (props.chrome as TbarChrome)}>
-        {(t) => (
-          <div class={`pb-places pb-places-tabs${t().float ? ` ${t().float}` : ''}`}>
-            <PlacesTabs
-              places={placesOf(t().active)}
-              focus={t().focus}
-              note={<HeadNote head={t().head} />}
-            />
-          </div>
-        )}
+        {(t) => <Tbar chrome={t()} />}
       </Match>
     </Switch>
   );
@@ -652,10 +583,11 @@ export function LibView(props: { model: LibModel }) {
       <div class="main" style={`left:${m().left}px;width:${m().width}px`}>
         <div class="tabbody">
           <Show when={m().title}>
-            {(head) => (
-              <TitleBar title={head().title}>
-                <HeadNote head={head()} />
-              </TitleBar>
+            {(t) => (
+              <div class="title">
+                <div class="t" innerHTML={t().t} />
+                <Html html={t().r} />
+              </div>
             )}
           </Show>
           <Body body={m().body} />

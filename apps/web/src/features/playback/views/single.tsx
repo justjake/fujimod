@@ -1,21 +1,9 @@
 /* SINGLE: one photo, in the three DISP states: the HUD over the picture,
  * the picture alone, and the information pages. */
-import { Match, Show, Switch } from 'solid-js';
+import { For, Match, Show, Switch } from 'solid-js';
 
-import { PictureView } from '../../../design/kit/picture';
-import { PlacesTabs } from '../../../design/kit/places';
-import {
-  Counter,
-  FactGrid,
-  GroupGlyph,
-  LegendChips,
-  LockGlyph,
-  PhotoMark,
-  Stars,
-  TitleBar,
-} from '../../../design/kit/pieces';
-import type { Fact, Picture } from '../../../design/kit/terms';
-import { Canvas, Html } from './parts';
+import { ICONS } from '../icons';
+import { Canvas, Html, Title } from './parts';
 
 /** The histogram laid over the picture. */
 export interface SingleHist {
@@ -43,34 +31,41 @@ export interface SingleMovieBar {
   vol: number;
 }
 
-/** What a frame is to the owner, as every DISP state shows it. */
-export interface SingleMarks {
-  /** The group's badge: its name, with the frame or the count. */
+/** What the badge beside the frame number says. */
+export interface SingleChip {
+  /** A group's badge: its name, with the frame or the count. */
   stack: string | null;
-  rating: number;
-  protect: boolean;
-  mark: 'pick' | 'reject' | null;
-  /** The mark was just set. */
-  markPop: boolean;
-}
-
-export interface SingleHud extends SingleMarks {
-  /** The bottom shade is taller for a group's frames. */
-  tall: boolean;
-  movie: SingleMovieBar | null;
-  no: string;
-  /** The version the frame is. */
+  /** The version the frame is, in green. */
   version: string | null;
-  /** The group is closed and ▲ opens it. */
   open: boolean;
   /** DEV or MOV, when nothing else says what the frame is. */
   tag: string | null;
+}
+
+export interface SingleHud {
+  /** The bottom scrim is taller for a group's frames. */
+  tall: boolean;
+  movie: SingleMovieBar | null;
+  neutral: boolean;
+  no: string;
+  chip: SingleChip;
   date: string;
-  /** The Custom slot letter, where the look names it. */
+  /** Markup the engine draws: stars, the lock and the pick or reject mark. */
+  stars: string;
+  lock: string;
+  marks: string;
+  /** The Custom slot letter shown in purple. */
   slot: string | null;
   quality: string;
   /** Exposure and recipe; absent for a movie. */
-  exposure: { ss: string; f: string; iso: string; ev: string; recipe: string } | null;
+  exposure: {
+    ss: string;
+    f: string;
+    iso: string;
+    ev: string;
+    recipe: string;
+    purple: boolean;
+  } | null;
 }
 
 export interface SinglePhotoBody {
@@ -86,9 +81,13 @@ export interface SinglePhotoBody {
   hud: SingleHud | null;
 }
 
-export interface SingleInfoBody extends SingleMarks {
+export interface SingleInfoBody {
   kind: 'info';
   no: string;
+  /** The group badge beside the frame number. */
+  stack: string | null;
+  lock: string;
+  marks: string;
   date: string;
   roll: string | null;
   scene: string;
@@ -106,13 +105,14 @@ export interface SingleInfoBody extends SingleMarks {
   mode: string;
   quality: string;
   drive: string;
+  stars: string;
   /** Top of the page section. */
   secTop: number;
   tabs: readonly string[];
   page: number;
   recipe: string | null;
   slotTag: string | null;
-  rows: readonly { k: string; v: string; dim: boolean }[];
+  rows: readonly { k: string; v: string; color: string }[];
 }
 
 export interface SingleModel {
@@ -171,7 +171,7 @@ function Strip(props: { s: SingleStrip }) {
 function MovieBar(props: { m: SingleMovieBar }) {
   return (
     <div
-      class="abs k-over pb-movie"
+      class="abs ov"
       style={{
         left: '20px',
         top: '416px',
@@ -183,37 +183,217 @@ function MovieBar(props: { m: SingleMovieBar }) {
       }}
     >
       <span>{props.m.time}</span>
-      <div class="pb-movie-track">
-        <div class="pb-movie-fill" style={{ width: `${props.m.pct}%` }} />
-        <div class="pb-movie-thumb k-round" style={{ left: `calc(${props.m.pct}% - 8px)` }} />
+      <div
+        style={{
+          position: 'relative',
+          flex: '1',
+          height: '6px',
+          'border-radius': '3px',
+          background: 'rgba(255,255,255,.35)',
+        }}
+      >
+        <div
+          style={{
+            position: 'absolute',
+            left: '0',
+            top: '0',
+            height: '6px',
+            width: `${props.m.pct}%`,
+            'border-radius': '3px',
+            background: '#fff',
+          }}
+        />
+        <div
+          class="k-round"
+          style={{
+            position: 'absolute',
+            left: `calc(${props.m.pct}% - 8px)`,
+            top: '-5px',
+            width: '16px',
+            height: '16px',
+            'border-radius': '50%',
+            background: '#fff',
+          }}
+        />
       </div>
-      <span>{props.m.dur}</span>
-      <span style={{ 'font-size': '15.5px', 'letter-spacing': '.5px' }}>{props.m.cue}</span>
-      <span style={{ 'font-size': '17px' }}>{`VOL ${props.m.vol}`}</span>
+      <span style={{ color: '#eee' }}>{props.m.dur}</span>
+      <span
+        class="ov-sm"
+        style={{ color: '#ddd', 'font-size': '15.5px', 'letter-spacing': '.5px' }}
+      >
+        {props.m.cue}
+      </span>
+      <span style={{ color: '#ddd', 'font-size': '17px' }}>{`VOL ${props.m.vol}`}</span>
     </div>
   );
 }
 
-/** What the HUD says about the frame, as the kit's Picture term. */
-function pictureOf(h: SingleHud): Picture {
-  return {
-    title: h.version ? `${h.no} · ${h.version}` : h.no,
-    when: h.date,
-    belongs: h.stack
-      ? { text: h.stack, group: true }
-      : h.tag
-        ? { text: h.tag, group: false }
-        : undefined,
-    rating: h.rating || undefined,
-    protected: h.protect,
-    mark: h.mark,
-    markPop: h.markPop,
-    file: h.quality,
-    exposure: h.exposure ? [h.exposure.ss, h.exposure.f, h.exposure.iso, h.exposure.ev] : undefined,
-    look: h.exposure
-      ? { recipe: h.exposure.recipe, slot: h.slot ?? undefined, size: '3:2 L' }
-      : undefined,
-  };
+function Chip(props: { c: SingleChip }) {
+  return (
+    <>
+      <Show when={props.c.stack}>
+        {(s) => (
+          <span class="chip" data-t="chip">
+            <Html html={ICONS.stack()} />
+            <span>{s()}</span>
+          </span>
+        )}
+      </Show>
+      <Show when={props.c.version}>
+        {(v) => (
+          <span
+            class="chip"
+            style={{
+              background: 'rgba(65,199,100,.22)',
+              border: '1px solid rgba(65,199,100,.65)',
+              color: '#bdf5ca',
+            }}
+          >
+            {v()}
+          </span>
+        )}
+      </Show>
+      <Show when={props.c.open}>
+        <span
+          class="ov-sm"
+          style={{ 'font-size': '16.5px', 'font-weight': '500', color: '#f4f4f4' }}
+        >
+          ▲ OPEN
+        </span>
+      </Show>
+      <Show when={props.c.tag}>{(t) => <span class="chip">{t()}</span>}</Show>
+    </>
+  );
+}
+
+function Hud(props: { h: SingleHud }) {
+  const h = () => props.h;
+  return (
+    <>
+      <div
+        class="abs ov"
+        style={{
+          left: '20px',
+          top: '14px',
+          width: '680px',
+          display: 'flex',
+          'align-items': 'flex-start',
+          'justify-content': 'space-between',
+        }}
+      >
+        <div class="hudpill" style={{ display: 'flex', 'flex-direction': 'column', gap: '3px' }}>
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
+            <span style={{ 'font-size': `${h().neutral ? 23 : 26}px`, 'letter-spacing': '1px' }}>
+              {h().no}
+            </span>
+            <Chip c={h().chip} />
+          </div>
+          <div
+            class="ov-sm"
+            style={{
+              'font-size': '16.5px',
+              'font-weight': '500',
+              color: '#f2f2f2',
+              'letter-spacing': '.35px',
+            }}
+          >
+            {h().date}
+          </div>
+        </div>
+        <div class="hudpill" style={{ display: 'flex', 'align-items': 'center', gap: '11px' }}>
+          <Show when={h().stars}>
+            <Html html={h().stars} />
+          </Show>
+          <Show when={h().lock}>
+            <Html html={h().lock} />
+          </Show>
+          <Show when={h().marks}>
+            <Html html={h().marks} />
+          </Show>
+          <Show when={h().slot}>
+            {(s) => (
+              <span
+                style={{
+                  padding: '1px 7px',
+                  'border-radius': '4px',
+                  background: '#8f6ae8',
+                  'font-size': '18px',
+                  'font-weight': '700',
+                }}
+              >
+                {s()}
+              </span>
+            )}
+          </Show>
+          <span
+            class="ov-md"
+            style={{ 'font-size': '19px', 'font-weight': '500', color: '#f0f0f0' }}
+          >
+            {h().quality}
+          </span>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function HudBottom(props: { h: SingleHud; e: NonNullable<SingleHud['exposure']> }) {
+  const e = () => props.e;
+  return (
+    <div
+      class="abs ov"
+      style={{
+        left: '20px',
+        bottom: '14px',
+        width: '680px',
+        display: 'flex',
+        'justify-content': 'space-between',
+        'align-items': 'center',
+      }}
+    >
+      <div
+        class="hudpill"
+        style={{ display: 'flex', gap: '20px', 'font-size': `${props.h.neutral ? 23 : 25}px` }}
+      >
+        <span>{e().ss}</span>
+        <span>{e().f}</span>
+        <span>{e().iso}</span>
+        <span>{e().ev}</span>
+      </div>
+      <Show
+        when={props.h.neutral}
+        fallback={
+          <div
+            class="hudpill"
+            style={{
+              display: 'flex',
+              'align-items': 'baseline',
+              gap: '16px',
+              'font-size': '25px',
+            }}
+          >
+            <span class={e().purple ? 'purple' : ''}>{e().recipe}</span>
+            <span style={{ color: '#ddd' }}>3:2 L</span>
+          </div>
+        }
+      >
+        <div
+          class="hudpill ov-md"
+          style={{
+            display: 'flex',
+            'align-items': 'center',
+            gap: '8px',
+            'font-size': '18px',
+            'font-weight': '500',
+            color: '#f2f2f2',
+          }}
+        >
+          <span>{e().recipe}</span>
+          <span style={{ color: '#e0e0e0' }}>· 3:2 L</span>
+        </div>
+      </Show>
+    </div>
+  );
 }
 
 function PhotoBody(props: { b: SinglePhotoBody }) {
@@ -225,6 +405,10 @@ function PhotoBody(props: { b: SinglePhotoBody }) {
       </div>
       <Show when={b().rejected}>
         <div class="abs" style={{ inset: 0, background: 'rgba(0,0,0,.35)' }} />
+      </Show>
+      <Show when={!b().clean}>
+        <div class="scrimT" />
+        <div class="scrimB" style={b().hud?.tall ? { height: '220px' } : undefined} />
       </Show>
       <Show when={b().button}>
         {(btn) => (
@@ -257,15 +441,11 @@ function PhotoBody(props: { b: SinglePhotoBody }) {
       >
         {(hud) => (
           <>
-            <div class="pb-hud" data-tall={hud().tall ? '' : undefined}>
-              <PictureView picture={pictureOf(hud())} />
-              <Show when={hud().open}>
-                <LegendChips legend={[{ cap: 'up', label: 'OPEN' }]} corner="top-left" inset={64} />
-              </Show>
-            </div>
             <Show when={hud().movie}>{(m) => <MovieBar m={m()} />}</Show>
+            <Hud h={hud()} />
             <Show when={b().strip}>{(s) => <Strip s={s()} />}</Show>
             <Show when={b().hist}>{(h) => <Hist h={h()} />}</Show>
+            <Show when={hud().exposure}>{(e) => <HudBottom h={hud()} e={e()} />}</Show>
           </>
         )}
       </Show>
@@ -275,49 +455,44 @@ function PhotoBody(props: { b: SinglePhotoBody }) {
 
 function InfoBody(props: { b: SingleInfoBody }) {
   const b = () => props.b;
-  const places = () => ({
-    places: b().tabs.map((name) => ({ name })),
-    index: b().page,
-    set: () => {},
-  });
-  const facts = (): Fact[] =>
-    b().rows.map((r) => ({ term: 'fact', label: r.k, value: r.v, dim: r.dim }));
-  const column = (): Fact[] => [
-    { term: 'fact', label: 'LENS', value: `${b().lens} · ${b().fl}` },
-    { term: 'fact', label: 'MODE', value: b().mode },
-    { term: 'fact', label: 'FILE', value: `3:2 L · ${b().quality} · ${b().drive}` },
-  ];
+  const rows = () => b().rows;
   return (
     <>
       <Canvas />
-      <div class="abs" style={{ left: 0, top: 0, width: '720px' }}>
-        <TitleBar
-          title={b().no}
-          after={
-            <Show when={b().stack}>
-              {(stack) => (
-                <span class="k-badge" data-part="belongs">
-                  <GroupGlyph size={16} />
-                  {stack()}
-                </span>
-              )}
+      <Title
+        right={
+          <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '12px' }}>
+            <Show when={b().lock}>
+              <Html html={b().lock} />
             </Show>
-          }
-        >
-          <Show when={b().rating}>
-            <span class="pb-info-stars">
-              <Stars count={b().rating} max={5} />
-            </span>
+            <Show when={b().marks}>
+              <Html html={b().marks} />
+            </Show>
+            <span style={{ 'font-size': '18px', color: '#aaa' }}>{b().date}</span>
+          </span>
+        }
+      >
+        <span style={{ display: 'inline-flex', 'align-items': 'center', 'letter-spacing': '1px' }}>
+          {b().no}
+          <Show when={b().stack}>
+            {(s) => (
+              <span
+                class="chip"
+                data-t="chip"
+                style={{
+                  'font-size': '17px',
+                  padding: '0 8px',
+                  'margin-left': '14px',
+                  'letter-spacing': '1px',
+                }}
+              >
+                <Html html={ICONS.stack('#fff', 16)} />
+                <span>{s()}</span>
+              </span>
+            )}
           </Show>
-          <Show when={b().protect}>
-            <span class="pb-info-stars">
-              <LockGlyph />
-            </span>
-          </Show>
-          <PhotoMark mark={b().mark} pop={b().markPop} />
-          <span>{b().date}</span>
-        </TitleBar>
-      </div>
+        </span>
+      </Title>
       <Show when={b().roll}>{(r) => <Html html={r()} />}</Show>
       <div
         class="abs info-thumb"
@@ -373,28 +548,155 @@ function InfoBody(props: { b: SingleInfoBody }) {
         }}
       >
         <Html html={b().hist} />
-        <div class="pb-info-exposure" style={{ 'font-size': `${b().col.size}px` }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: '14px',
+            'font-size': `${b().col.size}px`,
+            'white-space': 'nowrap',
+          }}
+        >
           <span>{b().ss}</span>
           <span>{b().f}</span>
           <span>{b().iso}</span>
           <span>{b().ev}</span>
         </div>
-        <FactGrid facts={column()} class="pb-info-column" />
+        <div
+          style={{
+            display: 'flex',
+            'align-items': 'baseline',
+            'justify-content': 'space-between',
+            gap: '10px',
+            'font-size': '17.5px',
+            color: '#bbb',
+          }}
+        >
+          <span
+            style={{ 'white-space': 'nowrap', overflow: 'hidden', 'text-overflow': 'ellipsis' }}
+          >
+            {`${b().lens} · `}
+            <span style={{ color: '#ddd' }}>{b().fl}</span>
+          </span>
+          <span
+            style={{
+              'font-size': '15px',
+              color: '#999',
+              'letter-spacing': '.4px',
+              'white-space': 'nowrap',
+            }}
+          >
+            {b().mode}
+          </span>
+        </div>
+        <div
+          style={{
+            display: 'flex',
+            'align-items': 'center',
+            'justify-content': 'space-between',
+            gap: '10px',
+            'font-size': '17px',
+            color: '#bbb',
+            'white-space': 'nowrap',
+          }}
+        >
+          <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis' }}>
+            {`3:2 L · ${b().quality} · ${b().drive}`}
+          </span>
+          <span>
+            <Show when={b().stars}>
+              <Html html={b().stars} />
+            </Show>
+          </span>
+        </div>
       </div>
-      <div class="abs pb-info-sec" style={{ left: 0, top: `${b().secTop}px`, width: '720px' }}>
-        <PlacesTabs
-          places={places()}
-          note={
-            <>
-              <Show when={b().recipe !== null}>
-                <span class="pb-info-recipe">{b().recipe}</span>
-                <Show when={b().slotTag}>{(t) => <span class="k-badge">{`IN ${t()}`}</span>}</Show>
-              </Show>
-              <Counter at={b().page + 1} of={3} />
-            </>
-          }
-        />
-        <FactGrid facts={facts()} columns={3} class="info-grid" />
+      <div
+        class="abs info-sec"
+        style={{
+          left: '20px',
+          top: `${b().secTop}px`,
+          width: '680px',
+          'padding-top': '8px',
+        }}
+      >
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
+          <For each={b().tabs}>
+            {(name, idx) => (
+              <span
+                data-infopage={idx()}
+                style={{
+                  cursor: 'pointer',
+                  padding: '1px 7px',
+                  'border-radius': '3px',
+                  'font-size': '15px',
+                  'letter-spacing': '.8px',
+                  ...(idx() === b().page
+                    ? { background: '#e6e6e6', color: '#111', 'font-weight': '600' }
+                    : { color: '#999' }),
+                }}
+              >
+                {name}
+              </span>
+            )}
+          </For>
+          <Show when={b().recipe !== null}>
+            <span style={{ 'font-size': '18px', color: '#f0f0f0', 'margin-left': '4px' }}>
+              {b().recipe}
+            </span>
+            <Show when={b().slotTag}>
+              {(t) => (
+                <span
+                  style={{
+                    padding: '0 6px',
+                    'border-radius': '3px',
+                    border: '1px solid #4a4a4a',
+                    color: '#bbb',
+                    'font-size': '13.5px',
+                    'letter-spacing': '.5px',
+                  }}
+                >
+                  {`IN ${t()}`}
+                </span>
+              )}
+            </Show>
+          </Show>
+          <span
+            style={{
+              'margin-left': 'auto',
+              'font-size': '15px',
+              color: '#999',
+              'letter-spacing': '.5px',
+            }}
+          >
+            {`OK ${b().page + 1}/3`}
+          </span>
+        </div>
+        <div
+          class="info-grid"
+          style={{
+            display: 'grid',
+            'grid-template-columns': 'repeat(3,minmax(0,1fr))',
+            'column-gap': '22px',
+            'row-gap': '6px',
+            'margin-top': '8px',
+          }}
+        >
+          <For each={rows()}>
+            {(r) => (
+              <div
+                style={{
+                  display: 'flex',
+                  'justify-content': 'space-between',
+                  'font-size': '17.5px',
+                  'border-bottom': '1px solid var(--k-track)',
+                  'padding-bottom': '3px',
+                }}
+              >
+                <span style={{ color: '#9a9a9a' }}>{r.k}</span>
+                <span style={{ color: r.color }}>{r.v}</span>
+              </div>
+            )}
+          </For>
+        </div>
       </div>
     </>
   );

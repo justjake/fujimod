@@ -1,10 +1,8 @@
 /* STACK: a group's frames in a grid, the focused one ringed. */
 import { For, Show } from 'solid-js';
 
-import { Counter, GroupGlyph, LegendBar, PhotoMark, TitleBar } from '../../../design/kit/pieces';
-import type { Legend } from '../../../design/kit/terms';
 import { ICONS } from '../icons';
-import { Canvas, Html } from './parts';
+import { Bar, Canvas, Html, Pg, Title } from './parts';
 
 export interface StackFrame {
   /** Column and row cell, in pixels inside the grid. */
@@ -37,13 +35,13 @@ export interface StackModel {
   body: StackBody | null;
 }
 
-const STACK_LEGEND: Legend = [
-  { cap: 'ok', label: 'OPEN' },
-  { cap: 'ael', label: 'PICK' },
-  { cap: 'fn', label: 'SET KEY' },
-  { cap: 'q', label: 'EDIT RAW' },
-  { cap: 'afl', label: 'COMPARE' },
-];
+const STACK_BAR = [
+  ['OK', 'OPEN'],
+  ['AE-L', 'PICK'],
+  ['Fn', 'SET KEY'],
+  ['Q', 'EDIT RAW'],
+  ['AF-L', 'COMPARE'],
+] as const;
 
 export function StackView(props: { model: StackModel }) {
   return (
@@ -52,11 +50,12 @@ export function StackView(props: { model: StackModel }) {
       <Show when={props.model.body}>
         {(b) => (
           <>
-            <div class="abs" style={{ left: 0, top: 0, width: '720px' }}>
-              <TitleBar title={`${b().label} · ${b().time}`} before={<GroupGlyph size={22} />}>
-                <Counter at={b().cur + 1} of={b().count} />
-              </TitleBar>
-            </div>
+            <Title right={<Pg a={b().cur + 1} b={b().count} />}>
+              <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '10px' }}>
+                <Html html={ICONS.stack('#ddd', 22)} />
+                {`${b().label} · ${b().time}`}
+              </span>
+            </Title>
             <div
               style={{
                 position: 'absolute',
@@ -103,20 +102,22 @@ export function StackView(props: { model: StackModel }) {
                       </div>
                       <div class="fnum">{f.caption}</div>
                       <Show when={f.key}>
-                        <span
-                          class="k-badge"
+                        <div
                           style={{ position: 'absolute', left: '6px', top: '6px' }}
+                          class="badge"
                         >
                           <Html html={ICONS.key()} />
-                          KEY
-                        </span>
+                          <span>KEY</span>
+                        </div>
                       </Show>
                       <div style={{ position: 'absolute', right: '6px', top: '6px' }}>
-                        <Show
-                          when={f.mark !== 'none' && f.mark}
-                          fallback={<div class="open k-round" />}
-                        >
-                          {(mark) => <PhotoMark mark={mark()} />}
+                        <Show when={f.mark !== 'none'} fallback={<div class="open k-round" />}>
+                          <Show
+                            when={f.mark === 'reject'}
+                            fallback={<span class="pick k-round" innerHTML={ICONS.check()} />}
+                          >
+                            <span class="rej k-round" innerHTML={ICONS.x()} />
+                          </Show>
                         </Show>
                       </div>
                     </div>
@@ -142,9 +143,7 @@ export function StackView(props: { model: StackModel }) {
                 </Show>
               </div>
             </div>
-            <div class="abs" style={{ left: 0, bottom: 0, width: '720px' }}>
-              <LegendBar legend={STACK_LEGEND} />
-            </div>
+            <Bar items={STACK_BAR} />
           </>
         )}
       </Show>

@@ -300,7 +300,6 @@ export interface EraseState {
 export interface PickerState {
   k: CardSettingKey;
   cur: number;
-  scroll: number;
 }
 
 export interface SlotPickState {

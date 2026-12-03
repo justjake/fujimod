@@ -1,10 +1,8 @@
 /* ZOOM: the photo magnified, with a thumbnail of where the view is. */
 import { Show } from 'solid-js';
 
-import { PictureView } from '../../../design/kit/picture';
-import { LegendBar } from '../../../design/kit/pieces';
-import type { Legend, Picture } from '../../../design/kit/terms';
-import { Canvas, Html } from './parts';
+import { ICONS } from '../icons';
+import { Bar, Canvas, Html } from './parts';
 
 export interface ZoomBody {
   /** The magnified picture, as the engine draws it. */
@@ -13,8 +11,8 @@ export interface ZoomBody {
   level: number;
   /** 100 % pixels are on screen. */
   full: boolean;
-  /** The mark on the frame. */
-  mark: 'pick' | 'reject' | null;
+  /** The mark on the frame, as the engine draws it. */
+  marks: string;
   fno: string;
   /** The thumbnail's picture, as the engine draws it. */
   thumb: string;
@@ -28,22 +26,12 @@ export interface ZoomModel {
   body: ZoomBody | null;
 }
 
-const ZOOM_LEGEND: Legend = [
-  { cap: 'rear', label: 'ZOOM · FIT' },
-  { cap: 'arrows', label: 'PAN' },
-  { cap: 'front', label: 'NEXT' },
-  { cap: 'ael', label: 'PICK' },
-];
-
-/** The magnification and the frame it magnifies, as the kit's Picture term. */
-function pictureOf(b: ZoomBody): Picture {
-  return {
-    title: `×${b.level}`,
-    belongs: b.full ? { text: '100 %', group: false } : undefined,
-    mark: b.mark,
-    file: b.fno,
-  };
-}
+const ZOOM_BAR = [
+  ['REAR', 'ZOOM · FIT'],
+  ['▲▼◀▶', 'PAN'],
+  ['FRONT', 'NEXT'],
+  ['AE-L', 'PICK'],
+] as const;
 
 export function ZoomView(props: { model: ZoomModel }) {
   return (
@@ -51,22 +39,61 @@ export function ZoomView(props: { model: ZoomModel }) {
       {(b) => (
         <>
           <Html html={b().scene} />
-          <PictureView picture={pictureOf(b())} />
-          <div class="abs pb-loupe">
+          <div class="scrimT" style={{ height: '70px' }} />
+          <div
+            class="abs ov"
+            style={{
+              left: '20px',
+              top: '14px',
+              width: '680px',
+              display: 'flex',
+              'justify-content': 'space-between',
+              'align-items': 'center',
+            }}
+          >
+            <div
+              style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'font-size': '22px' }}
+            >
+              <Html html={ICONS.zoom} />
+              <span>{`×${b().level}`}</span>
+              <span class="ov-md" style={{ color: '#e6e6e6', 'font-size': '18px' }}>
+                {b().full ? '· 100 %' : ''}
+              </span>
+            </div>
+            <div
+              class="ov-md"
+              style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'font-size': '20px' }}
+            >
+              <Html html={b().marks} />
+              <span>{b().fno}</span>
+            </div>
+          </div>
+          <div
+            class="abs"
+            style={{
+              right: '20px',
+              bottom: '60px',
+              width: '120px',
+              height: '80px',
+              border: '1.5px solid rgba(255,255,255,.85)',
+              overflow: 'hidden',
+            }}
+          >
             <Html html={b().thumb} />
             <div
-              class="pb-loupe-box"
               style={{
+                position: 'absolute',
                 left: `${b().box.x}px`,
                 top: `${b().box.y}px`,
                 width: `${b().box.w}px`,
                 height: `${b().box.h}px`,
+                border: '1.5px solid #fff',
+                background: 'rgba(255,255,255,.25)',
+                'box-sizing': 'border-box',
               }}
             />
           </div>
-          <div class="abs" style={{ left: 0, bottom: 0, width: '720px' }}>
-            <LegendBar legend={ZOOM_LEGEND} />
-          </div>
+          <Bar items={ZOOM_BAR} />
         </>
       )}
     </Show>

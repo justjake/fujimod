@@ -77,8 +77,6 @@ export interface Fact {
   term: 'fact';
   label: string;
   value: string;
-  /** The value is the default, or none: it recedes. */
-  dim?: boolean;
 }
 
 export type Item = Setting | Action | Fact;
@@ -152,8 +150,6 @@ export interface Picture {
   rating?: number;
   protected?: boolean;
   mark?: 'pick' | 'reject' | null;
-  /** The mark was just set. */
-  markPop?: boolean;
   /** The files it is: F+RAW, or a movie's format. */
   file: string;
   /** How it was exposed: shutter speed, aperture, ISO, compensation. */

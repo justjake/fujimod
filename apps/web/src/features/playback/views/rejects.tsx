@@ -1,11 +1,8 @@
-/* REJECTS: the frames marked as rejects, in a grid. The title, its counter,
-   the reject marks and the legend are the kit's; the grid of thumbnails is
-   1079's drawing. */
+/* REJECTS: the frames marked as rejects, in a grid. */
 import { For, Show } from 'solid-js';
 
-import { Counter, LegendBar, PhotoMark, TitleBar } from '../../../design/kit/pieces';
-import type { Legend } from '../../../design/kit/terms';
-import { Canvas, Html } from './parts';
+import { ICONS } from '../icons';
+import { Bar, Canvas, Html, Pg, Title } from './parts';
 
 export interface RejectTile {
   no: string;
@@ -36,22 +33,6 @@ export interface RejectsModel {
 const TILE_W = 161;
 const TILE_H = 107;
 
-const LEGEND: Legend = [
-  { cap: 'ok', label: 'INSPECT' },
-  { cap: 'erase', label: 'UN-REJECT' },
-  { cap: 'ael', label: 'PICK' },
-  { cap: 'q', label: 'ERASE ALL' },
-];
-
-/** The foot of the screen: the legend, as the kit lays it at the bottom. */
-function Foot(props: { legend: Legend }) {
-  return (
-    <div class="abs" style={{ left: '0', right: '0', bottom: '0' }}>
-      <LegendBar legend={props.legend} />
-    </div>
-  );
-}
-
 export function RejectsView(props: { model: RejectsModel }) {
   const m = () => props.model;
   return (
@@ -61,9 +42,7 @@ export function RejectsView(props: { model: RejectsModel }) {
         when={m().tiles.length}
         fallback={
           <>
-            <TitleBar title="REJECTS">
-              <Counter at={0} of={0} />
-            </TitleBar>
+            <Title right={<Pg a={0} b={0} />}>REJECTS</Title>
             <div
               class="abs"
               style={{
@@ -72,18 +51,18 @@ export function RejectsView(props: { model: RejectsModel }) {
                 width: '640px',
                 'text-align': 'center',
                 'font-size': '22px',
-                color: 'var(--k-ink-muted)',
+                color: '#bbb',
               }}
             >
               No rejects left.
+              <br />
+              Press DISP/BACK to return.
             </div>
-            <Foot legend={[{ cap: 'back', label: 'CLOSE' }]} />
+            <Bar items={[['BACK', 'CLOSE']]} />
           </>
         }
       >
-        <TitleBar title={`REJECTS · ${m().mb} MB`}>
-          <Counter at={m().cur + 1} of={m().tiles.length} />
-        </TitleBar>
+        <Title right={<Pg a={m().cur + 1} b={m().tiles.length} />}>REJECTS · {m().mb} MB</Title>
         <div
           style={{
             position: 'absolute',
@@ -118,7 +97,7 @@ export function RejectsView(props: { model: RejectsModel }) {
                   </div>
                   <div class="fnum">{t.no}</div>
                   <div style={{ position: 'absolute', right: '6px', top: '6px' }}>
-                    <PhotoMark mark="reject" />
+                    <span class="rej k-round" innerHTML={ICONS.x()} />
                   </div>
                 </div>
               )}
@@ -129,7 +108,14 @@ export function RejectsView(props: { model: RejectsModel }) {
             />
           </div>
         </div>
-        <Foot legend={LEGEND} />
+        <Bar
+          items={[
+            ['OK', 'INSPECT'],
+            ['ERASE', 'UN-REJECT'],
+            ['AE-L', 'PICK'],
+            ['Q', 'ERASE ALL'],
+          ]}
+        />
       </Show>
     </>
   );
