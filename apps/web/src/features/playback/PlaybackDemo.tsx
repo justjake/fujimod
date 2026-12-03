@@ -106,9 +106,9 @@ const HIST_OVERLAY_OPTIONS: readonly { readonly v: HistOverlayMode; readonly lab
 ];
 
 const GROUP_EDIT_OPTIONS: readonly { readonly v: GroupEditMode; readonly label: string }[] = [
-  { v: 'inplace', label: 'In-place' },
-  { v: 'promote', label: 'Promote to gallery' },
   { v: 'ingroup', label: 'Add to group' },
+  { v: 'promote', label: 'Promote to gallery' },
+  { v: 'inplace', label: 'In-place' },
 ];
 
 const SIZE_OPTIONS: readonly { readonly v: ScreenSizeMode; readonly label: string }[] = [

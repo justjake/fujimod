@@ -1918,11 +1918,55 @@ export class PlaybackEngine {
     }
   }
 
-  private removePhoto(p: Photo): void {
+  /** Clean up version links after one or more photos are marked erased.
+   *  - Erasing an edited copy prunes its look from the source photo & surviving siblings (never touches the RAW).
+   *  - Erasing an original photo detaches surviving edited copies into standalone rendered JPEGs (no RAW link).
+   *  Returns the count of surviving edited copies detached into plain JPEGs. */
+  private cleanupAfterErase(erased: readonly Photo[]): number {
+    let detachedToJpeg = 0;
+    for (const p of erased) {
+      // 1) Original erased -> surviving edited copies remain as plain rendered JPEGs
+      const derived = this.photos.filter(
+        (x) => !x.erased && x.sourcePhotoNo === p.no && x.no !== p.no,
+      );
+      for (const d of derived) {
+        d.sourcePhotoNo = undefined;
+        d.versions = undefined;
+        d.activeVersion = undefined;
+        d.raw = false;
+        d.jpeg = true;
+        detachedToJpeg++;
+      }
+
+      // 2) Edited copy erased -> prune its look from the original and surviving siblings
+      if (p.sourcePhotoNo !== undefined && p.sourcePhotoNo !== p.no && p.versionId) {
+        const srcNo = p.sourcePhotoNo;
+        const removedId = p.versionId;
+        const related = this.photos.filter(
+          (x) => !x.erased && (x.no === srcNo || x.sourcePhotoNo === srcNo),
+        );
+        for (const r of related) {
+          if (!r.versions?.length) continue;
+          const nextVers = r.versions.filter((v, idx) => idx === 0 || v.id !== removedId);
+          r.versions = nextVers;
+          if (r.versionId) {
+            const foundIdx = nextVers.findIndex((v) => v.id === r.versionId);
+            r.activeVersion = foundIdx >= 0 ? foundIdx : 0;
+          } else {
+            r.activeVersion = Math.min(r.activeVersion ?? 0, nextVers.length - 1);
+          }
+        }
+      }
+    }
+    return detachedToJpeg;
+  }
+
+  private removePhoto(p: Photo): number {
     const wasGroup = this.st.inGroup;
     const list = wasGroup ? this.gFrames(wasGroup) : this.chrono().map((it) => this.itemPhoto(it));
     const i = list.indexOf(p);
     p.erased = true;
+    const detached = this.cleanupAfterErase([p]);
     this.refresh();
     if (this.st.photo === p) {
       if (wasGroup && this.gFrames(wasGroup).length) {
@@ -1935,6 +1979,7 @@ export class PlaybackEngine {
         this.st.photo = l.length ? this.itemPhoto(l[Math.min(Math.max(i, 0), l.length - 1)]) : null;
       }
     }
+    return detached;
   }
 
   private safeView(v: ViewName): ViewName {
@@ -2236,9 +2281,16 @@ export class PlaybackEngine {
     const r = this.rejects();
     const out: ListRow[] = [];
     if (p) {
+      const derivedCount = this.photos.filter(
+        (x) => !x.erased && x.sourcePhotoNo === p.no && x.no !== p.no,
+      ).length;
       out.push({
         label: 'ERASE THIS FRAME',
-        value: p.protect ? 'PROTECTED' : `${fileKind(p)} · NO UNDO`,
+        value: p.protect
+          ? 'PROTECTED'
+          : derivedCount > 0
+            ? `${fileKind(p)} · ${derivedCount} ${derivedCount === 1 ? 'EDIT' : 'EDITS'} → JPEG`
+            : `${fileKind(p)} · NO UNDO`,
         cls: 'danger',
         a: 'all',
         noChev: true,
@@ -4291,8 +4343,12 @@ export class PlaybackEngine {
         this.toast('Frame is protected');
         return;
       }
-      this.removePhoto(p);
-      this.toast('ERASED');
+      const detached = this.removePhoto(p);
+      this.toast(
+        detached > 0
+          ? `ERASED · ${detached} ${detached === 1 ? 'EDIT' : 'EDITS'} KEPT AS JPEG`
+          : 'ERASED',
+      );
       back();
     } else if (a === 'jpeg' && p) {
       if (p.protect) {
@@ -4352,6 +4408,7 @@ export class PlaybackEngine {
         r.forEach((p) => {
           p.erased = true;
         });
+        const detached = this.cleanupAfterErase(r);
         this.refresh();
         if (this.st.photo?.erased) {
           this.st.inGroup = null;
@@ -4359,7 +4416,11 @@ export class PlaybackEngine {
           const last = l.at(-1);
           this.st.photo = last ? this.itemPhoto(last) : null;
         }
-        this.toast(`${n} FRAMES ERASED · ${m} MB FREE`);
+        this.toast(
+          detached > 0
+            ? `${n} FRAMES ERASED · ${detached} ${detached === 1 ? 'EDIT' : 'EDITS'} → JPEG`
+            : `${n} FRAMES ERASED · ${m} MB FREE`,
+        );
       }
       back();
     }
