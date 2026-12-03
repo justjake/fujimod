@@ -5,6 +5,7 @@ import {
   SPLIT,
   activeRawFrame,
   stateRaws,
+  switchRawFrame,
   type RawFrame,
   type SavedRecipe,
   type UnifiedState,
@@ -285,8 +286,17 @@ export function PlaybackDemo() {
     syncTourProgress(prevCombined, combined);
   };
 
+  /** Saves every frame whose variants changed, each with its own variants. */
   const flushVersionOnExit = (ed: UnifiedState) => {
-    if (!ed.versioned || !ed.versionDirty || !ed.versions?.length) return;
+    if (!ed.versioned || !ed.versionDirty) return;
+    if (!ed.rawFrames) return flushFrame(ed);
+    ed.rawFrames.forEach((frame, i) => {
+      if (frame.edited) flushFrame(switchRawFrame(ed, i + 1));
+    });
+  };
+
+  const flushFrame = (ed: UnifiedState) => {
+    if (!ed.versions?.length) return;
     const frame = activeRawFrame(ed);
     const sourcePhoto =
       editorSourcePhotos.find((p) => p.no === frame.photoNo) ??
