@@ -1,7 +1,10 @@
 /* SAVE "<recipe>": choose the custom slot a recipe is saved to. */
 import { Show } from 'solid-js';
 
-import { Html, KeyAction, Pg, Rows, ScrollPane, Title, type ViewRow } from './parts';
+import type { Legend } from '../../../design/kit/terms';
+
+import { ListMenu, menuOf, plain } from './lists';
+import { Html, type ViewRow } from './parts';
 
 export interface SlotPickModel {
   view: 'slotpick';
@@ -18,6 +21,11 @@ export interface SlotPickModel {
     slide: boolean;
   } | null;
 }
+
+const LEGEND: Legend = [
+  { cap: 'ok', label: 'SAVE TO SLOT' },
+  { cap: 'left-back', label: 'CANCEL' },
+];
 
 export function SlotPickView(props: { model: SlotPickModel }) {
   return (
@@ -42,37 +50,19 @@ function SlotPanel(props: { m: NonNullable<SlotPickModel['panel']> }) {
           height: '480px',
           background: 'rgba(27,27,27,.97)',
           'border-left': '1px solid #2c2c2c',
+          '--pb-row': '22px',
+          '--pb-width': '440px',
         }}
       >
-        <Title right={<Pg a={m().cur + 1} b={m().rows.length} />}>
-          {`SAVE "${m().recipe.toUpperCase()}"`}
-        </Title>
-        <ScrollPane width={440} height={388} scroll={m().scroll} dy={m().dy}>
-          <Rows rows={m().rows} cur={m().cur} size={22} slide={m().slide} />
-        </ScrollPane>
-        <div
-          class="pfoot"
-          style={{
-            position: 'absolute',
-            left: 0,
-            bottom: 0,
-            width: '440px',
-            height: '44px',
-            background: '#111',
-            display: 'flex',
-            'align-items': 'center',
-            gap: '18px',
-            padding: '0 18px',
-            'box-sizing': 'border-box',
-            'font-size': '17px',
-            color: '#ccc',
-          }}
-        >
-          <KeyAction cap="OK">SAVE TO SLOT</KeyAction>
-          <KeyAction cap="◀ / BACK" end>
-            CANCEL
-          </KeyAction>
-        </div>
+        <ListMenu
+          menu={menuOf(`SAVE "${m().recipe.toUpperCase()}"`, plain(m().rows))}
+          cur={m().cur}
+          scroll={m().scroll}
+          dy={m().dy}
+          slide={m().slide}
+          counter={m().rows.length}
+          legend={LEGEND}
+        />
       </div>
     </>
   );

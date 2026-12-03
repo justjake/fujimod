@@ -1,3 +1,4 @@
+import type { Picture } from '../../design/kit/terms';
 import { histChannelsSvg, histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
 import type { CompareModel, ComparePane } from './views/compare';
 import type { EraseModel } from './views/erase';
@@ -10,6 +11,7 @@ import type {
   LibGridEntry,
   LibModel,
   LibOverlay,
+  LibRight,
   LibRing,
   LibThumb,
 } from './views/lib';
@@ -21,7 +23,6 @@ import type { QPageModel } from './views/qpage';
 import type { RejectsModel } from './views/rejects';
 import type { SlotPickModel } from './views/slotpick';
 import type {
-  SingleChip,
   SingleHist,
   SingleHud,
   SingleInfoBody,
@@ -807,30 +808,8 @@ export class PlaybackEngine {
     return `<div class="title"><div class="t">${t}</div>${right}</div>`;
   }
 
-  private pgHtml(a: number, b: number): string {
-    return `<div class="pg"><b>${a}</b><i>/${b}</i></div>`;
-  }
-
   private fCls(on: boolean): string {
     return on ? (this.rowBarAnim ? ' f bmv' : ' f') : '';
-  }
-
-  private rowsHtml(list: readonly ListRow[], cur: number, size?: number): string {
-    return list
-      .map(
-        (r, i) =>
-          `<div data-i="${i}" class="row${this.fCls(i === cur)}${r.dim ? ' dim' : ''}" style="${size ? `font-size:${size}px` : ''}"><span>${r.label}</span><span class="val"><span class="${r.cls ?? ''}">${r.value ?? ''}</span>${r.noChev ? '' : ICONS.chev}</span></div>`,
-      )
-      .join('');
-  }
-
-  private barHtml(items: readonly (readonly [string, string])[]): string {
-    return `<div class="bar">${items
-      .map(
-        ([k, t], i) =>
-          `<div class="${i === items.length - 1 && items.length > 2 ? 'end' : ''}"><span class="k">${k}</span>${t}</div>`,
-      )
-      .join('')}</div>`;
   }
 
   private marksHtml(p: Photo): string {
@@ -2436,24 +2415,20 @@ export class PlaybackEngine {
     }
     let hud: SingleHud | null = null;
     if (!clean) {
-      const chip: SingleChip = {
-        stack: null,
-        version: p.versionLabel ?? null,
-        open: false,
-        tag: null,
-      };
+      const neutral = this.OPT.recipeStyle === 'neutral';
+      let belongs: Picture['belongs'];
+      let opens = false;
       if (this.st.inGroup) {
         const fr = this.gFrames(this.st.inGroup);
-        chip.stack = `${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}`;
+        belongs = { text: `${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}`, group: true };
       } else if (g) {
-        chip.stack = `${g.short} · ${this.gFrames(g).length}`;
-        chip.open = true;
-      } else if (!chip.version) {
-        chip.tag = p.developedUrl ? 'DEV' : movie ? 'MOV' : null;
+        belongs = { text: `${g.short} · ${this.gFrames(g).length}`, group: true };
+        opens = true;
+      } else if (!p.versionLabel) {
+        const tag = p.developedUrl ? 'DEV' : movie ? 'MOV' : null;
+        if (tag) belongs = { text: tag, group: false };
       }
-      const neutral = this.OPT.recipeStyle === 'neutral';
       hud = {
-        tall: Boolean(this.st.inGroup),
         movie: movie
           ? {
               time: fmtDur(m.t),
@@ -2463,18 +2438,28 @@ export class PlaybackEngine {
               vol: m.vol,
             }
           : null,
-        neutral,
-        no: fno(p),
-        chip,
-        date: dateOf(p),
-        stars: p.rating ? this.starsHtml(p.rating) : '',
-        lock: p.protect ? ICONS.lock() : '',
-        marks: this.marksHtml(p),
-        slot: !neutral && p.c ? p.c : null,
-        quality: movie ? '4K 30P' : this.qualityOf(p),
-        exposure: movie
-          ? null
-          : { ss: p.ss, f: p.f, iso: p.iso, ev: p.ev, recipe: p.recipe, purple: Boolean(p.c) },
+        picture: {
+          title: fno(p),
+          when: dateOf(p),
+          belongs,
+          version: p.versionLabel,
+          opens,
+          rating: p.rating || undefined,
+          protected: p.protect,
+          mark: p.rejected ? 'reject' : p.picked ? 'pick' : null,
+          markPop: p === this.badgePopPhoto,
+          file: movie ? '4K 30P' : this.qualityOf(p),
+          exposure: movie ? undefined : [p.ss, p.f, p.iso, p.ev],
+          look: movie
+            ? undefined
+            : {
+                recipe: p.recipe,
+                slot: !neutral && p.c ? p.c : undefined,
+                size: neutral ? '· 3:2 L' : '3:2 L',
+              },
+          tone: neutral ? 'neutral' : 'colored',
+          tall: Boolean(this.st.inGroup),
+        },
       };
     }
     return {
@@ -2589,7 +2574,6 @@ export class PlaybackEngine {
       },
     ];
     const defaults = new Set(['0', 'OFF', 'AUTO', 'DR100', 'PROVIA', 'NO', '—', 'SINGLE']);
-    const valColor = (v: string) => (defaults.has(v) ? '#888' : '#eee');
     const G = this.st.inGroup && p.type !== 'movie' ? this.st.inGroup : null;
     const gk = p.group && this.gOn(p.group) ? p.group : null;
     const gfr = G ? this.gFrames(G) : null;
@@ -2618,8 +2602,9 @@ export class PlaybackEngine {
         kind: 'info',
         no: fno(p),
         stack,
-        lock: p.protect ? ICONS.lock() : '',
-        marks: this.marksHtml(p),
+        protect: p.protect,
+        mark: p.rejected ? 'reject' : p.picked ? 'pick' : null,
+        markPop: p === this.badgePopPhoto,
         date: dateOf(p),
         roll: G && gfr ? this.groupRoll(gfr, gfr.indexOf(p), this.keyOf(G), 232, 54, 36, 60) : null,
         scene: sceneHtml(p, 'inset:0'),
@@ -2637,13 +2622,18 @@ export class PlaybackEngine {
         mode: p.mode,
         quality: this.qualityOf(p),
         drive: p.drive,
-        stars: p.rating ? this.starsHtml(p.rating) : '',
+        rating: p.rating,
         secTop: G ? 290 : 294,
         tabs: pages.map((x) => x.name),
         page,
         recipe: page === 0 ? p.recipe : null,
         slotTag: page === 0 && slotNow ? slotNow : null,
-        rows: pages[page].rows.map(([k, v]) => ({ k, v, color: valColor(v) })),
+        facts: pages[page].rows.map(([label, value]) => ({
+          term: 'fact' as const,
+          label,
+          value,
+          dim: defaults.has(value),
+        })),
       },
     };
   }
@@ -2962,45 +2952,52 @@ export class PlaybackEngine {
     };
   }
 
-  private tabHead(tab: number): [string, string] {
+  private tabHead(tab: number): [string, LibRight] {
     const L = this.st.lib;
-    const cnt = (t: string) => `<span style="font-size:18px;color:#aaa">${t}</span>`;
     if (tab === 0) {
       const n = this.libFlat().length;
-      const gpill =
-        this.OPT.groupToggle === 'fn'
-          ? `<span data-t="grp" style="display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border:1px solid ${this.S.grouped ? '#666' : '#ddd'};border-radius:4px;font-size:14px;color:${this.S.grouped ? '#ccc' : '#fff'};margin-right:10px;letter-spacing:.6px;cursor:pointer">${ICONS.stack(this.S.grouped ? '#ccc' : '#fff', 13)}${this.S.grouped ? 'STACKED' : 'FLAT'}</span>`
-          : '';
       return [
         'PLAYBACK · ALL',
-        `<span style="display:inline-flex;align-items:center">${gpill}${cnt(`${n} ITEMS · ${this.live().length} FRAMES`)}</span>`,
+        {
+          note: `${n} ITEMS · ${this.live().length} FRAMES`,
+          group: this.OPT.groupToggle === 'fn' ? { stacked: this.S.grouped } : null,
+        },
       ];
     }
-    if (tab === 1) return ['PICKS', cnt(`${this.live().filter((p) => p.picked).length} FRAMES`)];
+    if (tab === 1)
+      return ['PICKS', { note: `${this.live().filter((p) => p.picked).length} FRAMES` }];
     if (tab === 2) {
       if (this.OPT.daysView === 'sessions') {
         return [
           'SESSIONS & DAYS',
-          cnt(`${this.M.length} SESSIONS · ${this.daysWithPhotos().length} DAYS`),
+          { note: `${this.M.length} SESSIONS · ${this.daysWithPhotos().length} DAYS` },
         ];
       }
       return [
         'NOVEMBER 2026',
-        cnt(
-          `${this.OPT.layout === 'tabs' ? 'NOVEMBER 2026 · ' : ''}${this.daysWithPhotos().length} DAYS`,
-        ),
+        {
+          note: `${this.OPT.layout === 'tabs' ? 'NOVEMBER 2026 · ' : ''}${this.daysWithPhotos().length} DAYS`,
+        },
       ];
     }
     const n = this.menuItems().filter((x) => !x.sec).length;
-    return ['PLAYBACK MENU', this.pgHtml(Math.min(L.scur, n - 1) + 1, n)];
+    return ['PLAYBACK MENU', { at: Math.min(L.scur, n - 1) + 1, of: n }];
   }
 
   private chromeModel(tab: number): LibChrome | null {
     const L = this.st.lib;
     if (this.hideTabs() && !L.rail) return null;
-    const float = this.hideTabs() ? (L.prail ? 'float' : 'float slide') : '';
+    const float = this.hideTabs();
+    const enter = float && !L.prail;
     if (this.OPT.layout === 'tabs') {
-      return { kind: 'tbar', active: tab, focus: L.rail, float, count: this.tabHead(tab)[1] };
+      return {
+        kind: 'tbar',
+        active: tab,
+        focus: L.rail,
+        float,
+        enter,
+        right: this.tabHead(tab)[1],
+      };
     }
     const top = (i: number) => 12 + i * 62 + (i >= 3 ? 13 : 0);
     return {
@@ -3008,7 +3005,8 @@ export class PlaybackEngine {
       active: tab,
       focus: L.rail,
       float,
-      pill: { top: top(tab), d: top(L.ptab) - top(tab) },
+      enter,
+      shift: top(L.ptab) - top(tab),
     };
   }
 
@@ -3038,7 +3036,7 @@ export class PlaybackEngine {
     const L = this.st.lib;
     const tab = L.tab;
     const A = this.geo();
-    const [t, r] = A.title ? this.tabHead(tab) : ['', ''];
+    const [t, right] = A.title ? this.tabHead(tab) : ['', { note: '' }];
     let body: LibBody;
     const area = (): LibArea => ({ top: A.top, width: A.w, height: A.h });
 
@@ -3143,15 +3141,15 @@ export class PlaybackEngine {
       let y = 0;
       let fy = 0;
       let si = 0;
-      const entries: SecEntry[] = [];
+      const sections: { title: string; rows: ViewRow[] }[] = [];
       items.forEach((it) => {
         if (it.sec) {
-          entries.push({ sec: it.sec, y });
+          sections.push({ title: it.sec, rows: [] });
           y += 34;
           return;
         }
         if (si === L.scur && !L.rail) fy = y;
-        entries.push({ row: it, i: si, y });
+        sections.at(-1)?.rows.push(it);
         si++;
         y += 57;
       });
@@ -3162,7 +3160,7 @@ export class PlaybackEngine {
         area: area(),
         scroll: L.scroll[3],
         dy: this.scrollDy(old, L.scroll[3]),
-        entries,
+        sections,
         cur: L.rail ? -1 : L.scur,
         slide: this.rowBarAnim,
       };
@@ -3171,7 +3169,7 @@ export class PlaybackEngine {
       view: 'lib',
       left: A.x,
       width: A.w,
-      title: A.title ? { t, r } : null,
+      title: A.title ? { t, right } : null,
       body,
       chrome: this.chromeModel(tab),
     };
@@ -3328,49 +3326,30 @@ export class PlaybackEngine {
       picked: fr.filter((f) => f.picked).length,
       rejected: fr.filter((f) => f.rejected).length,
     };
-    if (this.OPT.qStack === 'drawer') {
-      const behind =
-        a.from === 'lib'
-          ? this.libBg()
-          : a.from === 'stack'
-            ? this.stackBg()
-            : this.singleBg(this.st.inGroup ? this.st.photo : key);
-      const old = a.scroll || 0;
-      const list = this.secLayout(items, a.cur, old);
-      a.scroll = list.scroll;
-      const overText = a.from === 'single' && this.st.disp === 2;
-      return {
-        view: 'actions',
-        body: {
-          layout: 'drawer',
-          behind,
-          fno: a.from === 'single' && this.st.disp !== 2 ? fno(key) : null,
-          opaque: overText,
-          aboveBar: a.from === 'stack',
-          hasSwitch: Boolean(a.frame || (a.from === 'single' && this.st.inGroup)),
-          group,
-          cur: a.cur,
-          count: rs.length,
-          entries: list.entries,
-          scroll: list.scroll,
-          dy: this.scrollDy(old, list.scroll),
-          slide: this.rowBarAnim,
-        },
-      };
-    }
+    const behind =
+      a.from === 'lib'
+        ? this.libBg()
+        : a.from === 'stack'
+          ? this.stackBg()
+          : this.singleBg(this.st.inGroup ? this.st.photo : key);
     const old = a.scroll || 0;
-    a.scroll = this.scrollFor(a.cur * 57, 57, old, 432);
+    const list = this.secLayout(items, a.cur, old);
+    a.scroll = list.scroll;
+    const overText = a.from === 'single' && this.st.disp === 2;
     return {
       view: 'actions',
       body: {
-        layout: 'page',
+        behind,
+        fno: a.from === 'single' && this.st.disp !== 2 ? fno(key) : null,
+        opaque: overText,
+        aboveBar: a.from === 'stack',
+        hasSwitch: Boolean(a.frame || (a.from === 'single' && this.st.inGroup)),
         group,
-        scene: sceneHtml(key, 'inset:0'),
-        keyNo: String(key.no).padStart(4, '0'),
-        rows: rs,
         cur: a.cur,
-        scroll: a.scroll,
-        dy: this.scrollDy(old, a.scroll),
+        count: rs.length,
+        entries: list.entries,
+        scroll: list.scroll,
+        dy: this.scrollDy(old, list.scroll),
         slide: this.rowBarAnim,
       },
     };
@@ -3412,12 +3391,12 @@ export class PlaybackEngine {
         linked: c.linked,
         panes: [pane(c.a, 0), pane(c.b, 1)],
         active: c.active,
-        bar: [
-          [c.z === 1 ? '◀ ▶' : '▲▼◀▶', c.z === 1 ? 'FRAME' : 'PAN'],
-          ['OK', 'SIDE'],
-          ['REAR', 'ZOOM'],
-          ['AE-L', 'PICK'],
-          ['AF-L', c.linked ? 'UNLINK' : 'LINK'],
+        legend: [
+          { cap: c.z === 1 ? 'left-right' : 'pad', label: c.z === 1 ? 'FRAME' : 'PAN' },
+          { cap: 'ok', label: 'SIDE' },
+          { cap: 'rear', label: 'ZOOM' },
+          { cap: 'ael', label: 'PICK' },
+          { cap: 'afl', label: c.linked ? 'UNLINK' : 'LINK' },
         ],
       },
     };
@@ -3435,7 +3414,8 @@ export class PlaybackEngine {
         scene: this.zoomedHtml(p, 720, 480, z.z, z.c),
         level: z.z,
         full: z.z >= 8,
-        marks: this.marksHtml(p),
+        mark: p.rejected ? 'reject' : p.picked ? 'pick' : null,
+        markPop: p === this.badgePopPhoto,
         fno: fno(p),
         thumb: sceneHtml(p, 'inset:0;opacity:.75'),
         box: {
@@ -4952,7 +4932,7 @@ export class PlaybackEngine {
       this.OPT.layout === 'tabs' &&
       this.st.lib.ptab !== this.st.lib.tab
     ) {
-      const ot = this.viewEl.querySelector<HTMLElement>('.tbar .ttab.on');
+      const ot = this.viewEl.querySelector<HTMLElement>('.k-tabs .k-tab[data-on]');
       if (ot) prevTab = { l: ot.offsetLeft + 12, w: Math.max(1, ot.offsetWidth - 24) };
     }
     const isOut = Boolean(anim && anim.startsWith('o-'));
@@ -4988,17 +4968,14 @@ export class PlaybackEngine {
     }
     this.viewEl = nv;
 
-    const nt = nv.querySelector<HTMLElement>('.tbar .ttab.on');
-    const tl = nv.querySelector<HTMLElement>('.tbar .tline');
-    if (nt && tl) {
+    const nt = nv.querySelector<HTMLElement>('.k-tabs .k-tab[data-on]');
+    if (nt) {
       const l = nt.offsetLeft + 12;
       const w = Math.max(1, nt.offsetWidth - 24);
-      tl.style.left = `${l}px`;
-      tl.style.width = `${w}px`;
       if (this.st.view === 'lib' && prevTab && (prevTab.l !== l || prevTab.w !== w)) {
-        tl.style.setProperty('--td', `${prevTab.l - l}px`);
-        tl.style.setProperty('--ts', String(prevTab.w / w));
-        tl.classList.add('mv');
+        nt.style.setProperty('--k-place-shift', `${prevTab.l - l}px`);
+        nt.style.setProperty('--ts', String(prevTab.w / w));
+        nt.setAttribute('data-moved', '');
       }
     }
 
@@ -5159,10 +5136,11 @@ export class PlaybackEngine {
         .filter((_, i) => c.linked || i === c.active)
         .map((el) => el.querySelector<HTMLElement>('.zs'))
         .filter((el): el is HTMLElement => el !== null);
-    } else if (!horiz && this.scrollRef() && this.viewEl.querySelector('.sc')) {
+    } else if (!horiz && this.scrollRef() && this.viewEl.querySelector('.sc, [data-scroll]')) {
       this.G.kind = 'scroll';
-      this.G.sc = this.viewEl.querySelector<HTMLElement>('.sc') ?? undefined;
+      this.G.sc = this.viewEl.querySelector<HTMLElement>('.sc, [data-scroll]') ?? undefined;
       this.G.sc?.classList.remove('scrolly');
+      this.G.sc?.removeAttribute('data-eased');
     } else {
       this.G.kind = 'flick';
     }
@@ -5180,7 +5158,7 @@ export class PlaybackEngine {
     } else if ((this.G.kind === 'pan' || this.G.kind === 'cpan') && this.G.els) {
       for (const el of this.G.els) el.style.transform = `translate(${dx}px,${dy}px)`;
     } else if (this.G.kind === 'scroll' && this.G.sc) {
-      this.G.sc.style.transform = `translateY(${dy}px)`;
+      this.G.sc.style.translate = `0 ${dy}px`;
     }
   }
 
@@ -5448,7 +5426,7 @@ export class PlaybackEngine {
         this.act(() => (this.st.infoPage = ip));
         return;
       }
-      if (hit('[data-t="chip"]')) {
+      if (hit('[data-part="belongs"]')) {
         const p = this.st.photo;
         const g = this.st.inGroup ?? (p?.group && this.gOn(p.group) ? p.group : null);
         if (g && p) {
@@ -5477,10 +5455,11 @@ export class PlaybackEngine {
       this.press('back');
       return;
     }
-    const qs = hit('[data-qscope]');
+    const qs = hit('[data-scope]');
     if (qs && (v === 'qpage' || v === 'actions')) {
-      const want = qs.dataset.qscope;
-      if ((v === 'qpage' && want === 'group') || (v === 'actions' && want === 'frame')) {
+      /* The scope's names are FRAME, then GROUP. */
+      const want = qs.dataset.scope;
+      if ((v === 'qpage' && want === '1') || (v === 'actions' && want === '0')) {
         this.press('fr');
       }
       return;
@@ -5488,7 +5467,7 @@ export class PlaybackEngine {
     const i = num('[data-i]', 'i');
     if (v === 'lib') {
       const L = this.st.lib;
-      const tab = num('[data-tab]', 'tab');
+      const tab = num('[data-place]', 'place');
       if (hit('[data-t="grp"]')) {
         const flat = this.libFlat();
         const it = flat[L.cur];

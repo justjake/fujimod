@@ -2,7 +2,8 @@
    opened from. */
 import { Show } from 'solid-js';
 
-import { Html, Pg, QScope, ScrollPane, SecRows, Title, type SecEntry } from './parts';
+import { menuOf, ListMenu } from './lists';
+import { Html, type SecEntry } from './parts';
 
 export interface QPageModel {
   view: 'qpage';
@@ -53,20 +54,23 @@ export function QPageView(props: { model: QPageModel }) {
                 height: '480px',
                 background: p().opaque ? '#1b1b1b' : 'rgba(27,27,27,.95)',
                 'border-left': '1px solid #2c2c2c',
+                '--pb-row': '24px',
+                '--pb-width': '440px',
               }}
             >
-              <Title right={<Pg a={p().cur + 1} b={p().count} />}>
-                <QScope active="frame" hasSwitch={p().hasSwitch} label={p().label} />
-              </Title>
-              <ScrollPane width={440} height={432} scroll={p().scroll} dy={p().dy}>
-                <SecRows
-                  entries={p().entries}
-                  cur={p().cur}
-                  width={440}
-                  size={24}
-                  slide={p().slide}
-                />
-              </ScrollPane>
+              <ListMenu
+                menu={menuOf(p().label, p().entries, {
+                  badge: 'Q',
+                  scope: p().hasSwitch
+                    ? { names: ['FRAME', 'GROUP'], index: 0, set: () => {} }
+                    : undefined,
+                })}
+                cur={p().cur}
+                scroll={p().scroll}
+                dy={p().dy}
+                slide={p().slide}
+                counter={p().count}
+              />
             </div>
           </>
         )}

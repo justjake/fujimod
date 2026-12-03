@@ -1,20 +1,10 @@
-/* GROUP ACTIONS: what can be done to a whole group. Drawn as a side panel
- * over the screen it opened from (the Q drawer), or as its own page. */
-import { Match, Show, Switch } from 'solid-js';
+/* GROUP ACTIONS: what can be done to a whole group, in a side panel over the
+ * screen it opened from (the Q drawer). */
+import { Show } from 'solid-js';
 
 import { ICONS } from '../icons';
-import {
-  Canvas,
-  Html,
-  Pg,
-  QScope,
-  Rows,
-  ScrollPane,
-  SecRows,
-  Title,
-  type SecEntry,
-  type ViewRow,
-} from './parts';
+import { ListMenu, menuOf } from './lists';
+import { Canvas, Html, type SecEntry } from './parts';
 
 /** The group, as both layouts summarize it. */
 export interface ActionsGroup {
@@ -26,7 +16,6 @@ export interface ActionsGroup {
 }
 
 export interface ActionsDrawer {
-  layout: 'drawer';
   /** The screen behind, as the engine draws it. */
   behind: string;
   /** The frame number shown over the picture, when it is not covered. */
@@ -47,23 +36,10 @@ export interface ActionsDrawer {
   slide: boolean;
 }
 
-export interface ActionsPage {
-  layout: 'page';
-  group: ActionsGroup;
-  /** The key frame's picture, as the engine draws it, and its number. */
-  scene: string;
-  keyNo: string;
-  rows: readonly ViewRow[];
-  cur: number;
-  scroll: number;
-  dy: number;
-  slide: boolean;
-}
-
 export interface ActionsModel {
   view: 'actions';
   /** Absent when there is no group to act on. */
-  body: ActionsDrawer | ActionsPage | null;
+  body: ActionsDrawer | null;
 }
 
 function Pick(props: { size?: number; check: string }) {
@@ -143,102 +119,23 @@ function Drawer(props: { d: ActionsDrawer }) {
           height: '480px',
           background: d().opaque ? '#1b1b1b' : 'rgba(27,27,27,.95)',
           'border-left': '1px solid #2c2c2c',
+          '--pb-row': '24px',
+          '--pb-width': '440px',
         }}
       >
-        <Title right={<Pg a={d().cur + 1} b={d().count} />}>
-          <QScope active="group" hasSwitch={d().hasSwitch} label="THIS GROUP" />
-        </Title>
-        <ScrollPane width={440} height={432} scroll={d().scroll} dy={d().dy}>
-          <SecRows entries={d().entries} cur={d().cur} width={440} size={24} slide={d().slide} />
-        </ScrollPane>
-      </div>
-    </>
-  );
-}
-
-function Page(props: { p: ActionsPage }) {
-  const p = () => props.p;
-  return (
-    <>
-      <Canvas />
-      <Title right={<Pg a={p().cur + 1} b={p().rows.length} />}>GROUP ACTIONS</Title>
-      <div
-        class="abs info-side"
-        style={{
-          left: 0,
-          top: '48px',
-          width: '260px',
-          height: '432px',
-          'border-right': '1px solid #2c2c2c',
-          padding: '18px 18px 0 20px',
-          'box-sizing': 'border-box',
-          display: 'flex',
-          'flex-direction': 'column',
-          gap: '14px',
-        }}
-      >
-        <div style={{ position: 'relative', width: '222px', height: '148px' }}>
-          <div
-            style={{
-              position: 'absolute',
-              left: '8px',
-              top: '-8px',
-              width: '206px',
-              height: '148px',
-              background: '#3b3b3b',
-            }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              left: '4px',
-              top: '-4px',
-              width: '214px',
-              height: '148px',
-              background: '#5a5a5a',
-            }}
-          />
-          <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
-            <Html html={p().scene} />
-          </div>
-          <div style={{ position: 'absolute', left: '6px', top: '6px' }} class="badge">
-            <Html html={ICONS.key()} />
-            <span>{`KEY ${p().keyNo}`}</span>
-          </div>
-        </div>
-        <div
-          style={{ display: 'flex', 'flex-direction': 'column', gap: '6px', 'font-size': '19px' }}
-        >
-          <div>{p().group.label}</div>
-          <div class="muted">{`${p().group.frames} FRAMES · ${p().group.time}`}</div>
-          <div
-            style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'margin-top': '6px' }}
-          >
-            <Pick check={ICONS.check()} />
-            <span>{`${p().group.picked} PICKED`}</span>
-          </div>
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-            <Rej x={ICONS.x()} />
-            <span>{`${p().group.rejected} REJECTS`}</span>
-          </div>
-        </div>
-      </div>
-      <div
-        class="abs"
-        style={{ left: '260px', top: '48px', width: '460px', height: '432px', overflow: 'hidden' }}
-      >
-        <div
-          class={`sc${p().dy ? ' scrolly' : ''}`}
-          style={{
-            ...(p().dy ? { '--dy': `${p().dy}px` } : {}),
-            position: 'absolute',
-            left: '0',
-            top: `${-p().scroll}px`,
-            width: '460px',
-          }}
-        >
-          <Rows rows={p().rows} cur={p().cur} size={24} slide={p().slide} />
-        </div>
+        <ListMenu
+          menu={menuOf('THIS GROUP', d().entries, {
+            badge: 'Q',
+            scope: d().hasSwitch
+              ? { names: ['FRAME', 'GROUP'], index: 1, set: () => {} }
+              : undefined,
+          })}
+          cur={d().cur}
+          scroll={d().scroll}
+          dy={d().dy}
+          slide={d().slide}
+          counter={d().count}
+        />
       </div>
     </>
   );
@@ -247,16 +144,7 @@ function Page(props: { p: ActionsPage }) {
 export function ActionsView(props: { model: ActionsModel }) {
   return (
     <Show when={props.model.body} fallback={<Canvas />}>
-      {(b) => (
-        <Switch>
-          <Match when={b().layout === 'drawer' && (b() as ActionsDrawer)}>
-            {(d) => <Drawer d={d()} />}
-          </Match>
-          <Match when={b().layout === 'page' && (b() as ActionsPage)}>
-            {(p) => <Page p={p()} />}
-          </Match>
-        </Switch>
-      )}
+      {(d) => <Drawer d={d()} />}
     </Show>
   );
 }

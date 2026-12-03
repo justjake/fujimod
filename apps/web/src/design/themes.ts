@@ -98,6 +98,8 @@ const PLAYBACK_KIT = {
   screen: '#000',
   page: '#1b1b1b',
   ink: '#fff',
+  'ink-muted': '#aaa',
+  'ink-dim': '#777',
   title: '#1b1b1b',
   'title-rule': '1px solid #2c2c2c',
   'title-edge': 'none',

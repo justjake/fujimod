@@ -1,7 +1,10 @@
 /* A setting's choices in a drawer over the screen it was opened from. */
 import { Show } from 'solid-js';
 
-import { Html, KeyAction, Pg, Rows, Title, type ViewRow } from './parts';
+import type { Legend } from '../../../design/kit/terms';
+
+import { ListMenu, menuOf, plain } from './lists';
+import { Html, type ViewRow } from './parts';
 
 export interface PickerModel {
   view: 'picker';
@@ -15,6 +18,11 @@ export interface PickerModel {
     slide: boolean;
   } | null;
 }
+
+const LEGEND: Legend = [
+  { cap: 'ok', label: 'SET' },
+  { cap: 'left-back', label: 'CANCEL' },
+];
 
 export function PickerView(props: { model: PickerModel }) {
   return (
@@ -39,44 +47,17 @@ function PickerDrawer(props: { d: NonNullable<PickerModel['drawer']> }) {
           height: '480px',
           background: 'rgba(27,27,27,.97)',
           'border-left': '1px solid #2c2c2c',
+          '--pb-row': '24px',
+          '--pb-width': '360px',
         }}
       >
-        <Title right={<Pg a={d().cur + 1} b={d().rows.length} />}>{d().title}</Title>
-        <div
-          style={{
-            position: 'absolute',
-            left: 0,
-            top: '48px',
-            width: '360px',
-            height: '388px',
-            overflow: 'hidden',
-          }}
-        >
-          <Rows rows={d().rows} cur={d().cur} size={24} slide={d().slide} />
-        </div>
-        <div
-          class="pfoot"
-          style={{
-            position: 'absolute',
-            left: 0,
-            bottom: 0,
-            width: '360px',
-            height: '44px',
-            background: '#111',
-            display: 'flex',
-            'align-items': 'center',
-            gap: '18px',
-            padding: '0 18px',
-            'box-sizing': 'border-box',
-            'font-size': '17px',
-            color: '#ccc',
-          }}
-        >
-          <KeyAction cap="OK">SET</KeyAction>
-          <KeyAction cap="◀ / BACK" end>
-            CANCEL
-          </KeyAction>
-        </div>
+        <ListMenu
+          menu={menuOf(d().title, plain(d().rows))}
+          cur={d().cur}
+          slide={d().slide}
+          counter={d().rows.length}
+          legend={LEGEND}
+        />
       </div>
     </>
   );

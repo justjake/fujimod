@@ -1223,3 +1223,40 @@
   color: var(--k-ink-muted);
   white-space: nowrap;
 }
+
+/* A check mark a theme draws itself shows its own path. */
+.k-glyph-alt {
+  display: none;
+}
+
+/* The title's leading group (badge, name, scope) lays out as direct children
+   of the title unless a theme gives it a box of its own. */
+.k-title-lead,
+.k-title-group {
+  display: contents;
+}
+
+/* ---- facts to read, in columns ---- */
+.k-facts {
+  display: grid;
+  grid-template-columns: repeat(var(--k-facts-columns, 3), minmax(0, 1fr));
+  gap: 6px 22px;
+}
+
+.k-fact {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--k-row-line);
+}
+
+.k-fact-label,
+.k-fact[data-dim] .k-fact-value {
+  color: var(--k-ink-muted);
+}
+
+.k-picture-opens {
+  font-size: 16.5px;
+  font-weight: 500;
+}
