@@ -21,11 +21,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
-/**
- * The playground's cases: what each shows and what should happen, by package. The markup is in
- * `components/playground/<Package>Cases.astro`, the behavior in `playground/<package>.ts`, both
- * by the same id. Plain data: the page reads it on the server for the list.
- */
+export const fluidKitUpstreamVersion = '2.0.0';
+export const fluidKitUpstreamRevision = 'fb77c28fceb06e9ecfbcfbd7aee856c3705e37e2';
+
 export type CaseMeta = {
   id: string;
   pkg: 'blur' | 'morph' | 'indicator' | 'drag' | 'lift' | 'layout' | 'motion';
@@ -89,7 +87,7 @@ export const CASES: CaseMeta[] = [
     id: 'blur-edge',
     pkg: 'blur',
     title: 'Scroll edges',
-    tags: ['lb-edge', 'scroll'],
+    tags: ['edge', 'scroll'],
     expect:
       "Content fades out toward the top and bottom edges. At the start there's no fade at the top, at the end none at the bottom; in between, both.",
     steps: ['To the end', 'To the start'],
@@ -98,7 +96,7 @@ export const CASES: CaseMeta[] = [
     id: 'blur-lens',
     pkg: 'blur',
     title: 'Lens',
-    tags: ['lb-lens', 'transition'],
+    tags: ['lens', 'transition'],
     expect:
       'The thumb turns from frosted glass into a clear lens and back, its rims and volume kept: the stripes under it go sharp, not hidden.',
     steps: ['Lens', 'Glass'],
@@ -107,16 +105,16 @@ export const CASES: CaseMeta[] = [
     id: 'blur-clipped',
     pkg: 'blur',
     title: 'Under a rounded clip',
-    tags: ['overflow', 'radius', 'safari'],
+    tags: ['clip', 'radius'],
     expect:
-      'Glass moving inside a parent with overflow: hidden and rounded corners stays clipped to the corners. Not a square corner, and no blurred rectangle around it.',
+      'Move the pane. Its fill, rim, and blur stay inside the rounded parent.',
     steps: ['Move', 'Back'],
   },
   {
     id: 'blur-variants',
     pkg: 'blur',
     title: 'Clear, tinted, interactive',
-    tags: ['lb-clear', 'lb-tinted', 'lb-interactive'],
+    tags: ['clear', 'tinted', 'interactive'],
     expect:
       "Three buttons: clear glass for photos, glass tinted with variants.tint_color, and the usual interactive glass. Pressed, each swells and highlights where it's pressed.",
     steps: [],
@@ -340,7 +338,7 @@ export const CASES: CaseMeta[] = [
     id: 'lift-message',
     pkg: 'lift',
     title: 'A message',
-    tags: ['copy', 'press', 'safari'],
+    tags: ['copy', 'press'],
     expect:
       'Hold a bubble: it gives a little, then lifts. Its copy is the same size as the bubble, its text on one line as it was, with reactions over the actions.',
     steps: ['Lift', 'Close'],
@@ -478,8 +476,8 @@ export const CASES: CaseMeta[] = [
   {
     id: 'motion-curve',
     pkg: 'motion',
-    title: 'The CSS spring is the spring',
-    tags: ['css', 'linear()', 'spring'],
+    title: 'Live and sampled springs',
+    tags: ['sampling', 'spring'],
     expect:
       "The blue dot runs the FOCAL_FLUID_SPRING_BOUNCY spring. The orange dot follows its sampled curve. Watch how far each overshoots and when they settle on the way across and back.",
     steps: ['Across', 'Back'],
@@ -488,7 +486,7 @@ export const CASES: CaseMeta[] = [
     id: 'motion-popover',
     pkg: 'motion',
     title: 'Popover in and out',
-    tags: ['css', '@starting-style', 'popover'],
+    tags: ['transition', 'popover'],
     expect:
       'The popover comes in out of a blur, a little smaller, with a bounce, and goes back out the same way. Closed as it opens, it turns around and goes; opened again it comes all the way in.',
     steps: ['Open', 'Close', 'Open, close mid-way', 'Open'],
@@ -497,7 +495,7 @@ export const CASES: CaseMeta[] = [
     id: 'motion-dialog',
     pkg: 'motion',
     title: 'Dialog in and out',
-    tags: ['css', '@starting-style', 'dialog'],
+    tags: ['transition', 'dialog'],
     expect:
       'The dialog scales in from a little smaller with a bounce as it opens, and back out as it closes.',
     steps: ['Open', 'Close'],
@@ -506,18 +504,18 @@ export const CASES: CaseMeta[] = [
     id: 'motion-hidden',
     pkg: 'motion',
     title: 'Hidden and shown',
-    tags: ['css', 'hidden'],
+    tags: ['transition', 'visibility'],
     expect:
-      "The toast drops in from above as `hidden` comes off, and rises back out as it's put back. Hidden as it shows, it turns around and goes, and is gone in the end.",
+      "Show the toast to drop it into view. Hide it during entry to reverse the motion from its current position.",
     steps: ['Show', 'Hide', 'Show, hide mid-way'],
   },
   {
     id: 'motion-glass',
     pkg: 'motion',
     title: 'Blur under glass',
-    tags: ['layout', 'blurReplace', 'safari'],
+    tags: ['layout', 'blurReplace'],
     expect:
-      "A reminder put in comes out of a blur under the list's glass, and one taken out blurs away where it was. In Safari the blur shows all the way, not just a fade.",
+      "Add a reminder to see it sharpen under the glass. Remove it to see it blur in place as the other rows move.",
     steps: ['Add', 'Remove'],
   },
   {

@@ -1,11 +1,9 @@
-import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
+import { Show, createEffect, createSignal, onSettled } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { KeyFace, PadFace } from '@fujimod/emulator-ui/ui/control-faces';
 import type { FocalPreview } from './sdk-data';
 import { highlightC } from './Markdown';
 import { recoverPreviewContext } from './preview-context';
-
-export type PreviewSourceTab = { label: string; code: string };
 
 const directionKeys = new Map([
   ['up', { key: 'ArrowUp', label: 'Up' }],
@@ -80,7 +78,6 @@ export function FocalPreviewFrame(props: {
 /** A FocalUI preview running in Wasm, scaled to the surrounding column. */
 export default function FocalUIPreview(props: {
   preview: FocalPreview;
-  sourceTabs?: readonly PreviewSourceTab[];
   title?: string;
   speed?: 1 | 0.25 | 0.1;
   backdrop?: 'aurora' | 'stripes' | 'photo' | 'plain';
@@ -88,11 +85,7 @@ export default function FocalUIPreview(props: {
   onFrame?: (element: HTMLIFrameElement) => void;
 }) {
   const title = () => props.title ?? props.preview.title;
-  const [view, setView] = createSignal<'preview' | 'source' | PreviewSourceTab>('preview');
-  const source = () => {
-    const selected = view();
-    return typeof selected === 'object' ? selected.code : highlightC(props.preview.source);
-  };
+  const [view, setView] = createSignal<'preview' | 'source'>('preview');
   const [showControls, setShowControls] = createSignal(false);
   let frame: HTMLIFrameElement | undefined;
   createEffect(
@@ -151,18 +144,9 @@ export default function FocalUIPreview(props: {
                 setView('source');
               }}
             >
-              {props.sourceTabs?.length ? 'Focal C' : 'Source'}
+              Source
             </button>
           </Show>
-          <For each={props.sourceTabs}>
-            {(tab) => (
-              <button type="button" role="tab"
-                aria-selected={view() === tab ? 'true' : 'false'}
-                onClick={() => setView(tab)}>
-                {tab.label}
-              </button>
-            )}
-          </For>
         </div>
         <Show when={view() === 'preview'}>
           <button
@@ -191,7 +175,7 @@ export default function FocalUIPreview(props: {
       </div>
       <Show when={view() !== 'preview'}>
         <pre class="sdk-code sdk-preview-source">
-          <code>{source()}</code>
+          <code>{highlightC(props.preview.source)}</code>
         </pre>
       </Show>
       <Show when={props.preview.description}>

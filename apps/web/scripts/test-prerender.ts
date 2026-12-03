@@ -13,7 +13,7 @@ import { componentHref, isFluidKit } from '../src/docs/sdk-routes.ts';
 import { readSdkDocs, sdkDocsPath } from './sdk-docs.ts';
 import { manualChapters, manualMenuRows, manualPageAt } from '../src/docs/manual-data.ts';
 import { manualMenus, manualPagePath, manualRoot } from '../src/docs/manual-routes.ts';
-import { fluidKitPlayground } from '../src/docs/fluid-kit-pages.ts';
+import { fluidKitPageAt, fluidKitPlayground } from '../src/docs/fluid-kit-pages.ts';
 import { textPagePath } from '../src/text/routes.ts';
 import { errorPages } from '../src/error-pages/routes.ts';
 import credits from '../src/text/credits.generated.json' with { type: 'json' };
@@ -150,39 +150,17 @@ try {
             fluidKitPlayground + '#blur-dock',
           );
         }
-        if (route === '/docs/fluid-kit/core/') {
-          assert.deepEqual(
-            await page
-              .locator('.fluid-kit-section[id]')
-              .evaluateAll((sections) => sections.map((section) => section.id)),
-            ['packages', 'spring', 'box', 'clicks', 'react', 'vue', 'svelte', 'contract', 'api'],
-          );
+        const guide = fluidKitPageAt(route);
+        if (guide) {
+          const expected = guide.sections.map((section) => section.id);
+          if (!expected.includes('api')) expected.push('api');
+          const ids = await page.locator('.fluid-kit-section[id]').evaluateAll((items) => items.map((item) => item.id));
+          assert.deepEqual(ids, expected);
+          assert.deepEqual(await page.getByRole('navigation', { name: 'On this page' }).getByRole('link').evaluateAll(
+            (links) => links.map((link) => new URL(link.getAttribute('href')!, location.href).hash.slice(1)),
+          ), ids);
         }
         if (route === '/docs/fluid-kit/blur/' && sdk) {
-          assert.deepEqual(
-            await page
-              .locator('.fluid-kit-section[id]')
-              .evaluateAll((sections) => sections.map((s) => s.id)),
-            [
-              'start',
-              'entries',
-              'classes',
-              'layers',
-              'customize',
-              'colors',
-              'theming',
-              'tailwind',
-              'accessibility',
-              'press',
-              'groups',
-              'edges',
-              'components',
-              'api',
-              'support',
-              'limitations',
-              'faq',
-            ],
-          );
           const groups = page.locator('#groups');
           for (const [title, component, preview, upstream] of [
             ['Group: split and dock', 'fluid-glass', 'group-split-and-dock', 'blur-dock'],
@@ -202,23 +180,6 @@ try {
           }
         }
         if (route === '/docs/fluid-kit/indicator/' && sdk) {
-          const sections = await page
-            .locator('.fluid-kit-section[id]')
-            .evaluateAll((items) => items.map((item) => item.id));
-          assert.deepEqual(sections, [
-            'start',
-            'examples',
-            'triggers',
-            'options',
-            'api',
-            'parts',
-            'composition',
-            'hook',
-            'layout',
-            'glass',
-            'support',
-            'limitations',
-          ]);
           for (const [anchor, title, preview] of [
             ['indicator-menu', 'Menu: separator and disabled', 'a-menu-with-a-moving-highlight'],
             ['indicator-tabs', 'Tabs', 'segmented-tabs-with-a-moving-thumb'],
@@ -236,36 +197,16 @@ try {
           }
         }
         if (route === '/docs/fluid-kit/motion/' && sdk) {
-          const sections = await page
-            .locator('.fluid-kit-section[id]')
-            .evaluateAll((items) => items.map((item) => item.id));
-          assert.deepEqual(sections, [
-            'start',
-            'springs',
-            'transitions',
-            'css',
-            'support',
-            'limitations',
-            'api',
-          ]);
-          for (const [section, upstream, focal] of [
-            ['springs', 'springs.', 'FOCAL_FLUID_SPRING_'],
-            ['transitions', 'transitions.', 'Focal_FluidTransition_'],
+          for (const [section, prefix] of [
+            ['springs', 'FOCAL_FLUID_SPRING_'],
+            ['transitions', 'Focal_FluidTransition_'],
           ]) {
-            for (const [source, prefix] of [['upstream', upstream], ['focal', focal]]) {
-              const names = await page
-                .locator(`#${section} .fluid-kit-${source}-copy table tbody tr td:first-child`)
-                .allTextContents();
-              assert.equal(names.length, 4);
-              assert.ok(names.every((name) => name.startsWith(prefix)));
-            }
+            const names = await page.locator(`#${section} table tbody tr td:first-child`).allTextContents();
+            assert.equal(names.length, 4);
+            assert.ok(names.every((name) => name.startsWith(prefix)));
           }
         }
         if (route === '/docs/fluid-kit/text/' && sdk) {
-          const sections = await page
-            .locator('.fluid-kit-section[id]')
-            .evaluateAll((items) => items.map((item) => item.id));
-          assert.deepEqual(sections, ['start', 'examples', 'kit', 'notes', 'api']);
           const examples = page.locator('#examples');
           assert.deepEqual(
             await examples
@@ -281,26 +222,6 @@ try {
           );
         }
         if (route === '/docs/fluid-kit/drag/' && sdk) {
-          assert.deepEqual(
-            await page
-              .locator('.fluid-kit-section[id]')
-              .evaluateAll((items) => items.map((item) => item.id)),
-            [
-              'start',
-              'examples',
-              'snapping',
-              'options',
-              'api',
-              'parts',
-              'composition',
-              'hook',
-              'gesture',
-              'scroll',
-              'glass',
-              'support',
-              'limitations',
-            ],
-          );
           const demos = await page
             .locator('#examples iframe')
             .evaluateAll((frames) =>
@@ -327,25 +248,6 @@ try {
           );
         }
         if (route === '/docs/fluid-kit/morph/' && sdk) {
-          const sections = await page
-            .locator('.fluid-kit-section[id]')
-            .evaluateAll((items) => items.map((item) => item.id));
-          assert.deepEqual(sections, [
-            'start',
-            'examples',
-            'match',
-            'states',
-            'options',
-            'api',
-            'parts',
-            'composition',
-            'hook',
-            'layout',
-            'top-layer',
-            'glass',
-            'support',
-            'limitations',
-          ]);
           for (const [section, previews] of [
             [
               'examples',
@@ -375,22 +277,6 @@ try {
           }
         }
         if (route === '/docs/fluid-kit/lift/' && sdk) {
-          const sections = await page
-            .locator('.fluid-kit-section[id]')
-            .evaluateAll((items) => items.map((item) => item.id));
-          assert.deepEqual(sections, [
-            'start',
-            'examples',
-            'options',
-            'api',
-            'parts',
-            'composition',
-            'hook',
-            'how',
-            'glass',
-            'support',
-            'limitations',
-          ]);
           const demos = await page
             .locator('#examples iframe')
             .evaluateAll((frames) =>
@@ -408,23 +294,6 @@ try {
           }
         }
         if (route === '/docs/fluid-kit/layout/' && sdk) {
-          assert.deepEqual(
-            await page
-              .locator('.fluid-kit-section[id]')
-              .evaluateAll((items) => items.map((item) => item.id)),
-            [
-              'start',
-              'examples',
-              'moving',
-              'morph',
-              'performance',
-              'options',
-              'api',
-              'parts',
-              'composition',
-              'hook',
-            ],
-          );
           for (const [anchor, title, preview] of [
             ['layout-list', 'List: add, remove, shuffle', 'add-remove-and-shuffle-reminders'],
             ['layout-grid', 'Grid filtered', 'grid-filtered'],
@@ -826,8 +695,8 @@ try {
         const total = touchPage.locator('#a-total figure');
         const original = await total.locator('iframe').elementHandle();
         assert.ok(original);
-        await total.getByRole('tab', { name: 'Svelte', exact: true }).click();
-        assert.match(await total.locator('.sdk-preview-source code').innerText(), /from "torph\/svelte"/);
+        await total.getByRole('tab', { name: 'Source', exact: true }).click();
+        assert.match(await total.locator('.sdk-preview-source code').innerText(), /Focal_|FOCAL_/);
         assert.equal(await total.locator('iframe').isVisible(), false);
         await total.getByRole('tab', { name: 'Preview', exact: true }).click();
         assert.ok(await total.locator('iframe').evaluate((frame, previous) => frame === previous, original));

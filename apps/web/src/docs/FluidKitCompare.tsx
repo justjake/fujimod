@@ -92,7 +92,6 @@ function readPlaygroundTheme(): PlaygroundTheme {
 }
 
 function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
-  const original = () => fluidKitUpstream + '/' + props.page.slug + '/';
   const sections = (): typeof props.page.sections =>
     props.page.sections.some((section) => section.id === 'api')
       ? props.page.sections
@@ -102,19 +101,7 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
       <header class="sdk-component-header">
         <h1>{props.page.title}</h1>
       </header>
-      <p>
-        <a href={original()}>Upstream Fluid Kit docs</a>
-      </p>
-      <Show when={props.page.intro}>
-        {(intro) => (
-          <div class="fluid-kit-upstream-intro">
-            <p>
-              <strong>Upstream Fluid Kit</strong>
-            </p>
-            <Markdown text={intro()} />
-          </div>
-        )}
-      </Show>
+      <Show when={props.page.intro}>{(intro) => <Markdown text={intro()} />}</Show>
       <nav class="fluid-kit-jumps" aria-label="On this page">
         <For each={sections()}>
           {(section) => (
@@ -126,26 +113,7 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
         {(section) => (
           <section class="fluid-kit-section" id={section.id}>
             <h2>{section.title}</h2>
-            <Show when={section.upstreamContent}>
-              {(content) => (
-                <div class="fluid-kit-upstream-copy">
-                  <p>
-                    <strong>Upstream Fluid Kit</strong>
-                  </p>
-                  <Markdown text={content()} />
-                </div>
-              )}
-            </Show>
-            <Show when={section.content}>
-              {(content) => (
-                <div class="fluid-kit-focal-copy">
-                  <p>
-                    <strong>Focal port</strong>
-                  </p>
-                  <Markdown text={content()} />
-                </div>
-              )}
-            </Show>
+            <Show when={section.content}>{(content) => <Markdown text={content()} />}</Show>
             <For each={section.examples}>
               {(example) => {
                 const preview = previewFor(example.component, example.preview);
@@ -160,11 +128,11 @@ function ComponentDocs(props: { page: (typeof fluidKitPages)[number] }) {
                           when={section.tiles}
                           fallback={
                             <>
-                              <FocalUIPreview preview={found()} title={example.title} sourceTabs={example.sourceTabs} />
+                              <FocalUIPreview preview={found()} title={example.title} />
                               <Show when={example.caseId}>
                                 {(caseId) => (
-                                  <a href={fluidKitUpstream + '/playground/#' + caseId()}>
-                                    Try the upstream example
+                                  <a href={fluidKitPlayground + '#' + caseId()}>
+                                    Open in playground
                                   </a>
                                 )}
                               </Show>

@@ -1,13 +1,9 @@
-import type { PreviewSourceTab } from './FocalUIPreview';
-import { fluidKitExampleSources, fluidKitGuideCopy } from './fluid-kit-guide-copy.generated.ts';
-
 import { fluidKitRoot } from './sdk-routes.ts';
 export { fluidKitRoot } from './sdk-routes.ts';
 export const fluidKitPlayground = fluidKitRoot + 'playground/';
 export const fluidKitUpstream = 'https://fluidkit.mogilnikov.dev';
 
 type Example = {
-  sourceTabs?: readonly PreviewSourceTab[];
   caseId: string | undefined;
   title: string;
   component: string;
@@ -18,7 +14,6 @@ type Example = {
 type Section = {
   id: string;
   title: string;
-  upstreamContent?: string;
   content?: string;
   examples?: readonly Example[];
   tiles?: boolean;
@@ -27,7 +22,7 @@ type Section = {
 type Page = {
   slug: string;
   title: string;
-  intro?: string;
+  intro: string;
   sections: readonly Section[];
   api: readonly { name: string; component: string }[];
 };
@@ -37,21 +32,20 @@ const example = (
   title: string,
   component: string,
   preview: string,
-  sourceTabs?: readonly PreviewSourceTab[],
   playgroundPreview?: string,
 ): Example => ({
   caseId,
-  sourceTabs,
   playgroundPreview,
   title,
   component,
   preview,
 });
 
-const authoredFluidKitPages: readonly Page[] = [
+export const fluidKitPages: readonly Page[] = [
   {
     slug: 'blur',
     title: 'Liquid Blur',
+    intro: 'Draw a translucent pane over artwork, or join neighboring panes into one glass surface.',
     sections: [
       {
         id: 'start',
@@ -71,17 +65,8 @@ FOCAL_FLUID_GLASS("action", .width = 176, .height = 48,
 `,
       },
       {
-        id: 'entries',
-        title: 'Entries',
-        content: `
-The Focal port is a C library. Add \`focal/fluid-kit\` to the library's \`libs\` list. Include \`focal_ui.h\` and \`Glass.h\` to declare glass components. Include \`FluidKit.h\` for the combined public API, or use the individual headers when a component only needs part of the library. The glass pane and group are declared with \`FOCAL_FLUID_GLASS\` and \`FOCAL_FLUID_GLASS_GROUP\`; neither needs a separate runtime installer.
-
-The upstream web package has optional press and group scripts. Focal handles those behaviors through its component, input, and render lifecycle, so the web package entries and install calls do not apply here.
-`,
-      },
-      {
-        id: 'classes',
-        title: 'Classes',
+        id: 'variants',
+        title: 'Glass variants',
         tiles: true,
         content: `
 Declare a pane with \`FOCAL_FLUID_GLASS\`. Place \`FOCAL_FLUID_GLASS_LABEL\` inside it for centered text. Choose the appearance and press behavior in \`struct Focal_FluidGlassVariants\`. Enable several fields in the same initializer to combine effects.
@@ -105,7 +90,7 @@ Animate \`variants.lens\` from 0 to 1 to remove the blur. Animate \`variants.tra
         id: 'layers',
         title: 'Layers',
         content:
-          'In the SDK preview, Glass blurs and saturates the scene already drawn behind it, then paints the tint, volume shading, rims, and edge. A fixed pane declared after `Focal_ScrollView_endContent()` filters the rows moving beneath it. Wrap the pane in `FOCAL_DROP_SHADOW` to add a drop shadow.',
+          'Glass paints tint, volume shading, rims, and an edge over earlier layers. The SDK renderer can filter artwork already drawn into the scene. On camera, translucent overlays composite over the separate live-view plane. A fixed pane declared after `Focal_ScrollView_endContent()` filters the rows moving beneath it. Wrap the pane in `FOCAL_DROP_SHADOW` to add a drop shadow.',
         examples: [
           example(
             'blur-variants',
@@ -190,24 +175,10 @@ FOCAL_FLUID_GLASS("warm", .width = 176, .height = 48,
           'Use `FOCAL_THEME(theme)` to scope the theme to a component tree. Set `dark` on its glass panes and groups to choose their palette. Untinted labels use black in the light palette and white in the dark palette. Call `Focal_Material_setGlassQuality` on the theme’s material. The value ranges from 0 to 1 and defaults to 1. Lower quality uses fewer blur samples and shading bands. Motion, geometry, and the effect switches are independent of this setting.',
       },
       {
-        id: 'tailwind',
-        title: 'Tailwind & layers',
-        content:
-          'CSS cascade layers, Tailwind imports, and `@layer liquid-blur` are web setup. Focal draws glass through its native component and renderer APIs, so there is no stylesheet import or CSS layer order to configure.',
-      },
-      {
         id: 'accessibility',
         title: 'Accessibility',
         content: `
-**Reduced transparency.** Panes and merged groups become opaque and stop filtering their backdrop when the browser reports this preference.
-
-**Increased contrast.** Panes and groups become opaque and draw a stronger edge.
-
-**Forced colors.** Panes drop their fill, blur, shading, and shadow. Labels and the single outline around each merged group use the browser’s system text color.
-
-**Reduced motion.** Glass keeps its press highlight and stops swelling and stretching. Morph switches states immediately. You can also set \`reduced_motion\` on a pane or \`immediate\` on Morph directly.
-
-**Keyboard.** Focus a glass control and hold Enter or Space to light its center. Release that key, or leave the preview window, to end the press. Glass with swell enabled also grows while the key is down.
+**Reduced motion.** Set \`reduced_motion\` on a glass pane to keep its press highlight and suppress swell and stretch. Set \`immediate\` on Morph to switch directly to the target state.
 
 **Solid material.** Scope a persistent theme with \`FOCAL_THEME\` and set \`FOCAL_GLASS_TRANSLUCENCY | FOCAL_GLASS_BACKDROP\` in that theme’s \`disabled_glass_effects\` mask. Every pane and group inside that theme uses the solid material.
 `,
@@ -248,7 +219,7 @@ FOCAL_FLUID_GLASS("warm", .width = 176, .height = 48,
         id: 'components',
         title: 'Components',
         content:
-          'Use `FOCAL_FLUID_GLASS(name, ...)` for a pane and put its content between the macro declaration and its closing brace. `FOCAL_FLUID_GLASS_LABEL` draws centered text inside the pane. Wrap neighboring panes in `FOCAL_FLUID_GLASS_GROUP` to draw their merged fill and outline together; set `merge`, `transparency`, and `depth` on the group. These are Focal C declarations rather than web `Glass` components or hooks. See the [`Glass.h` API](/docs/fluid-kit/api/fluid-glass/#api).',
+          'Use `FOCAL_FLUID_GLASS(name, ...)` for a pane and put its content between the macro declaration and its closing brace. `FOCAL_FLUID_GLASS_LABEL` draws centered text inside the pane. Wrap neighboring panes in `FOCAL_FLUID_GLASS_GROUP` to draw their merged fill and outline together; set `merge`, `transparency`, and `depth` on the group. See the [`Glass.h` API](/docs/fluid-kit/api/fluid-glass/#api).',
       },
       {
         id: 'api',
@@ -256,24 +227,7 @@ FOCAL_FLUID_GLASS("warm", .width = 176, .height = 48,
         content:
           'Use the pane and group declarations for layout and interaction. Use `Focal_FluidGlassVariants_resolve` for the calibrated material values, and `Focal_FluidBlobBuild` when you need the merged geometry by itself.',
       },
-      {
-        id: 'support',
-        title: 'Browser support',
-        content:
-          'The SDK preview applies the filter in WebGL. The camera renderer draws the translucent material over its live-view plane. Camera frame timing remains unverified.',
-      },
-      {
-        id: 'limitations',
-        title: 'Limitations',
-        content:
-          'The WebGL renderer samples the previously drawn scene for panes and groups. The camera renderer composites the translucent material over the separate live-view plane.',
-      },
-      {
-        id: 'faq',
-        title: 'FAQ',
-        content:
-          '#### How do I add Glass to a Focal component?\n\nAdd `focal/fluid-kit` to the library dependencies, include `Glass.h`, and declare `FOCAL_FLUID_GLASS`.\n\n#### Does it blur the artwork behind glass?\n\nIn the SDK preview, panes and merged groups filter artwork already drawn behind them. Use `FOCAL_GLASS_BACKDROP` in the material’s disabled effects mask to turn off the filter and keep the tint.\n\n#### How do I enable the dark appearance?\n\nSet `dark` on the pane or group.\n\n#### What happens for reduced motion?\n\nSet `reduced_motion` on the pane. Its highlight remains active while swell and stretch are disabled.',
-      },
+
     ],
     api: [
       { name: 'Glass and Glass Group', component: 'fluid-glass' },
@@ -284,6 +238,7 @@ FOCAL_FLUID_GLASS("warm", .width = 176, .height = 48,
   {
     slug: 'morph',
     title: 'Morph',
+    intro: 'Animate a surface between named states while its position, corners, and content change.',
     sections: [
       {
         id: 'start',
@@ -316,21 +271,18 @@ Update the selected state in \`select_details\` and request a layout with \`Foca
             'Plain Focal surface',
             'fluid-morph',
             'a-button-unfolding-into-a-panel',
-            fluidKitExampleSources.morph.plain,
           ),
           example(
             undefined,
             'From solid to glass',
             'fluid-morph',
             'a-solid-pill-opening-into-glass',
-            fluidKitExampleSources.morph.glassify,
           ),
           example(
             undefined,
             'Share from a glass toolbar',
             'fluid-morph',
             'share-from-a-glass-toolbar',
-            fluidKitExampleSources.morph.group,
           ),
           example('morph-corner', 'Corner menu', 'fluid-morph', 'corner-menu'),
           example('morph-upward', 'Upward', 'fluid-morph', 'upward'),
@@ -374,7 +326,6 @@ In the Sort menu, the icon moves into the heading and the selected label moves i
             'Capsule with a label',
             'fluid-morph',
             'a-sort-pill-moving-into-its-menu',
-            fluidKitExampleSources.morph.match,
             'sort-menu',
           ),
         ],
@@ -384,7 +335,7 @@ In the Sort menu, the icon moves into the heading and the selected label moves i
         title: 'More than two states',
         content:
           'Any state can open any other. The tabs jump directly between Button, Bar, and Card. Play is shared across all three states. The artwork and title are shared between the bar and card.',
-        examples: [example(undefined, 'Player', 'fluid-morph', 'a-player-in-three-states', fluidKitExampleSources.morph.steps)],
+        examples: [example(undefined, 'Player', 'fluid-morph', 'a-player-in-three-states')],
       },
       {
         id: 'options',
@@ -412,28 +363,10 @@ Both directions use springs for center X, center Y, width, height, and progress.
           'Declare the keyed component with the desired `state` each pass. Change a box or resize fitted content to update the destination during flight. Supply a longer state list to add a destination. When removing a state, switch away first and preserve the indices of states still in use. Focal stops the animation when the component leaves the layout.',
       },
       {
-        id: 'parts',
-        title: 'Parts',
-        content: `
-| Upstream part | Focal equivalent |
-| --- | --- |
-| \`Morph.Root\` | \`FOCAL_FLUID_MORPH\` |
-| \`Morph.State\` | \`Focal_FluidMorphState\` and \`draw_state\` |
-| \`Morph.Trigger\` | A state's \`next\` and \`on_request\`, or a control that updates the selected index |
-| \`Morph.Match\` | A \`Focal_FluidMorphMatch\` entry, \`Focal_FluidMorph_markMatch\`, and \`draw_match\` |
-`,
-      },
-      {
         id: 'composition',
         title: 'Composition',
         content:
           'Use ordinary Focal layers and controls in `draw_state`. Content must participate in normal layout along an axis it sizes. Morph measures a fitted destination before it becomes visible. Put side effects in the lifecycle callbacks. The drawing context passed to `draw_state` accepts measured matches. For explicit placement, give the match one box per state and declare its content in `draw_match`. That callback receives the endpoint layout, which Morph scales as it travels. A zero-size explicit box omits the part.',
-      },
-      {
-        id: 'hook',
-        title: 'The hook',
-        content:
-          'For a custom component, `MorphMotion.h` exposes `Focal_FluidMorphTarget`, `Focal_FluidMorphSprings`, `Focal_FluidMorphParts`, and `Focal_FluidMorphRadii`. Drive center, size, and progress with `Focal_FluidMotion` and apply the returned part boxes, opacities, and corner radii in your renderer.',
       },
       {
         id: 'layout',
@@ -452,7 +385,7 @@ Both directions use springs for center X, center Y, width, height, and progress.
         id: 'top-layer',
         title: 'Dialogs and popovers',
         content:
-          'Place the footprint in the overlay that owns the dialog or popover. Keep the overlay mounted while the shape returns to its trigger. Use `on_rest` to dismiss it when the morph reaches the trigger, and restore focus through the overlay’s normal focus handling. In Into a field, `on_rest` gives focus to the browser’s Search field after it expands. Enter or Escape closes it.',
+          'Place the footprint in the overlay that owns the dialog or popover. Keep the overlay mounted while the shape returns to its trigger. Use `on_rest` to dismiss it when the morph reaches the trigger, and restore focus through the overlay’s normal focus handling.',
       },
       {
         id: 'glass',
@@ -460,24 +393,13 @@ Both directions use springs for center X, center Y, width, height, and progress.
         content:
           'Set `glass` on a state to use a Liquid Blur surface. Far carries clear glass across the stage. Edges keeps the regular material on the Details panel and the tinted material on Filters. A state’s fill can also coat the glass and fade as it grows. For a menu that opens beside the dock, put the Morph and dock panes in the same Glass Group. The menu shares the dock’s backdrop as it melts out. For an overlapping menu, put the Morph above the group so it blurs the dock beneath it. The pane left behind scales away during the first 35% of the transition.',
       },
-      {
-        id: 'support',
-        title: 'Browser support',
-        content:
-          'The examples run the Focal component in WebAssembly. The geometry, springs, content, and triggers use the same Focal APIs available on camera.',
-      },
-      {
-        id: 'limitations',
-        title: 'Limitations',
-        content:
-          'State positions and explicit boxes use local Focal coordinates. Morph measures the first eight match indices when their boxes are omitted. Shaped clips run in the SDK previews. Crossfading different glass variants, camera shaped clips, camera foreground blur, and automatic glass group placement remain open.',
-      },
     ],
     api: [{ name: 'Morph', component: 'fluid-morph' }],
   },
   {
     slug: 'indicator',
     title: 'Indicator',
+    intro: 'Move a shared highlight between menu rows or tabs as focus or selection changes.',
     sections: [
       {
         id: 'start',
@@ -506,14 +428,12 @@ Set \`vertical\` for a menu. Each row fits the track width, and \`height\` sets 
             'Menu: separator and disabled',
             'fluid-indicator',
             'a-menu-with-a-moving-highlight',
-            fluidKitExampleSources.indicator.menu,
           ),
           example(
             'indicator-tabs',
             'Tabs',
             'fluid-indicator',
             'segmented-tabs-with-a-moving-thumb',
-            fluidKitExampleSources.indicator.tabs,
           ),
           example('indicator-grow', 'A tab that grows', 'fluid-indicator', 'a-tab-that-grows'),
           example(
@@ -566,24 +486,10 @@ The position, width, height, and presence each have their own spring. Defaults a
         title: 'API',
       },
       {
-        id: 'parts',
-        title: 'Parts',
-        content: `
-\`FOCAL_FLUID_INDICATOR\` draws the track, items, and thumb together. Pass the item list and appearance through its props.
-`,
-      },
-      {
         id: 'composition',
         title: 'Composition',
         content: `
 Items come from the \`items\` array. Tabs run horizontally and menus run vertically. In a menu, \`separator_before\` places a rule above a row while keeping the row selectable.
-`,
-      },
-      {
-        id: 'hook',
-        title: 'The hook',
-        content: `
-There is no separate hook or framework binding in this C component. Read its placed state with \`Focal_FluidIndicator_state\` using the root layer ID, or move it with \`Focal_FluidIndicator_to\`. In controlled mode, update \`selected\` and \`active\` on the next layout pass in response to the callbacks.
 `,
       },
       {
@@ -602,26 +508,13 @@ The default height is 44 pixels, the default text size is 15, and the container 
 Wrap the Indicator in a [Glass pane](/docs/fluid-kit/blur/) and pass translucent colors for the track and thumb. The [mail tabs](/docs/fluid-kit/text/#tabs-with-counts) show this composition with resizing labels.
 `,
       },
-      {
-        id: 'support',
-        title: 'Browser support',
-        content: `
-The live examples run the Focal component in WebAssembly. The component uses the same Focal gesture and focus APIs on camera. In the SDK, the thumb blurs with its speed as it moves between rows. Reduced motion places it directly on the target.
-`,
-      },
-      {
-        id: 'limitations',
-        title: 'Limitations',
-        content: `
-The camera renderer draws the moving thumb without foreground blur. Use the standard spring settings for the position, size, and presence.
-`,
-      },
     ],
     api: [{ name: 'Indicator', component: 'fluid-indicator' }],
   },
   {
     slug: 'drag',
     title: 'Drag',
+    intro: 'Move a layer with a gesture, constrain its travel, and settle it onto a snap point.',
     sections: [
       {
         id: 'start',
@@ -653,22 +546,20 @@ FOCAL_FLUID_DRAG("sheet", .snaps = snaps, .snap_count = 3, .initial = 1,
           example('drag-switch', 'Switch', 'fluid-drag', 'wi-fi-switch'),
           example('drag-sheet', 'Sheet with a list', 'fluid-drag', 'a-sheet-with-a-list-inside'),
           example('drag-nested', 'Nested handles', 'fluid-drag', 'slider-inside-a-draggable-card'),
-          example(undefined, 'Swipe actions', 'fluid-drag', 'mail-actions-revealed-by-a-swipe', fluidKitExampleSources.drag.swipe),
-          example(undefined, 'Switches', 'fluid-drag', 'switches-that-follow-the-finger', fluidKitExampleSources.drag.switch),
-          example(undefined, 'A slider', 'fluid-drag', 'sliders-with-glass-thumbs', fluidKitExampleSources.drag.slider),
+          example(undefined, 'Swipe actions', 'fluid-drag', 'mail-actions-revealed-by-a-swipe'),
+          example(undefined, 'Switches', 'fluid-drag', 'switches-that-follow-the-finger'),
+          example(undefined, 'A slider', 'fluid-drag', 'sliders-with-glass-thumbs'),
           example(
             undefined,
             'Picture in picture',
             'fluid-drag',
             'picture-in-picture-that-snaps-to-corners',
-            fluidKitExampleSources.drag.pip,
           ),
           example(
             undefined,
             'A sheet between snap points',
             'fluid-drag',
             'a-sheet-dragged-between-its-snap-points',
-            fluidKitExampleSources.drag.sheet,
           ),
           example(undefined, 'Drag by the handle', 'fluid-drag', 'a-card-dragged-by-its-grabber'),
         ],
@@ -711,24 +602,10 @@ Pass updated points and bounds during layout. Idle subjects follow their current
 `,
       },
       {
-        id: 'parts',
-        title: 'Parts',
-        content: `
-\`FOCAL_FLUID_DRAG\` draws a clipped track and a moving sheet. With \`handle_height = 0\` the whole sheet is the handle. Set a height to draw a grabber strip. For a sheet with its own content and scrolling behavior, attach Drag to the composed subject layer.
-`,
-      },
-      {
         id: 'composition',
         title: 'Composition',
         content: `
 Use \`Focal_FluidDrag_attach\` to move an existing layer. The subject and handle can be the same layer, as in the mail rows and picture in picture, or separate layers, as in the switch and slider tracks. Use \`on_move\` to synchronize a fill with the offset and \`on_end\` to act on the chosen snap.
-`,
-      },
-      {
-        id: 'hook',
-        title: 'The hook',
-        content: `
-Use the Drag attachment from your component's layout pass. The lower-level functions \`Focal_FluidDragSnap\`, \`Focal_FluidDragProject\`, and \`Focal_FluidDragBand\` expose the release and rubber-band calculations.
 `,
       },
       {
@@ -754,26 +631,13 @@ Start in the list and push up. The sheet opens to its first snap point, then the
 Place [Liquid Blur](/docs/fluid-kit/blur/) inside the subject layer. The sliders use a frosted thumb at rest and clear its blur into a lens during the drag.
 `,
       },
-      {
-        id: 'support',
-        title: 'Browser support',
-        content: `
-The live previews run the Focal C component in WebAssembly using the same gesture and layer APIs as on camera.
-`,
-      },
-      {
-        id: 'limitations',
-        title: 'Limitations',
-        content: `
-Release targeting checks up to eight snap points. Pair a scroll view with a horizontal or vertical drag for continuous handoff.
-`,
-      },
     ],
     api: [{ name: 'Drag', component: 'fluid-drag' }],
   },
   {
     slug: 'lift',
     title: 'Lift',
+    intro: 'Hold a target to present its preview and actions in a focused overlay.',
     sections: [
       {
         id: 'start',
@@ -804,7 +668,7 @@ Hold the target and slide onto an action, or release on the target and tap an ac
           example('lift-above', 'Menu above', 'fluid-lift', 'menu-above'),
           example('lift-edges', 'At the edges', 'fluid-lift', 'at-the-edges'),
           example('lift-tall', 'Moved up for its menu', 'fluid-lift', 'moved-up-for-its-menu'),
-          example('lift-message', 'A message', 'fluid-lift', 'a-message-lifted-with-reactions', fluidKitExampleSources.lift.message),
+          example('lift-message', 'A message', 'fluid-lift', 'a-message-lifted-with-reactions'),
           example('lift-preview', 'A bigger preview', 'fluid-lift', 'a-bigger-preview'),
           example('lift-keys', 'From the keyboard', 'fluid-lift', 'from-the-keyboard'),
           example(
@@ -821,8 +685,8 @@ Hold the target and slide onto an action, or release on the target and tap an ac
             'fluid-lift',
             'a-row-lifted-from-a-scrolling-list',
           ),
-          example(undefined, 'Photos', 'fluid-lift', 'photos-lifted-from-a-grid', fluidKitExampleSources.lift.photos),
-          example(undefined, 'An app icon', 'fluid-lift', 'an-app-icon-opening-its-menu', fluidKitExampleSources.lift.icon),
+          example(undefined, 'Photos', 'fluid-lift', 'photos-lifted-from-a-grid'),
+          example(undefined, 'An app icon', 'fluid-lift', 'an-app-icon-opening-its-menu'),
         ],
       },
       {
@@ -851,22 +715,10 @@ Hold the target and slide onto an action, or release on the target and tap an ac
           'Set `controlled` to own the open state. Declare `opened` on each layout pass and update it in `on_open_change`. With `immediate`, the change takes effect in the current pass.',
       },
       {
-        id: 'parts',
-        title: 'Parts',
-        content:
-          'The target stays in its original layout slot. Lift draws the copy or preview and menu above the page, with a scrim behind them. The action records define which rows can be chosen.',
-      },
-      {
         id: 'composition',
         title: 'Composition',
         content:
           'Declare Focal text, artwork, or other display layers in `draw_target`. Use `draw_preview` for content with a different size. Draw callbacks may be rendered in a separate overlay, so keep action state in the caller.',
-      },
-      {
-        id: 'hook',
-        title: 'The hook',
-        content:
-          '`Focal_FluidLiftPlace` calculates the menu and preview positions from the target and viewport. `Focal_FluidLiftSpring` returns the default motion values.',
       },
       {
         id: 'how',
@@ -891,24 +743,13 @@ Hold the target and slide onto an action, or release on the target and tap an ac
         content:
           'Set `glass_menu` to use the Liquid Blur surface for the menu. The highlight follows touch, pointer hover, and directional focus. The scrim dims and filters the page behind the lifted target and menu. The same backdrop effect mask used by Glass also applies here.',
       },
-      {
-        id: 'support',
-        title: 'Browser support',
-        content:
-          'The SDK previews run the Focal component in WebAssembly. The component uses native Focal long-press, layer, and focus APIs on camera.',
-      },
-      {
-        id: 'limitations',
-        title: 'Limitations',
-        content:
-          'The WebGL previews filter the rendered backdrop. The current camera renderer draws the dim scrim over live view.',
-      },
     ],
     api: [{ name: 'Lift', component: 'fluid-lift' }],
   },
   {
     slug: 'layout',
     title: 'Layout',
+    intro: 'Animate keyed items from their previous bounds when a list or grid changes.',
     sections: [
       {
         id: 'start',
@@ -945,7 +786,6 @@ When state changes, pass the new keys in the next layout pass. Give an item a \`
             'Sections that open',
             'fluid-layout',
             'sections-opening-in-place',
-            fluidKitExampleSources.layout.settings,
             'playground-accordion',
           ),
           example('layout-grid', 'Grid filtered', 'fluid-layout', 'grid-filtered'),
@@ -958,8 +798,8 @@ When state changes, pass the new keys in the next layout pass. Give an item a \`
           ),
           example('layout-glass', 'Glass group', 'fluid-layout', 'glass-toolbar-in-layout'),
           example('layout-bench', 'Over five hundred rows', 'fluid-layout', 'layout-frame-timing'),
-          example(undefined, 'Reminders', 'fluid-layout', 'list-rows-settling-into-place', fluidKitExampleSources.layout.list),
-          example(undefined, 'Photos', 'fluid-layout', 'a-grid-filtered-by-color', fluidKitExampleSources.layout.grid),
+          example(undefined, 'Reminders', 'fluid-layout', 'list-rows-settling-into-place'),
+          example(undefined, 'Photos', 'fluid-layout', 'a-grid-filtered-by-color'),
         ],
       },
       {
@@ -1013,22 +853,10 @@ When state changes, pass the new keys in the next layout pass. Give an item a \`
           'Call `Focal_FluidLayout` from a Focal layout pass. Update the ordered item data and call `Focal_relayout` on the owning component when a control changes it. Keep removed item data available through its exit if the draw callback uses it.',
       },
       {
-        id: 'parts',
-        title: 'Parts',
-        content:
-          '`FOCAL_FLUID_LAYOUT` declares the container and one positioned layer per live or departing key. The draw callback declares the child layers for each item.',
-      },
-      {
         id: 'composition',
         title: 'Composition',
         content:
           'Build item content from regular Focal components. Use the supplied width and height for explicitly sized items. For a fit-height item, the callback receives a height of zero and declares content that sizes itself. Omit input controls when `departing` is set. Wrap the layout in Glass to use it inside a pane.',
-      },
-      {
-        id: 'hook',
-        title: 'The hook',
-        content:
-          'Focal owns the layout’s frame scheduling. Custom components can use the [Motion API](/docs/fluid-kit/motion/) to animate positions and bounds with their own layout.',
       },
     ],
     api: [{ name: 'Layout', component: 'fluid-layout' }],
@@ -1036,6 +864,7 @@ When state changes, pass the new keys in the next layout pass. Give an item a \`
   {
     slug: 'edge',
     title: 'Scroll Edge',
+    intro: 'Fade the edges of a scroll view in proportion to the content hidden beyond each end.',
     sections: [
       {
         id: 'start',
@@ -1092,24 +921,13 @@ style.edge = (struct Focal_ScrollEdge){.start = 48, .end = 0, .strength = 1};
 Focal's scroll view updates the fade from the same offset it uses for panning and momentum. The photo or glass behind the list shows through. A view with nothing to scroll has no fade. Scroll indicators and fixed controls keep their usual opacity.
 `,
       },
-      {
-        id: 'support',
-        title: 'Browser support',
-        content:
-          'The WebGL preview applies one mask to the rendered scroll content, including overlapping shapes, images, and text.',
-      },
-      {
-        id: 'limitations',
-        title: 'Limitations',
-        content:
-          'On camera, each image, line of text, and shape fades separately. Overlapping draws can appear more opaque than in the WebGL preview. Camera custom GL drawers keep their own opacity.',
-      },
     ],
     api: [{ name: 'Edge', component: 'fluid-edge' }],
   },
   {
     slug: 'motion',
     title: 'Motion',
+    intro: 'Drive numeric channels with springs and describe how layers enter and leave.',
     sections: [
       {
         id: 'start',
@@ -1139,7 +957,7 @@ Use \`to\` to start moving toward a target and \`retarget\` to update the target
           example(undefined, 'Spring curves', 'fluid-motion', 'springs-settling-on-their-targets'),
           example(
             'motion-curve',
-            'The CSS spring is the spring',
+            'Live and sampled springs',
             'fluid-motion',
             'spring-and-sampled-easing',
           ),
@@ -1149,7 +967,7 @@ Use \`to\` to start moving toward a target and \`retarget\` to update the target
         id: 'transitions',
         title: 'Transitions',
         content: `
-\`Focal_FluidTransition\` describes an element as it enters or leaves. It carries opacity, scale, blur, and x/y translation, with a flag for each supplied field. Pass the values explicitly in C. Upstream's defaults are available as constants in \`Motion.h\`.
+\`Focal_FluidTransition\` describes an element as it enters or leaves. It carries opacity, scale, blur, and x/y translation, with a flag for each supplied field. Pass the values explicitly in C. Use the named constants in \`Motion.h\` for standard distances and scales.
 
 | Constructor | Transition |
 | --- | --- |
@@ -1167,24 +985,10 @@ Use \`to\` to start moving toward a target and \`retarget\` to update the target
         ],
       },
       {
-        id: 'css',
-        title: 'CSS',
+        id: 'sampling',
+        title: 'Sampling a spring',
         content: `
 The native comparison samples the same spring curve at successive times. Use \`Focal_FluidSpring_named(FOCAL_FLUID_SPRING_SNAPPY)\` for the preset. To change its duration, pass seconds to \`Focal_FluidSpring_tuned\`.
-`,
-      },
-      {
-        id: 'support',
-        title: 'Browser support',
-        content: `
-The spring solver, motion animator, and transition constructors run in both the SDK previews and the camera UI. Components advance animations in the toolkit's motion phase and apply values to their own layers.
-`,
-      },
-      {
-        id: 'limitations',
-        title: 'Limitations',
-        content: `
-The CSS helpers and browser enter/exit lifecycle belong to upstream's web API. Focal callers manage their own motion and transition state.
 `,
       },
     ],
@@ -1193,12 +997,13 @@ The CSS helpers and browser enter/exit lifecycle belong to upstream's web API. F
   {
     slug: 'text',
     title: 'Text',
+    intro: 'Animate a changing label while keeping its identity and measuring its current width.',
     sections: [
       {
         id: 'start',
         title: 'Get started',
         content: `
-Fluid Kit's web examples use [torph](https://github.com/lochie/torph) by Lochie Axon. The Focal examples use an animated label driven by Fluid Kit's spring.
+Animate a single-line label with a stable Focal ID and update its text on each layout pass.
 
 Include \`Text.h\` and declare \`FOCAL_FLUID_TEXT\`:
 
@@ -1216,9 +1021,9 @@ Keep the label ID stable and pass the new text on the next layout. Shared charac
         id: 'examples',
         title: 'Examples',
         examples: [
-          example(undefined, 'On glass', 'fluid-text', 'on-glass', fluidKitExampleSources.text.buttons),
-          example(undefined, 'Tabs with counts', 'fluid-text', 'tabs-with-counts', fluidKitExampleSources.text.tabs),
-          example(undefined, 'A total', 'fluid-text', 'a-total', fluidKitExampleSources.text.cart),
+          example(undefined, 'On glass', 'fluid-text', 'on-glass'),
+          example(undefined, 'Tabs with counts', 'fluid-text', 'tabs-with-counts'),
+          example(undefined, 'A total', 'fluid-text', 'a-total'),
         ],
       },
       {
@@ -1243,7 +1048,6 @@ Use a stable label ID inside the content of a [Morph](/docs/fluid-kit/morph/) st
         title: 'Notes',
         content: `
 - Text animates single-line UTF-8 labels up to 32 code points. Longer labels display immediately.
-- Torph supports [caret-aware updates for editable fields](https://github.com/lochie/torph#editable-fields). The Focal examples use display labels.
 `,
       },
     ],
@@ -1252,18 +1056,18 @@ Use a stable label ID inside the content of a [Morph](/docs/fluid-kit/morph/) st
   {
     slug: 'core',
     title: 'Core',
+    intro: 'Use the spring solver, motion state, box geometry, and gesture helpers directly from C.',
     sections: [
       {
-        id: 'packages',
-        title: 'Packages',
-        content:
-          "Add `focal/fluid-kit` to the mod or shared library's `libs` list and include `FluidKit.h` for the public API. Include individual headers, such as `Spring.h` and `Motion.h`, when you only need the core library.",
+        id: 'setup',
+        title: 'Use the library',
+        content: `Add \`focal/fluid-kit\` to the mod or shared library's \`libs\` list. Include \`FluidKit.h\` for the complete API, or include a component header such as \`Spring.h\` or \`Motion.h\` for a narrower dependency.`,
       },
       {
         id: 'spring',
         title: 'Spring',
         content: `
-\`Focal_FluidMotion\` is the Focal version of \`SpringAnimator\`. It animates up to eight values and carries velocity through a reversal. Duration is in seconds. Bounce controls overshoot, and \`settle\` sets the bounce after the first turn.
+\`Focal_FluidMotion\` animates up to eight values and carries velocity through a reversal. Duration is in seconds. Bounce controls overshoot, and \`settle\` sets the bounce after the first turn.
 
 \`\`\`c
 struct Focal_FluidMotion motion;
@@ -1294,33 +1098,6 @@ See [Motion](/docs/fluid-kit/motion/#springs) for the named presets.
           'Attach tap and pan recognizers with `Focal_Gesture_attach`. The gesture arena resolves which recognizer owns the touch. A pan that wins consumes the gesture so releasing over a button does not also trigger its tap.',
       },
       {
-        id: 'react',
-        title: 'React',
-        content: `
-The React adapter uses \`renderPart\` and \`mergeProps\` to compose parts, \`useAttach\` to attach an engine to an element, and \`useControllable\` and \`useSettings\` to update it. In Focal, a component composes child layers directly and gives an engine a stable keyed record through \`FOCAL_STATE\`. Use \`Focal_onCleanup\` for resources that outlive a layout pass.
-
-[React helpers and spinner example](${fluidKitUpstream}/core?framework=react#react)
-`,
-      },
-      {
-        id: 'vue',
-        title: 'Vue',
-        content: `
-The Vue adapter composes a slot with \`renderPart\`, connects an engine through \`attachRef\` and \`elementOf\`, and applies new options with \`watchSettings\`. In Focal, a draw callback supplies custom part content, and each layout pass passes the current props to the same keyed component.
-
-[Vue helpers and spinner example](${fluidKitUpstream}/core?framework=vue#vue)
-`,
-      },
-      {
-        id: 'svelte',
-        title: 'Svelte',
-        content: `
-The Svelte adapter uses \`PartProps\` and \`mergeProps\` to compose snippets, \`elementRef\` to capture an attached element, and \`syncSettings\` to update an engine. In Focal, children draw into an explicitly owned layer and the parent passes changed settings and callback context through its props.
-
-[Svelte helpers and spinner example](${fluidKitUpstream}/core?framework=svelte#svelte)
-`,
-      },
-      {
         id: 'contract',
         title: 'Contract',
         content:
@@ -1347,26 +1124,6 @@ The Svelte adapter uses \`PartProps\` and \`mergeProps\` to compose snippets, \`
     ],
   },
 ];
-
-export const fluidKitPages: readonly Page[] = authoredFluidKitPages.map((page) => {
-  const guide = fluidKitGuideCopy[page.slug as keyof typeof fluidKitGuideCopy];
-  const sourceSections = new Map<string, (typeof guide.sections)[number]>(
-    guide.sections.map((section) => [section.id, section]),
-  );
-  for (const source of guide.sections) {
-    if (!page.sections.some((section) => section.id === source.id)) {
-      throw new Error(`${page.slug} is missing upstream section ${source.id}`);
-    }
-  }
-  return {
-    ...page,
-    intro: guide.intro,
-    sections: page.sections.map((section) => {
-      const source = sourceSections.get(section.id);
-      return source ? { ...section, upstreamContent: source.content } : section;
-    }),
-  };
-});
 
 export const fluidKitPagePath = (slug: string) => fluidKitRoot + slug + '/';
 
