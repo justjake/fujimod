@@ -510,6 +510,10 @@ export class PlaybackEngine {
       if (!k) return;
       if (k === 'ok' && t instanceof HTMLElement && t.tagName === 'BUTTON') return;
       e.preventDefault();
+      if (k === 'q' && e.shiftKey) {
+        if (this.onKeyIntercept?.('qLong')) return;
+        return;
+      }
       if (k === 'erase' && (e.shiftKey || e.repeat)) {
         if (this.eraseHeld) return;
         this.eraseHeld = true;
@@ -1351,12 +1355,25 @@ export class PlaybackEngine {
     const active = versions[opts.activeVersion] ?? versions[0];
 
     const promoteMode = this.OPT.groupEditMode === 'promote';
+    const srcNo = base.sourcePhotoNo ?? base.no;
+    const sourceOrigin = this.photos.find((x) => !x.erased && x.no === srcNo);
     const isBurstFrame = Boolean(base.group && base.group.kind !== 'edit');
+    const originInBurst = Boolean(sourceOrigin?.group && sourceOrigin.group.kind !== 'edit');
 
     // Reverted to ORIG (version 0)
     if (opts.activeVersion <= 0) {
+      if (promoteMode && originInBurst && sourceOrigin) {
+        sourceOrigin.versions = versions;
+        sourceOrigin.activeVersion = 0;
+        if (!opts.silent) {
+          this.st.inGroup = sourceOrigin.group ?? null;
+          this.st.photo = sourceOrigin;
+          this.toast('SHOWING ORIGINAL');
+        }
+        this.render('');
+        return sourceOrigin;
+      }
       if (promoteMode && base.group?.kind === 'edit') {
-        const srcNo = base.sourcePhotoNo ?? base.no;
         const origin =
           base.group.frames.find((x) => !x.erased && x.no === srcNo) ??
           base.group.frames.find((x) => !x.erased && !x.versionLabel) ??
@@ -1383,16 +1400,16 @@ export class PlaybackEngine {
       return base;
     }
 
-    // Option A — Promote edited burst frame to top-level right beside the burst (1-level deep)
-    if (promoteMode && isBurstFrame && base.group) {
-      const srcNo = base.sourcePhotoNo ?? base.no;
-      base.versions = versions;
-      base.activeVersion = opts.activeVersion;
-      const existingPromoted = this.photos.find(
-        (x) =>
-          !x.erased &&
-          x.sourcePhotoNo === srcNo &&
-          (x.versionId === active.id || x.versionLabel === active.label),
+    // Option A — Promote edited burst frame to top-level right beside the burst (1-level deep).
+    // Handles BOTH launching Q from the burst frame AND re-editing/forking its promoted copy!
+    if (promoteMode && (isBurstFrame || originInBurst)) {
+      const burstOrigin = sourceOrigin ?? base;
+      const burstGroup = burstOrigin.group;
+      burstOrigin.versions = versions;
+      burstOrigin.activeVersion = opts.activeVersion;
+      const siblings = this.photos.filter((x) => !x.erased && x.sourcePhotoNo === srcNo);
+      const existingPromoted = siblings.find(
+        (x) => x.versionId === active.id || x.versionLabel === active.label,
       );
       if (existingPromoted) {
         existingPromoted.versions = versions;
@@ -1404,6 +1421,8 @@ export class PlaybackEngine {
         existingPromoted.recipe = opts.recipeName;
         existingPromoted.film = opts.film;
         existingPromoted.c = opts.slot;
+        for (const sib of siblings) sib.versions = versions;
+        if (existingPromoted.group?.kind === 'edit') existingPromoted.group.key = existingPromoted;
         this.refresh();
         if (!opts.silent) {
           this.st.inGroup = null;
@@ -1415,7 +1434,6 @@ export class PlaybackEngine {
       }
 
       const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
-      const siblings = this.photos.filter((x) => !x.erased && x.sourcePhotoNo === srcNo);
       let editGroup: PhotoGroup | null = siblings[0]?.group?.kind === 'edit' ? siblings[0].group : null;
       if (!editGroup && siblings.length >= 1) {
         editGroup = {
@@ -1431,9 +1449,9 @@ export class PlaybackEngine {
         this.groups.push(editGroup);
       }
 
-      const lastBurstFrame = base.group.frames.at(-1) ?? base;
+      const lastBurstFrame = burstGroup?.frames.at(-1) ?? burstOrigin;
       const promoted: Photo = {
-        ...base,
+        ...burstOrigin,
         no: maxNo + 1,
         abs: lastBurstFrame.abs + 1 + siblings.length,
         developedUrl: opts.dataUrl,
@@ -1460,6 +1478,7 @@ export class PlaybackEngine {
       if (editGroup) {
         editGroup.frames.push(promoted);
         editGroup.key = promoted;
+        for (const f of editGroup.frames) f.versions = versions;
       }
       this.refresh();
       if (!opts.silent) {
@@ -1477,10 +1496,9 @@ export class PlaybackEngine {
       return promoted;
     }
 
-    // Option A on a single still (or existing EDIT stack): keep ORIG as frame 1 and stack looks
-    if (promoteMode && !isBurstFrame) {
-      const srcNo = base.sourcePhotoNo ?? base.no;
-      const origin = this.photos.find((x) => !x.erased && x.no === srcNo) ?? base;
+    // Option A on a standalone single still (or its EDIT stack): keep ORIG as frame 1 and stack looks
+    if (promoteMode && !isBurstFrame && !originInBurst) {
+      const origin = sourceOrigin ?? base;
       let editGroup: PhotoGroup | null =
         origin.group?.kind === 'edit'
           ? origin.group

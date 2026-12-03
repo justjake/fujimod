@@ -548,7 +548,15 @@ export function buildLiveEditorState(
   });
 }
 
-export type ExitPromptAction = 'create' | 'createAll' | 'createPicked' | 'save' | 'discard' | 'cancel';
+export type ExitPromptAction =
+  | 'create'
+  | 'createAll'
+  | 'createPicked'
+  | 'newLook'
+  | 'revertOrig'
+  | 'save'
+  | 'discard'
+  | 'cancel';
 
 export interface ExitPromptOption {
   id: ExitPromptAction;
@@ -559,7 +567,7 @@ export interface EditorAuxState {
   panelHidden: boolean;
   previewZoom: number;
   previewPan: [number, number];
-  exitPrompt: { focus: number } | null;
+  exitPrompt: { focus: number; kind?: 'exit' | 'quick' } | null;
 }
 
 export const DEFAULT_EDITOR_AUX: EditorAuxState = {
@@ -619,9 +627,42 @@ export function exitPromptOptions(s: UnifiedState): ExitPromptOption[] {
   return opts;
 }
 
+export function quickMenuOptions(s: UnifiedState): ExitPromptOption[] {
+  const opts: ExitPromptOption[] = [];
+  if (s.versioned) {
+    opts.push({ id: 'newLook', label: 'NEW LOOK (FORK)' });
+  }
+  const isCustomSlot = (val: string): val is CustomSlot =>
+    (CUSTOM_SLOTS as readonly string[]).includes(val);
+  if (isCustomSlot(s.slot) && !s.recipeProtected) {
+    opts.push({ id: 'save', label: `SAVE TO ${s.slot}` });
+  }
+  if (s.mode === 'raw') {
+    const raws = stateRaws(s);
+    if (raws.length > 1) {
+      opts.push({ id: 'createAll', label: `APPLY TO ALL (${raws.length})` });
+      const picked = raws.filter((r) => r.picked);
+      if (picked.length > 0 && picked.length < raws.length) {
+        opts.push({ id: 'createPicked', label: `APPLY TO PICKED (${picked.length})` });
+      }
+    }
+  }
+  if (s.versioned && (s.activeVersion ?? 0) > 0) {
+    opts.push({ id: 'revertOrig', label: 'REVERT TO ORIG' });
+  }
+  opts.push({ id: 'cancel', label: 'CANCEL' });
+  return opts;
+}
+
+export function activePromptOptions(
+  s: UnifiedState,
+  prompt: { focus: number; kind?: 'exit' | 'quick' },
+): ExitPromptOption[] {
+  return prompt.kind === 'quick' ? quickMenuOptions(s) : exitPromptOptions(s);
+}
 export function requestEditorExit(s: UnifiedState, aux: EditorAuxState): EditorDispatchResult {
   if (isEditorUnsaved(s)) {
-    return { state: s, aux: { ...aux, panelHidden: false, exitPrompt: { focus: 0 } } };
+    return { state: s, aux: { ...aux, panelHidden: false, exitPrompt: { focus: 0, kind: 'exit' } } };
   }
   return { state: s, aux: { ...DEFAULT_EDITOR_AUX }, exit: true };
 }
@@ -668,20 +709,26 @@ export function dispatchEditorKey(
   k: KeyCode,
   aux: EditorAuxState,
 ): EditorDispatchResult {
-  // Unsaved-changes confirmation modal on exit
+  // Unsaved-changes or Q-hold Look Actions modal
   if (aux.exitPrompt) {
-    const opts = exitPromptOptions(s);
+    const opts = activePromptOptions(s, aux.exitPrompt);
     const cur = aux.exitPrompt.focus;
     if (k === 'up' || k === 'rl') {
-      return { state: s, aux: { ...aux, exitPrompt: { focus: Math.max(0, cur - 1) } } };
+      return {
+        state: s,
+        aux: { ...aux, exitPrompt: { ...aux.exitPrompt, focus: Math.max(0, cur - 1) } },
+      };
     }
     if (k === 'down' || k === 'rr') {
       return {
         state: s,
-        aux: { ...aux, exitPrompt: { focus: Math.min(opts.length - 1, cur + 1) } },
+        aux: {
+          ...aux,
+          exitPrompt: { ...aux.exitPrompt, focus: Math.min(opts.length - 1, cur + 1) },
+        },
       };
     }
-    if (k === 'back') {
+    if (k === 'back' || k === 'q') {
       return { state: s, aux: { ...aux, exitPrompt: null } };
     }
     if (k === 'ok') {
@@ -690,6 +737,14 @@ export function dispatchEditorKey(
       return { state: s, aux: { ...aux, exitPrompt: null }, exitAction: chosen };
     }
     return { state: s, aux };
+  }
+
+  // Hold Q: open Look Actions quick menu inside the editor (fork, save to slot, batch apply, revert)
+  if (k === 'qLong' && !hasBlockingOverlay(s)) {
+    return {
+      state: s,
+      aux: { ...aux, panelHidden: false, exitPrompt: { focus: 0, kind: 'quick' } },
+    };
   }
 
   // Full-screen photo peek: AE-L toggles; BACK reveals panel
@@ -901,7 +956,7 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
       afl: s.compare ? 'Exit A|B' : 'A|B compare',
     };
   }
-  const qExitLabel = isEditorUnsaved(s) ? 'Save / Exit' : 'Playback';
+  const qExitLabel = isEditorUnsaved(s) ? 'Save / Exit' : 'Playback / hold';
   if (aux.panelHidden) {
     return {
       disp: 'Show panel',
