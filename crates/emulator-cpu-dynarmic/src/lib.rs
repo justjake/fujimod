@@ -4,7 +4,7 @@
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 
-#[cfg(all(feature = "a64-system", target_arch = "aarch64"))]
+#[cfg(feature = "a64-system")]
 pub mod a64;
 mod athumb;
 mod ffi;
