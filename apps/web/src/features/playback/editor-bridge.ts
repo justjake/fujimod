@@ -352,6 +352,7 @@ export function buildEditorStateFromPlayback(
     versionDirty: false,
     collapsed: {
       raw: true,
+      crop: true,
       recipe: true,
       film: true,
       light: false,

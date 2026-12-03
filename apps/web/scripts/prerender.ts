@@ -25,6 +25,7 @@ export function siteRoutes(client: string) {
     ...Object.values(errorPages),
     '/docs/design/',
     '/docs/design/custom-settings-editor/',
+    '/docs/design/kit/',
     '/features/custom-settings-editor/',
     '/features/playback/',
     `/${sdkDocsPath}/`,
@@ -62,6 +63,7 @@ export async function prerender(output = 'dist') {
                 '/503': 'data-status="503"',
                 '/docs/design/': 'class="shell design-index"',
                 '/docs/design/custom-settings-editor/': 'class="shell design-page"',
+                '/docs/design/kit/': 'class="shell design-page"',
                 '/features/custom-settings-editor/': 'class="feature-page"',
                 '/features/playback/': 'class="feature-page playback-page"',
               }[route];

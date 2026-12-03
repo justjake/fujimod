@@ -132,7 +132,9 @@ export function Artwork(props: {
       {(src) => (
         <span
           ref={(element: HTMLElement) => {
-            if (props.fillInk && props.src !== undefined) void fitInk(element, props.src);
+            /* Artwork that cannot be measured keeps its plain fit. */
+            if (props.fillInk && props.src !== undefined)
+              fitInk(element, props.src).catch(() => undefined);
           }}
           class={`block shrink-0 ${props.class ?? ''}`}
           style={{

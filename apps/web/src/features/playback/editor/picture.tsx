@@ -1,5 +1,5 @@
 import PHOTO from '../../../engine/assets/default-scene.png';
-import { Show, createEffect, createSignal, onSettled } from 'solid-js';
+import { Show, createEffect, createSignal } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
 import {
@@ -18,9 +18,11 @@ import {
   decode,
   handlesOf,
   mixMatrix,
+  stateRaws,
   type Film,
   type RawFrame,
   type RecipeValues,
+  type UnifiedState,
 } from './model';
 
 export interface Source {
@@ -31,16 +33,32 @@ export interface Source {
 
 export const DECODE = Array.from({ length: 256 }, (_, v) => decode(v / 255));
 
+/** The picture the editor develops: a photo, and the part of it in view
+ * (zoomed in around x and y, or the whole frame). */
+export interface Shot {
+  photo: string;
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+/** A RAW frame's shot: its own photo, or a part of the sample scene. */
+export function shotOfFrame(raw: RawFrame): Shot {
+  return { photo: raw.src ?? PHOTO, zoom: raw.zoom ?? 1, x: raw.x ?? 0.5, y: raw.y ?? 0.5 };
+}
+
+/** What the editor shows: the frame it was opened on, a RAW frame, or live
+ * view. */
+export function shotOf(s: UnifiedState): Shot {
+  if (s.frame) return { photo: s.frame.photo, zoom: 1, x: 0.5, y: 0.5 };
+  const raw = s.mode === 'raw' ? stateRaws(s)[s.crop - 1] : undefined;
+  return raw ? shotOfFrame(raw) : { photo: PHOTO, zoom: 1, x: 0.5, y: 0.5 };
+}
+
 const sources = new Map<string, Promise<Source>>();
 
-/** Crop 0 is live view (or custom frame if passed); crop n is frame or RAWS[n - 1]. */
-export function source(crop = 0, frame?: RawFrame): Promise<Source> {
-  const raw = frame ?? (crop > 0 ? RAWS[crop - 1] : undefined);
-  const imgUrl = raw?.src ?? PHOTO;
-  const zoom = raw?.zoom ?? 1;
-  const rx = raw?.x ?? 0.5;
-  const ry = raw?.y ?? 0.5;
-  const key = `${imgUrl}|${zoom}|${rx}|${ry}`;
+export function source(shot: Shot): Promise<Source> {
+  const key = JSON.stringify(shot);
   const cached = sources.get(key);
   if (cached) return cached;
   const promise = new Promise<Source>((resolve) => {
@@ -52,11 +70,11 @@ export function source(crop = 0, frame?: RawFrame): Promise<Source> {
       canvas.height = H;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('No 2D context');
-      const scale = Math.max(W / image.width, H / image.height) * zoom;
+      const scale = Math.max(W / image.width, H / image.height) * shot.zoom;
       const w = image.width * scale;
       const h = image.height * scale;
-      const x = raw?.x !== undefined ? Math.min(0, Math.max(W - w, W / 2 - rx * w)) : (W - w) / 2;
-      const y = raw?.y !== undefined ? Math.min(0, Math.max(H - h, H / 2 - ry * h)) : (H - h) / 2;
+      const x = Math.min(0, Math.max(W - w, W / 2 - shot.x * w));
+      const y = Math.min(0, Math.max(H - h, H / 2 - shot.y * h));
       context.drawImage(image, x, y, w, h);
       const pixels = context.getImageData(0, 0, W, H).data;
       const histogram = Array.from({ length: 64 }, () => 0);
@@ -70,7 +88,7 @@ export function source(crop = 0, frame?: RawFrame): Promise<Source> {
       const peak = Math.max(1, ...histogram);
       resolve({ pixels, histogram: histogram.map((n) => Math.sqrt(n / peak)) });
     };
-    image.src = imgUrl;
+    image.src = shot.photo;
   });
   sources.set(key, promise);
   return promise;
@@ -84,7 +102,8 @@ export async function developFrameToDataUrl(
   crop: number,
   frame?: RawFrame,
 ): Promise<string> {
-  const src = await source(crop, frame);
+  const raw = frame ?? (crop > 0 ? RAWS[crop - 1] : undefined);
+  const src = await source(raw ? shotOfFrame(raw) : { photo: PHOTO, zoom: 1, x: 0.5, y: 0.5 });
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -148,7 +167,13 @@ function channelLuts(f: Film) {
   return luts;
 }
 
-function develop(f: Film, recipe: RecipeValues, filmOnly: boolean, src: Source, out: ImageData) {
+export function develop(
+  f: Film,
+  recipe: RecipeValues,
+  filmOnly: boolean,
+  src: Source,
+  out: ImageData,
+) {
   const [lutR, lutG, lutB] = channelLuts(f);
   const m = mixMatrix(f);
   const [a00, a01, a10, a11] = chromaMatrix(f);
@@ -250,7 +275,11 @@ function develop(f: Film, recipe: RecipeValues, filmOnly: boolean, src: Source, 
   }
 }
 
-function drawOverlays(context: CanvasRenderingContext2D, recipe: RecipeValues, filmOnly: boolean) {
+export function drawOverlays(
+  context: CanvasRenderingContext2D,
+  recipe: RecipeValues,
+  filmOnly: boolean,
+) {
   if (filmOnly) return;
   const borders = recipe.borders ?? 0;
   if (borders > 0) {
@@ -280,24 +309,23 @@ function Canvas(props: {
   film: Film;
   recipe: RecipeValues;
   filmOnly: boolean;
-  crop: number;
-  rawFrame?: RawFrame;
-  previewZoom?: number;
+  shot: Shot;
   style?: JSX.CSSProperties;
 }) {
   let canvas: HTMLCanvasElement | undefined;
-  const [src, setSrc] = createSignal<{ key: string; source: Source }>();
+  const [src, setSrc] = createSignal<{ shot: Shot; source: Source }>();
   let frame = 0;
   /* One output buffer for the canvas's life, and what was last developed into it: moving the
      focus or opening a section changes neither, and develops nothing. */
   let out: ImageData | undefined;
   let last: readonly unknown[] = [];
 
+  /* A new Shot with the same values is the same picture: nothing reloads. */
   createEffect(
-    () => [props.crop, props.rawFrame] as const,
-    ([crop, rawFrame]) => {
-      const key = `${crop}:${rawFrame?.src ?? ''}:${rawFrame?.name ?? ''}`;
-      void source(crop, rawFrame).then((s) => setSrc({ key, source: s }));
+    () => JSON.stringify(props.shot),
+    (key) => {
+      const shot = JSON.parse(key) as Shot;
+      void source(shot).then((s) => setSrc({ shot, source: s }));
     },
   );
 
@@ -392,8 +420,7 @@ export function Picture(props: {
   film: Film;
   recipe: RecipeValues;
   filmOnly: boolean;
-  crop: number;
-  rawFrame?: RawFrame;
+  shot: Shot;
   previewZoom?: number;
   previewPan?: readonly [number, number];
   /** Disable transform easing during active touch pinch/drag for 1:1 responsiveness. */
@@ -406,7 +433,7 @@ export function Picture(props: {
   panelHidden?: boolean;
   compare?: { film: Film; recipe: RecipeValues; split: number };
 }) {
-  const previewSrc = () => props.rawFrame?.src ?? PHOTO;
+  const previewSrc = () => props.shot.photo;
   const metrics = () =>
     previewTransformMetrics(
       props.previewZoom ?? 1,
@@ -453,8 +480,7 @@ export function Picture(props: {
           film={props.film}
           recipe={props.recipe}
           filmOnly={props.filmOnly}
-          crop={props.crop}
-          rawFrame={props.rawFrame}
+          shot={props.shot}
         />
         <Show when={props.compare}>
           {(c) => (
@@ -462,8 +488,7 @@ export function Picture(props: {
               film={c().film}
               recipe={c().recipe}
               filmOnly={props.filmOnly}
-              crop={props.crop}
-              rawFrame={props.rawFrame}
+              shot={props.shot}
               style={{ 'clip-path': `inset(0 0 0 ${compareClipX(c().split)}px)` }}
             />
           )}
@@ -473,19 +498,14 @@ export function Picture(props: {
   );
 }
 
-export function useHistogram(getFrame?: () => RawFrame | undefined) {
+/** The input histogram of the whole frame the editor develops. */
+export function useHistogram(shot: () => Shot) {
   const [histogram, setHistogram] = createSignal<number[]>([]);
-  if (getFrame) {
-    createEffect(
-      () => getFrame(),
-      (frame) => {
-        void source(frame ? 1 : 0, frame).then((src) => setHistogram(src.histogram));
-      },
-    );
-  } else {
-    onSettled(() => {
-      void source().then((src) => setHistogram(src.histogram));
-    });
-  }
+  createEffect(
+    () => shot().photo,
+    (photo) => {
+      void source({ photo, zoom: 1, x: 0.5, y: 0.5 }).then((src) => setHistogram(src.histogram));
+    },
+  );
   return histogram;
 }

@@ -180,6 +180,8 @@ function RowCard(props: {
   atStart: boolean;
   atEnd: boolean;
   handlers: ReturnType<typeof useDialGesture>['handlers'];
+  /** No chevrons at the well's ends (a compact dial). */
+  plain?: boolean;
   children: JSX.Element;
 }) {
   const chevrons = (title: boolean) => (
@@ -235,7 +237,9 @@ function RowCard(props: {
         }}
       >
         {props.children}
-        <Show when={props.focused && props.name === undefined}>{chevrons(false)}</Show>
+        <Show when={props.focused && props.name === undefined && !props.plain}>
+          {chevrons(false)}
+        </Show>
       </div>
       {/* Focus is drawn last, over the recessed strip, so it is the same
           bright outline as everywhere else. */}
@@ -433,10 +437,24 @@ export function Dial(props: {
   changed: boolean;
   bare?: boolean;
   track?: string;
+  /** Without a name: a label every this many steps, counted from zero, and
+   * the value over the mark; the steps between are plain ticks (EXPOSURE's
+   * whole stops over its thirds). */
+  every?: number;
+  /** Compact: the named dial's scale without its title line, and the
+   * value beside it at the row's right end, in this many
+   * pixels of the width (CROP's ANGLE, after its icon). */
+  readout?: number;
   set: (value: number) => void;
   onFocus?: () => void;
 }) {
   const named = props.name !== undefined;
+  const compact = !named && props.readout !== undefined;
+  const every = named || compact ? undefined : props.every;
+  /* The scale's own width; a compact dial's value takes the rest. */
+  const tape = () => props.width - (compact ? (props.readout ?? 0) : 0);
+  /* A compact scale is the named one's, without its title line. */
+  const fine = named || compact;
   const count = () => Math.round((props.max - props.min) / props.step) + 1;
   /* Ticks every step, as far apart as the step count allows; a labeled major
      tick every few steps, counted from zero. */
@@ -448,15 +466,16 @@ export function Dial(props: {
       (_, i) => (props.format ?? signed)(props.min + i * props.step).length,
     ),
   );
-  const SPACING =
-    props.name === undefined
+  const SPACING = every
+    ? 18
+    : !fine
       ? Math.max(38, widest * 13 + 10)
       : count() <= 11
         ? 30
         : count() <= 21
           ? 20
           : 15;
-  const MAJOR = props.name === undefined ? 1 : SPACING >= 30 ? 2 : SPACING >= 20 ? 4 : 5;
+  const MAJOR = every ?? (!fine ? 1 : SPACING >= 30 ? 2 : SPACING >= 20 ? 4 : 5);
   const label = (v: number) => (props.format ?? signed)(v);
   const indexOf = (v: number) => (v - props.min) / props.step;
   const zero = () => indexOf(props.zero ?? 0);
@@ -479,7 +498,7 @@ export function Dial(props: {
   });
   const shown = dial.shown;
   const active = dial.active;
-  return (
+  const card = (
     <RowCard
       name={props.name}
       trailing={
@@ -490,14 +509,15 @@ export function Dial(props: {
           {label(props.value)}
         </span>
       }
-      width={props.width}
+      width={tape()}
       height={props.height}
       focused={props.focused || active()}
-      changed={props.changed}
+      changed={!compact && props.changed}
       bare={props.bare}
       atStart={props.value <= props.min}
       atEnd={props.value >= props.max}
       handlers={dial.handlers}
+      plain={compact}
     >
       {/* The scale: labels over the major ticks, the track's colors on the
           well's bottom edge, the mark at the center. */}
@@ -511,7 +531,7 @@ export function Dial(props: {
         <div
           class="absolute inset-y-0 left-0"
           style={{
-            transform: `translateX(${props.width / 2 - shown() * SPACING}px)`,
+            transform: `translateX(${tape() / 2 - shown() * SPACING}px)`,
             transition: active() ? 'none' : 'transform 160ms ease-out',
             'will-change': 'transform',
           }}
@@ -520,14 +540,17 @@ export function Dial(props: {
             {(i) => {
               const major = () => (i - Math.round(zero())) % MAJOR === 0;
               const near = () => (active() ? Math.max(0, 1 - Math.abs(i - shown()) / 2.5) : 0);
+              /* With `every`, the value over the mark takes the place of
+                 the labels beside it. */
+              const covered = () => every !== undefined && Math.abs(i - shown()) < 1.6;
               return (
                 <>
                   <Show when={major()}>
                     <span
-                      class={`absolute -translate-x-1/2 tabular-nums ${named ? `top-[5px] ${FINE}` : `top-[3px] font-medium ${NOTE}`}`}
+                      class={`absolute -translate-x-1/2 tabular-nums ${fine ? `top-[5px] ${FINE}` : `top-[3px] font-medium ${NOTE}`}`}
                       style={{
                         left: `${i * SPACING}px`,
-                        color: `rgb(255 255 255 / ${(named ? 0.5 : 0.55) + near() * 0.45})`,
+                        color: `rgb(255 255 255 / ${covered() ? 0 : (fine ? 0.5 : 0.55) + near() * 0.45})`,
                       }}
                     >
                       {label(props.min + i * props.step)}
@@ -537,22 +560,22 @@ export function Dial(props: {
                     class="fm-round absolute -translate-x-1/2 rounded-[1px]"
                     style={{
                       left: `${i * SPACING}px`,
-                      bottom: named ? '8px' : '6px',
-                      width: named ? (major() ? '2px' : '1px') : '3px',
-                      height: named ? `${major() ? 15 : 11}px` : `${major() ? 20 : 12}px`,
-                      background: `rgb(255 255 255 / ${(major() ? (named ? 0.85 : 0.75) : 0.45) + near() * 0.25})`,
+                      bottom: fine ? '8px' : '6px',
+                      width: fine ? (major() ? '2px' : '1px') : '3px',
+                      height: fine ? `${major() ? 15 : 11}px` : `${major() ? 20 : 12}px`,
+                      background: `rgb(255 255 255 / ${(major() ? (fine ? 0.85 : 0.75) : 0.45) + near() * 0.25})`,
                     }}
                   />
-                  <Show when={i < count() - 1 && SPACING >= 15}>
+                  <Show when={!every && i < count() - 1 && SPACING >= 15}>
                     <For each={[1, 2]}>
                       {(third) => (
                         <span
                           class="fm-round absolute -translate-x-1/2 rounded-[1px]"
                           style={{
                             left: `${(i + third / 3) * SPACING}px`,
-                            bottom: named ? '8px' : '6px',
-                            width: named ? '1px' : '2px',
-                            height: named ? '8px' : '7px',
+                            bottom: fine ? '8px' : '6px',
+                            width: fine ? '1px' : '2px',
+                            height: fine ? '8px' : '7px',
                             background: 'rgb(255 255 255 / 0.28)',
                           }}
                         />
@@ -569,23 +592,51 @@ export function Dial(props: {
         {(track) => (
           <div
             class="absolute inset-x-0 bottom-0"
-            style={{ height: named ? '3px' : '4px', background: track() }}
+            style={{ height: fine ? '3px' : '4px', background: track() }}
           />
         )}
       </Show>
-      {/* The mark: on a named dial a thin line over the ticks only, never across the labels. */}
+      {/* The mark: on a named or compact dial a thin line over the ticks
+          only, never across the labels. */}
       <span
         class="fm-round absolute -translate-x-1/2 rounded-[2px] transition-[height] duration-100"
         style={{
-          left: `${props.width / 2}px`,
-          bottom: named ? '5px' : '4px',
-          width: named ? '2px' : '4px',
-          height: named ? (active() ? '25px' : '21px') : active() ? '30px' : '24px',
+          left: `${tape() / 2}px`,
+          bottom: fine ? '5px' : '4px',
+          width: fine ? '2px' : '4px',
+          height: fine ? (active() ? '25px' : '21px') : active() ? '30px' : '24px',
           background: 'var(--m-mark)',
-          'box-shadow': named ? 'none' : '0 0 0 1px rgb(0 0 0 / 0.55)',
+          'box-shadow': fine ? 'none' : '0 0 0 1px rgb(0 0 0 / 0.55)',
         }}
       />
+      <Show when={every}>
+        <span
+          class={`absolute top-[3px] -translate-x-1/2 font-medium whitespace-nowrap tabular-nums ${NOTE}`}
+          style={{ left: `${tape() / 2}px`, color: '#fff' }}
+        >
+          {label(props.value)}
+        </span>
+      </Show>
     </RowCard>
+  );
+  if (!compact) return card;
+  /* The value beside the scale, as a slider shows it. */
+  return (
+    <div class="flex items-center" style={{ width: `${props.width}px` }}>
+      {card}
+      <span
+        class="flex shrink-0 items-center justify-end gap-[7px] pr-[10px] text-[22px] leading-none font-medium tabular-nums"
+        style={{
+          width: `${props.readout}px`,
+          color: props.focused || active() ? '#fff' : 'rgb(255 255 255 / 0.8)',
+        }}
+      >
+        <Show when={props.changed}>
+          <span class="size-[6px] rounded-full" style={{ background: EDITED }} />
+        </Show>
+        {label(props.value)}
+      </span>
+    </div>
   );
 }
 
@@ -610,6 +661,9 @@ export function Slider(props: {
   changed: boolean;
   /** The row this slider sits in draws the surface and the focus. */
   bare?: boolean;
+  /** A full detent every this many steps, counted from zero; the steps
+   * between are small ones (EXPOSURE's whole stops and thirds). */
+  every?: number;
   set: (value: number) => void;
   onFocus?: () => void;
 }) {
@@ -687,21 +741,31 @@ export function Slider(props: {
         <span
           class="absolute inset-x-0 -top-[3px] h-[5px] rounded-[3px]"
           style={{
-            background: 'rgb(0 0 0 / 0.6)',
-            'box-shadow': 'inset 0 1px 1px rgb(0 0 0 / 0.8), 0 1px 0 rgb(255 255 255 / 0.08)',
+            /* The look's track: flat dark gray in BLACK, sunken in EMBOSSED. */
+            background: 'var(--m-slider, #3a3a3a)',
+            'box-shadow': 'var(--m-slider-edge, none)',
           }}
         />
         <For each={Array.from({ length: count() }, (_, i) => i)}>
-          {(i) => (
-            <span
-              class="absolute top-[7px] w-[2px] -translate-x-1/2"
-              style={{
-                left: `${i * pitch()}px`,
-                height: i === Math.round(zero()) ? '8px' : '5px',
-                background: `rgb(255 255 255 / ${i === Math.round(zero()) ? 0.5 : 0.24})`,
-              }}
-            />
-          )}
+          {(i) => {
+            const stop = () =>
+              props.every !== undefined && (i - Math.round(zero())) % props.every === 0;
+            const mark = () => i === Math.round(zero()) || stop();
+            /* Steps closer than a detent can be drawn show only the full
+               ones (ANGLE's half degrees). */
+            return (
+              <Show when={mark() || pitch() >= 3}>
+                <span
+                  class="absolute top-[7px] w-[2px] -translate-x-1/2"
+                  style={{
+                    left: `${i * pitch()}px`,
+                    height: mark() ? '8px' : props.every ? '4px' : '5px',
+                    background: `rgb(255 255 255 / ${mark() ? 0.5 : 0.24})`,
+                  }}
+                />
+              </Show>
+            );
+          }}
         </For>
         <span
           class="absolute -top-[3px] h-[5px] rounded-[3px]"
@@ -717,7 +781,7 @@ export function Slider(props: {
           style={{
             left: `${shown() * pitch()}px`,
             background: lit() ? '#fff' : 'rgb(164 164 168)',
-            'box-shadow': '0 1px 3px rgb(0 0 0 / 0.7)',
+            'box-shadow': 'var(--m-thumb-shadow, none)',
             transition: `${motion()}, background 120ms`,
           }}
         />

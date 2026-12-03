@@ -5,7 +5,9 @@
 @source './';
 @source '../docs/design/';
 @source '../development/focal/';
+@source '../features/photos/';
 @import '@fontsource-variable/inter';
+@import '@fontsource-variable/roboto-condensed';
 
 @theme {
   --font-focal: 'Inter Variable', system-ui, sans-serif;

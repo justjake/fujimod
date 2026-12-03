@@ -1,10 +1,10 @@
 import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 
-import { Artwork, Monogram, Wordmark, stockArtwork } from '../../../design/artwork';
+import { Artwork, Monogram, stockArtwork } from '../../../design/artwork';
 import { Scroller, reveal } from '../../../design/column';
 import { Chevron, Choice, Dial, Slider, signed, type ChoiceItem } from '../../../design/controls';
-import { designLook } from '../../../design/looks';
+import { designLook, isMenuLook } from '../../../design/looks';
 import {
   CHOSEN,
   EDITED,
@@ -23,7 +23,9 @@ import {
 import { NumberPad } from '../../../design/numberpad';
 import { AnchoredFlyOut, FlyOut, PickerList, flyOutListHeight } from '../../../design/picker';
 import { Card, KeyHint } from '../../../design/screen';
-import modIcons from '../../../ui/assets/mod-icons.generated.svg?url';
+import { GUIDES, GuideArt } from './guides';
+import { CUSTOM_SLOTS, type CustomSlot } from '../types';
+import { RailIcon, RowIconView } from './icons';
 import '../../../design/design.css';
 
 import {
@@ -52,7 +54,6 @@ import {
   FILM_TOOLS,
   FILM_TOOL_NAMES,
   H,
-  ICON_WORDS,
   MIX,
   PICTURE_LEFT,
   RAIL,
@@ -68,6 +69,16 @@ import {
   activeRawFrame,
   baseFilm,
   cloneFilm,
+  ASPECTS,
+  CROP_GRID,
+  EXPOSURE_STEPS,
+  isCropItem,
+  isCustomSlot,
+  type SavedRecipe,
+  type CropItem,
+  type RawItem,
+  FRAME_GRID,
+  RAW_GRID,
   copyChoice,
   copySources,
   enterSection,
@@ -102,7 +113,6 @@ import {
   type RawFrame,
   type RecipeItem,
   type RecipeSetting,
-  type RowIcon,
   type SettingGroupId,
   type SliderSetting,
   type TopSection,
@@ -118,7 +128,7 @@ import {
   SHIFT_HEIGHT,
   ShiftGrid,
 } from './overlays';
-import { Picture, clampPreviewPan, previewTransformMetrics, useHistogram } from './picture';
+import { Picture, clampPreviewPan, previewTransformMetrics, shotOf, useHistogram } from './picture';
 
 /* ---- Constants ------------------------------------------------------------------- */
 
@@ -127,15 +137,17 @@ const ROW_H = 48;
 const ICON_COL = 44;
 const ROW_INSET = { top: 4, bottom: 4, right: 4 };
 
-/** The Fujimod look (or Playback Fuji/Focal themes) draws each row as one plate the full width
- * of the column, which takes the focus; Glass / High Contrast leave the focus to the control's card. */
-const isFlush = (override?: boolean) =>
-  override !== undefined ? override : designLook().look === 'fujimod';
+/** The plate themes (or a playback theme that asks for them) draw each row
+ * as one plate the full width of the column, which takes the focus; GLASS
+ * leaves the focus to the control's card. */
+const isFlush = (override?: boolean) => override ?? isMenuLook(designLook().look);
+const plates = () => isFlush();
 /** The column's edge lines at its right; full-width rows stop short of them, so a focus ring
  * is never cut where the column ends. */
 const COLUMN_EDGE = 2;
 /** A row's width: the whole column in flush mode, the column inside its margins otherwise. */
 const rowWidthFor = (flush: boolean) => (flush ? SCROLLER - COLUMN_EDGE : CONTENT);
+const rowWidth = () => rowWidthFor(plates());
 /** A strip or slider's width in its row, the same distance from the row's right edge as from
  * its top and bottom. */
 const controlWidthFor = (flush: boolean) => rowWidthFor(flush) - ICON_COL - ROW_INSET.right;
@@ -168,136 +180,7 @@ const RAIL_CAPSULE_STYLE: JSX.CSSProperties = {
   'box-shadow': 'var(--m-rail-capsule-edge)',
 };
 
-/* ---- Rail & row icons ------------------------------------------------------------ */
-
-function RailIcon(props: { id: RailId; color: string; size?: number }) {
-  const stroke = () => ({
-    fill: 'none',
-    stroke: props.color,
-    'stroke-width': 2.4,
-    'stroke-linecap': 'round' as const,
-    'stroke-linejoin': 'round' as const,
-  });
-  const s = props.size ?? 24;
-  return (
-    <svg width={s} height={s} viewBox="0 0 34 34">
-      <Show when={props.id === 'raw'}>
-        {/* RAW develop frame + lens aperture circle (avoids looking like Playback ▶) */}
-        <rect x="4" y="7" width="26" height="20" rx="2.5" {...stroke()} />
-        <circle cx="17" cy="17" r="5.2" {...stroke()} stroke-width="2.1" />
-        <circle cx="17" cy="17" r="1.6" fill={props.color} />
-        <path d="M9 11.5h2.5" {...stroke()} stroke-width="2" />
-      </Show>
-      <Show when={props.id === 'recipe'}>
-        <rect x="6" y="5" width="22" height="24" rx="3" {...stroke()} />
-        <path d="M11 12h12M11 17h12M11 22h7" {...stroke()} stroke-width="2.1" />
-      </Show>
-      <Show when={props.id === 'film'}>
-        <rect x="5" y="5" width="24" height="24" rx="2" {...stroke()} />
-        <path d="M5 10h24M5 24h24" {...stroke()} stroke-opacity="0.6" />
-        <path
-          d="M9 7.5h2M15 7.5h2M21 7.5h2M9 26.5h2M15 26.5h2M21 26.5h2"
-          {...stroke()}
-          stroke-width="2"
-        />
-      </Show>
-      <Show when={props.id === 'curve'}>
-        <rect x="5" y="5" width="24" height="24" rx="3" {...stroke()} stroke-opacity="0.5" />
-        <path d="M7 27C14 26 13 9 27 7" {...stroke()} />
-      </Show>
-      <Show when={props.id === 'chroma'}>
-        <circle cx="17" cy="17" r="10.5" {...stroke()} />
-        <path d="M17 6.5a10.5 10.5 0 0 1 0 21z" fill={props.color} />
-      </Show>
-      <Show when={props.id === 'mix'}>
-        <circle cx="12.5" cy="13.5" r="6" {...stroke()} />
-        <circle cx="21.5" cy="13.5" r="6" {...stroke()} />
-        <circle cx="17" cy="21.5" r="6" {...stroke()} />
-      </Show>
-      <Show when={props.id === 'luma'}>
-        <path d="M7 24v-4M12 24v-9M17 24v-13M22 24v-7M27 24v-3" {...stroke()} />
-        <path d="M5 28h24" {...stroke()} stroke-opacity="0.5" />
-      </Show>
-      <Show when={props.id === 'light'}>
-        <circle cx="17" cy="17" r="6" {...stroke()} />
-        <path
-          d="M17 4v4M17 26v4M4 17h4M26 17h4M7.8 7.8l2.8 2.8M23.4 23.4l2.8 2.8M26.2 7.8l-2.8 2.8M10.6 23.4l-2.8 2.8"
-          {...stroke()}
-          stroke-width="2"
-        />
-      </Show>
-      <Show when={props.id === 'color'}>
-        <path d="M17 5c5.5 7 9 11 9 15a9 9 0 0 1-18 0c0-4 3.5-8 9-15z" {...stroke()} />
-      </Show>
-      <Show when={props.id === 'detail'}>
-        {/* Sharpness / detail diamond prism with center point (avoids warning triangle ⚠) */}
-        <path d="M17 5 28 17 17 29 6 17z" {...stroke()} />
-        <path d="M17 11.5 22.5 17 17 22.5 11.5 17z" {...stroke()} stroke-width="1.9" />
-      </Show>
-      <Show when={props.id === 'effects'}>
-        <path d="M17 4l2.8 8.2L28 15l-8.2 2.8L17 26l-2.8-8.2L6 15l8.2-2.8z" {...stroke()} />
-      </Show>
-    </svg>
-  );
-}
-
-const MOD_ICON_SYMBOLS: Record<string, string> = {
-  d_range_priority: 'mod-d-range-priority',
-  clarity: 'mod-clarity',
-  color_chrome: 'mod-color-chrome-effect',
-  color_chrome_blue: 'mod-color-chrome-blue',
-  film_grain: 'mod-film-grain-effect-item',
-  halation: 'mod-halation-item',
-  light_leaks: 'mod-light-leaks-item',
-  borders: 'mod-borders-item',
-  date_stamp: 'mod-date-stamp-item',
-};
-
-function RowIconView(props: { icon: RowIcon; color: string }) {
-  const i = () => props.icon;
-  const word = (key: string | number, badge?: string) => (
-    <Wordmark word={ICON_WORDS[key] ?? String(key)} badge={badge} color={props.color} />
-  );
-  return (
-    <Show
-      when={'stock' in i() ? (i() as { stock: number }).stock : undefined}
-      fallback={
-        'word' in i() ? (
-          <Wordmark
-            word={(i() as { word: string }).word}
-            badge={(i() as { badge?: string }).badge}
-            color={props.color}
-          />
-        ) : (
-          (() => {
-            const slug = (i() as { mod: string }).mod;
-            const sym = MOD_ICON_SYMBOLS[slug];
-            return sym ? (
-              <svg
-                class="h-[26px] w-[39px] shrink-0"
-                style={{ color: props.color }}
-                aria-hidden="true"
-              >
-                <use href={`${modIcons}#${sym}`} />
-              </svg>
-            ) : (
-              word(slug)
-            );
-          })()
-        )
-      }
-    >
-      {(stock) => (
-        <Artwork
-          src={stockArtwork(stock())}
-          class="-mx-[8px] h-[34px] w-[54px]"
-          color={props.color}
-          fallback={word(stock())}
-        />
-      )}
-    </Show>
-  );
-}
+/* ---- Row icons ------------------------------------------------------------------- */
 
 function VariantsRowIcon(props: { color: string }) {
   return (
@@ -326,6 +209,8 @@ function SectionHeading(props: {
   onToggle: () => void;
   /** Beside the arrow: a status. */
   accessory?: JSX.Element;
+  /** A line above, between this closed section and the closed one before it. */
+  divided?: boolean;
 }) {
   /* The whole heading is the control: a tap anywhere on it, or OK while it holds the focus,
      opens or closes its section, so the whole heading takes the highlight. An open section's
@@ -336,7 +221,7 @@ function SectionHeading(props: {
       type="button"
       aria-expanded={props.collapsed ? 'false' : 'true'}
       data-focused={props.focused ? '' : undefined}
-      class="flex h-[26px] items-center text-left"
+      class="relative flex h-[26px] items-center text-left"
       style={{
         width: BLEED_WIDTH,
         'margin-inline': BLEED,
@@ -346,6 +231,14 @@ function SectionHeading(props: {
       }}
       onClick={() => props.onToggle()}
     >
+      {/* Midway between the two headings: each section pads 4px. Two pixels tall,
+          for the themes whose divider is a groove of two lines. */}
+      <Show when={props.divided}>
+        <span
+          class="pointer-events-none absolute inset-x-0 top-[-5px] h-[2px]"
+          style={{ 'box-shadow': 'var(--m-divider)' }}
+        />
+      </Show>
       <span class="flex shrink-0 items-center justify-center" style={{ width: `${ICON_COL}px` }}>
         <RailIcon id={props.icon} color={`rgb(255 255 255 / ${ink() - 0.08})`} size={17} />
       </span>
@@ -916,6 +809,7 @@ function SettingRow(props: {
                 step={1}
                 zero={Math.max(0, slider().steps.indexOf(0))}
                 format={(i) => fmtStep(slider().steps[i])}
+                every={slider().labelEvery}
                 width={width()}
                 height={controlHeight}
                 focused={focused()}
@@ -933,6 +827,7 @@ function SettingRow(props: {
               step={1}
               zero={Math.max(0, slider().steps.indexOf(0))}
               format={(i) => fmtStep(slider().steps[i])}
+              every={slider().labelEvery}
               width={width()}
               height={controlHeight}
               focused={focused()}
@@ -970,6 +865,56 @@ function SettingRow(props: {
   );
 }
 
+/** EXPOSURE, in thirds of a stop from none, as a brightness. */
+const exposureFilter = (recipe: Record<string, number>) => {
+  const at = recipe.exposure;
+  if (at === undefined) return undefined;
+  const thirds = at - EXPOSURE_STEPS.indexOf(0);
+  return thirds ? `brightness(${2 ** ((thirds / 3) * 0.6)})` : undefined;
+};
+
+/** CROP's rows act on the shot's crop, which its editor keeps. */
+export interface CropControls {
+  /** The shape, as an index of ASPECTS. */
+  aspect: number;
+  /** Straightening, in degrees. */
+  angle: number;
+  /** Anything is cropped, turned or straightened. */
+  cropped: boolean;
+  setAspect: (index: number) => void;
+  setAngle: (degrees: number) => void;
+  turn: (by: 1 | -1) => void;
+  mirror: () => void;
+  /** POSITION or SIZE: the crop's rectangle over the whole frame, the pad
+   * moving it or, with `size`, resizing it. */
+  edit: (size: boolean) => void;
+  reset: () => void;
+  /** The framing guideline, as an index of GUIDES. */
+  guide: number;
+  setGuide: (index: number) => void;
+}
+
+/** CUSTOM SETTINGS' rows act for a shot opened from playback through its
+ * editor, which asks before anything changes. */
+export interface CustomControls {
+  /** Each custom setting saved on the camera, by its slot. */
+  saved: readonly SavedRecipe[];
+  /** Asks, then applies the slot's film and recipe to the frame. */
+  apply: (slot: CustomSlot) => void;
+  /** SAVE TO C…: chooses a slot, asks, then saves the frame's settings in it. */
+  saveTo: () => void;
+  /** COPY FROM FRAME…: chooses a frame and copies its film and recipe. */
+  copyFrame: () => void;
+  /** COPY FROM the frame copied last. */
+  copyLast: () => void;
+}
+
+export const ANGLE_MAX = 45;
+export const ANGLE_STEP = 0.5;
+/** ANGLE's value beside its scale: room for "−44.5°". */
+const ANGLE_READOUT = 76;
+export const angleName = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}°`;
+
 /* ---- Main Unified Editor --------------------------------------------------------- */
 
 export function UnifiedEditor(props: {
@@ -990,8 +935,22 @@ export function UnifiedEditor(props: {
   onCreateBatch?: (frames: RawFrame[], label: string) => void;
   onSelectVersion?: (index: number) => void;
   onNewVersion?: () => void;
+  /** PLAY when the editor was opened from playback: back to it. */
+  leave?: () => void;
+  /** OK on the opened frame's row: its edit's actions. */
+  openFrame?: () => void;
+  /** CROP's rows, for a shot opened from playback. */
+  crop?: CropControls;
+  /** REVERT TO AS SHOT on the opened frame: back to the shot as taken. */
+  revert?: () => void;
+  /** Drawn over the picture, under its caption. */
+  over?: JSX.Element;
+  /** CUSTOM SETTINGS' rows, for a shot opened from playback. */
+  custom?: CustomControls;
 }) {
   const s = () => props.s;
+  /** The custom setting saved in a slot. */
+  const customOf = (slot: CustomSlot) => props.custom?.saved.find((r) => r.slot === slot);
   const update = (next: UnifiedState) => props.set(next);
   const flush = () => isFlush(props.flushRows);
   const stepped = () => props.stepped ?? designLook().stepped;
@@ -1003,7 +962,7 @@ export function UnifiedEditor(props: {
   const currentRaw = () => (s().mode === 'raw' ? activeRawFrame(s()) : undefined);
   const showRawStrip = () =>
     s().mode === 'raw' && rawList().length > 1 && !s().picker && !s().wbShift.open;
-  const histogram = useHistogram(() => currentRaw());
+  const histogram = useHistogram(() => shotOf(s()));
 
   let scroller: HTMLDivElement | undefined;
   const sectionRefs: Partial<Record<RailId, HTMLElement>> = {};
@@ -1056,6 +1015,26 @@ export function UnifiedEditor(props: {
       collapsed: { ...s().collapsed, [sec]: !s().collapsed[sec] },
     });
   };
+  /** The sections shown, in order. */
+  const sections = (): TopSection[] => [
+    ...(s().mode === 'raw' ? (['raw'] as const) : []),
+    ...(s().mode === 'raw' && s().frame ? (['crop'] as const) : []),
+    'recipe',
+    'film',
+    ...SETTING_GROUPS,
+  ];
+  /** An open section's rows end with space before the next heading. */
+  const OPEN_GAP = 16;
+  const sectionEnd = (sec: TopSection) => ({
+    'padding-bottom': s().collapsed[sec] ? undefined : `${OPEN_GAP}px`,
+    transition: 'padding-bottom 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+  });
+  /** A heading right after a closed section: a line between the two headings. */
+  const divided = (sec: TopSection) => {
+    const list = sections();
+    const before = list[list.indexOf(sec) - 1];
+    return before !== undefined && s().collapsed[before];
+  };
 
   /* While a list is open the screen shows the choice under its cursor, applied: the
      curve of the film a tool would copy, the recipe a slot would open, a setting's
@@ -1069,6 +1048,15 @@ export function UnifiedEditor(props: {
       const chosen = stateSavedRecipes(s())[p.at];
       const entry = chosen && s().films.find((f) => f.id === chosen.filmId);
       if (chosen && entry) return { film: entry.film, recipe: chosen.recipe };
+    }
+    /* A frame's custom setting row shows that setting on the picture, at the
+       frame's own EXPOSURE. */
+    const f = s().focus;
+    if (!p && f.kind === 'recipe' && isCustomSlot(f.item)) {
+      const chosen = customOf(f.item);
+      const entry = chosen && s().films.find((e) => e.id === chosen.filmId);
+      if (chosen && entry)
+        return { film: entry.film, recipe: { ...chosen.recipe, exposure: s().recipe.exposure } };
     }
     return { film: s().film, recipe: s().recipe };
   };
@@ -1129,7 +1117,8 @@ export function UnifiedEditor(props: {
   };
 
   const RAIL_SECTION_NAMES: Record<RailId, string> = {
-    raw: 'RAW CONVERSION',
+    raw: s().frame ? 'THIS FRAME' : 'RAW CONVERSION',
+    crop: 'CROP',
     recipe: 'CUSTOM SETTINGS',
     film: 'FILM SIMULATION',
     curve: 'TONE CURVE',
@@ -1160,6 +1149,8 @@ export function UnifiedEditor(props: {
         return focusedSetting()?.name;
       case 'recipe':
         return 'CUSTOM SETTINGS';
+      case 'raw':
+        return f.item === 'guide' ? 'FRAMING GUIDELINE' : undefined;
       case 'film-tiles':
       case 'film-action':
         return 'FILM SIMULATION';
@@ -1201,7 +1192,10 @@ export function UnifiedEditor(props: {
         return settingValueName(setting, shown().recipe);
       }
       case 'recipe':
-        return s().recipeName;
+        if (isCustomSlot(f.item)) return customOf(f.item)?.name;
+        return s().frame ? undefined : s().recipeName;
+      case 'raw':
+        return f.item === 'guide' && props.crop ? GUIDES[props.crop.guide].name : undefined;
       case 'film-tiles':
       case 'film-action':
         return activeFilm().name;
@@ -1223,7 +1217,7 @@ export function UnifiedEditor(props: {
   };
   const hudEdited = () => {
     const f = s().focus;
-    if (f.kind === 'recipe') return dirtyRecipe();
+    if (f.kind === 'recipe') return !s().frame && dirtyRecipe();
     return (f.kind === 'film-tiles' || f.kind === 'film-action') && dirtyFilm();
   };
 
@@ -1236,24 +1230,31 @@ export function UnifiedEditor(props: {
       case 'header':
         return s().collapsed[f.section] ? 'EXPAND' : 'COLLAPSE';
       case 'raw':
-        return typeof f.item === 'number'
-          ? 'LIST'
-          : f.item === 'version'
-            ? 'NEW VARIANT'
-            : f.item === 'reflect'
-              ? 'REFLECT'
-              : f.item === 'create'
-                ? 'CREATE'
-                : f.item === 'newVersion'
-                  ? 'NEW VARIANT'
-                  : f.item === 'createAll'
-                    ? 'APPLY ALL'
-                    : f.item === 'createPicked'
-                      ? 'APPLY PICKED'
-                      : undefined;
+        if (typeof f.item === 'number') return 'LIST';
+        return {
+          version: 'NEW VARIANT',
+          newVersion: 'NEW VARIANT',
+          createAll: 'APPLY ALL',
+          createPicked: 'APPLY PICKED',
+          strip: undefined,
+          reflect: s().frame ? 'REVERT' : 'REFLECT',
+          create: s().frame ? 'SAVE' : 'CREATE',
+          aspect: undefined,
+          angle: undefined,
+          rotl: 'ROTATE',
+          rotr: 'ROTATE',
+          flip: 'MIRROR',
+          position: 'EDIT',
+          size: 'EDIT',
+          uncrop: props.crop?.cropped ? 'RESET' : undefined,
+          guide: undefined,
+        }[f.item];
       case 'film-tiles':
         return s().collapsed.film ? 'FILM TOOLS' : 'CLOSE TOOLS';
       case 'recipe':
+        if (isCustomSlot(f.item)) return customOf(f.item) ? 'APPLY' : undefined;
+        if (f.item === 'saveto' || f.item === 'copyframe') return 'LIST';
+        if (f.item === 'copylast') return 'COPY';
         return {
           name: s().recipeProtected ? undefined : 'RENAME',
           author: 'EDIT',
@@ -1302,19 +1303,234 @@ export function UnifiedEditor(props: {
     const f = s().focus;
     return f.kind === 'rail' && f.id === id;
   };
-  const isRawFocused = (
-    item:
-      | 'version'
-      | 'strip'
-      | 'reflect'
-      | 'create'
-      | 'createAll'
-      | 'createPicked'
-      | 'newVersion'
-      | number,
-  ) => {
+  const isRawFocused = (item: RawItem) => {
     const f = s().focus;
     return f.kind === 'raw' && f.item === item;
+  };
+  const focusRaw = (item: RawItem) => update({ ...s(), focus: { kind: 'raw', item } });
+  /** One of CROP's rows. */
+  const cropCell = (item: CropItem, crop: CropControls) => {
+    const focused = () => isRawFocused(item);
+    const rowStyle = () => ({ ...CELL(focused()), 'grid-column': 'span 6' });
+    switch (item) {
+      case 'aspect':
+        return (
+          <div
+            class="flex items-center"
+            data-anchor="crop-aspect"
+            data-focused={focused() ? '' : undefined}
+            style={{ ...rowStyle(), height: `${ROW_H}px`, 'padding-right': `${ROW_INSET.right}px` }}
+            onClick={() => focusRaw('aspect')}
+          >
+            <div
+              class="flex shrink-0 items-center justify-center self-stretch"
+              style={{ width: `${ICON_COL}px` }}
+            >
+              <RowIconView
+                icon={{ mod: 'aspect_ratio' }}
+                color={focused() ? '#fff' : 'rgb(255 255 255 / 0.7)'}
+              />
+            </div>
+            <Choice
+              items={ASPECTS.map((a) => a.name)}
+              value={crop.aspect}
+              width={controlWidth()}
+              height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
+              focused={focused()}
+              changed={false}
+              bare
+              pick={(i) => {
+                focusRaw('aspect');
+                crop.setAspect(i);
+              }}
+              onFocus={() => focusRaw('aspect')}
+            />
+          </div>
+        );
+      case 'guide':
+        return (
+          <div
+            class="flex items-center"
+            data-anchor="crop-guide"
+            data-focused={focused() ? '' : undefined}
+            style={{ ...rowStyle(), height: `${ROW_H}px`, 'padding-right': `${ROW_INSET.right}px` }}
+            onClick={() => focusRaw('guide')}
+          >
+            <div
+              class="flex shrink-0 items-center justify-center self-stretch"
+              style={{ width: `${ICON_COL}px` }}
+            >
+              <RowIconView
+                icon={{ mod: 'framing_guideline' }}
+                color={focused() ? '#fff' : 'rgb(255 255 255 / 0.7)'}
+              />
+            </div>
+            <Choice
+              items={GUIDES.map((g) => ({
+                name: g.name,
+                art: (ink: () => string) => <GuideArt id={g.id} ink={ink()} />,
+              }))}
+              value={crop.guide}
+              width={controlWidth()}
+              height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
+              focused={focused()}
+              changed={false}
+              bare
+              pick={(i) => {
+                focusRaw('guide');
+                crop.setGuide(i);
+              }}
+              onFocus={() => focusRaw('guide')}
+            />
+          </div>
+        );
+      case 'angle':
+        return (
+          <div
+            class="flex items-center"
+            data-anchor="crop-angle"
+            data-focused={focused() ? '' : undefined}
+            style={{ ...rowStyle(), height: `${ROW_H}px`, 'padding-right': `${ROW_INSET.right}px` }}
+            onClick={() => focusRaw('angle')}
+          >
+            <div
+              class="flex shrink-0 items-center justify-center self-stretch"
+              style={{ width: `${ICON_COL}px` }}
+            >
+              <RailIcon
+                id="angle"
+                color={focused() ? '#fff' : 'rgb(255 255 255 / 0.7)'}
+                size={26}
+              />
+            </div>
+            <Dial
+              value={crop.angle}
+              min={-ANGLE_MAX}
+              max={ANGLE_MAX}
+              step={ANGLE_STEP}
+              format={angleName}
+              readout={ANGLE_READOUT}
+              width={controlWidth()}
+              height={ROW_H - ROW_INSET.top - ROW_INSET.bottom}
+              focused={focused()}
+              changed={crop.angle !== 0}
+              bare
+              set={crop.setAngle}
+              onFocus={() => focusRaw('angle')}
+            />
+          </div>
+        );
+      case 'rotl':
+      case 'flip':
+      case 'rotr': {
+        const name = { rotl: 'ROTATE LEFT', flip: 'MIRROR', rotr: 'ROTATE RIGHT' }[item];
+        return (
+          <button
+            type="button"
+            aria-label={name}
+            data-anchor={`crop-${item}`}
+            data-focused={focused() ? '' : undefined}
+            class="flex h-[46px] items-center justify-center"
+            style={{ ...CELL(focused()), 'grid-column': 'span 2' }}
+            onClick={() => {
+              focusRaw(item);
+              if (item === 'flip') crop.mirror();
+              else crop.turn(item === 'rotl' ? -1 : 1);
+            }}
+          >
+            <RailIcon id={item} color="rgb(255 255 255 / 0.9)" size={26} />
+          </button>
+        );
+      }
+      case 'position':
+      case 'size':
+        return (
+          <MenuTile
+            value={item === 'position' ? 'POSITION' : 'SIZE'}
+            opens
+            focused={focused()}
+            anchor={`crop-${item}`}
+            run={() => {
+              focusRaw(item);
+              crop.edit(item === 'size');
+            }}
+          />
+        );
+      case 'uncrop':
+        return (
+          <MenuTile
+            value="RESET CROP"
+            idle={!crop.cropped}
+            focused={focused()}
+            anchor="crop-reset"
+            run={() => {
+              focusRaw('uncrop');
+              crop.reset();
+            }}
+          />
+        );
+    }
+  };
+  /** One of RAW CONVERSION's rows, or THIS FRAME's. THIS FRAME's actions
+   * take a whole row. */
+  const rawCell = (item: RawItem) => {
+    if (isCropItem(item)) return props.crop ? cropCell(item, props.crop) : null;
+    if (typeof item === 'number') {
+      const o = RAW_OPTIONS[item];
+      return (
+        <MenuTile
+          label={o.short}
+          value={o.values[s().raw[item] ?? 0]}
+          edited={(s().raw[item] ?? 0) !== RAW_DEFAULT[item]}
+          focused={isRawFocused(item)}
+          anchor={`raw-${item}`}
+          opens
+          run={() =>
+            update({
+              ...s(),
+              focus: { kind: 'raw', item },
+              picker: { kind: 'raw-option', index: item, at: s().raw[item] ?? 0 },
+            })
+          }
+        />
+      );
+    }
+    if (item === 'reflect')
+      return (
+        <MenuTile
+          value={s().frame ? 'REVERT TO AS SHOT' : 'REFLECT COND.'}
+          wide={!!s().frame}
+          focused={isRawFocused('reflect')}
+          anchor="raw-reflect"
+          run={() => {
+            if (props.revert) {
+              update({ ...s(), focus: { kind: 'raw', item: 'reflect' } });
+              props.revert();
+            } else
+              update(
+                requestReflectShootingCond({ ...s(), focus: { kind: 'raw', item: 'reflect' } }),
+              );
+          }}
+        />
+      );
+    if (item === 'create')
+      return (
+        <MenuTile
+          value={s().frame?.save ?? (s().created === s().crop ? 'CREATED' : 'CREATE JPEG')}
+          focused={isRawFocused('create')}
+          anchor="raw-create"
+          wide={!!s().frame}
+          accent={s().created === s().crop && !isRawFocused('create')}
+          run={() =>
+            update({
+              ...s(),
+              created: s().crop,
+              focus: { kind: 'raw', item: 'create' },
+            })
+          }
+        />
+      );
+    return null;
   };
   const isRecipeFocused = (item: RecipeItem) => {
     const f = s().focus;
@@ -1482,21 +1698,23 @@ export function UnifiedEditor(props: {
           transition: `transform ${SHEET.ms}ms ${SHEET.curve}`,
         }}
       >
-        {/* Live developed picture */}
-        <Picture
-          film={shown().film}
-          recipe={shown().recipe}
-          filmOnly={s().filmOnly}
-          crop={s().mode === 'raw' ? s().crop : 0}
-          rawFrame={currentRaw()}
-          previewZoom={props.previewZoom}
-          previewPan={props.previewPan}
-          interacting={previewInteracting()}
-          paneFit={paneFit()}
-          paneShiftUp={bottomStripActive()}
-          panelHidden={props.panelHidden}
-          compare={compareTarget()}
-        />
+        {/* Live developed picture; a shot's EXPOSURE brightens or darkens it
+            all, as its versions are drawn. */}
+        <div class="absolute inset-0" style={{ filter: exposureFilter(shown().recipe) }}>
+          <Picture
+            film={shown().film}
+            recipe={shown().recipe}
+            filmOnly={s().filmOnly}
+            shot={shotOf(s())}
+            previewZoom={props.previewZoom}
+            previewPan={props.previewPan}
+            interacting={previewInteracting()}
+            paneFit={paneFit()}
+            paneShiftUp={bottomStripActive()}
+            panelHidden={props.panelHidden}
+            compare={compareTarget()}
+          />
+        </div>
 
         {/* Interactive touch/mouse zoom, pan & A|B split surface over the photo preview */}
         <Show when={previewGestureEnabled()}>
@@ -1745,7 +1963,7 @@ export function UnifiedEditor(props: {
         </Show>
 
         {/* RAW frame strip over right picture (bottom in embedded mode, top in standalone) */}
-        <Show when={showRawStrip()}>
+        <Show when={showRawStrip() && !s().frame}>
           <RawStrip s={s()} update={update} position={props.embedded ? 'bottom' : 'top'} />
         </Show>
 
@@ -1868,10 +2086,16 @@ export function UnifiedEditor(props: {
           >
             {/* 1. [if mode === 'raw'] RAW CONVERSION (flush Focal Group in Fujimod, spaced single-stroke tiles in High Contrast / Glass) */}
             <Show when={s().mode === 'raw'}>
-              <section ref={(el) => (sectionRefs.raw = el)} class="pt-[5px] pb-[6px]">
+              <section
+                ref={(el) => (sectionRefs.raw = el)}
+                class="pt-[5px] pb-[6px]"
+                style={sectionEnd('raw')}
+              >
                 <SectionHeading
                   icon="raw"
-                  title={s().versioned ? 'RAW VARIANTS' : 'RAW CONVERSION'}
+                  title={
+                    s().frame ? 'THIS FRAME' : s().versioned ? 'RAW VARIANTS' : 'RAW CONVERSION'
+                  }
                   collapsed={s().collapsed.raw}
                   focused={isHeadingFocused('raw')}
                   onToggle={() => toggleSection('raw')}
@@ -1893,7 +2117,7 @@ export function UnifiedEditor(props: {
                     class="flex flex-col"
                     style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}
                   >
-                    <Show when={s().versioned && s().versions?.length}>
+                    <Show when={!s().frame && s().versioned && s().versions?.length}>
                       <div
                         data-focused={isRawFocused('version') ? '' : undefined}
                         class="relative flex items-center"
@@ -1929,7 +2153,7 @@ export function UnifiedEditor(props: {
                         />
                       </div>
                     </Show>
-                    <Show when={!s().versioned || rawList().length > 1}>
+                    <Show when={!s().frame && (!s().versioned || rawList().length > 1)}>
                       <div
                         class="flex h-[46px] items-center gap-[8px] px-[10px]"
                         data-focused={isRawFocused('strip') ? '' : undefined}
@@ -1951,105 +2175,115 @@ export function UnifiedEditor(props: {
                         </span>
                       </div>
                     </Show>
+                    <Show when={s().frame}>
+                      {(frame) => (
+                        <div
+                          class="flex h-[46px] items-center gap-[8px] px-[10px]"
+                          data-anchor="raw-frame"
+                          data-focused={isRawFocused('strip') ? '' : undefined}
+                          style={CELL(isRawFocused('strip'))}
+                          onPointerDown={() =>
+                            update({ ...s(), focus: { kind: 'raw', item: 'strip' } })
+                          }
+                          onClick={() => props.openFrame?.()}
+                        >
+                          <div class="flex min-w-0 grow flex-col gap-[2px]">
+                            <span class="truncate text-[18px] leading-none font-semibold text-white">
+                              {frame().name}
+                            </span>
+                            <span class="truncate text-[13px] leading-none text-white/60 tabular-nums">
+                              {frame().info}
+                            </span>
+                          </div>
+                          <Chevron dir="right" size={12} color="rgb(255 255 255 / 0.5)" />
+                        </div>
+                      )}
+                    </Show>
                     {/* The conversion's settings and actions, as a grid of menu rows: the arrows
                       move among them and OK opens a row's list. */}
                     <div class="grid grid-cols-2" style={{ gap: 'var(--m-group-gap)' }}>
-                      <For each={RAW_OPTIONS}>
-                        {(o, k) => (
-                          <MenuTile
-                            label={o.short}
-                            value={o.values[s().raw[k()] ?? 0]}
-                            edited={(s().raw[k()] ?? 0) !== RAW_DEFAULT[k()]}
-                            focused={isRawFocused(k())}
-                            anchor={`raw-${k()}`}
-                            opens
-                            run={() =>
-                              update({
-                                ...s(),
-                                focus: { kind: 'raw', item: k() },
-                                picker: { kind: 'raw-option', index: k(), at: s().raw[k()] ?? 0 },
-                              })
-                            }
-                          />
-                        )}
+                      <For each={s().frame ? FRAME_GRID.slice(1).flat() : [0, 1, 2, 3, 4, 5]}>
+                        {(item) => rawCell(item)}
                       </For>
-                      <MenuTile
-                        value="REFLECT COND."
-                        focused={isRawFocused('reflect')}
-                        run={() =>
-                          update(
-                            requestReflectShootingCond({
-                              ...s(),
-                              focus: { kind: 'raw', item: 'reflect' },
-                            }),
-                          )
-                        }
-                      />
-                      <Show
-                        when={s().versioned}
-                        fallback={
+                      <Show when={!s().frame}>
+                        <MenuTile
+                          value="REFLECT COND."
+                          focused={isRawFocused('reflect')}
+                          run={() =>
+                            update(
+                              requestReflectShootingCond({
+                                ...s(),
+                                focus: { kind: 'raw', item: 'reflect' },
+                              }),
+                            )
+                          }
+                        />
+                        <Show
+                          when={s().versioned}
+                          fallback={
+                            <MenuTile
+                              value={s().created === s().crop ? 'CREATED' : 'CREATE JPEG'}
+                              focused={isRawFocused('create')}
+                              accent={s().created === s().crop && !isRawFocused('create')}
+                              run={() => {
+                                update({
+                                  ...s(),
+                                  created: s().crop,
+                                  focus: { kind: 'raw', item: 'create' },
+                                });
+                                props.onCreateJpeg?.(activeRawFrame(s()));
+                              }}
+                            />
+                          }
+                        >
                           <MenuTile
-                            value={s().created === s().crop ? 'CREATED' : 'CREATE JPEG'}
-                            focused={isRawFocused('create')}
-                            accent={s().created === s().crop && !isRawFocused('create')}
+                            value="NEW VARIANT"
+                            focused={isRawFocused('newVersion')}
+                            run={() => props.onNewVersion?.()}
+                          />
+                        </Show>
+                        <Show when={rawList().length > 1 && showPickedBatch()}>
+                          <MenuTile
+                            value={`${s().versioned ? 'APPLY ' : ''}PICKED (${pickedRaws().length})`}
+                            focused={isRawFocused('createPicked')}
                             run={() => {
+                              const frames = pickedRaws();
                               update({
                                 ...s(),
                                 created: s().crop,
-                                focus: { kind: 'raw', item: 'create' },
+                                createdAll: true,
+                                focus: { kind: 'raw', item: 'createPicked' },
                               });
-                              props.onCreateJpeg?.(activeRawFrame(s()));
+                              props.onCreateBatch?.(frames, 'PICKED');
                             }}
                           />
-                        }
-                      >
-                        <MenuTile
-                          value="NEW VARIANT"
-                          focused={isRawFocused('newVersion')}
-                          run={() => props.onNewVersion?.()}
-                        />
-                      </Show>
-                      <Show when={rawList().length > 1 && showPickedBatch()}>
-                        <MenuTile
-                          value={`${s().versioned ? 'APPLY ' : ''}PICKED (${pickedRaws().length})`}
-                          focused={isRawFocused('createPicked')}
-                          run={() => {
-                            const frames = pickedRaws();
-                            update({
-                              ...s(),
-                              created: s().crop,
-                              createdAll: true,
-                              focus: { kind: 'raw', item: 'createPicked' },
-                            });
-                            props.onCreateBatch?.(frames, 'PICKED');
-                          }}
-                        />
-                      </Show>
-                      <Show when={rawList().length > 1}>
-                        <MenuTile
-                          wide={!showPickedBatch()}
-                          value={
-                            s().createdAll
-                              ? s().versioned
-                                ? `APPLIED ALL ${rawList().length}`
-                                : `CREATED ALL ${rawList().length}`
-                              : s().versioned
-                                ? `APPLY ALL (${rawList().length})`
-                                : `CREATE ALL (${rawList().length})`
-                          }
-                          focused={isRawFocused('createAll')}
-                          accent={Boolean(s().createdAll) && !isRawFocused('createAll')}
-                          run={() => {
-                            const frames = rawList();
-                            update({
-                              ...s(),
-                              created: s().crop,
-                              createdAll: true,
-                              focus: { kind: 'raw', item: 'createAll' },
-                            });
-                            props.onCreateBatch?.(frames, 'ALL');
-                          }}
-                        />
+                        </Show>
+                        <Show when={rawList().length > 1}>
+                          <MenuTile
+                            wide={!showPickedBatch()}
+                            value={
+                              s().createdAll
+                                ? s().versioned
+                                  ? `APPLIED ALL ${rawList().length}`
+                                  : `CREATED ALL ${rawList().length}`
+                                : s().versioned
+                                  ? `APPLY ALL (${rawList().length})`
+                                  : `CREATE ALL (${rawList().length})`
+                            }
+                            focused={isRawFocused('createAll')}
+                            accent={Boolean(s().createdAll) && !isRawFocused('createAll')}
+                            run={() => {
+                              const frames = rawList();
+                              update({
+                                ...s(),
+                                created: s().crop,
+                                createdAll: true,
+                                focus: { kind: 'raw', item: 'createAll' },
+                              });
+                              props.onCreateBatch?.(frames, 'ALL');
+                            }}
+                          />
+                        </Show>
                       </Show>
                     </div>
                   </div>
@@ -2057,12 +2291,57 @@ export function UnifiedEditor(props: {
               </section>
             </Show>
 
+            {/* 1b. [a shot opened from playback] CROP */}
+            <Show when={s().mode === 'raw' && s().frame}>
+              <section
+                ref={(el) => (sectionRefs.crop = el)}
+                class="pt-[4px] pb-[4px]"
+                style={sectionEnd('crop')}
+              >
+                <SectionHeading
+                  icon="crop"
+                  title="CROP"
+                  collapsed={s().collapsed.crop}
+                  divided={divided('crop')}
+                  focused={isHeadingFocused('crop')}
+                  onToggle={() => toggleSection('crop')}
+                />
+                <Reveal open={!s().collapsed.crop}>
+                  <div
+                    class="grid grid-cols-6"
+                    style={{ ...GROUP_CARD_STYLE, gap: 'var(--m-group-gap)' }}
+                  >
+                    {/* Six columns: a row's cells share them evenly. */}
+                    <For each={CROP_GRID.flat()}>
+                      {(item) =>
+                        item === 'position' || item === 'size' || item === 'uncrop' ? (
+                          <div
+                            class="grid"
+                            style={{ 'grid-column': item === 'uncrop' ? 'span 6' : 'span 3' }}
+                          >
+                            {rawCell(item)}
+                          </div>
+                        ) : (
+                          rawCell(item)
+                        )
+                      }
+                    </For>
+                  </div>
+                </Reveal>
+              </section>
+            </Show>
+
             {/* 2. CUSTOM SETTINGS: one heading until opened; then the file's menu rows */}
-            <section ref={(el) => (sectionRefs.recipe = el)} class="pt-[4px] pb-[4px]">
+            <section
+              ref={(el) => (sectionRefs.recipe = el)}
+              class="pt-[4px] pb-[4px]"
+              style={sectionEnd('recipe')}
+            >
               <SectionHeading
                 icon="recipe"
                 title="CUSTOM SETTINGS"
                 collapsed={s().collapsed.recipe}
+                divided={divided('recipe')}
                 focused={isHeadingFocused('recipe')}
                 onToggle={() => toggleSection('recipe')}
                 accessory={
@@ -2077,102 +2356,171 @@ export function UnifiedEditor(props: {
                 }
               />
               <Reveal open={!s().collapsed.recipe}>
-                <MenuGrid>
-                  <MenuTile
-                    wide
-                    label="NAME"
-                    typed
-                    value={
-                      <>
-                        <SlotBadge slot={s().slot} />
-                        {s().recipeName}
-                      </>
-                    }
-                    edited={dirtyRecipe()}
-                    idle={s().recipeProtected}
-                    focused={isRecipeFocused('name')}
-                    opens={!s().recipeProtected}
-                    run={() => runRecipe('name')}
-                  />
-                  <MenuTile
-                    label="AUTHOR"
-                    typed
-                    value={s().recipeAuthor || '—'}
-                    focused={isRecipeFocused('author')}
-                    opens
-                    run={() => runRecipe('author')}
-                  />
-                  <MenuTile
-                    label="AUTO UPDATE"
-                    value={AUTO_UPDATE[s().recipeAutoUpdate ? 1 : 0]}
-                    focused={isRecipeFocused('auto')}
-                    anchor="recipe-auto"
-                    opens
-                    run={() => runRecipe('auto')}
-                  />
-                  <MenuTile
-                    label="MOVE TO"
-                    value={s().slot || 'LIBRARY'}
-                    focused={isRecipeFocused('move')}
-                    anchor="recipe-move"
-                    opens
-                    run={() => runRecipe('move')}
-                  />
-                  <MenuTile
-                    label="PROTECT"
-                    value={PROTECT[s().recipeProtected ? 1 : 0]}
-                    focused={isRecipeFocused('protect')}
-                    anchor="recipe-protect"
-                    opens
-                    run={() => runRecipe('protect')}
-                  />
-                  <MenuTile
-                    wide
-                    value="SETTING CONTROL"
-                    focused={isRecipeFocused('control')}
-                    opens
-                    run={() => runRecipe('control')}
-                  />
-                  <MenuTile
-                    value="SAVE"
-                    idle={!dirtyRecipe() || s().recipeProtected}
-                    focused={isRecipeFocused('save')}
-                    run={() => runRecipe('save')}
-                  />
-                  <MenuTile
-                    value="SAVE AS NEW"
-                    focused={isRecipeFocused('saveas')}
-                    run={() => runRecipe('saveas')}
-                  />
-                  <MenuTile
-                    value="RESET"
-                    idle={!dirtyRecipe()}
-                    focused={isRecipeFocused('reset')}
-                    run={() => runRecipe('reset')}
-                  />
-                  <MenuTile
-                    value="OPEN"
-                    focused={isRecipeFocused('open')}
-                    anchor="open-recipe"
-                    opens
-                    run={() => runRecipe('open')}
-                  />
-                  <MenuTile
-                    wide
-                    value="SHOW QR CODE"
-                    focused={isRecipeFocused('share')}
-                    run={() => runRecipe('share')}
-                  />
-                </MenuGrid>
+                <Show when={props.custom}>
+                  {(custom) => (
+                    <MenuGrid>
+                      <For each={CUSTOM_SLOTS}>
+                        {(slot) => (
+                          <MenuTile
+                            wide
+                            value={
+                              <>
+                                <SlotBadge slot={slot} />
+                                {customOf(slot)?.name ?? ''}
+                              </>
+                            }
+                            idle={!customOf(slot)}
+                            focused={isRecipeFocused(slot)}
+                            anchor={`custom-${slot}`}
+                            run={() => {
+                              update({ ...s(), focus: { kind: 'recipe', item: slot } });
+                              if (customOf(slot)) custom().apply(slot);
+                            }}
+                          />
+                        )}
+                      </For>
+                      <MenuTile
+                        wide
+                        value="SAVE TO C…"
+                        focused={isRecipeFocused('saveto')}
+                        anchor="custom-saveto"
+                        opens
+                        run={() => {
+                          update({ ...s(), focus: { kind: 'recipe', item: 'saveto' } });
+                          custom().saveTo();
+                        }}
+                      />
+                      <MenuTile
+                        wide
+                        value="COPY FROM FRAME…"
+                        focused={isRecipeFocused('copyframe')}
+                        anchor="custom-copyframe"
+                        opens
+                        run={() => {
+                          update({ ...s(), focus: { kind: 'recipe', item: 'copyframe' } });
+                          custom().copyFrame();
+                        }}
+                      />
+                      <Show when={s().frame?.copied}>
+                        {(copied) => (
+                          <MenuTile
+                            wide
+                            value={`COPY FROM ${copied()}`}
+                            focused={isRecipeFocused('copylast')}
+                            anchor="custom-copylast"
+                            run={() => {
+                              update({ ...s(), focus: { kind: 'recipe', item: 'copylast' } });
+                              custom().copyLast();
+                            }}
+                          />
+                        )}
+                      </Show>
+                    </MenuGrid>
+                  )}
+                </Show>
+                <Show when={!props.custom}>
+                  <MenuGrid>
+                    <MenuTile
+                      wide
+                      label="NAME"
+                      typed
+                      value={
+                        <>
+                          <SlotBadge slot={s().slot} />
+                          {s().recipeName}
+                        </>
+                      }
+                      edited={dirtyRecipe()}
+                      idle={s().recipeProtected}
+                      focused={isRecipeFocused('name')}
+                      opens={!s().recipeProtected}
+                      run={() => runRecipe('name')}
+                    />
+                    <MenuTile
+                      label="AUTHOR"
+                      typed
+                      value={s().recipeAuthor || '—'}
+                      focused={isRecipeFocused('author')}
+                      opens
+                      run={() => runRecipe('author')}
+                    />
+                    <MenuTile
+                      label="AUTO UPDATE"
+                      value={AUTO_UPDATE[s().recipeAutoUpdate ? 1 : 0]}
+                      focused={isRecipeFocused('auto')}
+                      anchor="recipe-auto"
+                      opens
+                      run={() => runRecipe('auto')}
+                    />
+                    <MenuTile
+                      label="MOVE TO"
+                      value={s().slot || 'LIBRARY'}
+                      focused={isRecipeFocused('move')}
+                      anchor="recipe-move"
+                      opens
+                      run={() => runRecipe('move')}
+                    />
+                    <MenuTile
+                      label="PROTECT"
+                      value={PROTECT[s().recipeProtected ? 1 : 0]}
+                      focused={isRecipeFocused('protect')}
+                      anchor="recipe-protect"
+                      opens
+                      run={() => runRecipe('protect')}
+                    />
+                    <MenuTile
+                      wide
+                      value="SETTING CONTROL"
+                      focused={isRecipeFocused('control')}
+                      opens
+                      run={() => runRecipe('control')}
+                    />
+                    <MenuTile
+                      value="SAVE"
+                      idle={!dirtyRecipe() || s().recipeProtected}
+                      focused={isRecipeFocused('save')}
+                      run={() => runRecipe('save')}
+                    />
+                    <MenuTile
+                      value="SAVE AS NEW"
+                      focused={isRecipeFocused('saveas')}
+                      run={() => runRecipe('saveas')}
+                    />
+                    <MenuTile
+                      value="RESET"
+                      idle={!dirtyRecipe()}
+                      focused={isRecipeFocused('reset')}
+                      run={() => runRecipe('reset')}
+                    />
+                    <MenuTile
+                      value="OPEN"
+                      focused={isRecipeFocused('open')}
+                      anchor="open-recipe"
+                      opens
+                      run={() => runRecipe('open')}
+                    />
+                    <MenuTile
+                      wide
+                      value="SHOW QR CODE"
+                      focused={isRecipeFocused('share')}
+                      run={() => runRecipe('share')}
+                    />
+                  </MenuGrid>
+                </Show>
               </Reveal>
             </section>
 
             {/* 3. FILM SIMULATION: its strip always; opened, tools first then file actions */}
-            <section ref={(el) => (sectionRefs.film = el)} class="pt-[4px] pb-[4px]">
+            <section
+              ref={(el) => (sectionRefs.film = el)}
+              class="pt-[4px] pb-[4px]"
+              style={sectionEnd('film')}
+            >
               <SectionHeading
                 icon="film"
                 title="FILM SIMULATION"
                 collapsed={s().collapsed.film}
+                divided={divided('film')}
                 focused={isHeadingFocused('film')}
                 onToggle={() => toggleSection('film')}
                 accessory={
@@ -2396,8 +2744,7 @@ export function UnifiedEditor(props: {
 
                     <Scope
                       film={shown().film}
-                      crop={s().mode === 'raw' ? s().crop : 0}
-                      rawFrame={currentRaw()}
+                      shot={shotOf(s())}
                       chosen={s().primary}
                       choose={(primary) =>
                         update({ ...s(), primary, focus: { kind: 'film-mix', row: 0 } })
@@ -2659,18 +3006,19 @@ export function UnifiedEditor(props: {
                 <section
                   ref={(el) => (sectionRefs[group] = el)}
                   class="pt-[4px] pb-[4px] transition-opacity duration-150"
-                  style={{ opacity: s().filmOnly ? 0.42 : 1 }}
+                  style={{ opacity: s().filmOnly ? 0.42 : 1, ...sectionEnd(group) }}
                 >
                   <SectionHeading
                     icon={group}
                     title={SETTING_GROUP_TITLES[group]}
                     collapsed={s().collapsed[group]}
+                    divided={divided(group)}
                     focused={isHeadingFocused(group)}
                     onToggle={() => toggleSection(group)}
                   />
                   <Reveal open={!s().collapsed[group]}>
                     <div style={GROUP_CARD_STYLE}>
-                      <For each={rowsByIcon(group)}>
+                      <For each={rowsByIcon(group, !!s().frame)}>
                         {(rows) => (
                           <For each={rows}>
                             {(setting, i) => (
@@ -2695,6 +3043,8 @@ export function UnifiedEditor(props: {
             <div class="h-[180px]" />
           </Scroller>
         </div>
+
+        {props.over}
 
         {/* The caption over the picture: the focused row's name, and its value where the row
           shows artwork instead of words */}
@@ -2957,9 +3307,9 @@ export function UnifiedEditor(props: {
                 />
                 <KeyHint
                   glyph="▶"
-                  label={s().mode === 'raw' ? 'LIVE' : 'RAW'}
+                  label={s().frame ? 'PLAYBACK' : s().mode === 'raw' ? 'LIVE' : 'RAW'}
                   accent={s().mode === 'raw'}
-                  tap={() => update(press(s(), 'play'))}
+                  tap={() => (props.leave ? props.leave() : update(press(s(), 'play')))}
                 />
               </div>
             </Show>

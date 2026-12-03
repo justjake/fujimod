@@ -35,7 +35,7 @@ import {
   type RgbChannel,
   type UnifiedState,
 } from './model';
-import { DECODE, source, type Source } from './picture';
+import { DECODE, source, type Shot, type Source } from './picture';
 
 /* ---- Film icon & expand icon ----------------------------------------------------- */
 
@@ -256,11 +256,11 @@ export function CurveGraph(props: CurveProps) {
   const handlePoints = () => {
     const i = props.focus;
     if (i < 0) return [];
-    const k = knots();
-    const m = slopesOf(k, tilt())[i];
+    const staticKnots = knots();
+    const staticSlope = slopesOf(staticKnots, tilt())[i];
     const left = i > 0 ? US[i] - (US[i] - US[i - 1]) / 3 : undefined;
     const right = i < 9 ? US[i] + (US[i + 1] - US[i]) / 3 : undefined;
-    const at = (u: number) => ({ u, v: k[i] + m * (u - US[i]) });
+    const at = (u: number) => ({ u, v: staticKnots[i] + staticSlope * (u - US[i]) });
     return [left, right].filter((u): u is number => u !== undefined).map(at);
   };
 
@@ -554,8 +554,7 @@ const HUE_MARKS = Array.from({ length: 12 }, (_, i) => {
 
 export function Scope(props: {
   film: Film;
-  crop: number;
-  rawFrame?: RawFrame;
+  shot: Shot;
   chosen: number;
   choose: (p: number) => void;
   set: (film: Film) => void;
@@ -564,9 +563,9 @@ export function Scope(props: {
   let box: HTMLDivElement | undefined;
   const [src, setSrc] = createSignal<Source>();
   createEffect(
-    () => [props.crop, props.rawFrame] as const,
-    ([crop, rawFrame]) => {
-      void source(crop, rawFrame).then(setSrc);
+    () => JSON.stringify(props.shot),
+    (key) => {
+      void source(JSON.parse(key) as Shot).then(setSrc);
     },
   );
   createEffect(
@@ -891,9 +890,9 @@ export function NumbersSheet(props: { s: UnifiedState; update: (s: UnifiedState)
                       onPointerDown={(e) => {
                         if (fixed()) return;
                         const y0 = e.clientY;
-                        const v0 = values()[cell()];
-                        const at = cell();
-                        props.update({ ...props.s, numbers: { ...n(), cell: at } });
+                        const initialValue = values()[cell()];
+                        const initialCell = cell();
+                        props.update({ ...props.s, numbers: { ...n(), cell: initialCell } });
                         e.currentTarget.setPointerCapture(e.pointerId);
                         const el = e.currentTarget;
                         const move = (ev: PointerEvent) =>
@@ -902,8 +901,8 @@ export function NumbersSheet(props: { s: UnifiedState; update: (s: UnifiedState)
                             film: putMatrixCell(
                               props.s.film,
                               n().tool,
-                              at,
-                              v0 + (y0 - ev.clientY) / 300,
+                              initialCell,
+                              initialValue + (y0 - ev.clientY) / 300,
                             ),
                           });
                         const up = () => {

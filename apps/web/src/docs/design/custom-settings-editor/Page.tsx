@@ -14,6 +14,7 @@ import { UnifiedEditor } from '../../../features/playback/editor/unified-editor'
 
 const ALL_OPEN = {
   raw: false,
+  crop: false,
   recipe: false,
   film: false,
   light: false,
