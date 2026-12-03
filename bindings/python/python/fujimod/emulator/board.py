@@ -260,6 +260,8 @@ class Board:
         engine: str | None = None,
         cpu_backend: Literal["unicorn", "dynarmic"] | None = None,
         execution_policy: ExecutionPolicy | None = None,
+        unicorn_workers: bool | None = None,
+        poll_loops: bool | None = None,
         manifest: str | PathLike[str] | None = None,
         application_plan: str | PathLike[str] | None = None,
         discovery: bool = False,
@@ -284,6 +286,9 @@ class Board:
         ``cpu_backend`` overrides the selected Cortex-A7 or Cortex-R5F engine.
         ``execution_policy`` selects ``exact`` or ``interactive`` when constructing
         an XP5 board. If omitted, the XP5 board starts with the exact policy.
+        ``unicorn_workers`` and ``poll_loops`` select per-board XP5 execution
+        options, defaulting to False and True respectively. They never read
+        process environment settings.
         ``nand`` and
         ``settings`` supply optional persistent storage inputs. No file path
         is inferred from the selected configuration.
@@ -320,6 +325,12 @@ class Board:
         "en"}``. The profile is built from the update file and the firmware's
         catalog settings layout; absence boots the flash as installed.
         """
+        for name, value in (
+            ("unicorn_workers", unicorn_workers),
+            ("poll_loops", poll_loops),
+        ):
+            if value is not None and type(value) is not bool:
+                raise TypeError(f"{name} must be bool or None")
         configuration_id = cls._identifier(configuration_id, "configuration_id")
         if isinstance(overlays, (str, bytes)) or not isinstance(overlays, Sequence):
             raise TypeError("overlays must be a sequence of catalog overlay IDs")
@@ -419,6 +430,8 @@ class Board:
             engine=engine,
             cpu_backend=cpu_backend,
             execution_policy=execution_policy,
+            unicorn_workers=unicorn_workers,
+            poll_loops=poll_loops,
             manifest=manifest,
             application_plan=application_plan,
             discovery=discovery,

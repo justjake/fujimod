@@ -288,10 +288,14 @@ def test_board_from_inputs_validates_configuration_and_paths_first() -> None:
 
 @pytest.mark.parametrize("cpu_backend", [None, "unicorn", "dynarmic"])
 @pytest.mark.parametrize("execution_policy", [None, "interactive"])
+@pytest.mark.parametrize(
+    "execution_options", [(None, None), (False, False), (True, True)]
+)
 def test_board_from_inputs_forwards_catalog_boot_options(
     monkeypatch: pytest.MonkeyPatch,
     cpu_backend: Literal["unicorn", "dynarmic"] | None,
     execution_policy: ExecutionPolicy | None,
+    execution_options: tuple[bool | None, bool | None],
 ) -> None:
     calls: list[dict[str, object]] = []
 
@@ -316,6 +320,8 @@ def test_board_from_inputs_forwards_catalog_boot_options(
         flash_seeds=((0x4000, "seed.dat"),),
         cpu_backend=cpu_backend,
         execution_policy=execution_policy,
+        unicorn_workers=execution_options[0],
+        poll_loops=execution_options[1],
     )
     assert calls == [
         {
@@ -341,6 +347,8 @@ def test_board_from_inputs_forwards_catalog_boot_options(
             "engine": None,
             "cpu_backend": cpu_backend,
             "execution_policy": execution_policy,
+            "unicorn_workers": execution_options[0],
+            "poll_loops": execution_options[1],
             "manifest": None,
             "application_plan": None,
             "discovery": False,
@@ -357,6 +365,29 @@ def test_native_from_inputs_rejects_unknown_policy_before_opening() -> None:
             configuration_id="xt5-431",
             update="missing-update.dat",
             execution_policy="fast",
+        )
+
+
+@pytest.mark.parametrize("value", [0, 1, "false"])
+def test_board_execution_options_require_actual_booleans(value: object) -> None:
+    with pytest.raises(TypeError, match="unicorn_workers must be bool or None"):
+        Board.from_inputs(
+            configuration_id="xt5-431-rec",
+            update="missing.dat",
+            unicorn_workers=cast(bool, value),
+        )
+    with pytest.raises(TypeError, match="poll_loops must be bool or None"):
+        Board.from_inputs(
+            configuration_id="xt5-431-rec",
+            update="missing.dat",
+            poll_loops=cast(bool, value),
+        )
+
+
+def test_native_execution_options_refuse_an_unsupported_architecture() -> None:
+    with pytest.raises(native.NativeError, match="execution options require an XP5"):
+        native.Board.from_inputs(
+            configuration_id="x70-110-rec", update="missing.dat", poll_loops=False
         )
 
 

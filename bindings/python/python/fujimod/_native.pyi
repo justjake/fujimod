@@ -84,6 +84,8 @@ class emulator:
             engine: str | None = None,
             cpu_backend: str | None = None,
             execution_policy: str | None = None,
+            unicorn_workers: bool | None = None,
+            poll_loops: bool | None = None,
             manifest: str | PathLike[str] | None = None,
             application_plan: str | PathLike[str] | None = None,
             discovery: bool = False,

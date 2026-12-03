@@ -649,8 +649,7 @@ pub struct Board {
     /// M-profile loop windows (`loops`) do not run for it.
     block_execution: Cell<bool>,
     /// Host run control: poll loops of M-profile processors in block
-    /// execution are fast-forwarded. `FUJIMOD_POLL_LOOPS=0` starts a board
-    /// with it off.
+    /// execution are fast-forwarded. The caller selects this per board.
     poll_loops: Cell<bool>,
     /// Per core: its board store hook is installed only while it has work,
     /// and the installed hook.
@@ -1206,7 +1205,7 @@ impl Board {
             block_hooks: vec![vec![]; n],
             store_hooks: vec![None; n],
             block_execution: Cell::new(false),
-            poll_loops: Cell::new(std::env::var_os("FUJIMOD_POLL_LOOPS").is_none_or(|v| v != "0")),
+            poll_loops: Cell::new(true),
             store_hooks_on_demand: vec![None; n],
             store_hook_installs: Cell::new(0),
             mmio: vec![],
@@ -3039,8 +3038,36 @@ impl Board {
     /// Allow or forbid the fast-forward of poll loops (`mprofile_blocks::Poll`,
     /// `poll_loops`).
     /// Both ways give the same guest results; this exists to compare them.
-    pub fn set_poll_loops(&self, on: bool) {
+    pub fn set_poll_loops(&self, on: bool) -> Result<(), String> {
+        for (index, cpu) in self.cpus.iter().enumerate() {
+            if let Err(error) = cpu.set_poll_loops(on) {
+                let mut rollback_errors = Vec::new();
+                for changed in &self.cpus[..=index] {
+                    if let Err(rollback) = changed.set_poll_loops(self.poll_loops.get()) {
+                        rollback_errors.push(rollback);
+                    }
+                }
+                if rollback_errors.is_empty() {
+                    return Err(error);
+                }
+                let error = format!(
+                    "polling option update failed: {error}; rollback failed: {}",
+                    rollback_errors.join("; ")
+                );
+                // Restore already holds State and poisons it on any failure.
+                // A direct caller must likewise never run a partially configured board.
+                if let Ok(mut state) = self.state.try_borrow_mut() {
+                    state.error = Some(error.clone());
+                }
+                return Err(error);
+            }
+        }
         self.poll_loops.set(on);
+        Ok(())
+    }
+    /// The current caller-selected polling acceleration choice.
+    pub fn poll_loops(&self) -> bool {
+        self.poll_loops.get()
     }
     /// Choose, before a processor runs, between the per-instruction observer
     /// and block execution (`mprofile_blocks`), and set the engine up for the

@@ -418,6 +418,7 @@ impl RunHost {
             output: Some(run_directory.clone()),
             mode,
             execution_policy: policy,
+            execution_options: Default::default(),
             quantum: quantum_override.or_else(|| interactive_quantum(policy)),
             camera_settings,
             flash_seeds: flash_image.into_iter().map(|path| (0, path)).collect(),

@@ -1463,6 +1463,7 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
         cards: options.named_cards(),
         discovery: options.run.discovery,
         execution_policy: ExecutionPolicy::Exact,
+        execution_options: None,
         sd_card_transfer_ticks: None,
         card_layout: None,
         card_initialization_fault: None,

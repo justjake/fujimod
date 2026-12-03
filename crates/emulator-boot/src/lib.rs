@@ -1056,6 +1056,8 @@ pub struct Request {
     pub cards: BTreeMap<u8, media::CardInsert>,
     pub discovery: bool,
     pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
+    /// Explicit XP5 worker/polling options; absent selects fixed library defaults.
+    pub execution_options: Option<factory::ExecutionOptions>,
     /// Guest ticks the modeled SD card host charges for each data transfer.
     /// Absence keeps the run's catalog value.
     pub sd_card_transfer_ticks: Option<u64>,
@@ -1085,6 +1087,9 @@ pub fn open_request(
     request: Request,
 ) -> Result<Camera, String> {
     let path = startup_path(&resolved)?;
+    if request.execution_options.is_some() && path != StartupPath::Xp5 {
+        return Err("execution options require an XP5 run configuration".into());
+    }
     if request.clock_seconds_2000.is_some() && path != StartupPath::Exr2 {
         return Err(format!(
             "the camera clock of {} is not modeled yet",
@@ -1158,6 +1163,7 @@ pub fn open_request(
             output: None,
             mode: discovery_mode(request.discovery),
             execution_policy: request.execution_policy,
+            execution_options: request.execution_options.unwrap_or_default(),
             quantum: None,
             camera_settings: request.camera_settings,
             flash_seeds: Vec::new(),
