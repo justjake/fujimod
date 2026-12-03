@@ -131,7 +131,10 @@ impl Cpu for Core {
         let sctlr = e.scalar(Register::Arm64System(arm::SystemRegister::from_encoding(
             0xc080,
         )))?;
-        let model = arm64::cortex_a53::State::new(config, sctlr)?;
+        let mpidr = e.scalar(Register::Arm64System(arm::SystemRegister::from_encoding(
+            arm64::cortex_a53::MPIDR_EL1,
+        )))?;
+        let model = arm64::cortex_a53::State::with_affinity(config, sctlr, mpidr)?;
         e.write_model_sctlr(model.sctlr())?;
         e.cpu.invalidate_code(None)?;
         *e.aarch64_model.borrow_mut() = Some(model);
