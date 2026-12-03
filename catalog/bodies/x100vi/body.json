@@ -181,7 +181,9 @@
         "part_id": "power-controller",
         "controller_id": "spi0",
         "connection_id": "power-controller-bus",
-        "select_connection_id": "power-controller-select"
+        "select_connection_id": "power-controller-select",
+        "programming_mode_connection_id": "power-controller-programming-mode",
+        "programming_flash_bytes": 65536
       },
       {
         "part_id": "serial-calibration",
@@ -288,6 +290,31 @@
           "active_level": true
         }
       ]
+    },
+    {
+      "id": "power-controller-programming-mode",
+      "kind": "power-control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 1,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "x100vi-131"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "x100vi-131",
+            "address": 21767036,
+            "space": "code"
+          }
+        ]
+      }
     },
     {
       "id": "serial-calibration-bus",
