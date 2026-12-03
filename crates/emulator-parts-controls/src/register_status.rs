@@ -30,6 +30,10 @@ pub struct RegisterStatus {
     pub registers: WordMap,
     pub frame: Vec<u8>,
     transitions: Vec<Transition>,
+    /// Frame bytes the host holds: the attached part's measured state (an eye
+    /// at the finder) stays until the host changes it.
+    #[serde(default)]
+    held: Vec<Option<u8>>,
 }
 impl RegisterStatus {
     pub fn new(options: Options, _: Wiring) -> std::result::Result<Self, String> {
@@ -54,6 +58,7 @@ impl RegisterStatus {
                 .map(|r| (r.into(), 0))
                 .collect(),
             frame: options.status.to_vec(),
+            held: vec![None; options.status.len()],
             transitions: options.transitions,
         })
     }
@@ -85,24 +90,38 @@ impl RegisterStatus {
             .map(|r| r.frame);
         if let Some(frame) = reply {
             self.frame = frame.to_vec();
+            // A firmware write acknowledges the part; it cannot change what the
+            // part measures, so a held byte keeps the host's value.
+            for (byte, held) in self.frame.iter_mut().zip(&self.held) {
+                if let Some(value) = held {
+                    *byte = *value;
+                }
+            }
         }
-        Ok(reply)
+        Ok(reply.map(|_| [self.frame[0], self.frame[1]]))
     }
     /// Byte `index` of the external status frame.
     pub fn status_value(&self, index: u8) -> Result<u8> {
-        self.frame.get(usize::from(index)).copied().ok_or_else(|| {
-            Unsupported("Register/status frame has two bytes".into())
-        })
+        self.frame
+            .get(usize::from(index))
+            .copied()
+            .ok_or_else(|| Unsupported("Register/status frame has two bytes".into()))
     }
-    /// Replace byte `index` of the external status frame: the attached
-    /// part's measured state, supplied by the host like any other wire
-    /// input. Firmware writes still change it only through a declared
-    /// completed-write transition.
+    /// Hold byte `index` of the external status frame at `value`: the
+    /// attached part's measured state, supplied by the host like any other
+    /// wire input. It stays until the host changes it; a declared
+    /// completed-write transition replaces only the bytes the host does not hold.
     pub fn status_input(&mut self, index: u8, value: u8) -> Result<()> {
-        let byte = self.frame.get_mut(usize::from(index)).ok_or_else(|| {
-            Unsupported("Register/status frame has two bytes".into())
-        })?;
+        let index = usize::from(index);
+        let byte = self
+            .frame
+            .get_mut(index)
+            .ok_or_else(|| Unsupported("Register/status frame has two bytes".into()))?;
         *byte = value;
+        if self.held.len() < self.frame.len() {
+            self.held.resize(self.frame.len(), None);
+        }
+        self.held[index] = Some(value);
         Ok(())
     }
 }
@@ -205,7 +224,7 @@ mod tests {
         }
     }
     #[test]
-    fn host_status_input_replaces_one_frame_byte_until_a_declared_transition() {
+    fn host_status_input_holds_its_frame_byte_across_declared_transitions() {
         let mut part = endpoint();
         part.status_input(1, 1).unwrap();
         assert_eq!(part.status_value(1).unwrap(), 1);
@@ -218,8 +237,21 @@ mod tests {
         assert!(part.status_input(2, 1).is_err());
         assert!(part.status_value(2).is_err());
         assert_eq!(part.frame, [0, 0]);
-        // A declared transition is a firmware-programmed reply and replaces it.
+        // A declared transition replaces only the bytes the host does not
+        // hold: a firmware acknowledgement cannot take the eye away.
         part.status_input(1, 1).unwrap();
+        assert_eq!(part.complete_write(&[2, 0x40]).unwrap(), Some([0, 1]));
+        assert_eq!(part.frame, [0, 1]);
+        part.status_input(1, 0).unwrap();
+        assert_eq!(part.complete_write(&[2, 0x20]).unwrap(), Some([0, 0]));
+        assert_eq!(part.frame, [0, 0]);
+    }
+
+    #[test]
+    fn without_host_input_a_declared_transition_replaces_the_frame() {
+        let mut part = endpoint();
+        assert_eq!(part.complete_write(&[2, 0x20]).unwrap(), Some([0, 1]));
+        assert_eq!(part.frame, [0, 1]);
         assert_eq!(part.complete_write(&[2, 0x40]).unwrap(), Some([0, 0]));
         assert_eq!(part.frame, [0, 0]);
     }
