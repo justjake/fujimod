@@ -1438,7 +1438,8 @@ export class PlaybackEngine {
       }
 
       const maxNo = this.photos.reduce((m, x) => Math.max(m, x.no), 360);
-      let editGroup: PhotoGroup | null = siblings[0]?.group?.kind === 'edit' ? siblings[0].group : null;
+      let editGroup: PhotoGroup | null =
+        siblings[0]?.group?.kind === 'edit' ? siblings[0].group : null;
       if (!editGroup && siblings.length >= 1) {
         editGroup = {
           kind: 'edit',
@@ -1652,7 +1653,9 @@ export class PlaybackEngine {
         this.refresh();
         if (!opts.silent) {
           this.st.photo = existingVer;
-          this.toast(`UPDATED ${active.label} · ${targetGroup.short} (${targetGroup.frames.length})`);
+          this.toast(
+            `UPDATED ${active.label} · ${targetGroup.short} (${targetGroup.frames.length})`,
+          );
         }
         this.render('');
         return existingVer;

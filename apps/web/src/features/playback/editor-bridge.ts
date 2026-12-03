@@ -251,9 +251,7 @@ export function uniqueLookLabel(
 ): string {
   const base = filmLookTag(filmId, films);
   const used = new Set(
-    versions
-      .filter((_, idx) => idx > 0 && idx !== excludeIndex)
-      .map((v) => v.label.toUpperCase()),
+    versions.filter((_, idx) => idx > 0 && idx !== excludeIndex).map((v) => v.label.toUpperCase()),
   );
   if (!used.has(base)) return base;
   let n = 2;
@@ -331,9 +329,7 @@ export function buildEditorStateFromPlayback(
   const preset = presetForPhoto(activePhoto);
   const savedRecipes = buildSavedRecipesFromSlots(liveSlots, overrides);
   const slotMatch =
-    current.slot ||
-    CUSTOM_SLOTS.find((s) => liveSlots[s] === activePhoto.recipe) ||
-    activePhoto.c;
+    current.slot || CUSTOM_SLOTS.find((s) => liveSlots[s] === activePhoto.recipe) || activePhoto.c;
 
   return createInitialState({
     mode: 'raw',
@@ -425,9 +421,7 @@ export function syncVersionAfterEdit(prev: UnifiedState, next: UnifiedState): Un
   }
 
   const rawFrames = next.rawFrames
-    ? next.rawFrames.map((f, i) =>
-        i === next.crop - 1 ? { ...f, versions, activeVersion } : f,
-      )
+    ? next.rawFrames.map((f, i) => (i === next.crop - 1 ? { ...f, versions, activeVersion } : f))
     : undefined;
 
   return {
@@ -482,9 +476,7 @@ export function forkNewVersion(s: UnifiedState): UnifiedState {
   const versions = [...s.versions, created];
   const activeVersion = versions.length - 1;
   const rawFrames = s.rawFrames
-    ? s.rawFrames.map((f, i) =>
-        i === s.crop - 1 ? { ...f, versions, activeVersion } : f,
-      )
+    ? s.rawFrames.map((f, i) => (i === s.crop - 1 ? { ...f, versions, activeVersion } : f))
     : undefined;
   return {
     ...s,
@@ -662,7 +654,10 @@ export function activePromptOptions(
 }
 export function requestEditorExit(s: UnifiedState, aux: EditorAuxState): EditorDispatchResult {
   if (isEditorUnsaved(s)) {
-    return { state: s, aux: { ...aux, panelHidden: false, exitPrompt: { focus: 0, kind: 'exit' } } };
+    return {
+      state: s,
+      aux: { ...aux, panelHidden: false, exitPrompt: { focus: 0, kind: 'exit' } },
+    };
   }
   return { state: s, aux: { ...DEFAULT_EDITOR_AUX }, exit: true };
 }
@@ -670,16 +665,16 @@ export function requestEditorExit(s: UnifiedState, aux: EditorAuxState): EditorD
 function hasBlockingOverlay(s: UnifiedState): boolean {
   return Boolean(
     s.keyboard ||
-      s.pad ||
-      s.switchModal ||
-      s.reflectModal ||
-      s.picker ||
-      s.qr ||
-      s.control ||
-      s.numbers ||
-      s.wbShift.open ||
-      s.fullCurve ||
-      s.inside,
+    s.pad ||
+    s.switchModal ||
+    s.reflectModal ||
+    s.picker ||
+    s.qr ||
+    s.control ||
+    s.numbers ||
+    s.wbShift.open ||
+    s.fullCurve ||
+    s.inside,
   );
 }
 
@@ -845,15 +840,9 @@ export function dispatchEditorKey(
 
   // Detect CREATE JPEG / CREATE ALL / CREATE PICKED triggered via OK
   const triggeringCreate =
-    k === 'ok' &&
-    !hasBlockingOverlay(s) &&
-    s.focus.kind === 'raw' &&
-    s.focus.item === 'create';
+    k === 'ok' && !hasBlockingOverlay(s) && s.focus.kind === 'raw' && s.focus.item === 'create';
   const triggeringCreateAll =
-    k === 'ok' &&
-    !hasBlockingOverlay(s) &&
-    s.focus.kind === 'raw' &&
-    s.focus.item === 'createAll';
+    k === 'ok' && !hasBlockingOverlay(s) && s.focus.kind === 'raw' && s.focus.item === 'createAll';
   const triggeringCreatePicked =
     k === 'ok' &&
     !hasBlockingOverlay(s) &&
@@ -861,10 +850,7 @@ export function dispatchEditorKey(
     s.focus.item === 'createPicked';
 
   const triggeringNewVersion =
-    k === 'ok' &&
-    !hasBlockingOverlay(s) &&
-    s.focus.kind === 'raw' &&
-    s.focus.item === 'newVersion';
+    k === 'ok' && !hasBlockingOverlay(s) && s.focus.kind === 'raw' && s.focus.item === 'newVersion';
 
   const ck = toCameraKey(k);
   if (!ck) return { state: s, aux };
@@ -881,7 +867,9 @@ export function dispatchEditorKey(
   const isCustomSlot = (val: string): val is CustomSlot =>
     (CUSTOM_SLOTS as readonly string[]).includes(val);
   if (
-    (next.slot !== s.slot || next.savedRecipe !== s.savedRecipe || next.recipeName !== s.recipeName) &&
+    (next.slot !== s.slot ||
+      next.savedRecipe !== s.savedRecipe ||
+      next.recipeName !== s.recipeName) &&
     isCustomSlot(next.slot)
   ) {
     syncedSlot = { slot: next.slot, recipeName: titleCaseRecipe(next.recipeName) };
@@ -1018,13 +1006,13 @@ export function editorHints(s: UnifiedState, aux: EditorAuxState): HintMap {
                 ? `Apply all ${raws.length}`
                 : f.kind === 'raw' && f.item === 'createPicked'
                   ? 'Apply picked'
-          : f.kind === 'film-curve' || f.kind === 'film-luma'
-            ? 'Edit graph'
-            : f.kind === 'setting'
-              ? RECIPE_SETTINGS.find((r) => r.id === f.id)?.kind === 'choice'
-                ? 'Open list'
-                : ''
-              : 'Select';
+                  : f.kind === 'film-curve' || f.kind === 'film-luma'
+                    ? 'Edit graph'
+                    : f.kind === 'setting'
+                      ? RECIPE_SETTINGS.find((r) => r.id === f.id)?.kind === 'choice'
+                        ? 'Open list'
+                        : ''
+                      : 'Select';
 
   return {
     lr:
@@ -1058,9 +1046,7 @@ export function titleCaseRecipe(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return 'Custom Look';
   if (trimmed !== trimmed.toUpperCase()) return trimmed;
-  return trimmed
-    .toLowerCase()
-    .replace(/\b([a-z])/g, (m) => m.toUpperCase());
+  return trimmed.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
 }
 
 export function summarizeDevelopedRecipe(s: UnifiedState): Record<string, string> {
@@ -1070,10 +1056,7 @@ export function summarizeDevelopedRecipe(s: UnifiedState): Record<string, string
   };
   const shiftR = s.recipe.shiftR;
   const shiftB = s.recipe.shiftB;
-  const wbShift =
-    shiftR === 0 && shiftB === 0
-      ? '0'
-      : `R${fmtStep(shiftR)} B${fmtStep(shiftB)}`;
+  const wbShift = shiftR === 0 && shiftB === 0 ? '0' : `R${fmtStep(shiftR)} B${fmtStep(shiftB)}`;
   return {
     FILM: activeFilmEntry(s).short.toUpperCase(),
     GRAIN: val('grain'),

@@ -1151,7 +1151,11 @@ export function UnifiedEditor(props: {
       case 'header':
         return RAIL_SECTION_NAMES[f.section];
       case 'raw':
-        return f.item === 'version' ? 'RAW VARIANTS' : s().versioned ? 'RAW VARIANTS' : 'RAW CONVERSION';
+        return f.item === 'version'
+          ? 'RAW VARIANTS'
+          : s().versioned
+            ? 'RAW VARIANTS'
+            : 'RAW CONVERSION';
       case 'setting':
         return focusedSetting()?.name;
       case 'recipe':
@@ -1555,7 +1559,10 @@ export function UnifiedEditor(props: {
                 const curDist = Math.max(12, Math.hypot(b.sx - a.sx, b.sy - a.sy));
                 const midX = (a.sx + b.sx) / 2;
                 const midY = (a.sy + b.sy) / 2;
-                const nextZoom = Math.max(1, Math.min(6, pinchStart.zoom * (curDist / pinchStart.dist)));
+                const nextZoom = Math.max(
+                  1,
+                  Math.min(6, pinchStart.zoom * (curDist / pinchStart.dist)),
+                );
                 if (nextZoom <= 1.02) {
                   setViewport(1, [0.5, 0.5]);
                 } else {
@@ -1646,11 +1653,7 @@ export function UnifiedEditor(props: {
             const dividerHeight = () => (fitBox() ? 240 : H);
             const handleTop = () => (fitBox() ? paneTopY() + 120 - 19 : 220);
             const bLabel = () =>
-              c().b === 'opened'
-                ? s().versioned
-                  ? 'ORIG'
-                  : 'SAVED'
-                : BASES[c().b as number].name;
+              c().b === 'opened' ? (s().versioned ? 'ORIG' : 'SAVED') : BASES[c().b as number].name;
             const bSameAsA = () =>
               c().b === 'opened' &&
               (s().versioned ? (s().activeVersion ?? 0) === 0 : !dirtyRecipe() && !dirtyFilm());
@@ -1903,7 +1906,9 @@ export function UnifiedEditor(props: {
                         <div
                           class="flex shrink-0 items-center justify-center self-stretch"
                           style={{ width: `${ICON_COL}px` }}
-                          onClick={() => update({ ...s(), focus: { kind: 'raw', item: 'version' } })}
+                          onClick={() =>
+                            update({ ...s(), focus: { kind: 'raw', item: 'version' } })
+                          }
                         >
                           <VariantsRowIcon
                             color={isRawFocused('version') ? '#fff' : 'rgb(255 255 255 / 0.72)'}
@@ -1918,7 +1923,9 @@ export function UnifiedEditor(props: {
                           changed={!flush() && (s().activeVersion ?? 0) > 0}
                           bare={flush()}
                           pick={(idx) => props.onSelectVersion?.(idx)}
-                          onFocus={() => update({ ...s(), focus: { kind: 'raw', item: 'version' } })}
+                          onFocus={() =>
+                            update({ ...s(), focus: { kind: 'raw', item: 'version' } })
+                          }
                         />
                       </div>
                     </Show>
@@ -2792,11 +2799,13 @@ export function UnifiedEditor(props: {
               style={{ left: `${hideColumn() ? 10 : PICTURE_LEFT + 10}px` }}
             >
               <For
-                each={(s().versions ?? []).map((v, idx) => ({ v, idx })).filter(({ idx }, _, arr) => {
-                  if (arr.length <= 4) return true;
-                  const act = s().activeVersion ?? 0;
-                  return idx === 0 || idx === act || idx >= arr.length - 2;
-                })}
+                each={(s().versions ?? [])
+                  .map((v, idx) => ({ v, idx }))
+                  .filter(({ idx }, _, arr) => {
+                    if (arr.length <= 4) return true;
+                    const act = s().activeVersion ?? 0;
+                    return idx === 0 || idx === act || idx >= arr.length - 2;
+                  })}
               >
                 {({ v, idx }) => {
                   const isAct = () => (s().activeVersion ?? 0) === idx;

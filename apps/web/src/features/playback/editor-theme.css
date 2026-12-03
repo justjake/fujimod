@@ -354,13 +354,17 @@
   --m-group-margin: 0px;
   --m-group-margin-end: 0px;
   --m-cell: rgba(20, 20, 22, 0.619);
-  --m-cell-edge: inset 0 1px 0 rgba(255, 255, 255, 0.43), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
+  --m-cell-edge:
+    inset 0 1px 0 rgba(255, 255, 255, 0.43), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
   --m-subcell: rgba(26, 26, 28, 0.72);
-  --m-subcell-edge: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
+  --m-subcell-edge:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
   --m-chip: rgba(20, 20, 22, 0.619);
-  --m-chip-edge: inset 0 1px 0 rgba(255, 255, 255, 0.43), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
+  --m-chip-edge:
+    inset 0 1px 0 rgba(255, 255, 255, 0.43), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
   --m-track: rgba(20, 20, 22, 0.619);
-  --m-track-edge: inset 0 1px 0 rgba(255, 255, 255, 0.43), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
+  --m-track-edge:
+    inset 0 1px 0 rgba(255, 255, 255, 0.43), inset 0 0 0 1px rgba(255, 255, 255, 0.155);
   --m-focus: rgba(255, 255, 255, 0.216);
   --m-focus-edge: inset 0 0 0 2px rgba(255, 255, 255, 0.95);
   --m-focus-ring: inset 0 0 0 2px rgba(255, 255, 255, 0.95);
@@ -369,7 +373,8 @@
   --m-well: rgba(0, 0, 0, 0.34);
   --m-well-edge: inset 0 1px 0 rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
   --m-subpanel: rgba(0, 0, 0, 0.4);
-  --m-subpanel-edge: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(255, 255, 255, 0.14);
+  --m-subpanel-edge:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(255, 255, 255, 0.14);
   --m-rail-capsule-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
   --m-selected: rgba(44, 44, 46, 0.92);
   --m-chosen: rgba(44, 44, 46, 0.92);

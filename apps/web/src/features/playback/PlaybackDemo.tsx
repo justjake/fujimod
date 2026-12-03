@@ -471,7 +471,10 @@ export function PlaybackDemo() {
     const film = editorFilmSim(ed);
     const summary = summarizeDevelopedRecipe(ed);
     const slot = ed.slot;
-    flashEditorToast(`APPLYING VARIANT TO ${frames.length} ${label === 'PICKED' ? 'PICKED ' : ''}FRAMES…`, 1800);
+    flashEditorToast(
+      `APPLYING VARIANT TO ${frames.length} ${label === 'PICKED' ? 'PICKED ' : ''}FRAMES…`,
+      1800,
+    );
     void (async () => {
       let count = 0;
       for (let i = 0; i < frames.length; i++) {
@@ -540,10 +543,7 @@ export function PlaybackDemo() {
         count++;
       }
       const tag = label === 'PICKED' ? 'PICKED ' : '';
-      flashEditorToast(
-        `APPLIED TO ${count} ${tag}FRAME${count === 1 ? '' : 'S'}`,
-        2400,
-      );
+      flashEditorToast(`APPLIED TO ${count} ${tag}FRAME${count === 1 ? '' : 'S'}`, 2400);
     })();
   };
 
@@ -610,7 +610,9 @@ export function PlaybackDemo() {
       else if (qTheme === 'focal' || qTheme === 'default') engine.OPT.theme = 'default';
       const qScene = params.get('scene');
       if (qScene) {
-        const match = engine.photos.find((p) => !p.erased && String(p.img ?? '').startsWith(qScene));
+        const match = engine.photos.find(
+          (p) => !p.erased && String(p.img ?? '').startsWith(qScene),
+        );
         if (match) engine.st.photo = match;
       }
       if (params.get('hist') === '1') {
@@ -654,7 +656,10 @@ export function PlaybackDemo() {
         if (params.get('v1') === '1' && initEd.versioned) {
           initEd = syncVersionAfterEdit(initEd, {
             ...initEd,
-            recipe: { ...initEd.recipe, highlight: Math.max(0, (initEd.recipe.highlight ?? 4) - 2) },
+            recipe: {
+              ...initEd.recipe,
+              highlight: Math.max(0, (initEd.recipe.highlight ?? 4) - 2),
+            },
           });
         }
         if (params.get('raw') === '1') {
@@ -769,7 +774,9 @@ export function PlaybackDemo() {
       }
       if (res.aux.previewZoom !== latestAux.previewZoom) {
         flashEditorToast(
-          res.aux.previewZoom > 1 ? `PREVIEW ZOOM ×${formatPreviewZoom(res.aux.previewZoom)}` : 'PREVIEW FIT',
+          res.aux.previewZoom > 1
+            ? `PREVIEW ZOOM ×${formatPreviewZoom(res.aux.previewZoom)}`
+            : 'PREVIEW FIT',
           1400,
         );
       }
@@ -1013,7 +1020,11 @@ export function PlaybackDemo() {
       case 'develop':
         tourCleanup = restoreStart;
         scrollToScene('iv', 'Scrolling to the sunset interval stack for live RAW development…');
-        key(950, 'q', 'Press Q (just like stock Fuji) to open the Custom Settings Editor on this RAW.');
+        key(
+          950,
+          'q',
+          'Press Q (just like stock Fuji) to open the Custom Settings Editor on this RAW.',
+        );
         key(1800, 'right', 'Dial Film Simulations live on the actual photo…');
         key(1200, 'right');
         key(1400, 'down', 'Step down through Light, Color, Detail, and Effects…');
@@ -1025,7 +1036,11 @@ export function PlaybackDemo() {
         key(1500, 'afl', 'Press AF-L again to close A|B compare.');
         key(1200, 'ael', 'Press AE-L to hide the panel and inspect the full 720×480 photo…');
         key(1800, 'ael', '…and AE-L again to bring the panel back.');
-        key(1100, 'q', 'Press Q (or PLAY) to return — edits auto-save seamlessly as V1 (no popup).');
+        key(
+          1100,
+          'q',
+          'Press Q (or PLAY) to return — edits auto-save seamlessly as V1 (no popup).',
+        );
         scrollBackHome(800);
         break;
       case 'recipe':
@@ -1348,8 +1363,7 @@ export function PlaybackDemo() {
                         flashEditorToast(`VARIANT · ${lbl === 'ORIG' ? 'ORIGINAL' : lbl}`, 1400);
                       }}
                       onNewVersion={() => {
-                        const prevLbl =
-                          ed().versions?.[ed().activeVersion ?? 0]?.label ?? 'ORIG';
+                        const prevLbl = ed().versions?.[ed().activeVersion ?? 0]?.label ?? 'ORIG';
                         const nextEd = forkNewVersion(ed());
                         const nextLbl =
                           nextEd.versions?.[nextEd.activeVersion ?? 0]?.label ?? 'VARIANT';
@@ -1432,7 +1446,9 @@ export function PlaybackDemo() {
                     }
                     onPointerUp={isErase ? clearHintEraseHold : isQ ? clearHintQHold : undefined}
                     onPointerLeave={isErase ? clearHintEraseHold : isQ ? clearHintQHold : undefined}
-                    onPointerCancel={isErase ? clearHintEraseHold : isQ ? clearHintQHold : undefined}
+                    onPointerCancel={
+                      isErase ? clearHintEraseHold : isQ ? clearHintQHold : undefined
+                    }
                     onClick={(e) =>
                       blurAnd(e, () => {
                         if (isErase && hintEraseLongFired) {
@@ -2000,19 +2016,23 @@ export function PlaybackDemo() {
               <kbd>.</kbd>) to swap frames, or press <kbd>AF-L</kbd> again to unlink.
             </li>
             <li>
-              <strong>Playback actions (<kbd>MENU/OK</kbd>):</strong> Press <kbd>MENU/OK</kbd> on
-              any photo or stack for consistent actions — rate, pick, save a photo&apos;s recipe to{' '}
-              <kbd>C1–C7</kbd>, batch-reject unpicked frames, or open Playback Settings. Inside a
-              burst, turn the front dial (<kbd>,</kbd> / <kbd>.</kbd>) to switch between{' '}
-              <em>THIS FRAME</em> and <em>THIS GROUP</em>.
+              <strong>
+                Playback actions (<kbd>MENU/OK</kbd>):
+              </strong>{' '}
+              Press <kbd>MENU/OK</kbd> on any photo or stack for consistent actions — rate, pick,
+              save a photo&apos;s recipe to <kbd>C1–C7</kbd>, batch-reject unpicked frames, or open
+              Playback Settings. Inside a burst, turn the front dial (<kbd>,</kbd> / <kbd>.</kbd>)
+              to switch between <em>THIS FRAME</em> and <em>THIS GROUP</em>.
             </li>
             <li>
-              <strong>Custom Settings &amp; RAW (<kbd>Q</kbd>):</strong> Press <kbd>Q</kbd> on any
-              RAW photo or burst (matching stock Fuji) to open the live Custom Settings &amp; Film
-              Editor on that photo. Dial Film Simulations, Tone Curves, Color Mix, and Effects live,
-              press <kbd>AF-L</kbd> / <kbd>Q</kbd> for A|B split compare, <kbd>AE-L</kbd> to peek at
-              the full photo, <kbd>PUSH</kbd> to zoom 2×/4×, or <em>CREATE JPEG</em> to add the
-              developed image back onto the card.
+              <strong>
+                Custom Settings &amp; RAW (<kbd>Q</kbd>):
+              </strong>{' '}
+              Press <kbd>Q</kbd> on any RAW photo or burst (matching stock Fuji) to open the live
+              Custom Settings &amp; Film Editor on that photo. Dial Film Simulations, Tone Curves,
+              Color Mix, and Effects live, press <kbd>AF-L</kbd> / <kbd>Q</kbd> for A|B split
+              compare, <kbd>AE-L</kbd> to peek at the full photo, <kbd>PUSH</kbd> to zoom 2×/4×, or{' '}
+              <em>CREATE JPEG</em> to add the developed image back onto the card.
             </li>
             <li>
               <strong>Histogram &amp; recipe:</strong> Press <kbd>DISP/BACK</kbd> at top level to
