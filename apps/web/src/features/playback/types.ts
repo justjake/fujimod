@@ -1,4 +1,4 @@
-import type { Film, RecipeValues } from '../../docs/design/custom-settings-editor/model';
+import type { Film, RecipeValues } from './editor/model';
 
 export type SceneKind = 'sunset' | 'sea' | 'street' | 'cafe' | 'forest' | 'night' | 'snow';
 

@@ -1,8 +1,12 @@
 import { createSignal } from 'solid-js';
 
 import { CameraKeys, CameraScreen, Fit, type CameraKey } from '../../../design/screen';
-import { createInitialState, press, type UnifiedState } from './model';
-import { UnifiedEditor } from './unified-editor';
+import {
+  createInitialState,
+  press,
+  type UnifiedState,
+} from '../../../features/playback/editor/model';
+import { UnifiedEditor } from '../../../features/playback/editor/unified-editor';
 
 /** The unified Custom Settings + Film Simulation Editor, live, with the
  * camera's keys. `connect` receives the app's key input for another page's
