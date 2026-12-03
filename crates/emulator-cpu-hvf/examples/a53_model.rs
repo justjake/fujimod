@@ -48,10 +48,13 @@ fn main() -> Result<(), String> {
         msr(0xc080, 4),
         0xd503_201f, // NOP: native entry must not change the guest SCTLR.
         mrs(0xc080, 5),
+        mrs(0xc000, 10), // MIDR_EL1.
+        mrs(0xc005, 11), // MPIDR_EL1.
     ];
     for (index, word) in words.into_iter().enumerate() {
         cpu.write_memory(0x10000 + index as u64 * 4, &word.to_le_bytes())?;
     }
+    set(&cpu, system(0xc005), 0x0002_0103)?;
     cpu.configure_aarch64_model(Config::reference())?;
     assert!(
         cpu.set_execution_policy(ExecutionPolicy::Interactive)
@@ -59,11 +62,20 @@ fn main() -> Result<(), String> {
     );
     set(&cpu, Register::X(1), 2)?;
     set(&cpu, Register::X(4), 0x30d0_0804)?;
-    run(&cpu, 0x10000, 7)?;
+    run(&cpu, 0x10000, 9)?;
     assert_eq!(get(&cpu, Register::X(0))?, 0x0a20_0023);
     assert_eq!(get(&cpu, Register::X(2))?, 0x707f_e07a);
     assert_eq!(get(&cpu, Register::X(3))?, 0x30d0_0800);
     assert_eq!(get(&cpu, Register::X(5))?, 0x30d0_0804);
+    assert_eq!(get(&cpu, Register::X(10))?, 0x410f_d034);
+    assert_eq!(get(&cpu, Register::X(11))?, 0x8002_0103);
+    assert_eq!(get(&cpu, system(0xc000))?, 0x410f_d034);
+    assert_eq!(get(&cpu, system(0xc005))?, 0x8002_0103);
+    for register in [0xc000, 0xc005] {
+        let before = get(&cpu, system(register))?;
+        assert!(set(&cpu, system(register), before).is_err());
+        assert_eq!(get(&cpu, system(register))?, before);
+    }
     assert_eq!(get(&cpu, system(0xc080))?, 0x30d0_0804);
     assert_eq!(get(&cpu, system(0xd000))?, 2);
     assert_eq!(get(&cpu, system(0xc800))?, 0x707f_e07a);
@@ -81,10 +93,12 @@ fn main() -> Result<(), String> {
     assert_eq!(get(&cpu, Register::X(2))?, 0x707f_e07a);
     let other = vm.cpu(Model::ArmV8A)?;
     assert!(other.import_snapshot(&saved).is_err());
+    set(&other, system(0xc005), 0x0002_0103)?;
     other.configure_aarch64_model(Config::reference())?;
     let imported = other.import_snapshot(&saved)?;
     other.restore(&*imported)?;
     assert_eq!(get(&other, system(0xd000))?, 2);
+    assert_eq!(get(&other, system(0xc005))?, 0x8002_0103);
     run(&other, 0x10018, 1)?;
     assert_eq!(get(&other, Register::X(5))?, 0x30d0_0804);
     // Source-authored cache maintenance, matching Unicorn's model test.
@@ -139,6 +153,24 @@ fn main() -> Result<(), String> {
     expected[8..16].copy_from_slice(&512_u64.to_le_bytes());
     assert_eq!(observed, expected);
     assert_eq!(get(&cpu, system(0xd000))?, 0);
+    let wrong_affinity = vm.cpu(Model::ArmV8A)?;
+    set(&wrong_affinity, system(0xc005), 0x0002_0102)?;
+    wrong_affinity.configure_aarch64_model(Config::reference())?;
+    let before = wrong_affinity.snapshot(None)?.export()?;
+    assert!(
+        wrong_affinity
+            .import_snapshot(&saved)
+            .err()
+            .unwrap()
+            .contains("affinity differs")
+    );
+    assert_eq!(wrong_affinity.snapshot(None)?.export()?, before);
+    for register in [0xc000, 0xc005] {
+        cpu.write_memory(0x10200, &msr(register, 0).to_le_bytes())?;
+        assert!(run(&cpu, 0x10200, 1).unwrap_err().contains("read-only"));
+        assert_eq!(cpu.instruction_progress(), Some(0));
+        assert_eq!(get(&cpu, Register::Pc)?, 0x10200);
+    }
     let different = vm.cpu(Model::ArmV8A)?;
     let mut config = Config::reference();
     config.l2.sets = 512;
@@ -156,7 +188,7 @@ fn main() -> Result<(), String> {
             .is_err()
     );
     println!(
-        "PASS: Exact A53 guest registers, SCTLR projection, 3607-instruction cache loop and portable restore"
+        "PASS: Exact A53 identity/affinity, SCTLR projection, 3607-instruction cache loop and portable restore"
     );
     Ok(())
 }

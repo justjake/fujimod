@@ -1,15 +1,16 @@
-//! Caller-selected Cortex-A53 cache identity and EL1 control registers.
+//! Caller-selected Cortex-A53 core/cache identity and EL1 control registers.
 //!
 //! This is a bounded model for Exact AArch64 EL1 execution, not a complete
 //! Cortex-A53 implementation. Backends must enforce that execution scope and
 //! apply the modeled SCTLR to their actual memory and instruction execution.
-//! Other identification registers, DC ZVA, cache timing and exclusives remain
+//! Other feature registers, DC ZVA, cache timing and exclusives remain
 //! backend responsibilities. No camera or program selects this model implicitly.
 //! Big-endian execution and SCTLR.A/SA alignment checks are refused because the
 //! supported backends cannot consistently implement them. EL0-only controls,
 //! including SA0, remain inert while the required EL1 execution scope is enforced.
 //!
-//! Geometry and register fields follow Arm DDI 0500J, sections 4.3.22–4.3.30:
+//! Identity and cache fields follow Arm DDI 0500J, sections 4.3.1–4.3.2 and
+//! 4.3.22–4.3.30. MIDR identifies r0p4, matching the pinned Unicorn model:
 //! <https://documentation-service.arm.com/static/6040c321ee937942ba301626>.
 //! CSSELR uses the architectural S3_2_C0_C0_0 encoding (the CRm entry in that
 //! manual's table 4-63 is inconsistent with the architecture).
@@ -17,6 +18,8 @@
 use serde::{Deserialize, Serialize};
 
 pub const SCTLR_EL1: u16 = 0xc080;
+pub const MIDR_EL1: u16 = 0xc000;
+pub const MPIDR_EL1: u16 = 0xc005;
 pub const CCSIDR_EL1: u16 = 0xc800;
 pub const CLIDR_EL1: u16 = 0xc801;
 pub const CSSELR_EL1: u16 = 0xd000;
@@ -26,6 +29,10 @@ const SCTLR_RES1: u64 = 0x30d0_0800;
 const SCTLR_RES0: u64 = 0xffff_ffff_c822_2440;
 const SCTLR_ENDIAN: u64 = (1 << 25) | (1 << 24);
 const SCTLR_ALIGNMENT: u64 = (1 << 1) | (1 << 3);
+const MPIDR_RES1: u64 = 1 << 31;
+// A53 supports caller-defined Aff2/Aff1 and cores 0..3 in Aff0.
+// Aff3, U, MT and all other fields are zero for this bounded model.
+const MPIDR_SUPPORTED: u64 = MPIDR_RES1 | 0x00ff_ff03;
 
 /// One cache's declared geometry, in bytes, sets and ways.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,17 +116,28 @@ pub struct State {
     config: Config,
     selector: u8,
     sctlr: u64,
+    mpidr: u64,
 }
 
 impl State {
     /// Adopt caller-supplied initial control bits, canonicalizing reserved bits.
     /// The cache selector starts at L1 data for both execution backends.
     pub fn new(config: Config, sctlr: u64) -> Result<Self, String> {
+        Self::with_affinity(config, sctlr, 0)
+    }
+
+    /// Preserve the caller-configured native core/cluster affinity, supplying
+    /// A53's architectural RES1 bit. Unsupported topology flags are refused.
+    pub fn with_affinity(config: Config, sctlr: u64, mpidr: u64) -> Result<Self, String> {
         config.validate()?;
+        if mpidr & !MPIDR_SUPPORTED != 0 {
+            return Err("Cortex-A53 model has unsupported MPIDR affinity or flags".into());
+        }
         Ok(Self {
             config,
             selector: 0,
             sctlr: Self::canonical_sctlr(sctlr)?,
+            mpidr: mpidr | MPIDR_RES1,
         })
     }
 
@@ -131,9 +149,17 @@ impl State {
         self.sctlr
     }
 
+    /// Immutable model input used to reject checkpoints from another core.
+    pub fn mpidr(&self) -> u64 {
+        self.mpidr
+    }
+
     /// Validate an imported checkpoint without repairing its contents.
     pub fn validate(&self) -> Result<(), String> {
         self.config.validate()?;
+        if self.mpidr & !MPIDR_SUPPORTED != 0 || self.mpidr & MPIDR_RES1 == 0 {
+            return Err("Cortex-A53 checkpoint has noncanonical MPIDR affinity".into());
+        }
         if self.selector > 2 {
             return Err("Cortex-A53 checkpoint selects an unsupported cache".into());
         }
@@ -146,7 +172,7 @@ impl State {
     pub const fn register(encoding: u16) -> bool {
         matches!(
             encoding,
-            SCTLR_EL1 | CCSIDR_EL1 | CLIDR_EL1 | CSSELR_EL1 | CTR_EL0
+            MIDR_EL1 | MPIDR_EL1 | SCTLR_EL1 | CCSIDR_EL1 | CLIDR_EL1 | CSSELR_EL1 | CTR_EL0
         )
     }
 
@@ -194,6 +220,8 @@ impl State {
             }
         }
         Ok(Some(match encoding {
+            MIDR_EL1 => 0x410f_d034,
+            MPIDR_EL1 => self.mpidr,
             SCTLR_EL1 => self.sctlr,
             CSSELR_EL1 => u64::from(self.selector),
             CLIDR_EL1 => 0x0a20_0023,
@@ -212,6 +240,48 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_preserves_cluster_affinity_and_refuses_unsupported_topologies() {
+        for affinity in [0, 3, 0x00ab_cd02, 0x80ab_cd02] {
+            let mut state = State::with_affinity(Config::reference(), 0, affinity).unwrap();
+            assert_eq!(state.access(MIDR_EL1, None).unwrap(), Some(0x410f_d034));
+            assert_eq!(
+                state.access(MPIDR_EL1, None).unwrap(),
+                Some(affinity | MPIDR_RES1)
+            );
+            let before = state.clone();
+            for register in [MIDR_EL1, MPIDR_EL1] {
+                assert!(state.access(register, Some(0)).is_err());
+                assert_eq!(state, before);
+            }
+            let encoded = serde_json::to_vec(&state).unwrap();
+            let restored: State = serde_json::from_slice(&encoded).unwrap();
+            restored.validate().unwrap();
+            assert_eq!(restored, state);
+        }
+        for bad in [4, 1 << 24, 1 << 25, 1 << 30, 1 << 32, 1 << 40] {
+            assert!(State::with_affinity(Config::reference(), 0, bad).is_err());
+            let mut encoded =
+                serde_json::to_value(State::new(Config::reference(), 0).unwrap()).unwrap();
+            encoded["mpidr"] = (bad | MPIDR_RES1).into();
+            assert!(
+                serde_json::from_value::<State>(encoded)
+                    .unwrap()
+                    .validate()
+                    .is_err()
+            );
+        }
+        let mut encoded =
+            serde_json::to_value(State::new(Config::reference(), 0).unwrap()).unwrap();
+        encoded["mpidr"] = 0.into();
+        assert!(
+            serde_json::from_value::<State>(encoded)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
 
     #[test]
     fn reference_cache_registers_match_arm_geometry() {
@@ -359,11 +429,13 @@ mod tests {
     #[test]
     fn only_explicitly_modeled_registers_are_claimed() {
         let mut state = State::new(Config::reference(), 0).unwrap();
-        for register in [SCTLR_EL1, CCSIDR_EL1, CLIDR_EL1, CSSELR_EL1, CTR_EL0] {
+        for register in [
+            MIDR_EL1, MPIDR_EL1, SCTLR_EL1, CCSIDR_EL1, CLIDR_EL1, CSSELR_EL1, CTR_EL0,
+        ] {
             assert!(State::register(register));
         }
-        // MIDR, DCZID and the incorrect CSSELR CRm=1 encoding are not modeled.
-        for register in [0xc000, 0xd807, 0xd008] {
+        // Feature IDs, DCZID and the incorrect CSSELR CRm=1 are not modeled.
+        for register in [0xc020, 0xd807, 0xd008] {
             assert!(!State::register(register));
             assert_eq!(state.access(register, None).unwrap(), None);
             assert_eq!(state.access(register, Some(0)).unwrap(), None);

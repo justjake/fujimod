@@ -122,6 +122,64 @@ fn modeled_register_host_access_and_failed_write_are_consistent() {
 }
 
 #[test]
+fn modeled_identity_uses_configured_affinity_for_guest_debugger_and_snapshots() {
+    use arm64::cortex_a53::{MIDR_EL1, MPIDR_EL1};
+    let cpu = cpu();
+    cpu.write_register(system(MPIDR_EL1), &0x0002_0103_u64.to_le_bytes())
+        .unwrap();
+    cpu.configure_aarch64_model(Config::reference()).unwrap();
+    assert_eq!(value(&cpu, system(MIDR_EL1)), 0x410f_d034);
+    assert_eq!(value(&cpu, system(MPIDR_EL1)), 0x8002_0103);
+    code(&cpu, &[0xd538_000a, 0xd538_00ab, 0x9100_056c]);
+    run(&cpu, 3).unwrap();
+    assert_eq!(cpu.instruction_progress(), Some(3));
+    assert_eq!(value(&cpu, Register::Pc), 0x100c);
+    assert_eq!(value(&cpu, Register::X(10)), 0x410f_d034);
+    assert_eq!(value(&cpu, Register::X(11)), 0x8002_0103);
+    assert_eq!(value(&cpu, Register::X(12)), 0x8002_0104);
+    for register in [MIDR_EL1, MPIDR_EL1] {
+        let before = value(&cpu, system(register));
+        assert!(
+            cpu.write_register(system(register), &before.to_le_bytes())
+                .is_err()
+        );
+        assert_eq!(value(&cpu, system(register)), before);
+    }
+    let bytes = cpu.snapshot(None).unwrap().export().unwrap();
+    let wrong = self::cpu();
+    wrong
+        .write_register(system(MPIDR_EL1), &0x0002_0102_u64.to_le_bytes())
+        .unwrap();
+    wrong.configure_aarch64_model(Config::reference()).unwrap();
+    let before = wrong.snapshot(None).unwrap().export().unwrap();
+    assert!(
+        wrong
+            .import_snapshot(&bytes)
+            .err()
+            .unwrap()
+            .contains("affinity differs")
+    );
+    assert_eq!(wrong.snapshot(None).unwrap().export().unwrap(), before);
+    let matching = self::cpu();
+    matching
+        .write_register(system(MPIDR_EL1), &0x0002_0103_u64.to_le_bytes())
+        .unwrap();
+    matching
+        .configure_aarch64_model(Config::reference())
+        .unwrap();
+    let saved = matching.import_snapshot(&bytes).unwrap();
+    assert_eq!(value(&matching, Register::Pc), 0);
+    matching.restore(&*saved).unwrap();
+    assert_eq!(value(&matching, Register::Pc), 0x100c);
+    assert_eq!(value(&matching, system(MPIDR_EL1)), 0x8002_0103);
+    for register in [MIDR_EL1, MPIDR_EL1] {
+        code(&cpu, &[0xd500_0000 | u32::from(register) << 5]);
+        assert!(run(&cpu, 1).unwrap_err().to_string().contains("read-only"));
+        assert_eq!(value(&cpu, Register::Pc), 0x1000);
+    }
+}
+
+#[test]
 fn caller_geometry_drives_guest_reads_and_rejects_mismatched_snapshots() {
     let mut config = Config::reference();
     config.l2.sets = 512;

@@ -231,6 +231,12 @@ pub struct Registers {
     model: Option<arm64::cortex_a53::State>,
 }
 impl Registers {
+    pub(super) fn validate_affinity(&self, expected: Option<u64>) -> Result<(), String> {
+        if self.model.as_ref().map(|model| model.mpidr()) != expected {
+            return Err("HVF snapshot AArch64 model affinity differs".into());
+        }
+        Ok(())
+    }
     pub(super) fn validate_model(
         &self,
         expected: Option<arm64::cortex_a53::Config>,
@@ -988,7 +994,11 @@ impl Processor {
             return Err("AArch64 model must be configured once before execution".into());
         }
         self.model_el1()?;
-        let model = arm64::cortex_a53::State::new(config, self.sys(ffi::SCTLR)?)?;
+        let model = arm64::cortex_a53::State::with_affinity(
+            config,
+            self.sys(ffi::SCTLR)?,
+            self.sys(arm64::cortex_a53::MPIDR_EL1)?,
+        )?;
         self.set_sys(ffi::SCTLR, model.sctlr() | SCTLR_NATIVE_RES1)?;
         *self.model.borrow_mut() = Some(model);
         Ok(())
@@ -1372,6 +1382,7 @@ impl Processor {
     }
     fn restore(&mut self, state: Registers) -> Result<(), String> {
         state.validate_model(self.model.borrow().as_ref().map(|model| model.config()))?;
+        state.validate_affinity(self.model.borrow().as_ref().map(|model| model.mpidr()))?;
         for (r, v) in state.core.iter().enumerate() {
             self.set_reg(r as u32, *v)?;
         }
