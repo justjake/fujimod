@@ -31,7 +31,6 @@ import {
   slopesOf,
   type CurveChannel,
   type Film,
-  type RawFrame,
   type RgbChannel,
   type UnifiedState,
 } from './model';

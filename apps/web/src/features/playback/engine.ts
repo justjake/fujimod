@@ -2420,7 +2420,10 @@ export class PlaybackEngine {
       let opens = false;
       if (this.st.inGroup) {
         const fr = this.gFrames(this.st.inGroup);
-        belongs = { text: `${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}`, group: true };
+        belongs = {
+          text: `${this.st.inGroup.short} ${fr.indexOf(p) + 1}/${fr.length}`,
+          group: true,
+        };
       } else if (g) {
         belongs = { text: `${g.short} · ${this.gFrames(g).length}`, group: true };
         opens = true;

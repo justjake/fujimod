@@ -91,7 +91,6 @@ import {
   type SavedRecipe,
   type RawItem,
   FRAME_GRID,
-  RAW_GRID,
   copyChoice,
   copySources,
   enterSection,
@@ -157,13 +156,11 @@ const ROW_INSET = { top: 4, bottom: 4, right: 4 };
  * as one plate the full width of the column, which takes the focus; GLASS
  * leaves the focus to the control's card. */
 const isFlush = (override?: boolean) => override ?? isMenuLook(designLook().look);
-const plates = () => isFlush();
 /** The column's edge lines at its right; full-width rows stop short of them, so a focus ring
  * is never cut where the column ends. */
 const COLUMN_EDGE = 2;
 /** A row's width: the whole column in flush mode, the column inside its margins otherwise. */
 const rowWidthFor = (flush: boolean) => (flush ? SCROLLER - COLUMN_EDGE : CONTENT);
-const rowWidth = () => rowWidthFor(plates());
 /** A strip or slider's width in its row, the same distance from the row's right edge as from
  * its top and bottom. */
 const controlWidthFor = (flush: boolean) => rowWidthFor(flush) - ICON_COL - ROW_INSET.right;
@@ -1037,7 +1034,6 @@ export function UnifiedEditor(props: {
   const rawList = () => stateRaws(s());
   const pickedRaws = () => rawList().filter((r) => r.picked);
   const showPickedBatch = () => pickedRaws().length > 0 && pickedRaws().length < rawList().length;
-  const currentRaw = () => (s().mode === 'raw' ? activeRawFrame(s()) : undefined);
   const showRawStrip = () =>
     s().mode === 'raw' && rawList().length > 1 && !s().picker && !s().wbShift.open;
   const histogram = useHistogram(() => shotOf(s()));
@@ -1218,6 +1214,7 @@ export function UnifiedEditor(props: {
       case 'header':
         return RAIL_SECTION_NAMES[f.section];
       case 'raw':
+        if (f.item === 'guide') return 'FRAMING GUIDELINE';
         return f.item === 'version'
           ? 'RAW VARIANTS'
           : s().versioned
@@ -1227,8 +1224,6 @@ export function UnifiedEditor(props: {
         return focusedSetting()?.name;
       case 'recipe':
         return 'CUSTOM SETTINGS';
-      case 'raw':
-        return f.item === 'guide' ? 'FRAMING GUIDELINE' : undefined;
       case 'film-tiles':
       case 'film-action':
         return 'FILM SIMULATION';
@@ -1262,6 +1257,7 @@ export function UnifiedEditor(props: {
           if (!av || (s().activeVersion ?? 0) === 0) return 'ORIGINAL · OK FOR NEW';
           return `${activeFilm().name} (${av.label})`;
         }
+        if (f.item === 'guide') return s().shotCrop ? GUIDES[cropGuideOf(s())].name : undefined;
         return activeRawFrame(s()).name;
       case 'setting': {
         const setting = focusedSetting();
@@ -1272,8 +1268,6 @@ export function UnifiedEditor(props: {
       case 'recipe':
         if (isCustomSlot(f.item)) return customOf(f.item)?.name;
         return s().frame ? undefined : s().recipeName;
-      case 'raw':
-        return f.item === 'guide' && s().shotCrop ? GUIDES[cropGuideOf(s())].name : undefined;
       case 'film-tiles':
       case 'film-action':
         return activeFilm().name;
