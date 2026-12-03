@@ -30,11 +30,12 @@ const MAX_CARD_FILE_BYTES: u64 = 512 << 20;
 /// AArch64 reset state of a core in the ROM: EL3h, D/A/I/F masked.
 pub(crate) const ROM_PSTATE: u64 = 0x3cd;
 
-/// `0xff90e000` bits 2:1 both zero select the SD file path.
-/// Bit 0 then picks direct (1) or page-cache (0) serial flash. How the body's dial chord maps to
-/// these straps is not measured; the chord is modeled as the SD selection.
+/// `0xff90e000` bits 2:1 both zero select the SD file path (`rom_boot_source_select`,
+/// `0xfff02bf0`). Otherwise bit 0 picks direct serial NOR (0 -> mode 1) or page-cache serial NAND
+/// (1 -> mode 2). How the body's dial chord maps to these straps is not measured; the chord is
+/// modeled as the SD selection.
 pub(crate) const STRAPS_SD: u32 = 0;
-pub(crate) const STRAPS_DIRECT_FLASH: u32 = 1;
+pub(crate) const STRAPS_DIRECT_FLASH: u32 = 2;
 
 /// What boot/rom-start.toml adds to the default boot manifest.
 #[derive(Deserialize)]
@@ -173,6 +174,9 @@ pub(crate) struct RomStart {
     /// The firmware's own window options for these starts (`card-handoff.toml`
     /// `[[window_options]]`), applied after the shared fragment's.
     pub setup_window_options: Vec<WindowOptions>,
+    /// True when slot 1 is populated through `loader_card` (internal-flash ROM setup start),
+    /// so `rom_boot_state` must not overwrite slot 1's files or presence.
+    pub use_loader_card: bool,
 }
 
 impl RomStart {
@@ -287,6 +291,7 @@ impl RomStart {
             setup_windows: Vec::new(),
             reset_registers: None,
             setup_window_options: Vec::new(),
+            use_loader_card: false,
         })
     }
 

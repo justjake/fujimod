@@ -532,7 +532,11 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
             if let Some(registers) = &rom.reset_registers {
                 fragment.power_controller_registers.clone_from(registers);
             }
-            Some(0xff9b_0000)
+            if rom.use_loader_card {
+                None
+            } else {
+                Some(0xff9b_0000)
+            }
         }
         Entry::CardHandoff(handoff) => {
             fragment
