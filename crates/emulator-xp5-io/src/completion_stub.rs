@@ -535,6 +535,52 @@ mod tests {
     }
 
     #[test]
+    fn a_doorbell_with_a_done_word_pulses_once_per_job() {
+        // An accelerator window: a doorbell word, a done word the driver polls
+        // for non-zero, and an interrupt with no acknowledge word.
+        let options: Options = toml::from_str(
+            "irq = 224\n\
+             irq_pulse = true\n\
+             delay_us = 200\n\
+             starts = [{ offset = 0x804, mask = 1 }]\n\
+             completion = [{ offset = 0x808, set = 1 }]",
+        )
+        .unwrap();
+        let mut s = CompletionStub::new(BASE, 0x1000, options, 1000).unwrap();
+        let mut h = RecordingHost::default();
+        // Setup words read back; the done word and the counters read zero.
+        write(&mut s, &mut h, 0x810, 0x3fe0_0100);
+        write(&mut s, &mut h, 0x800, 1);
+        assert_eq!(read(&mut s, &mut h, 0x810), 0x3fe0_0100);
+        assert_eq!(read(&mut s, &mut h, 0x800), 1);
+        assert_eq!(read(&mut s, &mut h, 0x808), 0);
+        assert_eq!(read(&mut s, &mut h, 0x200), 0);
+        assert_eq!(s.next_deadline(0), None);
+        // Other writes do not start a job; the doorbell does.
+        write(&mut s, &mut h, 0x820, 1);
+        write(&mut s, &mut h, 0x804, 0);
+        assert_eq!(s.next_deadline(0), None);
+        h.now = 50;
+        write(&mut s, &mut h, 0x804, 1);
+        assert_eq!(s.next_deadline(h.now), Some(50 + 200_000));
+        assert_eq!(read(&mut s, &mut h, 0x808), 0);
+        assert!(h.irqs.is_empty());
+        fire(&mut s, &mut h);
+        assert_eq!(read(&mut s, &mut h, 0x808), 1);
+        assert_eq!(h.irqs, vec![(224, true), (224, false)]);
+        assert!(!s.state.line);
+        // The next doorbell write is another job with its own pulse.
+        write(&mut s, &mut h, 0x804, 1);
+        fire(&mut s, &mut h);
+        assert_eq!(
+            h.irqs,
+            vec![(224, true), (224, false), (224, true), (224, false)]
+        );
+        assert_eq!(s.state.starts, 2);
+        assert_eq!(s.state.completions, 2);
+    }
+
+    #[test]
     fn invalid_options_are_refused() {
         let options = |text: &str| -> Options { toml::from_str(text).unwrap() };
         assert!(
