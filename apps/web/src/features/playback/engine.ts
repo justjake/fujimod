@@ -1,5 +1,3 @@
-import type { Tool } from '../../design/kit/drawer';
-import { KEYCAP_KEY, type Key, type Keycap } from '../../design/kit/keys';
 import { histChannelsSvg, histSvg, ICONS, LIBRARY_TABS, sceneHtml } from './icons';
 import type { CompareModel, ComparePane } from './views/compare';
 import type { EraseModel } from './views/erase';
@@ -19,7 +17,7 @@ import type { PickerModel } from './views/picker';
 import type { PurgeModel } from './views/purge';
 import type { SecEntry, ViewRow } from './views/parts';
 import type { ActionsModel } from './views/actions';
-import type { FrameModel } from './views/frame';
+import type { QPageModel } from './views/qpage';
 import type { RejectsModel } from './views/rejects';
 import type { SlotPickModel } from './views/slotpick';
 import type {
@@ -209,28 +207,6 @@ export const KEYMAP: Readonly<Record<string, KeyCode>> = {
   P: 'play',
 };
 
-/** The playback key a kit key stands for. */
-const KEY_CODES: Record<Key, KeyCode> = {
-  up: 'up',
-  down: 'down',
-  left: 'left',
-  right: 'right',
-  ok: 'ok',
-  back: 'back',
-  'rear-': 'rl',
-  'rear+': 'rr',
-  'rear-push': 'rp',
-  'front-': 'fl',
-  'front+': 'fr',
-  q: 'q',
-  fn: 'fn',
-  ael: 'ael',
-  afl: 'afl',
-  erase: 'erase',
-  'erase-hold': 'eraseLong',
-  play: 'play',
-};
-
 export class PlaybackEngine {
   photos: Photo[] = [];
   groups: PhotoGroup[] = [];
@@ -338,7 +314,10 @@ export class PlaybackEngine {
       rej: { cur: 0, scroll: 0, from: 'lib' },
       cmp: null,
       zoom: null,
-      frame: { focus: 0, stars: false, from: 'single' },
+      q: 0,
+      qScroll: 0,
+      qFrom: null,
+      qGroup: null,
       pick: null,
       slot: null,
       menu: 0,
@@ -2268,6 +2247,70 @@ export class PlaybackEngine {
     return this.actionItems(g).filter((x) => !x.sec);
   }
 
+  private qItems(p: Photo): ListRow[] {
+    const nc = this.OPT.menuNav !== 'inline';
+    const gRow: ListRow = {
+      label: 'GROUPED VIEW',
+      value: this.S.grouped ? 'ON' : 'OFF',
+      a: 'grouped',
+      noChev: nc,
+    };
+    const base: ListRow[] = [
+      ...(this.OPT.groupToggle === 'qtop' ? [gRow] : []),
+      { label: 'PICK', value: p.picked ? 'ON' : 'OFF', a: 'pick', noChev: nc },
+      {
+        label: 'RATING',
+        value: p.rating ? '★'.repeat(p.rating) + '☆'.repeat(5 - p.rating) : 'NONE',
+        a: 'rate',
+      },
+      { label: 'PROTECT', value: p.protect ? 'ON' : 'OFF', a: 'protect', noChev: nc },
+      { label: 'MARK REJECT', value: p.rejected ? 'ON' : 'OFF', a: 'reject', noChev: nc },
+    ];
+    const slotNow = this.liveSlotOf(p.recipe);
+    const canRaw = p.raw || Boolean(p.versions?.length || p.sourcePhotoNo !== undefined);
+    const origPhoto = this.originOf(p);
+    const tail: ListRow[] =
+      p.type === 'movie'
+        ? [
+            { label: 'SAVE STILL', value: '', a: 'stock' },
+            { label: 'MOVIE TRIM', value: fmtDur(p.dur), a: 'stock' },
+            { label: 'SEND TO PHONE', value: '', a: 'send' },
+          ]
+        : [
+            {
+              label: 'RAW CONVERSION',
+              value: canRaw ? p.recipe : 'NO RAW',
+              cls: canRaw ? '' : 'muted',
+              a: 'raw',
+              dim: !canRaw,
+            },
+            ...(origPhoto
+              ? [{ label: 'GO TO ORIGINAL', value: fno(origPhoto), a: 'gotoOrig' }]
+              : []),
+            { label: 'CROP', value: '', a: 'stock' },
+            { label: 'RESIZE', value: '', a: 'stock' },
+            {
+              label: 'LOAD RECIPE TO SHOOT',
+              value: p.c ? (slotNow ? `IN ${slotNow}` : 'CHOOSE SLOT') : '',
+              cls: p.c && !slotNow ? 'muted' : '',
+              a: 'load',
+              dim: !p.c,
+            },
+            { label: 'SEND TO PHONE', value: '', a: 'send' },
+          ];
+    const viewSec: ListRow[] =
+      this.OPT.groupToggle === 'qview' ? [{ label: '', sec: 'VIEW' }, gRow] : [];
+    const settingsSec: ListRow[] = [
+      { label: '', sec: 'SETTINGS' },
+      { label: 'PLAYBACK SETTINGS', value: '', a: 'menu' },
+    ];
+    return [...base, ...tail, ...viewSec, ...settingsSec];
+  }
+
+  private qRows(p: Photo): ListRow[] {
+    return this.qItems(p).filter((x) => !x.sec);
+  }
+
   private eraseRows(e: { p: Photo | null; g: PhotoGroup | null }): ListRow[] {
     const p = e.p;
     const g = e.g;
@@ -2349,8 +2392,8 @@ export class PlaybackEngine {
         return this.eraseModel();
       case 'purge':
         return this.purgeModel();
-      case 'frame':
-        return this.frameModel();
+      case 'qpage':
+        return this.qPageModel();
       case 'slotpick':
         return this.slotPickModel();
       case 'picker':
@@ -3405,72 +3448,43 @@ export class PlaybackEngine {
     };
   }
 
-  /** The frame's burst, when it belongs to one. */
-  private frameGroup(): PhotoGroup | null {
-    const f = this.st.frame;
-    if (f.from === 'stack') return this.st.stack.g;
-    if (this.st.inGroup) return this.st.inGroup;
+  private qPageModel(): QPageModel {
     const p = this.st.photo;
-    return p?.group && this.gOn(p.group) ? p.group : null;
-  }
-
-  /** The frame's tools, each named by the action it runs. */
-  private frameTools(p: Photo): Tool[] {
-    const rating = p.rating || undefined;
-    const common: Tool[] = [
-      { id: 'pick', label: 'PICK', icon: 'pick', on: p.picked },
-      { id: 'rate', label: 'RATING', icon: 'rating', stars: rating },
-      { id: 'protect', label: 'PROTECT', icon: 'protect', on: p.protect },
-      { id: 'reject', label: 'REJECT', icon: 'reject', on: p.rejected },
-    ];
-    if (p.type === 'movie') {
-      return [
-        ...common,
-        { id: 'still', label: 'STILL', icon: 'still' },
-        { id: 'trim', label: 'TRIM', icon: 'trim' },
-        { id: 'send', label: 'SEND', icon: 'send' },
-        { id: 'menu', label: 'MENU', icon: 'menu' },
-      ];
-    }
-    const canRaw = p.raw || Boolean(p.versions?.length || p.sourcePhotoNo !== undefined);
-    return [
-      ...common,
-      { id: 'raw', label: 'EDIT', icon: 'edit', disabled: !canRaw },
-      ...(this.originOf(p)
-        ? [{ id: 'gotoOrig', label: 'ORIGINAL', icon: 'versions' as const }]
-        : []),
-      { id: 'resize', label: 'RESIZE', icon: 'resize' },
-      { id: 'load', label: 'RECIPE', icon: 'recipe', disabled: !p.c },
-      { id: 'send', label: 'SEND', icon: 'send' },
-      { id: 'menu', label: 'MENU', icon: 'menu' },
-    ];
-  }
-
-  private frameModel(): FrameModel {
-    const f = this.st.frame;
-    const p = this.st.photo;
-    if (!p) {
-      return { view: 'frame', behind: this.canvasBg(), title: 'THIS FRAME', tools: [], focus: 0 };
-    }
-    const tools = this.frameTools(p);
-    f.focus = Math.max(0, Math.min(f.focus, tools.length - 1));
+    if (!p) return { view: 'qpage', behind: this.canvasBg(), panel: null };
+    const from = this.st.qFrom ?? 'single';
+    const rs = this.qRows(p);
+    this.st.q = Math.min(this.st.q, rs.length - 1);
     const behind =
-      f.from === 'lib' ? this.libBg() : f.from === 'stack' ? this.stackBg() : this.singleBg(p);
+      from === 'lib' ? this.libBg() : from === 'stack' ? this.stackBg() : this.singleBg(p);
+    const grp =
+      this.OPT.qStack === 'drawer'
+        ? (this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
+        : null;
+    const old = this.st.qScroll || 0;
+    const list = this.secLayout(this.qItems(p), this.st.q, old);
+    this.st.qScroll = list.scroll;
     return {
-      view: 'frame',
+      view: 'qpage',
       behind,
-      title: p.type === 'movie' ? 'THIS CLIP' : 'THIS FRAME',
-      tools,
-      focus: f.focus,
-      rating: f.stars ? p.rating : undefined,
-      scope: this.frameGroup() ? { names: ['FRAME', 'GROUP'], index: 0, set: () => {} } : undefined,
+      panel: {
+        fno: from === 'single' && this.st.disp !== 2 ? fno(p) : null,
+        opaque: from === 'single' && this.st.disp === 2,
+        hasSwitch: Boolean(grp),
+        label: p.type === 'movie' ? 'THIS CLIP' : 'THIS FRAME',
+        cur: this.st.q,
+        count: rs.length,
+        entries: list.entries,
+        scroll: list.scroll,
+        dy: this.scrollDy(old, list.scroll),
+        slide: this.rowBarAnim,
+      },
     };
   }
 
   private slotPickModel(): SlotPickModel {
     const s = this.st.slot;
     if (!s) return { view: 'slotpick', behind: this.canvasBg(), panel: null };
-    const from = s.back === 'actions' ? this.st.act.from : this.st.frame.from;
+    const from = s.back === 'actions' ? this.st.act.from : (this.st.qFrom ?? 'single');
     const behind =
       from === 'lib'
         ? this.libBg()
@@ -3582,8 +3596,8 @@ export class PlaybackEngine {
       case 'zoom':
         this.keyZoom(k);
         return;
-      case 'frame':
-        this.keyFrame(k);
+      case 'qpage':
+        this.keyQPage(k);
         return;
       case 'slotpick':
         this.keySlotPick(k);
@@ -3598,31 +3612,6 @@ export class PlaybackEngine {
         this.keyRejects(k);
         return;
     }
-  }
-
-  /** Steps to the previous or next shot, inside an open burst to the previous
-   * or next frame. */
-  private stepShot(d: number): void {
-    const p = this.st.photo;
-    if (!p) return;
-    this.stopMovie();
-    if (this.st.inGroup) {
-      const fr = this.gFrames(this.st.inGroup);
-      const next = fr.indexOf(p) + d;
-      if (next < 0) {
-        this.toast('FIRST FRAME IN BURST · ▼ OR BACK TO EXIT');
-        return;
-      }
-      if (next >= fr.length) {
-        this.toast('LAST FRAME IN BURST · ▼ OR BACK TO EXIT');
-        return;
-      }
-      this.st.photo = fr[next];
-      return;
-    }
-    const list = this.navList();
-    const idx = this.itemIndexOf(p, list);
-    this.st.photo = this.itemPhoto(list[(idx + d + list.length) % list.length]);
   }
 
   private keySingle(k: KeyCode): void {
@@ -3654,7 +3643,24 @@ export class PlaybackEngine {
     const g = p.group && this.gOn(p.group) ? p.group : null;
 
     if (k === 'left' || k === 'right') {
-      this.stepShot(k === 'right' ? 1 : -1);
+      this.stopMovie();
+      const d = k === 'right' ? 1 : -1;
+      if (this.st.inGroup) {
+        const fr = this.gFrames(this.st.inGroup);
+        const cur = fr.indexOf(p);
+        const next = cur + d;
+        if (next < 0) {
+          this.toast('FIRST FRAME IN BURST · ▼ OR BACK TO EXIT');
+          return;
+        }
+        if (next >= fr.length) {
+          this.toast('LAST FRAME IN BURST · ▼ OR BACK TO EXIT');
+          return;
+        }
+        this.st.photo = fr[next];
+      } else {
+        this.st.photo = this.itemPhoto(list[(idx + d + list.length) % list.length]);
+      }
       return;
     }
     if (k === 'fl' || k === 'fr') {
@@ -3702,11 +3708,19 @@ export class PlaybackEngine {
         this.st.infoPage = (this.st.infoPage + 1) % 3;
         return;
       }
-      if (isMovie && this.st.movie.playing) {
-        this.stopMovie();
+      if (isMovie) {
+        this.toggleMovie();
         return;
       }
-      this.raiseFrame('single');
+      this.stopMovie();
+      this.st.view = 'qpage';
+      this.st.q = 0;
+      this.st.qScroll = 0;
+      this.st.qFrom = 'single';
+      this.st.qGroup = this.st.inGroup ?? g;
+      if (this.st.qGroup) {
+        this.tipOnce('q-scope', 'TURN FRONT DIAL TO SWITCH FRAME / GROUP');
+      }
       return;
     }
     if (k === 'back') {
@@ -3763,7 +3777,12 @@ export class PlaybackEngine {
     }
     if (k === 'q') {
       if (isMovie) {
-        this.raiseFrame('single');
+        this.stopMovie();
+        this.st.view = 'qpage';
+        this.st.q = 0;
+        this.st.qScroll = 0;
+        this.st.qFrom = 'single';
+        this.st.qGroup = null;
         return;
       }
       this.triggerEditor(p, this.st.inGroup ?? g);
@@ -4141,10 +4160,7 @@ export class PlaybackEngine {
         s.cur = 0;
         s.scroll = 0;
       }
-    } else if (k === 'ok') {
-      this.st.photo = f;
-      this.raiseFrame('stack');
-    } else if (k === 'rr' || k === 'rp') {
+    } else if (k === 'ok' || k === 'rr' || k === 'rp') {
       this.st.photo = f;
       this.st.inGroup = this.gOn(s.g) ? s.g : null;
       this.st.view = 'single';
@@ -4187,7 +4203,11 @@ export class PlaybackEngine {
     const frameTarget = a.frame ?? (a.from === 'single' && this.st.inGroup ? this.st.photo : null);
     if (this.OPT.qStack === 'drawer' && frameTarget && (k === 'fl' || k === 'fr')) {
       this.st.photo = frameTarget;
-      this.raiseFrame(a.from);
+      this.st.q = 0;
+      this.st.qScroll = 0;
+      this.st.qFrom = a.from;
+      this.st.qGroup = g;
+      this.st.view = 'qpage';
       return;
     }
     const r = rs[a.cur];
@@ -4344,100 +4364,78 @@ export class PlaybackEngine {
     else if (k === 'eraseLong') this.openErase(p, 'zoom');
   }
 
-  /** Raises the drawer over the shown frame, from the screen it is on. */
-  private raiseFrame(from: ViewName): void {
-    this.stopMovie();
-    this.st.frame = { focus: 0, stars: false, from };
-    this.st.view = 'frame';
-  }
-
-  private lowerFrame(): void {
-    this.st.frame.stars = false;
-    this.st.view = this.st.frame.from;
-  }
-
-  /** Steps the drawer to the previous or next shot, which stays up. */
-  private stepFrame(d: number): void {
-    const f = this.st.frame;
-    if (f.from === 'stack') {
-      const s = this.st.stack;
-      if (!s.g) return;
-      const fr = this.gFrames(s.g);
-      s.cur = Math.max(0, Math.min(fr.length - 1, s.cur + d));
-      if (fr[s.cur]) this.st.photo = fr[s.cur];
-    } else {
-      this.stepShot(d);
-    }
-    f.stars = false;
-  }
-
-  private keyFrame(k: KeyCode): void {
+  private keyQPage(k: KeyCode): void {
     const p = this.st.photo;
-    const f = this.st.frame;
-    if (!p) {
-      this.st.view = f.from;
+    if (!p) return;
+    const rs = this.qRows(p);
+    const r = rs[this.st.q];
+    const from = this.st.qFrom ?? 'single';
+    const close = () => {
+      this.st.view = from;
+      this.st.qFrom = null;
+      this.st.qGroup = null;
+    };
+    if (k === 'up' || k === 'down') {
+      this.st.q = Math.max(0, Math.min(rs.length - 1, this.st.q + (k === 'down' ? 1 : -1)));
       return;
     }
-    if (f.stars) {
-      if (k === 'left' || k === 'down') p.rating = Math.max(0, p.rating - 1);
-      else if (k === 'right' || k === 'up') p.rating = Math.min(5, p.rating + 1);
-      else if (k === 'ok' || k === 'back') f.stars = false;
+    if (k === 'back') {
+      close();
       return;
     }
-    const tools = this.frameTools(p);
-    f.focus = Math.max(0, Math.min(f.focus, tools.length - 1));
-    if (k === 'left' || k === 'right') {
-      f.focus = Math.max(0, Math.min(tools.length - 1, f.focus + (k === 'right' ? 1 : -1)));
-    } else if (k === 'up' || k === 'back') {
-      this.lowerFrame();
-    } else if (k === 'fl' || k === 'fr') {
-      this.stepFrame(k === 'fr' ? 1 : -1);
-    } else if (k === 'fn') {
-      const g = this.frameGroup();
-      if (g) {
-        f.stars = false;
-        this.openActions(g, f.from, p);
-      }
-    } else if (k === 'ael') {
+    if (k === 'q') {
+      close();
+      const grpForQ =
+        this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null);
+      this.triggerEditor(p, grpForQ);
+      return;
+    }
+    const grp =
+      this.OPT.qStack === 'drawer'
+        ? (this.st.qGroup ?? (from !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
+        : null;
+    if (grp && (k === 'fl' || k === 'fr')) {
+      this.openActions(grp, from, p);
+      this.st.qFrom = null;
+      this.st.qGroup = null;
+      return;
+    }
+    if (k === 'ael') {
       this.togglePick(p);
-    } else if (k === 'q') {
-      if (p.type !== 'movie') {
-        const g = this.frameGroup();
-        this.lowerFrame();
-        this.triggerEditor(p, g);
-      }
-    } else if (k === 'ok') {
-      this.useTool(tools[f.focus].id, p);
+      return;
     }
-  }
-
-  private useTool(id: string, p: Photo): void {
-    const f = this.st.frame;
-    const g = this.frameGroup();
-    if (id === 'pick') this.togglePick(p);
-    else if (id === 'rate') f.stars = true;
-    else if (id === 'protect') p.protect = !p.protect;
-    else if (id === 'reject') {
+    if (r.a === 'rate' && (k === 'left' || k === 'right' || k === 'ok')) {
+      p.rating =
+        k === 'ok' && p.rating === 5
+          ? 0
+          : Math.max(0, Math.min(5, p.rating + (k === 'left' ? -1 : 1)));
+      return;
+    }
+    if (k !== 'ok' && k !== 'right') return;
+    if (r.a === 'pick') this.togglePick(p);
+    else if (r.a === 'grouped') {
+      this.st.inGroup = null;
+      this.changeSetting('grouped');
+    } else if (r.a === 'protect') p.protect = !p.protect;
+    else if (r.a === 'reject') {
       p.rejected = !p.rejected;
       if (p.rejected) p.picked = false;
       this.badgePopPhoto = p;
-    } else if (id === 'raw') {
-      this.lowerFrame();
-      this.triggerEditor(p, g);
-    } else if (id === 'gotoOrig') {
-      this.lowerFrame();
+    } else if (r.a === 'raw') {
+      close();
+      this.triggerEditor(p, grp);
+    } else if (r.a === 'gotoOrig') {
+      close();
       this.jumpToOriginal(p);
-    } else if (id === 'menu') {
-      this.lowerFrame();
+    } else if (r.a === 'menu') {
+      close();
       this.openLib(3);
       this.st.lib.scur = 0;
-    } else if (id === 'resize' || id === 'still' || id === 'trim') {
-      const name = { resize: 'RESIZE', still: 'SAVE STILL', trim: 'MOVIE TRIM' }[id];
-      this.toast(`Stock ${name} screen for ${fno(p)}`);
-    } else if (id === 'load') {
+    } else if (r.a === 'stock') this.toast(`Stock ${r.label} screen for ${fno(p)}`);
+    else if (r.a === 'load') {
       if (!p.c) this.toast('No recipe stored with this frame');
-      else this.openSlotPick(p.recipe, 'frame');
-    } else if (id === 'send') this.toast('Stock image transfer');
+      else this.openSlotPick(p.recipe, 'qpage');
+    } else if (r.a === 'send') this.toast('Stock image transfer');
   }
 
   private keySlotPick(k: KeyCode): void {
@@ -4806,18 +4804,19 @@ export class PlaybackEngine {
           fn: this.st.inGroup ? 'Key frame' : '',
           ael: 'Pick',
         };
-      case 'frame': {
-        const p = this.st.photo;
-        if (this.st.frame.stars) return { lr: 'Rating', ud: 'Rating', ok: 'Done', disp: 'Done' };
+      case 'qpage': {
+        const grp =
+          this.OPT.qStack === 'drawer'
+            ? (this.st.qGroup ??
+              (this.st.qFrom !== 'lib' && this.st.inGroup ? this.st.inGroup : null))
+            : null;
         return {
-          lr: 'Move',
-          ud: 'Close',
-          ok: 'Use',
+          lr: 'Rating',
+          ud: 'Row',
+          ok: 'Change',
           disp: 'Close',
-          fd: 'Shot',
-          q: p && p.type !== 'movie' ? 'Edit RAW' : '',
-          fn: this.frameGroup() ? 'Group' : '',
-          ael: 'Pick',
+          fd: grp ? 'Frame / Group' : '',
+          q: 'Edit RAW',
         };
       }
       case 'slotpick':
@@ -4843,7 +4842,7 @@ export class PlaybackEngine {
 
   private isDrawer(v: ViewName): boolean {
     return (
-      v === 'frame' ||
+      v === 'qpage' ||
       v === 'picker' ||
       v === 'slotpick' ||
       (v === 'actions' && this.OPT.qStack === 'drawer')
@@ -4863,6 +4862,7 @@ export class PlaybackEngine {
       if (L.tab === 3) return `lib:3:${L.scur}`;
       return '';
     }
+    if (v === 'qpage') return `qpage:${this.st.q}`;
     if (v === 'actions') return `actions:${this.st.act.cur}`;
     if (v === 'picker' && this.st.pick) return `picker:${this.st.pick.cur}`;
     if (v === 'slotpick' && this.st.slot) return `slotpick:${this.st.slot.cur}`;
@@ -4893,8 +4893,8 @@ export class PlaybackEngine {
     const a = b.view;
     const n = this.st.view;
     if (a !== n) {
-      if ((a === 'frame' && n === 'actions') || (a === 'actions' && n === 'frame')) return '';
-      if (a === 'slotpick' && (n === 'frame' || n === 'actions')) return 'o-sheet';
+      if ((a === 'qpage' && n === 'actions') || (a === 'actions' && n === 'qpage')) return '';
+      if (a === 'slotpick' && (n === 'qpage' || n === 'actions')) return 'o-sheet';
       if (this.isDrawer(n) || this.isModal(n)) return 'a-sheet';
       if (this.isDrawer(a)) return 'o-sheet';
       if (this.isModal(a)) return 'o-modal';
@@ -5112,6 +5112,15 @@ export class PlaybackEngine {
         get: () => this.st.act.scroll || 0,
         set: (s) => {
           this.st.act.scroll = s;
+        },
+      };
+    }
+    if (v === 'qpage') {
+      return {
+        pitch: 57,
+        get: () => this.st.qScroll || 0,
+        set: (s) => {
+          this.st.qScroll = s;
         },
       };
     }
@@ -5464,38 +5473,16 @@ export class PlaybackEngine {
       }, 300);
       return;
     }
-    if (v === 'frame') {
-      if (hit('[data-t="lower"]')) {
-        this.act(() => this.lowerFrame());
-        return;
-      }
-      const star = num('[data-star]', 'star');
-      const photo = this.st.photo;
-      if (star !== null && photo) {
-        this.act(() => {
-          photo.rating = star;
-        });
-        return;
-      }
-      const cap = hit('[data-cap]')?.dataset.cap as Keycap | undefined;
-      const capKey = cap ? KEYCAP_KEY[cap] : undefined;
-      if (capKey) {
-        this.press(KEY_CODES[capKey]);
-        return;
-      }
-      const scope = num('[data-scope]', 'scope');
-      if (scope !== null) {
-        if (scope === 1) this.press('fn');
-        return;
-      }
-    }
     if (hit('[data-t="out"]')) {
       this.press('back');
       return;
     }
     const qs = hit('[data-qscope]');
-    if (qs && v === 'actions') {
-      if (qs.dataset.qscope === 'frame') this.press('fr');
+    if (qs && (v === 'qpage' || v === 'actions')) {
+      const want = qs.dataset.qscope;
+      if ((v === 'qpage' && want === 'group') || (v === 'actions' && want === 'frame')) {
+        this.press('fr');
+      }
       return;
     }
     const i = num('[data-i]', 'i');
@@ -5551,8 +5538,8 @@ export class PlaybackEngine {
       this.st.rej.cur = i;
     } else if (v === 'actions' && this.st.act.g && i < this.actionRows(this.st.act.g).length) {
       this.st.act.cur = i;
-    } else if (v === 'frame' && this.st.photo && i < this.frameTools(this.st.photo).length) {
-      this.st.frame.focus = i;
+    } else if (v === 'qpage' && this.st.photo && i < this.qRows(this.st.photo).length) {
+      this.st.q = i;
     } else if (v === 'erase' && i < this.eraseRows(this.st.er).length) {
       this.st.er.cur = i;
     } else if (v === 'purge' && i < this.purgeRows(this.rejects()).length) {

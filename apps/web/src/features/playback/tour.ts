@@ -70,25 +70,19 @@ export const TOUR_STEPS: readonly TourStep[] = [
       if (s.view === 'slotpick') {
         return 'Pick any C1–C7 slot with ▲ ▼ and OK to save the recipe (DISP cancels).';
       }
-      if (s.view === 'actions') {
-        return 'Use ▲ ▼ and OK to reject unpicked frames, save recipes to C1–C7, or turn FRONT to return to the frame.';
+      if (s.view === 'actions' || s.view === 'qpage') {
+        return 'Use ▲ ▼ and OK to reject unpicked frames, save recipes to C1–C7, or turn FRONT to switch scope.';
       }
-      if (s.view === 'frame') {
-        return s.onGroup
-          ? 'Press Fn for the whole burst: reject unpicked frames, save recipes to C1–C7.'
-          : 'Use ◀ ▶ and OK to pick, rate, protect or reject; RECIPE saves to C1–C7.';
-      }
-      return 'Press MENU/OK on any photo or stack for THIS FRAME — pick, rate, protect, reject, or save a recipe to C1–C7.';
+      return 'Press MENU/OK on any photo or stack for Playback Actions — rate, pick, save to C1–C7, or batch-reject.';
     },
     targets: (s) => {
       if (s.editorOpen) return [];
       if (s.view === 'slotpick') return ['back'];
-      if (s.view === 'actions') return ['down'];
-      if (s.view === 'frame') return s.onGroup ? ['fn'] : ['right'];
+      if (s.view === 'actions' || s.view === 'qpage') return ['down'];
       return ['ok'];
     },
     done: (s) =>
-      !s.editorOpen && (s.view === 'actions' || s.view === 'frame' || s.view === 'slotpick'),
+      !s.editorOpen && (s.view === 'actions' || s.view === 'qpage' || s.view === 'slotpick'),
   },
   {
     id: 'develop',

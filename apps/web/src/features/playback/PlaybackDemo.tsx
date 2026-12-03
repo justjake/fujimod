@@ -1044,12 +1044,7 @@ export function PlaybackDemo() {
       case 'qgroup':
         tourCleanup = restoreStart;
         scrollToScene('iv', 'Scrolling to the 8-frame sunset interval stack…');
-        key(950, 'ok', 'Press MENU/OK on any stack or photo to raise THIS FRAME.');
-        key(1700, 'right', 'Move along the tools with ◀ ▶ and use one with OK…');
-        key(900, 'ok', 'RATING swaps the tools for five stars.');
-        key(1100, 'right');
-        key(1300, 'ok', 'OK puts the stars away.');
-        key(1700, 'fn', 'On a stack, Fn turns the tools to the whole group.');
+        key(950, 'ok', 'Press MENU/OK on any stack or photo for Playback Actions.');
         key(1700, 'down', 'Step down through Protect, RAW Conversion, and Load Recipe…');
         key(550, 'down');
         key(550, 'down');
@@ -1062,10 +1057,10 @@ export function PlaybackDemo() {
         );
         key(550, 'down');
         key(550, 'down');
-        key(1700, 'back', 'Close Actions, then open the strip and raise a frame inside the stack.');
+        key(1700, 'back', 'Close Actions, then open the strip to see Frame vs. Group scope.');
         key(1000, 'up');
-        key(1100, 'ok', 'Inside a stack the drawer is still THIS FRAME…');
-        key(1700, 'fr', '…turn FRONT dial to step to the next shot with the drawer up.');
+        key(1100, 'ok', 'Opening MENU/OK inside a stack shows THIS FRAME…');
+        key(1700, 'fr', '…turn FRONT dial to switch live between THIS FRAME and THIS GROUP.');
         key(1900, 'back', 'Press DISP/BACK twice to return cleanly.');
         key(900, 'back');
         scrollBackHome(950);
@@ -1890,10 +1885,10 @@ export function PlaybackDemo() {
               <strong>
                 Playback actions (<kbd>MENU/OK</kbd>):
               </strong>{' '}
-              Press <kbd>MENU/OK</kbd> on any photo or stack to raise <em>THIS FRAME</em> — pick,
-              rate, protect, reject, save a photo&apos;s recipe to <kbd>C1–C7</kbd>, or open
-              Playback Settings. The front dial (<kbd>,</kbd> / <kbd>.</kbd>) steps to the next shot
-              with the drawer up, and <kbd>Fn</kbd> turns the tools to the whole burst.
+              Press <kbd>MENU/OK</kbd> on any photo or stack for consistent actions — rate, pick,
+              save a photo&apos;s recipe to <kbd>C1–C7</kbd>, batch-reject unpicked frames, or open
+              Playback Settings. Inside a burst, turn the front dial (<kbd>,</kbd> / <kbd>.</kbd>)
+              to switch between <em>THIS FRAME</em> and <em>THIS GROUP</em>.
             </li>
             <li>
               <strong>

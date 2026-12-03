@@ -1070,18 +1070,6 @@
   background: linear-gradient(0deg, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0));
 }
 
-/* ---- THIS FRAME: the kit's drawer over the screen it rose from ---- */
-.pb-screen .pb-frame {
-  position: absolute;
-  inset: 0;
-  background: transparent;
-  pointer-events: none;
-}
-.pb-screen .pb-frame .k-drawer {
-  pointer-events: auto;
-  animation: none;
-}
-
 /* ---- motion ---- */
 .pb-screen .view {
   position: absolute;
@@ -1359,9 +1347,6 @@
 .pb-screen .a-sheet .panel {
   animation: pb-upIn 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.pb-screen .a-sheet .pb-frame {
-  animation: pb-upIn 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
 .pb-screen .a-sheet .panel.side {
   animation: pb-sheetR 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -1385,7 +1370,7 @@
   animation: pb-infoSwap 0.11s ease-out;
 }
 
-.pb-screen .view.o-sheet > :not(.shade):not(.panel):not(.gcard):not(.ov):not(.pb-frame),
+.pb-screen .view.o-sheet > :not(.shade):not(.panel):not(.gcard):not(.ov),
 .pb-screen .view.o-modal > :not(.shade):not(.panel):not(.ov) {
   display: none;
 }
@@ -1398,9 +1383,6 @@
 }
 .pb-screen .view.o-sheet .panel.side {
   animation: pb-sheetOutR 0.15s cubic-bezier(0.4, 0, 1, 1) forwards;
-}
-.pb-screen .view.o-sheet .pb-frame {
-  animation: pb-downOut 0.14s ease-in forwards;
 }
 .pb-screen .view.o-modal .panel {
   animation: pb-downOut 0.14s ease-in forwards;

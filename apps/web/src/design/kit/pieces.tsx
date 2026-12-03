@@ -83,7 +83,6 @@ export function LegendBar(props: { legend: Legend; send?: (key: Key) => void }) 
           <button
             type="button"
             class="k-legend-entry"
-            data-cap={entry.cap}
             onClick={() => {
               const key = KEYCAP_KEY[entry.cap];
               if (key) props.send?.(key);
