@@ -182,6 +182,12 @@ impl Handoff {
                 ))
                 .map_err(|error| format!("card-handoff.toml: {error}")),
             ),
+            "xh2-533" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xh2/5.33/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
             _ => None,
         }
     }
@@ -433,6 +439,19 @@ mod tests {
         assert_eq!(park.len(), 24);
         assert_eq!(&park[..4], &0xd503_207fu32.to_le_bytes()); // wfi
         assert_eq!(&park[16..], &0x1234_5678_9abc_def0u64.to_le_bytes());
+    }
+
+    #[test]
+    fn the_xh2_533_card_handoff_is_5_30_s_with_the_controller_status_byte() {
+        let h530 = Handoff::for_firmware("xh2-530").unwrap().unwrap();
+        let h533 = Handoff::for_firmware("xh2-533").unwrap().unwrap();
+        // Same stage entry, stack, slot and power-controller setup as 5.30.
+        assert_eq!((h533.pc, h533.sp, h533.slot), (h530.pc, h530.sp, h530.slot));
+        assert_eq!(
+            h533.power_controller_registers,
+            h530.power_controller_registers
+        );
+        assert_eq!(h533.device.len(), h530.device.len());
     }
 
     #[test]
