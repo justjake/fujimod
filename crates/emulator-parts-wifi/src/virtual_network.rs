@@ -344,7 +344,20 @@ impl Network {
             self.guest_mac = Some(source.0);
         }
         match ethernet.ethertype() {
-            smoltcp::wire::EthernetProtocol::Arp => self.receive_arp(ap, ethernet.payload()),
+            smoltcp::wire::EthernetProtocol::Arp => {
+                let arp = ethernet.payload();
+                if arp.len() >= 28 {
+                    if self.recent.len() == RECENT_PACKETS {
+                        self.recent.pop_front();
+                    }
+                    let [a, b, c, d] = [arp[24], arp[25], arp[26], arp[27]];
+                    self.recent.push_back(format!(
+                        "arp {} {a}.{b}.{c}.{d}",
+                        u16::from_be_bytes([arp[6], arp[7]])
+                    ));
+                }
+                self.receive_arp(ap, arp)
+            }
             smoltcp::wire::EthernetProtocol::Ipv4 => {
                 self.receive_ipv4(ap, ethernet.payload(), now_ms)
             }
@@ -408,11 +421,16 @@ impl Network {
         reply[4] = 6;
         reply[5] = 4;
         reply[6..8].copy_from_slice(&2u16.to_be_bytes());
-        reply[8..14].copy_from_slice(&ap.bssid);
+        // The PC answers for the host address with its own hardware address.
+        let mac = match &ap.pc {
+            Some(pc) if target == ap.host => pc.mac,
+            _ => ap.bssid,
+        };
+        reply[8..14].copy_from_slice(&mac);
         reply[14..18].copy_from_slice(&target);
         reply[18..24].copy_from_slice(&sender_mac);
         reply[24..28].copy_from_slice(&payload[14..18]);
-        vec![ethernet_frame(&sender_mac, &ap.bssid, 0x0806, &reply)]
+        vec![ethernet_frame(&sender_mac, &mac, 0x0806, &reply)]
     }
 
     fn receive_ipv4(&mut self, ap: &AccessPoint, payload: &[u8], now_ms: u64) -> Vec<Vec<u8>> {
@@ -468,7 +486,7 @@ impl Network {
             let camera = (self.guest_mac.unwrap_or([0xff; 6]), source);
             return self
                 .pc
-                .datagram(options, (ap.bssid, ap.host), camera, payload);
+                .datagram(options, (options.mac, ap.host), camera, payload);
         }
         Vec::new()
     }
@@ -707,10 +725,10 @@ impl Network {
         let Ok(tcp) = TcpPacket::new_checked(payload) else {
             return Vec::new();
         };
-        if ap.pc.is_some()
+        if let Some(pc) = &ap.pc
             && destination == ap.host
             && let Some(frames) = self.pc.segment(
-                (ap.bssid, ap.host),
+                (pc.mac, ap.host),
                 (self.guest_mac.unwrap_or([0xff; 6]), source),
                 &tcp,
             )

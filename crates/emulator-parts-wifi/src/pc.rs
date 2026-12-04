@@ -33,6 +33,14 @@ const REQUEST_LIMIT: usize = 1024;
 pub struct PcOptions {
     /// The importer name the PC announces in NOTIFY.
     pub name: String,
+    /// The PC's own hardware address; the camera keeps it with the
+    /// registered destination.
+    #[serde(default = "default_mac")]
+    pub mac: [u8; 6],
+}
+
+fn default_mac() -> [u8; 6] {
+    [0x02, 0x50, 0x43, 0x00, 0x00, 0x02]
 }
 
 /// One accepted connection from the camera to a PC server port.
