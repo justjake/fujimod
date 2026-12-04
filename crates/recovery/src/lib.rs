@@ -18,6 +18,7 @@ pub mod ram_patch;
 mod xp4;
 mod xp5;
 pub mod xpp;
+pub use xp5::use_speed_loader;
 use image::{File, Packaging, Plan, Result, require};
 use serde::{Deserialize, Serialize};
 pub use xp4::{ColdStart, FileApi, SdCardRead, Setup, sd_card_fast_read::PackedStage};

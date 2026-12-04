@@ -13,6 +13,17 @@ pub use handoff_result::HandoffRange;
 mod template {
     include!(concat!(env!("OUT_DIR"), "/xp5_sd_loader.rs"));
 }
+/// The default card build with the boot-speed options (X-H2 SD boot speed). Its options
+/// stay off in what this crate writes; `fujimod-sd-card --speed-loader` only swaps the loader.
+#[allow(dead_code)]
+mod speed_template {
+    include!(concat!(env!("OUT_DIR"), "/xp5_speed_loader.rs"));
+}
+static SPEED_LOADER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Use the speed build in place of the default card loader for the startups that take it.
+pub fn use_speed_loader(on: bool) {
+    SPEED_LOADER.store(on, std::sync::atomic::Ordering::Relaxed);
+}
 /// The card-resident setup hooks of this build are never installed, so their offsets go unused.
 #[allow(dead_code)]
 mod flash_template {
@@ -114,6 +125,31 @@ const XE5: Loader = Loader {
     boot_ready: xe5_template::A64_BOOT_READY,
     boot_zero_gate: xe5_template::A64_BOOT_ZERO_GATE,
     externals: xe5_template::EXTERNALS,
+    internal_flash_binding: None,
+};
+const CARD_SPEED: Loader = Loader {
+    image: speed_template::IMAGE,
+    prelude_stack_max: speed_template::PRELUDE_STACK_MAX,
+    setup_entry: speed_template::XP5_SETUP_ENTRY,
+    setup_configuration: speed_template::XP5_SETUP_CONFIGURATION,
+    setup_return_branch: speed_template::XP5_SETUP_RETURN_BRANCH,
+    setup_stack: speed_template::XP5_SETUP_STACK,
+    setup_stack_top: speed_template::XP5_SETUP_STACK_TOP,
+    sd_initialize: speed_template::SETUP_SD_INITIALIZE,
+    sd_request: speed_template::SETUP_SD_REQUEST,
+    request_abi: speed_template::REQUEST_ABI,
+    sd_progress: speed_template::SETUP_SD_PROGRESS,
+    sd_board: speed_template::SETUP_SD_BOARD,
+    board_layout: speed_template::BOARD_LAYOUT,
+    diagnostics: Some(DiagnosticTables {
+        host_prelude: speed_template::SETUP_SD_HOST_PRELUDE,
+        host_variants: speed_template::SETUP_SD_HOST_VARIANTS,
+        handoff_ranges: speed_template::SETUP_SD_HANDOFF_RANGES,
+    }),
+    sd_secondary_release: speed_template::SETUP_SD_SECONDARY_RELEASE,
+    boot_ready: speed_template::A64_BOOT_READY,
+    boot_zero_gate: speed_template::A64_BOOT_ZERO_GATE,
+    externals: speed_template::EXTERNALS,
     internal_flash_binding: None,
 };
 const INTERNAL_FLASH: Loader = Loader {
@@ -1133,6 +1169,7 @@ fn package_inner(
     )?;
     let prefix = setup.verify(inverted)?;
     let loader = match (setup.card_loader, internal_flash.is_some()) {
+        (CardLoader::Standard, false) if SPEED_LOADER.load(std::sync::atomic::Ordering::Relaxed) => &CARD_SPEED,
         (CardLoader::Standard, false) => &CARD,
         (CardLoader::Standard, true) => &INTERNAL_FLASH,
         (CardLoader::Xe5, false) => {
