@@ -467,3 +467,48 @@ def test_system_read_mismatch_is_rejected_before_execution() -> None:
         pytest.raises((ValueError, RuntimeError), match="model value"),
     ):
         h.call(CODE, system_reads=[("CurrentEL", 0)])
+
+
+def test_prefetch_and_xpaclri_hints_retire_without_faulting() -> None:
+    # PRFM PLDL1KEEP,[x1]; PRFUM PLDL1KEEP,[x1,#-8]; XPACLRI; ADD x0,x0,#1; RET.
+    code = words(0xF9800020, 0xF89F8020, 0xD50320FF, 0x91000400, 0xD65F03C0)
+    with harness(code) as h:
+        result = h.call(CODE, args=(9, 0xDEAD_BEEF_0000))
+        assert result["returned"] and result["failure"] is None
+        assert result["return_value"] == 10
+        assert result["instructions"] == 5
+        assert result["stores"] == []
+
+
+@pytest.mark.parametrize("bad_size", [0, (1 << 20) - 1, 1 << 32, True])
+def test_translation_cache_size_bytes_validates_bounds(bad_size: int) -> None:
+    inputs = Aarch64Inputs(
+        images=(Aarch64Image("code", CODE, words(0xD65F03C0)),),
+        stack=(SP - 0x1000, SP + 64),
+        stack_pointer=SP,
+        return_address=RETURN,
+        scratch=(BASE + 0xC000, BASE + 0x10000),
+    )
+    with pytest.raises(ValueError, match="translation_cache_size_bytes"):
+        Aarch64DriverHarness(
+            inputs,
+            ram_fixture=[(DATA, bytes(32))],
+            translation_cache_size_bytes=bad_size,
+        )
+
+
+def test_translation_cache_size_bytes_override_executes_routine() -> None:
+    inputs = Aarch64Inputs(
+        images=(Aarch64Image("code", CODE, words(0x91000400, 0xD65F03C0)),),
+        stack=(SP - 0x1000, SP + 64),
+        stack_pointer=SP,
+        return_address=RETURN,
+        scratch=(BASE + 0xC000, BASE + 0x10000),
+    )
+    with Aarch64DriverHarness(
+        inputs,
+        ram_fixture=[(DATA, bytes(32))],
+        translation_cache_size_bytes=1 << 20,
+    ) as h:
+        result = h.call(CODE, args=(41,))
+        assert result["returned"] and result["return_value"] == 42
