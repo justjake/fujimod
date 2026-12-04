@@ -1459,24 +1459,194 @@ fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> 
     if image_origin != 0x274 {
         return Err("XP4 packet flash update origin differs from its registered DAT bias".into());
     }
+    let mut code_ranges = vec![
+        high_level.span("flash command routine"),
+        reader.span("stock flash reader"),
+        transfer.span("flash DMA transfer"),
+        initializer.span("flash controller initialization"),
+        preparation.span("flash read preparation"),
+    ];
+    let mut state_checks = vec![
+        json!({"name":"flash driver initialized","address":state_address,"size":4,"value":0x77666555u32}),
+    ];
+    // The stock reader serves the diagnostic query callback once its scratch,
+    // part descriptor and read mode are located. It takes 128-byte aligned
+    // requests.
+    let facts = xp4_stock_query_facts(
+        &locator,
+        &words,
+        reader_address,
+        initializer_address,
+        state_address,
+    )?;
+    code_ranges.push(facts.copy.span("flash scratch copy"));
+    state_checks.push(facts.mode_check);
     Ok(json!({
         "device":{"kind":"serial-nor"},
         "window":{"address":0xf0000000u64,"size":0x4000000u64},
         "e1_window":{"address":0xf0000000u64,"size":0x4000000u64},
         "update_image":{"dat_offset":image_origin,"xor":255},
-        "transport":null,
-        "code_ranges":[
-            high_level.span("flash command routine"),
-            reader.span("stock flash reader"),
-            transfer.span("flash DMA transfer"),
-            initializer.span("flash controller initialization"),
-            preparation.span("flash read preparation")
-        ],
-        "state_checks":[
-            {"name":"flash driver initialized","address":state_address,"size":4,"value":0x77666555u32}
-        ],
+        "reader":{
+            "symbol":"stock flash reader",
+            "alignment":128,
+            "scratch":facts.scratch,
+            "part":facts.part
+        },
+        "transport":"xp4-stock-query",
+        "code_ranges":code_ranges,
+        "state_checks":state_checks,
         "control":{"offset":0,"size":32768}
     }))
+}
+
+struct Xp4StockQueryFacts {
+    copy: Routine,
+    scratch: Value,
+    part: Value,
+    mode_check: Value,
+}
+
+/// The driver RAM and state the XP4 stock reader path relies on, located from
+/// the reader and the driver state.
+///
+/// The reader calls a staging copy that takes its buffer from driver state
+/// `+0x38` and its piece size from `+0x14`, and the initializer stores both.
+/// The part identification stores the active NOR part descriptor at `+0x58`,
+/// one per manufacturer it recognizes, and the mode setter stores the read
+/// mode byte at `+0x5c`. Every routine that writes either word is verified,
+/// so the published descriptors are all the driver can select. Mode 0 is the
+/// polled path the reader was analyzed for.
+fn xp4_stock_query_facts<L: Lookup>(
+    locator: &Locator<'_, L>,
+    reader_words: &[u32],
+    reader_address: u64,
+    initializer_address: u64,
+    state_address: u64,
+) -> Result<Xp4StockQueryFacts> {
+    const POINTER: u64 = 0x38;
+    const SIZE: u64 = 0x14;
+    const PART: u64 = 0x58;
+    const MODE: u64 = 0x5c;
+    const STATE_BYTES: u64 = 0x60;
+    let words_at = |address: u64, count: usize| -> Result<Vec<u32>> {
+        Ok(locator
+            .index
+            .read(locator.firmware, &locator.unit, address, count * 4)
+            .map_err(|error| error.to_string())?
+            .ok_or("unmapped XP4 stock reader code")?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| u32::from_le_bytes(*bytes))
+            .collect())
+    };
+
+    // ldr sb, [r3, #0x14], then ldr r0, [r7, #0x38] after mov r7, r3, with
+    // r3 the driver state.
+    let copies_through_state = |words: &[u32]| {
+        pair_is(&words[5..7], 3, state_address)
+            && words[7] == 0xe5939014
+            && words[8] == 0xe1a07003
+            && words[17] == 0xe5970038
+    };
+    let mut targets = BTreeSet::new();
+    for (index, &word) in reader_words.iter().enumerate() {
+        if word >> 28 == 0xe && word & 0x0f00_0000 == 0x0b00_0000 {
+            targets.insert(arm_branch_target(
+                reader_address + (index * 4) as u64,
+                word,
+            )?);
+        }
+    }
+    let mut copies = vec![];
+    for target in targets {
+        if words_at(target, 18).is_ok_and(|words| copies_through_state(&words)) {
+            copies.push(locator.routine(target)?);
+        }
+    }
+    let copy = one(copies, "XP4 stock reader scratch copy")?;
+    // movw/movt r4 to the driver state, then str r0, [r4, #0x14] and
+    // str r3, [r4, #0x38].
+    let initializer = words_at(initializer_address, 0x40)?;
+    let sets_scratch = initializer.windows(2).enumerate().any(|(at, pair)| {
+        pair_is(pair, 4, state_address)
+            && initializer[at..].contains(&0xe5840014)
+            && initializer[at..].contains(&0xe5843038)
+    });
+    if copy.header.ranges.len() != 1 || !sets_scratch {
+        return Err("XP4 stock reader scratch is not set by the flash initializer".into());
+    }
+
+    // Store sites of every routine that writes `target`, by routine.
+    let writers = |target: u64| -> Result<BTreeMap<u64, BTreeSet<u64>>> {
+        let mut writers = BTreeMap::<u64, BTreeSet<u64>>::new();
+        for (function_id, reference) in locator
+            .index
+            .referrers(locator.firmware, Some(&locator.unit), target)
+            .map_err(|error| error.to_string())?
+        {
+            if reference.kind == "WRITE" {
+                let function = locator
+                    .index
+                    .entry(function_id)
+                    .map_err(|error| error.to_string())?
+                    .ok_or("missing XP4 flash driver state reference")?;
+                writers
+                    .entry(function.function.key.address)
+                    .or_default()
+                    .insert(reference.site);
+            }
+        }
+        Ok(writers)
+    };
+
+    // Each store of the part word is movw/movt r3 to the word and movw/movt
+    // r2 to a mapped descriptor, then str r2, [r3].
+    let mut descriptors = BTreeSet::new();
+    for site in writers(state_address + PART)?.into_values().flatten() {
+        let words = words_at(site.saturating_sub(16), 5)?;
+        let descriptor = arm_mov_pair_for(words[2], words[3], 2).unwrap_or(0);
+        let mapped = locator
+            .index
+            .read(locator.firmware, &locator.unit, descriptor, 4)
+            .map_err(|error| error.to_string())?
+            .is_some();
+        if !pair_is(&words[..2], 3, state_address + PART)
+            || words[4] != 0xe5832000
+            || descriptor == 0
+            || !mapped
+        {
+            return Err("XP4 flash part identification stores an unrecognized value".into());
+        }
+        descriptors.insert(descriptor);
+    }
+    if descriptors.is_empty() {
+        return Err("XP4 flash part identification is not found".into());
+    }
+
+    // The mode setter is movw/movt r3 to the byte, then strb r0, [r3].
+    let modes = writers(state_address + MODE)?;
+    let [(mode_setter, sites)] = &modes.into_iter().collect::<Vec<_>>()[..] else {
+        return Err("XP4 flash read mode is not set by one routine".into());
+    };
+    let mode = words_at(*mode_setter, 5)?;
+    if !pair_is(&mode[2..4], 3, state_address + MODE)
+        || mode[4] != 0xe5c30000
+        || *sites != BTreeSet::from([mode_setter + 16])
+    {
+        return Err("XP4 flash read mode setter changed".into());
+    }
+
+    Ok(Xp4StockQueryFacts {
+        copy,
+        scratch: json!({
+            "state":{"address":state_address,"size":STATE_BYTES},
+            "pointer":state_address + POINTER,
+            "size":state_address + SIZE
+        }),
+        part: json!({"address":state_address + PART,"descriptors":descriptors}),
+        mode_check: json!({"name":"flash read mode","address":state_address + MODE,"size":1,"value":0}),
+    })
 }
 
 fn verify_xp4_packet_reader(
@@ -1506,6 +1676,11 @@ fn verify_xp4_packet_reader(
     }
 
     Ok(())
+}
+
+/// Whether `words` is a MOVW/MOVT pair that builds `value` in `register`.
+fn pair_is(words: &[u32], register: u32, value: u64) -> bool {
+    arm_mov_pair_for(words[0], words[1], register).is_ok_and(|built| built == value)
 }
 
 fn arm_mov_pair(low: u32, high: u32) -> Result<u64> {
@@ -1722,7 +1897,7 @@ pub fn image_offsets<L: Lookup>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Boundary, Index, Region, UnitInput, UnitLayout};
+    use crate::{Boundary, Index, Reference, Region, UnitInput, UnitLayout};
 
     #[test]
     fn mixed_driver_technology_follows_checked_identity() {
@@ -2164,5 +2339,139 @@ mod tests {
                 .named("candidate", |r| r.has("mov", "x0, #1"))
                 .is_err()
         );
+    }
+
+    /// A self-authored A32 driver: a staging copy and a decoy called by the
+    /// reader, the scratch stores of the initializer, a part identification
+    /// with two descriptor stores and a mode setter. `part_stores` and
+    /// `mode_writers` replace those routines' words and write references.
+    fn stock_driver(part_stores: &[(u32, u32)], mode_writers: &[u64]) -> Index {
+        const STATE: u32 = 0x2000;
+        let movw = |rd: u32, value: u32| {
+            0xe300_0000 | ((value & 0xf000) << 4) | (rd << 12) | (value & 0xfff)
+        };
+        let movt = |rd: u32, value: u32| movw(rd, value >> 16) | 0x0040_0000;
+        let mut words = vec![0xe1a0_0000u32; 0x500];
+        let at = |address: u64| ((address - 0x1000) / 4) as usize;
+        let copy = at(0x1400);
+        words[copy + 5] = movw(3, STATE);
+        words[copy + 6] = movt(3, STATE);
+        words[copy + 7] = 0xe593_9014;
+        words[copy + 8] = 0xe1a0_7003;
+        words[copy + 17] = 0xe597_0038;
+        let init = at(0x1800);
+        words[init + 26] = movw(4, STATE);
+        words[init + 27] = movt(4, STATE);
+        words[init + 39] = 0xe584_0014;
+        words[init + 44] = 0xe584_3038;
+        let mut part_sites = vec![];
+        for (n, &(descriptor, store)) in part_stores.iter().enumerate() {
+            let site = at(0x1a00) + n * 5;
+            words[site..site + 5].copy_from_slice(&[
+                movw(3, STATE + 0x58),
+                movt(3, STATE + 0x58),
+                movw(2, descriptor),
+                movt(2, descriptor),
+                store,
+            ]);
+            part_sites.push(0x1a10 + n as u64 * 20);
+        }
+        for &setter in mode_writers {
+            let site = at(setter);
+            words[site + 2] = movw(3, STATE + 0x5c);
+            words[site + 3] = movt(3, STATE + 0x5c);
+            words[site + 4] = 0xe5c3_0000;
+        }
+        let write = |site: u64, target: u32| Reference {
+            site,
+            target: u64::from(target),
+            kind: "WRITE".into(),
+            text: None,
+        };
+        let function = |address: u64, size: u64, references: Vec<Reference>| Boundary {
+            address,
+            ranges: vec![(address, address + size)],
+            names: vec![],
+            annotations: vec![],
+            references,
+        };
+        let mut functions = vec![
+            function(0x1400, 0x48, vec![]),
+            function(0x1600, 0x48, vec![]),
+            function(
+                0x1a00,
+                0x80,
+                part_sites
+                    .iter()
+                    .map(|&site| write(site, STATE + 0x58))
+                    .collect(),
+            ),
+        ];
+        functions.extend(
+            mode_writers
+                .iter()
+                .map(|&setter| function(setter, 0x20, vec![write(setter + 16, STATE + 0x5c)])),
+        );
+        let mut index = Index::new();
+        index
+            .add_unit(
+                UnitInput {
+                    layout: UnitLayout {
+                        firmware: "test".into(),
+                        unit: "main".into(),
+                        architecture: Architecture::Arm32,
+                        address_ranges: vec![(0x1000, 0x2400)],
+                        address_aliases: vec![],
+                    },
+                    functions,
+                },
+                vec![Region {
+                    address: 0x1000,
+                    bytes: words.iter().flat_map(|word| word.to_le_bytes()).collect(),
+                }],
+            )
+            .unwrap();
+        index
+    }
+
+    #[test]
+    fn stock_query_facts_come_from_the_driver_code() {
+        let branch = |site: u64, target: u64| {
+            0xeb00_0000 | (((target as i64 - site as i64 - 8) / 4) as u32 & 0xff_ffff)
+        };
+        let reader = [0, 0, 0, branch(0x100c, 0x1400), 0, branch(0x1014, 0x1600)];
+        let facts = |index: &Index| {
+            let locator = Locator {
+                index,
+                firmware: "test",
+                unit: "main".into(),
+            };
+            xp4_stock_query_facts(&locator, &reader, 0x1000, 0x1800, 0x2000)
+        };
+        const STORE: u32 = 0xe583_2000;
+        let found = facts(&stock_driver(
+            &[(0x2200, STORE), (0x2100, STORE), (0x2200, STORE)],
+            &[0x1c00],
+        ))
+        .unwrap();
+        assert_eq!(found.copy.header.key.address, 0x1400);
+        assert_eq!(
+            found.part,
+            json!({"address":0x2058,"descriptors":[0x2100,0x2200]})
+        );
+        assert_eq!(found.scratch["pointer"], 0x2038);
+        assert_eq!(found.mode_check["address"], 0x205c);
+
+        // A store of another register, an unmapped descriptor, no
+        // identification, or a second mode setter refuses.
+        for (stores, setters) in [
+            (&[(0x2100, STORE), (0x2200, 0xe583_1000)][..], &[0x1c00][..]),
+            (&[(0x2100, STORE), (0x9000, STORE)], &[0x1c00]),
+            (&[], &[0x1c00]),
+            (&[(0x2100, STORE)], &[0x1c00, 0x1d00]),
+            (&[(0x2100, STORE)], &[]),
+        ] {
+            assert!(facts(&stock_driver(stores, setters)).is_err());
+        }
     }
 }
