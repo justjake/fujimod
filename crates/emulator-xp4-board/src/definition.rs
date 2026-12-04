@@ -167,8 +167,9 @@ pub struct Definition {
     /// X-Processor Pro reset and gate controls base.
     #[serde(default)]
     pub xpp_reset_gates: Option<u64>,
+    /// X-Processor Pro SD hosts selected by the body SD card inputs.
     #[serde(default)]
-    pub xpp_sd: Option<XppSd>,
+    pub xpp_sd_hosts: Vec<XppSd>,
     /// X-Processor Pro DesignWare I2C buses with their declared parts.
     #[serde(default)]
     pub xpp_i2c: Vec<XppI2c>,

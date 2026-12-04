@@ -717,6 +717,7 @@ class BlockDeviceVariant46(TypedDict, total=False):
     reset_channel: Required[int]
     reset_ticks: Required[int]
     transfer_ticks: Required[int]
+    update_offset: Required[int]
 
 
 class BlockDeviceVariant47(TypedDict, total=False):
@@ -986,6 +987,7 @@ class BlockDeviceVariant87(TypedDict, total=False):
 
 class BlockDeviceVariant88(TypedDict, total=False):
     basis: Required[str]
+    channels: Required[int]
     model: Required[Literal["input_capture"]]
     transmit_requests: NotRequired[list[CaptureTransmit]]
 
@@ -4066,7 +4068,6 @@ class HardwareReset(TypedDict, total=False):
     loader_handoff: NotRequired[ResetLoaderHandoff | None]
     pll_input: NotRequired[ResetPllInput | None]
     processed_frame_input: NotRequired[ResetProcessedFrameInput | None]
-    sd_card: NotRequired[ResetSdCardInput | None]
     sd_cards: NotRequired[list[ResetSdSlotCard]]
     sensor_frame: NotRequired[ResetSensorFrame | None]
     sensor_input: NotRequired[ResetSensorInput | None]

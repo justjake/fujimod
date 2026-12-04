@@ -15,6 +15,7 @@
   ],
   "device": {
     "model": "input_capture",
+    "channels": 3,
     "transmit_requests": [
       {
         "channel": 0,

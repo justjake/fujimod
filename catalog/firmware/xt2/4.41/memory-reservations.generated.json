@@ -3,7 +3,7 @@
   "schema": 1,
   "id": "xt2-441-memory-reservations",
   "firmware_id": "xt2-441",
-  "dram_size": 16777216,
+  "dram_size": 1073741824,
   "reservations": [
     {
       "name": "font_library",

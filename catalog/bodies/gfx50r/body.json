@@ -159,18 +159,23 @@
           3
         ]
       },
-      "sd_card": {
-        "basis": "Declared 4 GiB SDHC card for ROM-to-SD execution; size, RCA and FAT32 geometry are synthetic.",
-        "format": {
-          "filesystem": "fat32",
-          "label": "CAMERA",
-          "partition_start": 2048,
-          "sectors_per_cluster": 64
-        },
-        "high_speed": false,
-        "rca": 1,
-        "sectors": 8388608
-      },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared 4 GiB SDHC card for ROM-to-SD execution; size, RCA and FAT32 geometry are synthetic.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 2048,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": false,
+            "rca": 1,
+            "sectors": 8388608
+          },
+          "host_base": 4294516736
+        }
+      ],
       "dram_refresh": {
         "basis": "Declared refresh level 0; not measured.",
         "level": 0

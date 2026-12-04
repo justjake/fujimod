@@ -115,18 +115,23 @@
           4
         ]
       },
-      "sd_card": {
-        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Declared, not measured: an empty 8 GiB SDHC card with high speed and without UHS-I or UHS-II modes, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, the layout of the other FujiMod REC configurations. A card was inserted during the measured power-ons (bank 10 bit 4 CARD_DET low); its identity, size and contents are not read.",
-        "format": {
-          "filesystem": "fat32",
-          "label": "CAMERA",
-          "partition_start": 8192,
-          "sectors_per_cluster": 64
-        },
-        "high_speed": true,
-        "rca": 1,
-        "sectors": 16777216
-      },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Declared, not measured: an empty 8 GiB SDHC card with high speed and without UHS-I or UHS-II modes, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, the layout of the other FujiMod REC configurations. A card was inserted during the measured power-ons (bank 10 bit 4 CARD_DET low); its identity, size and contents are not read.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294516736
+        }
+      ],
       "idle_serial_ports": [
         {
           "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Measured: nothing answers on serial channel 3 (logical device 0xb of the 0xed389c table). X-T20 2.11 section 5 0xc94358 sends a command byte, then 0xaa fill bytes, reading each received byte from +0x60 (0xc4b964) into the frame buffer at 0x11ddc55. In the s1 REC capture (2026-10-29) that buffer holds 23 ff: the command byte the body heard while sending it, then the idle-high line. The link's state byte 0x11dda50 is 0xff (0xc92a04), and the record 0x11ddb49 that command 0x20 fills (dispatcher 0xc92a28) is zero, so UI_SETP_FLASH_KIND (0x3e1) stays 0. On a port that read back its send word, the 0xaa fill decoded as flash kind 2, model 5 (0xc20090, 0xcec52c), and the AE statistics gate 0x1a36b55 stayed closed. Here every received byte reads 0xff, including the command byte, which the camera hears as sent.",
