@@ -41,5 +41,7 @@ jobs:
         run: cargo test --locked --manifest-path crates/simulation/Cargo.toml --lib
       - run: pnpm --filter fujimod-web test
       - run: pnpm --filter fujimod-web run build
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: pnpm --filter fujimod-web run test:prerender
       - run: pnpm --filter fujimod-web run test:dev-tools:browser

@@ -71,5 +71,6 @@ jobs:
       - name: Deploy with the assets fujimod.com serves
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           FUJIMOD_SIGNAL_URL: wss://share.fujimod.com/usb-proxy/signal
         run: pnpm run deploy -- --carry-from "$SITE"
