@@ -274,6 +274,14 @@
   "additionalProperties": false,
   "description": "One camera to open.",
   "properties": {
+    "access_point": {
+      "additionalProperties": true,
+      "description": "A virtual MT5931 access point and its attached network, using the\noptions validated by the Wi-Fi model.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "application_plan": {
       "description": "Host path of the application startup plan an X-Processor 4 or\nX-Processor Pro firmware starts from.",
       "type": [

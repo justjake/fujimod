@@ -89,6 +89,10 @@ pub struct CameraDescription {
     /// can be changed while the camera runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture_focus: Option<String>,
+    /// A virtual MT5931 access point and its attached network, using the
+    /// options validated by the Wi-Fi model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_point: Option<serde_json::Map<String, serde_json::Value>>,
     /// Scheduler engine: `unicorn` or `hypervisor`. Omitted, the run's engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
