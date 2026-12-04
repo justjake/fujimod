@@ -1295,6 +1295,32 @@ fn exr2_construction_connects_the_declared_sensor_to_a_physical_scene() {
 }
 
 #[test]
+fn exr2_construction_connects_the_x100t_leaf_shutter_sensor() {
+    let prepared = prepare("x100t-111", &[]).unwrap();
+    let sensor = exr2::SENSOR_FRAMES;
+    assert_eq!(prepared.scene["sensors"][sensor]["pixels"], "rgb24");
+    let nodes = prepared.devices_value["nodes"].as_array().unwrap();
+    let kind = |kind: &str| {
+        nodes
+            .iter()
+            .find(|node| node["model"]["kind"] == kind)
+            .unwrap()
+    };
+    let input = &kind("image-input")["model"];
+    assert_eq!(input["options"]["clock"]["source"]["kind"], "sensor");
+    assert_eq!(input["sensor"]["frames"], sensor);
+    let controls = &input["sensor"]["controls"];
+    assert_eq!(controls["kind"], "xtrans16");
+    // A fixed 23 mm lens projects the scene; a leaf shutter has no curtains.
+    assert_eq!(controls["projection"]["focal_length_mm"], 23.0);
+    assert!(controls["options"]["curtains"].is_null());
+    assert_eq!(
+        kind("external-frames")["model"]["radiometric"]["frames"],
+        sensor
+    );
+}
+
+#[test]
 fn exr2_construction_declares_the_xe2s_still_chain() {
     let prepared = prepare("xe2s-111", &[]).unwrap();
     let readback = &model(&prepared, "peripheral_13_image_input")["memory_outputs"];
