@@ -131,6 +131,7 @@ pub fn build_with_spi_inputs(
         .xpp_boot
         .as_ref()
         .and_then(|boot| boot.low_alias.map(|rom| (rom, boot.options.decoder)));
+    let dram_alias = definition.dram_alias;
     let ram_size = definition.ram_size;
     let cores = definition.cores;
     let dials = definition
@@ -272,6 +273,41 @@ pub fn build_with_spi_inputs(
                 },
             ],
         });
+    }
+    if let Some(alias) = dram_alias {
+        let end = alias
+            .checked_add(ram_size as u64)
+            .ok_or("XPP DRAM alias exceeds the physical address space")?;
+        if alias < ram_size as u64
+            || bus_dram.is_some()
+            || graph
+                .ram
+                .iter()
+                .any(|ram| alias < ram.base + ram.size as u64 && ram.base < end)
+            || windows
+                .iter()
+                .chain(fixed.iter())
+                .any(|&(lo, hi)| alias < hi && lo < end)
+        {
+            return Err("XPP DRAM alias overlaps another memory or device window".into());
+        }
+        for core in 0..cores {
+            graph.mappings.push(factory::MemoryMap {
+                core,
+                address: alias,
+                physical: 0,
+                size: ram_size,
+                permissions: 7,
+            });
+        }
+        graph
+            .dma_mappings
+            .push(fujimod_emulator::board::memory::BusMapping {
+                address: alias,
+                physical: 0,
+                size: ram_size,
+                permissions: 3,
+            });
     }
     let memory_ranges = graph
         .ram
