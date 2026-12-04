@@ -1649,6 +1649,8 @@ mod tests {
         assert_eq!(peer.as_array().unwrap().len(), 9);
         assert_eq!(peer[6], json!([]));
         assert!(peer[8].as_array().unwrap().contains(&json!(37)));
+        // The stock power-off writes its flags to register 17 before the cut.
+        assert!(peer[8].as_array().unwrap().contains(&json!(17)));
         assert_eq!(
             fields["checksum_power_alarm"],
             json!({"enable": 25, "seconds": 37})
