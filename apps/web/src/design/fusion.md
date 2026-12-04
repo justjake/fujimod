@@ -310,12 +310,14 @@ joined app; this branch's copy of playback and this document then retire.
 
 Where the two differ:
 
-- **Versions** are 1079's: saved when the editor is left, NEW VERSION 2
-  (naming the number it takes) to start another, editing the shot as taken starts one. They replace this
-  document's SAVE AS. Versions are numbered, and the number only goes up:
-  an erased version's number is never reused. The film's short name follows
-  it where a version is listed (3 CC, 4 AST). File names carry only the
-  number, never the film.
+- **Variants** are 1079's versions, and the editor calls them variants:
+  saved when the editor is left, editing the shot as taken starts one. The
+  section is THIS FRAME AND VARIANTS; its variants row is a strip of the
+  shot's variants (◀▶ choose one) with + NEW VARIANT at its right, which OK
+  also does. They replace this document's SAVE AS. Variants are numbered,
+  and the number only goes up: an erased variant's number is never reused.
+  The film's short name follows it where a variant is listed (3 CC, 4 AST).
+  File names carry only the number, never the film.
 - **▲▼ in playback** are 1079's: ▼ shows the histogram, and ▲▼ start and
   stop a movie.
 - **MENU/OK** is this document's: it always raises THIS FRAME, drawn as

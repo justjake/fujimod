@@ -134,7 +134,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
         return 'Press Q on a RAW photo, then open CUSTOM SETTINGS.';
       }
       if (s.editorSlotApplied) {
-        return "Applied as a new version. SAVE TO C… keeps the shot's look in a slot.";
+        return "Applied as a new variant. SAVE TO C… keeps the shot's look in a slot.";
       }
       return 'In CUSTOM SETTINGS, pick C1–C7 and press OK to apply it.';
     },
