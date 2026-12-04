@@ -203,6 +203,12 @@
         ],
         "basis": "The stock firmware drains the bus with a discarded read of the first address past its DRAM map: helper 0x14c9130 (slot 1) and classifier 0x14c8f4c read 0x60000000, and the app memory map 0x2e24fb8 ends there (Linux 0x40000000+0x10000000, shared 0x50000000+0xff00000, rpmsg 0x5ff00000+0x100000)."
       }
+    ],
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      }
     ]
   },
   "storage_slots": [
@@ -515,6 +521,31 @@
           "active_level": false
         }
       ]
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 12,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xs20-330"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xs20-330",
+            "address": 20615768,
+            "space": "code"
+          }
+        ]
+      }
     }
   ],
   "parts": [
