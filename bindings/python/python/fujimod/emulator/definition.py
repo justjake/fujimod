@@ -64,6 +64,7 @@ class Definition:
     mode: Literal["strict", "discovery"] = "strict"
     continue_refusals: bool = False
     adapters: Mapping[str, object] = field(default_factory=dict)
+    translation_cache_size_bytes: int | None = None
 
 
 @dataclass(frozen=True)

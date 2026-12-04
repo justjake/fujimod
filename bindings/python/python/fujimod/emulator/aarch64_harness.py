@@ -285,6 +285,8 @@ class Aarch64DriverHarness:
     creating a fresh caller for each call.
     """
 
+    DEFAULT_TRANSLATION_CACHE_SIZE_BYTES = 2 << 20
+
     def __init__(
         self,
         inputs: Aarch64Inputs,
@@ -294,6 +296,7 @@ class Aarch64DriverHarness:
         quantum: int = 1000,
         interrupts: Mapping[str, object] | None = None,
         reusable: bool = False,
+        translation_cache_size_bytes: int | None = None,
     ) -> None:
         if not isinstance(inputs, Aarch64Inputs):
             raise TypeError("AArch64 caller requires Aarch64Inputs")
@@ -307,6 +310,13 @@ class Aarch64DriverHarness:
             raise ValueError("Interrupts apply only to a caller without a device set")
         if type(quantum) is not int or quantum < 1:
             raise ValueError("Quantum must be positive")
+        if translation_cache_size_bytes is not None and (
+            type(translation_cache_size_bytes) is not int
+            or not (1 << 20) <= translation_cache_size_bytes < (1 << 32)
+        ):
+            raise ValueError(
+                "translation_cache_size_bytes must be an integer between 1 MiB and 4 GiB"
+            )
         self.inputs, self.quantum = inputs, quantum
         self._fixture = [(a, bytes(data)) for a, data in ram_fixture]
         self._patches = [(a, bytes(data)) for a, data in patches]
@@ -413,6 +423,11 @@ class Aarch64DriverHarness:
             assets=tuple(Asset(name, len(data)) for name, data in assets.items()),
             images=tuple(Image(i.name, i.address) for i in inputs.images),
             quantum=quantum,
+            translation_cache_size_bytes=(
+                translation_cache_size_bytes
+                if devices is not None or translation_cache_size_bytes is not None
+                else self.DEFAULT_TRANSLATION_CACHE_SIZE_BYTES
+            ),
         )
         self._execution = dict(definition.execution)
         self._devices = json.loads(json.dumps(dict(definition.devices)))
