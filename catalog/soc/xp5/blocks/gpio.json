@@ -19,16 +19,12 @@
       "output": "port0-pin4",
       "line": 27,
       "core": "core4"
-    },
-    {
-      "output": "port18-pin5",
-      "line": 121
     }
   ],
   "device": {
     "model": "xp5_gpio",
     "pad_model": "data-latch",
-    "basis": "GPIO controller Input pads read their data latch while it is set (the X-H2S companion START configures pad 0.4 and the peer-ready status depends on it). Pins 0.0 and 0.1 raise INTIDs 116 and 117 (records 1 and 2 of the X-E5 1.12 table at 0x01a62c58); pin 0.4 raises companion NVIC line 27 (X-H2S companion handler 0x18d50). Pin 18.5 raising INTID 121 is an emulator stand-in, NOT a located pad: the X-H2 5.33 power-controller interrupt is INTID 121 (logical 0xbb, descriptor [0x79, 0xc0, 3, 0] at 0x18e3e30 + 0xbb * 16, handler 0x13cecc0 registered at 0x13cfd38), but the pad behind it is not established; only a body that connects 18.5 (the X-H2) wires it."
+    "basis": "GPIO controller Input pads read their data latch while it is set (the X-H2S companion START configures pad 0.4 and the peer-ready status depends on it). Pins 0.0 and 0.1 raise INTIDs 116 and 117 (records 1 and 2 of the X-E5 1.12 table at 0x01a62c58); pin 0.4 raises companion NVIC line 27 (X-H2S companion handler 0x18d50)."
   },
   "evidence": [
     {

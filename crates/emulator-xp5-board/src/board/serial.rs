@@ -122,73 +122,9 @@ struct CountingDial {
     /// arrive as edges: a multiple of [`FRONT_EDGES`] is front detents, any
     /// other count is rear detents (see `ladders::CountingDial`).
     front: Option<i32>,
-    /// With a shared-register dial, the pads that carry the controller's
-    /// interrupt output (see [`DIAL_IRQ_PAD`]).
-    pins: Option<SharedPins>,
-    /// Local test switches, read once when the dial is built (see [`DialTestSwitches`]).
-    switches: DialTestSwitches,
-    /// The pad is held low to announce that [`DIAL_FLAG`] cleared, until the guest reads the
-    /// flag register again (see [`DIAL_FLAG`]).
-    announcing_clear: bool,
 }
 /// Edges per front-dial detent on a register shared with the rear dial.
 pub const FRONT_EDGES: i32 = 64;
-/// With a shared-register dial (X-H2), the controller's "dial moved" flag:
-/// register 0x0e bit 12. The X-H2 5.33 dial handler 0x14028a8 reads the counts in
-/// register 0x41 only while it is set (gate 0x13cedd8 on the 0x0e copy at 0x2077624;
-/// 0x40 bit 0 must also be clear). The power-status poll 0x13d1290 refreshes that copy
-/// (0x13cf2ec reads 0x0e, 0x40 and 0x41 in that order) through the register cache 0x13cf154,
-/// and the cached 0x0e is read from the wire again only after the cache group is invalidated,
-/// chiefly by the INTID 121 handler 0x13cecc0 (see [`DIAL_IRQ_PAD`]). The poll also tests the
-/// same bit (0x13d1374) and, while it stays set, takes its battery path every pass. So when a
-/// read of 0x41 empties both counts and the flag clears, the controller pulls the pad low
-/// again and holds it until the guest reads 0x0e: without that the guest keeps the flag set
-/// from its last 0x0e read forever (and in 5 of 7 runs with dial turns shut down on an empty
-/// battery about 5 s later). Whether the real controller announces the clear this way is
-/// NOT established; it is the only way the 5.33 cache can learn of it.
-const DIAL_FLAG: (u8, u16) = (0x0e, 1 << 12);
-/// The pad that stands in for the controller's interrupt output, active low. The X-H2 5.33
-/// registers 0x13cecc0 for logical interrupt 0xbb (0x13cfd38; descriptor 0x18e3e30 + 0xbb * 16
-/// = [0x79, 0xc0, 3, 0] = INTID 121); the handler invalidates cache group 1 of the register
-/// reader 0x13cf154, which holds 0x0e, 0x40 and 0x41 (table 0x1c4f280). Without it the guest
-/// serves 0x41 from the cache after startup and never sees a turn. The real pad behind INTID
-/// 121 is NOT established; port 18 pin 5 is a stand-in that the XP5 GPIO block routes to 121
-/// and the X-H2 body connects (`power-controller-interrupt`). 19.15 was used first, but 5.33
-/// names 0x13000f in its pin tables (0x18fbe78 and others) and the camera stopped after a
-/// turn; no 5.33 code or table names 18.5.
-pub const DIAL_IRQ_PAD: (usize, usize) = (18, 5);
-/// Local test switches for the X-H2 dial interrupt, from the environment.
-#[derive(Clone, Copy, Default)]
-struct DialTestSwitches {
-    /// `FUJIMOD_XH2_DIAL41_BITS=0x4000` ORs extra bits into the dial register's answer. The
-    /// 5.33 power-status handler tests reg 0x41 bit 14 (0x207766f bit 6) on the bit-12 path
-    /// (0x13d1398); its meaning is NOT established.
-    extra_bits: u16,
-    /// `FUJIMOD_XH2_NO_DIAL_FLAG=1` raises only the interrupt on a turn, without 0x0e bit 12,
-    /// which the 5.33 power-status handler 0x13d1290 also tests (0x13d1374).
-    no_flag: bool,
-}
-impl DialTestSwitches {
-    fn from_env() -> Self {
-        Self {
-            extra_bits: std::env::var("FUJIMOD_XH2_DIAL41_BITS")
-                .ok()
-                .and_then(|v| u16::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
-                .unwrap_or(0),
-            no_flag: std::env::var_os("FUJIMOD_XH2_NO_DIAL_FLAG").is_some(),
-        }
-    }
-}
-impl CountingDial {
-    /// Drive the stand-in interrupt pad: low raises INTID 121, high releases it.
-    fn drive_interrupt(&self, low: bool) {
-        if let Some(pins) = &self.pins {
-            pins.lock()
-                .expect("GPIO pins poisoned")
-                .set_input(DIAL_IRQ_PAD.0, DIAL_IRQ_PAD.1, !low);
-        }
-    }
-}
 /// Bound of detents the host may queue ahead of the guest's reads.
 const COUNT_LIMIT: i32 = 1 << 16;
 impl Endpoint for CountingDial {
@@ -203,17 +139,10 @@ impl Endpoint for CountingDial {
     }
     fn transfer(&mut self, frame: fujimod_emulator_parts_io::serial::Frame, now_ns: u64) -> u16 {
         let command = frame.word as u8;
-        let starts = self.inner.transfer_position() == 0;
-        let reads = |register: u8| starts && command & 0x80 == 0 && command & 0x7f == register;
-        // The guest is talking to the controller again: the interrupt has been taken. A
-        // cleared flag stays announced until the guest reads the flag register itself.
-        if reads(DIAL_FLAG.0) {
-            self.announcing_clear = false;
-        }
-        if starts && !self.announcing_clear {
-            self.drive_interrupt(false);
-        }
-        if reads(self.register) {
+        if self.inner.transfer_position() == 0
+            && command & 0x80 == 0
+            && command & 0x7f == self.register
+        {
             let steps = self.count.clamp(-8, 7);
             self.count -= steps;
             let mut value = (steps as u16) & 0xf;
@@ -221,15 +150,7 @@ impl Endpoint for CountingDial {
                 let steps = (*front).clamp(-8, 7);
                 *front -= steps;
                 value |= ((steps as u16) & 0xf) << 4;
-                let (register, bit) = DIAL_FLAG;
-                let flags = self.inner.register(register);
-                if self.count == 0 && *front == 0 && flags & bit != 0 {
-                    self.inner.set_register(register, flags & !bit);
-                    self.announcing_clear = true;
-                    self.drive_interrupt(true);
-                }
             }
-            value |= self.switches.extra_bits;
             self.inner.set_register(self.register, value);
         }
         self.inner.transfer(frame, now_ns)
@@ -254,7 +175,6 @@ impl Endpoint for CountingDial {
         if let Some(front) = &mut self.front {
             *front = 0;
         }
-        self.announcing_clear = false;
         self.inner.restore_checkpoint(saved)
     }
     fn save(&self) -> serde_json::Value {
@@ -265,7 +185,6 @@ impl Endpoint for CountingDial {
         if let Some(front) = &mut self.front {
             *front = 0;
         }
-        self.announcing_clear = false;
         self.inner.restore(state)
     }
     fn set_input_bits(&mut self, register: u8, mask: u16, value: u16) -> Result<(), String> {
@@ -289,14 +208,6 @@ impl Endpoint for CountingDial {
         match &mut self.front {
             Some(front) if steps != 0 && steps % FRONT_EDGES == 0 => *front += steps / FRONT_EDGES,
             _ => self.count += steps,
-        }
-        if self.front.is_some() && steps != 0 {
-            if !self.switches.no_flag {
-                let (register, bit) = DIAL_FLAG;
-                let flags = self.inner.register(register) | bit;
-                self.inner.set_register(register, flags);
-            }
-            self.drive_interrupt(true);
         }
         Ok(())
     }
@@ -486,13 +397,6 @@ fn endpoint(
                     register,
                     count: 0,
                     front: front.then_some(0),
-                    pins: if front { pins.clone() } else { None },
-                    switches: if front {
-                        DialTestSwitches::from_env()
-                    } else {
-                        DialTestSwitches::default()
-                    },
-                    announcing_clear: false,
                 }),
                 None => Box::new(part),
             };
@@ -655,89 +559,6 @@ mod tests {
         // -3 as a signed nibble, then cleared by that read.
         assert_eq!(read(endpoint.as_mut(), 0x36), 0xd);
         assert_eq!(read(endpoint.as_mut(), 0x36), 0);
-    }
-
-    #[test]
-    fn a_shared_register_dial_raises_its_flag_until_both_counts_are_read() {
-        let mut endpoint = endpoint(
-            Part::PowerController {
-                registers: Default::default(),
-                rtc_seconds: 0,
-                rtc_valid: true,
-                programmer: None,
-            },
-            Some((0x41, true)),
-            None,
-        )
-        .unwrap();
-        let (flag_register, flag) = DIAL_FLAG;
-        assert_eq!(read(endpoint.as_mut(), flag_register) & flag, 0);
-        endpoint.count_steps(2).unwrap();
-        endpoint.count_steps(-FRONT_EDGES).unwrap();
-        assert_eq!(read(endpoint.as_mut(), flag_register) & flag, flag);
-        // Rear +2 in bits 3..0, front -1 in bits 7..4; that read empties both counts.
-        assert_eq!(read(endpoint.as_mut(), 0x41), 0xf2);
-        assert_eq!(read(endpoint.as_mut(), flag_register) & flag, 0);
-    }
-
-    #[test]
-    fn a_shared_register_dial_turn_pulls_its_interrupt_pad_low_until_the_next_transfer() {
-        use fujimod_emulator_devices::xp5::pins::Pins;
-        let pins = Pins::shared();
-        let mut endpoint = endpoint(
-            Part::PowerController {
-                registers: Default::default(),
-                rtc_seconds: 0,
-                rtc_valid: true,
-                programmer: None,
-            },
-            Some((0x41, true)),
-            Some(pins.clone()),
-        )
-        .unwrap();
-        let level = || pins.lock().unwrap().level(DIAL_IRQ_PAD.0, DIAL_IRQ_PAD.1);
-        assert_eq!(level(), 1);
-        endpoint.count_steps(1).unwrap();
-        assert_eq!(level(), 0);
-        // Any transfer after a turn means the interrupt was taken.
-        read(endpoint.as_mut(), 0x03);
-        assert_eq!(level(), 1);
-    }
-
-    #[test]
-    fn a_shared_register_dial_announces_its_cleared_flag_until_the_guest_reads_it() {
-        use fujimod_emulator_devices::xp5::pins::Pins;
-        let pins = Pins::shared();
-        let mut endpoint = endpoint(
-            Part::PowerController {
-                registers: Default::default(),
-                rtc_seconds: 0,
-                rtc_valid: true,
-                programmer: None,
-            },
-            Some((0x41, true)),
-            Some(pins.clone()),
-        )
-        .unwrap();
-        let level = || pins.lock().unwrap().level(DIAL_IRQ_PAD.0, DIAL_IRQ_PAD.1);
-        let (flag_register, flag) = DIAL_FLAG;
-        endpoint.count_steps(1).unwrap();
-        // The guest refreshes 0x0e (flag set), then reads the count: the flag clears and the
-        // pad falls again so that the guest's cached 0x0e (5.33 0x2077624) is refreshed.
-        assert_eq!(read(endpoint.as_mut(), flag_register) & flag, flag);
-        assert_eq!(level(), 1);
-        assert_eq!(read(endpoint.as_mut(), 0x41), 0x1);
-        assert_eq!(level(), 0);
-        // Other registers do not take the announcement; the flag register does.
-        read(endpoint.as_mut(), 0x03);
-        assert_eq!(level(), 0);
-        assert_eq!(read(endpoint.as_mut(), flag_register) & flag, 0);
-        assert_eq!(level(), 1);
-        // Reading empty counts again with the flag already clear announces nothing.
-        assert_eq!(read(endpoint.as_mut(), 0x41), 0);
-        assert_eq!(level(), 1);
-        read(endpoint.as_mut(), 0x03);
-        assert_eq!(level(), 1);
     }
 
     #[test]
