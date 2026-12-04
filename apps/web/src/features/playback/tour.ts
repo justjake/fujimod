@@ -116,11 +116,13 @@ export const TOUR_STEPS: readonly TourStep[] = [
       if (s.editorCropped) {
         return 'Cropped. POSITION and SIZE place the frame; RESET CROP undoes it.';
       }
-      return 'Open CROP and pick a shape with ◀ ▶.';
+      if (!s.editorOnCrop) return 'Turn FRONT to move to CROP.';
+      return 'Pick a shape with ◀ ▶.';
     },
     targets: (s) => {
       if (!s.editorOpen) return ['q'];
-      return s.editorCropped ? ['back'] : ['right'];
+      if (s.editorCropped) return ['back'];
+      return s.editorOnCrop ? ['right'] : ['fr'];
     },
     done: (s) => Boolean(s.editorOpen && s.editorCropped),
   },

@@ -17,10 +17,12 @@ import {
   frameActions,
   initialFilmCatalog,
   isRecipeDirty,
+  sectionOfFocus,
   settingsIn,
   type EditVersion,
   type UnifiedState,
 } from './editor/model';
+import { isFullFrame } from './editor/crop';
 import { buildSampleCard, fno } from './sample-card';
 
 const card = buildSampleCard();
@@ -69,6 +71,16 @@ test('EXPOSURE is the version’s push or pull, and REVERT TO AS SHOT undoes it'
   expect(reverted.activeVersion).toBe(1);
   expect(reverted.recipe).toEqual(s.recipe);
   expect(reverted.versions?.[1].recipe.exposure).toBe(EXPOSURE_ZERO);
+});
+
+test('FRONT moves from THIS FRAME to CROP, where ▶ picks a shape', () => {
+  const onCrop = press(opened(), 'fr').state;
+  expect(sectionOfFocus(onCrop.focus)).toBe('crop');
+  const free = press(onCrop, 'right').state;
+  expect(free.shotCrop?.aspect).toBe('free');
+  const cropped = press(free, 'right').state;
+  expect(cropped.shotCrop?.aspect).toBe('17:6');
+  expect(cropped.shotCrop && isFullFrame(cropped.shotCrop)).toBe(false);
 });
 
 /** OK on the frame's row, then the action labeled `label`. */

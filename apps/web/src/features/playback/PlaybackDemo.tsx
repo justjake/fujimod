@@ -15,6 +15,7 @@ import { ThemedScreen } from '../../design/kit/theme';
 import {
   SPLIT,
   activeRawFrame,
+  sectionOfFocus,
   stateRaws,
   stateSavedRecipes,
   switchRawFrame,
@@ -298,6 +299,7 @@ export function PlaybackDemo() {
       editorCompare: Boolean(ed.compare),
       editorFilmExpanded: !ed.collapsed.film,
       editorCropped: Boolean(ed.shotCrop && !isFullFrame(ed.shotCrop)),
+      editorOnCrop: sectionOfFocus(ed.focus) === 'crop',
       editorSlotApplied: slotApplied(ed),
       editorCreated: ed.created > 0,
     };
