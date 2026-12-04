@@ -890,6 +890,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
         sd_card_transfer_ticks: first.transfer_ticks,
         card_layout: first.layout.clone(),
         card_initialization_fault: first.initialization_fault.clone(),
+        data_cache_checked: Vec::new(),
     };
     let screenshot = boot_options.path(&run.screenshot);
     let limit = run.instruction_limit.unwrap_or(2_000_000_000);
@@ -1369,6 +1370,7 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
         sd_card_transfer_ticks: None,
         card_layout: None,
         card_initialization_fault: None,
+        data_cache_checked: Vec::new(),
         camera_settings: if boot::startup_path(&options.resolved)? == StartupPath::Exr2 {
             BTreeMap::new()
         } else {

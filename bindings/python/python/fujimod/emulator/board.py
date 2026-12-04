@@ -439,6 +439,7 @@ class Board:
         firmware_files: Mapping[str, object] | None = None,
         application_plan: str | PathLike[str] | None = None,
         face_result_profile: Literal["empty", "box64x20", "box172x120"] | None = None,
+        data_cache_checked: Sequence[Mapping[str, int]] = (),
         overlays: Sequence[str] = (),
         run_to_rec: bool | None = None,
         boot_cache: bool | None = None,
@@ -472,8 +473,12 @@ class Board:
         that declares no REC readiness facts, the board is returned before its
         first instruction with the boot controls held: run it and call
         `release_holds` to finish the boot. `snapshot` restores a checkpoint
-        file instead of booting. Relative paths resolve from the current
-        directory.
+        file instead of booting. `data_cache_checked` lists physical RAM
+        ranges (`{"address": ..., "size": ...}`) the processors' data-cache
+        model follows, so a stale or dirty line read through the uncached
+        alias is refused; it is slow, uses the Unicorn backend and never the
+        boot cache, and applies to EXR II bodies. Relative paths resolve from
+        the current directory.
         """
         request: dict[str, object] = {"body": cls._identifier(body, "body")}
         if firmware is not None:
@@ -552,6 +557,24 @@ class Board:
                 key: cls._input_path(cast("str | PathLike[str]", value), key)
                 for key, value in firmware_files.items()
             }
+        if isinstance(data_cache_checked, (str, bytes)) or not isinstance(
+            data_cache_checked, Sequence
+        ):
+            raise TypeError("data_cache_checked must be a sequence of ranges")
+        ranges: list[dict[str, int]] = []
+        for item in data_cache_checked:
+            if (
+                not isinstance(item, Mapping)
+                or set(item) != {"address", "size"}
+                or any(type(value) is not int or value < 0 for value in item.values())
+                or item["size"] < 1
+            ):
+                raise TypeError(
+                    "data_cache_checked ranges map address and size to integers, size >= 1"
+                )
+            ranges.append({"address": item["address"], "size": item["size"]})
+        if ranges:
+            request["data_cache_checked"] = ranges
         if isinstance(overlays, (str, bytes)) or not isinstance(overlays, Sequence):
             raise TypeError("overlays must be a sequence of catalog overlay IDs")
         if any(type(overlay) is not str or not overlay for overlay in overlays):

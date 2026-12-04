@@ -229,6 +229,7 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                     sd_card_transfer_ticks: None,
                     card_layout: None,
                     card_initialization_fault: None,
+                    data_cache_checked: Vec::new(),
                     camera_settings: Default::default(),
                     clock_seconds_2000: None,
                     scene: None,

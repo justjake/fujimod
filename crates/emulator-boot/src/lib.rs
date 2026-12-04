@@ -118,6 +118,10 @@ pub struct Options {
     /// The modeled SD host's initialization fault, as the catalog device
     /// model names it, in place of none.
     pub card_initialization_fault: Option<serde_json::Value>,
+    /// Physical `[begin, end)` RAM ranges the data-cache model follows, so a
+    /// stale or dirty line exposed through the uncached alias is refused.
+    /// Empty checks nothing. A checked run needs the Unicorn CPU backend.
+    pub data_cache_checked: Vec<(u64, u64)>,
 }
 
 /// A declared FAT card geometry for a stock SD card.
@@ -1033,6 +1037,9 @@ pub struct Request {
     pub card_layout: Option<CardLayout>,
     /// The modeled SD host's initialization fault, in place of none.
     pub card_initialization_fault: Option<serde_json::Value>,
+    /// Physical `[begin, end)` RAM ranges the EXR II data-cache model follows
+    /// (see [`Options::data_cache_checked`]).
+    pub data_cache_checked: Vec<(u64, u64)>,
     /// Named camera settings the firmware's settings record writes before the
     /// first instruction (XP5 user profile, XP4 journal). EXR II runs take
     /// theirs through the run's power-on settings.
@@ -1068,6 +1075,9 @@ pub fn open_request(
     {
         return Err("SD card options apply only to EXR II runs".into());
     }
+    if !request.data_cache_checked.is_empty() && path != StartupPath::Exr2 {
+        return Err("data-cache checks apply only to EXR II runs".into());
+    }
     let mut cards = request.cards;
     let mut card_after_open = None;
     let inputs = match path {
@@ -1102,6 +1112,7 @@ pub fn open_request(
                     sd_card_transfer_ticks: request.sd_card_transfer_ticks,
                     card_layout: request.card_layout.clone(),
                     card_initialization_fault: request.card_initialization_fault.clone(),
+                    data_cache_checked: request.data_cache_checked.clone(),
                 },
                 mode: discovery_mode(request.discovery),
             }
@@ -1339,6 +1350,7 @@ fn open_exr2(
     if let Some(fault) = &options.card_initialization_fault {
         prepared.set_card_initialization_fault(fault)?;
     }
+    prepared.set_data_cache_checked(&options.data_cache_checked)?;
     let update = checked_update(options.update, &prepared.update)?;
     let boot_rom = checked_boot_rom(options.boot_rom, &prepared.boot_rom.content)?;
     let inputs = InputBytes {
@@ -1367,6 +1379,21 @@ fn open_exr2(
 }
 
 impl Prepared {
+    /// Make the processors' data-cache models follow `ranges` (empty: none).
+    fn set_data_cache_checked(&mut self, ranges: &[(u64, u64)]) -> Result<(), String> {
+        if ranges.is_empty() {
+            return Ok(());
+        }
+        graph::check_data_cache(&mut self.execution, ranges)?;
+        // The checked ranges are part of the definition a copy is rebuilt from.
+        self.execution_value = graph::value(
+            &self.resolved.reference,
+            &self.execution,
+            self.execution_policy.instructions_per_tick,
+        );
+        Ok(())
+    }
+
     /// Format the modeled SD card with the caller's declared FAT geometry.
     fn set_card_layout(&mut self, layout: &CardLayout) -> Result<(), String> {
         layout.validate()?;

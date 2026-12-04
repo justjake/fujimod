@@ -194,6 +194,7 @@ impl Boot for CatalogBoot {
             sd_card_transfer_ticks: None,
             card_layout: None,
             card_initialization_fault: None,
+            data_cache_checked: Vec::new(),
         };
         let mut session =
             boot::open(resolved, boot::StartupInputs::Exr2 { options, mode })?.session;

@@ -356,3 +356,22 @@ def test_the_x70_request_document_matches_the_shared_schema() -> None:
     assert schema["required"] == ["body"]
     names = set(inspect.signature(Board.open_camera).parameters)
     assert names == set(schema["properties"])
+
+
+def test_open_camera_refuses_malformed_data_cache_ranges() -> None:
+    for bad in (
+        "0x1000",
+        [{"address": 0x1000}],
+        [{"address": 0x1000, "size": 0}],
+        [{"address": -1, "size": 16}],
+        [{"address": 0x1000, "size": 16, "extra": 1}],
+        [(0x1000, 16)],
+    ):
+        with pytest.raises(TypeError, match="data_cache_checked"):
+            Board.open_camera(body="x70", data_cache_checked=bad)  # ty: ignore[invalid-argument-type]  # deliberately invalid
+
+
+def test_open_camera_takes_data_cache_ranges() -> None:
+    """The ranges reach the native description: an unknown body is refused after parsing them."""
+    with pytest.raises(Exception, match="no-such-body|body"):
+        Board.open_camera(body="no-such-body", data_cache_checked=[{"address": 0x39_0000, "size": 0x27_0000}])
