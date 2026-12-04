@@ -6,7 +6,7 @@
 
 use fujimod_catalog::reference::SocBlockRecord;
 use fujimod_catalog::{Body, Firmware, Ip, Part, Soc};
-use fujimod_catalog_controls::PhysicalControls;
+use fujimod_catalog_controls::{FirmwareControlLinks, PhysicalControls};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fs;
@@ -29,6 +29,8 @@ pub enum RecordKind {
     Part,
     /// `firmware/<body>/<version>/firmware.json`.
     Firmware,
+    /// `firmware/<body>/<version>/control-links.json`.
+    ControlLinks,
 }
 
 impl RecordKind {
@@ -51,6 +53,7 @@ impl RecordKind {
             ["bodies", _, "controls.json"] => Some(Self::Controls),
             ["parts", _, "part.json"] => Some(Self::Part),
             ["firmware", _, _, "firmware.json"] => Some(Self::Firmware),
+            ["firmware", _, _, "control-links.json"] => Some(Self::ControlLinks),
             _ => None,
         }
     }
@@ -66,6 +69,7 @@ pub fn format_record(kind: RecordKind, bytes: &[u8]) -> Result<Vec<u8>, String> 
         RecordKind::Controls => format::<PhysicalControls>(bytes),
         RecordKind::Part => format::<Part>(bytes),
         RecordKind::Firmware => format::<Firmware>(bytes),
+        RecordKind::ControlLinks => format::<FirmwareControlLinks>(bytes),
     }
 }
 
@@ -212,6 +216,13 @@ mod tests {
         assert_eq!(
             RecordKind::for_path(root, Path::new("catalog/firmware/xt3/5.11/firmware.json")),
             Some(RecordKind::Firmware)
+        );
+        assert_eq!(
+            RecordKind::for_path(
+                root,
+                Path::new("catalog/firmware/xt20/2.11/control-links.json")
+            ),
+            Some(RecordKind::ControlLinks)
         );
         assert_eq!(
             RecordKind::for_path(
