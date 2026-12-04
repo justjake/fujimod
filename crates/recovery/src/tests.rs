@@ -263,6 +263,19 @@ fn recipes_declare_a_stock_stack_exactly_when_it_lies_inside_the_copied_setup() 
 }
 
 #[test]
+fn xm5_has_a_bundled_startup_recipe() {
+    let recipe = Recipe::bundled("xm5-130").unwrap().unwrap();
+    assert!(recipe.missing_facts().is_empty());
+    assert!(recipe.plan.is_some());
+    assert!(recipe.updater.is_some());
+    let setup = recipe.xp5.unwrap();
+    assert_eq!(setup.card_loader, xp5::CardLoader::Xm5);
+    assert_eq!(setup.extension_alignment, xp5::ExtensionAlignment::Page4KiB);
+    assert_eq!(setup.preloaded_ram_edits.len(), 1);
+    assert!(setup.card_boot.is_none());
+}
+
+#[test]
 fn xe5_has_a_bundled_startup_recipe() {
     let recipe = Recipe::bundled("xe5-112").unwrap().unwrap();
     assert!(recipe.missing_facts().is_empty());
