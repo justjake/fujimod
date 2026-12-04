@@ -489,6 +489,10 @@ struct CoreShared {
     parallel_ram: Cell<bool>,
     parallel_domain: RefCell<Option<exclusive::Shared>>,
     sole_code_translator: Cell<bool>,
+    /// Peers may register code watches while this Thumb core runs: they raise
+    /// `code_watch_guard`, which translated stores check before and after
+    /// storing, so guarded pages can store unwatched words inline.
+    concurrent_code_watches: Cell<bool>,
     sole_window_processor: Cell<bool>,
     window_write_pages: RefCell<Option<Arc<BTreeSet<u64>>>>,
     guest_clock: Cell<Option<Clock>>,
@@ -1109,6 +1113,25 @@ impl CoreShared {
         self.protect_fastmem_backing(page);
     }
 
+    /// A translated Thumb store completed while `code_watch_guard` was
+    /// raised: a peer may have read the old bytes for a new code watch.
+    fn observed_store(&self, address: u32, size: usize) {
+        let base = self.inline_page(address);
+        assert!(
+            self.thumb_only && !base.is_null(),
+            "completed direct store at {address:#x} ({size} bytes) without an inline page"
+        );
+        let pointer = base
+            .map_addr(|bias| bias & !3)
+            .wrapping_add((address & 4095) as usize);
+        // The store has already committed to shared RAM.
+        self.code_tracker.note_possible_write(pointer, size);
+        self.sync_code_watch_guard();
+        if self.invalidations.borrow().pending() {
+            unsafe { ffi::dynarmic_halt_after_access(self.inst.get()) };
+        }
+    }
+
     fn sync_code_watch_guard(&self) {
         if self.code_watch_guard.load(Ordering::Acquire) == 0 {
             return;
@@ -1132,7 +1155,7 @@ impl CoreShared {
         } else if changed {
             self.revoke_inline_stores(|page| self.code_tracker.watched(page as *const u8));
         }
-        if !self.thumb_only && self.parallel_ram.get() {
+        if (!self.thumb_only || self.concurrent_code_watches.get()) && self.parallel_ram.get() {
             self.code_watch_guard.store(0, Ordering::SeqCst);
             if self.code_tracker.watch_revision() != revision {
                 self.code_watch_guard.store(1, Ordering::SeqCst);
@@ -1873,7 +1896,9 @@ impl CoreShared {
         let tag = if !write_allowed {
             1
         } else if let Some(words) = self.code_tracker.watched_words(pointer) {
-            if self.sole_code_translator.get() && !watches.is_null() {
+            if (self.sole_code_translator.get() || self.concurrent_code_watches.get())
+                && !watches.is_null()
+            {
                 unsafe { watches.add(page as usize).write(words.as_ptr().cast()) };
                 3
             } else {
@@ -2447,6 +2472,11 @@ impl CoreShared {
             } else {
                 Access::Read
             };
+            if output.is_some() && self.concurrent_code_watches.get() {
+                // A raised guard sends every translated store here; settle it
+                // so the next stores can stay inline.
+                self.sync_code_watch_guard();
+            }
             let transfer_rejected = self.thumb_transfer_rejected.replace(false);
             let mut device = false;
             if !transfer_rejected
@@ -2555,7 +2585,10 @@ impl CoreShared {
                     _ => None,
                 },
             };
-            if output.is_some() && self.parallel_ram.get() && !self.thumb_only {
+            if output.is_some()
+                && self.parallel_ram.get()
+                && (!self.thumb_only || self.concurrent_code_watches.get())
+            {
                 self.sync_code_watch_guard();
             }
             if let Some((pointer, canonical, room)) = memory
@@ -2795,6 +2828,20 @@ impl Core {
         self.shared.parallel_ram.set(true);
         self.shared.parallel_domain.replace(Some(domain.clone()));
         self.shared.sole_code_translator.set(sole_code_translator);
+        // The x86-64 Thumb backend rechecks the store guard after each
+        // translated store (`recheck_store_guard`).
+        let concurrent =
+            self.shared.thumb_only && cfg!(target_arch = "x86_64") && !sole_code_translator;
+        if concurrent {
+            self.shared.code_tracker.enable_native_writes();
+            self.shared
+                .code_tracker
+                .add_watch_guard(&self.shared.code_watch_guard);
+            self.shared.concurrent_code_watches.set(true);
+            unsafe {
+                ffi::dynarmic_set_store_guard(self.inst, self.shared.code_watch_guard.as_ptr())
+            };
+        }
         if self.model == Model::CortexA7 {
             self.shared.code_tracker.enable_native_writes();
             self.shared
@@ -2862,6 +2909,7 @@ impl Core {
             parallel_ram: Cell::new(false),
             parallel_domain: RefCell::default(),
             sole_code_translator: Cell::new(false),
+            concurrent_code_watches: Cell::new(false),
             sole_window_processor: Cell::new(false),
             window_write_pages: RefCell::default(),
             guest_clock: Cell::new(None),
@@ -2962,6 +3010,7 @@ impl Core {
             read: Self::read,
             timed_read32: Self::timed_read32,
             write: Self::write,
+            observe_write: Self::observe_write,
         };
 
         let inst = unsafe { ffi::dynarmic_create(&cb, thumb_only, model == Model::CortexR5F) };
@@ -3500,6 +3549,11 @@ impl Core {
     unsafe extern "C" fn write(user_data: *mut c_void, address: u32, size: u32, value: u64) {
         let shared = unsafe { &*user_data.cast::<CoreShared>() };
         shared.access(address, size as usize, Some(value));
+    }
+
+    unsafe extern "C" fn observe_write(user_data: *mut c_void, address: u32, size: u32) {
+        let shared = unsafe { &*user_data.cast::<CoreShared>() };
+        shared.observed_store(address, size as usize);
     }
 
     fn execute_exclusive_fast(
