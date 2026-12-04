@@ -2,11 +2,12 @@
 //! Word accesses are decomposed into the standard registers they cover.
 //! Vendor words +0x20, +0x24 and +0xec read back their last write (X-T20
 //! 2.11 0xc6592c..0xc65a48 programs bit fields there before the UHS-II
-//! attempt); what they configure is not modeled. +0x10 is an update
-//! handshake (0xc64ac8): bits 0-5 select and 8-12 value, bit 24 requests the
-//! update and bit 26 acknowledges it while bit 24 is set (polled up to 1000
-//! times at 0xc64bd8); updates complete at once. An optional reset input
-//! line resets the SDHCI bank once per pulse, before the next access.
+//! attempt); what they configure is not modeled. The update port lies at
+//! +0x10 for channel 0 and +0xb0 for channel 1 (X-Pro2 5.11 0xb229dc and
+//! 0xb22a14). The shared routine at 0xb228d0 selects bits 0-5 and a value
+//! in bits 8-12, writes request bit 24, and polls acknowledge bit 26 up to
+//! 1000 times. The model acknowledges while the request is set. An optional
+//! reset input line resets the SDHCI bank once per pulse, before the next access.
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_ip::sdhci::host::{self, SdHost};
 use fujimod_emulator_ip::sdhci::sdio;
@@ -14,8 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const VENDOR: [u64; 4] = [0x10, 0x20, 0x24, 0xec];
-const UPDATE: u64 = 0x10;
+const VENDOR: [u64; 3] = [0x20, 0x24, 0xec];
 const UPDATE_REQUEST: u32 = 1 << 24;
 const UPDATE_DONE: u32 = 1 << 26;
 
@@ -24,6 +24,7 @@ const UPDATE_DONE: u32 = 1 << 26;
 pub struct Options {
     pub base: u64,
     pub register_offset: u64,
+    pub update_offset: u64,
     pub transfer_ticks: u64,
     pub clock_ticks: u64,
     pub reset_ticks: u64,
@@ -41,6 +42,15 @@ pub struct Options {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency: Option<fujimod_emulator_ip::sdhci::latency::Latency>,
 }
+
+/// The update port owns an aligned word between the reset word and SDHCI bank.
+pub fn valid_update_offset(register_offset: u64, update_offset: u64) -> bool {
+    update_offset != 0
+        && update_offset & 3 == 0
+        && update_offset < register_offset
+        && !VENDOR.contains(&update_offset)
+}
+
 type Saved = (Options, Option<u64>, BTreeMap<u64, u32>, Option<u64>);
 enum Bank {
     Memory(Box<SdHost>),
@@ -80,7 +90,10 @@ impl Controller {
         contacts: fujimod_emulator_devices::parts::card_contacts::Contacts,
         irq: Option<fujimod_emulator_devices::bus::InterruptLine>,
     ) -> Result<Self, String> {
-        if !matches!(options.register_offset, 0x100 | 0x200) || options.reset_ticks == 0 {
+        if !matches!(options.register_offset, 0x100 | 0x200)
+            || !valid_update_offset(options.register_offset, options.update_offset)
+            || options.reset_ticks == 0
+        {
             return Err("Invalid X-Processor Pro SD register wiring".into());
         }
         let host_options = host::Options {
@@ -148,6 +161,11 @@ impl Controller {
             reset: None,
         }
     }
+
+    fn vendor_word(&self, offset: u64) -> bool {
+        offset == self.options.update_offset || VENDOR.contains(&offset)
+    }
+
     /// Connect a hardware reset line; pulses before this call are ignored.
     pub fn with_reset(mut self, line: crate::resets::ResetPulses) -> Self {
         let seen = line.count();
@@ -173,16 +191,17 @@ impl Controller {
             self.host.hardware_reset(cx)?;
         }
         let vendor = address.wrapping_sub(self.options.base);
-        if size == 4 && VENDOR.contains(&vendor) {
+        if size == 4 && self.vendor_word(vendor) {
+            let update = vendor == self.options.update_offset;
             if let Some(v) = value {
-                if vendor == UPDATE && v as u32 & UPDATE_DONE != 0 {
+                if update && v as u32 & UPDATE_DONE != 0 {
                     return Err("SD update acknowledge is read-only".into());
                 }
                 self.vendor.insert(vendor, v as u32);
                 return Ok(0);
             }
             let word = self.vendor.get(&vendor).copied().unwrap_or(0);
-            return Ok(if vendor == UPDATE && word & UPDATE_REQUEST != 0 {
+            return Ok(if update && word & UPDATE_REQUEST != 0 {
                 word | UPDATE_DONE
             } else {
                 word
@@ -330,7 +349,7 @@ impl Device for Controller {
         if options != wiring {
             return Err("SD wrapper checkpoint wiring differs".into());
         }
-        if vendor.keys().any(|offset| !VENDOR.contains(offset))
+        if vendor.keys().any(|offset| !self.vendor_word(*offset))
             || seen.is_some() != self.reset.is_some()
         {
             return Err("SD wrapper checkpoint vendor/reset shape differs".into());
@@ -396,6 +415,7 @@ mod tests {
             Options {
                 base,
                 register_offset: 0x100,
+                update_offset: 0xb0,
                 transfer_ticks: 10,
                 clock_ticks: 2,
                 reset_ticks: 3,
@@ -458,7 +478,7 @@ mod tests {
 
     #[test]
     fn relocated_word_bank_initializes_card_and_reads_a_complete_pio_sector() {
-        for bank in [0x100, 0x200] {
+        for (bank, update_offset) in [(0x100, 0xb0), (0x200, 0x10)] {
             let base = 0x80000;
             let registers = base + bank;
             let mut card = Card::new(CardOptions {
@@ -471,6 +491,7 @@ mod tests {
             let options = Options {
                 base,
                 register_offset: bank,
+                update_offset,
                 transfer_ticks: 10,
                 clock_ticks: 2,
                 reset_ticks: 3,
@@ -547,6 +568,7 @@ mod tests {
         let options = Options {
             base,
             register_offset: 0x200,
+            update_offset: 0x10,
             transfer_ticks: 10,
             clock_ticks: 2,
             reset_ticks: 3,
@@ -596,6 +618,79 @@ mod tests {
     }
 
     #[test]
+    fn update_port_acknowledges_only_its_declared_word() {
+        for (register_offset, update_offset, other_offset) in
+            [(0x200, 0x10, 0xb0), (0x100, 0xb0, 0x10)]
+        {
+            let base = 0x80000;
+            let options = Options {
+                base,
+                register_offset,
+                update_offset,
+                transfer_ticks: 10,
+                clock_ticks: 2,
+                reset_ticks: 3,
+                rca: 1,
+                ram_bytes: 0x10000,
+                high_speed: false,
+                ram_banks: vec![],
+                latency: None,
+            };
+            let make_card = || {
+                Card::new(CardOptions {
+                    sectors: 0x800000,
+                    max_dirty_sectors: 4,
+                })
+                .unwrap()
+            };
+            for invalid in [0, 1, 0x20, 0x24, 0xec, register_offset, register_offset + 4] {
+                let invalid_options = Options {
+                    update_offset: invalid,
+                    ..options.clone()
+                };
+                assert!(
+                    Controller::new(
+                        invalid_options,
+                        make_card(),
+                        Contacts::new(true, false),
+                        None
+                    )
+                    .is_err()
+                );
+            }
+            let mut controller =
+                Controller::new(options, make_card(), Contacts::new(true, false), None).unwrap();
+            let mut host = TestHost::new();
+            let port = base + update_offset;
+            assert_eq!(read(&mut controller, &mut host, port), 0);
+            write(&mut controller, &mut host, port, UPDATE_REQUEST | 0x501);
+            assert_eq!(
+                read(&mut controller, &mut host, port),
+                u64::from(UPDATE_REQUEST | UPDATE_DONE | 0x501)
+            );
+            let pending = controller.checkpoint().unwrap();
+            write(&mut controller, &mut host, port, 0x501);
+            assert_eq!(read(&mut controller, &mut host, port), 0x501);
+            controller.restore_checkpoint(&pending).unwrap();
+            assert_eq!(
+                read(&mut controller, &mut host, port),
+                u64::from(UPDATE_REQUEST | UPDATE_DONE | 0x501)
+            );
+            for (address, width) in [(base + other_offset, 4), (port, 2)] {
+                let mut cx = host.cx();
+                controller.read(&mut cx, address, width);
+                assert!(cx.refusal().is_some());
+                let mut cx = host.cx();
+                controller.write(&mut cx, address, width, 1);
+                assert!(cx.refusal().is_some());
+            }
+            let mut cx = host.cx();
+            controller.write(&mut cx, port, 4, UPDATE_DONE.into());
+            assert!(cx.refusal().is_some());
+        }
+    }
+
+    #[test]
     fn fingerprint_includes_the_host_and_wrapper_words() {
         use fujimod_emulator_devices::Device;
         let controller = || {
@@ -607,6 +702,7 @@ mod tests {
             let options = Options {
                 base: 0x80000,
                 register_offset: 0x100,
+                update_offset: 0xb0,
                 transfer_ticks: 10,
                 clock_ticks: 2,
                 reset_ticks: 3,
@@ -621,7 +717,7 @@ mod tests {
         let mut a = controller();
         let b = controller();
         assert_eq!(a.fingerprint().unwrap(), b.fingerprint().unwrap());
-        a.vendor.insert(0x10, 1);
+        a.vendor.insert(0xb0, 1);
         assert_ne!(a.fingerprint().unwrap(), b.fingerprint().unwrap());
     }
 }

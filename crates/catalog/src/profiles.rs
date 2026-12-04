@@ -1431,6 +1431,8 @@ pub struct XppSdHost {
     pub size: u64,
     /// Ticks of one command or data transfer.
     pub transfer_ticks: u64,
+    /// Offset of the vendor update port before the SDHCI bank.
+    pub update_offset: u64,
 }
 
 /// X-Processor 4 SD host: one standard SDHCI register bank at the window base.
@@ -2060,6 +2062,9 @@ pub struct UsbRegisters {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareRegisterLayouts"))]
 pub struct RegisterLayouts {
+    /// Declared input-capture banks as (base, channel count).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_capture_banks: Vec<(u64, u8)>,
     /// Declared adc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adc: Option<Adc>,
@@ -2129,9 +2134,9 @@ pub struct RegisterLayouts {
     /// Declared HDMI transmitter without a sink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hdmi_tx: Option<HdmiTransmitter>,
-    /// Declared X-Processor Pro SD channel.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub xpp_sd: Option<XppSdHost>,
+    /// Declared X-Processor Pro SD hosts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub xpp_sd_hosts: Vec<XppSdHost>,
     /// Declared X-Processor 4 SD hosts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sd_hosts: Vec<SdHost>,

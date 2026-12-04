@@ -1,0 +1,25 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "sd1",
+  "ip": "sdhci",
+  "base": 4294520832,
+  "size": 4096,
+  "kind": "sd-card-controller",
+  "interrupts": [
+    {
+      "output": "status",
+      "line": 84
+    }
+  ],
+  "device": {
+    "model": "xpp_sd",
+    "register_offset": 256,
+    "update_offset": 176,
+    "reset_channel": 1,
+    "transfer_ticks": 4800,
+    "clock_ticks": 48,
+    "reset_ticks": 48,
+    "basis": "X-Pro2 5.11 routine 0x00b1f43c selects 0xfff92000 + channel * 0x1000 and reads channel 1 at 0xfff93128 through 0x0005aa94. X-T20 2.11 section 5 uses the same channel 1 base and SDHCI offset; interrupt descriptor row 0x1a at 0xed471c specifies interrupt 84, and 0xc65b18 resets channel 1 through bit 19. The X-Pro2 model in FujiMod PR #429 uses the same route and reset channel. 0xb22a14..0xb22a40 selects the channel 1 update port at +0xb0 and enters the same routine as channel 0 at 0xb228d0. The driver requests an update with bit 24 and waits for bit 26 before clearing bit 24. Clock, transfer and reset times use the declared channel 0 model timing."
+  }
+}

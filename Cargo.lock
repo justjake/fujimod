@@ -3445,6 +3445,7 @@ version = "0.1.0"
 dependencies = [
  "arc-swap",
  "fujimod-emulator-devices",
+ "fujimod-emulator-ip",
  "fujimod-emulator-ip-arm",
  "fujimod-emulator-parts-io",
  "fujimod-emulator-parts-lens",
