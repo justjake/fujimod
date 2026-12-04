@@ -488,7 +488,8 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         readiness: Readiness {
             category_one: readiness.category_one,
             category_two: readiness.category_two,
-            input_pending: Some(readiness.input_pending),
+            // 0 names no located input-pending word, as the remote memory reader reads it.
+            input_pending: (readiness.input_pending != 0).then_some(readiness.input_pending),
             override_address: readiness.override_address,
             excluded_mask: u64::from(readiness.excluded_mask),
             operation_alert_timer: Some(readiness.operation_alert_timer),

@@ -9133,12 +9133,20 @@
           "type": "string"
         },
         "positions": {
-          "description": "`[position, f-number]` rows.",
+          "description": "`[position, f-number]` rows: a motor step position and its f-number.",
           "items": {
-            "items": {
-              "format": "double",
-              "type": "number"
-            },
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "format": "double",
+                "type": "number"
+              }
+            ],
             "type": "array"
           },
           "type": "array"
