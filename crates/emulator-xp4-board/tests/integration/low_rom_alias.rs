@@ -8,6 +8,7 @@ fn xpp_low_rom_alias_switches_to_ram_after_remap() {
         "ram_size": 0x10000,
         "cores": 1,
         "discovery": false,
+        "dram_alias": 0x10000000u64,
         "cbar": 0x20000000,
         "cpu_backend": "unicorn",
         "memory_regions": [{"base": 0x30000000u64, "size": 0x8000, "permissions": 5}],
@@ -45,7 +46,12 @@ fn xpp_low_rom_alias_switches_to_ram_after_remap() {
         .write(0x30004000, &0x12345678u32.to_le_bytes())
         .unwrap();
     assert_eq!(board.word(0x4000), 0x12345678);
+    board
+        .write(0x10004000, &0x87654321u32.to_le_bytes())
+        .unwrap();
+    assert_eq!(board.word(0x10004000), 0x87654321);
+    assert_eq!(board.word(0x4000), 0x12345678);
     board.run_board(1, 1).unwrap();
-    assert_eq!(board.word(0x4000), 0);
+    assert_eq!(board.word(0x4000), 0x87654321);
     assert_eq!(board.word(0x30004000), 0x12345678);
 }
