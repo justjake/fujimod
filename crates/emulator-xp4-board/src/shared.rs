@@ -6,7 +6,7 @@ use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_emulator::board::{
     InterruptMap, InterruptRegisters, armv7a,
     bus::{Bus, Mode},
-    factory,
+    decoder, factory,
 };
 use fujimod_emulator_devices::{Cx, Device, checkpoint::Checkpoint};
 use fujimod_emulator_ip_arm::gicv2;
@@ -127,6 +127,13 @@ pub fn build_with_spi_inputs(
         .bus_dram_limit
         .map(|limit| (definition.ram_size as u64, limit));
     let coherence = definition.coherent_ranges.take();
+    let low_alias = definition
+        .xpp_boot
+        .as_ref()
+        .and_then(|boot| boot.low_alias.map(|rom| (rom, boot.options.decoder)));
+    let dram_alias = definition.dram_alias;
+    let ram_size = definition.ram_size;
+    let cores = definition.cores;
     let dials = definition
         .countdown_dials
         .iter()
@@ -173,6 +180,135 @@ pub fn build_with_spi_inputs(
         .iter()
         .map(|ram| fujimod_emulator::board::memory::BusMapping::ram(ram.base, ram.size))
         .collect();
+    if let Some((rom, decoder_index)) = low_alias {
+        let size = graph
+            .ram
+            .iter()
+            .find(|region| region.base == rom)
+            .ok_or("XPP low alias has no ROM backing")?
+            .size;
+        if size == 0 || size > ram_size || decoder_index != graph.decoders.len() {
+            return Err("Invalid XPP low alias decoder".into());
+        }
+        if graph
+            .mappings
+            .iter()
+            .filter(|map| map.address == 0 && map.physical == 0 && map.size == ram_size)
+            .count()
+            != cores
+            || graph
+                .dma_mappings
+                .iter()
+                .filter(|map| map.address == 0 && map.physical == 0 && map.size == ram_size)
+                .count()
+                != 1
+        {
+            return Err("XPP low alias requires one full DRAM mapping per processor".into());
+        }
+        graph
+            .mappings
+            .retain(|map| !(map.address == 0 && map.physical == 0 && map.size == ram_size));
+        let mut initial = Vec::new();
+        let mut remapped = Vec::new();
+        for core in 0..cores {
+            initial.push(factory::MemoryMap {
+                core,
+                address: 0,
+                physical: rom,
+                size,
+                permissions: 5,
+            });
+            remapped.push(factory::MemoryMap {
+                core,
+                address: 0,
+                physical: 0,
+                size,
+                permissions: 7,
+            });
+            if size < ram_size {
+                graph.mappings.push(factory::MemoryMap {
+                    core,
+                    address: size as u64,
+                    physical: size as u64,
+                    size: ram_size - size,
+                    permissions: 7,
+                });
+            }
+        }
+        graph.mappings.extend(initial.iter().cloned());
+        graph
+            .dma_mappings
+            .retain(|map| !(map.address == 0 && map.physical == 0 && map.size == ram_size));
+        let rom_bus = fujimod_emulator::board::memory::BusMapping {
+            address: 0,
+            physical: rom,
+            size,
+            permissions: 1,
+        };
+        let ram_bus = fujimod_emulator::board::memory::BusMapping {
+            address: 0,
+            physical: 0,
+            size,
+            permissions: 3,
+        };
+        graph.dma_mappings.push(rom_bus);
+        if size < ram_size {
+            graph
+                .dma_mappings
+                .push(fujimod_emulator::board::memory::BusMapping::ram(
+                    size as u64,
+                    ram_size - size,
+                ));
+        }
+        graph.decoders.push(decoder::Decoder {
+            initial: 0,
+            choices: vec![
+                decoder::Choice {
+                    processors: initial,
+                    dma: vec![rom_bus],
+                },
+                decoder::Choice {
+                    processors: remapped,
+                    dma: vec![ram_bus],
+                },
+            ],
+        });
+    }
+    if let Some(alias) = dram_alias {
+        let end = alias
+            .checked_add(ram_size as u64)
+            .ok_or("XPP DRAM alias exceeds the physical address space")?;
+        if alias < ram_size as u64
+            || bus_dram.is_some()
+            || graph
+                .ram
+                .iter()
+                .any(|ram| alias < ram.base + ram.size as u64 && ram.base < end)
+            || windows
+                .iter()
+                .chain(fixed.iter())
+                .any(|&(lo, hi)| alias < hi && lo < end)
+        {
+            return Err("XPP DRAM alias overlaps another memory or device window".into());
+        }
+        for core in 0..cores {
+            graph.mappings.push(factory::MemoryMap {
+                core,
+                address: alias,
+                physical: 0,
+                size: ram_size,
+                permissions: 7,
+            });
+        }
+        graph
+            .dma_mappings
+            .push(fujimod_emulator::board::memory::BusMapping {
+                address: alias,
+                physical: 0,
+                size: ram_size,
+                permissions: 3,
+            });
+    }
     let memory_ranges = graph
         .ram
         .iter()
