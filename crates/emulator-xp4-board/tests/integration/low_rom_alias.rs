@@ -1,5 +1,6 @@
 //! A cold-boot ROM alias covers the low address space until the boot controller remaps it to RAM.
 use crate::support;
+use fujimod_emulator_cpu::{Register, arm};
 use serde_json::json;
 
 #[test]
@@ -54,4 +55,18 @@ fn xpp_low_rom_alias_switches_to_ram_after_remap() {
     board.run_board(1, 1).unwrap();
     assert_eq!(board.word(0x4000), 0x87654321);
     assert_eq!(board.word(0x30004000), 0x12345678);
+    board
+        .write(0x30000004, &0xe5902000u32.to_le_bytes())
+        .unwrap(); // ldr r2, [r0]
+    board
+        .write_register(0, Register::Arm32(arm::Register::R(0)), 0x10004000)
+        .unwrap();
+    board.write_register(0, Register::Pc, 0x30000004).unwrap();
+    board.run_board(1, 1).unwrap();
+    assert_eq!(
+        board
+            .read_register(0, Register::Arm32(arm::Register::R(2)))
+            .unwrap(),
+        0x87654321
+    );
 }
