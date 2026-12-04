@@ -339,23 +339,6 @@
       "kind": "power-control"
     },
     {
-      "id": "power-controller-interrupt",
-      "kind": "power-control",
-      "signals": [
-        {
-          "kind": "gpio",
-          "port": 18,
-          "pin": 5,
-          "active_level": false
-        },
-        {
-          "kind": "interrupt",
-          "controller_id": "gic-distributor",
-          "line": 121
-        }
-      ]
-    },
-    {
       "id": "power-controller-spi2-select",
       "kind": "power-control",
       "signals": [
