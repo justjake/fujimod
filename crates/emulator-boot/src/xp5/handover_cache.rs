@@ -1,0 +1,542 @@
+//! The handover cache: the board a Hypervisor start reaches when its EL3
+//! stages end on Unicorn, kept so a later start with the same inputs skips
+//! those stages and resumes on the Hypervisor engine at once.
+//!
+//! Saves live in the state directory (`FUJIMOD_STATE_DIR`, or `/tmp/fujimod`)
+//! under `handover-cache/<firmware>/`, one zstd file per key:
+//!
+//! ```text
+//! v1-<key>.handover.zst = zstd( "FMHAND01"
+//!                               origin tick: u64, core count: u32, counts: u64 * n
+//!                               handover tick: u64, stage instructions: u64
+//!                               the portable session checkpoint, rebound to Hypervisor )
+//! ```
+//!
+//! The key hashes everything the EL3 stages can depend on: the resolved run
+//! configuration (firmware, boot ROM and update identities, overlays, start,
+//! inputs, engine), the bytes of the update, boot ROM, manifest, card image,
+//! card files, scene and flash seeds the run names, the card options, the
+//! board mode, policy and quantum, the camera settings, the `FUJIMOD_*` and
+//! `XT5_*` environment, and the running executable's own bytes, so any
+//! rebuild starts again from the ROM.
+//!
+//! A save is used only when it imports into the freshly opened Hypervisor
+//! session, whose definition must equal the saved one; anything else runs the
+//! EL3 stages and replaces it. `FUJIMOD_HANDOVER_CACHE=0` turns the cache off.
+//! The cache holds at most `FUJIMOD_HANDOVER_CACHE_MAX` bytes (4 GiB by
+//! default) and deletes the least recently used saves past that.
+use super::Startup;
+use crate::FirmwareFile;
+use crate::media::CardFile;
+use fujimod_catalog_resolution::ResolvedConfiguration;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::SystemTime,
+};
+
+/// Bumped when the file layout or what a save means changes.
+const FORMAT: u32 = 1;
+const MAGIC: &[u8; 8] = b"FMHAND01";
+const COMPRESSION: i32 = 3;
+const SUFFIX: &str = ".handover.zst";
+/// The state subdirectory holding handover saves.
+pub(crate) const DIRECTORY: &str = "handover-cache";
+/// Set to `0` to run the EL3 stages every time.
+pub(crate) const ENABLE_ENV: &str = "FUJIMOD_HANDOVER_CACHE";
+/// Bounds the whole handover cache, in bytes.
+pub(crate) const MAX_ENV: &str = "FUJIMOD_HANDOVER_CACHE_MAX";
+/// Environment that names places or bounds, not behaviour.
+const NEUTRAL_ENV: &[&str] = &[
+    "FUJIMOD_STATE_DIR",
+    "FUJIMOD_FIRMWARE_LIBRARY",
+    "FUJIMOD_BOOT_CACHE_MAX",
+    ENABLE_ENV,
+    MAX_ENV,
+];
+
+/// What a save holds besides the checkpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Boundary {
+    /// Guest tick and instruction counts at power-on.
+    pub origin: (u64, Vec<u64>),
+    /// Guest tick of the handover.
+    pub tick: u64,
+    /// Instructions the EL3 stages ran.
+    pub instructions: u64,
+}
+
+/// One save's place in the state directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    directory: PathBuf,
+    file: String,
+}
+
+impl Entry {
+    /// The entry for this start, or `None` when the cache is turned off.
+    pub fn for_start(
+        configuration: &ResolvedConfiguration,
+        request: &Startup,
+    ) -> Result<Option<Self>, String> {
+        if std::env::var(ENABLE_ENV).is_ok_and(|value| value.trim() == "0") {
+            return Ok(None);
+        }
+        let environment = std::env::vars().collect::<Vec<_>>();
+        let key = identity(configuration, request, build_identity(), &environment)?;
+        let state = match std::env::var_os("FUJIMOD_STATE_DIR") {
+            Some(path) if !path.is_empty() => PathBuf::from(path),
+            _ => PathBuf::from("/tmp/fujimod"),
+        };
+        Ok(Some(Self::at(
+            &state,
+            &configuration.configuration.firmware_id,
+            &key,
+        )))
+    }
+
+    pub fn at(state: &Path, firmware: &str, key: &str) -> Self {
+        Self {
+            directory: state.join(DIRECTORY).join(firmware),
+            file: format!("v{FORMAT}-{key}{SUFFIX}"),
+        }
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.directory.join(&self.file)
+    }
+
+    /// The saved boundary and checkpoint, or `None` when there is no usable save.
+    pub fn load(&self) -> Option<(Boundary, Vec<u8>)> {
+        clean(&self.directory);
+        let path = self.path();
+        let stored = fs::read(&path).ok()?;
+        let bytes = zstd::decode_all(stored.as_slice()).ok()?;
+        let decoded = decode(bytes);
+        if decoded.is_some() {
+            // The save is the most recently used one from now on.
+            if let Ok(file) = fs::File::options().write(true).open(&path) {
+                let _ = file.set_modified(SystemTime::now());
+            }
+        }
+        decoded
+    }
+
+    /// Write a save. A directory that refuses it leaves the run unaffected.
+    pub fn store(&self, boundary: &Boundary, checkpoint: &[u8]) -> Result<u64, String> {
+        let compressed = zstd::encode_all(encode(boundary, checkpoint).as_slice(), COMPRESSION)
+            .map_err(|error| error.to_string())?;
+        fs::create_dir_all(&self.directory)
+            .map_err(|error| format!("{}: {error}", self.directory.display()))?;
+        let path = self.path();
+        let temporary = self
+            .directory
+            .join(format!("{}.{}.tmp", self.file, std::process::id()));
+        let written = fs::File::create(&temporary)
+            .and_then(|mut file| file.write_all(&compressed))
+            .and_then(|_| fs::rename(&temporary, &path));
+        if let Err(error) = written {
+            let _ = fs::remove_file(&temporary);
+            return Err(format!("{}: {error}", path.display()));
+        }
+        evict(&self.directory, limit(), &self.file);
+        Ok(compressed.len() as u64)
+    }
+
+    /// Delete a save that no longer restores.
+    pub fn discard(&self) {
+        let _ = fs::remove_file(self.path());
+    }
+}
+
+fn encode(boundary: &Boundary, checkpoint: &[u8]) -> Vec<u8> {
+    let (tick, counts) = &boundary.origin;
+    let mut bytes = Vec::with_capacity(checkpoint.len() + 64 + counts.len() * 8);
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&tick.to_le_bytes());
+    bytes.extend_from_slice(&(counts.len() as u32).to_le_bytes());
+    for count in counts {
+        bytes.extend_from_slice(&count.to_le_bytes());
+    }
+    bytes.extend_from_slice(&boundary.tick.to_le_bytes());
+    bytes.extend_from_slice(&boundary.instructions.to_le_bytes());
+    bytes.extend_from_slice(checkpoint);
+    bytes
+}
+
+fn decode(mut bytes: Vec<u8>) -> Option<(Boundary, Vec<u8>)> {
+    fn take<'a>(bytes: &'a [u8], at: &mut usize, length: usize) -> Option<&'a [u8]> {
+        let slice = bytes.get(*at..at.checked_add(length)?)?;
+        *at += length;
+        Some(slice)
+    }
+    fn word(bytes: &[u8], at: &mut usize) -> Option<u64> {
+        Some(u64::from_le_bytes(take(bytes, at, 8)?.try_into().ok()?))
+    }
+    let mut at = 0usize;
+    if take(&bytes, &mut at, 8)? != MAGIC {
+        return None;
+    }
+    let origin_tick = word(&bytes, &mut at)?;
+    let count = u32::from_le_bytes(take(&bytes, &mut at, 4)?.try_into().ok()?) as usize;
+    if count > 64 {
+        return None;
+    }
+    let mut counts = Vec::with_capacity(count);
+    for _ in 0..count {
+        counts.push(word(&bytes, &mut at)?);
+    }
+    let tick = word(&bytes, &mut at)?;
+    let instructions = word(&bytes, &mut at)?;
+    if at == bytes.len() {
+        return None;
+    }
+    let boundary = Boundary {
+        origin: (origin_tick, counts),
+        tick,
+        instructions,
+    };
+    bytes.drain(..at);
+    Some((boundary, bytes))
+}
+
+fn limit() -> u64 {
+    std::env::var(MAX_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|bytes| *bytes > 0)
+        .unwrap_or(4 << 30)
+}
+
+/// Delete leftover temporary files and saves of other formats.
+fn clean(directory: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    let keep = format!("v{FORMAT}-");
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let stale_temporary = name.ends_with(".tmp")
+            && entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > 3600);
+        if stale_temporary || (name.ends_with(SUFFIX) && !name.starts_with(&keep)) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Delete the least recently used saves, never `keep`, until within `limit`.
+fn evict(directory: &Path, limit: u64, keep: &str) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    let mut saves = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_owned();
+            if !name.ends_with(SUFFIX) {
+                return None;
+            }
+            let metadata = entry.metadata().ok()?;
+            let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            Some((modified, metadata.len(), name, entry.path()))
+        })
+        .collect::<Vec<_>>();
+    let mut total: u64 = saves.iter().map(|save| save.1).sum();
+    saves.sort();
+    for (_, size, name, path) in saves {
+        if total <= limit {
+            break;
+        }
+        if name != keep && fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+}
+
+/// The running executable's SHA-256, or the package version when it cannot be read.
+fn build_identity() -> &'static str {
+    static IDENTITY: OnceLock<String> = OnceLock::new();
+    IDENTITY.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|path| hash_file(&path).ok())
+            .map(|digest| format!("exe:{}", hex(&digest)))
+            .unwrap_or_else(|| format!("version:{}", env!("CARGO_PKG_VERSION")))
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn hash_file(path: &Path) -> Result<[u8; 32], String> {
+    let mut file = fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+    }
+    Ok(hash.finalize().into())
+}
+
+/// The key of a start's handover: every input its EL3 stages can depend on.
+pub(crate) fn identity(
+    configuration: &ResolvedConfiguration,
+    request: &Startup,
+    build: &str,
+    environment: &[(String, String)],
+) -> Result<String, String> {
+    let mut hash = Sha256::new();
+    let mut part = |bytes: &[u8]| {
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    };
+    part(b"fujimod XP5 engine handover");
+    part(&FORMAT.to_le_bytes());
+    part(build.as_bytes());
+    part(&serde_json::to_vec(configuration).map_err(|error| error.to_string())?);
+    let file = |file: &FirmwareFile| -> Result<[u8; 32], String> {
+        match file {
+            FirmwareFile::Path(path) => hash_file(path),
+            FirmwareFile::Bytes(bytes) => Ok(Sha256::digest(bytes).into()),
+            FirmwareFile::Measured(measured) => Ok(Sha256::digest(measured.bytes()).into()),
+        }
+    };
+    part(b"update");
+    part(&file(&request.update)?);
+    match &request.boot_rom {
+        Some(rom) => {
+            part(b"boot-rom");
+            part(&file(rom)?);
+        }
+        None => part(b"catalog-boot-rom"),
+    }
+    match &request.manifest {
+        Some(path) => {
+            part(b"manifest");
+            part(&hash_file(path)?);
+        }
+        None => part(b"catalog-manifest"),
+    }
+    for (slot, card) in &request.cards {
+        part(b"card");
+        part(&[*slot, card.present as u8, card.write_protected as u8]);
+        if let Some(image) = &card.image {
+            part(b"card-image");
+            part(&hash_file(image)?);
+        }
+        for (name, source) in &card.files {
+            part(b"card-file");
+            part(name.as_bytes());
+            match source {
+                CardFile::Path(path) => part(&hash_file(path)?),
+                CardFile::Bytes(bytes) => part(&Sha256::digest(bytes)),
+            }
+        }
+    }
+    if let Some(scene) = &request.scene {
+        part(b"scene");
+        part(&hash_file(scene)?);
+    }
+    part(format!("{:?}", request.mode).as_bytes());
+    part(request.execution_policy.name().as_bytes());
+    part(format!("{:?}", request.quantum).as_bytes());
+    for (name, value) in &request.camera_settings {
+        part(b"camera-setting");
+        part(name.as_bytes());
+        part(value.as_bytes());
+    }
+    for (offset, path) in &request.flash_seeds {
+        part(b"flash-seed");
+        part(&offset.to_le_bytes());
+        part(&hash_file(path)?);
+    }
+    let mut environment = environment
+        .iter()
+        .filter(|(name, _)| {
+            (name.starts_with("FUJIMOD_") || name.starts_with("XT5_"))
+                && !NEUTRAL_ENV.contains(&name.as_str())
+        })
+        .collect::<Vec<_>>();
+    environment.sort();
+    for (name, value) in environment {
+        part(b"environment");
+        part(name.as_bytes());
+        part(value.as_bytes());
+    }
+    Ok(hex(&hash.finalize())[..24].to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fujimod_catalog_configuration::RunEngine;
+
+    fn scratch(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "fujimod-handover-cache-{}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn sd_start(directory: &Path, card: &[u8]) -> (ResolvedConfiguration, Startup) {
+        let mut configuration =
+            ResolvedConfiguration::with_overlays("xh2-533", &["xh2-533-sd-card-start".into()])
+                .unwrap();
+        configuration
+            .override_engine(RunEngine::Hypervisor)
+            .unwrap();
+        let update = directory.join("FWUP0028.DAT");
+        fs::write(&update, b"update bytes").unwrap();
+        let card_file = directory.join("marble_init.bin");
+        fs::write(&card_file, card).unwrap();
+        let request = Startup {
+            update: FirmwareFile::Path(update),
+            manifest: None,
+            boot_rom: None,
+            cards: [(
+                1,
+                crate::media::CardInsert::with_files(vec![(
+                    "marble_init.bin".into(),
+                    CardFile::Path(card_file),
+                )]),
+            )]
+            .into(),
+            scene: None,
+            output: Some(directory.join("run-a")),
+            mode: fujimod_emulator::board::bus::Mode::Strict,
+            execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Interactive,
+            quantum: Some(1000),
+            camera_settings: Default::default(),
+            flash_seeds: Vec::new(),
+            handover: None,
+        };
+        (configuration, request)
+    }
+
+    #[test]
+    fn the_key_follows_every_input_of_the_el3_stages_and_nothing_else() {
+        let directory = scratch("key");
+        let (configuration, request) = sd_start(&directory, b"stage one");
+        let key = |configuration: &ResolvedConfiguration,
+                   request: &Startup,
+                   build: &str,
+                   environment: &[(String, String)]| {
+            identity(configuration, request, build, environment).unwrap()
+        };
+        let base = key(&configuration, &request, "build-a", &[]);
+        // Rebuilt from the same catalog: same key.
+        let (again, _) = sd_start(&directory, b"stage one");
+        assert_eq!(base, key(&again, &request, "build-a", &[]));
+        // The run directory and places/bounds in the environment do not matter.
+        let mut moved = request.clone();
+        moved.output = Some(directory.join("run-b"));
+        let neutral = [
+            ("FUJIMOD_STATE_DIR".to_owned(), "/elsewhere".to_owned()),
+            ("HOME".to_owned(), "/x".to_owned()),
+        ];
+        assert_eq!(base, key(&configuration, &moved, "build-a", &neutral));
+        // Another build, card file, firmware update, engine-relevant setting
+        // or behavioural environment variable each changes the key.
+        assert_ne!(base, key(&configuration, &request, "build-b", &[]));
+        let behaviour = [("FUJIMOD_POLL_LOOPS".to_owned(), "0".to_owned())];
+        assert_ne!(base, key(&configuration, &request, "build-a", &behaviour));
+        fs::write(directory.join("marble_init.bin"), b"stage two").unwrap();
+        assert_ne!(base, key(&configuration, &request, "build-a", &[]));
+        fs::write(directory.join("marble_init.bin"), b"stage one").unwrap();
+        assert_eq!(base, key(&configuration, &request, "build-a", &[]));
+        fs::write(directory.join("FWUP0028.DAT"), b"other update").unwrap();
+        assert_ne!(base, key(&configuration, &request, "build-a", &[]));
+        fs::write(directory.join("FWUP0028.DAT"), b"update bytes").unwrap();
+        let mut rom = request.clone();
+        rom.boot_rom = Some(FirmwareFile::Bytes(b"mask rom".to_vec()));
+        assert_ne!(base, key(&configuration, &rom, "build-a", &[]));
+        let mut policy = request.clone();
+        policy.execution_policy = fujimod_emulator_cpu::ExecutionPolicy::Exact;
+        assert_ne!(base, key(&configuration, &policy, "build-a", &[]));
+        let mut protected = request.clone();
+        protected.cards.get_mut(&1).unwrap().write_protected = true;
+        assert_ne!(base, key(&configuration, &protected, "build-a", &[]));
+        let stock = ResolvedConfiguration::bundled("xh2-533").unwrap();
+        assert_ne!(base, key(&stock, &request, "build-a", &[]));
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_save_is_found_by_its_key_only_and_a_damaged_one_misses() {
+        let state = scratch("store");
+        let boundary = Boundary {
+            origin: (7, vec![0, 1, 2, 3, 4]),
+            tick: 261_000_000,
+            instructions: 283_278_467,
+        };
+        let checkpoint = (0..100_000u32)
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let entry = Entry::at(&state, "xh2-533", "aaaa");
+        assert_eq!(entry.load(), None, "an empty cache misses");
+        entry.store(&boundary, &checkpoint).unwrap();
+        assert_eq!(entry.load(), Some((boundary.clone(), checkpoint.clone())));
+        let other = Entry::at(&state, "xh2-533", "bbbb");
+        assert_eq!(other.load(), None, "another key misses");
+        assert_eq!(Entry::at(&state, "xh2-520", "aaaa").load(), None);
+        // A truncated or foreign file is a miss, not an error.
+        fs::write(entry.path(), b"not zstd").unwrap();
+        assert_eq!(entry.load(), None);
+        fs::write(
+            entry.path(),
+            zstd::encode_all(&b"FMHAND01\x01"[..], 1).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(entry.load(), None);
+        entry.discard();
+        assert!(!entry.path().exists());
+        fs::remove_dir_all(&state).unwrap();
+    }
+
+    #[test]
+    fn eviction_keeps_the_newest_save() {
+        let directory = scratch("evict");
+        let save = |name: &str, ago: u64| {
+            let path = directory.join(format!("v{FORMAT}-{name}{SUFFIX}"));
+            fs::write(&path, vec![0u8; 100]).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(SystemTime::now() - std::time::Duration::from_secs(ago))
+                .unwrap();
+            path
+        };
+        let old = save("old", 30);
+        let new = save("new", 10);
+        let other_format = directory.join(format!("v0-x{SUFFIX}"));
+        fs::write(&other_format, b"x").unwrap();
+        clean(&directory);
+        assert!(!other_format.exists());
+        evict(&directory, 150, &format!("v{FORMAT}-new{SUFFIX}"));
+        assert!(!old.exists());
+        assert!(new.exists());
+        evict(&directory, 1, &format!("v{FORMAT}-new{SUFFIX}"));
+        assert!(new.exists(), "the save just written is never evicted");
+        fs::remove_dir_all(&directory).unwrap();
+    }
+}

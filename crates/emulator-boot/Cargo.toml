@@ -27,6 +27,7 @@ xp5-startup = [
   "dep:ctrlc",
   "dep:regex",
   "dep:toml",
+  "dep:zstd",
 ]
 
 [dependencies]
@@ -76,6 +77,7 @@ fujimod-firmware = { workspace = true, optional = true }
 ctrlc = { version = "3", optional = true }
 regex = { version = "1", optional = true }
 toml = { version = "1.1", optional = true }
+zstd = { version = "0.13", optional = true }
 
 [dev-dependencies]
 fujimod-emulator-exr2-board.workspace = true
