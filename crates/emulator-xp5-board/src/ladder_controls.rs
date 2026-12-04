@@ -96,6 +96,7 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
         switches: Vec::new(),
         rear_dial: None,
         front_dial: None,
+        fn_dial: None,
         gpio_keys: Vec::new(),
         coupled_contacts: Vec::new(),
     };
@@ -324,6 +325,24 @@ configuration blob after a strict boot."
         basis: "X-S20 3.30 rear dial: ADC 3 read as a wheel; steps of 240 counts reach the key handler as physical 40 (rise) and 41 (fall) around a 3840-count ring, and levels 0 and 4095 are ignored (strict boot sweeps of ADC 3)."
             .into(),
     }));
+    // The Fn dial is ADC channel 9, read the same way as the rear dial. Dial record 0 of the
+    // poller 0x0140ae04 (records at 0x01c456f0) reports physical 38 (rise) and 39 (fall)
+    // through descriptor 0x01c45590: ADC 9 in 16 bands, the layout of the rear dial's
+    // descriptor 0x01c453b0 on ADC 3. A strict boot delivered physical 38 when ADC 9 moved
+    // by whole steps.
+    options.fn_dial = Some(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Wheel {
+            channel: 9,
+            low: 240,
+            high: 4080,
+            detent: 240,
+        },
+        rest_phase: 3,
+        edge_period_ms: 40,
+        edges_per_step: -1,
+        basis: "X-S20 3.30 Fn dial: dial record 0 of the poller 0x0140ae04 reports physical 38 (rise) and 39 (fall) from ADC 9 through a 16-band descriptor laid out like the rear dial's on ADC 3; wheel parameters as the rear dial."
+            .into(),
+    });
     // Row 0 (physical 12, UI POWER) reads ((byte [0x01c44931] ^ 4) >> 2) & 1, byte 1 of the
     // two-byte value the power-controller query 0x013d7808(0) fills into 0x01c44930: held while
     // register 0x00 bit 10 is clear, the X-H2's decode. A strict boot confirms it: OFF
@@ -1035,6 +1054,7 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         eye_sensor,
         rear_dial: dial("rear_command_dial")?,
         front_dial: dial("front_command_dial")?,
+        fn_dial: dial("fn_dial")?,
     })
 }
 
@@ -1251,6 +1271,10 @@ mod tests {
         assert_eq!(rung(Key::AeLock), (2117, 2343, 2230));
         assert_eq!(rung(Key::AfOn), (0, 893, 446));
         assert_eq!(options.front_dial.as_ref().unwrap().edges_per_step, -2);
+        assert!(matches!(
+            options.fn_dial.as_ref().unwrap().outputs,
+            ladders::QuadratureOutputs::Wheel { channel: 9, .. }
+        ));
         let Some(ladders::CommandDial::Quadrature(rear)) = &options.rear_dial else {
             panic!("the X-S20 rear dial is a wheel on ADC 3");
         };

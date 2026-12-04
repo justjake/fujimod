@@ -230,6 +230,9 @@ pub struct Options {
     pub rear_dial: Option<CommandDial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub front_dial: Option<QuadratureDial>,
+    /// The Fn (function) dial, on bodies that have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fn_dial: Option<QuadratureDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpio_keys: Vec<GpioKey>,
     /// Holding the first key also closes the second key's contact on another wire.
@@ -539,6 +542,7 @@ impl Options {
                 _ => None,
             },
             self.front_dial.as_ref(),
+            self.fn_dial.as_ref(),
         ];
         channels.extend(
             self.ladders

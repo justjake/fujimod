@@ -16,6 +16,9 @@ pub enum Key {
     RearMinus,
     FrontPlus,
     FrontMinus,
+    /// Fn (function) dial turns.
+    FnDialPlus,
+    FnDialMinus,
     /// Delete button (X-T5 scanner debug name DRIVE).
     Delete,
     /// View-mode button.
@@ -64,6 +67,8 @@ impl Key {
             "REAR-" => Ok(Self::RearMinus),
             "FRONT+" => Ok(Self::FrontPlus),
             "FRONT-" => Ok(Self::FrontMinus),
+            "FN_DIAL+" => Ok(Self::FnDialPlus),
+            "FN_DIAL-" => Ok(Self::FnDialMinus),
             "DELETE" | "DRIVE" => Ok(Self::Delete),
             "VIEW" | "VIEW_MODE" => Ok(Self::ViewMode),
             "FN1" => Ok(Self::Fn1),
@@ -92,7 +97,12 @@ impl Key {
     pub fn dial(self) -> bool {
         matches!(
             self,
-            Self::RearPlus | Self::RearMinus | Self::FrontPlus | Self::FrontMinus
+            Self::RearPlus
+                | Self::RearMinus
+                | Self::FrontPlus
+                | Self::FrontMinus
+                | Self::FnDialPlus
+                | Self::FnDialMinus
         )
     }
 }
