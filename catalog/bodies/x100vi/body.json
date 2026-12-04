@@ -50,6 +50,13 @@
               "pin": 4,
               "high": false
             }
+          ],
+          "registers": [
+            {
+              "port": 11,
+              "register": 2,
+              "value": 4096
+            }
           ]
         },
         {
@@ -225,6 +232,16 @@
       "right": 2068,
       "up": 1558
     },
+    "stabilizer": {
+      "part_id": "x100vi-stabilizer-stage",
+      "capture_block_id": "capture0",
+      "capture_channel": 2,
+      "drive_channels": [
+        2,
+        4,
+        0
+      ]
+    },
     "bus_drain": [
       {
         "address": 1744830464,
@@ -235,6 +252,12 @@
           "core3"
         ],
         "basis": "The stock firmware drains the bus with a discarded read of the first address past its DRAM map, which ends at 0x68000000 (Linux 366 MiB plus shared arenas, from the supplied Linux device tree and the firmware memory map)."
+      }
+    ],
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
       }
     ]
   },
@@ -455,6 +478,31 @@
     {
       "id": "display-bus",
       "kind": "display"
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 12,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "x100vi-131"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "x100vi-131",
+            "address": 21569656,
+            "space": "code"
+          }
+        ]
+      }
     }
   ],
   "parts": [
@@ -472,7 +520,8 @@
     "control-bus-device-66",
     "control-bus-device-68",
     "x100vi-display-panel",
-    "x-trans-5-hr-image-sensor"
+    "x-trans-5-hr-image-sensor",
+    "x100vi-stabilizer-stage"
   ],
   "wiring": [
     {

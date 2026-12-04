@@ -101,6 +101,12 @@ struct Execution {
     // following setters).
     exclusive_exits: Cell<bool>,
     a64_monitor: Cell<Option<exclusive::Owner>>,
+    // End a run after a successful AArch64 store-exclusive
+    // (`Cpu::set_exclusive_store_yield`).
+    exclusive_yield: Cell<bool>,
+    // A store-exclusive succeeded under `exclusive_yield`: stop at the next
+    // block entry, where the entry count is settled.
+    yield_pending: Cell<bool>,
     watch_all_stores: Cell<bool>,
     watch_a64_exclusives: Cell<bool>,
     owner_mpidr: Cell<bool>,
@@ -243,6 +249,8 @@ impl Core {
             stores: RefCell::new(vec![]),
             exclusive_exits: Cell::new(false),
             a64_monitor: Cell::new(None),
+            exclusive_yield: Cell::new(false),
+            yield_pending: Cell::new(false),
             watch_all_stores: Cell::new(watch_all_stores),
             watch_a64_exclusives: Cell::new(false),
             owner_mpidr: Cell::new(false),
@@ -992,6 +1000,10 @@ impl Execution {
             .is_some_and(|pause| pause.load(Ordering::Acquire) != 0)
         {
             self.stopped.set(true);
+            self.reset();
+            return self.cpu.stop();
+        }
+        if self.yield_pending.replace(false) {
             self.reset();
             return self.cpu.stop();
         }

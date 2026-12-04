@@ -29,9 +29,24 @@
 //! lag_shift` per sample frame, at least one count) and reads back as `center - position`,
 //! clamped to 16 bits. The command is the rest position from the wiring plus,
 //! when `drive_channels` is declared, `drive_gain` times each axis coil's PWM
-//! drive: the extended timer channel's second compare minus its first (X-T5
-//! 4.31: period 1744, first compare 872, so 872 is zero drive). This is a
-//! spring-like stage: a constant coil drive holds a constant displacement.
+//! drive: the extended timer channel's compare in force (its fourth word, the
+//! one the companion rewrites on every servo tick) minus half its period, so a
+//! 50 % duty is zero drive and the sign is the direction of the coil current.
+//! The third word is not a zero reference: the companion writes it only while
+//! the channel is stopped, with the same value as the fourth (half the period
+//! at PWM setup; the duty of that moment when it changes the PWM period, which
+//! the X100VI companion does with the servo running), and it stays stale
+//! between such writes. X-T5 4.31 sets up period 1744 and both words 872, so
+//! there 872 is zero drive either way. This is a spring-like stage: a constant
+//! coil drive holds a constant displacement.
+//!
+//! `drive_gain` has a floor the stage does not choose. The X100VI 1.31 companion
+//! subtracts from every raw sample a filtered term proportional to that axis's own
+//! coil drive before it uses the sample as a position: on the order of 9 raw counts
+//! per PWM count on the two shift axes and 5 on the rotation axis at rest with the
+//! default stabilizer parameters. To that firmware the stage moves by `drive_gain`
+//! minus that term per PWM count, so a smaller `drive_gain` reads as a stage that
+//! moves the wrong way.
 use fujimod_emulator_devices::bus::InterruptLine;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{
@@ -85,7 +100,7 @@ pub struct SequencerOptions {
     /// Extended-timer general channel whose PWM drives each axis's coil.
     #[serde(default)]
     pub drive_channels: Option<[u8; 3]>,
-    /// Commanded displacement (raw counts) per PWM count of drive, per axis.
+    /// Commanded displacement (raw counts) per PWM count of drive from a 50 % duty, per axis.
     #[serde(default)]
     pub drive_gain: [i32; 3],
     /// Host-time saving scenario: after this many sample frames the sensor stops
@@ -179,18 +194,25 @@ impl Sequencer {
             pwm,
         })
     }
-    /// The coil drive of an axis in PWM counts: the second compare minus the first.
-    fn drive(&self, axis: usize) -> i64 {
+    /// The coil drive of an axis in half PWM counts: twice the compare in force minus
+    /// the period, so a 50 % duty is zero drive whatever the period (an odd period has
+    /// its zero between two counts).
+    fn drive_halves(&self, axis: usize) -> i64 {
         match (&self.options.drive_channels, &self.pwm) {
             (Some(channels), Some(pwm)) => {
                 let words = pwm.lock().unwrap()[usize::from(channels[axis])];
-                words[3] as i64 - words[2] as i64
+                2 * words[3] as i64 - words[1] as i64
             }
             _ => 0,
         }
     }
+    /// The coil drive of an axis in whole PWM counts from a 50 % duty, towards zero.
+    fn drive(&self, axis: usize) -> i64 {
+        self.drive_halves(axis) / 2
+    }
     fn command(&self, axis: usize) -> i32 {
-        (self.options.rest[axis] as i64 + self.options.drive_gain[axis] as i64 * self.drive(axis))
+        (self.options.rest[axis] as i64
+            + self.options.drive_gain[axis] as i64 * self.drive_halves(axis) / 2)
             .clamp(-0x8000, 0x8000) as i32
     }
     /// What the stage is being told to do now, for a stopped-board observation: each axis's
@@ -768,7 +790,9 @@ mod tests {
             let second = sequencer.state.ready.pop_front().unwrap();
             [(first >> 16) as u16, first as u16, second as u16]
         };
-        // Zero drive: second compare equals the first.
+        // No period yet: no drive.
+        assert_eq!(frame(&mut sequencer), [0x8000; 3]);
+        // Zero drive: the compare in force is half the period.
         for n in [0, 2, 4] {
             pwm.lock().unwrap()[n] = [0, 1744, 872, 872];
         }
@@ -784,6 +808,19 @@ mod tests {
         assert_eq!(
             sequencer.stage(),
             serde_json::json!({"drive": [10, -10, 871], "command": [160, 80, 3484]})
+        );
+        // A new period moves zero drive to its half; the third word, last written while
+        // the channel was stopped, is no reference (here it holds a saturated old duty).
+        pwm.lock().unwrap()[2] = [242, 1449, 1448, 724];
+        pwm.lock().unwrap()[4] = [483, 1449, 0, 725];
+        pwm.lock().unwrap()[0] = [1449, 1449, 292, 1448];
+        assert_eq!(
+            frame(&mut sequencer),
+            [0x8000 + 8, 0x8000 + 4, 0x8000 - 2894]
+        );
+        assert_eq!(
+            sequencer.stage(),
+            serde_json::json!({"drive": [0, 0, 723], "command": [-8, -4, 2894]})
         );
     }
 

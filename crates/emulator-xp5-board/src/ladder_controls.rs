@@ -25,7 +25,7 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 30] = [
+const CONTROL_KEYS: [(&str, Key); 32] = [
     ("afon_button", Key::AfOn),
     ("fn_button", Key::Fn1),
     ("iso_button", Key::Iso),
@@ -55,6 +55,8 @@ const CONTROL_KEYS: [(&str, Key); 30] = [
     ("q_button", Key::Quick),
     ("ael_button", Key::AeLock),
     ("ael_afl_button", Key::AeLock),
+    ("af_ae_lock_button", Key::AeLock),
+    ("viewfinder_selector", Key::ViewMode),
     ("af_on_button", Key::AfOn),
 ];
 
@@ -212,7 +214,7 @@ fn extension(
 ) -> Result<(), String> {
     match body {
         "xt5" => xt5_extension(options),
-        "x100vi" => x100vi_extension(options),
+        "x100vi" => x100vi_extension(options, inputs),
         "xe5" => xe5_extension(options),
         "xh2" => xh2_extension(options),
         "xh2s" => xh2s_extension(options, adc_sample(inputs, 3)?),
@@ -785,7 +787,10 @@ fn xh2s_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<(
 const X100VI_BANDS: &str = "Band of the X100VI 1.31 default configuration page, read in the emulator from \
 configuration RAM 0x7508000 after cfg_initialize; research/x100vi-131/ui-path.md, physical controls.";
 
-fn x100vi_extension(options: &mut ladders::Options) -> Result<(), String> {
+fn x100vi_extension(
+    options: &mut ladders::Options,
+    inputs: &ApplicationRunInputs,
+) -> Result<(), String> {
     let menu = options
         .ladders
         .iter_mut()
@@ -818,8 +823,150 @@ direction. Both pads idle low.",
         "Scanner codes 0x82/0x83 (UI 0x46/0x47) read GPIO 5.8 and 13.5; cfg3805 bit 2 sets the \
 direction. Both pads idle low.",
     ));
+    // Aperture ring (ADC 3) and exposure compensation dial (ADC 7): scanner rows 71..90 and
+    // 12..31, thresholds from the configuration halfwords the rows name (1.31 default page).
+    let mut dial = |name: &str, aliases: &[&str], channel: u8, entries: &[(&str, u16, u16)]| {
+        let idle = adc_sample(inputs, channel)?;
+        let mut positions = positions(
+            &entries
+                .iter()
+                .map(|&(label, low, high)| (label, &[][..], low, high, false))
+                .collect::<Vec<_>>(),
+        );
+        // Installing the panel replays the initial pose: keep the run's declared level.
+        if let Some(position) = positions
+            .iter_mut()
+            .find(|position| (position.band_low..=position.band_high).contains(&idle))
+        {
+            position.sample = idle;
+        }
+        options.dials.push(ladders::PositionDial {
+            name: name.into(),
+            aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+            channel,
+            positions,
+            basis: "Scanner rows 71..90 (aperture ring, ADC 3) and 12..31 (exposure compensation, ADC 7): \
+thresholds are the u16 pairs the rows name in the official 1.31 default configuration page (read in the emulator \
+from configuration RAM 0x7508000 after cfg_initialize; all 40 band rows match), read by the \
+scanner against the ADC channel. Only the labelled debug keys (I-M_*, E-D*) come from the catalog; \
+unlabelled steps use the standard third-stop series and are not measured."
+                .into(),
+        });
+        Ok::<(), String>(())
+    };
+    dial(
+        "aperture",
+        &["aperture_ring", "ring"],
+        3,
+        &[
+            ("A", 0, 300),
+            ("16", 301, 505),
+            ("14", 506, 709),
+            ("13", 710, 914),
+            ("11", 915, 1118),
+            ("10", 1119, 1322),
+            ("9", 1323, 1526),
+            ("8", 1527, 1730),
+            ("7.1", 1731, 1934),
+            ("6.3", 1935, 2139),
+            ("5.6", 2140, 2343),
+            ("5", 2344, 2548),
+            ("4.5", 2549, 2754),
+            ("4", 2755, 2959),
+            ("3.6", 2960, 3166),
+            ("3.2", 3167, 3373),
+            ("2.8", 3374, 3580),
+            ("2.5", 3581, 3788),
+            ("2.2", 3789, 3997),
+            ("2", 3998, 4095),
+        ],
+    )?;
+    dial(
+        "ev",
+        &["exposure"],
+        7,
+        &[
+            ("C", 100, 300),
+            ("+3", 301, 505),
+            ("+2.7", 506, 709),
+            ("+2.3", 710, 914),
+            ("+2", 915, 1118),
+            ("+1.7", 1119, 1322),
+            ("+1.3", 1323, 1526),
+            ("+1", 1527, 1730),
+            ("+0.7", 1731, 1934),
+            ("+0.3", 1935, 2139),
+            ("0", 2140, 2343),
+            ("-0.3", 2344, 2548),
+            ("-0.7", 2549, 2754),
+            ("-1", 2755, 2959),
+            ("-1.3", 2960, 3166),
+            ("-1.7", 3167, 3373),
+            ("-2", 3374, 3580),
+            ("-2.3", 3581, 3788),
+            ("-2.7", 3789, 3997),
+            ("-3", 3998, 4095),
+        ],
+    )?;
+    // Focus-mode selector (S/C/M lever) and Q share ADC 2: the 1.31 scanner rows 100..102
+    // (MF_AF_C, MF_AF_A, MF_AF_M) and 104 (Q) are callbacks 0x14dcee8, 0x14dce78, 0x14dce08 and
+    // 0x14dcd74, which all compare the u16 in ADC slot 0x20dec68 + 2*2 with halfword pairs of
+    // the 1.31 default configuration page. Q is accepted from 0 to 2489, so each
+    // lever position owns two bands, with and without Q held.
+    let quick = options
+        .ladders
+        .iter_mut()
+        .find(|ladder| ladder.wire == ladders::Wire::Adc { channel: 2 })
+        .ok_or("the X100VI catalog ladders lack ADC 2")?;
+    quick.sets.extend([
+        // [cfg38b5, cfg38b3] (row 101, MF_AF_A) and [cfg38b1, cfg38af] (row 102, MF_AF_M).
+        ladders::ContactSet {
+            keys: vec![Key::Quick],
+            position: Some("S".into()),
+            band_low: 1887,
+            band_high: 2111,
+            sample: midpoint(1887, 2111),
+            basis: X100VI_FOCUS_BANDS.into(),
+        },
+        ladders::ContactSet {
+            keys: vec![Key::Quick],
+            position: Some("M".into()),
+            band_low: 0,
+            band_high: 1886,
+            sample: midpoint(0, 1886),
+            basis: X100VI_FOCUS_BANDS.into(),
+        },
+    ]);
+    // Without Q: [cfg38c9, cfg38c7] is C, [cfg38c5, cfg38c3] is S (MF_AF_A) and
+    // [cfg38c1, cfg38bf] is M. C is the lever position whose Q band is the catalog rung.
+    let idle = adc_sample(inputs, 2)?;
+    let mut positions = positions(&[
+        ("M", &["MF"], 2490, 3110, true),
+        ("S", &["AF-S"], 3111, 3834, true),
+        ("C", &["AF-C"], 3835, 4095, false),
+    ]);
+    if let Some(position) = positions
+        .iter_mut()
+        .find(|position| (position.band_low..=position.band_high).contains(&idle))
+    {
+        position.sample = idle;
+    }
+    options.dials.push(ladders::PositionDial {
+        name: "focus".into(),
+        aliases: vec!["af".into(), "focus_mode".into()],
+        channel: 2,
+        positions,
+        basis: X100VI_FOCUS_BANDS.into(),
+    });
     Ok(())
 }
+
+const X100VI_FOCUS_BANDS: &str = "X100VI 1.31 scanner rows 100..102 (focus-mode selector) and 104 (Q), \
+callbacks 0x14dcee8, 0x14dce78, 0x14dce08 and 0x14dcd74 read ADC slot 0x20dec68 + 2*2 against \
+cfg_u16_read halfword pairs 0x38af..0x38c9 of the official 1.31 default configuration page (read in the \
+emulator from configuration RAM 0x7508000 after cfg_initialize): \
+M 2490..3110 and 0..1886, S 3111..3834 and 1887..2111, C 3835..4095 and 2112..2489, the second band of \
+each with Q held. The sample is the band midpoint, or the run's ADC sample for the stock position.";
 
 fn xt5_extension(options: &mut ladders::Options) -> Result<(), String> {
     let adc = |channel| move |wire: ladders::Wire| wire == ladders::Wire::Adc { channel };
@@ -1164,6 +1311,14 @@ fn extension_ids(
                 ("power", "power_switch"),
             ],
         ),
+        "x100vi" => (
+            &[],
+            &[
+                ("aperture", "aperture_ring"),
+                ("ev", "exposure_compensation_dial"),
+                ("focus", "focus_mode_selector"),
+            ],
+        ),
         "xh2" => (
             &[
                 (
@@ -1483,6 +1638,29 @@ mod tests {
             Some(ladders::CommandDial::Quadrature(_))
         ));
         assert!(options.front_dial.is_some());
+        let dial = |name: &str| options.dials.iter().find(|dial| dial.name == name).unwrap();
+        let (ring, ev) = (dial("aperture"), dial("ev"));
+        assert_eq!((ring.channel, ring.positions.len()), (3, 20));
+        assert_eq!((ev.channel, ev.positions.len()), (7, 20));
+        // The focus-mode selector shares ADC 2 with Q: three positions, Q read in each.
+        let focus = dial("focus");
+        assert_eq!((focus.channel, focus.positions.len()), (2, 3));
+        let quick = options
+            .ladders
+            .iter()
+            .find(|ladder| ladder.wire == ladders::Wire::Adc { channel: 2 })
+            .unwrap();
+        assert_eq!(quick.sets.len(), 2);
+        // Bands tile 0..=4095 (EV from 100) without gaps and hold their samples.
+        for dial in [ring, ev] {
+            for pair in dial.positions.windows(2) {
+                assert_eq!(pair[0].band_high + 1, pair[1].band_low);
+            }
+            for position in &dial.positions {
+                assert!((position.band_low..=position.band_high).contains(&position.sample));
+            }
+            assert_eq!(dial.positions.last().unwrap().band_high, 4095);
+        }
     }
 
     #[test]
@@ -1494,6 +1672,7 @@ mod tests {
             ("xh2s-730", "xh2s"),
             ("xe5-112", "xe5"),
             ("xs20-330", "xs20"),
+            ("x100vi-131", "x100vi"),
         ]
         .map(|(configuration, body)| {
             let document = ResolvedConfiguration::bundled(configuration)

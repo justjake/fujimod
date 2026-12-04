@@ -479,9 +479,10 @@ impl Actions {
         power: bool,
         timed_pictures: bool,
         adc: bool,
+        positions: bool,
     ) -> Result<(), String> {
         let is_xp5 = generation == "XP5";
-        if !is_xp5 && !self.positions.is_empty() {
+        if !positions && !self.positions.is_empty() {
             return Err(format!("set actions need an XP5 run, not {generation}"));
         }
         if !is_xp5 && self.hdmi_at_ms.is_some() {
@@ -852,7 +853,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     )?;
     boot_options
         .actions
-        .refuse("EXR II", false, false, false, false)?;
+        .refuse("EXR II", false, false, false, false, false)?;
     if boot_options.cards.sd_card_2.is_some() {
         return Err("an EXR II body has one SD card slot".into());
     }
@@ -1061,7 +1062,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     )?;
     boot_options
         .actions
-        .refuse("XP5", true, false, true, false)?;
+        .refuse("XP5", true, false, true, false, true)?;
     if boot_options.camera.nand_image.is_some() {
         return Err("camera.nand_image does not apply to XP5 runs".into());
     }
@@ -1157,7 +1158,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     )?;
     options
         .actions
-        .refuse("application-profile", false, true, true, true)?;
+        .refuse("application-profile", false, true, true, true, false)?;
     let resolved = options.resolved.clone();
     let card = Boot::card(&options.cards.first());
     if !card.present || card.write_protected {
@@ -1779,17 +1780,17 @@ mod tests {
         };
         assert!(
             actions(0)
-                .refuse("EXR II", false, false, false, false)
+                .refuse("EXR II", false, false, false, false, false)
                 .is_ok()
         );
         let error = actions(10)
-            .refuse("EXR II", false, false, false, false)
+            .refuse("EXR II", false, false, false, false, false)
             .unwrap_err();
         assert!(
             error.contains("timed picture, picture_ev and picture_focus actions"),
             "{error}"
         );
-        assert!(actions(10).refuse("XP5", true, false, true, false).is_ok());
+        assert!(actions(10).refuse("XP5", true, false, true, false, true).is_ok());
     }
 
     #[test]
@@ -1834,7 +1835,7 @@ mod tests {
         assert_eq!(edges.len(), 6);
         assert!(
             actions
-                .refuse("EXR II", false, false, false, false)
+                .refuse("EXR II", false, false, false, false, false)
                 .err()
                 .unwrap()
                 .contains("XP5")
@@ -1845,15 +1846,12 @@ mod tests {
         .unwrap();
         let adc = Actions::from_list(&adc.0).unwrap();
         assert!(
-            adc.refuse("XP5", true, false, true, false)
+            adc.refuse("XP5", true, false, true, false, true)
                 .err()
                 .unwrap()
                 .contains("adc")
         );
-        assert!(
-            adc.refuse("application-profile", false, true, true, true)
-                .is_ok()
-        );
+        assert!(adc.refuse("application-profile", false, true, true, true, false).is_ok());
         let misaligned: fujimod_camera::Actions = serde_json::from_value(serde_json::json!([
             {"at_ms": 0, "poke": {"address": 2, "value": 1}}
         ]))

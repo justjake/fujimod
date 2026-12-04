@@ -589,6 +589,13 @@ impl Engines {
             || model == Model::CortexA7 && std::env::var_os("FUJIMOD_A7_PER_INSTRUCTION").is_none()
         {
             let core = fujimod_emulator_cpu_unicorn::aprofile::Core::new(raw, memory.clone())?;
+            // AArch64 exclusives use the board monitor, so the scheduler can
+            // end a slice after a store-exclusive succeeds.
+            let core = if model == Model::ArmV8A {
+                core.with_board_exclusives(false)?
+            } else {
+                core
+            };
             if let Some(domain) = coherence {
                 core.set_coherence(Some(domain))?;
             }

@@ -161,6 +161,14 @@ impl Cpu for Core {
         e.loop_window.set(stable);
         Ok(())
     }
+    fn set_exclusive_store_yield(&self, on: bool) -> Result<(), String> {
+        let e = &self.execution;
+        if e.active.get() {
+            return Err("exclusive store yield requires a stopped processor".into());
+        }
+        e.exclusive_yield.set(on);
+        Ok(())
+    }
     fn set_guest_clock(&self, clock: Clock) -> Result<(), String> {
         let e = &self.execution;
         if e.active.get() {
@@ -427,6 +435,7 @@ impl Cpu for Core {
                 .map_or(i64::MAX as u64 / 2, |n| n as u64),
         );
         e.stopped.set(false);
+        e.yield_pending.set(false);
         e.exit.set(None);
         e.exception.set(None);
         e.restart.set(None);

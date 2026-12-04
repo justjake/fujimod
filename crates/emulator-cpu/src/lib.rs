@@ -1256,6 +1256,15 @@ pub trait Cpu {
     fn set_loop_window(&self, _stable: bool) -> Result<(), String> {
         Ok(())
     }
+    /// The execution owner asks that a run end after a store-exclusive that
+    /// succeeds, so runnable peers take their turn before the processor
+    /// continues past a lock or flag it has just claimed. A serialized
+    /// scheduler would otherwise let the claimant run on for the rest of its
+    /// slice while peers still have to observe the state before the claim.
+    /// Backends without the option keep running to their instruction target.
+    fn set_exclusive_store_yield(&self, _on: bool) -> Result<(), String> {
+        Ok(())
+    }
     /// Select how a bounded run handles its instruction target. Backends that
     /// do not support coarse interactive execution keep exact behavior only.
     fn set_execution_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {

@@ -1910,7 +1910,11 @@ fn block_window(
             options.insert("completion_us".into(), integer(1000));
             "imaging-resize"
         }
-        BlockDevice::ImagingPaf { .. } => "imaging-paf",
+        BlockDevice::ImagingPaf { .. } => {
+            // A PAF run completes with interrupt 195 after this time (imaging_paf notes).
+            options.insert("completion_us".into(), integer(1000));
+            "imaging-paf"
+        }
         BlockDevice::ImagingPreview {
             focus_statistics, ..
         } => {
