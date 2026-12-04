@@ -1096,6 +1096,8 @@ mod tests {
             ("FRONT_PUSH", Key::FrontPush),
             ("REAR+", Key::RearPlus),
             ("FRONT-", Key::FrontMinus),
+            ("FN_DIAL+", Key::FnDialPlus),
+            ("FN_DIAL-", Key::FnDialMinus),
         ] {
             assert_eq!(Key::parse(name), Ok(key), "{name}");
         }

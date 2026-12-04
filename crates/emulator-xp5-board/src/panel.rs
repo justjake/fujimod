@@ -33,6 +33,7 @@ pub struct Nodes {
     /// The rear and front command dials' encoder nodes, for quadrature dials.
     pub rear_dial: Option<String>,
     pub front_dial: Option<String>,
+    pub fn_dial: Option<String>,
 }
 
 /// Catalog identities and labels of the body's controls.
@@ -47,6 +48,7 @@ pub struct Names {
     pub eye_sensor: Option<((String, String), (String, u8))>,
     pub rear_dial: Option<(String, String)>,
     pub front_dial: Option<(String, String)>,
+    pub fn_dial: Option<(String, String)>,
 }
 
 /// What a running session reads to start the panel.
@@ -527,6 +529,9 @@ pub fn compile(
             dial.edges_per_step,
         )?;
     }
+    if let Some(dial) = &options.fn_dial {
+        rotary(&names.fn_dial, nodes.fn_dial.as_ref(), dial.edges_per_step)?;
+    }
     Ok(Panel {
         wiring: Spec { controls, circuits },
         confirmation: contact_driver::Spec {
@@ -597,6 +602,10 @@ pub fn connect(
             .front_dial
             .is_some()
             .then(|| crate::boot::FRONT_DIAL_NODE.to_owned()),
+        fn_dial: options
+            .fn_dial
+            .is_some()
+            .then(|| crate::boot::FN_DIAL_NODE.to_owned()),
     };
     let samples = session.adc_samples(&adc)?;
     let spi = session.node(&nodes.power.0)?;
@@ -649,6 +658,7 @@ mod tests {
             power: ("spi".into(), 2),
             rear_dial: None,
             front_dial: Some("front-dial".into()),
+            fn_dial: None,
         };
         compile(
             &options,
@@ -689,6 +699,7 @@ mod tests {
             power: ("spi".into(), 0),
             rear_dial: Some("rear-dial".into()),
             front_dial: Some("front-dial".into()),
+            fn_dial: None,
         };
         compile(
             &options,
@@ -857,6 +868,7 @@ mod tests {
             power: ("spi".into(), 0),
             rear_dial: None,
             front_dial: None,
+            fn_dial: None,
         };
         let panel = compile(
             &options,
@@ -952,6 +964,7 @@ mod tests {
             power: ("spi".into(), 0),
             rear_dial: None,
             front_dial: None,
+            fn_dial: None,
         };
         let panel = compile(
             &options,
@@ -1039,6 +1052,7 @@ mod tests {
             power: ("spi".into(), 0),
             rear_dial: Some("rear-dial".into()),
             front_dial: Some("front-dial".into()),
+            fn_dial: None,
         };
         let panel = compile(
             &options,

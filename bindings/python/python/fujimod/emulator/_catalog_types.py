@@ -5185,6 +5185,7 @@ class PeripheralPartVariant3(TypedDict, total=False):
 class PeripheralPartVariant4(TypedDict, total=False):
     basis: Required[str]
     fast_readout: NotRequired[SensorFastReadout | None]
+    generator_timing: NotRequired[SensorGeneratorTiming | None]
     kind: Required[Literal["image-sensor"]]
     read_gate: NotRequired[SensorRegisterBits | None]
     standby_gate: NotRequired[SensorRegisterBits | None]
@@ -7526,6 +7527,12 @@ class SensorControlInterface(TypedDict, total=False):
 class SensorFastReadout(TypedDict, total=False):
     line_ns: Required[int]
     readout: Required[int]
+
+
+class SensorGeneratorTiming(TypedDict, total=False):
+    clock_hz: Required[int]
+    readout: Required[int]
+    shutter_register: Required[int]
 
 
 type SensorIllumination = (
