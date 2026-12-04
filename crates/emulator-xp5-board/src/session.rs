@@ -69,13 +69,15 @@ impl PanelInputs {
                 .ok_or_else(|| "this body has no shutter button".to_string())
         };
         Ok(Some(match (key, pressed) {
-            (Key::RearPlus | Key::RearMinus | Key::FrontPlus | Key::FrontMinus, false) => {
+            (key, false) if key.dial() => {
                 return Ok(None);
             }
             (Key::RearPlus, true) => rotary(&self.names.rear_dial, 1)?,
             (Key::RearMinus, true) => rotary(&self.names.rear_dial, -1)?,
             (Key::FrontPlus, true) => rotary(&self.names.front_dial, 1)?,
             (Key::FrontMinus, true) => rotary(&self.names.front_dial, -1)?,
+            (Key::FnDialPlus, true) => rotary(&self.names.fn_dial, 1)?,
+            (Key::FnDialMinus, true) => rotary(&self.names.fn_dial, -1)?,
             (Key::ShutterHalf, true) => Scheduled::Press {
                 id: shutter()?,
                 stage: Some("half".into()),

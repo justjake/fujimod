@@ -483,16 +483,31 @@ mod tests {
         assert!(fifo.read(SERIAL + 4, 4).is_err());
     }
 
-    /// The X-T5 4.31 audio windows open both serial instances and the PL330 on this board.
+    /// The X-T5 4.31 and X-H2 5.30 and 5.33 runs present a test tone to both serial
+    /// instances, so both open as audio serial receivers beside the PL330 rather than as
+    /// reset handshakes.
     #[test]
-    fn the_xt5_audio_windows_open() {
-        let windows = crate::boot::xt5_windows(&["audio-serial", "audio-dma"]);
-        let mut graph = DeviceGraph::new();
-        register_all(&mut graph, &windows).unwrap();
-        assert!(graph.at(SERIAL).is_ok());
-        assert!(graph.at(0xff991000).is_ok());
-        assert!(graph.at(DMA_BASE).is_ok());
-        let mut moved = windows.clone();
+    fn the_audio_windows_open_on_runs_with_a_test_tone() {
+        let windows = |firmware: &str| {
+            let resolved =
+                fujimod_catalog_resolution::ResolvedConfiguration::bundled(firmware).unwrap();
+            let mut windows =
+                crate::boot::device_windows(&resolved, &crate::boot::catalog_dram(&resolved))
+                    .unwrap();
+            windows.retain(|window| matches!(window.kind.as_str(), "audio-serial" | "audio-dma"));
+            windows
+        };
+        for firmware in ["xt5-431", "xh2-530", "xh2-533"] {
+            let windows = windows(firmware);
+            let serial = windows.iter().filter(|w| w.kind == "audio-serial").count();
+            assert_eq!(serial, 2, "{firmware}");
+            let mut graph = DeviceGraph::new();
+            register_all(&mut graph, &windows).unwrap();
+            assert!(graph.at(SERIAL).is_ok(), "{firmware}");
+            assert!(graph.at(0xff991000).is_ok(), "{firmware}");
+            assert!(graph.at(DMA_BASE).is_ok(), "{firmware}");
+        }
+        let mut moved = windows("xt5-431");
         moved.retain(|w| w.kind == "audio-serial");
         moved[0].base = 0xff920000;
         assert!(register_all(&mut DeviceGraph::new(), &moved).is_err());

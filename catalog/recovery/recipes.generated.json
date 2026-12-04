@@ -10390,7 +10390,16 @@
     },
     "cold_start": null,
     "file_api": null,
-    "sd_boot_combination": null,
+    "sd_boot_combination": {
+      "hold": [
+        {
+          "id": "front_command_dial.press"
+        },
+        {
+          "id": "rear_command_dial.press"
+        }
+      ]
+    },
     "firmware_update": null,
     "updater": {
       "public_version": [

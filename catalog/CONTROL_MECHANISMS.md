@@ -94,9 +94,9 @@ The review covers 49 bodies and 108 relative dials/rockers (including mechanical
 | xs10 | `function_dial` | [2](https://app.fujifilm-dsc.com/en/manual/x-s10/x-s10_omw_en_s_f.pdf) | Dial: rotate | No located connection |
 | xs10 | `front_command_dial` | [2](https://app.fujifilm-dsc.com/en/manual/x-s10/x-s10_omw_en_s_f.pdf) | Dial: rotate | No located connection |
 | xs10 | `diopter_adjustment_control` | [3](https://app.fujifilm-dsc.com/en/manual/x-s10/x-s10_omw_en_s_f.pdf) | Dial: rotate | No located connection |
-| xs20 | `rear_command_dial` | [6](https://app.fujifilm-dsc.com/en/manual/x-s20/x-s20_manual_en_s_f.pdf) | Dial: rotate | No located connection |
-| xs20 | `fn_dial` | [7](https://app.fujifilm-dsc.com/en/manual/x-s20/x-s20_manual_en_s_f.pdf) | Dial: rotate | No located connection |
-| xs20 | `front_command_dial` | [6](https://app.fujifilm-dsc.com/en/manual/x-s20/x-s20_manual_en_s_f.pdf) | Dial: rotate | No located connection |
+| xs20 | `rear_command_dial` | [6](https://app.fujifilm-dsc.com/en/manual/x-s20/x-s20_manual_en_s_f.pdf) | Dial: rotate | `controls-adc-3` |
+| xs20 | `fn_dial` | [7](https://app.fujifilm-dsc.com/en/manual/x-s20/x-s20_manual_en_s_f.pdf) | Dial: rotate | `controls-adc-9` |
+| xs20 | `front_command_dial` | [6](https://app.fujifilm-dsc.com/en/manual/x-s20/x-s20_manual_en_s_f.pdf) | Dial: rotate | `controls-encoder-adc-1-2` |
 | xs20 | `diopter_adjustment_control` | [9](https://app.fujifilm-dsc.com/en/manual/x-s20/x-s20_manual_en_s_f.pdf) | Dial: rotate | No located connection |
 | xt1 | `rear_command_dial` | [8](https://dl.fujifilm-x.com/support/manual/x/fujifilm_xt1_manual_en.pdf) | Dial: rotate | No located connection |
 | xt10 | `rear_command_dial` | [6](https://fujifilm-dsc.com/en/manual/x-t10/x-t10_omw_en_s_f_02.pdf) | Dial: rotate | `controls-gpio-0-10` |

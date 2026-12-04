@@ -37,6 +37,13 @@
     ]
   },
   "boot": {
+    "firmware_update": {
+      "hold": [
+        {
+          "id": "disp_back_button"
+        }
+      ]
+    },
     "service": {
       "hold": [
         {
@@ -55,6 +62,9 @@
       "location": "rear",
       "manual_page": 317,
       "face": "AEL",
+      "connection_ids": [
+        "controls-adc-5"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "AE LOCK ONLY.",
@@ -68,6 +78,9 @@
       "location": "rear",
       "manual_page": 317,
       "face": "AFON",
+      "connection_ids": [
+        "controls-adc-5"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "AF-ON.",
@@ -136,12 +149,19 @@
       "location": "rear",
       "manual_page": 17,
       "face": "DISP/BACK",
+      "connection_ids": [
+        "controls-adc-13"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Change the display view or go back; press and hold to open function-button role selection.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
       }
     },
     "drive_delete_button": {
@@ -149,6 +169,9 @@
       "location": "rear",
       "manual_page": 5,
       "face": "DRIVE",
+      "connection_ids": [
+        "controls-adc-5"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Display the drive-mode menu while shooting; delete pictures during playback.",
@@ -162,6 +185,9 @@
       "location": "top",
       "manual_page": 123,
       "icon": "flash",
+      "connection_ids": [
+        "controls-gpio-0-8"
+      ],
       "assignable": false,
       "pushable": false,
       "default_function": "Raise the built-in flash.",
@@ -175,6 +201,9 @@
       "location": "rear",
       "manual_page": 317,
       "face": "Fn",
+      "connection_ids": [
+        "controls-gpio-5-7"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "WHITE BALANCE.",
@@ -188,6 +217,9 @@
       "location": "top",
       "manual_page": 7,
       "short_name": "FN",
+      "connection_ids": [
+        "controls-adc-9"
+      ],
       "assignable": true,
       "pushable": false,
       "default_function": "DEFAULT: select a filter in FILTER mode and Film Simulation in AUTO, P, S, A, M, F, Vlog, and C1/C2/C3/C4 modes.",
@@ -204,6 +236,10 @@
       "location": "rear",
       "manual_page": 5,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-adc-14",
+        "controls-adc-13"
+      ],
       "assignable": true,
       "pushable": true,
       "positions": [
@@ -241,6 +277,9 @@
       "location": "top",
       "manual_page": 6,
       "short_name": "FRONT DIAL",
+      "connection_ids": [
+        "controls-encoder-adc-1-2"
+      ],
       "assignable": true,
       "pushable": false,
       "default_function": "Rotate to choose an AUTO scene mode; adjust program shift in P and FILTER; choose shutter speed in S; adjust aperture in A and M when the lens aperture ring is absent or set to A; select menu tabs or pages; select quick-menu items; or view other pictures in playback.",
@@ -257,6 +296,9 @@
       "location": "top",
       "manual_page": 317,
       "face": "ISO",
+      "connection_ids": [
+        "controls-gpio-0-14"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "ISO.",
@@ -283,6 +325,9 @@
       "location": "rear",
       "manual_page": 22,
       "face": "MENU/OK",
+      "connection_ids": [
+        "controls-adc-13"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Display the menus, confirm a selection, or select a menu item.",
@@ -296,6 +341,9 @@
       "location": "top",
       "manual_page": 4,
       "short_name": "MODE",
+      "connection_ids": [
+        "controls-adc-8"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -400,6 +448,9 @@
       "location": "top",
       "manual_page": 317,
       "icon": "record",
+      "connection_ids": [
+        "controls-gpio-0-13"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "MOVIE RECORDING RELEASE; press to start or stop movie recording.",
@@ -413,6 +464,9 @@
       "location": "top",
       "manual_page": 41,
       "face": "ON/OFF",
+      "connection_ids": [
+        "controls-power-controller-00"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -444,6 +498,9 @@
       "location": "rear",
       "manual_page": 50,
       "icon": "playback",
+      "connection_ids": [
+        "controls-adc-5"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Start playback.",
@@ -457,6 +514,9 @@
       "location": "top",
       "manual_page": 317,
       "face": "Q",
+      "connection_ids": [
+        "controls-gpio-5-8"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "QUICK MENU; display the quick menu.",
@@ -470,6 +530,9 @@
       "location": "top",
       "manual_page": 6,
       "short_name": "REAR DIAL",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": false,
       "default_function": "Rotate to adjust exposure compensation in P, S, A, and FILTER; choose shutter speed in M; highlight menu items; adjust quick-menu settings; or zoom during playback.",
@@ -486,6 +549,10 @@
       "location": "top",
       "manual_page": 49,
       "short_name": "SHUTTER",
+      "connection_ids": [
+        "controls-gpio-0-0",
+        "controls-gpio-0-1"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Half-press to focus and lock focus and exposure; press fully to take a photograph. In F (movie) mode or Vlog mode, press to start and stop movie recording.",
