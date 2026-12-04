@@ -7,6 +7,7 @@ fn xpp_low_rom_alias_switches_to_ram_after_remap() {
     let board = support::board(json!({
         "ram_size": 0x10000,
         "cores": 1,
+        "discovery": false,
         "cbar": 0x20000000,
         "cpu_backend": "unicorn",
         "memory_regions": [{"base": 0x30000000u64, "size": 0x8000, "permissions": 5}],
