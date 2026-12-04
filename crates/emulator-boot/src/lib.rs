@@ -1041,6 +1041,8 @@ pub struct Request {
     pub clock_seconds_2000: Option<u32>,
     /// A scene document the sensor sees, in place of the run's.
     pub scene: Option<std::path::PathBuf>,
+    /// A virtual access point attached to the run's MT5931 endpoint.
+    pub access_point: Option<Value>,
 }
 
 /// Open any configuration `open` supports from a host's files.
@@ -1058,6 +1060,9 @@ pub fn open_request(
     }
     if request.scene.is_some() && path == StartupPath::Application {
         return Err("an application-profile start takes no scene document yet".into());
+    }
+    if request.access_point.is_some() && path != StartupPath::Exr2 {
+        return Err("virtual MT5931 access points require an EXR II run".into());
     }
     // EXR II cards are formatted after the board opens; other starts build
     // their loader card from the files.
@@ -1097,7 +1102,7 @@ pub fn open_request(
                     clock_seconds_2000: request.clock_seconds_2000,
                     preferred_languages: Vec::new(),
                     camera: request.camera,
-                    access_point: None,
+                    access_point: request.access_point,
                     capability_reply: None,
                     sd_card_transfer_ticks: request.sd_card_transfer_ticks,
                     card_layout: request.card_layout.clone(),

@@ -122,6 +122,7 @@ pub fn request(camera: &CameraDescription, base: &Path) -> Result<Request, Strin
             .map(scene_focus)
             .transpose()?
             .flatten(),
+        access_point: camera.access_point.clone(),
         kept: Default::default(),
     })
 }
