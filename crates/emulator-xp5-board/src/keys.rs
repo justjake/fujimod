@@ -53,6 +53,10 @@ pub enum Key {
     FrontPush,
     /// Flash pop-up lever: held while the flash is raised.
     FlashPopUp,
+    /// Bluetooth button and front control lever pulls.
+    Bluetooth,
+    LeverGrip,
+    LeverLens,
 }
 impl Key {
     pub fn parse(s: &str) -> Result<Self, String> {
@@ -94,6 +98,9 @@ impl Key {
             "REAR_PUSH" | "CMD_PUSH" => Ok(Self::RearPush),
             "FRONT_PUSH" | "CMD2_PUSH" => Ok(Self::FrontPush),
             "POP" | "FLASH_POP_UP" => Ok(Self::FlashPopUp),
+            "BLUETOOTH" | "BT" => Ok(Self::Bluetooth),
+            "LEVER_GRIP" => Ok(Self::LeverGrip),
+            "LEVER_LENS" => Ok(Self::LeverLens),
             _ => Err(format!("unknown physical key {s:?}")),
         }
     }
